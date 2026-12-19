@@ -429,9 +429,11 @@ pub async fn remove_inspected_checkout(
 }
 
 /// Sanitize a workflow name for use in branch names and directory paths.
-/// Keeps alphanumeric, dash, and underscore; replaces everything else with `-`.
+/// Keeps alphanumeric, dash, and underscore; replaces everything else with `-`. Composed
+/// (NFC), as git spells a worktree's folder and id on macOS (KT-2100).
 pub fn sanitize_name(name: &str) -> String {
-    name.chars()
+    use unicode_normalization::UnicodeNormalization;
+    name.nfc()
         .map(|c| {
             if c.is_alphanumeric() || c == '-' || c == '_' {
                 c
@@ -869,7 +871,18 @@ async fn fetch_remote_branch_once(
     if output.status.success() {
         return Ok(());
     }
-    let stderr = crate::core::secret_scrub::redact_url_credentials(
+    // Git may print the remote's url, insteadOf applied: masked by its value.
+    // lane-git-allow: the registered project checkout, as the fetch above.
+    let url = crate::core::cmd::async_git_cmd()
+        .args(["ls-remote", "--get-url", "--end-of-options", remote])
+        .current_dir(repo)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_default();
+    let stderr = crate::core::redact::mask_remote_error(
+        &[&url],
         String::from_utf8_lossy(&output.stderr).trim(),
     );
     let stderr: String = stderr.chars().take(400).collect();
@@ -1842,6 +1855,13 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_name_composes_a_decomposed_name() {
+        // KT-2100: git on macOS writes the composed form; the combining accent alone is no
+        // letter and became `-` before.
+        assert_eq!(sanitize_name("cafe\u{301}"), "caf\u{e9}");
+    }
+
+    #[test]
     fn sanitize_name_empty() {
         assert_eq!(sanitize_name(""), "");
     }
@@ -2398,6 +2418,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn terminal_purge_removes_checkout_but_preserves_branch_evidence() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "boot-cleanup", "aabbccdd-run", None, None)
@@ -2620,6 +2641,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn the_boot_purge_keeps_a_terminal_checkout_holding_uncommitted_work() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "boot-keep", "11223344-run", None, None)
@@ -2652,6 +2674,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_stopped_run_keeps_a_dirty_nested_worktree_and_its_parent() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "nested-keep", "aa11bb22-run", None, None)
@@ -2670,6 +2693,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn the_boot_purge_keeps_a_dirty_nested_worktree() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "nested-boot", "cc33dd44-run", None, None)
@@ -2686,6 +2710,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_stopped_run_still_removes_a_clean_nested_worktree() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "nested-clean", "ee55ff66-run", None, None)
@@ -2703,6 +2728,7 @@ mod tests {
     /// KT-1806 — a PR checkout on a detached commit a ref already holds strands
     /// nothing: it must not keep a finished run's worktree forever.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_detached_nested_checkout_of_a_known_commit_is_not_work() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "nested-detached", "a1b2c3d4-run", None, None)
@@ -2732,6 +2758,7 @@ mod tests {
 
     /// A detached HEAD whose commit no ref holds is still work.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_detached_checkout_of_an_unreferenced_commit_is_kept() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "detached-orphan", "e5f6a7b8-run", None, None)
@@ -2774,6 +2801,7 @@ mod tests {
     /// KT-1806 — a kept checkout still records the commits its branch holds
     /// beyond the base, as a removed one does.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_kept_checkout_still_reports_its_branch_commits() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "kept-ahead", "c9d8e7f6-run", None, None)
@@ -2830,6 +2858,7 @@ mod tests {
     /// KT-1806 — the branch is judged on its own commits: a HEAD detached on a
     /// commit a ref holds says nothing of what the run committed before.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_branch_ahead_survives_a_head_detached_on_a_known_commit() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "detached-ahead", "0a1b2c3d-run", None, None)
@@ -2889,6 +2918,7 @@ mod tests {
     /// Work written between the inspection and the removal is never forced
     /// away: git refuses, the fresh inspection sees it, the set is kept.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn work_written_after_the_inspection_is_kept() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "barrier", "77889900-run", None, None)
@@ -2957,6 +2987,7 @@ mod tests {
     /// Work written after the first inspection of a checkout with a submodule,
     /// where `--force` used to run: the judgement the removal makes sees it.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_refused_removal_is_never_forced_over_late_work() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "5b5b5b5b-run").await;
@@ -2989,6 +3020,7 @@ mod tests {
     /// `status.showUntrackedFiles=no`, in the user's or the repository's
     /// config, must not hide a new file from the inspection.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_config_hiding_untracked_files_does_not_hide_work() {
         let (_dir, repo) = make_test_repo().await;
         git(&repo, &["config", "status.showUntrackedFiles", "no"]);
@@ -3002,6 +3034,7 @@ mod tests {
 
     /// A nested worktree whose directory is gone holds nothing.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_nested_worktree_already_deleted_keeps_nothing() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "gone", "b2b2b2b2-run", None, None)
@@ -3027,6 +3060,7 @@ mod tests {
     /// The agent configs Kronn copies into a worktree are not the run's work,
     /// tracked or not, as long as they still equal the main checkout's.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn an_agent_config_kronn_copied_is_not_work() {
         let (_dir, repo) = make_test_repo().await;
         std::fs::write(repo.join(".mcp.json"), "{}\n").unwrap();
@@ -3053,6 +3087,7 @@ mod tests {
     /// not a copy Kronn made: it stays where it is.
     #[cfg(unix)] // creates symlinks through std::os::unix
     #[tokio::test]
+    #[serial_test::parallel]
     async fn an_agent_config_behind_a_tracked_link_is_left_alone() {
         let (_dir, repo) = make_test_repo().await;
         std::fs::create_dir_all(repo.join("conf")).unwrap();
@@ -3077,6 +3112,7 @@ mod tests {
     /// Looking at a worktree changes nothing in it, and a kept one keeps its
     /// agent configs: it may be resumed.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_kept_worktree_keeps_its_agent_configs() {
         let (_dir, repo) = make_test_repo().await;
         std::fs::write(repo.join(".mcp.json"), "{}\n").unwrap();
@@ -3103,6 +3139,7 @@ mod tests {
     /// A config the run edited, ignored by git, is the run's: a kept worktree
     /// keeps it as the run left it.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_kept_worktree_keeps_the_configs_the_run_edited() {
         let (_dir, repo) = make_test_repo().await;
         std::fs::write(repo.join(".gitignore"), ".mcp.json\n.vibe/\n").unwrap();
@@ -3134,6 +3171,7 @@ mod tests {
     /// A staged change on a config path is the run's, whatever the file
     /// on disk says.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_staged_change_on_an_agent_config_is_work() {
         let (_dir, repo) = make_test_repo().await;
         std::fs::write(repo.join(".mcp.json"), "{}\n").unwrap();
@@ -3151,6 +3189,7 @@ mod tests {
     /// `git add -N` leaves nothing staged for `diff --cached`, yet the path
     /// is in the index: the run's.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn an_agent_config_the_run_added_to_the_index_is_work() {
         let (_dir, repo) = make_test_repo().await;
         std::fs::write(repo.join(".mcp.json"), "{}\n").unwrap();
@@ -3162,6 +3201,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn an_agent_config_the_run_changed_is_work() {
         let (_dir, repo) = make_test_repo().await;
         std::fs::write(repo.join(".mcp.json"), "{}\n").unwrap();
@@ -3176,6 +3216,7 @@ mod tests {
     /// A synced run branch someone checked out elsewhere is not deleted
     /// under their feet.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_synced_branch_checked_out_elsewhere_is_not_deleted() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "elsewhere", "e5e5e5e5-run", None, None)
@@ -3192,6 +3233,7 @@ mod tests {
     /// A submodule removed by a commit leaves its clone under the git
     /// directory, with a work tree that no longer exists: still readable.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_checkout_whose_submodule_a_commit_removed_is_removed() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "f6f6f6f6-run").await;
@@ -3209,6 +3251,7 @@ mod tests {
 
     /// A worktree of the submodule's own repository lives in its clone.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_linked_worktree_of_a_submodule_keeps_the_checkout() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "a7a7a7a7-run").await;
@@ -3232,6 +3275,7 @@ mod tests {
     /// KT-1809 — git's refusal of an initialised submodule is no reason to
     /// keep a clean checkout for ever.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_clean_checkout_with_an_initialised_submodule_is_removed() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "6c6c6c6c-run").await;
@@ -3250,6 +3294,7 @@ mod tests {
     /// A commit made in the submodule lives only in the worktree's own copy
     /// of it, even once the run committed the new pointer.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_submodule_commit_no_remote_has_keeps_the_checkout() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "7d7d7d7d-run").await;
@@ -3291,6 +3336,7 @@ mod tests {
     /// A submodule added over an existing clone keeps its repository inside
     /// the worktree, not under the git directory: a forced removal takes it.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_submodule_repository_embedded_in_the_worktree_keeps_the_checkout() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, source) = worktree_with_submodule(&repo, "9f9f9f9f-run").await;
@@ -3333,6 +3379,7 @@ mod tests {
     /// A deinitialised submodule is out of `git submodule foreach`, but its
     /// clone, with the commit made in it, goes with a forced removal.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_commit_in_a_deinitialised_submodule_keeps_the_checkout() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "8e8e8e8e-run").await;
@@ -3496,6 +3543,7 @@ mod tests {
     /// run's worktree and removes it.
     #[cfg(unix)] // the planted clean filter is a POSIX shell command line
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_submodule_filter_never_runs_while_a_run_worktree_is_judged() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "c3d4e5f6-run").await;
@@ -3517,6 +3565,7 @@ mod tests {
     /// configuration declares as the removal starts never runs.
     #[cfg(unix)] // the swap probe (unix-only) plants a POSIX shell filter mid-removal
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_submodule_filter_planted_as_a_run_worktree_is_removed_never_runs() {
         use crate::core::fs_guard::swap_probe;
         let (_dir, repo) = make_test_repo().await;
@@ -3547,6 +3596,7 @@ mod tests {
 
     /// A clean run worktree goes with its registration: git no longer lists it.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_clean_run_worktree_goes_with_its_registration() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "clean-gone", "e5f6a7b8-run", None, None)
@@ -3576,6 +3626,7 @@ mod tests {
     /// Git's own removal never kept a run's worktree for its ignored files: one holding a
     /// `.env` and generated bindings goes with its registration.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_run_worktree_holding_ignored_files_goes_with_its_registration() {
         let (_dir, repo) = make_test_repo().await;
         commit_ignore(&repo, ".env\nbackend/bindings/\nnode_modules/\n");
@@ -3606,6 +3657,7 @@ mod tests {
     /// keeps the run's worktree before its `before_remove` hook runs.
     #[cfg(unix)] // the before_remove hook is a POSIX shell command line
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_repository_in_kronns_folder_keeps_a_run_worktree_before_its_hook_runs() {
         let (_dir, repo) = make_test_repo().await;
         let marks = tempfile::TempDir::new().unwrap();
@@ -3636,6 +3688,7 @@ mod tests {
     /// A repository inside an ignored folder (a package manager's editable install) is not
     /// the run's work: the worktree goes.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_repository_inside_an_ignored_folder_never_keeps_a_run_worktree() {
         let (_dir, repo) = make_test_repo().await;
         commit_ignore(&repo, ".venv/\n");
@@ -3658,6 +3711,7 @@ mod tests {
     /// The look for a repository kept inside a run's worktree is bounded: past its depth the
     /// worktree is kept, and the reason names the bound.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_walk_past_its_depth_bound_keeps_a_run_worktree_with_the_reason() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "deep", "e9e9e9e9-run", None, None)
@@ -3684,6 +3738,7 @@ mod tests {
     /// part way.
     #[cfg(unix)] // the hook is a POSIX shell command; Windows has no removal depth bound
     #[tokio::test]
+    #[serial_test::parallel]
     async fn an_ignored_folder_deeper_than_the_removal_goes_keeps_a_run_worktree_first() {
         let (_dir, repo) = make_test_repo().await;
         commit_ignore(&repo, "node_modules/\n");
@@ -3724,6 +3779,7 @@ mod tests {
     /// A stray file among git's worktree records (a `.DS_Store`) is no registration: a run's
     /// cleanup still lists the worktrees and removes its own.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_stray_file_among_the_worktree_records_never_blocks_a_run_cleanup() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "stray", "c4c4c4c4-run", None, None)
@@ -3806,6 +3862,7 @@ mod tests {
     /// A stash in a submodule lives only in the worktree's copy of its repository: the run's
     /// worktree is kept.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_stash_in_a_submodule_keeps_a_run_worktree() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "f1f1f1f1-run").await;
@@ -3827,6 +3884,7 @@ mod tests {
     /// KT-1809's rule for a run's submodules: a local tag on a commit no remote branch
     /// reaches keeps the worktree.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_local_tag_on_a_local_submodule_commit_keeps_a_run_worktree() {
         let (_dir, repo) = make_test_repo().await;
         let (ws, _source) = worktree_with_submodule(&repo, "a2a2a2a2-run").await;
@@ -3879,6 +3937,7 @@ mod tests {
 
     /// A ref of the worktree itself goes with it: it holds nothing.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_detached_commit_only_a_worktree_ref_holds_is_kept() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "wt-ref", "9f9f9f9f-run", None, None)
@@ -3897,6 +3956,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn kronn_files_are_not_work_a_stopped_run_keeps() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "artifacts", "55667788-run", None, None)
@@ -3911,6 +3971,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn the_boot_purge_removes_a_worktree_nested_in_a_terminal_run() {
         let (_dir, repo) = make_test_repo().await;
         let ws = Workspace::create(&repo, "pr-review", "65b120da-run", None, None)
@@ -4351,6 +4412,30 @@ mod tests {
                 assert_eq!(resolved.as_deref(), Ok(tip.as_str()), "round {round}");
             }
         }
+    }
+
+    // KT-2280 — a failed fetch quotes none of the remote's credentials, whatever
+    // shape git printed them in.
+    #[tokio::test]
+    async fn a_failed_fetch_quotes_no_remote_credential() {
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        let repo = tempfile::tempdir().unwrap();
+        git_ok(repo.path(), &["init", "-q", "-b", "main"]).await;
+        let url = format!("git://kronn:{SECRET}@127.0.0.1:1/r.git");
+        git_ok(repo.path(), &["remote", "add", "origin", &url]).await;
+        let error = fetch_remote_branch_serialized(
+            repo.path(),
+            "origin",
+            "main",
+            BASE_REF_FETCH_TIMEOUT,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.contains("unable to look up") && !error.contains(SECRET),
+            "{error}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

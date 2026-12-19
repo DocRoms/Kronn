@@ -366,6 +366,17 @@ describe('StepShadowRows — the agent/model menu', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('wf-shadow-rows-twin-agent-menu')).toBeNull();
   });
+
+  it('KT-2327: badges an agent that is not enabled yet, like the step\'s own picker', async () => {
+    renderRows(withShadows(), { needsFullAccess: agent => agent === 'ClaudeCode' });
+    for (const id of ['wf-shadow-rows-twin-agent', 'wf-shadow-rows-add']) {
+      const menu = await open(id);
+      const claude = within(menu).getByRole('group', { name: 'Claude Code' });
+      expect(within(claude).getByTestId('agent-needs-full-access')).toHaveTextContent('agentPicker.needsFullAccess');
+      expect(within(within(menu).getByRole('group', { name: 'Ollama' })).queryByTestId('agent-needs-full-access')).toBeNull();
+      fireEvent.keyDown(document, { key: 'Escape' });
+    }
+  });
 });
 
 describe('StepShadowRows — the merged result', () => {

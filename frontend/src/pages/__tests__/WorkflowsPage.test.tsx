@@ -12,6 +12,7 @@ import {
   skills as skillsApi,
 } from '../../lib/api';
 import { WorkflowsPage } from '../WorkflowsPage';
+import fr from '../../lib/i18n/locales/fr';
 import { expectOnePrimary } from '../../test/onePrimary';
 import { readAutomationLastVisit } from '../../lib/automationNavigation';
 import { useToast } from '../../hooks/useToast';
@@ -369,12 +370,13 @@ describe('WorkflowsPage', () => {
     // Selecting a row on a narrow viewport auto-collapses the list, same as
     // Discussions — the row's detail is what the user asked to see next.
     expect(screen.queryByRole('complementary', { name: 'Automatisation' })).toBeNull();
-    const rail = screen.getByRole('button', { name: 'Ouvrir la liste' });
-    expect(rail).toHaveClass('collection-shell-sidebar-rail');
-    fireEvent.click(rail);
+    // KT-2320 — a phone gets the drawer's opener, the one of every collection, not the desktop rail.
+    const opener = screen.getByRole('button', { name: 'Ouvrir la liste' });
+    expect(opener).toHaveClass('collection-shell-open');
+    fireEvent.click(opener);
     expect(openAutomationActions()).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Fermer la liste' }));
-    expect(screen.getByRole('button', { name: 'Ouvrir la liste' })).toHaveClass('collection-shell-sidebar-rail');
+    expect(screen.getByRole('button', { name: 'Ouvrir la liste' })).toHaveClass('collection-shell-open');
   });
 
   it('KT-1525 — the card of a workflow whose last run left a heavy output names the step', async () => {
@@ -396,7 +398,7 @@ describe('WorkflowsPage', () => {
     const badges = await screen.findAllByTestId('wf-heavy-output-card');
     expect(badges).toHaveLength(1);
     expect(badges[0]).toHaveTextContent('collect_jira');
-    expect(badges[0]).toHaveTextContent('1.1 MB');
+    expect(badges[0]).toHaveTextContent('1,1 Mo');
     expect(badges[0].getAttribute('title')).toMatch(/collect_jira/);
   });
 
@@ -464,11 +466,11 @@ describe('WorkflowsPage', () => {
     expect(screen.queryByRole('button', { name: 'Importer' })).toBeNull();
 
     const dialog = openAutomationActions();
-    expect(await within(dialog).findByRole('button', { name: 'Nouveau Quick API' })).toBeInTheDocument();
+    expect(await within(dialog).findByRole('button', { name: 'Nouvelle action rapide API' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: "Créer avec l'IA" })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Nouveau workflow' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Nouveau prompt' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Nouveau Quick Exec' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Nouveau Quick Prompt' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Nouvelle action rapide CLI' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Importer' })).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -481,8 +483,8 @@ describe('WorkflowsPage', () => {
     expect(screen.queryByRole('dialog', { name: 'Créer ou importer' })).toBeNull();
     expect(primaryAction).toHaveFocus();
 
-    chooseAutomationAction('Nouveau prompt');
-    expect(screen.getByRole('heading', { name: 'Nouveau prompt' })).toBeInTheDocument();
+    chooseAutomationAction('Nouveau Quick Prompt');
+    expect(screen.getByRole('heading', { name: 'Nouveau Quick Prompt' })).toBeInTheDocument();
   });
 
   it('puts the search and its filter button under the title, the chips in a panel it opens, and no bar above the list', async () => {
@@ -673,14 +675,15 @@ describe('WorkflowsPage', () => {
     it('groups by type at first, with an icon and a count per group, then by project, then flat', async () => {
       const { sidebar } = await showLibrary();
       expect(checkedAutomationGroupBy()).toEqual(['Type']);
-      expect(groupHeaders(sidebar)).toEqual(['Workflows 2', 'Quick Prompts 2', 'Quick Execs (CLI) 1']);
+      // KT-2326 — the empty Quick APIs keep their section, with their own empty state.
+      expect(groupHeaders(sidebar)).toEqual(['Workflows 2', 'Quick Prompts 2', 'Actions rapides API 0', 'Actions rapides CLI 1']);
       expect(automationSection('kind:workflows').querySelector('.collection-section-icon svg')).not.toBeNull();
       expect(automationSection('kind:quickPrompts').querySelector('.collection-section-icon svg')).not.toBeNull();
       expect(rows(sidebar)).toEqual([
         'Ouvrir Alpha flow', 'Ouvrir Beta flow', 'Ouvrir Gamma prompt', 'Ouvrir Alpha prompt', 'Ouvrir Delta exec',
       ]);
       // A row says the rest of what it is; the group already says its type.
-      expect(within(automationSection('kind:workflows')).getAllByText(/^Manuel · 1 step$/)).toHaveLength(2);
+      expect(within(automationSection('kind:workflows')).getAllByText(/^Manuel · 1 étape$/)).toHaveLength(2);
 
       chooseAutomationGroupBy('Projet');
       expect(checkedAutomationGroupBy()).toEqual(['Projet']);
@@ -689,13 +692,13 @@ describe('WorkflowsPage', () => {
       expect(within(alphaGroup).getAllByRole('button', { name: /^Ouvrir / }).map(button => button.getAttribute('aria-label')))
         .toEqual(['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']);
       // Out of a type group the row names its type.
-      expect(within(alphaGroup).getByText('Workflows · Manuel · 1 step')).toBeInTheDocument();
+      expect(within(alphaGroup).getByText('Workflows · Manuel · 1 étape')).toBeInTheDocument();
 
       // Flat: one section of every automation, still foldable.
       chooseAutomationGroupBy('Aucun');
       expect(groupHeaders(sidebar)).toEqual(['Tout 5']);
       expect(rows(sidebar)).toHaveLength(5);
-      expect(within(automationSection('none:all')).getAllByText('Workflows · Manuel · 1 step')).toHaveLength(2);
+      expect(within(automationSection('none:all')).getAllByText('Workflows · Manuel · 1 étape')).toHaveLength(2);
     });
 
     it('remembers the grouping between visits, and starts on Type when nothing is remembered', async () => {
@@ -785,7 +788,7 @@ describe('WorkflowsPage', () => {
       const { sidebar, typeOptions } = await showLibrary();
       expect(automationTypeSelect()).toHaveValue('');
       expect(typeOptions()).toEqual([
-        'Tout (5)', 'Workflows (2)', 'Quick Prompts (2)', 'Quick APIs (0)', 'Quick Execs (CLI) (1)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
+        'Tout (5)', 'Workflows (2)', 'Quick Prompts (2)', 'Actions rapides API (0)', 'Actions rapides CLI (1)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
       ]);
 
       await chooseAutomationType('Quick Prompts (2)');
@@ -810,7 +813,7 @@ describe('WorkflowsPage', () => {
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Alpha flow', 'Ouvrir Gamma prompt']));
       // The type counts now read within the pinned ones only.
       expect(typeOptions()).toEqual([
-        'Tout (2)', 'Workflows (1)', 'Quick Prompts (1)', 'Quick APIs (0)', 'Quick Execs (CLI) (0)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
+        'Tout (2)', 'Workflows (1)', 'Quick Prompts (1)', 'Actions rapides API (0)', 'Actions rapides CLI (0)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
       ]);
 
       // + type: only the pinned workflow is left.
@@ -848,7 +851,7 @@ describe('WorkflowsPage', () => {
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Beta flow', 'Ouvrir Gamma prompt', 'Ouvrir Delta exec']));
 
       // + a type with no automation left in that project: the empty list clears it.
-      await chooseAutomationType('Quick APIs (0)');
+      await chooseAutomationType('Actions rapides API (0)');
       expect(rows(sidebar)).toEqual([]);
       fireEvent.click(within(sidebar.querySelector('.ui-empty-state[data-kind="noResult"]') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
       expect(select('Projet')).toHaveValue('');
@@ -1090,7 +1093,7 @@ describe('WorkflowsPage', () => {
 
     // KT-1893 inventory — every feature the Automation rows and groups had
     // before CollectionShell drew them, for the four kinds of the library:
-    //  - Workflow: icon (⚡ on, ○ off), « Manuel · 1 step » plus the last run,
+    //  - Workflow: icon (⚡ on, ○ off), « Manuel · 1 étape » plus the last run,
     //    the run in progress as « En cours », the disabled state as « Désactivé ».
     //  - Quick Prompt: icon, the agent; Quick API: icon, method and endpoint;
     //    Quick Exec: icon, command and output format.
@@ -1132,7 +1135,7 @@ describe('WorkflowsPage', () => {
         expect(icon('One prompt')).toHaveTextContent('💬');
         expect(icon('One api')).toHaveTextContent('🔌');
         expect(icon('One exec')).toHaveTextContent('⌘');
-        expect(within(row('Off flow')).getByText('Manuel · 1 step')).toBeInTheDocument();
+        expect(within(row('Off flow')).getByText('Manuel · 1 étape')).toBeInTheDocument();
         expect(within(row('One api')).getByText('GET · /items')).toBeInTheDocument();
         expect(within(row('One exec')).getByText('aws · JSON')).toBeInTheDocument();
         // The run in progress and the switched-off workflow say so in words.
@@ -1244,7 +1247,7 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} />);
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-    expect(within(automationTypeSelect()).getByRole('option', { name: 'Quick Execs (CLI) (1)' })).toBeInTheDocument();
+    expect(within(automationTypeSelect()).getByRole('option', { name: 'Actions rapides CLI (1)' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     await act(async () => {
       fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir CloudWatch errors' }));
@@ -1265,7 +1268,7 @@ describe('WorkflowsPage', () => {
     // KT-1898 — its run is the header's one primary action.
     expect(within(card as HTMLElement).getByRole('button', { name: 'Tester' }))
       .toHaveAttribute('data-variant', 'primary');
-    expect(screen.getByRole('region', { name: 'Éditeur Quick Exec' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Éditeur d’action rapide CLI' })).toBeInTheDocument();
     expect(screen.getByDisplayValue('CloudWatch errors')).toBeInTheDocument();
   });
 
@@ -1296,7 +1299,7 @@ describe('WorkflowsPage', () => {
 
     // The group of the open automation folds like any other (KT-921): the
     // automation itself stays open in the main column.
-    const execsGroup = within(firstSidebar).getByRole('button', { name: 'Quick Execs (CLI) 1' });
+    const execsGroup = within(firstSidebar).getByRole('button', { name: 'Actions rapides CLI 1' });
     fireEvent.click(execsGroup);
     expect(execsGroup).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('heading', { name: 'Shared CLI' })).toBeInTheDocument();
@@ -1320,7 +1323,7 @@ describe('WorkflowsPage', () => {
     const restoredSidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     expect(within(restoredSidebar).getByRole('button', { name: 'Workflows 1' }))
       .toHaveAttribute('aria-expanded', 'false');
-    expect(within(restoredSidebar).getByRole('button', { name: 'Quick Execs (CLI) 1' }))
+    expect(within(restoredSidebar).getByRole('button', { name: 'Actions rapides CLI 1' }))
       .toHaveAttribute('aria-expanded', 'false');
     expect(await screen.findByRole('heading', { name: 'Shared CLI' })).toBeInTheDocument();
   });
@@ -1357,6 +1360,29 @@ describe('WorkflowsPage', () => {
     expect(screen.getByTestId('workflow-detail-pane')).toBeInTheDocument();
   });
 
+  it('opens a link to a workflow on a phone on that workflow, the list closed behind its opener (KT-2320)', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const summary = {
+      id: 'wf-linked', name: 'Linked workflow', project_id: null, project_name: null,
+      trigger_type: 'manual', step_count: 0, misconfigured_step_count: 0, unsafe_step_count: 0,
+      enabled: true, pinned: false, last_run: null, created_at: '2026-01-01T00:00:00Z',
+    } as WorkflowSummary;
+    mockWorkflowsApi.list.mockResolvedValueOnce([summary]);
+    mockWorkflowsApi.get.mockResolvedValueOnce({
+      id: summary.id, name: summary.name, project_id: null,
+      trigger: { type: 'Manual' }, steps: [], actions: [],
+      safety: { sandbox: false, max_files: null, max_lines: null, require_approval: false },
+      workspace_config: null, concurrency_limit: null, enabled: true, pinned: false,
+      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    } as Workflow);
+
+    await wrap(<WorkflowsPage projects={[]} selection={{ tab: 'workflows', resourceId: summary.id, runId: null }} />);
+
+    expect(await screen.findByTestId('workflow-detail-pane')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Automatisation' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ouvrir la liste' })).toHaveClass('collection-shell-open');
+  });
+
   it('opens a Quick Prompt editor directly while keeping its command actions', async () => {
     const quickPrompt: QuickPrompt = {
       id: 'qp-summary', name: 'Summarize release', icon: '✍️', description: 'Résumé de livraison',
@@ -1380,6 +1406,8 @@ describe('WorkflowsPage', () => {
     expect(commandBar).not.toBeNull();
     expect(within(commandBar as HTMLElement).getByRole('button', { name: /Comparer/ })).toBeInTheDocument();
     expect(screen.getByDisplayValue('Summarize release')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Changer l'agent ou le mode IA/ })).toHaveLength(1);
+    expect(screen.queryByRole('combobox', { name: /Modèle|Effort de raisonnement/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Modifier Summarize release' })).toBeNull();
 
     await act(async () => {
@@ -1626,7 +1654,7 @@ describe('WorkflowsPage', () => {
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     // One group per type, each pinned resource starred in its row.
     expect(Array.from(sidebar.querySelectorAll('.collection-section'), section => section.getAttribute('data-section-id')))
-      .toEqual(['kind:quickPrompts', 'kind:quickApis', 'kind:quickExecs']);
+      .toEqual(['kind:workflows', 'kind:quickPrompts', 'kind:quickApis', 'kind:quickExecs']);
     const pinned = within(openAutomationFilters()).getByRole('switch', { name: 'Favoris seulement' });
     fireEvent.click(pinned);
     expect(pinned).toBeChecked();
@@ -1756,7 +1784,7 @@ describe('WorkflowsPage', () => {
 
   // ─── Wizard validation errors on summary page ───────────────────────────
 
-  it('shows validation error for missing prompt on summary step (simple mode)', async () => {
+  it('keeps simple mode on the Task page while the prompt is empty, and says why (KT-2325)', async () => {
     await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />
     );
@@ -1769,16 +1797,17 @@ describe('WorkflowsPage', () => {
     const nameInput = screen.getByPlaceholderText('ex: Auto-fix 5xx errors');
     await act(async () => { fireEvent.change(nameInput, { target: { value: 'Test WF' } }); });
 
-    // Navigate to summary step: click "Suivant" 2 times (0→1→2)
+    // « Suivant » twice: Infos → Task, then refused on the empty prompt.
     for (let i = 0; i < 2; i++) {
       const nextBtns = screen.getAllByText(/Suivant/);
       await act(async () => { fireEvent.click(nextBtns[nextBtns.length - 1]); });
     }
 
-    // Should show validation error for missing prompt (step has empty prompt_template)
     await waitFor(() => {
-      expect(document.body.textContent).toContain('Prompt manquant');
+      expect(document.body.textContent).toContain('Décrivez la tâche de l\'agent pour passer à l\'étape suivante.');
     });
+    expect(screen.getByText('Étape 2 sur 3')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('Prompt manquant');
   });
 
   it('disables next button when workflow name is empty on step 0', async () => {
@@ -1878,8 +1907,8 @@ describe('WorkflowsPage', () => {
     const scheduleBtn = screen.getByText(/Sur un planning/);
     await act(async () => { fireEvent.click(scheduleBtn); });
 
-    // Should show frequency picker (the "Tous les" label)
-    expect(document.body.textContent).toContain('Tous les');
+    // Should show frequency picker (the « Toutes les » label, agreed with « minutes »)
+    expect(document.body.textContent).toContain('Toutes les');
 
     // Navigate to step 2 (summary)
     nextBtns = screen.getAllByText(/Suivant/);
@@ -1887,6 +1916,9 @@ describe('WorkflowsPage', () => {
 
     // Summary should show the workflow name and cron info
     expect(document.body.textContent).toContain('Quick Task');
+    // KT-2328 — French agrees « toutes » with « minutes ».
+    expect(document.body.textContent).toMatch(/Toutes les \d+ minutes/);
+    expect(document.body.textContent).not.toMatch(/Tous les \d+ minutes/);
   });
 
   // ─── Inline Stop button on a running workflow card ──────────────────
@@ -1997,7 +2029,7 @@ describe('WorkflowsPage', () => {
     const last = items[items.length - 1];
     expect(last).toHaveTextContent('Supprimer…');
     expect(last).toHaveAttribute('data-destructive', 'true');
-    expect(items.map(item => item.textContent)).toEqual(['Exporter', 'Rafraîchir', 'Supprimer…']);
+    expect(items.map(item => item.textContent)).toEqual(['Dupliquer', 'Exporter', 'Rafraîchir', 'Supprimer…']);
     // No other Delete on the screen: the card grid and the header carry none.
     expect(screen.queryByTestId('wf-delete-wf-del')).toBeNull();
 
@@ -2142,6 +2174,24 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     );
     await waitFor(() => expect(mockWorkflowsApi.get).toHaveBeenCalledWith('wf-games'));
   };
+
+  // fix(ui) — a run opened by its link is listed even when the page hides it
+  // (no change): the title counts it, and the hidden ones no longer do.
+  it('counts a linked run the page left out, as the list shows it', async () => {
+    mockWorkflowsApi.list.mockResolvedValue([summary]);
+    mockWorkflowsApi.get.mockResolvedValue(workflow);
+    mockWorkflowsApi.listRuns.mockResolvedValue([]);
+    mockWorkflowsApi.countRuns.mockImplementation((_id: string, hideNoOp?: boolean) => Promise.resolve(hideNoOp ? 0 : 1));
+    mockWorkflowsApi.getRun.mockResolvedValue({ ...run, outcome: 'no_op' });
+    await wrap(
+      <WorkflowsPage
+        projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
+        selection={{ tab: 'workflows', resourceId: 'wf-games', runId: 'run-7' }}
+      />,
+    );
+    expect(await screen.findByText('Runs (1)')).toBeInTheDocument();
+    expect(screen.queryByText(/Afficher les runs sans changement/)).toBeNull();
+  });
 
   it('deleting one run states how many Artifacts go with it', async () => {
     const confirm = vi.fn(() => false);
@@ -2367,6 +2417,24 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(onSelectionChange).toHaveBeenCalledWith({ tab: 'workflows', resourceId: null, runId: null, editor: 'create' }, 'restore');
   });
 
+  it('opens the wizard on a phone with the list drawer closed, from its address or the list\'s action (KT-2325)', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    await wrap(
+      <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
+        selection={{ tab: 'workflows', resourceId: null, runId: null, editor: 'create' }} />,
+    );
+    expect(screen.getByPlaceholderText('ex: Auto-fix 5xx errors')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Automatisation' })).toBeNull();
+    cleanup();
+
+    // The bare address opens on the list; « Nouveau workflow » from it closes the drawer.
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
+    expect(screen.getByRole('complementary', { name: 'Automatisation' })).toBeInTheDocument();
+    chooseAutomationAction('Nouveau workflow');
+    expect(screen.getByPlaceholderText('ex: Auto-fix 5xx errors')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Automatisation' })).toBeNull();
+  });
+
   it('opens the edit wizard on the workflow its address names, once it is loaded', async () => {
     mockWorkflowsApi.list.mockResolvedValue([labSummary()]);
     mockWorkflowsApi.get.mockResolvedValue(labWorkflow());
@@ -2495,7 +2563,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const tokenA = {};
     const page = await wrap(<WorkflowsPage {...props} selection={{ tab: 'quickPrompts', resourceId: null, runId: null }} addressToken={tokenA} />);
 
-    await chooseAutomationType(/Quick APIs/);
+    await chooseAutomationType(/Actions rapides API/);
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith({ tab: 'quickApis', resourceId: null, runId: null }, 'change'));
     expect(automationTypeSelect()).toHaveValue('quickApis');
 
@@ -2616,7 +2684,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     mockWorkflowsApi.getRun.mockResolvedValue({ ...summary, step_results: [{ ...summary.step_results[0], output: cause }] });
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
       selection={{ tab: 'workflows', resourceId: 'wf-lab', runId: 'run-focused' }} />);
-    expect(await screen.findByText(cause)).toBeInTheDocument();
+    expect(await screen.findByText(cause.replace(/`/g, ''))).toBeInTheDocument();
     expect(mockWorkflowsApi.getRun).toHaveBeenCalledTimes(1);
   });
 
@@ -2811,6 +2879,164 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     }
   });
 
+  // KT-2323 — refused before its run existed: the toast names the step and the agent, links to the
+  // agents, and no « Run terminé — Échec » stands for a run that never was.
+  it('a launch refused for its agents names the step, links to the agents and shows no failed run', async () => {
+    mockWorkflowsApi.triggerStream.mockClear();
+    mockWorkflowsApi.list.mockResolvedValue([labSummary()]);
+    mockWorkflowsApi.get.mockResolvedValue(labWorkflow({
+      variables: [],
+      steps: [
+        { name: 'step-1', agent: 'Codex', prompt_template: 'Review the PR', mode: { type: 'Normal' } } as never,
+      ],
+    } as Partial<Workflow>));
+    mockWorkflowsApi.listRuns.mockResolvedValue([]);
+    mockWorkflowsApi.triggerStream.mockImplementation(
+      async (_id: string, _s: unknown, _d: unknown, _done: unknown, onError: (e: string) => void) => {
+        onError('agents_unavailable:[{"step":"step-1","position":1,"agent":"Codex","reviewer":false}]');
+      },
+    );
+    const toast = vi.fn();
+    const onNavigateSettingsAnchor = vi.fn();
+
+    await wrap(
+      <WorkflowsPage
+        projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} toast={toast}
+        agentStates={[{ agent_type: 'Codex', installed: false, runtime_available: false, enabled: true }]}
+        onNavigateSettingsAnchor={onNavigateSettingsAnchor}
+        selection={{ tab: 'workflows', resourceId: 'wf-lab', runId: null }}
+      />,
+    );
+    await act(async () => { fireEvent.click(screen.getAllByText('Lancer')[0]); });
+
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    const [msg, kind, options] = toast.mock.calls[0];
+    expect(kind).toBe('error');
+    expect(msg).toBe('Workflow non lancé, aucun run n’a été créé. Étape 1 : Codex n’est pas installé sur cette machine.');
+    options.action.onSelect(() => {});
+    expect(onNavigateSettingsAnchor).toHaveBeenCalledWith('settings-agent-config');
+    expect(screen.queryByText(/Run terminé/)).toBeNull();
+  });
+
+  // KT-2386 (round 4) — the connection broke, not the run: no « Échec », and the run list reloads.
+  it.each([
+    ['with its run id, says Kronn keeps running it', 'run-1', 'stream.runLost', 'info'],
+    ['before its run id, says the start was not confirmed', null, 'stream.launchLost', 'error'],
+  ] as const)('a launch whose connection is lost %s, never that it failed', async (_case, runId, key, kind) => {
+    mockWorkflowsApi.triggerStream.mockClear();
+    mockWorkflowsApi.list.mockResolvedValue([labSummary()]);
+    mockWorkflowsApi.get.mockResolvedValue(labWorkflow({
+      variables: [],
+      steps: [{ name: 'step-1', agent: 'ClaudeCode', prompt_template: 'Review the PR', mode: { type: 'Normal' } } as never],
+    } as Partial<Workflow>));
+    mockWorkflowsApi.listRuns.mockResolvedValue([]);
+    mockWorkflowsApi.getRun.mockResolvedValue(null);
+    mockWorkflowsApi.triggerStream.mockImplementation(async (
+      _id: string, _s: unknown, _d: unknown, _done: unknown,
+      onError: (e: string, refusal?: unknown, lost?: { runId: string | null }) => void,
+      _signal: unknown, _variables: unknown, _progress: unknown, onRunStart: (runId: string) => void,
+    ) => {
+      if (runId) onRunStart(runId);
+      onError(fr[key], undefined, { runId });
+    });
+    const toast = vi.fn();
+
+    await wrap(
+      <WorkflowsPage
+        projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} toast={toast}
+        selection={{ tab: 'workflows', resourceId: 'wf-lab', runId: null }}
+      />,
+    );
+    const runListReads = mockWorkflowsApi.listRuns.mock.calls.length;
+    await act(async () => { fireEvent.click(screen.getAllByText('Lancer')[0]); });
+
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(toast.mock.calls[0].slice(0, 2)).toEqual([fr[key], kind]);
+    expect(screen.queryByText(/Run terminé/)).toBeNull();
+    await waitFor(() => expect(mockWorkflowsApi.listRuns.mock.calls.length).toBeGreaterThan(runListReads));
+  });
+
+  // Round 6 — a lost launch opens its run by id: a no-op run the list folds is shown all the same.
+  it('a lost launch shows its run even when the list folds it as a no-op', async () => {
+    mockWorkflowsApi.triggerStream.mockClear();
+    mockWorkflowsApi.list.mockResolvedValue([labSummary()]);
+    mockWorkflowsApi.get.mockResolvedValue(labWorkflow({
+      variables: [],
+      steps: [{ name: 'step-1', agent: 'ClaudeCode', prompt_template: 'Review the PR', mode: { type: 'Normal' } } as never],
+    } as Partial<Workflow>));
+    mockWorkflowsApi.listRuns.mockResolvedValue([]);
+    mockWorkflowsApi.countRuns.mockImplementation((_id: string, hideNoOp?: boolean) => Promise.resolve(hideNoOp ? 0 : 1));
+    mockWorkflowsApi.getRun.mockResolvedValue({
+      id: 'run-1', workflow_id: 'wf-lab', status: 'Success', outcome: 'no_op', trigger_context: null, step_results: [],
+      tokens_used: 0, shadow_tokens_used: 0, workspace_path: null, started_at: '2026-12-01T10:00:00Z',
+      finished_at: '2026-12-01T10:01:00Z', run_type: 'linear', produced_branches: [],
+    });
+    mockWorkflowsApi.triggerStream.mockImplementation(async (
+      _id: string, _s: unknown, _d: unknown, _done: unknown,
+      onError: (e: string, refusal?: unknown, lost?: { runId: string | null }) => void,
+      _signal: unknown, _variables: unknown, _progress: unknown, onRunStart: (runId: string) => void,
+    ) => {
+      onRunStart('run-1');
+      onError(fr['stream.runLost'], undefined, { runId: 'run-1' });
+    });
+
+    await wrap(
+      <WorkflowsPage
+        projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} toast={vi.fn()}
+        selection={{ tab: 'workflows', resourceId: 'wf-lab', runId: null }}
+      />,
+    );
+    expect(await screen.findByText('Runs (0)')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getAllByText('Lancer')[0]); });
+
+    await waitFor(() => expect(mockWorkflowsApi.getRun).toHaveBeenCalledWith('wf-lab', 'run-1'));
+    expect(await screen.findByText('Runs (1)')).toBeInTheDocument();
+    mockWorkflowsApi.countRuns.mockResolvedValue(0);
+  });
+
+  // Round 5 — the server closes a stream its runner ended silently with the run's saved state:
+  // a failure says why, a cancellation says so, neither says Kronn keeps running it.
+  it.each([
+    ['a failure shows its reason', 'error'],
+    ['a cancellation says the run was cancelled', 'cancelled'],
+  ] as const)('a launch the server closes with the saved run: %s', async (_case, ending) => {
+    mockWorkflowsApi.triggerStream.mockClear();
+    mockWorkflowsApi.list.mockResolvedValue([labSummary()]);
+    mockWorkflowsApi.get.mockResolvedValue(labWorkflow({
+      variables: [],
+      steps: [{ name: 'step-1', agent: 'ClaudeCode', prompt_template: 'Review the PR', mode: { type: 'Normal' } } as never],
+    } as Partial<Workflow>));
+    mockWorkflowsApi.listRuns.mockResolvedValue([]);
+    mockWorkflowsApi.triggerStream.mockImplementation(async (
+      _id: string, _s: unknown, _d: unknown,
+      onRunDone: (data: { status: string }) => void,
+      onError: (e: string) => void,
+      _signal: unknown, _variables: unknown, _progress: unknown, onRunStart: (runId: string) => void,
+    ) => {
+      onRunStart('run-1');
+      if (ending === 'error') onError('Workflow run aborted: the pin was refused');
+      else onRunDone({ status: 'Cancelled' });
+    });
+    const toast = vi.fn();
+
+    await wrap(
+      <WorkflowsPage
+        projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} toast={toast}
+        selection={{ tab: 'workflows', resourceId: 'wf-lab', runId: null }}
+      />,
+    );
+    await act(async () => { fireEvent.click(screen.getAllByText('Lancer')[0]); });
+
+    if (ending === 'error') {
+      await waitFor(() => expect(toast).toHaveBeenCalled());
+      expect(toast.mock.calls[0].slice(0, 2)).toEqual(['Le run s’est arrêté sur une erreur : the pin was refused', 'error']);
+    } else {
+      expect(await screen.findByText(/Run terminé — Annulé/)).toBeInTheDocument();
+      expect(toast).not.toHaveBeenCalled();
+    }
+    expect(screen.queryByText(fr['stream.runLost'])).toBeNull();
+  });
+
   it('carte désactivée : Lancer est inerte MAIS porte le tooltip explicatif', async () => {
     mockWorkflowsApi.list.mockResolvedValue([labSummary({ enabled: false })]);
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
@@ -2954,7 +3180,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     // explicitly so this regression test keeps asserting the inline editor
     // surface instead of depending on a globally unique accessible name.
     const previewPanel = screen.getByRole('tabpanel', { name: 'Aperçu' });
-    fireEvent.click(within(previewPanel).getByLabelText(/Changer l'agent ou le mode IA du step « prnum »/i));
+    fireEvent.click(within(previewPanel).getByLabelText(/Changer l'agent ou le mode IA de l'étape « prnum »/i));
     await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Codex · Avancé' })); });
 
     await waitFor(() => expect(mockWorkflowsApi.update).toHaveBeenCalledTimes(1));
@@ -3142,7 +3368,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   });
 
   it('lists the secrets an export masked before the import is confirmed', async () => {
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />
     );
     chooseAutomationAction('Importer');
@@ -3157,12 +3383,40 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const file = new File([content], 'masked.kronn-qa.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
     await act(async () => {
-      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [file] } });
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [file] } });
     });
     const note = await screen.findByTestId('import-redacted-fields');
     expect(note).toHaveTextContent('Secrets retirés de ce fichier');
-    expect(note).toHaveTextContent('Quick API « Masked QA » : api_headers.Authorization');
+    // KT-2329 — a readable name, the raw path kept as a tooltip.
+    expect(note).toHaveTextContent('Action rapide API « Masked QA » : En-tête Authorization');
+    expect(note).not.toHaveTextContent('api_headers');
+    expect(within(note).getByTitle('api_headers.Authorization')).toBeInTheDocument();
     expect(quickApisApi.importQa).not.toHaveBeenCalled();
+  });
+
+  it('KT-2329 — names a masked webhook URL by its step, not by its path', async () => {
+    await wrap(
+      <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />
+    );
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({
+      kind: 'kronn.workflow',
+      version: 4,
+      workflow: { name: 'Daily', steps: [{ name: 'Notify' }] },
+      redacted_fields: [
+        { kind: 'workflow_step', resource_id: 'wf-1', name: 'Daily › Notify', field: 'notify_config.url' },
+        { kind: 'workflow_step', resource_id: 'wf-1', name: 'Daily › Notify', field: 'custom.unknown' },
+      ],
+    });
+    const file = new File([content], 'daily.kronn-workflow.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [file] } });
+    });
+    const items = within(await screen.findByTestId('import-redacted-fields')).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent('Étape « Daily › Notify » : URL de notification');
+    expect(items[0]).toHaveAttribute('title', 'notify_config.url');
+    expect(items[1]).toHaveTextContent('Étape « Daily › Notify » : custom.unknown');
   });
 
   it('offers AI-assisted creation and global JSON import from the Quick APIs tab', async () => {
@@ -3170,7 +3424,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     vi.mocked(discussionsApi.create).mockResolvedValueOnce({ id: 'disc-qa-architect' } as never);
     vi.mocked(quickApisApi.importQa).mockResolvedValueOnce({ id: 'qa-imported' } as never);
 
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage
         projects={[]}
         installedAgentTypes={['ClaudeCode']}
@@ -3178,7 +3432,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
         onNavigateDiscussion={onNavigateDiscussion}
       />
     );
-    await chooseAutomationType(/Quick APIs \(0\)/);
+    await chooseAutomationType(/Actions rapides API \(0\)/);
 
     const actionDialog = openAutomationActions();
     expect(within(actionDialog).getByRole('button', { name: 'Importer' })).toHaveAttribute(
@@ -3191,7 +3445,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
 
     await waitFor(() => expect(discussionsApi.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: 'Architecte de Quick API',
+        title: 'Architecte d’action rapide API',
         initial_prompt: expect.stringContaining('qa_create_draft'),
         skill_ids: [],
         tier: 'reasoning',
@@ -3200,8 +3454,8 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(onNavigateDiscussion).toHaveBeenCalledWith('disc-qa-architect');
 
     chooseAutomationAction('Importer');
-    const globalModalTitle = screen.getByRole('heading', { name: 'Importer dans Automation' });
-    const modal = globalModalTitle.closest('.wf-import-modal');
+    const globalModalTitle = screen.getByRole('heading', { name: 'Importer dans Automatisation' });
+    const modal = globalModalTitle.closest('[role="dialog"]');
     expect(modal).not.toBeNull();
     expect(globalModalTitle).toBeInTheDocument();
     expect(screen.getByText(/\.kronn-qa\.json/)).toBeInTheDocument();
@@ -3216,13 +3470,13 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     });
     const file = new File([content], 'imported.kronn-qa.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
     expect(fileInput).not.toBeNull();
     await act(async () => {
       fireEvent.change(fileInput!, { target: { files: [file] } });
     });
     await waitFor(() => expect(screen.getByText('Imported QA')).toBeInTheDocument());
-    expect(screen.getByRole('heading', { name: 'Importer un Quick API' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Importer une action rapide API' })).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(within(modal as HTMLElement).getByRole('button', { name: 'Importer' }));
@@ -3254,7 +3508,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   it('routes Quick Prompt and Quick Exec files through their existing import APIs', async () => {
     vi.mocked(quickPromptsApi.importQp).mockResolvedValueOnce({ id: 'qp-imported' } as never);
     vi.mocked(quickExecsApi.import).mockResolvedValueOnce({ id: 'qe-imported' } as never);
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
     );
 
@@ -3263,11 +3517,11 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       const file = new File([content], filename, { type: 'application/json' });
       Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
       await act(async () => {
-        fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+        fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
           target: { files: [file] },
         });
       });
-      const modal = screen.getByRole('heading', { name: expectedTitle }).closest('.wf-import-modal');
+      const modal = screen.getByRole('heading', { name: expectedTitle }).closest('[role="dialog"]');
       await act(async () => {
         fireEvent.click(within(modal as HTMLElement).getByRole('button', { name: 'Importer' }));
       });
@@ -3285,19 +3539,117 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const qeContent = JSON.stringify({
       kind: 'kronn.quick_exec', quick_exec: { name: 'Imported exec', variables: [] },
     });
-    await importFile(qeContent, 'exec.json', 'Importer un Quick Exec');
+    await importFile(qeContent, 'exec.json', 'Importer une action rapide CLI');
     await waitFor(() => expect(quickExecsApi.import).toHaveBeenCalledWith({
       content: qeContent,
       project_id: null,
     }));
   });
 
+  // KT-2329 — a Quick Prompt file named as an existing one: the drawer warns, as for a workflow,
+  // and the import creates it under the free name it offers, never a silent duplicate.
+  it('warns of a Quick Prompt name already taken and imports under the free name it offers', async () => {
+    const existing: QuickPrompt = {
+      id: 'qp-existing', name: 'Digest', icon: '🧪', description: '', pinned: false,
+      prompt_template: 'Test', variables: [], agent: 'ClaudeCode', project_id: null,
+      skill_ids: [], profile_ids: [], directive_ids: [], tier: 'default', agent_settings: null,
+      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    };
+    // Once: the tests after this one read their own lists.
+    vi.mocked(quickPromptsApi.list).mockResolvedValueOnce([existing]);
+    vi.mocked(quickPromptsApi.importQp).mockResolvedValueOnce({ id: 'qp-imported' } as never);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({
+      kind: 'kronn.quick_prompt', version: 1, quick_prompt: { name: 'Digest', prompt_template: 'Résume {{x}}', variables: [] },
+    });
+    const file = new File([content], 'digest.kronn-qp.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [file] } });
+    });
+    const modal = screen.getByRole('heading', { name: 'Importer un Quick Prompt' }).closest('[role="dialog"]') as HTMLElement;
+    const note = within(modal).getByTestId('import-name-taken');
+    expect(note).toHaveTextContent('Un Quick Prompt porte déjà ce nom : il sera importé sous le nom ci-dessous.');
+    const name = within(note).getByRole('textbox', { name: 'Nom du Quick Prompt importé' });
+    expect(name).toHaveValue('Digest (2)');
+    fireEvent.change(name, { target: { value: 'Digest — équipe' } });
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer' }));
+    });
+    await waitFor(() => expect(quickPromptsApi.importQp).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse(vi.mocked(quickPromptsApi.importQp).mock.calls[0][0].content);
+    expect(sent).toEqual({
+      kind: 'kronn.quick_prompt', version: 1, quick_prompt: { name: 'Digest — équipe', prompt_template: 'Résume {{x}}', variables: [] },
+    });
+  });
+
+  // KT-2329 (review) — the name typed in place of a taken one is checked too, for each kind,
+  // and an action rapide API or CLI is imported under the free name the user chose.
+  const stamp = { created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
+  it.each([
+    {
+      kind: 'Quick Prompt', title: 'Importer un Quick Prompt', field: 'quick_prompt', label: 'Nom du Quick Prompt importé',
+      seed: () => vi.mocked(quickPromptsApi.list).mockResolvedValueOnce(['Digest', 'Digest — équipe'].map((name, i) => ({
+        id: `qp-${i}`, name, icon: '🧪', description: '', pinned: false, prompt_template: 'x', variables: [], agent: 'ClaudeCode',
+        project_id: null, skill_ids: [], profile_ids: [], directive_ids: [], tier: 'default', agent_settings: null, ...stamp,
+      }) as QuickPrompt)),
+      importer: () => vi.mocked(quickPromptsApi.importQp),
+    },
+    {
+      kind: 'action rapide API', title: 'Importer une action rapide API', field: 'quick_api', label: 'Nom de l’action rapide API importée',
+      seed: () => vi.mocked(quickApisApi.list).mockResolvedValueOnce(['Digest', 'Digest — équipe'].map((name, i) => ({
+        id: `qa-${i}`, name, icon: '🔌', description: '', project_id: null, api_plugin_slug: 'demo', api_config_id: 'cfg',
+        api_endpoint_path: '/items', variables: [], profile_ids: [], directive_ids: [], pinned: false, ...stamp,
+      }) as QuickApi)),
+      importer: () => vi.mocked(quickApisApi.importQa),
+    },
+    {
+      kind: 'action rapide CLI', title: 'Importer une action rapide CLI', field: 'quick_exec', label: 'Nom de l’action rapide CLI importée',
+      seed: () => vi.mocked(quickExecsApi.list).mockResolvedValueOnce(['Digest', 'Digest — équipe'].map((name, i) => ({
+        id: `qe-${i}`, name, icon: '⌘', description: '', pinned: false, project_id: null, command: 'aws', args: [],
+        timeout_secs: 30, output_format: 'json', variables: [], ...stamp,
+      }) as QuickExec)),
+      importer: () => vi.mocked(quickExecsApi.import),
+    },
+  ])('refuses a typed $kind name that is taken too, then imports under a free one', async ({ title, field, label, seed, importer }) => {
+    seed();
+    importer().mockResolvedValueOnce({ id: 'imported' } as never);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({ kind: `kronn.${field}`, version: 1, [field]: { name: 'Digest', variables: [] } });
+    const file = new File([content], 'digest.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [file] } });
+    });
+    const modal = screen.getByRole('heading', { name: title }).closest('[role="dialog"]') as HTMLElement;
+    const note = within(modal).getByTestId('import-name-taken');
+    const name = within(note).getByRole('textbox', { name: label });
+    expect(name).toHaveValue('Digest (2)');
+    expect(within(note).queryByTestId('import-name-still-taken')).toBeNull();
+    for (const taken of ['Digest', ' Digest — équipe ']) {
+      fireEvent.change(name, { target: { value: taken } });
+      expect(within(note).getByTestId('import-name-still-taken')).toHaveTextContent('Ce nom est pris aussi : choisissez-en un autre.');
+      expect(name).toHaveAttribute('aria-invalid', 'true');
+      const confirm = within(modal).getByRole('button', { name: 'Importer' });
+      expect(confirm).toBeDisabled();
+      await act(async () => { fireEvent.click(confirm); });
+      expect(importer()).not.toHaveBeenCalled();
+    }
+    fireEvent.change(name, { target: { value: 'Digest — nuit' } });
+    expect(within(note).queryByTestId('import-name-still-taken')).toBeNull();
+    await act(async () => { fireEvent.click(within(modal).getByRole('button', { name: 'Importer' })); });
+    await waitFor(() => expect(importer()).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(importer().mock.calls[0][0].content)[field]).toEqual({ name: 'Digest — nuit', variables: [] });
+  });
+
   it('shows explicit errors for invalid and ambiguous Automation exports', async () => {
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
     );
     chooseAutomationAction('Importer');
-    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
 
     const invalidContent = JSON.stringify({ kind: 'kronn.unknown', item: {} });
     const invalidFile = new File([invalidContent], 'invalid.json', { type: 'application/json' });
@@ -3338,6 +3690,18 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(screen.getByTestId('pending-approval-badge')).toHaveTextContent("2 lignes en attente d'approbation");
   });
 
+  // Round 3 (B1) — a disabled sub-workflow is no line awaiting approval: it has its own badge.
+  it('counts a disabled sub-workflow apart from the lines awaiting approval', async () => {
+    mockWorkflowsApi.list.mockResolvedValueOnce([{
+      id: 'wf-parent', name: 'Parent', project_id: null, project_name: null, trigger_type: 'manual',
+      step_count: 2, enabled: true, pinned: false, last_run: null, created_at: '2026-01-01T00:00:00Z',
+      human_approval_count: 0, disabled_child_count: 2,
+    }]);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
+    expect(await screen.findByTestId('disabled-child-badge')).toHaveTextContent('2 sous-workflows désactivés');
+    expect(screen.queryByTestId('pending-approval-badge')).toBeNull();
+  });
+
   it('KT-2212 — says which activations the banner waits for, and drops it once the page gives them', async () => {
     const summary: WorkflowSummary = {
       id: 'wf-qe', name: 'Collecte agent', project_id: null, project_name: null, trigger_type: 'manual',
@@ -3347,7 +3711,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const blocker = {
       workflow_id: 'wf-qe', workflow_name: 'Collecte agent', step: 'collect', on_failure: false,
       kind: 'human_approval' as const, phase: 'source', source_alias: 'a', reason: 'unmodelled_program',
-      message: 'Quick Exec « Compter » en attente d’activation', action: '', human_only: true,
+      message: 'Action rapide CLI « Compter » en attente d’activation', action: '', human_only: true,
       quick_exec: { id: 'qe-count', name: 'Compter', source_alias: 'a', program: 'wc' },
     };
     // What waits is read from the server: it changes only once the activation is sent.
@@ -3403,7 +3767,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   });
 
   it('previews a workflow import as disabled, with its trigger and Exec steps', async () => {
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
     );
     chooseAutomationAction('Importer');
@@ -3420,12 +3784,12 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const file = new File([content], 'workflow.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
     await act(async () => {
-      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
         target: { files: [file] },
       });
     });
     expect(await screen.findByTestId('import-disabled-note')).toHaveTextContent(/importé désactivé/);
-    expect(screen.getByText('Cron — * * * * *')).toBeInTheDocument();
+    expect(screen.getByText('* * * * *').parentElement).toHaveTextContent('Déclencheur : Planifié — * * * * *');
     expect(screen.getByText('bash')).toBeInTheDocument();
   });
 
@@ -3439,7 +3803,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const activated = vi.fn();
     window.addEventListener('kronn:pages-activated', activated, { once: true });
 
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
     );
     chooseAutomationAction('Importer');
@@ -3452,11 +3816,11 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const file = new File([content], 'workflow.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
     await act(async () => {
-      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
         target: { files: [file] },
       });
     });
-    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal');
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('[role="dialog"]');
     await act(async () => {
       fireEvent.click(within(modal as HTMLElement).getByRole('button', { name: 'Importer' }));
     });
@@ -3476,7 +3840,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       <WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never]} installedAgentTypes={[]} agentAccess={fullConfig}
         pendingBundleImport={origin} onPendingBundleImportConsumed={consumed} />,
     );
-    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('.wf-import-modal') as HTMLElement;
+    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('[role="dialog"]') as HTMLElement;
     expect(projectsApi.repositoryBundleContent).toHaveBeenCalledWith('p-alpha', origin.path);
     expect(consumed).toHaveBeenCalledOnce();
     expect(within(modal).getByText('Nightly')).toBeInTheDocument();
@@ -3498,7 +3862,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
         installedAgentTypes={[]} agentAccess={fullConfig}
         pendingBundleImport={{ ...origin, update_copy: 'overwrite' }} onPendingBundleImportConsumed={vi.fn()} />,
     );
-    const modal = (await screen.findByRole('heading', { name: 'Mettre à jour depuis le dépôt' })).closest('.wf-import-modal') as HTMLElement;
+    const modal = (await screen.findByRole('heading', { name: 'Mettre à jour depuis le dépôt' })).closest('[role="dialog"]') as HTMLElement;
     expect(within(modal).getByTestId('import-update-project')).toHaveTextContent('Alpha');
     expect(within(modal).queryByRole('combobox')).not.toBeInTheDocument();
     expect(within(modal).queryByRole('button', { name: /Choisir un autre fichier/ })).not.toBeInTheDocument();
@@ -3532,7 +3896,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       enabled: false, pinned: false, last_run: null, created_at: '2026-01-01T00:00:00Z',
     } as WorkflowSummary;
     mockWorkflowsApi.list.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve([row]), 80)));
-    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('.wf-import-modal') as HTMLElement;
+    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('[role="dialog"]') as HTMLElement;
     await act(async () => {
       fireEvent.click(within(modal).getByRole('button', { name: 'Importer' }));
     });
@@ -3551,7 +3915,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       <WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never, { id: 'p-beta', name: 'Beta' } as never]}
         installedAgentTypes={[]} agentAccess={fullConfig} pendingBundleImport={origin} onPendingBundleImportConsumed={vi.fn()} />,
     );
-    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('.wf-import-modal') as HTMLElement;
+    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('[role="dialog"]') as HTMLElement;
     expect(within(modal).getByText('?')).toBeInTheDocument();
     fireEvent.change(within(modal).getByRole('combobox'), { target: { value: 'p-beta' } });
     await act(async () => {
@@ -3581,7 +3945,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
       pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
     });
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
     );
     chooseAutomationAction('Importer');
@@ -3589,7 +3953,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const file = new File([content], 'workflow.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
     await act(async () => {
-      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
         target: { files: [file] },
       });
     });
@@ -3605,7 +3969,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const choice = within(skills).getByRole('combobox');
     expect(choice).toHaveValue('create_copy');
     fireEvent.change(choice, { target: { value: 'use_existing' } });
-    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal');
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('[role="dialog"]');
     await act(async () => {
       fireEvent.click(within(modal as HTMLElement).getByRole('button', { name: 'Importer' }));
     });
@@ -3639,7 +4003,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
       pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
     });
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
     );
     chooseAutomationAction('Importer');
@@ -3647,7 +4011,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const file = new File([content], 'workflow.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
     await act(async () => {
-      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
         target: { files: [file] },
       });
     });
@@ -3657,7 +4021,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(within(block).getByText('2 étapes de « Reviews »')).toBeInTheDocument();
     expect(within(block).getByText('Seule connexion GitHub ici, choisie d’office')).toBeInTheDocument();
     expect(within(block).getByRole('link', { name: 'Configurer Atlassian' })).toHaveAttribute('href', '/plugins');
-    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal') as HTMLElement;
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('[role="dialog"]') as HTMLElement;
     await act(async () => {
       fireEvent.click(within(modal).getByRole('button', { name: 'Importer et configurer ensuite' }));
     });
@@ -3714,13 +4078,13 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
         <ToastContainer />
       </>;
     }
-    const { container } = await wrap(<WithToasts />);
+    await wrap(<WithToasts />);
     chooseAutomationAction('Importer');
     const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Reviews', steps: [] } });
     const file = new File([content], 'workflow.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
     await act(async () => {
-      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
         target: { files: [file] },
       });
     });
@@ -3729,7 +4093,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(within(block).getByTestId('import-connection-prompt-default')).toHaveTextContent(sentence);
     expect(within(block).getByTestId('import-connection-none'))
       .toHaveTextContent('Aucune connexion compatible (pour NVIDIA) sur ce Kronn.');
-    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal') as HTMLElement;
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('[role="dialog"]') as HTMLElement;
     await act(async () => {
       fireEvent.click(within(modal).getByRole('button', { name: 'Importer et configurer ensuite' }));
     });
@@ -3749,7 +4113,8 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const previews = mockWorkflowsApi.previewImport.mock.calls.length;
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(mockWorkflowsApi.previewImport.mock.calls.length).toBe(previews);
-    await act(async () => { fireEvent.click(within(modal).getByRole('button', { name: 'Fermer' })); });
+    // The header « × » is named « Fermer » too (KT-2329): the footer one is the last.
+    await act(async () => { fireEvent.click(within(modal).getAllByRole('button', { name: 'Fermer' }).at(-1)!); });
     expect(screen.queryByTestId('import-connection-followups')).not.toBeInTheDocument();
     mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
   });
@@ -3765,7 +4130,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
       pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
     });
-    const { container } = await wrap(
+    await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
     );
     chooseAutomationAction('Importer');
@@ -3773,11 +4138,11 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const file = new File([content], 'workflow.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
     await act(async () => {
-      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
         target: { files: [file] },
       });
     });
-    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal');
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('[role="dialog"]');
     const confirm = within(modal as HTMLElement).getByRole('button', { name: 'Importer' });
     // Both clicks land before React re-renders the disabled button.
     act(() => {
@@ -3819,8 +4184,8 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const { container } = await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />
     );
-    await chooseAutomationType(/Quick APIs \(3\)/);
-    fireEvent.change(screen.getByLabelText('Trier les Quick APIs'), {
+    await chooseAutomationType(/Actions rapides API \(3\)/);
+    fireEvent.change(screen.getByLabelText('Trier les actions rapides API'), {
       target: { value: 'endpoint' },
     });
 
@@ -3848,7 +4213,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(screen.getByRole('button', { name: 'Rétablir l’ordre par défaut' }))
       .toHaveAttribute('aria-pressed', 'true');
 
-    fireEvent.change(screen.getByLabelText('Filtrer les Quick APIs par API'), {
+    fireEvent.change(screen.getByLabelText('Filtrer les actions rapides API par API'), {
       target: { value: 'jira' },
     });
     expect(rowOrder()).toEqual([
@@ -3961,7 +4326,7 @@ describe('Quick item details share the detail header (KT-1898)', () => {
 
     const items = await menuOf(card);
     expect(items.map(item => item.textContent)).toEqual([
-      'Lancer en batch', 'Améliorer ce QP avec l\'IA', 'Exporter ce Quick Prompt', 'Supprimer…',
+      'Lancer en lot', 'Améliorer ce QP avec l\'IA', 'Dupliquer', 'Exporter ce Quick Prompt', 'Supprimer…',
     ]);
     expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
     await act(async () => { fireEvent.click(items[items.length - 1]); });

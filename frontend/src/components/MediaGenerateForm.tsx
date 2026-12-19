@@ -7,6 +7,7 @@
 // had configured.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, ArrowDown, Clapperboard, Image as ImageIcon, Loader2, Paperclip, Sparkles, X } from 'lucide-react';
+import type { MediaRetry } from '../lib/mediaRunResult';
 import { media, discussions as discussionsApi } from '../lib/api';
 import { Dropdown, type DropdownOption } from './Dropdown';
 import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect';
@@ -105,8 +106,7 @@ export function MediaGenerateForm({
   onImageAttached,
   initialSlotKey,
   initialReference,
-  initialPrompt,
-  initialModality,
+  retry,
 }: {
   /** Existing room, or a creator used by the New discussion media entry. */
   discussionId?: string;
@@ -129,25 +129,23 @@ export function MediaGenerateForm({
    * slot and keep its current image attached while this form loads again. */
   initialSlotKey?: string;
   initialReference?: { assetId: string; mode: MediaReferenceMode } | null;
-  /** KT-1214 — a failed generation relaunched from its bubble: its prompt, and
-   * the first source of its modality unless a slot is named. */
-  initialPrompt?: string;
-  initialModality?: MediaModality;
+  /** Restore the original generation without silently changing its provider. */
+  retry?: MediaRetry;
 }) {
   const tp = usePlural(t);
   const slots = useMemo(() => slotsOf(connections), [connections]);
   const [selectedKey, setSelectedKey] = useState<string>('');
-  const [prompt, setPrompt] = useState(initialPrompt ?? '');
+  const [prompt, setPrompt] = useState(retry?.prompt ?? '');
   // What the operator picked, which the model in front of them may not accept.
   // `null` means "never chose", so the model's own default applies.
-  const [storedDuration, setStoredDuration] = useState<number | null>(null);
-  const [storedResolution, setStoredResolution] = useState<string | null>(null);
-  const [storedRatio, setStoredRatio] = useState<string | null>(null);
+  const [storedDuration, setStoredDuration] = useState<number | null>(retry?.requested?.duration_secs ?? null);
+  const [storedResolution, setStoredResolution] = useState<string | null>(retry?.requested?.resolution ?? null);
+  const [storedRatio, setStoredRatio] = useState<string | null>(retry?.requested?.aspect_ratio ?? null);
   // Checked by default because that is what the providers already do when
   // nothing is sent. The box makes an existing behaviour visible and
   // switchable — a soundtrack nobody asked for is what got a generation
   // rejected for copyright, with no clue in the request that it existed.
-  const [generateAudio, setGenerateAudio] = useState(true);
+  const [generateAudio, setGenerateAudio] = useState(retry?.requested?.generate_audio ?? true);
   // A viewer handoff is an explicit request to generate FROM a picture.  Keep
   // the capability request's lifecycle separately from its value: `null` can
   // mean either a provider that advertised no envelope or a request that has
@@ -167,7 +165,7 @@ export function MediaGenerateForm({
   // pictures, or none — `reference` below is the part that actually applies.
   const [storedReference, setReference] =
     useState<{ assetIds: string[]; mode: MediaReferenceMode } | null>(() => (
-      initialReference ? { assetIds: [initialReference.assetId], mode: initialReference.mode } : null
+      initialReference ? { assetIds: [initialReference.assetId], mode: initialReference.mode } : retry?.reference ?? null
     ));
   /// Keyed by the picture it belongs to: showing the previous thumbnail while
   /// the new blob loads would be a lie about what is attached. The width is
@@ -199,11 +197,10 @@ export function MediaGenerateForm({
   // catalogue reloads, a connection goes away. Resolving it at render falls
   // back to the first slot in the same pass, where an effect repaired it one
   // render late and made the form flicker through an invalid state.
+  // A retry must never switch from a missing local model to a paid source.
   const selected = slots.find(slot => slot.key === selectedKey)
-    ?? slots.find(slot => slot.key === initialSlotKey)
-    ?? (initialModality ? slots.find(slot => slot.modality === initialModality) : undefined)
-    ?? slots[0]
-    ?? null;
+    ?? slots.find(slot => slot.key === (retry?.slotKey ?? initialSlotKey) && (!retry?.model || slot.model === retry.model))
+    ?? (retry?.slotKey ? null : slots.find(slot => slot.modality === retry?.modality) ?? slots[0] ?? null);
   const activeKey = selected?.key ?? '';
   // The endpoint is addressed by connection and modality, but its answer
   // describes the configured model. Include that model in the identity so a
@@ -239,6 +236,8 @@ export function MediaGenerateForm({
     && capabilityResult.status === 'resolved';
   const capabilities = capabilitiesResolvedForSelected ? capabilityResult.capabilities : null;
 
+  const retryPending = !!retry && !!selected && !capabilitiesResolvedForSelected
+    && (capabilityResult.key !== capabilityKey || capabilityResult.status === 'loading');
   const durations = capabilities?.durations_secs?.length
     ? capabilities.durations_secs
     : FALLBACK_DURATIONS;
@@ -479,7 +478,7 @@ export function MediaGenerateForm({
   }, [initialReferenceKey]);
 
   const submit = useCallback(async () => {
-    if (!selected || !prompt.trim() || busy || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit || submissionInFlightRef.current) return;
+    if (!selected || retryPending || !prompt.trim() || busy || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit || submissionInFlightRef.current) return;
     submissionInFlightRef.current = true;
     setBusy(true);
     setError(null);
@@ -535,7 +534,7 @@ export function MediaGenerateForm({
       submissionInFlightRef.current = false;
       setBusy(false);
     }
-  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, selected]);
+  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, selected]);
 
   if (slots.length === 0) {
     return (
@@ -556,6 +555,11 @@ export function MediaGenerateForm({
         void submit();
       }}
     >
+      {!selected && retry && (
+        <p className="media-generate-reference-warning" role="alert">
+          {t('disc.media.retrySourceUnavailable')}
+        </p>
+      )}
       {/* Configured models, presented like the connection card's AI-mode
           slots: the choice IS the modality. */}
       <div className="media-generate-slots" role="radiogroup" aria-label={t('disc.media.model')}>
@@ -792,13 +796,15 @@ export function MediaGenerateForm({
         />
       </label>
 
-      <p className="media-generate-estimate">
-        {isLocalSource
-          ? t('disc.media.localNoCost')
-          : estimate && estimate.usd !== null && estimate.samples > 0
-            ? tp('disc.media.estimate', estimate.samples, estimate.usd.toFixed(4))
-            : t('disc.media.estimateUnknown')}
-      </p>
+      {selected && (
+        <p className="media-generate-estimate">
+          {isLocalSource
+            ? t('disc.media.localNoCost')
+            : estimate && estimate.usd !== null && estimate.samples > 0
+              ? tp('disc.media.estimate', estimate.samples, estimate.usd.toFixed(4))
+              : t('disc.media.estimateUnknown')}
+        </p>
+      )}
 
       {error && <p className="media-generate-error" role="alert">{error}</p>}
       {launched && (
@@ -807,7 +813,7 @@ export function MediaGenerateForm({
         </p>
       )}
 
-      <button type="submit" className="btn btn-sm" disabled={busy || !prompt.trim() || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit}>
+      <button type="submit" className="btn btn-sm" disabled={!selected || retryPending || busy || !prompt.trim() || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit}>
         {busy
           ? <Loader2 size={13} aria-hidden="true" className="spin" />
           : <Sparkles size={13} aria-hidden="true" />}

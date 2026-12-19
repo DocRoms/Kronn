@@ -36,6 +36,22 @@ pub struct RedactedField {
     pub name: String,
     /// Dotted location, e.g. `api_headers.Authorization` or `args.3`.
     pub field: String,
+    /// A Notify step's URL only: the entry offered to keep it, bound to that
+    /// URL. Followed by `#` and the SHA-256 of the value the user was shown,
+    /// it writes it as typed ([`redact_workflow_keeping`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep: Option<String>,
+    /// A Notify step's URL only: why it cannot be kept. `secret`: it holds a
+    /// credential the export reads in free text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep_refused: Option<String>,
+    /// A Notify step's URL only, kept or not: where it sits
+    /// ([`notify_url_place`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<String>,
 }
 
 const SECRET_HEADERS: &[&str] = &[
@@ -3200,6 +3216,9 @@ impl Scope<'_> {
             resource_id: self.resource_id.to_owned(),
             name: self.name.to_owned(),
             field,
+            keep: None,
+            keep_refused: None,
+            place: None,
         });
     }
 
@@ -3712,6 +3731,77 @@ impl Scope<'_> {
     }
 }
 
+/// A scope that records what it masks and keeps nothing else: the launch
+/// readers below ask only which fields it masked.
+fn reading_scope(found: &mut Vec<RedactedField>) -> Scope<'_> {
+    Scope {
+        kind: "launch",
+        resource_id: "",
+        name: "",
+        found,
+        repository: false,
+        references: false,
+    }
+}
+
+/// KT-2343 — which of a launch's `args` the export masks, read as the export
+/// reads an argv ([`Scope::args`]): `program` first, then every argument.
+pub fn secret_argv_positions(program: Option<&str>, args: &[String]) -> Vec<bool> {
+    let mut found = Vec::new();
+    let mut items: Vec<Value> = args.iter().cloned().map(Value::String).collect();
+    reading_scope(&mut found).args("", program, &mut items);
+    let mut secret = vec![false; args.len()];
+    for field in &found {
+        if let Some(flag) = field
+            .field
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| secret.get_mut(index))
+        {
+            *flag = true;
+        }
+    }
+    secret
+}
+
+/// KT-2343 — whether the export masks a launch's program, read as a command field.
+pub fn secret_command(command: &str) -> bool {
+    let mut found = Vec::new();
+    reading_scope(&mut found).command("", &mut command.to_owned());
+    !found.is_empty()
+}
+
+/// Parts the import preview masked a name on, matched anywhere in it.
+const LAUNCH_SECRET_PARTS: &[&str] = &[
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "passphrase",
+    "apikey",
+    "api-key",
+    "api_key",
+    "auth",
+    "bearer",
+    "credential",
+    "cookie",
+];
+
+/// KT-2343 — a launch argument's name (`--api-key`, `DB_PASS`, `X-Auth`) that
+/// the plugin masker takes for a secret's: [`secret_name`], a part of
+/// [`LAUNCH_SECRET_PARTS`], or a word ending in `key`, `pass`, `pwd` or `pw`.
+/// Wider than the export on purpose: over-masking costs a display only.
+pub fn launch_secret_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    secret_name(name)
+        || LAUNCH_SECRET_PARTS.iter().any(|part| lower.contains(part))
+        || name_words(name).iter().any(|word| {
+            ["key", "pass", "pwd", "pw"]
+                .iter()
+                .any(|end| word.ends_with(end))
+        })
+}
+
 /// Each leaf of a JSON value (not an object or an array), in the order
 /// [`JsonTree::from_value`] numbers them, with its dotted path.
 fn each_leaf(value: &mut Value, path: &str, visit: &mut dyn FnMut(String, &mut Value)) {
@@ -4035,6 +4125,263 @@ pub fn redact_workflow<W: Resource<kind::Workflow>>(
     )
 }
 
+/// Where the URL of the Notify step at `index` of the list `steps` (`steps`
+/// or `on_failure`) of `workflow_id` sits.
+pub fn notify_url_place(workflow_id: &str, steps: &str, index: usize) -> String {
+    format!("{workflow_id}.{steps}.{index}.notify_config.url")
+}
+
+/// The entry an export offers to keep `url` at `place`: the place and a tag
+/// of the URL, so an entry offered for one URL never keeps another the step
+/// holds since (steps reordered in another tab, an agent's update). The tag
+/// is keyed by a secret drawn once per process: the file it is written in
+/// cannot confirm a guess of the masked URL.
+fn notify_url_keep(place: &str, url: &str) -> String {
+    let tag = hmac_sha256(keep_key(), &[place.as_bytes(), &[0], url.as_bytes()]);
+    format!("{place}#{}", lower_hex(&tag[..8]))
+}
+
+/// The entry of a `keep` list that keeps `url`: the `offered` entry and the
+/// SHA-256 of the value the user was shown. The URL is kept only when it is
+/// both the one offered and the one shown, which the dialog reads apart.
+fn shown_keep(offered: &str, url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{offered}#{}", lower_hex(&Sha256::digest(url.as_bytes())))
+}
+
+/// The key of the tags of `keep` entries, drawn once per process.
+fn keep_key() -> &'static [u8; 64] {
+    static KEY: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
+    KEY.get_or_init(draw_key)
+}
+
+/// 32 random bytes, zero-padded to the HMAC block.
+fn draw_key() -> [u8; 64] {
+    let mut key = [0u8; 64];
+    key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    key[16..32].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    key
+}
+
+/// HMAC-SHA256 (RFC 2104) of `parts`, one after the other, under `key`.
+fn hmac_sha256(key: &[u8; 64], parts: &[&[u8]]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut inner = Sha256::new().chain_update(key.map(|byte| byte ^ 0x36));
+    for part in parts {
+        inner.update(part);
+    }
+    let outer = Sha256::new()
+        .chain_update(key.map(|byte| byte ^ 0x5c))
+        .chain_update(inner.finalize())
+        .finalize();
+    let mut tag = [0; 32];
+    tag.copy_from_slice(&outer);
+    tag
+}
+
+fn lower_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Why an export refuses its `keep` list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepRefusal {
+    /// An entry names no Notify URL of this export.
+    Unknown,
+    /// An entry was offered for a URL its step no longer holds, or the user
+    /// was shown another: the steps changed while the dialog read them.
+    Changed,
+}
+
+impl std::fmt::Display for KeepRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            KeepRefusal::Unknown => "An entry of `keep` names no notify URL of this export",
+            KeepRefusal::Changed => {
+                "A notify URL to keep is no longer the one offered and shown: read the export again"
+            }
+        })
+    }
+}
+
+impl std::error::Error for KeepRefusal {}
+
+/// The refusal of an export whose workflows are `workflow_ids`, once each
+/// answered the entries of `keep` it holds (`answered`): none when every
+/// entry was answered. A well-formed entry of one of these workflows that
+/// none answered names a URL that changed; any other names nothing.
+pub fn keep_refusal<'a>(
+    keep: &std::collections::BTreeSet<String>,
+    answered: &std::collections::BTreeSet<String>,
+    workflow_ids: impl IntoIterator<Item = &'a str>,
+) -> Option<KeepRefusal> {
+    let ids: Vec<&str> = workflow_ids.into_iter().collect();
+    let mut refusal = None;
+    for entry in keep.difference(answered) {
+        if !ids.iter().any(|id| is_notify_url_keep(entry, id)) {
+            return Some(KeepRefusal::Unknown);
+        }
+        refusal = Some(KeepRefusal::Changed);
+    }
+    refusal
+}
+
+/// Whether `entry` has the form of a `keep` entry of `workflow_id`
+/// ([`shown_keep`]). Read from the end: the workflow's id may hold a `#`.
+fn is_notify_url_keep(entry: &str, workflow_id: &str) -> bool {
+    let Some((offered, shown)) = entry.rsplit_once('#') else {
+        return false;
+    };
+    let Some((place, tag)) = offered.rsplit_once('#') else {
+        return false;
+    };
+    let Some(rest) = place
+        .strip_prefix(workflow_id)
+        .and_then(|rest| rest.strip_prefix('.'))
+    else {
+        return false;
+    };
+    let Some((list, rest)) = rest.split_once('.') else {
+        return false;
+    };
+    let Some(index) = rest.strip_suffix(".notify_config.url") else {
+        return false;
+    };
+    matches!(list, "steps" | "on_failure")
+        && index.parse::<usize>().is_ok_and(|n| n.to_string() == index)
+        && [(tag, 16), (shown, 64)].into_iter().all(|(hex, len)| {
+            hex.len() == len
+                && hex
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+/// [`redact_workflow`], then the URL of each Notify step `keep` names written
+/// back as typed. A Notify URL is masked by default: it can be the credential
+/// itself, and nothing in an address tells. Its listed field gives the entry
+/// offered to keep it, or why it cannot be kept: a URL these readers or the
+/// baseline's mask as free text stays masked. Returns the entries of `keep`
+/// that name a Notify URL of this workflow as it is now, offered and shown
+/// ([`shown_keep`]; [`keep_refusal`] tells the others).
+pub fn redact_workflow_keeping<W: Resource<kind::Workflow>>(
+    workflow: &mut W,
+    keep: &std::collections::BTreeSet<String>,
+    found: &mut Vec<RedactedField>,
+) -> Result<std::collections::BTreeSet<String>, RedactionError> {
+    let (id, name) = (workflow.id().to_owned(), workflow.name().to_owned());
+    let failed = |error| RedactionError {
+        kind: "workflow",
+        name: name.clone(),
+        error,
+    };
+    let original = serde_json::to_value(&*workflow).map_err(failed)?;
+    let before = found.len();
+    redact_workflow(workflow, found)?;
+    // Rollback steps are read after the steps, each list in order.
+    let steps = ["steps", "on_failure"].into_iter().flat_map(|list| {
+        let steps = original.get(list).and_then(Value::as_array);
+        steps
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(move |(index, step)| (list, index, step))
+    });
+    let mut claimed = vec![false; found.len()];
+    let mut kept = Vec::new();
+    let mut answered = std::collections::BTreeSet::new();
+    for (list, index, step) in steps {
+        let notify = step.pointer("/step_type/type").and_then(Value::as_str) == Some("Notify");
+        let Some(url) = step.pointer("/notify_config/url").and_then(Value::as_str) else {
+            continue;
+        };
+        let label = format!(
+            "{name} › {}",
+            step.get("name").and_then(Value::as_str).unwrap_or_default()
+        );
+        // Steps are listed in order: two of the same name, in that order.
+        let listed = (before..found.len()).find(|&at| {
+            let field = &found[at];
+            !claimed[at]
+                && field.kind == "workflow_step"
+                && field.resource_id == id
+                && field.name == label
+                && field.field == "notify_config.url"
+        });
+        let Some(at) = listed else {
+            continue;
+        };
+        claimed[at] = true;
+        // Any other step's URL is claimed in its turn, so a later step of the
+        // same name gets its own row, but it is never offered.
+        if !notify {
+            continue;
+        }
+        let place = notify_url_place(&id, list, index);
+        let entry = notify_url_keep(&place, url);
+        let shown = shown_keep(&entry, url);
+        found[at].place = Some(place);
+        // A URL the free-text readers mask is never offered: an entry asking
+        // for it stays unanswered, and the export is refused.
+        if free_text_masked(url) {
+            found[at].keep_refused = Some("secret".to_owned());
+        } else if keep.contains(&shown) {
+            kept.push((list, index, url.to_owned(), at));
+            answered.insert(shown);
+        } else {
+            found[at].keep = Some(entry);
+        }
+    }
+    if kept.is_empty() {
+        return Ok(answered);
+    }
+    let mut value = serde_json::to_value(&*workflow).map_err(failed)?;
+    for (list, index, url, _) in &kept {
+        if let Some(slot) = value.pointer_mut(&format!("/{list}/{index}/notify_config/url")) {
+            *slot = Value::String(url.clone());
+        }
+    }
+    *workflow = serde_json::from_value(value).map_err(failed)?;
+    let mut listed: Vec<usize> = kept.iter().map(|(_, _, _, at)| *at).collect();
+    listed.sort_unstable();
+    for at in listed.into_iter().rev() {
+        found.remove(at);
+    }
+    Ok(answered)
+}
+
+/// A text alone, read as an export reads a field no rule names.
+#[derive(Clone, Serialize, Deserialize)]
+struct FreeText {
+    id: String,
+    name: String,
+    text: String,
+}
+
+impl Resource<kind::QuickPrompt> for FreeText {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// Whether these readers or the baseline's mask `text` read as free text;
+/// one that cannot be read counts as masked.
+fn free_text_masked(text: &str) -> bool {
+    let mut item = FreeText {
+        id: String::new(),
+        name: String::new(),
+        text: text.to_owned(),
+    };
+    let mut found = Vec::new();
+    match redact_quick_prompt(&mut item, &mut found) {
+        Ok(()) => !found.is_empty() || item.text != text,
+        Err(_) => true,
+    }
+}
+
 pub fn redact_quick_prompt<P: Resource<kind::QuickPrompt>>(
     prompt: &mut P,
     found: &mut Vec<RedactedField>,
@@ -4212,6 +4559,9 @@ fn join_found(
             resource_id: field.resource_id,
             name: field.name,
             field: field.field,
+            keep: None,
+            keep_refused: None,
+            place: None,
         };
         if listed.insert(field.clone()) {
             found.push(field);

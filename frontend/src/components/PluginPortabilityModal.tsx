@@ -4,7 +4,9 @@ import { mcps as mcpsApi } from '../lib/api';
 import { triggerDownload } from '../lib/downloadBlob';
 import { useT } from '../lib/I18nContext';
 import { useToast } from '../hooks/useToast';
-import { userError } from '../lib/userError';
+import { isStrongDeclined } from '../lib/strongConfirm';
+import { rememberSubjectNames } from '../lib/strongActions';
+import { localizedRefusal, userError } from '../lib/userError';
 import { pluginKind } from '../lib/pluginKind';
 import { PluginScopeEditor } from './plugins/PluginScopeEditor';
 import { Button } from './ui/Button';
@@ -29,6 +31,21 @@ interface PluginPortabilityModalProps {
   onClose: () => void;
   onImported: () => void;
 }
+
+type ImportScope = {
+  global: boolean;
+  includeGeneral: boolean;
+  projectIds: string[];
+  hostSync: HostSyncMode;
+};
+
+const NO_SCOPE: ImportScope = { global: false, includeGeneral: false, projectIds: [], hostSync: 'None' };
+
+const sameScope = (left: ImportScope, right: ImportScope) =>
+  left.global === right.global
+  && left.includeGeneral === right.includeGeneral
+  && left.hostSync === right.hostSync
+  && [...left.projectIds].sort().join('\n') === [...right.projectIds].sort().join('\n');
 
 interface BundleHeader {
   name?: string;
@@ -64,24 +81,23 @@ export function PluginPortabilityModal({
   // KT-1040: values typed for the placeholders of a configuration-only bundle.
   const [placeholderValues, setPlaceholderValues] = useState<Record<string, Record<string, string>>>({});
   const [report, setReport] = useState<ImportPluginBundleReport | null>(null);
-  type ImportScope = {
-    global: boolean;
-    includeGeneral: boolean;
-    projectIds: string[];
-    hostSync: HostSyncMode;
-  };
   const [importScopes, setImportScopes] = useState<Record<string, ImportScope>>({});
+  // The scope a config already had before this import; null for a new one.
+  const [importBaseline, setImportBaseline] = useState<Record<string, ImportScope | null>>({});
   const closingRef = useRef(false);
 
-  // Keep the displayed defaults deterministic while the parent refreshes its
-  // overview: the scope shown to the operator must not change underneath
-  // them. All projects is the documented import default; General and local-CLI
-  // sync remain explicit opt-ins on this machine.
-  const scopeFor = (item: ImportedPluginConfig): ImportScope => {
-    const edited = importScopes[item.config_id];
-    if (edited) return edited;
-    return { global: true, includeGeneral: false, projectIds: [], hostSync: 'None' };
+  // Nothing is ticked in advance: an imported secret goes only where the
+  // operator chooses (KT-2333), as in the add dialog.
+  const scopeFor = (item: ImportedPluginConfig): ImportScope => importScopes[item.config_id] ?? NO_SCOPE;
+  // A config imported before keeps its scope untouched unless it is changed here.
+  const needsWrite = (item: ImportedPluginConfig, scope: ImportScope) => {
+    const baseline = importBaseline[item.config_id];
+    return !baseline || !sameScope(scope, baseline);
   };
+  const scopeMissing = !!report && report.imported_configs.some(item => {
+    const scope = scopeFor(item);
+    return needsWrite(item, scope) && !hasAgentScope(scope.global, scope.includeGeneral, scope.projectIds);
+  });
 
   const definitionFor = (item: ImportedPluginConfig) => registry.find(definition => definition.id === item.server_id);
   const supportsHostSync = (item: ImportedPluginConfig) => {
@@ -93,12 +109,12 @@ export function PluginPortabilityModal({
     if (!report) return;
     for (const item of report.imported_configs) {
       const scope = scopes[item.config_id] ?? scopeFor(item);
+      if (!needsWrite(item, scope)) continue;
+      // One request for the scope and the links: one code at most (KT-2342).
       await mcpsApi.updateConfig(item.config_id, {
         is_global: scope.global,
         include_general: scope.includeGeneral,
         host_sync: supportsHostSync(item) ? scope.hostSync : 'None',
-      });
-      await mcpsApi.setConfigProjects(item.config_id, {
         project_ids: scope.projectIds,
       });
     }
@@ -150,7 +166,7 @@ export function PluginPortabilityModal({
       toast(tp('mcp.portability.exportDone', selected.size), 'success');
       onClose();
     } catch (caught) {
-      setError(userError(caught));
+      if (!isStrongDeclined(caught)) setError(userError(caught));
     } finally {
       setBusy(false);
     }
@@ -217,10 +233,27 @@ export function PluginPortabilityModal({
         accept_args_for: [...argsConsent],
         placeholder_values: placeholderValues,
       });
-      setReport(nextReport);
-      setImportScopes(Object.fromEntries(nextReport.imported_configs.map(item => [
+      // A bundle imported before lands on its existing configs: show their
+      // scope, and leave out a config deleted since (KT-2333).
+      const importedConfigs = nextReport.already_imported
+        ? nextReport.imported_configs.filter(item => configs.some(config => config.id === item.config_id))
+        : nextReport.imported_configs;
+      const baseline = Object.fromEntries(importedConfigs.map(item => {
+        const existing = configs.find(config => config.id === item.config_id);
+        return [item.config_id, existing ? {
+          global: existing.is_global,
+          includeGeneral: existing.include_general,
+          projectIds: existing.project_ids,
+          hostSync: existing.host_sync,
+        } : null];
+      }));
+      // The code dialog names a plugin created by this import (KT-2342).
+      rememberSubjectNames('plugin', nextReport.imported_configs.map(item => ({ id: item.config_id, name: item.label })));
+      setReport({ ...nextReport, imported_configs: importedConfigs });
+      setImportBaseline(baseline);
+      setImportScopes(Object.fromEntries(importedConfigs.map(item => [
         item.config_id,
-        { global: true, includeGeneral: false, projectIds: [], hostSync: 'None' },
+        baseline[item.config_id] ?? NO_SCOPE,
       ])));
       onImported();
       toast(
@@ -230,7 +263,8 @@ export function PluginPortabilityModal({
         nextReport.conflicts.length > 0 ? 'warning' : 'success',
       );
     } catch (caught) {
-      setError(userError(caught));
+      // KT-2355: a declined code imports nothing; the review stays as it was.
+      if (!isStrongDeclined(caught)) setError(localizedRefusal(caught, t));
     } finally {
       setBusy(false);
     }
@@ -238,11 +272,7 @@ export function PluginPortabilityModal({
 
   const saveImportScopes = async () => {
     if (!report || busy) return;
-    const missingScope = report.imported_configs.some(item => {
-      const scope = scopeFor(item);
-      return !hasAgentScope(scope.global, scope.includeGeneral, scope.projectIds);
-    });
-    if (missingScope) {
+    if (scopeMissing) {
       setError(t('mcp.portability.scopeRequired'));
       return;
     }
@@ -254,7 +284,9 @@ export function PluginPortabilityModal({
       toast(t('mcp.portability.scopeSaved'), 'success');
       onClose();
     } catch (caught) {
-      setError(userError(caught));
+      // KT-2342: a declined code is not an error; what was not widened stays.
+      if (isStrongDeclined(caught)) onImported();
+      else setError(userError(caught));
     } finally {
       setBusy(false);
     }
@@ -262,20 +294,13 @@ export function PluginPortabilityModal({
 
   // KT-831 (reliquat KT-352) — a bundle import closed (X / backdrop) before
   // "Appliquer la portée" used to leave every imported config exactly as
-  // the backend created it: unscoped, non-global, no projects. Any item
-  // whose inherited `includeGeneral` is also false becomes invisible to
-  // every agent with no further signal. Closing now applies whatever was
-  // on screen (all projects pre-checked by default, matching what the operator
-  // saw) instead of silently discarding it — not a hidden broadening:
-  // it's exactly the state already displayed.
+  // the backend created it: unscoped, non-global, no projects, invisible to
+  // every agent with no further signal. Closing applies what is on screen,
+  // and asks for a scope while a plugin has none.
   const handleClose = async () => {
     if (busy || closingRef.current) return;
-    if (report && report.imported_configs.length > 0) {
-      const missingScope = report.imported_configs.some(item => {
-        const scope = scopeFor(item);
-        return !hasAgentScope(scope.global, scope.includeGeneral, scope.projectIds);
-      });
-      if (missingScope) {
+    if (report && report.imported_configs.some(item => needsWrite(item, scopeFor(item)))) {
+      if (scopeMissing) {
         setError(t('mcp.portability.scopeRequired'));
         return;
       }
@@ -288,9 +313,14 @@ export function PluginPortabilityModal({
         ));
         onImported();
       } catch (caught) {
-        console.warn('Failed to apply the default scope on close:', caught);
-        setError(userError(caught));
-        return;
+        // Declining the code is a choice to close with the scope as stored.
+        if (isStrongDeclined(caught)) {
+          onImported();
+        } else {
+          console.warn('Failed to apply the default scope on close:', caught);
+          setError(userError(caught));
+          return;
+        }
       } finally {
         setBusy(false);
         closingRef.current = false;
@@ -583,7 +613,11 @@ export function PluginPortabilityModal({
                   <div className="mcp-portability-scope-editor">
                     <div className="mcp-portability-scope-heading">
                       <strong>{t('mcp.portability.scopeTitle')}</strong>
-                      <span>{t('mcp.portability.scopeHint')}</span>
+                      <span>
+                        {t(report.imported_configs.every(item => importBaseline[item.config_id])
+                          ? 'mcp.portability.scopeHintExisting'
+                          : 'mcp.portability.scopeHint')}
+                      </span>
                     </div>
                     <div className="mcp-portability-scope-table" role="table">
                       <div className="mcp-portability-scope-header" role="row">
@@ -632,9 +666,20 @@ export function PluginPortabilityModal({
                         );
                       })}
                     </div>
-                    <Button variant="primary" icon={<Check />} disabled={busy} onClick={saveImportScopes}>
+                    <Button
+                      variant="primary"
+                      icon={<Check />}
+                      disabled={busy || scopeMissing}
+                      aria-describedby={scopeMissing ? 'mcp-import-scope-required' : undefined}
+                      onClick={saveImportScopes}
+                    >
                       {busy ? t('common.loading') : t('mcp.portability.applyScope')}
                     </Button>
+                    {scopeMissing && (
+                      <span id="mcp-import-scope-required" className="mcp-add-scope-required">
+                        {t('mcp.portability.scopeRequired')}
+                      </span>
+                    )}
                   </div>
                 )}
                 {report.warnings.map((warning, index) => (

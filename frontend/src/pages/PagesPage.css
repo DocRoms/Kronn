@@ -1,7 +1,8 @@
 .live-pages {
   position: relative;
   display: flex;
-  height: calc(100vh - 56px);
+  /* KT-2394 — under the bar, as tall as it publishes on every screen. */
+  height: calc(100vh - var(--app-bar-h, 56px));
   min-height: 0;
   margin:
     calc(-1 * var(--dash-main-padding-block))
@@ -139,8 +140,10 @@
 .live-pages-dataset-viewer > .live-page-dataset-controls { padding-inline: 10px; }
 .live-pages-dataset-viewer > .live-page-dataset-usage { padding-top: 6px; border-top: 1px solid var(--kr-border-subtle); }
 .live-pages-dataset-viewer { display: flex; max-height: 42vh; flex-direction: column; overflow: hidden; border: 1px solid var(--kr-border-medium); border-radius: var(--kr-r-md); background: var(--kr-bg-raised); }
-.live-pages-dataset-viewer > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--kr-border-subtle); }
-.live-pages-dataset-viewer > header > div { display: flex; align-items: center; gap: 7px; }
+/* On a phone the actions wrap under the selector instead of running past the card. */
+.live-pages-dataset-viewer > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 10px; padding: 8px 10px; border-bottom: 1px solid var(--kr-border-subtle); }
+.live-pages-dataset-viewer > header > div { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.live-pages-dataset-viewer > header > .live-pages-dataset-actions { margin-inline-start: auto; }
 .live-pages-dataset-viewer > header span { color: var(--kr-text-muted); font: 10px var(--kr-font-mono); }
 .live-pages-dataset-selector select { max-width: min(360px, 40vw); padding: 4px 24px 4px 7px; border: 1px solid var(--kr-border-medium); border-radius: 6px; background: var(--kr-bg-surface); color: var(--kr-text-primary); font-size: 11px; font-weight: 600; cursor: pointer; }
 .live-pages-dataset-selector select:hover { border-color: rgba(var(--kr-accent-rgb), .45); }
@@ -154,6 +157,7 @@
 .live-pages-dataset-table-wrap td { color: var(--kr-text-muted); }
 .live-pages-dataset-table-wrap small { display: block; padding: 6px 8px; color: var(--kr-text-muted); }
 .live-pages-dataset-viewer > pre { margin: 0; padding: 10px; overflow: auto; color: var(--kr-text-secondary); font: 11px/1.5 var(--kr-font-mono); }
+.live-pages-dataset-empty { margin: 0; padding: 10px; color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
 .live-pages-refresh-timeline > small { padding: 4px 12px; color: var(--kr-text-muted); font-size: 11px; }
 .live-pages-refresh-timeline { display: flex; flex-direction: column; padding: 4px 0 8px; }
 .live-pages-refresh-row { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; align-items: center; width: 100%; gap: 7px; padding: 8px 12px; border: 0; background: transparent; color: var(--kr-text-secondary); text-align: left; }
@@ -254,8 +258,8 @@ a.live-pages-refresh-row:hover { background: var(--kr-bg-hover); }
 .live-pages-editor-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .live-pages-editor-conflict > span { flex: 1; min-width: 200px; }
 @media (max-width: 760px) {
-  .live-pages { display: grid; grid-template-rows: minmax(230px, 40vh) minmax(0, 1fr); }
-  .live-pages > .live-pages-list { width: 100%; min-width: 0; max-width: none; resize: none; border-right: 0; border-bottom: 1px solid var(--kr-border); }
+  /* The open list is a full-height drawer; closed, its opener sits above the viewer. */
+  .live-pages { flex-direction: column; }
   .live-pages-editor-actions { width: 100%; }
   .live-pages-revision-picker { flex: 1; }
   .live-pages-html-preview-diff { grid-template-columns: 1fr; }

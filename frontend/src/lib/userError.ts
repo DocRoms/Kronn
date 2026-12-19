@@ -10,6 +10,10 @@
 
 import { ApiRequestError } from './apiRequestError';
 import type { ApiResponse } from './api';
+import { getUILocale, t } from './i18n';
+
+/** Its own sentences in the interface's language: callers have no `t`, the provider keeps the stored locale. */
+const say = (key: string) => t(getUILocale(), key);
 
 /** Known backend error prefixes that are already human-readable. */
 const BACKEND_PREFIXES = [
@@ -21,6 +25,9 @@ const BACKEND_PREFIXES = [
   'Quick prompt',
   // KT-1017 — inline-code refusals are long and carry the fix: keep them whole.
   'Quick Exec',
+  'Action rapide CLI',
+  // KT-2328 — a step's refusal names its kind as the wizard does (« Étape Exec « … » »).
+  'Étape',
   'Step Exec',
   'Recovery failed',
   'Discussion',
@@ -40,6 +47,10 @@ const BACKEND_PREFIXES = [
   'AI doc folder',
 ];
 
+/** A connection that never answered or broke: Chrome `Failed to fetch` / `network error`,
+ *  Firefox `NetworkError`, Safari `Load failed` (KT-2386). */
+const NETWORK_FAILURE = /failed to fetch|networkerror|network error|load failed|err_connection/i;
+
 /** Extract a user-friendly error message from any thrown value. */
 export function userError(e: unknown, fallback?: string): string {
   const raw = extractMessage(e);
@@ -49,17 +60,17 @@ export function userError(e: unknown, fallback?: string): string {
   if (BACKEND_PREFIXES.some(p => raw.startsWith(p))) return raw;
 
   // Network errors
-  if (raw.includes('Failed to fetch') || raw.includes('NetworkError') || raw.includes('ERR_CONNECTION')) {
-    return 'Impossible de contacter le serveur. Vérifiez votre connexion.';
+  if (NETWORK_FAILURE.test(raw)) {
+    return say('userError.network');
   }
   if (raw.includes('timeout') || raw.includes('Timeout')) {
-    return "La requête a pris trop de temps. Réessayez.";
+    return say('userError.timeout');
   }
   if (raw.includes('413') || raw.includes('too large')) {
-    return 'Le fichier est trop volumineux.';
+    return say('userError.tooLarge');
   }
   if (raw.includes('401') || raw.includes('Unauthorized')) {
-    return "Session expirée. Rechargez la page.";
+    return say('userError.sessionExpired');
   }
 
   // If it looks like a backend message (short, no stack trace), keep it
@@ -106,7 +117,84 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
     { key: 'refusal.batchChildCheckoutHeld', params: ['child'] },
   ],
   isolated_base_unresolved: [{ key: 'refusal.isolatedBaseUnresolved', params: [] }],
+  // KT-2332 — an agent install whose prerequisite (Node.js, uv, Homebrew) is missing.
+  agent_prerequisite_missing: [{ key: 'refusal.agentPrerequisiteMissing', params: ['program', 'url'] }],
+  // KT-2334 — the first enrolment's admin secret: absent, or not the current one.
+  admin_secret_missing: [{ key: 'refusal.adminSecretMissing', params: [] }],
+  admin_secret_wrong: [{ key: 'refusal.adminSecretWrong', params: [] }],
+  // KT-2332 — opening Docker from a card, or a confirmation code, from a caller neither local nor with the token.
+  local_or_token_required: [{ key: 'refusal.localOrTokenRequired', params: [] }],
+  // KT-2335 — a commit identity, and an AI doc folder refused before the disk is read.
+  commit_identity_incomplete: [{ key: 'refusal.commitIdentityIncomplete', params: [] }],
+  commit_name_invalid: [{ key: 'refusal.commitNameInvalid', params: [] }],
+  commit_email_invalid: [{ key: 'refusal.commitEmailInvalid', params: [] }],
+  docs_dir_empty: [{ key: 'refusal.docsDirEmpty', params: [] }],
+  docs_dir_too_long: [{ key: 'refusal.docsDirTooLong', params: ['max'] }],
+  docs_dir_control: [{ key: 'refusal.docsDirControl', params: [] }],
+  docs_dir_absolute: [{ key: 'refusal.docsDirAbsolute', params: ['folder'] }],
+  docs_dir_parent: [{ key: 'refusal.docsDirParent', params: ['folder'] }],
+  docs_dir_in_git: [{ key: 'refusal.docsDirInGit', params: ['folder'] }],
+  docs_dir_root: [{ key: 'refusal.docsDirRoot', params: [] }],
+  // KT-2340 — a project create refused before anything is written, and the agent it names.
+  project_name_required: [{ key: 'refusal.projectNameRequired', params: [] }],
+  project_name_invalid: [{ key: 'refusal.projectNameInvalid', params: [] }],
+  project_folder_exists: [{ key: 'refusal.projectFolderExists', params: ['folder'] }],
+  project_parent_missing: [{ key: 'refusal.projectParentMissing', params: ['folder'] }],
+  project_no_parent: [{ key: 'refusal.projectNoParent', params: [] }],
+  project_create_failed: [{ key: 'refusal.projectCreateFailed', params: ['detail'] }],
+  bootstrap_agent_cannot_audit: [{ key: 'refusal.bootstrapAgentCannotAudit', params: ['agent'] }],
+  bootstrap_agent_unavailable: [{ key: 'refusal.bootstrapAgentUnavailable', params: ['agent'] }],
+  bootstrap_agent_not_installed: [{ key: 'refusal.bootstrapAgentNotInstalled', params: ['agent'] }],
+  bootstrap_agent_disabled: [{ key: 'refusal.bootstrapAgentDisabled', params: ['agent'] }],
+  bootstrap_agent_no_api_key: [{ key: 'refusal.bootstrapAgentNoApiKey', params: ['agent'] }],
+  bootstrap_agent_not_signed_in: [{ key: 'refusal.bootstrapAgentNotSignedIn', params: ['agent'] }],
+  // KT-2339 — an enabled workflow whose SubWorkflow foreach runs in no git worktree.
+  sub_workflow_foreach_needs_worktree: [{ key: 'refusal.subWorkflowForeachNeedsWorktree', params: ['step'] }],
+  sub_workflow_foreach_needs_project: [{ key: 'refusal.subWorkflowForeachNeedsProject', params: ['step'] }],
+  sub_workflow_child_disabled: [{ key: 'refusal.subWorkflowChildDisabled', params: ['step', 'child'] }],
+  // KT-2355 — a plugin env no launch may carry (an empty name, `=` or a NUL byte).
+  plugin_env_invalid: [{ key: 'refusal.pluginEnvInvalid', params: [] }],
+  // KT-2370 — a contact add: what this user does next.
+  contact_code_bare: [{ key: 'refusal.contactCodeBare', params: [] }],
+  contact_code_invalid: [{ key: 'refusal.contactCodeInvalid', params: [] }],
+  contact_blocked: [{ key: 'refusal.contactBlocked', params: [] }],
+  contact_p2p_off: [{ key: 'refusal.contactP2pOff', params: [] }],
+  contact_invite_unavailable: [{ key: 'refusal.contactInviteUnavailable', params: [] }],
+  contact_peer_unreachable: [{ key: 'refusal.contactPeerUnreachable', params: ['address'] }],
+  contact_peer_refused: [{ key: 'refusal.contactPeerRefused', params: [] }],
+  contact_not_found: [{ key: 'refusal.contactNotFound', params: [] }],
+  contact_not_stored: [{ key: 'refusal.contactNotStored', params: [] }],
+  // KT-2369 — a plain kronn: address beyond this machine, and the shared-room refusals.
+  contact_plain_address: [{ key: 'refusal.contactPlainAddress', params: ['address'] }],
+  room_not_shared: [{ key: 'refusal.roomNotShared', params: [] }],
+  message_origin_unknown: [{ key: 'refusal.messageOriginUnknown', params: [] }],
+  give_back_unproven: [{ key: 'refusal.giveBackUnproven', params: [] }],
+  give_back_nothing: [{ key: 'refusal.giveBackNothing', params: [] }],
+  // KT-2410 — « Chat » with no chat yet, for a contact that is not accepted.
+  contact_needs_repair: [{ key: 'refusal.contactNeedsRepair', params: ['contact'] }],
+  contact_not_accepted: [{ key: 'refusal.contactNotAccepted', params: ['contact'] }],
+  // KT-2332 — a run value not revealed, and a Quick Exec block lifted already (another tab).
+  snapshot_key_unavailable: [{ key: 'refusal.snapshotKeyUnavailable', params: [] }],
+  variable_unavailable: [{ key: 'refusal.variableUnavailable', params: [] }],
+  variable_reveal_failed: [{ key: 'refusal.variableRevealFailed', params: ['detail'] }],
+  quick_exec_block_already_lifted: [{ key: 'refusal.quickExecBlockAlreadyLifted', params: [] }],
+  // KT-2329 — an export asked to keep what it does not offer, or a notify URL that changed since.
+  export_keep_unknown: [{ key: 'refusal.exportKeepUnknown', params: [] }],
+  export_keep_changed: [{ key: 'refusal.exportKeepChanged', params: [] }],
+  export_keep_forbidden: [{ key: 'refusal.exportKeepForbidden', params: [] }],
 };
+
+/** Whether the interface words this refusal itself (its code is in the table). */
+export function isLocalizedRefusal(e: unknown): boolean {
+  return e instanceof ApiRequestError && !!e.code && Object.hasOwn(CODED_REFUSALS, e.code);
+}
+
+/** A coded refusal in the stored interface language, for a caller with no `t`
+ *  (a stream refused before it opened). */
+export function storedLocaleRefusal(e: unknown): string {
+  const locale = getUILocale();
+  return localizedRefusal(e, (key, ...args) => t(locale, key, ...args), undefined, locale);
+}
 
 /** The named values a coded refusal's sentence shows (`error_params`), when the body has them. */
 export function refusalParams(e: unknown): Record<string, string> {
@@ -166,7 +254,7 @@ export function localizedRefusal(
 }
 
 function genericError(): string {
-  return 'Une erreur est survenue. Réessayez.';
+  return say('userError.generic');
 }
 
 function extractMessage(e: unknown): string {

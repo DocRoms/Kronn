@@ -28,6 +28,7 @@ pub mod run_effect;
 pub mod run_pins;
 pub mod run_preflight;
 pub mod runner;
+pub mod schedule_pause;
 pub mod shadow;
 pub mod shadow_artifact;
 pub mod shadow_merge;
@@ -239,6 +240,12 @@ impl WorkflowEngine {
 
     /// Fires one due workflow: a cron run, a tracker poll or a watch poll.
     async fn fire_trigger(&self, wf: &Workflow) -> anyhow::Result<()> {
+        // KT-2339 — a run that could only fail is not started: the schedule pauses.
+        if let Some(cause) = schedule_pause::static_cause_now(&self.state, wf).await? {
+            let summary = schedule_pause::summary_before_run(cause);
+            schedule_pause::pause(&self.state, wf, cause, summary).await;
+            return Ok(());
+        }
         // Advisory per-workflow check; a keyed limit is only known once the
         // run's variables are resolved, so spawn_run enforces it.
         // A multi-project workflow counts per project: spawn_run decides.
@@ -569,6 +576,7 @@ impl WorkflowEngine {
             // B6 — surface a silently-failing scheduled/auto run via webhook.
             // Best-effort: never affects the run. `run.status` is final here.
             crate::core::run_notify::notify_if_failed(&state, &workflow, &run).await;
+            schedule_pause::after_scheduled_run(&state, &workflow, &run).await;
         });
 
         Ok(true)
@@ -743,6 +751,287 @@ mod tests {
             labels: vec![],
             state: "open".into(),
         }
+    }
+
+    // ─── KT-2339 — a schedule that can only fail is paused ───────────────
+
+    fn foreach_cron(id: &str) -> Workflow {
+        let mut wf = scheduled_workflow(
+            id,
+            WorkflowTrigger::Cron {
+                schedule: "* * * * *".into(),
+                timezone: None,
+            },
+            0,
+        );
+        wf.project_id = Some("p1".into());
+        wf.steps = vec![serde_json::from_value(serde_json::json!({
+            "name": "review_each", "step_type": {"type": "SubWorkflow"},
+            "sub_workflow_id": "child", "sub_workflow_foreach_file": ".kronn/tasks.json",
+        }))
+        .unwrap()];
+        wf
+    }
+
+    fn isolated() -> Option<WorkspaceConfig> {
+        Some(WorkspaceConfig {
+            hooks: Default::default(),
+            require_isolation: true,
+            main_tree_read_only: false,
+            base_ref: None,
+        })
+    }
+
+    async fn stored(engine: &WorkflowEngine, id: &str) -> (Workflow, Vec<AutoDisabledWorkflow>) {
+        let id = id.to_string();
+        engine
+            .db()
+            .with_conn(move |conn| {
+                let wf = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+                Ok((wf, crate::db::workflows::list_auto_disabled(conn)?))
+            })
+            .await
+            .unwrap()
+    }
+
+    fn failed_run(id: &str, workflow_id: &str, output: &str, minutes_ago: i64) -> WorkflowRun {
+        let mut run = WorkflowRun {
+            outcome: None,
+            id: id.into(),
+            workflow_id: workflow_id.into(),
+            status: RunStatus::Failed,
+            trigger_context: None,
+            step_results: vec![],
+            tokens_used: 0,
+            shadow_tokens_used: 0,
+            workspace_path: None,
+            started_at: Utc::now() - chrono::Duration::minutes(minutes_ago),
+            finished_at: Some(Utc::now()),
+            run_type: "linear".into(),
+            batch_total: 0,
+            batch_completed: 0,
+            batch_failed: 0,
+            batch_no_response: 0,
+            batch_name: None,
+            parent_run_id: None,
+            state: std::collections::HashMap::new(),
+            produced_branches: vec![],
+            concurrency_key: None,
+            triggered_by_run_id: None,
+            project_id: None,
+            parent_workflow_id: None,
+            parent_workflow_name: None,
+            parent_run_started_at: None,
+        };
+        run.step_results.push(StepResult {
+            step_name: "review_each".into(),
+            status: RunStatus::Failed,
+            output: output.into(),
+            tokens_used: Some(0),
+            duration_ms: 0,
+            started_at: None,
+            condition_result: None,
+            envelope_detected: None,
+            step_kind: None,
+            step_agent: None,
+            step_model: None,
+            step_api_plugin_slug: None,
+            step_api_endpoint_path: None,
+            is_rollback: false,
+            child_run_id: None,
+            agent_provenance: None,
+            native_tool_calls: Box::default(),
+            cached_prompt_tokens: None,
+            cache_write_prompt_tokens: None,
+            last_activity: None,
+            quota_wait: None,
+            terminal_stop: None,
+            output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
+        });
+        run
+    }
+
+    /// The configuration is known before the run: none starts, the schedule
+    /// pauses once, and enabling it again waits for the fix.
+    #[tokio::test]
+    async fn a_schedule_that_can_only_fail_is_paused_before_its_run() {
+        let engine = engine_for_tests();
+        insert_project(&engine, "p1", None).await;
+        let wf = foreach_cron("wf-foreach");
+        let wf_db = wf.clone();
+        engine
+            .db()
+            .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &wf_db))
+            .await
+            .unwrap();
+
+        engine.fire_trigger(&wf).await.unwrap();
+
+        assert_eq!(run_count(&engine, &wf.id).await, 0, "no run is started");
+        let (stored_wf, paused) = stored(&engine, &wf.id).await;
+        assert!(!stored_wf.enabled);
+        assert_eq!(paused[0].reason, AutoDisableReason::RepeatedFailure);
+        assert_eq!(
+            paused[0].summary,
+            "paused before its scheduled run: sub_workflow_foreach_needs_worktree"
+        );
+        // Already paused: no second notice.
+        let cause = schedule_pause::static_cause(&wf, &|_| None).unwrap();
+        assert!(!schedule_pause::pause(&engine.state, &wf, cause, "again".into()).await);
+
+        // Enabling it unchanged is refused with the cause; the fix re-enables it.
+        let refused =
+            crate::api::workflows::reenable_as_human(engine.state.clone(), vec![wf.id.clone()])
+                .await
+                .0;
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree")
+        );
+        let fix: UpdateWorkflowRequest = serde_json::from_value(serde_json::json!({
+            "workspace_config": isolated(),
+        }))
+        .unwrap();
+        let fixed = crate::api::workflows::update_as(
+            engine.state.clone(),
+            wf.id.clone(),
+            fix,
+            crate::api::workflows::WorkflowWriter::Human,
+        )
+        .await
+        .0;
+        assert!(fixed.success, "{:?}", fixed.error);
+        let resumed =
+            crate::api::workflows::reenable_as_human(engine.state.clone(), vec![wf.id.clone()])
+                .await
+                .0;
+        assert!(resumed.success, "{:?}", resumed.error);
+        let (stored_wf, paused) = stored(&engine, &wf.id).await;
+        assert!(stored_wf.enabled);
+        assert!(paused.is_empty());
+    }
+
+    /// A cause only the run sees: the third failure in a row on it pauses.
+    #[tokio::test]
+    async fn three_scheduled_runs_failed_on_the_same_cause_pause_the_schedule() {
+        let engine = engine_for_tests();
+        insert_project(&engine, "p1", None).await;
+        let mut wf = foreach_cron("wf-isolated");
+        wf.workspace_config = isolated();
+        let wf_db = wf.clone();
+        engine
+            .db()
+            .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &wf_db))
+            .await
+            .unwrap();
+        let foreach = crate::workflows::sub_workflow_step::FOREACH_NEEDS_WORKTREE;
+        let insert = |run: WorkflowRun| {
+            let db = engine.db().clone();
+            async move {
+                db.with_conn(move |conn| crate::db::workflows::insert_run(conn, &run))
+                    .await
+                    .unwrap();
+            }
+        };
+        insert(failed_run("r1", &wf.id, "an agent timed out", 30)).await;
+        let second = failed_run("r2", &wf.id, foreach, 20);
+        insert(second.clone()).await;
+        let third = failed_run("r3", &wf.id, foreach, 10);
+        insert(third.clone()).await;
+        assert!(
+            !schedule_pause::after_scheduled_run(&engine.state, &wf, &third).await,
+            "two on the cause, one on another: not yet"
+        );
+        let fourth = failed_run("r4", &wf.id, foreach, 0);
+        insert(fourth.clone()).await;
+        assert!(schedule_pause::after_scheduled_run(&engine.state, &wf, &fourth).await);
+        let (stored_wf, paused) = stored(&engine, &wf.id).await;
+        assert!(!stored_wf.enabled);
+        assert_eq!(
+            paused[0].summary,
+            format!(
+                "paused after {} scheduled runs failed: sub_workflow_foreach_needs_worktree",
+                schedule_pause::PAUSE_AFTER_FAILED_RUNS
+            )
+        );
+        assert!(
+            !schedule_pause::after_scheduled_run(&engine.state, &wf, &fourth).await,
+            "told once"
+        );
+        assert_eq!(
+            schedule_pause::run_cause(&second),
+            Some(schedule_pause::ConfigCause::SubWorkflowForeachNeedsWorktree)
+        );
+    }
+
+    /// S5 — with no project, the schedule is paused for its project.
+    #[tokio::test]
+    async fn a_project_less_schedule_is_paused_for_its_project() {
+        let engine = engine_for_tests();
+        let mut wf = foreach_cron("wf-project-less");
+        wf.project_id = None;
+        wf.workspace_config = isolated();
+        let wf_db = wf.clone();
+        engine
+            .db()
+            .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &wf_db))
+            .await
+            .unwrap();
+        engine.fire_trigger(&wf).await.unwrap();
+        assert_eq!(run_count(&engine, &wf.id).await, 0);
+        let (_, paused) = stored(&engine, &wf.id).await;
+        assert_eq!(
+            paused[0].summary,
+            "paused before its scheduled run: sub_workflow_foreach_needs_project"
+        );
+    }
+
+    /// S2 — a schedule whose sub-workflow is disabled stops at its tick, and
+    /// the review names that sub-workflow.
+    #[tokio::test]
+    async fn a_schedule_whose_sub_workflow_is_disabled_is_paused_at_its_tick() {
+        let engine = engine_for_tests();
+        insert_project(&engine, "p1", None).await;
+        let mut child = scheduled_workflow("child", WorkflowTrigger::Manual, 0);
+        child.name = "Revue".into();
+        child.enabled = false;
+        let mut wf = foreach_cron("wf-calls-disabled");
+        wf.steps[0].sub_workflow_foreach_file = None;
+        let (child_db, wf_db) = (child.clone(), wf.clone());
+        engine
+            .db()
+            .with_conn(move |conn| {
+                crate::db::workflows::insert_workflow(conn, &child_db)?;
+                crate::db::workflows::insert_workflow(conn, &wf_db)
+            })
+            .await
+            .unwrap();
+
+        engine.fire_trigger(&wf).await.unwrap();
+
+        assert_eq!(run_count(&engine, &wf.id).await, 0, "no run is started");
+        let (stored_wf, paused) = stored(&engine, &wf.id).await;
+        assert!(!stored_wf.enabled);
+        assert_eq!(
+            paused[0].summary,
+            "paused before its scheduled run: sub_workflow_child_disabled"
+        );
+        let review = engine
+            .db()
+            .with_read_conn(crate::api::workflows::approval_review)
+            .await
+            .unwrap();
+        let item = review.iter().find(|item| item.id == wf.id).unwrap();
+        assert_eq!(
+            item.disabled_sub_workflow,
+            Some(crate::models::DisabledSubWorkflow {
+                id: "child".into(),
+                name: "Revue".into(),
+                step: "review_each".into(),
+            })
+        );
     }
 
     async fn run_count(engine: &WorkflowEngine, workflow_id: &str) -> usize {

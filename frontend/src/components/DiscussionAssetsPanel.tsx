@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clapperboard, FileText, Film, Images, LayoutGrid, Search, Sparkles, X } from 'lucide-react';
-import type { MediaModality } from '../types/generated';
+import type { MediaRetry } from '../lib/mediaRunResult';
 import type { ContextFile } from '../types/generated';
 import type { ExternalApiConnectionView } from '../lib/api';
 import { MessageAttachments, type ImageGenerationRequest } from './MessageAttachments';
@@ -60,7 +60,7 @@ export function DiscussionAssetsPanel({
   /** KT-1214 — a failed generation asks to be launched again: the Creator
    * opens with its prompt and modality, so the user retries or picks another
    * source. One-shot, like `openAssetRequest`. */
-  retryRequest?: { prompt: string; modality: MediaModality; nonce: number } | null;
+  retryRequest?: (MediaRetry & { nonce: number }) | null;
   /// Fired once the server confirmed a deletion, so the discussion drops the
   /// file from its own inventory. Absent, the panel offers no deletion.
   onAssetDeleted?: (fileId: string) => void;
@@ -228,7 +228,7 @@ export function DiscussionAssetsPanel({
           {/* Always offered: with no media slot configured, the form itself
               says so and where to fix it, which a hidden entry never did. */}
           <MediaGenerateForm
-            key={generationRequest?.nonce ?? pendingRetry?.nonce ?? 0}
+            key={generationRequest ? `viewer-${generationRequest.nonce}` : `retry-${pendingRetry?.nonce ?? 0}`}
             discussionId={discussionId}
             connections={connections}
             /* The images already in this room are the only ones a generation
@@ -239,8 +239,7 @@ export function DiscussionAssetsPanel({
             onLaunched={onMediaLaunched}
             onImageAttached={onAssetExtracted}
             initialSlotKey={generationRequest?.slotKey}
-            initialPrompt={generationRequest ? undefined : pendingRetry?.prompt}
-            initialModality={generationRequest ? undefined : pendingRetry?.modality}
+            retry={generationRequest ? undefined : pendingRetry ?? undefined}
             initialReference={generationRequest
               ? { assetId: generationRequest.assetId, mode: generationRequest.referenceMode }
               : null}

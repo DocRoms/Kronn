@@ -406,7 +406,7 @@ pub fn refuse_blocked_level_line(conn: &Connection, item: &QuickExec) -> anyhow:
     }
     if let Some(block) = binary_block(conn, item.project_id.as_deref(), &item.command)? {
         anyhow::bail!(
-            "Quick Exec « {} » refusée : un humain a bloqué `{}` venant des agents dans ce projet \
+            "Action rapide CLI « {} » refusée : un humain a bloqué `{}` venant des agents dans ce projet \
              (refus de « {} »). Le niveau de confiance ne l'approuve plus ; un humain doit \
              l'activer ou lever le blocage.",
             item.name,
@@ -510,7 +510,7 @@ fn settle_in(
     let execution = digest(&item);
     let changed = || {
         WaitingLineOutcome::Refused(
-            "La ligne de cette Quick Exec a changé depuis que vous l'avez lue : relisez-la avant de décider."
+            "La ligne de cette action rapide CLI a changé depuis que vous l'avez lue : relisez-la avant de décider."
                 .into(),
         )
     };

@@ -264,8 +264,11 @@ describe('DesignSystemPage — index and components (KT-1880)', () => {
     await user.click(items[0]);
     expect(screen.getByTestId('ds-menu-chosen')).toHaveTextContent('designSystem.demo.chosen');
 
-    const badges = screen.getByRole('region', { name: 'StatusBadge' }).querySelectorAll('[data-tone]');
-    expect([...badges].map(b => b.getAttribute('data-tone'))).toEqual([...STATUS_TONES]);
+    const badgeDemo = screen.getByRole('region', { name: 'StatusBadge' });
+    for (const size of ['md', 'sm']) {
+      const badges = badgeDemo.querySelectorAll(`[data-size="${size}"]`);
+      expect([...badges].map(b => b.getAttribute('data-tone'))).toEqual([...STATUS_TONES]);
+    }
 
     const tabs = screen.getByRole('region', { name: 'Tabs' });
     expect(within(tabs).getAllByRole('tablist', { name: 'designSystem.demo.tabs' })).toHaveLength(2);

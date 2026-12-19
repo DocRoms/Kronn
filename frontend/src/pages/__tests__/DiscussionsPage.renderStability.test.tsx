@@ -162,6 +162,8 @@ vi.mock('../../lib/api', () => ({
     delete: vi.fn(),
     inviteCode: vi.fn().mockResolvedValue('kronn:test@localhost:3456'),
     ping: vi.fn().mockResolvedValue(false),
+    formerRooms: vi.fn().mockResolvedValue([]),
+    giveBack: vi.fn().mockResolvedValue([]),
   },
   workflows: {
     listBatchRunSummaries: vi.fn().mockResolvedValue([]),

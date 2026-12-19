@@ -71,6 +71,40 @@ async fn run_browser_step(host: &Browser, progress: Option<ProgressSender>) -> S
     run_step(host, &browser_step(), progress).await
 }
 
+/// Polls the queued step until it says it waits for the browser: its setup comes
+/// first, and a loaded machine stretches that far past a fixed window (KT-2403).
+/// A step that ends before saying so did not wait.
+async fn until_it_says_it_waits(
+    step: &mut std::pin::Pin<&mut impl std::future::Future<Output = StepOutcome>>,
+    rx: &mut tokio::sync::mpsc::Receiver<String>,
+) {
+    let notice = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::select! {
+            notice = rx.recv() => notice,
+            early = step.as_mut() => panic!("the step ended without waiting: {}", early.result.output),
+        }
+    })
+    .await
+    .expect("the queued step says it waits for the browser");
+    assert_eq!(notice.as_deref(), Some(OWNER_BROWSER_WAIT_NOTICE));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), step.as_mut())
+            .await
+            .is_err(),
+        "the step still waits once it said so"
+    );
+}
+
+/// Lets the browser go. The lock hands it straight to the step queued on it, so it
+/// stays taken; a step that went on without waiting leaves it free.
+fn let_go_to_the_waiter(holder: tokio::sync::MutexGuard<'static, ()>) {
+    drop(holder);
+    assert!(
+        runner::OWNER_BROWSER_LOCK.try_lock().is_err(),
+        "the queued step takes the browser as the holder lets go"
+    );
+}
+
 async fn run_step(
     host: &Browser,
     step: &WorkflowStep,
@@ -111,14 +145,8 @@ async fn a_second_browser_step_waits_for_the_first_and_gets_the_notice() {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(16);
     let second = run_browser_step(&host, Some(tx));
     tokio::pin!(second);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), &mut second)
-            .await
-            .is_err(),
-        "the second step must wait for the browser"
-    );
-    assert_eq!(rx.try_recv().as_deref(), Ok(OWNER_BROWSER_WAIT_NOTICE));
-    drop(holder);
+    until_it_says_it_waits(&mut second, &mut rx).await;
+    let_go_to_the_waiter(holder);
     let outcome = tokio::time::timeout(Duration::from_secs(60), second)
         .await
         .expect("it takes its turn once the holder lets go");
@@ -144,15 +172,9 @@ async fn a_level_lowered_while_a_step_waits_for_the_browser_refuses_it() {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(16);
     let queued = run_browser_step(&host, Some(tx));
     tokio::pin!(queued);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), &mut queued)
-            .await
-            .is_err(),
-        "the step waits behind the holder"
-    );
-    assert_eq!(rx.try_recv().as_deref(), Ok(OWNER_BROWSER_WAIT_NOTICE));
+    until_it_says_it_waits(&mut queued, &mut rx).await;
     set_instance_level(&host.db, TrustLevel::Trusted).await;
-    drop(holder);
+    let_go_to_the_waiter(holder);
     let outcome = tokio::time::timeout(Duration::from_secs(60), queued)
         .await
         .expect("the refusal comes as soon as the browser is free");
@@ -187,15 +209,9 @@ async fn a_refusal_asked_after_the_wait_is_not_retried() {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(16);
     let queued = run_step(&host, &step, Some(tx));
     tokio::pin!(queued);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), &mut queued)
-            .await
-            .is_err(),
-        "the step waits behind the holder"
-    );
-    assert_eq!(rx.try_recv().as_deref(), Ok(OWNER_BROWSER_WAIT_NOTICE));
+    until_it_says_it_waits(&mut queued, &mut rx).await;
     set_instance_level(&host.db, TrustLevel::Trusted).await;
-    drop(holder);
+    let_go_to_the_waiter(holder);
     let outcome = tokio::time::timeout(Duration::from_secs(60), queued)
         .await
         .expect("the refusal comes as soon as the browser is free");

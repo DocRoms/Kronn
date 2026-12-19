@@ -326,7 +326,7 @@ async fn artifacts_directory_is_read_only(fixture: &mut Fixture) {
     // The read-only rule first, then the Kronn data-dir rules (KT-1495) in the
     // same document: a second `--settings` flag would not be merged by Claude.
     let mut expected = vec![format!("Edit(/{}/**)", artifacts.display())];
-    expected.extend(kronn::core::vault_guard::claude_permission_deny());
+    expected.extend(kronn::core::vault_guard::claude_permission_deny().unwrap());
     assert_eq!(settings["permissions"]["deny"], serde_json::json!(expected));
     assert_eq!(
         claude.iter().filter(|arg| *arg == "--settings").count(),
@@ -336,7 +336,7 @@ async fn artifacts_directory_is_read_only(fixture: &mut Fixture) {
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyWrite"],
         serde_json::json!(std::iter::once(artifacts.to_string_lossy().into_owned())
-            .chain(kronn::core::vault_guard::claude_sandbox_deny_read())
+            .chain(kronn::core::vault_guard::claude_sandbox_deny_read().unwrap())
             .collect::<Vec<_>>())
     );
     assert_eq!(settings["sandbox"]["failIfUnavailable"], true);

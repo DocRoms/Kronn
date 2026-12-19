@@ -71,7 +71,9 @@ pub async fn execute_json_data_step(step: &WorkflowStep) -> StepOutcome {
     // and the run-log viewer see the same structure regardless of
     // which step type produced the data. Cf.
     // [[project_step_output_homogenisation_0_9_0]].
-    let output = super::step_output_format::format_step_output_simple(payload, "OK", &summary);
+    let (code, params) = summary_code(&payload);
+    let output =
+        super::step_output_format::format_step_output_coded(payload, "OK", &summary, code, params);
 
     // 2026-06-10 audit P1 — honour `on_result` rules here too (the runner
     // only acts on `outcome.condition_action`; None = declared rules dead).
@@ -106,6 +108,8 @@ pub async fn execute_json_data_step(step: &WorkflowStep) -> StepOutcome {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -122,6 +126,26 @@ fn build_summary(payload: &serde_json::Value) -> String {
         serde_json::Value::Null => String::from("JSON data (null)"),
         _ => String::from("JSON data (1 value)"),
     }
+}
+
+/// KT-2340 — the summary's code and the values it names, for the interface.
+fn summary_code(
+    payload: &serde_json::Value,
+) -> (&'static str, serde_json::Map<String, serde_json::Value>) {
+    let mut params = serde_json::Map::new();
+    let code = match payload {
+        serde_json::Value::Array(arr) => {
+            params.insert("count".into(), arr.len().to_string().into());
+            "json_data_items"
+        }
+        serde_json::Value::Object(obj) => {
+            params.insert("fields".into(), obj.len().to_string().into());
+            "json_data_object"
+        }
+        serde_json::Value::Null => "json_data_null",
+        _ => "json_data_value",
+    };
+    (code, params)
 }
 
 fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutcome {
@@ -150,6 +174,8 @@ fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutc
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     }
@@ -238,6 +264,48 @@ mod tests {
             exec_agent_written: None,
             exec_agent_lines: vec![],
             sub_workflow_variables: std::collections::HashMap::new(),
+        }
+    }
+
+    /// The raw envelope object, every key included.
+    fn raw_envelope(output: &str) -> serde_json::Value {
+        let body = output
+            .split("---STEP_OUTPUT---")
+            .nth(1)
+            .and_then(|rest| rest.split("---END_STEP_OUTPUT---").next())
+            .expect("an envelope");
+        serde_json::from_str(body.trim()).unwrap()
+    }
+
+    /// KT-2340 — the summary carries a code and its values, so the interface
+    /// words it in its own language; `summary` stays English for templates.
+    #[tokio::test]
+    async fn the_summary_carries_a_code_and_its_values() {
+        let cases = [
+            (
+                serde_json::json!([1, 2, 3]),
+                "json_data_items",
+                Some(("count", "3")),
+            ),
+            (
+                serde_json::json!({ "a": 1 }),
+                "json_data_object",
+                Some(("fields", "1")),
+            ),
+            (serde_json::Value::Null, "json_data_null", None),
+            (serde_json::json!("x"), "json_data_value", None),
+        ];
+        for (payload, code, param) in cases {
+            let outcome = execute_json_data_step(&blank_step(Some(payload.clone()))).await;
+            let envelope = raw_envelope(&outcome.result.output);
+            assert_eq!(envelope["summary_code"], code, "{payload}");
+            if let Some((name, value)) = param {
+                assert_eq!(envelope["summary_params"][name], value, "{payload}");
+            }
+            assert!(envelope["summary"]
+                .as_str()
+                .unwrap()
+                .starts_with("JSON data ("));
         }
     }
 

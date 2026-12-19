@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { previewString } from '../../lib/workflowUiUtils';
 import { useT } from '../../lib/I18nContext';
-import { Plug, Play, Loader2, ChevronDown, ChevronRight as ChevRight, KeyRound, Link2, X as XIcon } from 'lucide-react';
+import { Plug, Play, Loader2, ChevronDown, ChevronRight as ChevRight, KeyRound, Link2, X as XIcon, ExternalLink } from 'lucide-react';
+import { PAGE_PATHS } from '../../lib/routes';
 import { workflows as workflowsApi } from '../../lib/api';
 import type { AgentType, McpConfigDisplay, McpServer, WorkflowStep, ExtractSpec, StepType, QuickApi, JsonValue } from '../../types/generated';
 import { ApiCallAiHelper } from './ApiCallAiHelper';
@@ -188,14 +189,21 @@ export function ApiCallStepCard({
     }
   };
 
-  // ── Empty state when no API plugin is wired on the project ──
+  // ── Empty state when no API plugin is configured ──
   if (availableApiPlugins.length === 0) {
     return (
       <div className="wf-apicall-card wf-apicall-card-empty" role="region" aria-label={t('wf.apicall.title')}>
         <div className="wf-apicall-header">
           <Plug size={14} /> <strong>{t('wf.apicall.title')}</strong>
         </div>
-        <p className="text-sm text-muted">{t('wf.apicall.notSupported')}</p>
+        <p className="text-sm text-muted">
+          {t('wf.apicall.notSupported')}{' '}
+          {/* KT-2325 — the fix lives on the Plugins page; a new tab keeps the workflow being edited. */}
+          <a href={PAGE_PATHS.mcps} target="_blank" rel="noopener noreferrer" className="wf-apicall-plugins-link" data-testid="wf-apicall-open-plugins">
+            {t('wf.apicall.openPlugins')} <ExternalLink size={11} aria-hidden="true" />
+          </a>
+        </p>
+        {!projectId && <p className="text-xs text-muted" data-testid="wf-apicall-no-project">{t('wf.apicall.noProjectHint')}</p>}
       </div>
     );
   }

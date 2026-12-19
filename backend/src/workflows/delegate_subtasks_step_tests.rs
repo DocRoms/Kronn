@@ -452,6 +452,7 @@ fn step_with_routes() -> WorkflowStep {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_three_subtask_plan_reaches_integration_with_one_review_per_delivery_and_no_orchestrator()
 {
     // Part 2 waits on Part 0: plan order and blockers decide the waves.
@@ -605,6 +606,7 @@ async fn a_reviewer_escalation_stops_the_step_and_holds_the_execution() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_repeated_integration_conflict_is_reported() {
     let fixture = fixture(2, &[]).await;
     let mut world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));
@@ -684,6 +686,7 @@ async fn fixture_with_silent_worker() -> (Fixture, FakeWorld) {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_resumed_step_relaunches_nothing_and_reviews_only_what_is_pending() {
     let fixture = fixture(2, &[]).await;
     let world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));
@@ -758,6 +761,7 @@ async fn a_resumed_step_relaunches_nothing_and_reviews_only_what_is_pending() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_verdict_recorded_before_a_restart_is_applied_without_a_new_review() {
     let fixture = fixture(1, &[]).await;
     let world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));
@@ -808,6 +812,7 @@ async fn a_verdict_recorded_before_a_restart_is_applied_without_a_new_review() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_reassignment_moves_the_subtask_once_then_escalates() {
     let fixture = fixture(1, &[]).await;
     let mut calls = 0;
@@ -871,6 +876,7 @@ async fn a_subtask_without_a_worker_stops_before_anything_launches() {
 /// KT-1345 — a step that sets no `max_review_rounds` takes Settings > Workers;
 /// one that sets it keeps its own.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_step_without_max_review_rounds_takes_the_workers_setting() {
     for (unlimited, step_rounds, expected) in [
         (false, None, 7),
@@ -958,6 +964,7 @@ async fn a_review_still_running_at_the_deadline_times_out_without_a_late_integra
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_verdict_returned_after_the_deadline_is_kept_and_applied_only_on_resume() {
     let fixture = fixture(1, &[]).await;
     let main = git_rev(&fixture.repo, "main");
@@ -993,6 +1000,7 @@ async fn a_verdict_returned_after_the_deadline_is_kept_and_applied_only_on_resum
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_pending_reassignment_is_applied_once_on_resume() {
     let fixture = fixture(1, &[]).await;
     let world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));
@@ -1066,6 +1074,7 @@ async fn tree_llm_calls(db: &Database) -> u32 {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn each_review_is_recorded_durably_so_a_fresh_budget_keeps_the_cap() {
     let fixture = fixture(2, &[]).await;
     let world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));
@@ -1107,6 +1116,7 @@ async fn each_review_is_recorded_durably_so_a_fresh_budget_keeps_the_cap() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_refused_count_write_stops_terminally_before_the_next_review() {
     let fixture = fixture(2, &[]).await;
     fixture
@@ -1155,6 +1165,7 @@ async fn restarted_with_budget(fixture: Fixture, cap: u32) -> (Fixture, SharedBu
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_quota_refused_review_is_not_counted_so_the_resume_can_still_review() {
     let fixture = fixture(1, &[]).await;
     let world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));
@@ -1213,6 +1224,7 @@ async fn an_interrupted_review_stays_counted_across_a_restart() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn subtasks_integrated_into_a_feature_branch_end_the_step_ok_and_stay_awaiting_merge() {
     // KT-1802 — an integration into a non-default branch leaves the task
     // open, awaiting its merge (KT-1519): success is the integration itself.
@@ -1247,6 +1259,7 @@ async fn subtasks_integrated_into_a_feature_branch_end_the_step_ok_and_stay_awai
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_running_run_that_delegates_integrates_into_its_own_worktree() {
     // KT-1795 — the run that owns the step is Running while it waits, and its
     // worktree is the target's checkout: it is not a busy holder of it.
@@ -1273,6 +1286,7 @@ async fn the_running_run_that_delegates_integrates_into_its_own_worktree() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_target_branch_no_worktree_holds_is_integrated_by_moving_its_ref() {
     // KT-1795 — the integration saga moves the ref of a branch nothing has
     // checked out; the step no longer refuses it before launching.
@@ -1291,6 +1305,7 @@ async fn a_target_branch_no_worktree_holds_is_integrated_by_moving_its_ref() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_sub_workflow_that_delegates_integrates_into_the_worktree_its_parent_shares() {
     // KT-1795 — a child run inherits its parent's worktree; the parent waits on
     // the child, so neither holds the target against the child's own step.
@@ -1324,6 +1339,7 @@ async fn a_sub_workflow_that_delegates_integrates_into_the_worktree_its_parent_s
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_partly_priced_subtask_reports_no_cost_and_says_why() {
     // KT-1802 — a sum over some replies only would read as the whole cost.
     let fixture = fixture(1, &[]).await;
@@ -1356,6 +1372,7 @@ async fn a_partly_priced_subtask_reports_no_cost_and_says_why() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_step_run_again_once_its_subtasks_await_the_merge_ignores_a_dirty_target() {
     // KT-1802 — nothing is left to integrate: the target's state no longer matters.
     let fixture = fixture(1, &[]).await;
@@ -1386,6 +1403,7 @@ fn a_subtask_is_settled_only_closed_or_awaiting_the_merge_of_the_steps_target() 
 /// takes the lane: no worker dispatch is left to run behind a delivery that
 /// landed.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_approved_subtask_ends_its_workers_turn_before_the_integration() {
     let fixture = fixture(1, &[]).await;
     let world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));

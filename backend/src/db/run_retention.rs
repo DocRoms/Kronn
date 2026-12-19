@@ -373,7 +373,10 @@ pub fn settle_abandoned_run(conn: &Connection, run: &AbandonedRun) -> Result<boo
             SET status = 'Failed', finished_at = COALESCE(finished_at, ?3),
                 step_results_json = CASE
                     WHEN json_valid(step_results_json) AND json_array_length(step_results_json) > 0
-                    THEN json_set(step_results_json, '$[#-1].terminal_stop', ?2)
+                    THEN json_set(step_results_json, '$[#-1].terminal_stop', ?2,
+                            '$[#-1].status', CASE
+                                WHEN json_extract(step_results_json, '$[#-1].status') IN ('Running','Pending','WaitingApproval','WaitingQuota')
+                                THEN 'Interrupted' ELSE json_extract(step_results_json, '$[#-1].status') END)
                     ELSE step_results_json END
           WHERE id = ?1 AND status = 'Interrupted'",
         params![run.id, stop, Utc::now().to_rfc3339()],
@@ -1339,6 +1342,7 @@ mod tests {
         let recent = "2026-09-01T00:00:00+00:00";
         run(&conn, "batch", "Interrupted", "batch", Some(OLD));
         run(&conn, "gone", "Interrupted", "linear", Some(OLD));
+        conn.execute("UPDATE workflow_runs SET step_results_json=json_set(step_results_json,'$[#-1].status','Running') WHERE id='gone'", []).unwrap();
         run(&conn, "kept-tree", "Interrupted", "linear", Some(OLD));
         run(&conn, "in-place", "Interrupted", "linear", Some(OLD));
         run(&conn, "young", "Interrupted", "batch", Some(recent));
@@ -1412,6 +1416,15 @@ mod tests {
             .unwrap();
         assert_eq!(status, "Failed");
         let steps: Vec<crate::models::StepResult> = serde_json::from_str(&steps).unwrap();
+        assert_eq!(steps[0].status, crate::models::RunStatus::Success);
+        assert_eq!(steps[1].status, crate::models::RunStatus::Interrupted);
+        let card = crate::db::shared_runs::get(&conn, "gone")
+            .unwrap()
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(card["progress"]["completed"], 1);
+        assert!(card["progress"]["current_label"].is_null());
         let stop = steps
             .last()
             .unwrap()

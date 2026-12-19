@@ -24,6 +24,7 @@ pub mod discussions;
 pub mod external_api_connection;
 pub mod git;
 pub mod github_connection;
+pub mod launch_refusal;
 pub mod learnings;
 pub mod lite_llm;
 pub mod live_pages;
@@ -220,9 +221,144 @@ pub enum ApiErrorCode {
     /// An Isolated launch whose worktrees have no commit to start from (no git
     /// repository, no commit, an unknown base): the screen words it (KT-2270).
     IsolatedBaseUnresolved,
+    /// KT-2339 — a SubWorkflow foreach in an enabled workflow that runs in no
+    /// git worktree; `error_params.step` names the step.
+    SubWorkflowForeachNeedsWorktree,
+    /// The same foreach in a workflow with no project: no run of its own
+    /// gets a worktree; `error_params.step` names the step.
+    SubWorkflowForeachNeedsProject,
+    /// A launch whose SubWorkflow step runs a disabled workflow;
+    /// `error_params` name the `step` and the `child`.
+    SubWorkflowChildDisabled,
     /// The row changed between the screen's read and its save (an agent's
     /// edit, an activation, a level's withdrawal): reload it (KT-2212).
     ChangedMeanwhile,
+    /// An agent's install needs a program this host lacks; `error_params` name
+    /// it (`program`, `url`) (KT-2332).
+    AgentPrerequisiteMissing,
+    /// The first enrolment was sent without the Kronn admin secret (KT-2334).
+    AdminSecretMissing,
+    /// The admin secret sent is not the current one (KT-2334).
+    AdminSecretWrong,
+    /// Only a caller on this machine, or one with the operator token, may do
+    /// this, or present a confirmation code for it (KT-2332).
+    LocalOrTokenRequired,
+    /// A launch whose agent is not installed or not enabled: nothing was
+    /// created; `error_params.agents` names them (KT-2323).
+    AgentsUnavailable,
+    /// KT-1516 — a launch whose result could not be read back: its run may
+    /// exist, so it was not retried; `error_params` name the `launch_id`.
+    LaunchOutcomeUnknown,
+    /// KT-2335 — a commit identity with one half only.
+    CommitIdentityIncomplete,
+    /// A commit name with `<`, `>`, a control character or over 200 characters.
+    CommitNameInvalid,
+    /// A commit e-mail that is not an address.
+    CommitEmailInvalid,
+    /// KT-2335 — an AI doc folder refused before the disk is read; `error_params`
+    /// name the `folder` typed, and `max` the byte limit.
+    DocsDirEmpty,
+    DocsDirTooLong,
+    DocsDirControl,
+    DocsDirAbsolute,
+    DocsDirParent,
+    DocsDirInGit,
+    DocsDirRoot,
+    /// KT-2343 — an agent's new plugin description while the stored one is
+    /// held back from it, too long to read masked.
+    DescriptionTooLarge,
+    /// KT-2343 — an agent's plugin description holding a mask marker (`***`)
+    /// that is not the description it read: saved, the marker would replace
+    /// the stored words.
+    MaskedDescriptionEdited,
+    /// KT-2343 — an agent's default header holding a mask marker (`***`)
+    /// that is not the header it read masked: saved, the marker would
+    /// replace the stored value.
+    MaskedHeaderEdited,
+    /// KT-2343 — a turn of the custom-API helper sent by a page loaded before
+    /// the description was sent apart: the page must be reloaded.
+    PageOutdated,
+    /// KT-2343 — an agent's new plugin description while the stored one is
+    /// held back from it (a config could not be decrypted).
+    WithheldDescriptionEdited,
+    /// KT-2340 — a project create refused before anything is written: no
+    /// name, a name that gives no folder name, a folder that exists
+    /// (`error_params.folder`), a parent folder missing (`folder`) or none
+    /// configured, or a failure while creating it (`detail`).
+    ProjectNameRequired,
+    ProjectNameInvalid,
+    ProjectFolderExists,
+    ProjectParentMissing,
+    ProjectNoParent,
+    ProjectCreateFailed,
+    /// KT-2340 — the agent a project create names cannot run it;
+    /// `error_params.agent` is its label.
+    BootstrapAgentCannotAudit,
+    BootstrapAgentUnavailable,
+    BootstrapAgentNotInstalled,
+    BootstrapAgentDisabled,
+    BootstrapAgentNoApiKey,
+    BootstrapAgentNotSignedIn,
+    /// KT-2355 — a plugin env name that is empty or holds `=` or a NUL byte, or
+    /// a value that holds a NUL byte: nothing was stored.
+    PluginEnvInvalid,
+    /// KT-2370 — a contact add refused: what this user does next is worded by
+    /// the interface. A bare invite code (an address, not a pairing code).
+    ContactCodeBare,
+    /// Not a pairing code, or an address no peer can be dialled at.
+    ContactCodeInvalid,
+    /// The code names a contact this side refused.
+    ContactBlocked,
+    /// P2P connections are off.
+    ContactP2pOff,
+    /// This instance has no invite code to give (exposure blocked, or a proxy
+    /// with no public address).
+    ContactInviteUnavailable,
+    /// No Kronn answers at the code's address; `error_params.address` names it.
+    ContactPeerUnreachable,
+    /// The other Kronn refused the pairing.
+    ContactPeerRefused,
+    /// The local contact is absent, including after a confirmation prompt.
+    ContactNotFound,
+    /// The contact changed while the other Kronn was being asked.
+    ContactNotStored,
+    /// KT-2369 — a plain `kronn:` address on the network: only `kronns:`
+    /// (TLS) is dialled between machines; `error_params.address` names it.
+    ContactPlainAddress,
+    /// KT-2369 — a join code of a room its host has not shared with this Kronn.
+    RoomNotShared,
+    /// KT-2369 — a message of a shared discussion older than 0.15.4: who wrote
+    /// it cannot be told, so it is not edited.
+    MessageOriginUnknown,
+    /// KT-2370 — a give-back before this side dialled the contact's address
+    /// and the pairing held there.
+    GiveBackUnproven,
+    /// KT-2370 — nothing to give back to that contact.
+    GiveBackNothing,
+    /// KT-2410 — no chat with that contact yet, and it refuses the connection:
+    /// re-pair it first; `error_params.contact` names it.
+    ContactNeedsRepair,
+    /// KT-2410 — no chat with that contact yet, and it is not accepted (a
+    /// request, a pairing not confirmed, a refused contact);
+    /// `error_params.contact` names it.
+    ContactNotAccepted,
+    /// KT-2332 — a stored run value not revealed: this Kronn's key is missing,
+    /// the value is gone (expired, or its run deleted), or reading it failed
+    /// (`error_params.detail`).
+    SnapshotKeyUnavailable,
+    VariableUnavailable,
+    VariableRevealFailed,
+    /// KT-2332 — a Quick Exec block lifted already (from another tab).
+    QuickExecBlockAlreadyLifted,
+    /// KT-2329 — an export's `keep` list names something other than a
+    /// Notify URL of the export.
+    ExportKeepUnknown,
+    /// KT-2329 — a Notify URL to keep changed since the export offered it
+    /// (steps reordered or edited meanwhile).
+    ExportKeepChanged,
+    /// KT-2329 — a bridge caller asked an export to keep a Notify URL: only
+    /// the user chooses that, in the export dialog (→ 403).
+    ExportKeepForbidden,
 }
 
 impl ApiErrorCode {
@@ -253,7 +389,67 @@ impl ApiErrorCode {
             ApiErrorCode::BatchChildTaskExecution => "batch_child_task_execution",
             ApiErrorCode::BatchChildCheckoutHeld => "batch_child_checkout_held",
             ApiErrorCode::IsolatedBaseUnresolved => "isolated_base_unresolved",
+            ApiErrorCode::SubWorkflowForeachNeedsWorktree => "sub_workflow_foreach_needs_worktree",
+            ApiErrorCode::SubWorkflowForeachNeedsProject => "sub_workflow_foreach_needs_project",
+            ApiErrorCode::SubWorkflowChildDisabled => "sub_workflow_child_disabled",
             ApiErrorCode::ChangedMeanwhile => "changed_meanwhile",
+            ApiErrorCode::AgentPrerequisiteMissing => "agent_prerequisite_missing",
+            ApiErrorCode::AdminSecretMissing => "admin_secret_missing",
+            ApiErrorCode::AdminSecretWrong => "admin_secret_wrong",
+            ApiErrorCode::LocalOrTokenRequired => "local_or_token_required",
+            ApiErrorCode::AgentsUnavailable => "agents_unavailable",
+            ApiErrorCode::LaunchOutcomeUnknown => "launch_outcome_unknown",
+            ApiErrorCode::CommitIdentityIncomplete => "commit_identity_incomplete",
+            ApiErrorCode::CommitNameInvalid => "commit_name_invalid",
+            ApiErrorCode::CommitEmailInvalid => "commit_email_invalid",
+            ApiErrorCode::DocsDirEmpty => "docs_dir_empty",
+            ApiErrorCode::DocsDirTooLong => "docs_dir_too_long",
+            ApiErrorCode::DocsDirControl => "docs_dir_control",
+            ApiErrorCode::DocsDirAbsolute => "docs_dir_absolute",
+            ApiErrorCode::DocsDirParent => "docs_dir_parent",
+            ApiErrorCode::DocsDirInGit => "docs_dir_in_git",
+            ApiErrorCode::DocsDirRoot => "docs_dir_root",
+            ApiErrorCode::DescriptionTooLarge => "description_too_large",
+            ApiErrorCode::MaskedDescriptionEdited => "masked_description_edited",
+            ApiErrorCode::MaskedHeaderEdited => "masked_header_edited",
+            ApiErrorCode::PageOutdated => "page_outdated",
+            ApiErrorCode::WithheldDescriptionEdited => "withheld_description_edited",
+            ApiErrorCode::ProjectNameRequired => "project_name_required",
+            ApiErrorCode::ProjectNameInvalid => "project_name_invalid",
+            ApiErrorCode::ProjectFolderExists => "project_folder_exists",
+            ApiErrorCode::ProjectParentMissing => "project_parent_missing",
+            ApiErrorCode::ProjectNoParent => "project_no_parent",
+            ApiErrorCode::ProjectCreateFailed => "project_create_failed",
+            ApiErrorCode::BootstrapAgentCannotAudit => "bootstrap_agent_cannot_audit",
+            ApiErrorCode::BootstrapAgentUnavailable => "bootstrap_agent_unavailable",
+            ApiErrorCode::BootstrapAgentNotInstalled => "bootstrap_agent_not_installed",
+            ApiErrorCode::BootstrapAgentDisabled => "bootstrap_agent_disabled",
+            ApiErrorCode::BootstrapAgentNoApiKey => "bootstrap_agent_no_api_key",
+            ApiErrorCode::BootstrapAgentNotSignedIn => "bootstrap_agent_not_signed_in",
+            ApiErrorCode::PluginEnvInvalid => "plugin_env_invalid",
+            ApiErrorCode::ContactCodeBare => "contact_code_bare",
+            ApiErrorCode::ContactCodeInvalid => "contact_code_invalid",
+            ApiErrorCode::ContactBlocked => "contact_blocked",
+            ApiErrorCode::ContactP2pOff => "contact_p2p_off",
+            ApiErrorCode::ContactInviteUnavailable => "contact_invite_unavailable",
+            ApiErrorCode::ContactPeerUnreachable => "contact_peer_unreachable",
+            ApiErrorCode::ContactPeerRefused => "contact_peer_refused",
+            ApiErrorCode::ContactNotFound => "contact_not_found",
+            ApiErrorCode::ContactNotStored => "contact_not_stored",
+            ApiErrorCode::ContactPlainAddress => "contact_plain_address",
+            ApiErrorCode::RoomNotShared => "room_not_shared",
+            ApiErrorCode::MessageOriginUnknown => "message_origin_unknown",
+            ApiErrorCode::GiveBackUnproven => "give_back_unproven",
+            ApiErrorCode::GiveBackNothing => "give_back_nothing",
+            ApiErrorCode::ContactNeedsRepair => "contact_needs_repair",
+            ApiErrorCode::ContactNotAccepted => "contact_not_accepted",
+            ApiErrorCode::SnapshotKeyUnavailable => "snapshot_key_unavailable",
+            ApiErrorCode::VariableUnavailable => "variable_unavailable",
+            ApiErrorCode::VariableRevealFailed => "variable_reveal_failed",
+            ApiErrorCode::QuickExecBlockAlreadyLifted => "quick_exec_block_already_lifted",
+            ApiErrorCode::ExportKeepUnknown => "export_keep_unknown",
+            ApiErrorCode::ExportKeepChanged => "export_keep_changed",
+            ApiErrorCode::ExportKeepForbidden => "export_keep_forbidden",
         }
     }
 }

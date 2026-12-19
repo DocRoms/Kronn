@@ -86,6 +86,7 @@ fn hooked(mut workflow: Workflow, out: &std::path::Path) -> Workflow {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_approval_workflow_waits_for_a_human_before_any_hook_or_step() {
     let (state, tokens, agents) = test_state_and_configs();
     let _repo = git_project(&state, "proj-approval").await;
@@ -159,6 +160,7 @@ async fn an_approval_workflow_waits_for_a_human_before_any_hook_or_step() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn changes_made_by_the_workflows_hooks_count_against_the_limits() {
     let (state, tokens, agents) = test_state_and_configs();
     let _repo = git_project(&state, "proj-hooks").await;
@@ -477,6 +479,7 @@ async fn a_declared_artifact_written_by_the_last_step_is_measured() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_after_run_hook_is_measured_before_the_verdict() {
     let (state, tokens, agents) = test_state_and_configs();
     let _repo = git_project(&state, "proj-after-run").await;
@@ -549,6 +552,7 @@ fn sub_workflow_step(target: &str, foreach_file: Option<&str>) -> WorkflowStep {
 }
 
 #[test]
+#[serial_test::parallel]
 fn a_childs_limit_stop_ends_the_parent_without_compensation() {
     on_big_stack(|| async {
         let (state, tokens, agents) = test_state_and_configs();
@@ -600,6 +604,7 @@ fn a_childs_limit_stop_ends_the_parent_without_compensation() {
 }
 
 #[test]
+#[serial_test::parallel]
 fn a_foreach_items_limit_stop_dispatches_no_further_item() {
     on_big_stack(|| async {
         let (state, tokens, agents) = test_state_and_configs();

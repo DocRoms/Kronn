@@ -193,7 +193,16 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     await wrap(page());
     const options = Array.from(typeSelect().options, option => option.textContent);
     // 1 workflow + 1 Quick Prompt + the 2 skills a project uses: the 2 others wait behind « Voir les skills disponibles ».
-    expect(options).toEqual(['Tout (4)', 'Workflows (1)', 'Quick Prompts (1)', 'Quick APIs (0)', 'Quick Execs (CLI) (0)', 'Skills (2)', 'Profils (0)', 'Directives (0)']);
+    expect(options).toEqual(['Tout (4)', 'Workflows (1)', 'Quick Prompts (1)', 'Actions rapides API (0)', 'Actions rapides CLI (0)', 'Skills (2)', 'Profils (0)', 'Directives (0)']);
+  });
+
+  // Round 4 (NIT) — a skill without an icon shows the shared default, as its form and sheet do.
+  it('shows the shared default icon for a skill without one', async () => {
+    mockSkillsApi.list.mockResolvedValue(SKILLS.map(entry => entry.id === 'review' ? { ...entry, icon: '' } : entry));
+    await wrap(page());
+    const icons = Array.from(list().querySelectorAll('[data-marker="icon"]'), marker => marker.textContent);
+    expect(icons).toContain('⭐');
+    expect(icons).not.toContain('✨');
   });
 
   it('counts the library title with the skills a project uses', async () => {
@@ -204,7 +213,8 @@ describe('WorkflowsPage — skills (KT-914)', () => {
   it('groups the skills under their own type, after the dated automations, starred ones first', async () => {
     localStorage.setItem(FAVORITES_KEY, JSON.stringify(['rust']));
     await wrap(page());
-    expect(headers()).toEqual(['Workflows 1', 'Quick Prompts 1', 'Skills 2', 'Voir les skills disponibles (2)']);
+    // KT-2326 — an empty type keeps its section, with its own empty state.
+    expect(headers()).toEqual(['Workflows 1', 'Quick Prompts 1', 'Actions rapides API 0', 'Actions rapides CLI 0', 'Skills 2', 'Voir les skills disponibles (2)']);
     expect(openButtons(group('kind:skills'))).toEqual(['Ouvrir Rust', 'Ouvrir Review']);
     expect(openButtons(group('kind:workflows'))).toEqual(['Ouvrir Nightly report']);
     // A row in a type group leaves the type to the group: no "Skills · " in front.
@@ -567,7 +577,7 @@ describe('WorkflowsPage — skills used from a repository (KT-921)', () => {
   it('lists a native skill of a repository under its project, with where it comes from', async () => {
     await wrap(page());
     // By type: it is one of the skills, and its row says where it lives.
-    expect(headers()).toEqual(['Workflows 1', 'Quick Prompts 1', 'Skills 3', 'Voir les skills disponibles (2)']);
+    expect(headers()).toEqual(['Workflows 1', 'Quick Prompts 1', 'Actions rapides API 0', 'Actions rapides CLI 0', 'Skills 3', 'Voir les skills disponibles (2)']);
     expect(openButtons(group('kind:skills'))).toEqual(['Ouvrir block-migration', 'Ouvrir Review', 'Ouvrir Rust']);
     expect(within(group('kind:skills')).getByText('Dépôt · .agents/skills')).toBeInTheDocument();
 

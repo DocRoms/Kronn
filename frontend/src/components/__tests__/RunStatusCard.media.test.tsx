@@ -225,7 +225,7 @@ describe('RunStatusCard — media', () => {
     render(<RunStatusCard model={sharedRunStatusCardModel(rehydrated)} runId="job-1" hideRunLink />);
 
     act(() => MockIntersectionObserver.instances[0].setIntersecting(true));
-    await waitFor(() => expect(runsGet).toHaveBeenCalledWith('job-1'));
+    await waitFor(() => expect(runsGet).toHaveBeenCalledWith('job-1', expect.any(AbortSignal)));
     // The server projection does carry an href — it is the suppression that
     // has to survive, not the absence of a destination.
     expect(sharedRunStatusCardModel(rehydrated).href).toBeTruthy();

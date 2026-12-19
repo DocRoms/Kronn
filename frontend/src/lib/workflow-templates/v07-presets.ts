@@ -24,8 +24,8 @@ export interface WorkflowPreset {
   titleKey: string;
   /** i18n key for the 1-line description on the card */
   descKey: string;
-  /** Comma-separated list of primitives shown as chip below the title */
-  primitives: string[];
+  /** The building blocks shown as chips below the title, named by `presetPrimitiveLabel`. */
+  primitives: PresetPrimitive[];
   /** Steps the preset will apply when picked. */
   steps: WorkflowStep[];
   /** Optional rollback chain (`workflow.on_failure`). */
@@ -65,6 +65,34 @@ export interface ChildWorkflowPreset {
 }
 
 type Translator = (key: string, ...args: (string | number)[]) => string;
+
+/** A building block a preset demonstrates. */
+export type PresetPrimitive =
+  | 'Agent' | 'JsonData' | 'Exec' | 'Gate' | 'Notify' | 'BatchApi' | 'BatchQuickPrompt' | 'SubWorkflow'
+  | 'Loop' | 'State' | 'Webhook' | 'Rollback' | 'Rollback chain' | 'Agent post-mortem' | 'Variables';
+
+const PRIMITIVE_LABEL_KEYS: Record<PresetPrimitive, string> = {
+  Agent: 'wiz.stepTypeAgent',
+  JsonData: 'wiz.stepTypeJsonData',
+  Exec: 'wiz.stepTypeExec',
+  Gate: 'wiz.stepTypeGate',
+  Notify: 'wiz.stepTypeNotify',
+  BatchApi: 'wiz.stepTypeBatchApi',
+  BatchQuickPrompt: 'wiz.stepTypeBatchQP',
+  SubWorkflow: 'wiz.stepTypeSubWorkflow',
+  Loop: 'wiz.preset.primitive.loop',
+  State: 'wiz.preset.primitive.state',
+  Webhook: 'wiz.preset.primitive.webhook',
+  Rollback: 'wiz.preset.primitive.rollback',
+  'Rollback chain': 'wiz.preset.primitive.rollback',
+  'Agent post-mortem': 'wiz.preset.primitive.postMortem',
+  Variables: 'wiz.wfVariablesTitle',
+};
+
+/** KT-2325 — a chip names its building block in the UI language, never by its type id. */
+export function presetPrimitiveLabel(primitive: PresetPrimitive, t: Translator): string {
+  return t(PRIMITIVE_LABEL_KEYS[primitive]);
+}
 
 /** Helper: build a minimal WorkflowStep with all the field defaults. */
 function step(over: Partial<WorkflowStep> & { name: string; step_type: WorkflowStep['step_type'] }): WorkflowStep {

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../lib/I18nContext';
 import { withDashboardRoutes } from '../../test/routerWrapper';
-import type { DiscussionListItem } from '../../types/generated';
+import type { DiscussionListItem, Project } from '../../types/generated';
 
 vi.mock('../../hooks/useWebSocket', () => ({
   useWebSocket: vi.fn(() => ({ connected: false, connectionState: 'connecting' })),
@@ -52,6 +52,7 @@ import { navigateAppTab } from '../../lib/live-page-navigation';
 const makeDiscussion = (id: string): DiscussionListItem => ({
   // KT-595 — the list carries the pending-decision count now.
   pending_question_count: 0,
+  no_agent: false,
   id,
   project_id: null,
   title: `Discussion ${id}`,
@@ -555,5 +556,32 @@ describe('Dashboard — the guided tour opens a Settings sub-page (KT-1923)', ()
     await act(async () => { fireEvent.click(resume); });
     await waitFor(() => expect(window.location.pathname).toBe('/config/agents'));
     expect(window.location.hash).toBe('');
+  });
+});
+
+// KT-2335 — the tour waits for the landing page; Projects then opens its first
+// project on its own, which replaces that address before the tour's delay ends.
+describe('Dashboard — the guided tour starts on the landing page (KT-2335)', () => {
+  const project: Project = {
+    id: 'p1', name: 'shop', path: '/repos/shop', repo_url: null, token_override: null,
+    ai_config: { detected: false, configs: [] }, audit_status: 'NoTemplate',
+    ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
+    pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  };
+  afterEach(() => { localStorage.removeItem('kronn:tour-progress:v1'); });
+
+  it('starts for a new reader once Projects has opened its first project', async () => {
+    vi.mocked(projectsApi.list).mockResolvedValue([project]);
+    await renderDashboard('/');
+    await waitFor(() => expect(window.location.pathname).toBe('/projects/p1'));
+    await waitFor(() => expect(document.querySelector('.tour-tooltip')).not.toBeNull(), { timeout: 3000 });
+  });
+
+  it('leaves a deep link alone', async () => {
+    vi.mocked(projectsApi.list).mockResolvedValue([project]);
+    await renderDashboard('/projects/p1');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)); });
+    expect(document.querySelector('.tour-tooltip')).toBeNull();
+    expect(window.location.pathname).toBe('/projects/p1');
   });
 });

@@ -12,7 +12,7 @@ vi.mock('../../../lib/api', () => buildApiMock({ workflows: { stepShadows: stepS
 
 import { WorkflowDetail } from '../WorkflowDetail';
 import type { ShadowEdit } from '../../../lib/shadowMerge';
-import type { StepShadowComparison, Workflow, WorkflowRun, WorkflowStep } from '../../../types/generated';
+import type { AgentsConfig, StepShadowComparison, Workflow, WorkflowRun, WorkflowStep } from '../../../types/generated';
 
 const mkStep = (partial: Partial<WorkflowStep> & { name: string }): WorkflowStep => ({
   step_type: { type: 'Agent' }, description: null, agent: 'Ollama', prompt_template: 'do', mode: { type: 'Normal' },
@@ -166,6 +166,17 @@ describe('WorkflowDetail — the Principal row (KT-1707)', () => {
     // The page owns the saved workflow: a rejected save leaves the row as it was, picker still open.
     expect(within(chipsOf(container)[1]).getByTestId('wf-shadow-rows-1-principal-agent')).toHaveTextContent('Ollama');
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('KT-2327: a shadow\'s picker badges an agent not enabled yet, as the Principal\'s does', async () => {
+    const agentAccess = { open_code: { path: null, installed: true, version: null, full_access: false } } as unknown as AgentsConfig;
+    renderDetail({
+      onChangeStepAgent: vi.fn(), onChangeStepShadows: vi.fn(), agentAccess,
+      availableAgentTypes: ['Ollama', 'ClaudeCode', 'OpenCode'],
+    });
+    fireEvent.click(screen.getByTestId('wf-shadow-rows-1-twin-agent'));
+    const openCode = await screen.findByRole('group', { name: 'OpenCode' });
+    expect(within(openCode).getByTestId('agent-needs-full-access')).toHaveTextContent('agentPicker.needsFullAccess');
   });
 });
 

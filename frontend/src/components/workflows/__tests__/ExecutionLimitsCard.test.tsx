@@ -3,14 +3,31 @@
 // existing overrides, onChange emits null when all fields blank, save-time
 // values are converted (minutes → seconds for timeout).
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ExecutionLimitsCard } from '../ExecutionLimitsCard';
+import { RunRetentionCard } from '../RunRetentionCard';
 
 const t = (key: string, ...args: (string | number)[]) =>
   args.length > 0 ? `${key}:${args.join(',')}` : key;
 
 describe('ExecutionLimitsCard', () => {
+  it('heads its section like the Config page\'s other sections (KT-2325)', () => {
+    render(<><ExecutionLimitsCard value={null} onChange={() => {}} t={t} /><RunRetentionCard value={null} onChange={() => {}} t={t} /></>);
+    const limits = screen.getByRole('button', { name: /wf\.guards\.title/ });
+    const retention = screen.getByRole('button', { name: /wf\.retention\.title/ });
+    expect(limits.className).toBe(retention.className);
+    expect(limits).not.toHaveAttribute('style');
+    expect(limits).toHaveAttribute('aria-expanded', 'false');
+    // The card headings take the size and colour of the plain headings (text-md, text-secondary).
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    const rule = /\.wf-retention-toggle \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('font-size: var(--kr-fs-md);');
+    expect(rule).toContain('color: var(--kr-text-secondary);');
+  });
+
   it('starts collapsed when no overrides are set', () => {
     render(<ExecutionLimitsCard value={null} onChange={() => {}} t={t} />);
     // Title visible, but inputs hidden until expanded.

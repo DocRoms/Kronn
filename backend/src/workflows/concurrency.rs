@@ -1,7 +1,7 @@
 //! Workflow run admission: `concurrency_limit`, counted per workflow or, when
 //! the workflow declares a `concurrency_key`, per key rendered at launch.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::Connection;
 
@@ -220,6 +220,55 @@ pub fn insert_run_within_limit(
     }
     crate::db::workflows::insert_run(conn, run)?;
     Ok(Ok(()))
+}
+
+/// KT-1516 — a launch refused at the limit, in the coded form a launch card
+/// stores for the interface to word it; any other error comes back unchanged.
+pub fn coded_limit_refusal(error: String) -> String {
+    match limit_refusal_params(&error) {
+        Some(params) => crate::models::launch_refusal::config_refusal_error(
+            crate::models::launch_refusal::CONCURRENCY_LIMIT_REACHED,
+            &params,
+            &error,
+        ),
+        None => error,
+    }
+}
+
+/// The counts, key and first blocking run of a refusal [`insert_run_within_limit`]
+/// wrote, read back from its own wording; `None` for any other text.
+fn limit_refusal_params(error: &str) -> Option<BTreeMap<String, String>> {
+    let rest = error.strip_prefix("Concurrency limit reached")?;
+    let (key, counts, tail) = match rest.strip_prefix(" for key ") {
+        Some(keyed) => {
+            let (head, tail) = keyed.split_once("): a run with this key is already active.")?;
+            let (label, counts) = head.rsplit_once(" (")?;
+            let key = label
+                .strip_prefix('`')
+                .and_then(|label| label.strip_suffix('`'));
+            (key, counts, tail)
+        }
+        None => {
+            let (counts, tail) = rest.strip_prefix(" (")?.split_once(").")?;
+            (None, counts, tail)
+        }
+    };
+    let (active, max) = counts.split_once('/')?;
+    let count = |text: &str| text.parse::<u32>().ok().map(|count| count.to_string());
+    let mut params = BTreeMap::from([
+        ("active".to_string(), count(active)?),
+        ("max".to_string(), count(max)?),
+    ]);
+    if let Some(key) = key {
+        params.insert("key".into(), key.into());
+    }
+    if let Some(run) = tail
+        .strip_prefix(" Blocked by: run ")
+        .and_then(|runs| runs.split(' ').next())
+    {
+        params.insert("run".into(), run.into());
+    }
+    Some(params)
 }
 
 /// Why `parent_run_id` can no longer take a child (cancelled, stopped or

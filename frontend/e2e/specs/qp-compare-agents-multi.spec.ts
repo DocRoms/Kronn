@@ -14,7 +14,7 @@
  * 6. All N child discs are findable via `GET /api/discussions/:id`,
  *    each carrying its own agent and the shared `workflow_run_id`.
  * 7. After the auto-navigate, the DiscussionSidebar lists every sibling
- *    by its agent-suffix title — which is what the user-reported
+ *    as a row naming its agent — which is what the user-reported
  *    "only one conversation launches" symptom would catch as missing.
  *
  * # Cost
@@ -24,6 +24,7 @@
  * then deletes the parent `workflow_run` (cascade-deletes children).
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { readableAgentName } from '../../src/lib/sharedDiscussions';
 import { DashboardPage } from '../pages/DashboardPage';
 import { WorkflowsPage } from '../pages/WorkflowsPage';
 
@@ -226,50 +227,39 @@ test.describe('Compare-agents — chip selector + multi-disc fan-out (UI level)'
     expect(targets?.map(target => target.agent)).toEqual(expect.arrayContaining(agents));
     expect(targets?.every(target => target.tier === 'default')).toBe(true);
 
-    // Cross-check via /api/discussions: each disc carries a distinct
-    // agent and the shared workflow_run_id.
-    const discAgents = new Set<string>();
-    const discTitles: string[] = [];
+    // Named HTTP connections can share an agent type, but never a discussion.
+    expect(new Set(j.data.discussion_ids).size).toBe(targetCount);
+    const discAgents: string[] = [];
+    const siblings: Array<{ id: string; agent: string }> = [];
     for (const did of j.data.discussion_ids as string[]) {
       const dr = await request.get(`/api/discussions/${did}`);
       const dj = await dr.json();
       expect(dj?.success).toBe(true);
       expect(dj.data.workflow_run_id).toBe(runId);
-      discAgents.add(dj.data.agent as string);
-      discTitles.push(dj.data.title as string);
+      const agent = dj.data.agent as string;
+      discAgents.push(agent);
+      // Generated titles use enum names and may still be animating. The
+      // stable identity shows a readable agent name or a named HTTP connection.
+      const label = agent === 'Custom'
+        ? (dj.data.title as string).split(' · ').slice(1, -1).join(' · ')
+        : readableAgentName(agent);
+      expect(label).toBeTruthy();
+      siblings.push({ id: did, agent: label });
     }
-    expect(discAgents.size).toBe(targetCount);
+    expect(discAgents.sort()).toEqual(targets?.map(target => target.agent).sort());
 
-    // Sidebar visibility — landing on the first child disc mounts the
-    // DiscussionSidebar. The user-reported "only 1 conversation
-    // launches" symptom would surface here as a missing sibling in the
-    // sidebar DOM, even though the backend created N. We DO NOT auto-
-    // click any "Toggle batch folder" button — the test mirrors what the
-    // user actually sees on landing.
-    await page.waitForTimeout(1_000); // give onNavigateDiscussion a tick to dispatch
-    const sidebar = page.locator('.disc-sidebar').first();
-    if (await sidebar.count() === 0) {
-      // We never made it to the discussion page — likely we stayed on
-      // the workflows page. That's fine; the API verification above is
-      // already a strong proof.
-      return;
+    // Sidebar visibility — the launch lands on the first child, and every
+    // sibling is a row of the discussions list once its refetch is in. The
+    // user-reported "only 1 conversation launches" symptom would surface here
+    // as a missing row. Nothing is opened by hand: the test mirrors what the
+    // user sees on landing.
+    // KT-2293 — waits for each row: one read after a fixed second raced the
+    // refetch, and `.disc-sidebar` also matched the Workflows list.
+    const sidebar = page.getByRole('complementary', { name: 'Discussions', exact: true });
+    for (const sibling of siblings) {
+      const row = sidebar.locator(`[data-row-id="${sibling.id}"]`);
+      await expect(row, `sibling ${sibling.agent} should be listed`).toBeVisible({ timeout: 15_000 });
+      await expect(row.locator('.disc-item-agent .ui-agent-identity-name')).toHaveText(sibling.agent);
     }
-    await expect(sidebar).toBeVisible({ timeout: 5_000 });
-
-    const sidebarText = await sidebar.textContent() ?? '';
-    const missing: string[] = [];
-    for (const title of discTitles) {
-      const agentSuffix = title.split('·').pop()?.trim() ?? title;
-      if (!sidebarText.includes(agentSuffix)) {
-        missing.push(agentSuffix);
-      }
-    }
-    // Soft fail with a clear message — if siblings are hidden inside a
-    // collapsed batch folder, this is exactly the "only 1 launches" UX
-    // bug we want surfaced.
-    expect(
-      missing,
-      `Missing siblings in sidebar (likely collapsed batch folder hides them): ${missing.join(', ')}`
-    ).toEqual([]);
   });
 });

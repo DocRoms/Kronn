@@ -130,7 +130,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
     it('words the explanation in French with the four points the team asked for', () => {
       const body = [fr[`${R}share.purpose`], fr[`${R}share.approval`], fr[`${R}share.subprojects`]].join(' ');
       expect(fr[`${R}share.title`]).toBe('Partager avec le dépôt (kronn/)');
-      expect(body).toMatch(/versionner dans le dépôt les skills, quick execs et workflows/);
+      expect(body).toMatch(/versionner dans le dépôt les skills, actions rapides CLI et workflows/);
       expect(body).toMatch(/clonant/);
       expect(body).toMatch(/approbation/);
       expect(body).toMatch(/sous-projets/);

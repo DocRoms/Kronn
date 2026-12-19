@@ -388,7 +388,9 @@ fn a_no_op_run_keeps_a_short_head_of_each_output_once() {
     let kept: Vec<StepResult> = serde_json::from_str(&json).unwrap();
     assert_eq!(kept.len(), 2);
     let head: String = long.chars().take(NO_OP_OUTPUT_CHARS as usize).collect();
-    assert_eq!(kept[0].output, format!("{head}{NO_OP_OUTPUT_SUFFIX}"));
+    assert_eq!(kept[0].output, head);
+    assert_eq!(kept[0].output_truncated, Some(true));
+    assert!(kept[1].output_truncated.is_none());
     assert_eq!(kept[1].output, "court");
     assert!(
         !store(&conn, "noop", WorkflowRunOutcome::Changed).unwrap(),

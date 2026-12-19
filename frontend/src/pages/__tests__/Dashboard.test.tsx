@@ -25,6 +25,7 @@ vi.mock('../../lib/api', () => ({
   projects: {
     list: vi.fn().mockResolvedValue([]),
     scan: vi.fn().mockResolvedValue([]),
+    newFolder: vi.fn().mockResolvedValue(null),
     create: vi.fn(),
     delete: vi.fn(),
     installTemplate: vi.fn(),
@@ -145,6 +146,7 @@ const wrap = async (ui: React.ReactElement) => {
 const makeDiscussion = (id: string, msgCount: number): DiscussionListItem => ({
   // KT-595 — the list carries the pending-decision count now.
   pending_question_count: 0,
+  no_agent: false,
   id,
   project_id: null,
   title: `Discussion ${id}`,
@@ -214,6 +216,19 @@ describe('Dashboard — unseen badge & document.title', () => {
     await wrap(<Dashboard onReset={vi.fn()} />);
 
     expect(document.title).toBe('(5) Kronn');
+  });
+
+  // KT-2335 — the tour's archived demo discussion kept the badge up while the
+  // list, where archives sit apart, showed nothing to read.
+  it('leaves an archived discussion out of the unseen count', async () => {
+    vi.mocked(discussionsApi.list).mockResolvedValue([
+      makeDiscussion('d1', 2),
+      { ...makeDiscussion('d2', 7), archived: true },
+    ]);
+
+    await wrap(<Dashboard onReset={vi.fn()} />);
+
+    expect(document.title).toBe('(2) Kronn');
   });
 
   it('shows no badge when all messages are seen', async () => {
@@ -373,6 +388,8 @@ describe('Dashboard — Ctrl+Enter keyboard shortcuts', () => {
     expect(newProjectBtn).toBeTruthy();
 
     await act(async () => { newProjectBtn!.click(); });
+    // No agent is usable here: the modal opens on the local folder (KT-2335).
+    await act(async () => { document.querySelector<HTMLElement>('[data-tour-id="tab-bootstrap"]')!.click(); });
 
     // Both tabs should be visible: Bootstrap and Clone
     const body = document.body.textContent!;

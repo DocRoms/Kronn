@@ -46,7 +46,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use crate::core::task_worker_sandbox::{real_path, seatbelt_literal};
+use crate::agents::read_only_repos::claude_rule_text;
+use crate::core::task_worker_sandbox::{real_path, sandbox_text, seatbelt_literal};
 use crate::core::trust_sandbox;
 
 /// Literal denies for the Read tool of a Claude launch that has a grant. A
@@ -195,10 +196,10 @@ impl ArtifactsReach {
     /// neither read nor written, then each own directory readable (its writes
     /// stay closed: an Agent step reads artifacts, it never writes there), and
     /// no folder above the root renamed or cloned (KT-2311).
-    pub fn seatbelt_rules(&self) -> String {
+    pub fn seatbelt_rules(&self) -> Result<String, String> {
         let mut rules = String::from("(deny file-read* file-write*\n");
         for dir in both(&self.root) {
-            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(&dir)));
+            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(&dir)?));
         }
         rules.push_str(")\n");
         if !self.own.is_empty() {
@@ -206,39 +207,39 @@ impl ArtifactsReach {
             // entries (the other runs' names) are not listed.
             rules.push_str("(allow file-read-metadata\n");
             for dir in both(&self.root) {
-                rules.push_str(&format!("  (literal {})\n", seatbelt_literal(&dir)));
+                rules.push_str(&format!("  (literal {})\n", seatbelt_literal(&dir)?));
             }
             rules.push_str(")\n(allow file-read*\n");
             for own in &self.own {
-                rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(own)));
+                rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(own)?));
             }
             rules.push_str(")\n");
         }
-        rules.push_str(&trust_sandbox::seatbelt_ancestor_rules(&both(&self.root)));
-        rules
+        rules.push_str(&trust_sandbox::seatbelt_ancestor_rules(&both(&self.root))?);
+        Ok(rules)
     }
 
     /// `bwrap` mounts, to come after the other mounts and before `--`: an empty
     /// tmpfs over the resolved root, each own directory bound read-only on top.
     /// A root that does not exist holds nothing to read.
-    pub fn bubblewrap_mounts(&self) -> Vec<String> {
+    pub fn bubblewrap_mounts(&self) -> Result<Vec<String>, String> {
         let root = real_path(&self.root);
         if !root.is_dir() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let mut mounts = vec!["--tmpfs".to_string(), root.to_string_lossy().into_owned()];
+        let mut mounts = vec!["--tmpfs".to_string(), sandbox_text(&root)?.to_string()];
         for own in &self.own {
-            let text = own.to_string_lossy().into_owned();
+            let text = sandbox_text(own)?.to_string();
             mounts.extend(["--ro-bind".to_string(), text.clone(), text]);
         }
-        mounts
+        Ok(mounts)
     }
 
     /// `sandbox.filesystem.denyRead` and `denyWrite` of Claude's own sandbox.
-    pub fn claude_sandbox_deny(&self) -> Vec<String> {
+    pub fn claude_sandbox_deny(&self) -> Result<Vec<String>, String> {
         both(&self.root)
             .iter()
-            .map(|dir| dir.to_string_lossy().into_owned())
+            .map(|dir| claude_rule_text(dir).map(std::borrow::Cow::into_owned))
             .collect()
     }
 
@@ -251,7 +252,7 @@ impl ArtifactsReach {
     /// cannot be carved out by an allow. A root that cannot be listed, or that
     /// holds more entries than [`MAX_SIBLING_RULES`], leaves the launch without
     /// its grant.
-    pub fn claude_reach(&self) -> ClaudeReach {
+    pub fn claude_reach(&self) -> Result<ClaudeReach, String> {
         let others = if self.own.is_empty() {
             None
         } else {
@@ -260,37 +261,37 @@ impl ArtifactsReach {
         let mut permission_deny = Vec::new();
         for dir in both(&self.root) {
             for tool in ["Edit", "Write"] {
-                permission_deny.push(crate::core::vault_guard::claude_rule(tool, &dir));
+                permission_deny.push(crate::core::vault_guard::claude_rule(tool, &dir)?);
             }
             if others.is_none() {
-                permission_deny.push(crate::core::vault_guard::claude_rule("Read", &dir));
+                permission_deny.push(crate::core::vault_guard::claude_rule("Read", &dir)?);
             }
         }
         let Some(others) = others else {
-            return ClaudeReach {
+            return Ok(ClaudeReach {
                 permission_deny,
                 sandbox_allow_read: Vec::new(),
                 // Rules deny the root whole: argv must not re-open the grant.
                 withheld: self.own.clone(),
-            };
+            });
         };
         for dir in others {
-            permission_deny.push(crate::core::vault_guard::claude_rule("Read", &dir));
+            permission_deny.push(crate::core::vault_guard::claude_rule("Read", &dir)?);
             // The root as given may be a link to the one just listed.
             let given = self.root.join(dir.file_name().unwrap_or_default());
             if given != dir {
-                permission_deny.push(crate::core::vault_guard::claude_rule("Read", &given));
+                permission_deny.push(crate::core::vault_guard::claude_rule("Read", &given)?);
             }
         }
-        ClaudeReach {
+        Ok(ClaudeReach {
             permission_deny,
             sandbox_allow_read: self
                 .own
                 .iter()
-                .map(|own| own.to_string_lossy().into_owned())
-                .collect(),
+                .map(|own| claude_rule_text(own).map(std::borrow::Cow::into_owned))
+                .collect::<Result<_, _>>()?,
             withheld: Vec::new(),
-        }
+        })
     }
 
     /// The entries of the root that are not an own directory, sorted; `None`
@@ -302,6 +303,9 @@ impl ArtifactsReach {
         for entry in std::fs::read_dir(real_path(&self.root)).ok()? {
             let entry = entry.ok()?;
             if !own_names.contains(&entry.file_name().as_os_str()) {
+                // KT-2273 — a sibling no rule spells (not UTF-8, `[`, a newline):
+                // the root is then denied whole, the grant withheld (stricter).
+                claude_rule_text(&entry.path()).ok()?;
                 others.push(entry.path());
             }
         }

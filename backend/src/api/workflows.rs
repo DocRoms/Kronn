@@ -207,25 +207,29 @@ fn validate_delegate_subtasks(s: &WorkflowStep) -> Result<(), String> {
     use crate::workflows::delegate_subtasks_step::{MAX_CONCURRENCY, MAX_REVIEW_ROUNDS};
     let Some(config) = s.delegate_subtasks.as_ref() else {
         return Err(format!(
-            "Step DelegateSubtasks « {} » : `delegate_subtasks` est obligatoire.",
+            "Étape {} « {} » : `delegate_subtasks` est obligatoire.",
+            StepType::DelegateSubtasks.interface_term(),
             s.name
         ));
     };
     if config.parent_task.trim().is_empty() {
         return Err(format!(
-            "Step DelegateSubtasks « {} » : `delegate_subtasks.parent_task` est obligatoire (référence ou gabarit, ex. `{{{{steps.garde.data.tacheId}}}}`).",
+            "Étape {} « {} » : `delegate_subtasks.parent_task` est obligatoire (référence ou gabarit, ex. `{{{{steps.garde.data.tacheId}}}}`).",
+            StepType::DelegateSubtasks.interface_term(),
             s.name
         ));
     }
     if config.worker_map.is_empty() && config.default_worker.is_none() {
         return Err(format!(
-            "Step DelegateSubtasks « {} » : déclarez `worker_map` ou `default_worker`.",
+            "Étape {} « {} » : déclarez `worker_map` ou `default_worker`.",
+            StepType::DelegateSubtasks.interface_term(),
             s.name
         ));
     }
     if config.worker_map.keys().any(|key| key.trim().is_empty()) {
         return Err(format!(
-            "Step DelegateSubtasks « {} » : une clé de `worker_map` est vide.",
+            "Étape {} « {} » : une clé de `worker_map` est vide.",
+            StepType::DelegateSubtasks.interface_term(),
             s.name
         ));
     }
@@ -234,7 +238,8 @@ fn validate_delegate_subtasks(s: &WorkflowStep) -> Result<(), String> {
         .is_some_and(|value| value == 0 || value > MAX_CONCURRENCY)
     {
         return Err(format!(
-            "Step DelegateSubtasks « {} » : `concurrency` doit être entre 1 et {MAX_CONCURRENCY}.",
+            "Étape {} « {} » : `concurrency` doit être entre 1 et {MAX_CONCURRENCY}.",
+            StepType::DelegateSubtasks.interface_term(),
             s.name
         ));
     }
@@ -243,19 +248,22 @@ fn validate_delegate_subtasks(s: &WorkflowStep) -> Result<(), String> {
         .is_some_and(|value| value == 0 || value > MAX_REVIEW_ROUNDS)
     {
         return Err(format!(
-            "Step DelegateSubtasks « {} » : `max_review_rounds` doit être entre 1 et {MAX_REVIEW_ROUNDS}.",
+            "Étape {} « {} » : `max_review_rounds` doit être entre 1 et {MAX_REVIEW_ROUNDS}.",
+            StepType::DelegateSubtasks.interface_term(),
             s.name
         ));
     }
     if config.timeout_secs == Some(0) {
         return Err(format!(
-            "Step DelegateSubtasks « {} » : `timeout_secs` doit être > 0.",
+            "Étape {} « {} » : `timeout_secs` doit être > 0.",
+            StepType::DelegateSubtasks.interface_term(),
             s.name
         ));
     }
     crate::api::orchestration::validate_new_validation_specs(&config.validations).map_err(|error| {
         format!(
-            "Step DelegateSubtasks « {} » : validations : {error}",
+            "Étape {} « {} » : validations : {error}",
+            StepType::DelegateSubtasks.interface_term(),
             s.name
         )
     })
@@ -341,20 +349,24 @@ fn validate_json_data_steps(steps: &[WorkflowStep]) -> Result<(), String> {
             Some(p) => p,
             None => {
                 return Err(format!(
-                    "Step JsonData « {} » : `json_data_payload` est obligatoire (le JSON à émettre).",
+                    "Étape {} « {} » : `json_data_payload` est obligatoire (le JSON à émettre).",
+                    StepType::JsonData.interface_term(),
                     s.name
                 ));
             }
         };
         let serialized = serde_json::to_string(payload).map_err(|e| {
             format!(
-                "Step JsonData « {} » : payload non sérialisable ({}).",
-                s.name, e
+                "Étape {} « {} » : payload non sérialisable ({}).",
+                StepType::JsonData.interface_term(),
+                s.name,
+                e
             )
         })?;
         if serialized.len() > MAX_PAYLOAD_BYTES {
             return Err(format!(
-                "Step JsonData « {} » : payload de {} octets > limite {} ({} MiB). Pour des données plus volumineuses, utilisez un step ApiCall qui pointe vers une vraie source.",
+                "Étape {} « {} » : payload de {} octets > limite {} ({} MiB). Pour des données plus volumineuses, utilisez une étape API qui pointe vers une vraie source.",
+                StepType::JsonData.interface_term(),
                 s.name,
                 serialized.len(),
                 MAX_PAYLOAD_BYTES,
@@ -637,7 +649,8 @@ pub fn validate_child_targets(
         let Some(child) = child else {
             if step.step_type == StepType::TriggerWorkflow {
                 return Err(format!(
-                    "Step TriggerWorkflow « {} » : le workflow « {target} » est introuvable (supprimé ? id erroné ?).",
+                    "Étape {} « {} » : le workflow « {target} » est introuvable (supprimé ? id erroné ?).",
+                    StepType::TriggerWorkflow.interface_term(),
                     step.name
                 ));
             }
@@ -651,6 +664,97 @@ pub fn validate_child_targets(
         }
     }
     Ok(())
+}
+
+/// KT-2339 — an enabled scheduled workflow whose SubWorkflow foreach can only
+/// fail: a run of its own gets no git worktree for the items file.
+fn foreach_worktree_refusal(wf: &Workflow) -> Option<ApiResponse<Workflow>> {
+    use crate::workflows::sub_workflow_step::{
+        foreach_check_applies, foreach_without_worktree, MissingWorktree,
+    };
+    if !wf.enabled || !foreach_check_applies(wf) {
+        return None;
+    }
+    let (step, missing) = foreach_without_worktree(wf)?;
+    let step = step.name.clone();
+    let (code, sentence) = match missing {
+        MissingWorktree::NotRequested => (
+            ApiErrorCode::SubWorkflowForeachNeedsWorktree,
+            format!(
+                "Étape {} « {step} » : sa boucle foreach lit un fichier du worktree, le \
+                 workflow doit donc tourner dans un worktree git. Activez \
+                 `workspace_config.require_isolation: true`, ou enregistrez le workflow désactivé.",
+                StepType::SubWorkflow.interface_term()
+            ),
+        ),
+        MissingWorktree::NoProject => (
+            ApiErrorCode::SubWorkflowForeachNeedsProject,
+            format!(
+                "Étape {} « {step} » : sa boucle foreach demande un worktree git, et ce \
+                 workflow n'a pas de projet dont le tirer. Rattachez-le à un projet, ou \
+                 enregistrez-le désactivé.",
+                StepType::SubWorkflow.interface_term()
+            ),
+        ),
+    };
+    Some(ApiResponse::err_coded(code, sentence).with_error_params(
+        std::collections::BTreeMap::from([("step".to_string(), step)]),
+    ))
+}
+
+/// KT-2339 — the refusal of a launch that could only fail at a SubWorkflow
+/// step, in the coded form; `has_project` once the run's project is resolved.
+pub fn config_launch_refusal(
+    wf: &Workflow,
+    has_project: bool,
+    lookup: &dyn Fn(&str) -> Option<Workflow>,
+) -> Option<String> {
+    use crate::models::launch_refusal::{
+        config_refusal_error, CHILD_DISABLED, FOREACH_NEEDS_PROJECT, FOREACH_NEEDS_WORKTREE,
+    };
+    use crate::workflows::sub_workflow_step::{
+        disabled_sub_workflow, foreach_without_worktree_in, MissingWorktree,
+    };
+    const LEAD: &str = "Workflow not launched, no run was created";
+    if let Some((step, missing)) = foreach_without_worktree_in(wf, has_project) {
+        let params = std::collections::BTreeMap::from([("step".to_string(), step.name.clone())]);
+        return Some(match missing {
+            MissingWorktree::NotRequested => config_refusal_error(
+                FOREACH_NEEDS_WORKTREE,
+                &params,
+                &format!(
+                    "{LEAD}: step SubWorkflow « {} » runs a foreach, which needs the workflow to \
+                     run in a git worktree: set `workspace_config.require_isolation: true`, then \
+                     launch it again.",
+                    step.name
+                ),
+            ),
+            MissingWorktree::NoProject => config_refusal_error(
+                FOREACH_NEEDS_PROJECT,
+                &params,
+                &format!(
+                    "{LEAD}: step SubWorkflow « {} » runs a foreach, which needs a git worktree, \
+                     and this run has no project to make one from: attach the workflow to a \
+                     project, or launch it from one.",
+                    step.name
+                ),
+            ),
+        });
+    }
+    let (step, child) = disabled_sub_workflow(wf, lookup)?;
+    Some(config_refusal_error(
+        CHILD_DISABLED,
+        &std::collections::BTreeMap::from([
+            ("step".to_string(), step.name.clone()),
+            ("child".to_string(), child.name.clone()),
+            ("child_id".to_string(), child.id.clone()),
+        ]),
+        &format!(
+            "{LEAD}: step « {} » runs the sub-workflow « {} », which is disabled: a human \
+             reviews and enables it in Kronn, then launches this one again.",
+            step.name, child.name
+        ),
+    ))
 }
 
 async fn validate_child_targets_db(
@@ -880,13 +984,14 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
     if let Some(room) = s.room_id.as_deref() {
         if !matches!(s.step_type, StepType::Agent) {
             return Err(format!(
-                "Step « {} » : `room_id` ne s'applique qu'à une étape Agent.",
+                "Étape « {} » : `room_id` ne s'applique qu'à une étape Agent.",
                 s.name
             ));
         }
         if room.trim().is_empty() {
             return Err(format!(
-                "Step Agent « {} » : `room_id` ne peut pas être vide (retirez-le ou donnez un id de discussion, gabarit accepté).",
+                "Étape {} « {} » : `room_id` ne peut pas être vide (retirez-le ou donnez un id de discussion, gabarit accepté).",
+                StepType::Agent.interface_term(),
                 s.name
             ));
         }
@@ -894,7 +999,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             && !crate::agents::runner::is_http_chat_agent(&s.agent)
         {
             return Err(format!(
-                "Step Agent « {} » : `room_id` demande Claude Code, Codex ou un agent HTTP (LiteLLM, Ollama, connexion custom), seuls agents que Kronn peut faire entrer dans une room.",
+                "Étape {} « {} » : `room_id` demande Claude Code, Codex ou un agent HTTP (LiteLLM, Ollama, connexion custom), seuls agents que Kronn peut faire entrer dans une room.",
+                StepType::Agent.interface_term(),
                 s.name
             ));
         }
@@ -909,7 +1015,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .unwrap_or(false);
             if !has_inline && !has_qp_ref {
                 return Err(format!(
-                        "Step Agent « {} » : `prompt_template` est obligatoire (ou bien liez un Quick Prompt via `quick_prompt_id`).",
+                        "Étape {} « {} » : `prompt_template` est obligatoire (ou bien liez un Quick Prompt via `quick_prompt_id`).",
+                        StepType::Agent.interface_term(),
                         s.name
                     ));
             }
@@ -924,9 +1031,10 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                        "Step BatchQuickPrompt « {} » : `batch_quick_prompt_id` est obligatoire (le QP à fan-out).",
-                        s.name
-                    ));
+                    "Étape {} « {} » : `batch_quick_prompt_id` est obligatoire (le QP à fan-out).",
+                    StepType::BatchQuickPrompt.interface_term(),
+                    s.name
+                ));
             }
             if s.batch_items_from
                 .as_deref()
@@ -935,7 +1043,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                        "Step BatchQuickPrompt « {} » : `batch_items_from` est obligatoire (ex. `{{{{steps.fetch.data.items}}}}`).",
+                        "Étape {} « {} » : `batch_items_from` est obligatoire (ex. `{{{{steps.fetch.data.items}}}}`).",
+                        StepType::BatchQuickPrompt.interface_term(),
                         s.name
                     ));
             }
@@ -945,14 +1054,16 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 Some(c) => c,
                 None => {
                     return Err(format!(
-                        "Step Notify « {} » : `notify_config` est obligatoire (URL + body).",
+                        "Étape {} « {} » : `notify_config` est obligatoire (URL + body).",
+                        StepType::Notify.interface_term(),
                         s.name
                     ))
                 }
             };
             if cfg.url.trim().is_empty() {
                 return Err(format!(
-                    "Step Notify « {} » : `notify_config.url` ne peut pas être vide.",
+                    "Étape {} « {} » : `notify_config.url` ne peut pas être vide.",
+                    StepType::Notify.interface_term(),
                     s.name
                 ));
             }
@@ -966,13 +1077,15 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             if let Some(secs) = s.gate_auto_approve_after_secs {
                 if secs == 0 {
                     return Err(format!(
-                            "Step Gate « {} » : `gate_auto_approve_after_secs` doit être > 0 (un 0 reviendrait à supprimer la gate).",
+                            "Étape {} « {} » : `gate_auto_approve_after_secs` doit être > 0 (un 0 reviendrait à supprimer la gate).",
+                            StepType::Gate.interface_term(),
                             s.name
                         ));
                 }
                 if secs > 86400 {
                     return Err(format!(
-                            "Step Gate « {} » : `gate_auto_approve_after_secs` ne peut pas dépasser 86400s (24h). Reçu : {}s.",
+                            "Étape {} « {} » : `gate_auto_approve_after_secs` ne peut pas dépasser 86400s (24h). Reçu : {}s.",
+                            StepType::Gate.interface_term(),
                             s.name, secs
                         ));
                 }
@@ -991,13 +1104,19 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                        "Step SubWorkflow « {} » : `sub_workflow_id` est requis (choisissez le workflow enfant à lancer).",
+                        "Étape {} « {} » : `sub_workflow_id` est requis (choisissez le workflow enfant à lancer).",
+                        StepType::SubWorkflow.interface_term(),
                         s.name
                     ));
             }
             if let Some(file) = s.sub_workflow_foreach_file.as_deref() {
-                crate::workflows::sub_workflow_step::validate_foreach_file(file)
-                    .map_err(|e| format!("Step SubWorkflow « {} » : {e}", s.name))?;
+                crate::workflows::sub_workflow_step::validate_foreach_file(file).map_err(|e| {
+                    format!(
+                        "Étape {} « {} » : {e}",
+                        StepType::SubWorkflow.interface_term(),
+                        s.name
+                    )
+                })?;
             }
         }
         StepType::DelegateSubtasks => validate_delegate_subtasks(s)?,
@@ -1009,7 +1128,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                    "Step TriggerWorkflow « {} » : `sub_workflow_id` est requis (choisissez le workflow à lancer).",
+                    "Étape {} « {} » : `sub_workflow_id` est requis (choisissez le workflow à lancer).",
+                    StepType::TriggerWorkflow.interface_term(),
                     s.name
                 ));
             }
@@ -1017,19 +1137,22 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::PublishPageData => {
             let Some(config) = s.page_publish.as_ref() else {
                 return Err(format!(
-                    "Step PublishPageData « {} » : `page_publish` est obligatoire.",
+                    "Étape {} « {} » : `page_publish` est obligatoire.",
+                    StepType::PublishPageData.interface_term(),
                     s.name
                 ));
             };
             if config.page_id.trim().is_empty() {
                 return Err(format!(
-                    "Step PublishPageData « {} » : `page_publish.page_id` est obligatoire.",
+                    "Étape {} « {} » : `page_publish.page_id` est obligatoire.",
+                    StepType::PublishPageData.interface_term(),
                     s.name
                 ));
             }
             if config.writes.is_empty() {
                 return Err(format!(
-                    "Step PublishPageData « {} » : configurez au moins une écriture de dataset.",
+                    "Étape {} « {} » : configurez au moins une écriture de dataset.",
+                    StepType::PublishPageData.interface_term(),
                     s.name
                 ));
             }
@@ -1039,7 +1162,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     || (needs_value && write.value_from.trim().is_empty())
                 {
                     return Err(format!(
-                        "Step PublishPageData « {} » : chaque écriture requiert `dataset` et `value_from`.",
+                        "Étape {} « {} » : chaque écriture requiert `dataset` et `value_from`.",
+                        StepType::PublishPageData.interface_term(),
                         s.name
                     ));
                 }
@@ -1052,7 +1176,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                         .is_empty()
                 {
                     return Err(format!(
-                        "Step PublishPageData « {} » : une écriture upsert requiert `key_field`.",
+                        "Étape {} « {} » : une écriture upsert requiert `key_field`.",
+                        StepType::PublishPageData.interface_term(),
                         s.name
                     ));
                 }
@@ -1061,25 +1186,29 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::CollectApiData => {
             let Some(config) = s.collect_api_data.as_ref() else {
                 return Err(format!(
-                    "Step CollectApiData « {} » : `collect_api_data` est obligatoire.",
+                    "Étape {} « {} » : `collect_api_data` est obligatoire.",
+                    StepType::CollectApiData.interface_term(),
                     s.name
                 ));
             };
             if config.sources.is_empty() {
                 return Err(format!(
-                    "Step CollectApiData « {} » : configurez au moins une source Quick API ou Quick Exec.",
+                    "Étape {} « {} » : configurez au moins une source action rapide API ou CLI.",
+                    StepType::CollectApiData.interface_term(),
                     s.name
                 ));
             }
             if config.sources.len() > 50 {
                 return Err(format!(
-                    "Step CollectApiData « {} » : 50 sources maximum.",
+                    "Étape {} « {} » : 50 sources maximum.",
+                    StepType::CollectApiData.interface_term(),
                     s.name
                 ));
             }
             if matches!(config.concurrent_limit, Some(0 | 21..)) {
                 return Err(format!(
-                    "Step CollectApiData « {} » : la concurrence doit être comprise entre 1 et 20.",
+                    "Étape {} « {} » : la concurrence doit être comprise entre 1 et 20.",
+                    StepType::CollectApiData.interface_term(),
                     s.name
                 ));
             }
@@ -1092,13 +1221,16 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     })
                 {
                     return Err(format!(
-                        "Step CollectApiData « {} » : alias source invalide `{}`.",
-                        s.name, source.alias
+                        "Étape {} « {} » : alias source invalide `{}`.",
+                        StepType::CollectApiData.interface_term(),
+                        s.name,
+                        source.alias
                     ));
                 }
                 if !aliases.insert(alias) {
                     return Err(format!(
-                        "Step CollectApiData « {} » : alias source dupliqué `{alias}`.",
+                        "Étape {} « {} » : alias source dupliqué `{alias}`.",
+                        StepType::CollectApiData.interface_term(),
                         s.name
                     ));
                 }
@@ -1111,20 +1243,23 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     != 1
                 {
                     return Err(format!(
-                        "Step CollectApiData « {} » : chaque source requiert exactement une Quick API ou un Quick Exec.",
+                        "Étape {} « {} » : chaque source requiert exactement une action rapide API ou CLI.",
+                        StepType::CollectApiData.interface_term(),
                         s.name
                     ));
                 }
                 if let Some(exec) = &source.quick_exec {
                     if exec.command.trim().is_empty() {
                         return Err(format!(
-                            "Step CollectApiData « {} » : la source `{alias}` requiert une commande Quick Exec.",
+                            "Étape {} « {} » : la source `{alias}` requiert la commande de son action rapide CLI.",
+                            StepType::CollectApiData.interface_term(),
                             s.name
                         ));
                     }
                     if exec.args.len() > 64 || matches!(exec.timeout_secs, Some(0 | 1801..)) {
                         return Err(format!(
-                            "Step CollectApiData « {} » : configuration Quick Exec invalide pour `{alias}`.",
+                            "Étape {} « {} » : configuration d'action rapide CLI invalide pour `{alias}`.",
+                            StepType::CollectApiData.interface_term(),
                             s.name
                         ));
                     }
@@ -1134,19 +1269,25 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::Decide => {
             let Some(config) = s.decide.as_ref() else {
                 return Err(format!(
-                    "Step Decide « {} » : `decide` est obligatoire.",
+                    "Étape {} « {} » : `decide` est obligatoire.",
+                    StepType::Decide.interface_term(),
                     s.name
                 ));
             };
             if let Some(problem) = crate::workflows::decide_step::config_problem(config) {
-                return Err(format!("Step Decide « {} » : {problem}.", s.name));
+                return Err(format!(
+                    "Étape {} « {} » : {problem}.",
+                    StepType::Decide.interface_term(),
+                    s.name
+                ));
             }
         }
         StepType::TaskBoard => {
             use crate::models::TaskBoardOperation as Op;
             let Some(config) = s.task_board.as_ref() else {
                 return Err(format!(
-                    "Step TaskBoard « {} » : `task_board` est obligatoire.",
+                    "Étape {} « {} » : `task_board` est obligatoire.",
+                    StepType::TaskBoard.interface_term(),
                     s.name
                 ));
             };
@@ -1156,7 +1297,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     && crate::workflows::task_board_step::validate_tag(tag).is_err())
             {
                 return Err(format!(
-                    "Step TaskBoard « {} » : `task_board.tag` doit être un tag de 1 à 80 caractères, sans virgule.",
+                    "Étape {} « {} » : `task_board.tag` doit être un tag de 1 à 80 caractères, sans virgule.",
+                    StepType::TaskBoard.interface_term(),
                     s.name
                 ));
             }
@@ -1172,7 +1314,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             };
             if let Some(field) = missing {
                 return Err(format!(
-                    "Step TaskBoard « {} » : cette opération requiert `{field}`.",
+                    "Étape {} « {} » : cette opération requiert `{field}`.",
+                    StepType::TaskBoard.interface_term(),
                     s.name
                 ));
             }
@@ -1180,19 +1323,22 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::TransformData => {
             let Some(config) = s.transform_data.as_ref() else {
                 return Err(format!(
-                    "Step TransformData « {} » : `transform_data` est obligatoire.",
+                    "Étape {} « {} » : `transform_data` est obligatoire.",
+                    StepType::TransformData.interface_term(),
                     s.name
                 ));
             };
             if config.input_from.trim().is_empty() || config.fields.is_empty() {
                 return Err(format!(
-                    "Step TransformData « {} » : configurez une entrée et au moins un champ de sortie.",
+                    "Étape {} « {} » : configurez une entrée et au moins un champ de sortie.",
+                    StepType::TransformData.interface_term(),
                     s.name
                 ));
             }
             if config.fields.len() > 200 {
                 return Err(format!(
-                    "Step TransformData « {} » : 200 champs de sortie maximum.",
+                    "Étape {} « {} » : 200 champs de sortie maximum.",
+                    StepType::TransformData.interface_term(),
                     s.name
                 ));
             }
@@ -1201,7 +1347,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 let target = field.target.trim();
                 if target.is_empty() || field.source.trim().is_empty() {
                     return Err(format!(
-                        "Step TransformData « {} » : chaque règle requiert `target` et `source`.",
+                        "Étape {} « {} » : chaque règle requiert `target` et `source`.",
+                        StepType::TransformData.interface_term(),
                         s.name
                     ));
                 }
@@ -1212,20 +1359,24 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                         })
                 }) {
                     return Err(format!(
-                        "Step TransformData « {} » : cible invalide `{target}`.",
+                        "Étape {} « {} » : cible invalide `{target}`.",
+                        StepType::TransformData.interface_term(),
                         s.name
                     ));
                 }
                 if !targets.insert(target) {
                     return Err(format!(
-                        "Step TransformData « {} » : cible dupliquée `{target}`.",
+                        "Étape {} « {} » : cible dupliquée `{target}`.",
+                        StepType::TransformData.interface_term(),
                         s.name
                     ));
                 }
                 if let Err(error) = serde_json_path::JsonPath::parse(field.source.trim()) {
                     return Err(format!(
-                        "Step TransformData « {} » : JSONPath invalide `{}` ({error}).",
-                        s.name, field.source
+                        "Étape {} « {} » : JSONPath invalide `{}` ({error}).",
+                        StepType::TransformData.interface_term(),
+                        s.name,
+                        field.source
                     ));
                 }
             }
@@ -1293,12 +1444,14 @@ fn validate_sub_workflow_foreach_concurrency(
 
     let Some(limit) = limit else {
         return Err(format!(
-            "Step SubWorkflow « {} » : `concurrency_key` lets runs with different keys overlap, while SubWorkflow foreach is sequential in the shared worktree; set `workspace_config.require_isolation: true` so each run gets its own worktree, or remove the key.",
+            "Étape {} « {} » : `concurrency_key` laisse se chevaucher des runs de clés différentes, alors que la boucle foreach d'un sous-workflow est séquentielle dans le worktree partagé. Activez `workspace_config.require_isolation: true` pour que chaque run ait son propre worktree, ou retirez la clé.",
+            StepType::SubWorkflow.interface_term(),
             step.name
         ));
     };
     Err(format!(
-        "Step SubWorkflow « {} » : `concurrency_limit: {limit}` controls overlapping complete workflow runs and cannot parallelize foreach items. SubWorkflow foreach is sequential in the shared worktree; set `workspace_config.require_isolation: true` so each run gets its own worktree, remove the value (or set it to 1), or use BatchQuickPrompt for parallel fan-out.",
+        "Étape {} « {} » : `concurrency_limit: {limit}` règle le chevauchement de runs complets du workflow et ne parallélise pas les éléments d'une boucle foreach, séquentielle dans le worktree partagé. Activez `workspace_config.require_isolation: true` pour que chaque run ait son propre worktree, retirez la valeur (ou mettez-la à 1), ou utilisez une étape Quick Prompt en lot pour un fan-out parallèle.",
+        StepType::SubWorkflow.interface_term(),
         step.name
     ))
 }
@@ -1306,7 +1459,12 @@ fn validate_sub_workflow_foreach_concurrency(
 /// Helper for `ApiCall` + `BatchApiCall`. `is_batch` adds the
 /// `batch_items_from` requirement on top of the shared API minimum.
 fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), String> {
-    let kind = if is_batch { "BatchApiCall" } else { "ApiCall" };
+    let kind = if is_batch {
+        StepType::BatchApiCall
+    } else {
+        StepType::ApiCall
+    }
+    .interface_term();
     let has_qa_ref = s
         .quick_api_id
         .as_deref()
@@ -1326,7 +1484,7 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .is_empty()
         {
             return Err(format!(
-                "Step {} « {} » : `api_endpoint_path` est obligatoire (ex. `/rest/api/3/issue/{{{{issue_key}}}}`).",
+                "Étape {} « {} » : `api_endpoint_path` est obligatoire (ex. `/rest/api/3/issue/{{{{issue_key}}}}`).",
                 kind, s.name
             ));
         }
@@ -1338,7 +1496,7 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .unwrap_or(false);
         if !has_plugin {
             return Err(format!(
-                "Step {} « {} » : il faut soit `api_plugin_slug` (registry MCP) soit `quick_api_id` (Quick API saved).",
+                "Étape {} « {} » : il faut soit `api_plugin_slug` (registry MCP) soit `quick_api_id` (action rapide API enregistrée).",
                 kind, s.name
             ));
         }
@@ -1351,12 +1509,13 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .is_empty()
     {
         return Err(format!(
-            "Step BatchApiCall « {} » : `batch_items_from` est obligatoire (la source d'items à itérer).",
+            "Étape {} « {} » : `batch_items_from` est obligatoire (la source d'items à itérer).",
+            StepType::BatchApiCall.interface_term(),
             s.name
         ));
     }
     crate::workflows::api_call_binary::resolve_binary_policy(s)
-        .map_err(|error| format!("Step {} « {} » : {error}", kind, s.name))?;
+        .map_err(|error| format!("Étape {} « {} » : {error}", kind, s.name))?;
     Ok(())
 }
 
@@ -1518,8 +1677,15 @@ fn validate_exec_steps_under(
                     s.name
                 ));
             }
-            crate::core::approved_scripts::validate_declaration(&s.exec_script_files)
-                .map_err(|error| format!("Step Exec « {} » : {error}", s.name))?;
+            crate::core::approved_scripts::validate_declaration(&s.exec_script_files).map_err(
+                |error| {
+                    format!(
+                        "Étape {} « {} » : {error}",
+                        StepType::Exec.interface_term(),
+                        s.name
+                    )
+                },
+            )?;
         }
         if matches!(s.step_type, StepType::CollectApiData) {
             if let Some(config) = &s.collect_api_data {
@@ -1529,8 +1695,10 @@ fn validate_exec_steps_under(
                     )
                     .map_err(|error| {
                         format!(
-                            "Step CollectApiData « {} », source « {} » : {error}",
-                            s.name, source.alias
+                            "Étape {} « {} », source « {} » : {error}",
+                            StepType::CollectApiData.interface_term(),
+                            s.name,
+                            source.alias
                         )
                     })?;
                     let Some(exec) = &source.quick_exec else {
@@ -1539,8 +1707,11 @@ fn validate_exec_steps_under(
                     let cmd = exec.command.trim();
                     if let Err(error) = validate_exec_allowlist(&[cmd.to_string()]) {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : {}",
-                            s.name, source.alias, error
+                            "Étape {} « {} », source « {} » : {}",
+                            StepType::CollectApiData.interface_term(),
+                            s.name,
+                            source.alias,
+                            error
                         ));
                     }
                     if let Some(refusal) = crate::api::quick_execs::quick_exec_command_refusal(cmd)
@@ -1552,13 +1723,15 @@ fn validate_exec_steps_under(
                     }
                     if !allowlist.iter().any(|allowed| allowed == cmd) {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : binaire `{}` absent de l'allowlist du workflow.",
+                            "Étape {} « {} », source « {} » : binaire `{}` absent de l'allowlist du workflow.",
+                            StepType::CollectApiData.interface_term(),
                             s.name, source.alias, cmd
                         ));
                     }
                     if exec.args.len() > MAX_ARGS {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : trop d'arguments ({}, max {}).",
+                            "Étape {} « {} », source « {} » : trop d'arguments ({}, max {}).",
+                            StepType::CollectApiData.interface_term(),
                             s.name,
                             source.alias,
                             exec.args.len(),
@@ -1567,8 +1740,11 @@ fn validate_exec_steps_under(
                     }
                     if matches!(exec.timeout_secs, Some(0 | 1801..)) {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : timeout hors limites (1-{} s).",
-                            s.name, source.alias, MAX_TIMEOUT_SECS
+                            "Étape {} « {} », source « {} » : timeout hors limites (1-{} s).",
+                            StepType::CollectApiData.interface_term(),
+                            s.name,
+                            source.alias,
+                            MAX_TIMEOUT_SECS
                         ));
                     }
                     let kept = is_grandfathered_line(
@@ -1607,7 +1783,8 @@ fn validate_exec_steps_under(
             Some(c) if !c.is_empty() => c,
             _ => {
                 return Err(format!(
-                    "Step Exec « {} » : `exec_command` est obligatoire (le binaire à exécuter).",
+                    "Étape {} « {} » : `exec_command` est obligatoire (le binaire à exécuter).",
+                    StepType::Exec.interface_term(),
                     s.name
                 ))
             }
@@ -1615,17 +1792,24 @@ fn validate_exec_steps_under(
         // Apply allowlist-entry rules to the command itself — same
         // character-level discipline (rejects `bash -c`, `npm; rm`, etc.).
         if let Err(e) = validate_exec_allowlist(&[cmd.to_string()]) {
-            return Err(format!("Step Exec « {} » : {}", s.name, e));
+            return Err(format!(
+                "Étape {} « {} » : {}",
+                StepType::Exec.interface_term(),
+                s.name,
+                e
+            ));
         }
         if allowlist.is_empty() {
             return Err(format!(
-                "Step Exec « {} » : impossible — l'allowlist du workflow est vide. Configurez `exec_allowlist` avec les binaires autorisés (ex. [\"npm\", \"cargo\"]).",
+                "Étape {} « {} » : impossible — l'allowlist du workflow est vide. Configurez `exec_allowlist` avec les binaires autorisés (ex. [\"npm\", \"cargo\"]).",
+                StepType::Exec.interface_term(),
                 s.name
             ));
         }
         if !allowlist.iter().any(|a| a == cmd) {
             return Err(format!(
-                "Step Exec « {} » : binaire `{}` absent de l'allowlist. Allowlist actuelle : [{}].",
+                "Étape {} « {} » : binaire `{}` absent de l'allowlist. Allowlist actuelle : [{}].",
+                StepType::Exec.interface_term(),
                 s.name,
                 cmd,
                 allowlist.join(", ")
@@ -1633,7 +1817,8 @@ fn validate_exec_steps_under(
         }
         if s.exec_args.len() > MAX_ARGS {
             return Err(format!(
-                "Step Exec « {} » : trop d'arguments ({}, max {}).",
+                "Étape {} « {} » : trop d'arguments ({}, max {}).",
+                StepType::Exec.interface_term(),
                 s.name,
                 s.exec_args.len(),
                 MAX_ARGS
@@ -1689,7 +1874,7 @@ fn validate_exec_steps_under(
                 first.contains(' ') || first.contains(';') || first.contains('|');
             if looks_like_oneliner && first != "-c" {
                 return Err(format!(
-                    "Step Exec « {step} » : commande `{shell}` avec un argument multi-mots `{arg}` — \
+                    "Étape {} « {step} » : commande `{shell}` avec un argument multi-mots `{arg}` — \
                      `{shell}` interprète le premier arg comme un nom de FICHIER, pas comme une commande. \
                      Choisissez l'une des deux formes :\n\
                      - Pour un binaire simple : `exec_command=<binaire>`, `exec_args=[<args…>]` \
@@ -1697,6 +1882,7 @@ fn validate_exec_steps_under(
                      - Pour une ligne shell : `exec_command=bash`, `exec_args=[\"-c\", \"<votre-commande>\"]` \
                      (ex. `bash` + `[\"-c\", \"make test\"]`). Une valeur de template va en argument \
                      positionnel, jamais dans le script : `[\"-c\", \"echo \\\"$1\\\"\", \"_\", \"{{{{issue.title}}}}\"]`.",
+                    StepType::Exec.interface_term(),
                     step = s.name,
                     shell = cmd,
                     arg = first,
@@ -1713,17 +1899,26 @@ fn validate_exec_steps_under(
             .filter(|c| !c.is_empty())
         {
             if let Err(e) = validate_exec_allowlist(&[setup_cmd.to_string()]) {
-                return Err(format!("Step Exec « {} » setup : {}", s.name, e));
+                return Err(format!(
+                    "Étape {} « {} » setup : {}",
+                    StepType::Exec.interface_term(),
+                    s.name,
+                    e
+                ));
             }
             if !allowlist.iter().any(|a| a == setup_cmd) {
                 return Err(format!(
-                    "Step Exec « {} » setup : binaire `{}` absent de l'allowlist. Allowlist : [{}].",
-                    s.name, setup_cmd, allowlist.join(", ")
+                    "Étape {} « {} » setup : binaire `{}` absent de l'allowlist. Allowlist : [{}].",
+                    StepType::Exec.interface_term(),
+                    s.name,
+                    setup_cmd,
+                    allowlist.join(", ")
                 ));
             }
             if s.exec_setup_args.len() > MAX_ARGS {
                 return Err(format!(
-                    "Step Exec « {} » setup : trop d'arguments ({}, max {}).",
+                    "Étape {} « {} » setup : trop d'arguments ({}, max {}).",
+                    StepType::Exec.interface_term(),
                     s.name,
                     s.exec_setup_args.len(),
                     MAX_ARGS
@@ -1746,7 +1941,8 @@ fn validate_exec_steps_under(
                     first.contains(' ') || first.contains(';') || first.contains('|');
                 if looks_like_oneliner && first != "-c" {
                     return Err(format!(
-                        "Step Exec « {} » setup : `{}` avec argument multi-mots `{}` — utilisez `bash` + `[\"-c\", \"<commande>\"]`.",
+                        "Étape {} « {} » setup : `{}` avec argument multi-mots `{}` — utilisez `bash` + `[\"-c\", \"<commande>\"]`.",
+                        StepType::Exec.interface_term(),
                         s.name, setup_cmd, first
                     ));
                 }
@@ -1755,9 +1951,10 @@ fn validate_exec_steps_under(
         if let Some(t) = s.exec_timeout_secs {
             if t == 0 || t > ceiling {
                 return Err(format!(
-                    "Step Exec « {} » : `exec_timeout_secs` doit être entre 1 et {} (reçu : {}). \
+                    "Étape {} « {} » : `exec_timeout_secs` doit être entre 1 et {} (reçu : {}). \
                      Le plafond est de {} s : relevez-le dans Paramètres > Workers, ou dans les \
                      réglages du projet du workflow (au plus {} s).",
+                    StepType::Exec.interface_term(),
                     s.name,
                     ceiling,
                     t,
@@ -1887,7 +2084,8 @@ async fn pin_exec_script_files(
     };
     let Some(root) = carrying_repository_root(state, project_id).await? else {
         return Err(format!(
-            "Step Exec « {first} » : repository scripts need a project; attach the workflow to the project whose repository carries them."
+            "Étape {} « {first} » : les scripts du dépôt demandent un projet. Rattachez le workflow au projet dont le dépôt les contient.",
+            StepType::Exec.interface_term()
         ));
     };
     let chains = [(steps, stored_steps), (on_failure, stored_failure)];
@@ -1933,7 +2131,13 @@ async fn pin_exec_script_files(
                 }
                 crate::core::approved_scripts::validate_files(&root, &step.exec_script_files)
             };
-            checked.map_err(|error| format!("Step Exec « {} » : {error}", step.name))?;
+            checked.map_err(|error| {
+                format!(
+                    "Étape {} « {} » : {error}",
+                    StepType::Exec.interface_term(),
+                    step.name
+                )
+            })?;
         }
     }
     Ok(())
@@ -2067,11 +2271,12 @@ async fn validate_saved_quick_exec_refs(
                 .collect::<anyhow::Result<Vec<_>>>()
         })
         .await
-        .map_err(|error| format!("Impossible de valider les Quick Execs : {error}"))?;
+        .map_err(|error| format!("Impossible de valider les actions rapides CLI : {error}"))?;
     for (step_name, alias, id, item) in resolved {
         let Some(item) = item else {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : Quick Exec `{id}` introuvable."
+                "Étape {} « {step_name} », source « {alias} » : action rapide CLI `{id}` introuvable.",
+                StepType::CollectApiData.interface_term()
             ));
         };
         if item
@@ -2080,12 +2285,14 @@ async fn validate_saved_quick_exec_refs(
             .is_some_and(|quick_exec_project| Some(quick_exec_project) != workflow_project_id)
         {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : le Quick Exec `{id}` appartient à un autre projet."
+                "Étape {} « {step_name} », source « {alias} » : l'action rapide CLI `{id}` appartient à un autre projet.",
+                StepType::CollectApiData.interface_term()
             ));
         }
         if !allowlist.iter().any(|allowed| allowed == &item.command) {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : binaire `{}` du Quick Exec `{id}` absent de l'allowlist du workflow.",
+                "Étape {} « {step_name} », source « {alias} » : binaire `{}` de l'action rapide CLI `{id}` absent de l'allowlist du workflow.",
+                StepType::CollectApiData.interface_term(),
                 item.command
             ));
         }
@@ -2250,10 +2457,10 @@ pub async fn list_with_visibility(
     state: &AppState,
     visibility: Option<crate::db::workflows::RunVisibility>,
 ) -> Json<ApiResponse<Vec<WorkflowSummary>>> {
-    // Read connection: a list must not queue behind a run writing its steps.
+    // Keep catalogue-wide approval checks off the WAL reader used by pages and run history.
     match state
         .db
-        .with_read_conn(move |conn| {
+        .with_dedicated_read_conn(move |conn| {
             let workflows = crate::db::workflows::list_workflows(conn)?;
             // Batch-load last runs and project names (avoids N+1 queries).
             // A bridge token's last run is one it may see.
@@ -2289,15 +2496,15 @@ pub async fn list_with_visibility(
             let summaries = workflows
                 .into_iter()
                 .map(|wf| {
-                    let (blocker_count, human_approval_count) = crate::workflows::readiness::counts(
-                        &crate::workflows::readiness::assess_full(
-                            &wf,
-                            &by_id,
-                            &quick_execs,
-                            decision_models.as_ref(),
-                            &mut approval,
-                        ),
+                    let readiness = crate::workflows::readiness::assess_full(
+                        &wf,
+                        &by_id,
+                        &quick_execs,
+                        decision_models.as_ref(),
+                        &mut approval,
                     );
+                    let (blocker_count, human_approval_count) =
+                        crate::workflows::readiness::counts(&readiness);
                     let last_run = last_runs.remove(&wf.id);
 
                     let project_name = wf
@@ -2330,6 +2537,7 @@ pub async fn list_with_visibility(
                         unsafe_step_count,
                         blocker_count: Some(blocker_count),
                         human_approval_count: Some(human_approval_count),
+                        disabled_child_count: Some(readiness.disabled_child_count),
                         enabled: wf.enabled,
                         pinned: wf.pinned,
                         last_run,
@@ -2393,12 +2601,12 @@ pub async fn readiness(
 /// The readiness of a saved workflow against every workflow it may call; a
 /// failed load is reported as such, never as ready.
 pub async fn workflow_readiness(state: &AppState, wf: &Workflow) -> WorkflowReadiness {
-    // The run's repository-approval gate reads the database, so the check
-    // runs on the same connection as the workflow list.
+    // Even a single workflow can reach the entire catalogue. Keep approval
+    // checks on the scan's own connection, as in list_with_visibility.
     let root = wf.clone();
     match state
         .db
-        .with_read_conn(move |conn| {
+        .with_dedicated_read_conn(move |conn| {
             let all = crate::db::workflows::list_workflows(conn)?;
             Ok(crate::workflows::readiness::assess_in_db(
                 conn,
@@ -3138,15 +3346,31 @@ pub async fn list_auto_disabled(
 pub fn approval_review(conn: &rusqlite::Connection) -> anyhow::Result<Vec<AutoDisabledWorkflow>> {
     let mut pending = crate::workflows::readiness::pending_approvals_by_workflow(conn)?;
     let mut items = crate::db::workflows::list_auto_disabled(conn)?;
+    let workflows = crate::db::workflows::list_workflows(conn)?;
+    let by_id: std::collections::HashMap<&str, &Workflow> =
+        workflows.iter().map(|wf| (wf.id.as_str(), wf)).collect();
+    let lookup = |id: &str| by_id.get(id).map(|wf| (*wf).clone());
     for item in &mut items {
         if let Some(found) = pending.remove(&item.id) {
             item.pending_lines = found.lines;
             item.unlisted_approvals = found.unlisted;
             item.sub_workflow_ids = found.subs;
         }
+        // KT-2339 — a paused schedule names the disabled child it stops on.
+        if item.reason == AutoDisableReason::RepeatedFailure {
+            item.disabled_sub_workflow = by_id.get(item.id.as_str()).and_then(|wf| {
+                let (step, child) =
+                    crate::workflows::sub_workflow_step::disabled_sub_workflow(wf, &lookup)?;
+                Some(crate::models::DisabledSubWorkflow {
+                    id: child.id,
+                    name: child.name,
+                    step: step.name.clone(),
+                })
+            });
+        }
     }
     let known: std::collections::HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
-    for wf in crate::db::workflows::list_workflows(conn)? {
+    for wf in workflows.iter().cloned() {
         if known.contains(&wf.id) {
             continue;
         }
@@ -3169,6 +3393,7 @@ pub fn approval_review(conn: &rusqlite::Connection) -> anyhow::Result<Vec<AutoDi
             pending_lines: found.lines,
             unlisted_approvals: found.unlisted,
             sub_workflow_ids: found.subs,
+            disabled_sub_workflow: None,
         });
     }
     Ok(items)
@@ -3205,10 +3430,15 @@ pub async fn reenable_as_human(
         match response.data {
             Some(workflow) if response.success => enabled.push(workflow),
             _ => {
-                return Json(ApiResponse::err(format!(
+                // The code and its values stay: the interface words the refusal.
+                let mut refused = ApiResponse::err(format!(
                     "Workflow {id} could not be enabled: {}",
                     response.error.unwrap_or_default()
-                )))
+                ))
+                .with_error_subject(id);
+                refused.error_code = response.error_code;
+                refused.error_params = response.error_params;
+                return Json(refused);
             }
         }
     }
@@ -3426,6 +3656,10 @@ pub const AGENT_RETENTION_REFUSAL: &str = "Run retention is a human decision: an
 pub const AGENT_ENABLE_REFUSAL: &str = "Enabling a workflow is a human decision: \
      ask the user to review it and click \"Enable\" in Kronn (Workflows). Workflows an agent \
      creates or edits stay disabled until then.";
+
+/// KT-2324 — the stable code a disabled workflow's launch refusal starts with:
+/// an action card words it in the UI language and offers the review.
+pub const WORKFLOW_DISABLED_CODE: &str = "workflow_disabled";
 
 pub async fn create_as(
     state: AppState,
@@ -3702,6 +3936,9 @@ async fn create_written(
         created_at: now,
         updated_at: now,
     };
+    if let Some(refusal) = foreach_worktree_refusal(&wf) {
+        return Json(refusal);
+    }
     if let Err(e) = validate_child_targets_db(&state, &wf.id, &wf).await {
         return Json(ApiResponse::err(e));
     }
@@ -4265,6 +4502,10 @@ pub async fn update_step_as(
 }
 
 #[cfg(all(test, feature = "full-tests"))]
+#[path = "workflow_run_output_tests.rs"]
+mod run_output_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
 #[path = "workflow_step_patch_tests.rs"]
 mod step_patch_tests;
 
@@ -4279,6 +4520,10 @@ mod connection_pair_tests;
 #[cfg(test)]
 #[path = "workflows_model_id_guard_tests.rs"]
 mod model_id_guard_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "workflow_agent_launch_tests.rs"]
+mod agent_launch_tests;
 
 async fn update_written(
     state: AppState,
@@ -4687,6 +4932,9 @@ async fn update_written(
     }
     if let Err(e) = validate_workspace_config(updated.workspace_config.as_ref()) {
         return Json(ApiResponse::err(e));
+    }
+    if let Some(refusal) = foreach_worktree_refusal(&updated) {
+        return Json(refusal);
     }
     if let Err(e) = validate_refs(
         &state,
@@ -5172,6 +5420,43 @@ pub async fn export_workflow(
     export_workflow_within(State(state), Path(id), bridge, scope, query, EXPORT_LIMITS).await
 }
 
+/// KT-2329 — an export asked by a bridge caller to keep a Notify URL:
+/// writing one as typed is the user's choice, made in the export dialog.
+pub fn keep_forbidden() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        axum::http::StatusCode::FORBIDDEN,
+        axum::Json(ApiResponse::<()>::err_coded(
+            crate::models::ApiErrorCode::ExportKeepForbidden,
+            "Only the user can keep a notify URL in an export",
+        )),
+    )
+        .into_response()
+}
+
+/// KT-2329 — an export refused for its `keep` list, coded for the dialog: 400
+/// for an entry that names nothing, 409 for a URL that changed since it was
+/// offered.
+pub fn keep_refused(refusal: crate::core::export_secrets::KeepRefusal) -> axum::response::Response {
+    use crate::core::export_secrets::KeepRefusal;
+    use axum::response::IntoResponse;
+    let (status, code) = match refusal {
+        KeepRefusal::Unknown => (
+            axum::http::StatusCode::BAD_REQUEST,
+            crate::models::ApiErrorCode::ExportKeepUnknown,
+        ),
+        KeepRefusal::Changed => (
+            axum::http::StatusCode::CONFLICT,
+            crate::models::ApiErrorCode::ExportKeepChanged,
+        ),
+    };
+    (
+        status,
+        axum::Json(ApiResponse::<()>::err_coded(code, refusal.to_string())),
+    )
+        .into_response()
+}
+
 /// [`export_workflow`] with the cited objects held to `limits` (a test sets
 /// low ones; the route always uses [`EXPORT_LIMITS`]).
 pub async fn export_workflow_within(
@@ -5183,8 +5468,13 @@ pub async fn export_workflow_within(
     limits: crate::core::export_graph::Limits,
 ) -> axum::response::Response {
     let excluded = query.excluded();
+    let keep = query.kept();
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
+    // KT-2329 — a bridge caller reads the masked file only.
+    if bridge.is_some() && !keep.is_empty() {
+        return keep_forbidden();
+    }
 
     let wf_id = id.clone();
     let wf = match state
@@ -5455,11 +5745,20 @@ pub async fn export_workflow_within(
         referenced_quick_apis,
         referenced_quick_execs,
     );
+    let mut answered = std::collections::BTreeSet::new();
     let masked = (|| {
         use crate::core::export_secrets as secrets;
-        secrets::redact_workflow(&mut exported, &mut redacted_fields)?;
+        answered.extend(secrets::redact_workflow_keeping(
+            &mut exported,
+            &keep,
+            &mut redacted_fields,
+        )?);
         for workflow in &mut referenced_workflows {
-            secrets::redact_workflow(workflow, &mut redacted_fields)?;
+            answered.extend(secrets::redact_workflow_keeping(
+                workflow,
+                &keep,
+                &mut redacted_fields,
+            )?);
         }
         for prompt in &mut referenced_quick_prompts {
             secrets::redact_quick_prompt(prompt, &mut redacted_fields)?;
@@ -5474,6 +5773,18 @@ pub async fn export_workflow_within(
     })();
     if let Err(error) = masked {
         return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+    }
+    // Only the URL of a Notify step of this file, as offered, can be kept:
+    // any other entry (a header, a Gate URL, another workflow, a URL its step
+    // no longer holds) refuses the export.
+    let workflow_ids = std::iter::once(exported.id.as_str()).chain(
+        referenced_workflows
+            .iter()
+            .map(|workflow| workflow.id.as_str()),
+    );
+    if let Some(refusal) = crate::core::export_secrets::keep_refusal(&keep, &answered, workflow_ids)
+    {
+        return keep_refused(refusal);
     }
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
     // KT-2203 — the plugin of each config the steps name travels with them.
@@ -5583,7 +5894,7 @@ pub async fn export_workflow_within(
             (header::CONTENT_TYPE, "application/json".to_string()),
             (
                 header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{}\"", filename),
+                crate::api::attachment::attachment(&filename),
             ),
         ],
         body,
@@ -5617,8 +5928,13 @@ pub fn validate_workflow_for_import_bundled(
 pub fn validate_foreach_files(wf: &Workflow) -> Result<(), String> {
     for step in wf.steps.iter().chain(wf.on_failure.iter()) {
         if let Some(file) = step.sub_workflow_foreach_file.as_deref() {
-            crate::workflows::sub_workflow_step::validate_foreach_file(file)
-                .map_err(|e| format!("Step SubWorkflow « {} » : {e}", step.name))?;
+            crate::workflows::sub_workflow_step::validate_foreach_file(file).map_err(|e| {
+                format!(
+                    "Étape {} « {} » : {e}",
+                    StepType::SubWorkflow.interface_term(),
+                    step.name
+                )
+            })?;
         }
     }
     Ok(())
@@ -5811,7 +6127,7 @@ pub fn remap_workflow_step_dependencies(
             Ok(())
         } else if require_complete_bundle {
             Err(format!(
-                "Step `{step_name}` référence {kind} `{id}` absent du bundle. Ré-exportez le workflow source avec Kronn 0.10.0 ou plus récent."
+                "Step `{step_name}` référence {kind} `{id}`, qui manque au bundle. Ré-exportez le workflow source avec Kronn 0.10.0 ou plus récent."
             ))
         } else {
             Ok(())
@@ -5831,13 +6147,13 @@ pub fn remap_workflow_step_dependencies(
         remap_required("le Quick Prompt", &step.name, id, quick_prompts)?;
     }
     if let Some(id) = &mut step.quick_api_id {
-        remap_required("la Quick API", &step.name, id, quick_apis)?;
+        remap_required("l'action rapide API", &step.name, id, quick_apis)?;
     }
     if let Some(config) = &mut step.collect_api_data {
         for source in &mut config.sources {
             if !source.quick_api_id.trim().is_empty() {
                 remap_required(
-                    "la Quick API",
+                    "l'action rapide API",
                     &step.name,
                     &mut source.quick_api_id,
                     quick_apis,
@@ -5845,7 +6161,7 @@ pub fn remap_workflow_step_dependencies(
             }
             if !source.quick_exec_id.trim().is_empty() {
                 remap_required(
-                    "le Quick Exec",
+                    "l'action rapide CLI",
                     &step.name,
                     &mut source.quick_exec_id,
                     quick_execs,
@@ -6987,7 +7303,62 @@ pub type RunAdmission = Box<
 
 /// [`create_manual_run_with_id`] with an admission: when given, the check, the
 /// insert and the KT-1096 pin of that exact definition commit together (KT-1029).
+/// An agents refusal comes back as an English sentence (KT-2323).
 pub async fn create_manual_run_admitted(
+    state: &AppState,
+    workflow_id: &str,
+    provided_vars: std::collections::HashMap<String, String>,
+    initial_state: std::collections::HashMap<String, String>,
+    launch: crate::core::launch_context::LaunchContext,
+    run_id: String,
+    admission: Option<RunAdmission>,
+) -> Result<(Workflow, WorkflowRun), String> {
+    match create_manual_run_coded(
+        state,
+        workflow_id,
+        provided_vars,
+        initial_state,
+        launch,
+        run_id,
+        admission,
+    )
+    .await
+    {
+        Ok(created) => Ok(created),
+        Err(error) => Err(crate::workflows::run_preflight::readable_launch_refusal(
+            error,
+        )),
+    }
+}
+
+/// [`start_manual_run`] whose agents refusal stays coded: a launch card stores
+/// it, for the interface to word in its language (KT-2323), as it does a
+/// concurrency limit refusal (KT-1516).
+pub async fn start_manual_run_coded(
+    state: &AppState,
+    workflow_id: &str,
+    provided_vars: std::collections::HashMap<String, String>,
+    launch: crate::core::launch_context::LaunchContext,
+) -> Result<WorkflowRun, String> {
+    let (wf, run) = create_manual_run_coded(
+        state,
+        workflow_id,
+        provided_vars,
+        Default::default(),
+        launch,
+        Uuid::new_v4().to_string(),
+        None,
+    )
+    .await
+    .map_err(crate::workflows::concurrency::coded_limit_refusal)?;
+    spawn_manual_run(state, wf, run.clone(), None, false);
+    Ok(run)
+}
+
+/// [`create_manual_run_admitted`] whose agents refusal stays coded
+/// (`agents_unavailable:[…]`): for the interface's trigger, the MCP answer and
+/// the launch cards, which serve it with its code (KT-2323).
+pub async fn create_manual_run_coded(
     state: &AppState,
     workflow_id: &str,
     provided_vars: std::collections::HashMap<String, String>,
@@ -7005,7 +7376,10 @@ pub async fn create_manual_run_admitted(
         .map_err(|error| format!("DB error: {error}"))?
         .ok_or_else(|| "Workflow not found".to_string())?;
     if !wf.enabled {
-        return Err("Workflow is disabled — enable it before triggering".into());
+        return Err(format!(
+            "{WORKFLOW_DISABLED_CODE}: this workflow is disabled; a human reviews and enables it \
+             in Kronn before it runs"
+        ));
     }
     if let Some(refusal) = crate::workflows::decide_step::launch_refusal(
         &wf,
@@ -7038,12 +7412,31 @@ pub async fn create_manual_run_admitted(
             return Err("The project this workflow should run for no longer exists".into());
         }
     }
+    // KT-2339 — a launch is a run of its own: refused when it could only fail
+    // at a SubWorkflow step, read once its project is resolved.
+    let workflows = if wf
+        .steps
+        .iter()
+        .any(|step| step.step_type == StepType::SubWorkflow)
+    {
+        crate::workflows::schedule_pause::workflows_by_id(state)
+            .await
+            .map_err(|error| format!("DB error: {error}"))?
+    } else {
+        Default::default()
+    };
+    if let Some(refusal) = config_launch_refusal(&wf, wf.project_id.is_some(), &|id| {
+        workflows.get(id).cloned()
+    }) {
+        return Err(refusal);
+    }
     // KT-1025 — refused before any snapshot or run row exists.
     let step_agents = if launch.step_agents.is_empty() {
         Default::default()
     } else {
         admit_step_agents(state, &wf, &launch.step_agents).await?
     };
+    refuse_unavailable_agents(state, &wf, &step_agents, &run_id).await?;
     let (secret, retention_days) = {
         let config = state.config.read().await;
         let secret = config
@@ -7186,6 +7579,146 @@ pub async fn create_manual_run_admitted(
     Ok((wf, run))
 }
 
+/// KT-2323 — a manual launch whose Agent steps need an agent that is not
+/// installed or not enabled is refused before its run row exists, by the run
+/// preflight's own rule, in the coded form the interface translates.
+async fn refuse_unavailable_agents(
+    state: &AppState,
+    workflow: &Workflow,
+    step_agents: &crate::workflows::step_agents::ResolvedStepAgents,
+    run_id: &str,
+) -> Result<(), String> {
+    use crate::workflows::run_preflight;
+    let mut planned_workflow = workflow.clone();
+    crate::workflows::step_agents::apply(&mut planned_workflow, step_agents);
+    if crate::core::resource_refs::has_structured_references(&planned_workflow) {
+        let project_id = planned_workflow.project_id.clone();
+        let unresolved = planned_workflow.clone();
+        // A reference that does not resolve is the run's to report, as it runs.
+        match state
+            .db
+            .with_read_conn(move |conn| {
+                let mut resolved = unresolved;
+                crate::core::resource_refs::resolve_run_structured_references(
+                    conn,
+                    &mut resolved,
+                    project_id.as_deref(),
+                )?;
+                Ok(resolved)
+            })
+            .await
+        {
+            Ok(resolved) => planned_workflow = resolved,
+            Err(_) => return Ok(()),
+        }
+    }
+    let planned = run_preflight::planned_agent_steps_at(state, &planned_workflow, run_id, 0).await;
+    if planned.is_empty() {
+        return Ok(());
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let project_path = match planned_workflow.project_id.clone() {
+            Some(project_id) => state
+                .db
+                .with_read_conn(move |conn| crate::db::projects::get_project(conn, &project_id))
+                .await
+                .ok()
+                .flatten()
+                .map(|project| project.path)
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+        let workspace_requested = crate::workflows::runner::workflow_requests_workspace(
+            planned_workflow.workspace_config.as_ref(),
+        );
+        if run_preflight::test_routed(&project_path, None, workspace_requested) {
+            return Ok(());
+        }
+    }
+    let usable = run_preflight::usable_agents(state).await;
+    let (agents_config, disabled) = {
+        let config = state.config.read().await;
+        (config.agents.clone(), config.disabled_agents.clone())
+    };
+    let missing: Vec<_> = planned
+        .iter()
+        .filter(|planned_step| planned_step.unloaded.is_none())
+        .filter_map(|planned_step| planned_step.unavailable_agent(&usable, &agents_config))
+        .map(|mut missing| {
+            missing.turned_off = disabled.contains(&missing.agent);
+            missing
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Err(run_preflight::agents_unavailable_error(&missing));
+    }
+    // KT-2451 — a native step agent below Accès complet, or given projects to
+    // read only, is refused before the run exists, as its step would refuse it.
+    let mut agents: Vec<(AgentType, bool)> = Vec::new();
+    for planned_step in planned.iter().filter(|step| step.unloaded.is_none()) {
+        let step = &planned_step.step;
+        let read_only = !step.read_only_repos.is_empty();
+        let reviewer = step
+            .multi_agent_review
+            .as_ref()
+            .map(|cfg| &cfg.reviewer_agent);
+        for agent in std::iter::once(&step.agent).chain(reviewer) {
+            if crate::agents::runner::runs_only_at_full_access(agent)
+                && !agents.contains(&(agent.clone(), read_only))
+            {
+                agents.push((agent.clone(), read_only));
+            }
+        }
+    }
+    if agents.is_empty() {
+        return Ok(());
+    }
+    let workflow_id = workflow.id.clone();
+    let switches: Vec<bool> = agents
+        .iter()
+        .map(|(agent, _)| crate::core::config::saved_full_access(agent))
+        .collect();
+    let levels = agents
+        .iter()
+        .map(|(agent, _)| agent.clone())
+        .collect::<Vec<_>>();
+    let full = state
+        .db
+        .with_read_conn(move |conn| {
+            let origin = crate::db::trust::TrustOrigin {
+                workflow_id: Some(workflow_id),
+                ..crate::db::trust::TrustOrigin::default()
+            };
+            levels
+                .iter()
+                .zip(switches)
+                .map(|(agent, switch)| {
+                    crate::core::access_launch::step_runs_unconfined(conn, &origin, agent, switch)
+                })
+                .collect::<anyhow::Result<Vec<bool>>>()
+        })
+        .await
+        .map_err(|error| format!("Unable to read the workflow's access level: {error}"))?;
+    let refusal = agents
+        .iter()
+        .zip(full)
+        .find_map(|((agent, read_only), full)| {
+            let access = crate::core::access_launch::native_step_access(agent, full);
+            crate::agents::runner::native_launch_refusal(agent, access.as_ref(), *read_only)
+                .map(|code| (agent.clone(), code))
+        });
+    match refusal {
+        Some((agent, code)) => {
+            let language = state.config.read().await.ui_language.clone();
+            Err(crate::agents::runner::native_refusal_in(
+                code, &agent, &language,
+            ))
+        }
+        None => Ok(()),
+    }
+}
+
 /// KT-1025 — a launcher's agent choices for `workflow`: each names an Agent
 /// step, and each chosen agent is installed, enabled and accepts the model.
 pub async fn admit_step_agents(
@@ -7314,6 +7847,8 @@ pub fn spawn_manual_run(
         let tokens = config.tokens.clone();
         let agents = config.agents.clone();
         drop(config);
+        // KT-2386 — the stream closes once the run is settled, so its last event reads it.
+        let open_until_settled = event_sender.clone();
         if let Err(error) = crate::workflows::runner::execute_run(
             state.clone(),
             &wf,
@@ -7328,6 +7863,7 @@ pub fn spawn_manual_run(
         {
             crate::workflows::runner::settle_errored_run(&state, &wf, &mut run, &error).await;
         }
+        drop(open_until_settled);
         if notify_on_failure {
             crate::core::run_notify::notify_if_failed(&state, &wf, &run).await;
         }
@@ -7350,28 +7886,32 @@ pub async fn trigger(
         })
         .unwrap_or_default();
     let (tx, rx) = tokio::sync::mpsc::channel::<crate::workflows::runner::RunEvent>(32);
-    let run = match start_manual_run(
+    // The interface reads an agents refusal's code (KT-2323): kept coded here.
+    let (wf, run) = match create_manual_run_coded(
         &state,
         &id,
         provided_vars,
         initial_state,
-        Some(tx),
         crate::core::launch_context::LaunchContext {
             requested_project_id,
             step_agents,
             ..Default::default()
         },
+        Uuid::new_v4().to_string(),
+        None,
     )
     .await
     {
-        Ok(run) => run,
-        Err(error) => return sse_error(error),
+        Ok(created) => created,
+        Err(error) => return sse_launch_refusal(error),
     };
+    spawn_manual_run(&state, wf, run.clone(), Some(tx), false);
 
     tracing::info!("Workflow run created: {} for workflow {}", run.id, id);
 
     // Stream events as SSE
-    run_event_sse(serde_json::json!({ "run_id": run.id }), rx)
+    let saved_run = (state.clone(), run.id.clone());
+    run_event_sse(serde_json::json!({ "run_id": run.id }), rx, Some(saved_run))
 }
 
 /// The SSE response of a workflow run (triggered or a single test step): a
@@ -7379,13 +7919,16 @@ pub async fn trigger(
 /// [`agent_run`](crate::core::sse_limits::agent_run) envelope. #234 — an Agent
 /// step on a cold local model is silent for minutes; the step's own stall and
 /// the run's guards decide when it is dead, not the transport.
-fn run_event_sse(
+/// KT-2386 — `saved_run` closes a stream its runner ended without a last word.
+pub fn run_event_sse(
     start: serde_json::Value,
     mut rx: tokio::sync::mpsc::Receiver<crate::workflows::runner::RunEvent>,
+    saved_run: Option<(AppState, String)>,
 ) -> Sse<SseStream> {
     let stream: SseStream = Box::pin(async_stream::try_stream! {
         yield Event::default().event("run_start").data(start.to_string());
 
+        let mut ended = false;
         // Forward events from the runner
         while let Some(evt) = rx.recv().await {
             match &evt {
@@ -7410,6 +7953,7 @@ fn run_event_sse(
                     yield Event::default().event("step_done").data(data.to_string());
                 }
                 crate::workflows::runner::RunEvent::RunDone { status } => {
+                    ended = true;
                     let data = serde_json::json!({ "status": status });
                     yield Event::default().event("run_done").data(data.to_string());
                 }
@@ -7418,14 +7962,73 @@ fn run_event_sse(
                     yield Event::default().event("guard_triggered").data(data.to_string());
                 }
                 crate::workflows::runner::RunEvent::RunError { error } => {
+                    ended = true;
                     let data = serde_json::json!({ "error": error });
                     yield Event::default().event("error").data(data.to_string());
                 }
             }
         }
+        // Cancelled before it started, a refused pin, an error or a panic: the
+        // runner sent no last event, so the run's saved state gives it.
+        if let (false, Some((state, run_id))) = (ended, saved_run) {
+            if let Some((event, data)) = closing_run_event(&state, &run_id).await {
+                yield Event::default().event(event).data(data.to_string());
+            }
+        }
     });
 
     Sse::new(crate::core::sse_limits::agent_run(stream))
+}
+
+/// The last event of a run stream its runner closed without one: a saved
+/// failure with its reason, any other saved end as `run_done`. None while the
+/// run is still saved as running: the client says Kronn keeps running it.
+async fn closing_run_event(
+    state: &AppState,
+    run_id: &str,
+) -> Option<(&'static str, serde_json::Value)> {
+    let id = run_id.to_string();
+    let run = state
+        .db
+        .with_conn(move |conn| crate::db::workflows::get_run(conn, &id))
+        .await
+        .ok()
+        .flatten()?;
+    match run.status {
+        RunStatus::Pending | RunStatus::Running => None,
+        RunStatus::Failed => {
+            let reason = run
+                .step_results
+                .iter()
+                .rev()
+                .find_map(|step| {
+                    step.terminal_stop
+                        .clone()
+                        .or_else(|| (step.status == RunStatus::Failed).then(|| step.output.clone()))
+                })
+                .filter(|reason| !reason.trim().is_empty())
+                .unwrap_or_else(|| "The run failed before its first step.".to_string());
+            Some(("error", serde_json::json!({ "error": reason })))
+        }
+        status => Some(("run_done", serde_json::json!({ "status": status }))),
+    }
+}
+
+/// A refused trigger: a configuration refusal carries its code and values
+/// beside its English sentence (KT-2339); any other error as it was.
+fn sse_launch_refusal(error: String) -> Sse<SseStream> {
+    let Some(refusal) = crate::models::launch_refusal::parse_config_refusal(&error) else {
+        return sse_error(error);
+    };
+    let data = serde_json::json!({
+        "error": refusal.sentence,
+        "error_code": refusal.code,
+        "error_params": refusal.params,
+    });
+    let stream: SseStream = Box::pin(futures::stream::once(async move {
+        Ok::<_, Infallible>(Event::default().event("error").data(data.to_string()))
+    }));
+    Sse::new(stream)
 }
 
 fn sse_error(msg: impl Into<String>) -> Sse<SseStream> {
@@ -7766,20 +8369,16 @@ pub async fn test_step(
         set_mock_variables(&mut ctx, &req.variables, vars);
     }
 
-    // Determine full_access from agent config
-    let full_access = match req.step.agent {
-        AgentType::ClaudeCode => agents.claude_code.full_access,
-        AgentType::Codex => agents.codex.full_access,
-        AgentType::OpenCode => agents.open_code.full_access,
-        AgentType::GeminiCli => agents.gemini_cli.full_access,
-        AgentType::Kiro => agents.kiro.full_access,
-        AgentType::Vibe => agents.vibe.full_access,
-        AgentType::CopilotCli => agents.copilot_cli.full_access,
-        AgentType::Ollama => agents.ollama.full_access,
-        AgentType::LiteLlm => agents.lite_llm.full_access,
-        AgentType::Nvidia => agents.nvidia.full_access,
-        AgentType::Custom => false,
-    };
+    // KT-2451 — a test launches as a run's step does: at the level of its
+    // workflow (the instance's for a step not saved yet), never at the switch.
+    let full_access = crate::core::access_launch::step_full_access(
+        Some(&state.db),
+        req.workflow_id.as_deref(),
+        None,
+        &req.step.agent,
+        agents.full_access_for(&req.step.agent),
+    )
+    .await;
     // Owned clone for the spawned task — the Test button must resolve model
     // tiers exactly like a real run (run-9 finding: overrides were dropped).
     let model_tiers = agents.model_tiers.clone();
@@ -7874,6 +8473,7 @@ pub async fn test_step(
     run_event_sse(
         serde_json::json!({ "run_id": "test", "test_mode": true }),
         rx,
+        None,
     )
 }
 
@@ -7972,7 +8572,12 @@ pub async fn list_runs(
         })
         .await
     {
-        Ok(runs) => Json(ApiResponse::ok(runs)),
+        Ok(mut runs) => {
+            for run in &mut runs {
+                crate::workflows::run_effect::prepare_history(run);
+            }
+            Json(ApiResponse::ok(runs))
+        }
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
     }
 }
@@ -9033,24 +9638,23 @@ pub async fn batch_run_refusal(
 /// GET /api/workflows/:id/runs/:run_id
 pub async fn get_run(
     State(state): State<AppState>,
-    Path((_id, run_id)): Path<(String, String)>,
+    Path((workflow_id, run_id)): Path<(String, String)>,
 ) -> Json<ApiResponse<WorkflowRun>> {
     match state
         .db
         .with_conn(move |conn| crate::db::workflows::get_run(conn, &run_id))
         .await
     {
+        Ok(Some(run)) if run.workflow_id != workflow_id => Json(ApiResponse::err_coded(
+            ApiErrorCode::NotFound,
+            "Run not found in this workflow",
+        )),
         Ok(Some(mut run)) => {
             // Stored output may predate value-based scrubbing; the MCP
             // `workflow_run_get` reads this route too, polling it (KT-2285).
             // A first read of a 5 MB run masks for seconds: off the runtime.
             let masked = tokio::task::spawn_blocking(move || {
-                for step in &mut run.step_results {
-                    let masked = crate::core::stored_redaction::redact_memoized(&step.output);
-                    if let crate::core::stored_redaction::Masked::Changed(masked) = masked {
-                        step.output = masked.to_string();
-                    }
-                }
+                crate::workflows::run_effect::prepare_detail(&state, &mut run);
                 run
             })
             .await;
@@ -10159,7 +10763,7 @@ mod tests {
             tx.send(RunEvent::StepProgress { text }).await.unwrap();
         });
         let start = serde_json::json!({ "run_id": "r-1" });
-        let text = crate::core::sse_limits::sse_text(run_event_sse(start, rx)).await;
+        let text = crate::core::sse_limits::sse_text(run_event_sse(start, rx, None)).await;
         assert!(text.contains("event: run_start"), "{text}");
         assert!(text.contains("late answer"), "{text}");
         assert!(!text.contains("event: error"), "{text}");
@@ -10194,9 +10798,9 @@ mod tests {
             None,
         )
         .expect_err("foreach plus a limit above one must not be silently accepted");
-        assert!(error.contains("cannot parallelize foreach items"));
+        assert!(error.contains("ne parallélise pas les éléments d'une boucle foreach"));
         assert!(error.contains("require_isolation"));
-        assert!(error.contains("BatchQuickPrompt"));
+        assert!(error.contains("Quick Prompt en lot"));
         // A key lets runs with different keys overlap in the same checkout.
         let keyed = validate_sub_workflow_foreach_concurrency(
             std::slice::from_ref(&foreach),
@@ -11305,6 +11909,378 @@ mod tests {
             "exec_allowlist": ["bash", "terraform", "aws", "python3"], "steps": steps
         }))
         .unwrap()
+    }
+
+    async fn project_in(state: &AppState, id: &str) {
+        let project: crate::models::Project = serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "path": format!("/nonexistent/{id}"),
+            "repo_url": null, "token_override": null,
+            "ai_config": {"detected": false, "configs": []},
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        state
+            .db
+            .with_conn(move |conn| crate::db::projects::insert_project(conn, &project))
+            .await
+            .unwrap();
+    }
+
+    fn isolation() -> Option<WorkspaceConfig> {
+        Some(WorkspaceConfig {
+            hooks: Default::default(),
+            require_isolation: true,
+            main_tree_read_only: false,
+            base_ref: None,
+        })
+    }
+
+    async fn json_child(state: &AppState) -> String {
+        let Json(child) = create_as(
+            state.clone(),
+            exec_request(serde_json::json!([{
+                "name": "emit", "step_type": {"type": "JsonData"}, "json_data_payload": {"a": 1}
+            }])),
+            WorkflowWriter::Human,
+        )
+        .await;
+        child.data.expect("the child").id
+    }
+
+    /// A workflow whose one step runs `child`, for each item when `foreach`.
+    fn calling(child: &str, foreach: bool, trigger: serde_json::Value) -> CreateWorkflowRequest {
+        let mut step = serde_json::json!({
+            "name": "review_each", "step_type": {"type": "SubWorkflow"}, "sub_workflow_id": child,
+        });
+        if foreach {
+            step["sub_workflow_foreach_file"] = ".kronn/tasks.json".into();
+        }
+        let mut request = exec_request(serde_json::json!([step]));
+        request.trigger = serde_json::from_value(trigger).unwrap();
+        request
+    }
+
+    fn cron() -> serde_json::Value {
+        serde_json::json!({"type": "Cron", "schedule": "0 8 * * 1-5"})
+    }
+
+    /// KT-2339 — a SubWorkflow foreach in an enabled scheduled workflow that
+    /// does not run in a git worktree is refused at save, coded, naming the step.
+    #[tokio::test]
+    async fn a_foreach_without_a_worktree_is_refused_at_save() {
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let parent = |enabled: bool, isolated: bool| {
+            let mut request = calling(&child_id, true, cron());
+            request.project_id = Some("p1".into());
+            request.enabled = Some(enabled);
+            request.workspace_config = if isolated { isolation() } else { None };
+            request
+        };
+        let Json(refused) =
+            create_as(state.clone(), parent(true, false), WorkflowWriter::Human).await;
+        assert!(!refused.success);
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree"),
+            "{:?}",
+            refused.error
+        );
+        assert_eq!(refused.error_params["step"], "review_each");
+        let Json(isolated) =
+            create_as(state.clone(), parent(true, true), WorkflowWriter::Human).await;
+        assert!(isolated.success, "{:?}", isolated.error);
+        // A draft may be saved off; turning it on is refused the same way.
+        let Json(draft) =
+            create_as(state.clone(), parent(false, false), WorkflowWriter::Human).await;
+        let draft = draft.data.expect("a disabled draft is saved");
+        let Json(enabled) = update_as(
+            state.clone(),
+            draft.id,
+            serde_json::from_value(serde_json::json!({ "enabled": true })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert_eq!(
+            enabled.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree")
+        );
+        // S1 — a Manual workflow runs in a caller's worktree, or is refused at launch.
+        let mut manual = parent(true, false);
+        manual.trigger = WorkflowTrigger::Manual;
+        let Json(manual) = create_as(state, manual, WorkflowWriter::Human).await;
+        assert!(manual.success, "{:?}", manual.error);
+    }
+
+    /// S1 — a scheduled workflow another one also runs is still flagged at
+    /// save; « Require isolation » fixes it for both: its own runs get a
+    /// worktree, and as a sub-workflow it takes its caller's.
+    #[tokio::test]
+    async fn a_scheduled_foreach_called_by_an_isolated_parent_is_flagged_until_isolated() {
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let mut scheduled = calling(&child_id, true, cron());
+        scheduled.project_id = Some("p1".into());
+        scheduled.enabled = Some(false);
+        let Json(scheduled) = create_as(state.clone(), scheduled, WorkflowWriter::Human).await;
+        let scheduled = scheduled.data.expect("saved off");
+        let mut caller = calling(&scheduled.id, false, serde_json::json!({"type": "Manual"}));
+        caller.project_id = Some("p1".into());
+        caller.workspace_config = isolation();
+        let Json(caller) = create_as(state.clone(), caller, WorkflowWriter::Human).await;
+        assert!(caller.success, "{:?}", caller.error);
+
+        let Json(flagged) = update_as(
+            state.clone(),
+            scheduled.id.clone(),
+            serde_json::from_value(serde_json::json!({ "enabled": true })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert_eq!(
+            flagged.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree"),
+            "called by an isolated workflow, its own runs still have no worktree"
+        );
+
+        let Json(fixed) = update_as(
+            state.clone(),
+            scheduled.id.clone(),
+            serde_json::from_value(serde_json::json!({
+                "enabled": true, "workspace_config": isolation(),
+            }))
+            .unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        let fixed = fixed.data.expect("isolated, it is saved on");
+        let workflows = crate::workflows::schedule_pause::workflows_by_id(&state)
+            .await
+            .unwrap();
+        let lookup = |id: &str| workflows.get(id).cloned();
+        assert_eq!(
+            crate::workflows::schedule_pause::static_cause(&fixed, &lookup),
+            None,
+            "never paused"
+        );
+        assert_eq!(
+            config_launch_refusal(&fixed, true, &lookup),
+            None,
+            "never refused"
+        );
+    }
+
+    /// S5 — a scheduled workflow with no project never gets a worktree: it
+    /// is flagged for its project, never for isolation.
+    #[tokio::test]
+    async fn a_project_less_scheduled_foreach_is_flagged_for_its_project() {
+        let state = agent_state();
+        let child_id = json_child(&state).await;
+        let mut request = calling(&child_id, true, cron());
+        request.workspace_config = isolation();
+        let Json(refused) = create_as(state.clone(), request, WorkflowWriter::Human).await;
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_project"),
+            "{:?}",
+            refused.error
+        );
+        assert!(refused.error.unwrap().contains("Rattachez-le à un projet"));
+
+        let mut draft = calling(&child_id, true, cron());
+        draft.workspace_config = isolation();
+        draft.enabled = Some(false);
+        let Json(draft) = create_as(state.clone(), draft, WorkflowWriter::Human).await;
+        let draft = draft.data.expect("saved off");
+        assert_eq!(
+            crate::workflows::schedule_pause::static_cause(&draft, &|_| None),
+            Some(crate::workflows::schedule_pause::ConfigCause::SubWorkflowForeachNeedsProject)
+        );
+        let readiness = crate::workflows::readiness::assess(&draft, &Default::default());
+        let reasons: Vec<_> = readiness
+            .blockers
+            .iter()
+            .filter_map(|blocker| blocker.reason.as_deref())
+            .collect();
+        assert!(
+            reasons.contains(&"sub_workflow_foreach_needs_project"),
+            "{reasons:?}"
+        );
+        assert!(!reasons.contains(&"sub_workflow_foreach_needs_worktree"));
+    }
+
+    /// B2 — a launch refused on its configuration reaches the API with its
+    /// code and values, and its English sentence.
+    #[tokio::test]
+    async fn a_refused_launch_reaches_the_api_coded() {
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let mut foreach = calling(&child_id, true, serde_json::json!({"type": "Manual"}));
+        foreach.project_id = Some("p1".into());
+        let Json(foreach) = create_as(state.clone(), foreach, WorkflowWriter::Human).await;
+        let foreach = foreach.data.expect("a Manual foreach is saved");
+        let launch = |id: String| {
+            let state = state.clone();
+            async move {
+                create_manual_run_coded(
+                    &state,
+                    &id,
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                    Uuid::new_v4().to_string(),
+                    None,
+                )
+                .await
+                .map(|_| ())
+                .unwrap_err()
+            }
+        };
+        let refused: ApiResponse<()> =
+            crate::workflows::run_preflight::launch_refusal_response(launch(foreach.id).await);
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree")
+        );
+        assert_eq!(refused.error_params["step"], "review_each");
+        let sentence = refused.error.unwrap();
+        assert!(sentence.starts_with("Workflow not launched"), "{sentence}");
+        assert!(!sentence.contains('{'), "no raw values: {sentence}");
+
+        // S2 — a disabled child refuses the launch, naming the step and the child.
+        let mut parent = calling(&child_id, false, serde_json::json!({"type": "Manual"}));
+        parent.project_id = Some("p1".into());
+        let Json(parent) = create_as(state.clone(), parent, WorkflowWriter::Human).await;
+        let parent = parent.data.expect("saved");
+        let Json(off) = update_as(
+            state.clone(),
+            child_id.clone(),
+            serde_json::from_value(serde_json::json!({ "enabled": false })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(off.success, "{:?}", off.error);
+        let error = launch(parent.id).await;
+        assert_eq!(
+            crate::workflows::run_preflight::readable_launch_refusal(error.clone())
+                .lines()
+                .count(),
+            1
+        );
+        let refused: ApiResponse<()> =
+            crate::workflows::run_preflight::launch_refusal_response(error);
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_child_disabled")
+        );
+        assert_eq!(refused.error_params["step"], "review_each");
+        assert_eq!(refused.error_params["child"], "r6");
+        assert_eq!(refused.error_params["child_id"], child_id);
+    }
+
+    /// SHOULD-FIX 4 — a trigger refused on its configuration streams the
+    /// code and its values beside the English sentence, as the API does.
+    #[tokio::test]
+    async fn a_refused_trigger_streams_its_code_and_values() {
+        use axum::response::IntoResponse;
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let mut parent = calling(&child_id, false, serde_json::json!({"type": "Manual"}));
+        parent.project_id = Some("p1".into());
+        let Json(parent) = create_as(state.clone(), parent, WorkflowWriter::Human).await;
+        let parent = parent.data.expect("saved");
+        let Json(off) = update_as(
+            state.clone(),
+            child_id.clone(),
+            serde_json::from_value(serde_json::json!({ "enabled": false })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(off.success, "{:?}", off.error);
+
+        let response = trigger(State(state.clone()), Path(parent.id), None)
+            .await
+            .into_response();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.starts_with("event: error\n"), "{body}");
+        let data = body
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .expect("a data line");
+        let event: serde_json::Value = serde_json::from_str(data).unwrap();
+        assert_eq!(event["error_code"], "sub_workflow_child_disabled");
+        assert_eq!(event["error_params"]["step"], "review_each");
+        assert_eq!(event["error_params"]["child"], "r6");
+        assert_eq!(event["error_params"]["child_id"], child_id.as_str());
+        let sentence = event["error"].as_str().unwrap();
+        assert!(sentence.starts_with("Workflow not launched"), "{sentence}");
+    }
+
+    /// NIT — a disabled sub-workflow in the rollback chain: readiness, the
+    /// launch and the schedule read it alike, as they do a foreach there.
+    #[tokio::test]
+    async fn a_disabled_child_in_the_rollback_chain_is_one_rule() {
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let mut request = calling(&child_id, false, cron());
+        request.project_id = Some("p1".into());
+        request.enabled = Some(false);
+        request.on_failure = std::mem::take(&mut request.steps);
+        request.steps = exec_request(serde_json::json!([{
+            "name": "emit", "step_type": {"type": "JsonData"}, "json_data_payload": {"a": 1}
+        }]))
+        .steps;
+        let Json(saved) = create_as(state.clone(), request, WorkflowWriter::Human).await;
+        let parent = saved.data.expect("saved off");
+        let Json(off) = update_as(
+            state.clone(),
+            child_id.clone(),
+            serde_json::from_value(serde_json::json!({ "enabled": false })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(off.success, "{:?}", off.error);
+
+        let workflows = crate::workflows::schedule_pause::workflows_by_id(&state)
+            .await
+            .unwrap();
+        let lookup = |id: &str| workflows.get(id).cloned();
+        let readiness = crate::workflows::readiness::assess(&parent, &workflows);
+        let flagged: Vec<_> = readiness
+            .blockers
+            .iter()
+            .filter(|b| b.reason.as_deref() == Some("sub_workflow_child_disabled"))
+            .map(|b| (b.step.clone(), b.on_failure))
+            .collect();
+        assert_eq!(flagged, vec![(Some("review_each".to_string()), true)]);
+        // Only the recovery after a failure runs it: a run without a failure never stops there.
+        let said = readiness
+            .blockers
+            .iter()
+            .find(|b| b.reason.as_deref() == Some("sub_workflow_child_disabled"))
+            .map(|b| b.message.clone())
+            .unwrap_or_default();
+        assert!(
+            said.contains("recovery after a failure stops there"),
+            "{said}"
+        );
+        assert!(!said.contains("every run"), "{said}");
+        assert_eq!(
+            crate::workflows::schedule_pause::static_cause(&parent, &lookup),
+            Some(crate::workflows::schedule_pause::ConfigCause::SubWorkflowChildDisabled)
+        );
+        let refusal = config_launch_refusal(&parent, true, &lookup).expect("refused");
+        let refusal = crate::models::launch_refusal::parse_config_refusal(&refusal).unwrap();
+        assert_eq!(refusal.code, "sub_workflow_child_disabled");
+        assert_eq!(refusal.params["step"], "review_each");
     }
 
     /// R6-01: a `KRONN:WORKFLOW_READY` proposal accepted by a click is an
@@ -12450,8 +13426,8 @@ mod tests {
         let chain = vec![mk_exec_step("run", Some("../../etc/passwd"), vec![], None)];
         let err = validate_exec_steps(&chain, &["passwd".into()]).unwrap_err();
         // Same character-level guard as the allowlist — blocks before
-        // the allowlist check, with a "Step Exec" prefix.
-        assert!(err.contains("Step Exec"), "got: {}", err);
+        // the allowlist check, with a "Étape Exec" prefix.
+        assert!(err.starts_with("Étape Exec « run »"), "got: {}", err);
     }
 
     #[test]
@@ -12460,7 +13436,7 @@ mod tests {
         // past the allowlist via args. Whitespace check catches it.
         let chain = vec![mk_exec_step("run", Some("bash -c"), vec!["echo hi"], None)];
         let err = validate_exec_steps(&chain, &["bash".into()]).unwrap_err();
-        assert!(err.contains("Step Exec"), "got: {}", err);
+        assert!(err.starts_with("Étape Exec « run »"), "got: {}", err);
     }
 
     #[test]
@@ -13022,6 +13998,8 @@ mod tests {
         let state = agent_state();
         let mut wf = mk_workflow_for_export("history");
         wf.project_id = None;
+        // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+        state.declare_installed(&[AgentType::ClaudeCode]);
         let insert = wf.clone();
         state
             .db
@@ -13065,6 +14043,8 @@ mod tests {
         let state = agent_state();
         let mut wf = mk_workflow_for_export("json-history");
         wf.project_id = None;
+        // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+        state.declare_installed(&[AgentType::ClaudeCode]);
         let insert = wf.clone();
         state
             .db
@@ -13115,6 +14095,8 @@ mod tests {
         let state = agent_state();
         let mut wf = mk_workflow_for_export("json-url-history");
         wf.project_id = None;
+        // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+        state.declare_installed(&[AgentType::ClaudeCode]);
         let insert = wf.clone();
         state
             .db
@@ -13162,6 +14144,8 @@ mod tests {
     async fn polled_run(state: &AppState, outputs: &[String]) -> (String, WorkflowRun) {
         let mut wf = mk_workflow_for_export("polled");
         wf.project_id = None;
+        // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+        state.declare_installed(&[AgentType::ClaudeCode]);
         let insert = wf.clone();
         state
             .db
@@ -15904,6 +16888,89 @@ mod tests {
             err.contains("fanout") && err.contains("relative to the worktree"),
             "{err}"
         );
+    }
+
+    /// KT-2329 — the bridge's keep refusal is coded, so the interface words it.
+    #[tokio::test]
+    async fn a_bridge_keep_refusal_is_coded() {
+        let response = keep_forbidden();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error_code"], "export_keep_forbidden", "{body}");
+    }
+
+    /// KT-2328 — no server message about a step opens on its enum (« Step DelegateSubtasks »):
+    /// the step-validation sources name the kind with `StepType::interface_term`.
+    #[test]
+    fn no_step_message_names_the_kind_by_its_enum() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .map(|dir| dir.join("src"))
+            .find(|dir| dir.join("api/workflows.rs").is_file())
+            .expect("backend/src");
+        let mut files = vec![
+            src.join("api/workflows.rs"),
+            src.join("core/inline_code.rs"),
+        ];
+        for entry in std::fs::read_dir(src.join("workflows")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name.ends_with(".rs") && !name.contains("test") {
+                files.push(path);
+            }
+        }
+        let mut found = Vec::new();
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            // Production code only: the test module goes last.
+            let production = text.split("\nmod tests").next().unwrap();
+            for (index, line) in production.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for kind in StepType::names() {
+                    if line.contains(&format!("Step {kind} «")) {
+                        found.push(format!("{}:{}: {}", file.display(), index + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// KT-2326 — a refusal names a collect or API step by its interface term, never its enum.
+    #[test]
+    fn required_fields_name_collect_and_api_steps_by_their_interface_term() {
+        let mut collect = mk_step("collecte", StepType::CollectApiData);
+        collect.collect_api_data = Some(CollectApiDataConfig::default());
+        let api = mk_step("lecture", StepType::ApiCall);
+        let mut batch = mk_step("lot", StepType::BatchApiCall);
+        batch.api_endpoint_path = Some("/items".into());
+        batch.api_plugin_slug = Some("jira".into());
+        for (step, lead) in [
+            (
+                collect,
+                "Étape Collecter des données « collecte » : configurez au moins une source",
+            ),
+            (
+                api,
+                "Étape API « lecture » : `api_endpoint_path` est obligatoire",
+            ),
+            (
+                batch,
+                "Étape API en lot « lot » : `batch_items_from` est obligatoire",
+            ),
+        ] {
+            let error = validate_step_required_fields(&step).expect_err(lead);
+            assert!(error.starts_with(lead), "{error}");
+            assert!(
+                !error.contains("Step ") && !error.contains("ApiCall"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

@@ -264,6 +264,580 @@ fn masks_notify_and_gate_urls_in_workflows() {
     assert!(fields.contains(&"gate_notify_url".to_string()));
 }
 
+/// KT-2329 — a step of `step_type` posting to `url`, with an `Authorization`
+/// header, a Gate URL and nothing else.
+fn notify_step(name: &str, step_type: crate::models::StepType, url: &str) -> WorkflowStep {
+    WorkflowStep {
+        name: name.into(),
+        step_type,
+        notify_config: Some(NotifyConfig {
+            url: url.into(),
+            method: "POST".into(),
+            headers: HashMap::from([("Authorization".into(), "Bearer literal-token".into())]),
+            body_template: "done".into(),
+        }),
+        gate_notify_url: Some("https://example.test/gate/ada".into()),
+        ..WorkflowStep::default()
+    }
+}
+
+/// `steps` exported from the workflow `wf-1` keeping `keep`: the steps as
+/// written, the fields listed and the entries answered.
+fn exported_keeping(
+    steps: &[WorkflowStep],
+    keep: &[&str],
+) -> (Vec<WorkflowStep>, Vec<RedactedField>, BTreeSet<String>) {
+    let mut workflow = workflow_of("wf-1", "Nightly", steps.iter());
+    let keep = keep.iter().map(|entry| entry.to_string()).collect();
+    let mut found = vec![];
+    let answered = redact_workflow_keeping(&mut workflow, &keep, &mut found).unwrap();
+    (workflow.steps, found, answered)
+}
+
+/// The entry that keeps `url` once the dialog showed it, from the `offered`
+/// one: its digest computed here, apart from the export's.
+fn shown(offered: &str, url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest: String = Sha256::digest(url.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{offered}#{digest}")
+}
+
+/// KT-2329 — every Notify URL is masked by default, by these readers and by
+/// the baseline's alike, whatever it looks like: an address can be the
+/// credential itself. A Gate URL too. Its listed field offers to keep it.
+#[test]
+fn every_notify_url_is_masked_by_default_by_both_readers() {
+    use crate::core::baseline::export_secrets as baseline;
+    for url in [
+        "https://example.test/hooks/ada",
+        "http://localhost:8080/notify",
+        "https://example.test/api/v10/webhooks/1234/abc-def_ghi.jkl+mno",
+        "https://example.test/notify;key=abc123",
+        "https://{{steps.fetch.data.host}}/hooks/ada",
+        "https://m.pipedream.test/ada",
+        "",
+    ] {
+        let step = notify_step("notify", crate::models::StepType::Notify, url);
+        let extended = || {
+            let mut workflow = workflow_of("wf-1", "Nightly", std::iter::once(&step));
+            let tables: &[Fields] = &[WORKFLOW];
+            redact_as(
+                &mut workflow,
+                "workflow",
+                ("wf-1", "Nightly"),
+                tables,
+                false,
+                &mut vec![],
+            )
+            .unwrap();
+            workflow.steps.remove(0)
+        };
+        let based = || {
+            let mut workflow = workflow_of("wf-1", "Nightly", std::iter::once(&step));
+            baseline::redact_workflow(&mut workflow, &mut vec![]).unwrap();
+            workflow.steps.remove(0)
+        };
+        for (reader, written) in [("live", extended()), ("baseline", based())] {
+            assert_eq!(
+                written.notify_config.unwrap().url,
+                REDACTED,
+                "{reader}: {url}"
+            );
+            assert_eq!(
+                written.gate_notify_url.as_deref(),
+                Some(REDACTED),
+                "{reader}: {url}"
+            );
+        }
+        let (steps, found, answered) = exported_keeping(std::slice::from_ref(&step), &[]);
+        assert_eq!(
+            steps[0].notify_config.as_ref().unwrap().url,
+            REDACTED,
+            "{url}"
+        );
+        assert!(answered.is_empty());
+        let listed = found
+            .iter()
+            .find(|field| field.field == "notify_config.url")
+            .unwrap();
+        let place = "wf-1.steps.0.notify_config.url";
+        assert_eq!(listed.keep, Some(notify_url_keep(place, url)), "{url}");
+        assert_eq!(listed.place.as_deref(), Some(place), "{url}");
+        assert!(found
+            .iter()
+            .filter(|field| field.field != "notify_config.url")
+            .all(|field| field.keep.is_none()
+                && field.keep_refused.is_none()
+                && field.place.is_none()));
+    }
+}
+
+/// KT-2329 — a Notify URL is written as typed only when its entry is in the
+/// keep list, and is then no longer listed; the step of the same name before
+/// it, its headers and the Gate URL stay masked.
+#[test]
+fn a_notify_url_is_kept_only_when_its_entry_is_listed() {
+    use crate::models::StepType;
+    let steps = [
+        notify_step(
+            "notify",
+            StepType::Notify,
+            "https://example.test/hooks/first",
+        ),
+        notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
+    ];
+    let ada = shown(
+        &notify_url_keep(
+            "wf-1.steps.1.notify_config.url",
+            "https://example.test/hooks/ada",
+        ),
+        "https://example.test/hooks/ada",
+    );
+    let (written, found, answered) = exported_keeping(&steps, &[&ada]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
+    let kept = written[1].notify_config.as_ref().unwrap();
+    assert_eq!(kept.url, "https://example.test/hooks/ada");
+    assert_eq!(kept.headers["Authorization"], REDACTED);
+    assert_eq!(written[1].gate_notify_url.as_deref(), Some(REDACTED));
+    assert_eq!(answered, BTreeSet::from([ada]));
+    let urls: Vec<_> = found
+        .iter()
+        .filter(|field| field.field == "notify_config.url")
+        .map(|field| field.keep.clone())
+        .collect();
+    assert_eq!(
+        urls,
+        [Some(notify_url_keep(
+            "wf-1.steps.0.notify_config.url",
+            "https://example.test/hooks/first"
+        ))]
+    );
+    assert_eq!(
+        found
+            .iter()
+            .filter(|field| field.field == "gate_notify_url")
+            .count(),
+        2
+    );
+}
+
+/// KT-2329 — a Gate step carrying a notify URL keeps its own row: a Notify
+/// step of the same name after it is offered on its own row, not the Gate's.
+#[test]
+fn a_notify_step_after_a_same_name_gate_is_offered_on_its_own_row() {
+    use crate::models::StepType;
+    let steps = [
+        notify_step("notify", StepType::Gate, "https://example.test/hooks/gate"),
+        notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
+    ];
+    let rows = |found: &[RedactedField]| -> Vec<Option<String>> {
+        found
+            .iter()
+            .filter(|field| field.field == "notify_config.url")
+            .map(|field| field.keep.clone())
+            .collect()
+    };
+    let ada = notify_url_keep(
+        "wf-1.steps.1.notify_config.url",
+        "https://example.test/hooks/ada",
+    );
+    let (_, found, _) = exported_keeping(&steps, &[]);
+    assert_eq!(rows(&found), [None, Some(ada.clone())]);
+    let keep_ada = shown(&ada, "https://example.test/hooks/ada");
+    let (written, found, _) = exported_keeping(&steps, &[&keep_ada]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
+    assert_eq!(
+        written[1].notify_config.as_ref().unwrap().url,
+        "https://example.test/hooks/ada"
+    );
+    assert_eq!(rows(&found), [None]);
+}
+
+/// KT-2329 — a rollback Notify step is offered too, on its own entry, read
+/// after the steps: a step and a rollback step of the same name keep apart.
+#[test]
+fn a_rollback_notify_url_is_offered_on_its_own_entry() {
+    use crate::models::StepType;
+    let step = notify_step("notify", StepType::Notify, "https://example.test/hooks/ada");
+    let rollback = notify_step(
+        "notify",
+        StepType::Notify,
+        "https://example.test/hooks/rollback",
+    );
+    let exported = |keep: &[&str]| {
+        let mut workflow = workflow_of("wf-1", "Nightly", std::iter::once(&step));
+        workflow.on_failure = vec![rollback.clone()];
+        let keep = keep.iter().map(|entry| entry.to_string()).collect();
+        let mut found = vec![];
+        let answered = redact_workflow_keeping(&mut workflow, &keep, &mut found).unwrap();
+        (workflow, found, answered)
+    };
+    let offered = |found: &[RedactedField]| -> Vec<Option<String>> {
+        found
+            .iter()
+            .filter(|field| field.field == "notify_config.url")
+            .map(|field| field.keep.clone())
+            .collect()
+    };
+    let step_entry = notify_url_keep(
+        "wf-1.steps.0.notify_config.url",
+        "https://example.test/hooks/ada",
+    );
+    let rollback_entry = notify_url_keep(
+        "wf-1.on_failure.0.notify_config.url",
+        "https://example.test/hooks/rollback",
+    );
+    let (workflow, found, _) = exported(&[]);
+    assert_eq!(
+        workflow.on_failure[0].notify_config.as_ref().unwrap().url,
+        REDACTED
+    );
+    assert_eq!(
+        offered(&found),
+        [Some(step_entry.clone()), Some(rollback_entry.clone())]
+    );
+    let keep_rollback = shown(&rollback_entry, "https://example.test/hooks/rollback");
+    let (workflow, found, answered) = exported(&[&keep_rollback]);
+    assert_eq!(
+        workflow.steps[0].notify_config.as_ref().unwrap().url,
+        REDACTED
+    );
+    let kept = workflow.on_failure[0].notify_config.as_ref().unwrap();
+    assert_eq!(kept.url, "https://example.test/hooks/rollback");
+    assert_eq!(kept.headers["Authorization"], REDACTED);
+    assert_eq!(answered, BTreeSet::from([keep_rollback]));
+    assert_eq!(offered(&found), [Some(step_entry)]);
+}
+
+/// KT-2329 — an entry naming anything but the URL of a Notify step of this
+/// workflow keeps nothing and is not answered (the export refuses it): a
+/// header, a Gate URL, the notify URL a Gate step carries, another workflow.
+#[test]
+fn a_keep_entry_for_anything_but_a_notify_url_keeps_nothing() {
+    use crate::models::StepType;
+    let steps = [
+        notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
+        notify_step("gate", StepType::Gate, "https://example.test/hooks/gate"),
+    ];
+    let ada = notify_url_keep(
+        "wf-1.steps.0.notify_config.url",
+        "https://example.test/hooks/ada",
+    );
+    let tag = ada.split_once('#').unwrap().1;
+    let keep_ada = shown(&ada, "https://example.test/hooks/ada");
+    let digest = &keep_ada[ada.len()..];
+    let offers = [
+        "wf-1.steps.0.notify_config.headers.Authorization".to_string(),
+        "wf-1.steps.0.gate_notify_url".to_string(),
+        "wf-1.steps.0.notify_config.url".to_string(),
+        notify_url_keep(
+            "wf-1.steps.1.notify_config.url",
+            "https://example.test/hooks/gate",
+        ),
+        format!("wf-1.steps.1.gate_notify_url#{tag}"),
+        format!("wf-1.steps.2.notify_config.url#{tag}"),
+        format!("wf-2.steps.0.notify_config.url#{tag}"),
+        format!("wf-1.steps.00.notify_config.url#{tag}"),
+        format!("{ada} "),
+        format!("{ada}0"),
+        ada.to_uppercase(),
+        format!("wf-1.on_failure.0.notify_config.url#{tag}"),
+        format!("wf-1.on_failure..notify_config.url#{tag}"),
+        notify_url_keep(
+            "wf-1.steps.0.notify_config.url",
+            "https://example.test/hooks/eve",
+        ),
+    ];
+    // Each with and without the digest of Ada's URL; Ada's own entry without
+    // a value shown, or with a digest that is not one.
+    let forged: Vec<String> = offers
+        .iter()
+        .flat_map(|offer| [offer.clone(), format!("{offer}{digest}")])
+        .chain([
+            ada.clone(),
+            format!("{ada}#"),
+            format!("{ada}{}", digest.to_uppercase()),
+            format!("{ada}{}", &digest[..64]),
+            format!("{keep_ada}0"),
+            format!("{keep_ada} "),
+            format!("{keep_ada}{digest}"),
+        ])
+        .collect();
+    let forged: Vec<&str> = forged.iter().map(String::as_str).collect();
+    let (written, found, answered) = exported_keeping(&steps, &forged);
+    assert!(answered.is_empty(), "{answered:?}");
+    for step in &written {
+        let notify = step.notify_config.as_ref().unwrap();
+        assert_eq!(notify.url, REDACTED);
+        assert_eq!(notify.headers["Authorization"], REDACTED);
+        assert_eq!(step.gate_notify_url.as_deref(), Some(REDACTED));
+    }
+    let offered: Vec<_> = found
+        .iter()
+        .filter_map(|field| field.keep.as_deref())
+        .collect();
+    assert_eq!(offered, [ada.as_str()]);
+}
+
+/// KT-2329 — an entry keeps only the URL it was offered for: steps reordered
+/// since (another tab, an agent's update) put another step's URL at its
+/// place, which stays masked, and the export tells a changed URL from an
+/// entry that names nothing.
+#[test]
+fn a_keep_entry_keeps_only_the_url_it_was_offered_for() {
+    use crate::models::StepType;
+    let ada = notify_step("ada", StepType::Notify, "https://example.test/hooks/ada");
+    let eve = notify_step("eve", StepType::Notify, "https://example.test/hooks/eve");
+    let (_, found, _) = exported_keeping(&[ada.clone(), eve.clone()], &[]);
+    let offered: Vec<String> = found
+        .iter()
+        .filter_map(|field| field.keep.clone())
+        .collect();
+    assert_eq!(offered.len(), 2);
+    let keep_ada = &shown(&offered[0], "https://example.test/hooks/ada");
+
+    // Eve's step moved first: Ada's entry names its place, Eve's URL is there.
+    let (written, found, answered) = exported_keeping(&[eve, ada], &[keep_ada]);
+    for step in &written {
+        assert_eq!(step.notify_config.as_ref().unwrap().url, REDACTED);
+    }
+    assert!(answered.is_empty(), "{answered:?}");
+    let keep = BTreeSet::from([keep_ada.to_string()]);
+    assert_eq!(
+        keep_refusal(&keep, &answered, ["wf-1"]),
+        Some(KeepRefusal::Changed)
+    );
+    // Ada's URL is offered again at its new place, under another entry.
+    let now: Vec<String> = found
+        .iter()
+        .filter_map(|field| field.keep.clone())
+        .collect();
+    assert!(!now.contains(&offered[0]), "{now:?}");
+    assert!(
+        now[1].starts_with("wf-1.steps.1.notify_config.url#"),
+        "{now:?}"
+    );
+}
+
+/// KT-2329 — the dialog reads a URL apart from the file that offers it: a
+/// step's URL flipped and back around that read (U→V→U) shows the user a
+/// URL the entry does not keep. The entry carries the digest of the value
+/// shown: Ada's URL stays masked when the user was shown Eve's.
+#[test]
+fn a_keep_entry_keeps_only_the_url_the_user_was_shown() {
+    use crate::models::StepType;
+    let (ada_url, eve_url) = (
+        "https://example.test/hooks/ada",
+        "https://example.test/hooks/eve",
+    );
+    let ada = notify_step("ada", StepType::Notify, ada_url);
+    let (_, found, _) = exported_keeping(std::slice::from_ref(&ada), &[]);
+    let offered = found.iter().find_map(|field| field.keep.clone()).unwrap();
+    let refusal = |entry: &str, answered: &BTreeSet<String>| {
+        keep_refusal(&BTreeSet::from([entry.to_string()]), answered, ["wf-1"])
+    };
+
+    let seen_eve = shown(&offered, eve_url);
+    let (written, _, answered) = exported_keeping(std::slice::from_ref(&ada), &[&seen_eve]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
+    assert!(answered.is_empty(), "{answered:?}");
+    assert_eq!(refusal(&seen_eve, &answered), Some(KeepRefusal::Changed));
+
+    // No value shown: the entry names nothing it may keep.
+    let (written, _, answered) = exported_keeping(std::slice::from_ref(&ada), &[&offered]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
+    assert_eq!(refusal(&offered, &answered), Some(KeepRefusal::Unknown));
+
+    let seen_ada = shown(&offered, ada_url);
+    let (written, _, answered) = exported_keeping(std::slice::from_ref(&ada), &[&seen_ada]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, ada_url);
+    assert_eq!(answered, BTreeSet::from([seen_ada.clone()]));
+    assert_eq!(refusal(&seen_ada, &answered), None);
+}
+
+/// KT-2329 — a workflow's id may hold a `#`: its entries are read from the
+/// end, kept when answered and told « changed » when not, like any other.
+#[test]
+fn a_keep_entry_of_a_workflow_whose_id_holds_a_hash_is_read_from_the_end() {
+    use crate::models::StepType;
+    let url = "https://example.test/hooks/ada";
+    let place = notify_url_place("wf#1", "steps", 0);
+    let entry = shown(&notify_url_keep(&place, url), url);
+    let keep = BTreeSet::from([entry.clone()]);
+    assert_eq!(
+        keep_refusal(&keep, &BTreeSet::new(), ["wf#1"]),
+        Some(KeepRefusal::Changed)
+    );
+    let step = notify_step("notify", StepType::Notify, url);
+    let mut workflow = workflow_of("wf#1", "Nightly", std::iter::once(&step));
+    let mut found = vec![];
+    let answered = redact_workflow_keeping(&mut workflow, &keep, &mut found).unwrap();
+    assert_eq!(workflow.steps[0].notify_config.as_ref().unwrap().url, url);
+    assert_eq!(answered, keep);
+    assert_eq!(keep_refusal(&keep, &answered, ["wf#1"]), None);
+}
+
+/// KT-2329 — the refusal of a `keep` list: none once every entry is
+/// answered; « changed » for a well-formed entry of a workflow of the export
+/// none answered; « unknown » as soon as one entry names nothing.
+#[test]
+fn keep_refusal_tells_a_changed_url_from_an_entry_that_names_nothing() {
+    let changed = shown(
+        &notify_url_keep(
+            "wf-1.on_failure.2.notify_config.url",
+            "https://example.test/a",
+        ),
+        "https://example.test/a",
+    );
+    let answered_entry = shown(
+        &notify_url_keep("wf-1.steps.0.notify_config.url", "https://example.test/b"),
+        "https://example.test/b",
+    );
+    let answered = BTreeSet::from([answered_entry.clone()]);
+    let refusal = |entries: &[&str]| {
+        let keep = entries.iter().map(|entry| entry.to_string()).collect();
+        keep_refusal(&keep, &answered, ["wf-0", "wf-1"])
+    };
+    assert_eq!(refusal(&[]), None);
+    assert_eq!(refusal(&[&answered_entry]), None);
+    assert_eq!(refusal(&[&changed]), Some(KeepRefusal::Changed));
+    assert_eq!(
+        refusal(&[&answered_entry, &changed]),
+        Some(KeepRefusal::Changed)
+    );
+    let (offered, digest) = changed.rsplit_once('#').unwrap();
+    let tag = offered.rsplit_once('#').unwrap().1;
+    for nothing in [
+        "wf-1.steps.0.notify_config.url".to_string(),
+        format!("wf-1.steps.0.notify_config.url#{tag}"),
+        format!("wf-2.steps.0.notify_config.url#{tag}#{digest}"),
+        format!("wf-1.steps.0.gate_notify_url#{tag}#{digest}"),
+        format!("wf-1.steps.01.notify_config.url#{tag}#{digest}"),
+        format!("wf-1.steps.x.notify_config.url#{tag}#{digest}"),
+        format!("wf-1.rollback.0.notify_config.url#{tag}#{digest}"),
+        format!(
+            "wf-1.steps.0.notify_config.url#{}#{digest}",
+            tag.to_uppercase()
+        ),
+        format!("wf-1.steps.0.notify_config.url#{}#{digest}", &tag[1..]),
+        format!(
+            "wf-1.steps.0.notify_config.url#{tag}#{}",
+            digest.to_uppercase()
+        ),
+        format!("wf-1.steps.0.notify_config.url#{tag}#{}", &digest[1..]),
+        format!("wf-1.steps.0.notify_config.url#{tag}#{tag}"),
+        format!("wf-1.steps.0.notify_config.url#{digest}#{tag}"),
+        format!("wf-1x.steps.0.notify_config.url#{tag}#{digest}"),
+    ] {
+        assert_eq!(
+            refusal(&[&nothing]),
+            Some(KeepRefusal::Unknown),
+            "{nothing}"
+        );
+        assert_eq!(
+            refusal(&[&changed, &nothing]),
+            Some(KeepRefusal::Unknown),
+            "{nothing}"
+        );
+    }
+}
+
+/// KT-2329 — the tag of an entry is keyed: a URL's plain digest, which
+/// anyone holding the file could compute from a guess, is not it.
+#[test]
+fn the_tag_of_a_keep_entry_cannot_confirm_a_guess() {
+    use sha2::{Digest, Sha256};
+    let place = "wf-1.steps.0.notify_config.url";
+    let url = "https://ntfy.example.test/atelier";
+    let entry = notify_url_keep(place, url);
+    assert_eq!(entry, notify_url_keep(place, url));
+    let tag = entry.strip_prefix(&format!("{place}#")).unwrap();
+    assert_eq!(tag.len(), 16);
+    for guess in [
+        url.to_string(),
+        format!("{place}{url}"),
+        format!("{place}\0{url}"),
+        format!("{place}#{url}"),
+    ] {
+        let digest: String = Sha256::digest(guess.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert!(!digest.contains(tag), "{guess}");
+    }
+    assert_ne!(
+        entry,
+        notify_url_keep(place, "https://ntfy.example.test/atelieR")
+    );
+    assert_ne!(
+        entry,
+        notify_url_keep("wf-1.steps.1.notify_config.url", url)
+    );
+    // The key is drawn, not a constant anyone could rebuild: not the zero
+    // key, and two draws differ.
+    assert_ne!(keep_key()[..32], [0; 32]);
+    assert_ne!(draw_key(), draw_key());
+    assert_eq!(draw_key()[32..], [0; 32]);
+    let zero = hmac_sha256(&[0; 64], &[place.as_bytes(), &[0], url.as_bytes()]);
+    assert_ne!(tag, lower_hex(&zero[..8]));
+}
+
+/// The HMAC of the tags, against RFC 4231's test case 2, its data given in parts.
+#[test]
+fn the_tag_is_an_hmac_sha256() {
+    let mut key = [0; 64];
+    key[..4].copy_from_slice(b"Jefe");
+    assert_eq!(
+        lower_hex(&hmac_sha256(
+            &key,
+            &[&b"what do ya "[..], &b"want for nothing?"[..]]
+        )),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    );
+}
+
+/// KT-2329 — a URL the user keeps still goes through the free-text readers:
+/// one holding a credential they know stays masked, says why, and offers no
+/// entry; an entry asking for it is left unanswered, so the export is refused.
+#[test]
+fn a_kept_notify_url_holding_a_credential_stays_masked() {
+    use crate::models::StepType;
+    for url in [
+        "https://example.test/hooks?key=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH",
+        "https://example.test/hooks/ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "https://ada:correct-horse-battery@example.test/hooks",
+        "https://example.test/hooks?token=4f9c2a7e1b8d3f6a",
+    ] {
+        let step = notify_step("notify", StepType::Notify, url);
+        let place = "wf-1.steps.0.notify_config.url";
+        let entry = shown(&notify_url_keep(place, url), url);
+        let (written, found, answered) = exported_keeping(std::slice::from_ref(&step), &[&entry]);
+        assert_eq!(
+            written[0].notify_config.as_ref().unwrap().url,
+            REDACTED,
+            "{url}"
+        );
+        assert!(answered.is_empty(), "{url}: {answered:?}");
+        assert_eq!(
+            keep_refusal(&BTreeSet::from([entry.clone()]), &answered, ["wf-1"]),
+            Some(KeepRefusal::Changed),
+            "{url}"
+        );
+        let listed = found
+            .iter()
+            .find(|field| field.field == "notify_config.url")
+            .unwrap();
+        assert_eq!(listed.keep_refused.as_deref(), Some("secret"), "{url}");
+        assert_eq!(listed.keep, None, "{url}");
+        // The row still says where it sits: two refused rows of the same
+        // name stay apart.
+        assert_eq!(listed.place.as_deref(), Some(place), "{url}");
+    }
+}
+
 /// An Exec step is a Quick Exec line by another name: its command,
 /// arguments and stdin, the JSON a step carries and the variables it hands on
 /// are masked like the fields of the other step types.
@@ -672,7 +1246,7 @@ fn short_password_options_are_masked_and_ordinary_short_options_kept() {
 /// typed: a command, an argument, a prompt, an endpoint path, a JSON leaf.
 #[test]
 fn credentials_in_urls_are_masked_in_every_kind_of_field() {
-    let url = "postgres://app:hunter2@db.internal:5432/app";
+    let url = "postgres://app:hunter2@db.example.test:5432/app";
     let https = "https://deploy:hunter2@git.example.test/repo.git";
     let mut step = WorkflowStep {
         name: "everything".into(),
@@ -1283,7 +1857,7 @@ fn with_canaries(tables: &[Fields], fixture: &Value) -> (Value, usize) {
         *text = if count.is_multiple_of(2) {
             format!("sk-ant-api03-CANARY{count:04}xYzAbCdEfGhIjKlMnOpQrStUv")
         } else {
-            format!("postgres://kronn:CANARY{count:04}pw@db.internal:5432/app")
+            format!("postgres://kronn:CANARY{count:04}pw@db.example.test:5432/app")
         };
     });
     (value, count)
@@ -1785,7 +2359,7 @@ fn an_empty_user_a_wrapped_program_and_a_stdin_option_in_the_command() {
 fn a_repository_render_masks_a_secret_split_by_a_reference() {
     for text in [
         "Use password=correct-horse-battery-staple-9 then clone https://deploy:{{env}}hunter2@git.example.test/repo.git",
-        "Use password=correct-horse-battery-staple-9 then read postgres://app:{{env}}hunter2@db.internal/app",
+        "Use password=correct-horse-battery-staple-9 then read postgres://app:{{env}}hunter2@db.example.test/app",
     ] {
         let mut prompt: QuickPrompt = serde_json::from_value(quick_prompt_fixture()).unwrap();
         prompt.prompt_template = text.into();
@@ -3557,44 +4131,94 @@ fn compound_names_containers_pairs_and_cookies_are_secrets() {
     }
 }
 
-/// The best time of three runs of `run` on `make(size)`, in microseconds.
-fn best_micros(make: &dyn Fn(usize) -> String, size: usize, run: &dyn Fn(&str)) -> [u128; 2] {
-    let inputs = [make(size), make(4 * size)];
-    let mut best = [u128::MAX; 2];
-    for _ in 0..3 {
-        for (slot, input) in inputs.iter().enumerate() {
-            let started = std::time::Instant::now();
-            run(input);
-            best[slot] = best[slot].min(started.elapsed().as_micros());
-        }
-    }
-    best
+/// CPU time this thread has run, in microseconds. Wall time also counts the
+/// moments a loaded runner keeps the thread waiting (up to x23.3, KT-2183).
+#[cfg(unix)]
+fn work_micros() -> u128 {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: fills a local timespec with this thread's CPU clock.
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
+    assert_eq!(read, 0, "the thread CPU clock is readable");
+    now.tv_sec as u128 * 1_000_000 + now.tv_nsec as u128 / 1_000
 }
 
-/// Fails when four times the input takes more than about six times as long,
-/// three measurements in a row: a quadratic pass (about x16) fails each one,
-/// a busy runner seldom slows the same check three times.
+/// Windows counts thread time in scheduler ticks (15.6 ms), too coarse for
+/// these runs: its nightly job keeps wall time.
+#[cfg(not(unix))]
+fn work_micros() -> u128 {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    ORIGIN
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_micros()
+}
+
+/// CPU time `runs` runs of `run` on `input` take, in microseconds.
+fn timed(run: &dyn Fn(&str), input: &str, runs: u128) -> u128 {
+    let started = work_micros();
+    for _ in 0..runs {
+        run(input);
+    }
+    work_micros() - started
+}
+
+/// The least CPU time one run of `run` takes on each of `inputs`, in
+/// microseconds, over three timed loops of `runs` runs. The thread CPU clock
+/// does not count work `run` hands to another thread, nor time it spends
+/// blocked on a lock or on I/O.
+fn best_micros(inputs: &[String; 2], runs: [u128; 2], run: &dyn Fn(&str)) -> [f64; 2] {
+    let mut best = [u128::MAX; 2];
+    for _ in 0..3 {
+        for slot in 0..2 {
+            best[slot] = best[slot].min(timed(run, &inputs[slot], runs[slot]));
+        }
+    }
+    [0, 1].map(|slot| best[slot] as f64 / runs[slot] as f64)
+}
+
+/// Fails when sixteen times the input takes more than 32 times the CPU time,
+/// three measurements in a row. Over 3 241 measurements, single linear ones
+/// reached x38 on a loaded Mac (x20 on Linux), each followed by a passing retry;
+/// R1 put back (each BEGIN line looking for its END in the whole rest of the
+/// text) measured x48 to x109 at 2 000 lines, over ten runs.
+///
+/// A measurement times `make(size / 4)` and `make(4 * size)` with the same
+/// work, the smaller one sixteen times as many runs, and at least a
+/// millisecond of it: a core whose speed changes during a measurement (a
+/// background thread moved between cores, a clock stepping up) then changes
+/// both alike.
 pub(crate) fn assert_linear(
     label: &str,
     make: &dyn Fn(usize) -> String,
     size: usize,
     run: &dyn Fn(&str),
 ) {
+    let inputs = [make(size / 4), make(4 * size)];
+    // The first run also pays for lazy statics and cold caches; the run
+    // counts it sets serve the three measurements.
+    let once = timed(run, &inputs[1], 1);
+    let large_runs = 1_000u128.div_ceil(once.max(1));
+    let runs = [16 * large_runs, large_runs];
     let mut seen = Vec::new();
     for _ in 0..3 {
-        let [one, four] = best_micros(make, size, run);
-        // A run too short to time is no evidence either way.
-        let ratio = four as f64 / one.max(500) as f64;
-        if ratio < 6.0 {
+        let [small, large] = best_micros(&inputs, runs, run);
+        let ratio = large / small.max(1.0);
+        let measured = format!("{small:.0}us -> {large:.0}us (x{ratio:.1})");
+        // Shown by --nocapture, and with a failure.
+        eprintln!("{label}: {measured}");
+        if ratio < 32.0 {
             return;
         }
-        seen.push(format!("{one}us -> {four}us (x{ratio:.1})"));
+        seen.push(measured);
     }
     panic!("{label}: {}", seen.join(", "));
 }
 
-/// The check still catches a quadratic pass: this one rescans the rest of
-/// its input from every position.
+/// The check catches a pass that rescans the rest of its input from every
+/// position.
 #[test]
 #[should_panic(expected = "quadratic rescan")]
 fn the_linearity_check_fails_a_quadratic_pass() {
@@ -3612,6 +4236,50 @@ fn the_linearity_check_fails_a_quadratic_pass() {
     );
 }
 
+/// R1's shape, where most of the work stays linear: the audit's own pass, plus
+/// a search of the whole rest of the text for an END line from every BEGIN
+/// line. Caught at 1 250 lines, it is caught at the 2 000 the export test uses:
+/// the rescan's share grows with the input. A loaded Mac gave x47.8 to x65.5
+/// at 1 250 lines over twelve measurements, and x35.9 to x61.0 at 1 000 over
+/// eighteen: too near the bound to fail every time.
+#[test]
+#[should_panic(expected = "a linear pass that also rescans the rest")]
+fn the_linearity_check_fails_a_linear_pass_that_also_rescans_the_rest() {
+    assert_linear(
+        "a linear pass that also rescans the rest",
+        &grep_listing,
+        1_250,
+        &|text: &str| {
+            crate::core::redact::redact_for_audit_artifact(text);
+            let mut at = 0;
+            while let Some(found) = text[at..].find("-----BEGIN ") {
+                at += found + "-----BEGIN ".len();
+                std::hint::black_box(text[at..].find(KEY_END));
+            }
+        },
+    );
+}
+
+/// A linear pass whose larger run is kept off the CPU for a while, as a loaded
+/// runner does (up to x23.3, KT-2183): the wait is not the pass's work.
+#[cfg(unix)] // reads the thread CPU clock through libc; Windows keeps wall time
+#[test]
+fn the_linearity_check_ignores_time_spent_off_the_cpu() {
+    assert_linear("descheduled", &|n| "x".repeat(n), 400_000, &|text: &str| {
+        if text.len() > 400_000 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::hint::black_box(text.bytes().filter(|byte| *byte == b'x').count());
+    });
+}
+
+/// `n` lines of a `grep` that lists a BEGIN line in each of `n` files.
+fn grep_listing(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("src/fixtures/k{i}.pem:1:{KEY_BEGIN}\n"))
+        .collect()
+}
+
 /// Every pass of the export (and the private-key pass every
 /// redactor runs) takes time in proportion to its input, on the shapes that
 /// were quadratic: BEGIN lines with no END (R1), unclosed objects in a line
@@ -3624,20 +4292,12 @@ fn the_export_passes_take_linear_time() {
     let line = |text: &str| {
         secret_flag(text, None, false);
     };
-    assert_linear(
-        "grep listing BEGIN lines",
-        &|n| {
-            (0..n)
-                .map(|i| format!("src/fixtures/k{i}.pem:1:{KEY_BEGIN}\n"))
-                .collect()
-        },
-        1_000,
-        &audit,
-    );
+    // Sized so that R1's rescan outweighs the linear pass at the larger input.
+    assert_linear("grep listing BEGIN lines", &grep_listing, 2_000, &audit);
     assert_linear(
         "bare BEGIN lines",
         &|n| format!("{KEY_BEGIN}\n").repeat(n),
-        1_000,
+        2_000,
         &audit,
     );
     assert_linear(
@@ -8862,6 +9522,9 @@ mod baseline_union {
                     resource_id: "wf".into(),
                     name: "n".into(),
                     field: format!("{at}.{i}"),
+                    keep: None,
+                    keep_refused: None,
+                    place: None,
                 })
                 .collect()
         };
@@ -8895,6 +9558,80 @@ mod baseline_union {
             stored(&text),
         ] {
             assert!(!out.contains("hunter2Secret"), "{out}");
+        }
+    }
+}
+
+/// KT-2343 — the readers the plugin masker shares with the export.
+mod launch_readers {
+    use super::*;
+
+    fn list(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn the_argv_reader_names_each_argument_the_export_masks() {
+        let login = list(&["login", "-p", "mysecretpassword", "registry.example.com"]);
+        assert_eq!(
+            secret_argv_positions(Some("docker"), &login),
+            vec![false, false, true, false]
+        );
+        let flag = list(&["--api-key", "supersecretkey", "--verbose"]);
+        assert_eq!(
+            secret_argv_positions(Some("npx"), &flag),
+            vec![false, true, false]
+        );
+        assert!(secret_argv_positions(None, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_command_reader_finds_a_secret_handed_to_an_option() {
+        assert!(secret_command("server --api-key supersecretkey"));
+        assert!(!secret_command("npx"));
+    }
+
+    #[test]
+    fn a_launch_name_is_read_wider_than_the_export() {
+        for name in [
+            "--api-key",
+            "DB_PASS",
+            "X-Auth",
+            "Cookie",
+            "accessKey",
+            "--token-file",
+            "--bearer",
+            "CREDENTIAL",
+        ] {
+            assert!(launch_secret_name(name), "{name}");
+        }
+        for name in [
+            "--verbose",
+            "--port",
+            "-e",
+            "--from",
+            "--browser",
+            "-y",
+            "--tools",
+        ] {
+            assert!(!launch_secret_name(name), "{name}");
+        }
+    }
+
+    /// Names the export calls ordinary, read as the import preview read them.
+    #[test]
+    fn a_launch_name_holding_a_preview_word_names_a_secret() {
+        for name in ["--auth-type", "TOKEN_TTL"] {
+            assert!(!secret_name(name), "{name}");
+            assert!(launch_secret_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_launch_name_ending_in_key_or_pass_names_a_secret() {
+        for name in ["--key", "SESSION_KEY", "DBPASS", "--db-pw"] {
+            assert!(!secret_name(name), "{name}");
+            assert!(launch_secret_name(name), "{name}");
         }
     }
 }

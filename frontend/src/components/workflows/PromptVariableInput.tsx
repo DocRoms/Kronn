@@ -10,6 +10,8 @@ interface Props {
   disabled?: boolean;
   autoFocus?: boolean;
   onEnter?: () => void;
+  /** Id of the inline error shown for this field, which also marks it invalid. */
+  errorId?: string;
 }
 
 export function PromptVariableInput({
@@ -19,11 +21,15 @@ export function PromptVariableInput({
   disabled = false,
   autoFocus = false,
   onEnter,
+  errorId,
 }: Props) {
   const { t } = useT();
   const label = variable.label || variable.name;
   const control = variable.control;
   const effectiveValue = promptVariableEffectiveValue(variable, value);
+  const invalid = errorId
+    ? { 'aria-invalid': true, 'aria-describedby': errorId, 'data-invalid': 'true' }
+    : {};
 
   if (control?.type === 'textarea') {
     return (
@@ -36,6 +42,7 @@ export function PromptVariableInput({
         aria-label={label}
         disabled={disabled}
         autoFocus={autoFocus}
+        {...invalid}
       />
     );
   }
@@ -66,6 +73,7 @@ export function PromptVariableInput({
         aria-label={label}
         disabled={disabled}
         autoFocus={autoFocus}
+        {...invalid}
       >
         {!variable.required && <option value="">{t('variables.selectNone')}</option>}
         {variable.required && !effectiveValue && (
@@ -87,6 +95,7 @@ export function PromptVariableInput({
       aria-label={label}
       disabled={disabled}
       autoFocus={autoFocus}
+      {...invalid}
       onKeyDown={event => {
         if (event.key === 'Enter' && onEnter) {
           event.preventDefault();

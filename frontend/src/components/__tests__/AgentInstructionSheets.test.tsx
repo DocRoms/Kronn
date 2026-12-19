@@ -62,6 +62,34 @@ describe('ProfileSheet', () => {
     expect(content).toHaveTextContent('Thinks in **boundaries**.');
   });
 
+  // KT-2326 — the stored spelling (« claude-code ») was shown as is.
+  it('names its default agent by its label, marked when this machine does not run it', () => {
+    const { unmount } = renderSheet({ profile: profile({ default_engine: 'claude-code' }), installedAgents: ['ClaudeCode'] });
+    expect(screen.getByTestId('profile-default-engine')).toHaveTextContent(/^Claude Code$/);
+    unmount();
+    renderSheet({ profile: profile({ default_engine: 'claude-code' }), installedAgents: ['Codex'] });
+    expect(screen.getByTestId('profile-default-engine')).toHaveTextContent('profiles.engineUnavailable:Claude Code');
+    expect(screen.queryByText('claude-code')).not.toBeInTheDocument();
+  });
+
+  // An agent left out of the usable ones is not always missing: it can be turned
+  // off, or waiting for its sign-in (the usable list asks all three).
+  it('says why its default agent cannot run: missing, turned off, or not signed in', () => {
+    const state = (installed: boolean, enabled: boolean) => [
+      { agent_type: 'ClaudeCode', installed, runtime_available: false, enabled },
+    ];
+    for (const [states, why] of [
+      [state(false, true), 'profiles.engineNotInstalled'],
+      [state(true, false), 'profiles.engineNotEnabled'],
+      [state(true, true), 'profiles.engineNotSignedIn'],
+      [[], 'profiles.engineUnavailable'],
+    ] as const) {
+      const { unmount } = renderSheet({ profile: profile({ default_engine: 'claude-code' }), installedAgents: ['Codex'], agentStates: states });
+      expect(screen.getByTestId('profile-default-engine')).toHaveTextContent(`${why}:Claude Code`);
+      unmount();
+    }
+  });
+
   it('makes it the default profile of a project, or lifts it, from its own sheet', async () => {
     const onSetDefault = vi.fn().mockResolvedValue(undefined);
     renderSheet({ onSetDefault });
@@ -122,7 +150,8 @@ describe('DirectiveSheet', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Terse' })).toBeInTheDocument();
     expect(screen.getByText('Short answers')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'wf.unpin · Terse' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(screen.getByTestId('directive-conflicts')).getByText('verbose')).toBeInTheDocument();
+    // KT-2328 — a conflict reads as the directive's name, never its id.
+    expect(within(screen.getByTestId('directive-conflicts')).getByText('builtin.directive.verbose.name')).toBeInTheDocument();
     expect(within(screen.getByTestId('instruction-content')).getByText('three').tagName).toBe('STRONG');
     fireEvent.click(screen.getByRole('button', { name: /skills.edit/ }));
     expect(onEdit).toHaveBeenCalledTimes(1);
@@ -151,7 +180,7 @@ describe('ProfileForm', () => {
 
   it('creates a profile from every field, once the name and the persona are there', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(<ProfileForm onSave={onSave} onCancel={noop} />);
+    render(<ProfileForm installedAgents={['ClaudeCode']} onSave={onSave} onCancel={noop} />);
     const form = screen.getByRole('region', { name: 'instructions.profile.newTitle' });
     const save = within(form).getByRole('button', { name: /profiles.createCustom/ });
     expect(save).toBeDisabled();
@@ -159,7 +188,7 @@ describe('ProfileForm', () => {
     fireEvent.change(field(form, 'profiles.personaName'), { target: { value: 'Rae' } });
     fireEvent.change(field(form, 'profiles.role'), { target: { value: 'Reads diffs' } });
     fireEvent.change(field(form, 'profiles.avatar'), { target: { value: '🔎' } });
-    fireEvent.change(field(form, 'profiles.defaultEngine'), { target: { value: 'ClaudeCode' } });
+    fireEvent.change(within(form).getByRole('combobox', { name: 'profiles.defaultEngine' }), { target: { value: 'ClaudeCode' } });
     fireEvent.change(within(form).getByRole('combobox', { name: 'profiles.category' }), { target: { value: 'Business' } });
     fireEvent.change(field(form, 'profiles.persona *'), { target: { value: 'Be precise.' } });
     expect(save).toBeEnabled();
@@ -168,6 +197,50 @@ describe('ProfileForm', () => {
       name: 'Reviewer', persona_name: 'Rae', role: 'Reads diffs', avatar: '🔎', color: '#c8a0ff',
       category: 'Business', persona_prompt: 'Be precise.', default_engine: 'ClaudeCode',
     });
+  });
+
+  // KT-2326 — the default agent is picked from the installed agents, the colour shows as a swatch.
+  const engineOf = (form: HTMLElement) => within(form).getByRole('combobox', { name: 'profiles.defaultEngine' });
+  const optionsOf = (select: HTMLElement) => within(select).getAllByRole('option').map(option => [option.getAttribute('value'), option.textContent]);
+
+  it('offers only the installed agents as the default one, and shows the colour as a swatch', () => {
+    render(<ProfileForm installedAgents={['ClaudeCode', 'Codex']} onSave={vi.fn()} onCancel={noop} />);
+    const form = screen.getByRole('region', { name: 'instructions.profile.newTitle' });
+    expect(optionsOf(engineOf(form))).toEqual([['', 'profiles.noDefaultEngine'], ['ClaudeCode', 'Claude Code'], ['Codex', 'Codex']]);
+    expect(screen.queryByTestId('profile-no-installed-agent')).toBeNull();
+    const swatch = form.querySelector('input[type="color"]');
+    expect(swatch).toHaveValue('#c8a0ff');
+    fireEvent.change(swatch!, { target: { value: '#112233' } });
+    expect(within(form).getByText('#112233')).toBeInTheDocument();
+  });
+
+  it('keeps a saved default as it is spelt, and marks one this machine no longer runs as not installed', async () => {
+    const { unmount } = render(<ProfileForm editProfile={profile({ default_engine: 'claude-code' })} installedAgents={['ClaudeCode', 'Codex']} onSave={vi.fn()} onCancel={noop} />);
+    let engine = engineOf(screen.getByRole('region', { name: 'instructions.profile.editTitle' }));
+    expect(engine).toHaveValue('claude-code');
+    expect(optionsOf(engine)).toEqual([['', 'profiles.noDefaultEngine'], ['claude-code', 'Claude Code'], ['Codex', 'Codex']]);
+    unmount();
+
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<ProfileForm editProfile={profile({ default_engine: 'Vibe' })} installedAgents={['ClaudeCode']} onSave={onSave} onCancel={noop} />);
+    const form = screen.getByRole('region', { name: 'instructions.profile.editTitle' });
+    engine = engineOf(form);
+    expect(engine).toHaveValue('Vibe');
+    expect(optionsOf(engine)).toEqual([['', 'profiles.noDefaultEngine'], ['Vibe', 'profiles.engineUnavailable:Vibe'], ['ClaudeCode', 'Claude Code']]);
+    // Saved untouched, it is not dropped.
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: /skills.saveChanges/ })); });
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ default_engine: 'Vibe' }));
+  });
+
+  it('says that no agent is installed when there is none to choose', () => {
+    const agentStates = [{ agent_type: 'Codex', installed: true, runtime_available: false, enabled: false }];
+    render(<ProfileForm editProfile={profile({ default_engine: 'Codex' })} installedAgents={[]} agentStates={agentStates} onSave={vi.fn()} onCancel={noop} />);
+    const form = screen.getByRole('region', { name: 'instructions.profile.editTitle' });
+    const engine = engineOf(form);
+    expect(optionsOf(engine)).toEqual([['', 'profiles.noDefaultEngine'], ['Codex', 'profiles.engineNotEnabled:Codex']]);
+    const hint = screen.getByTestId('profile-no-installed-agent');
+    expect(hint).toHaveTextContent('profiles.noInstalledAgent');
+    expect(engine).toHaveAccessibleDescription('profiles.noInstalledAgent');
   });
 
   it('edits a custom profile, and shows why the server refused', async () => {

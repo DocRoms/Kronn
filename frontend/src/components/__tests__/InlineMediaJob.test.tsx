@@ -8,12 +8,14 @@
  * the result in the same spot.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, cleanup } from '@testing-library/react';
+import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
 
 const runsGet = vi.fn();
+const jobGet = vi.fn();
 const contextFileBlob = vi.fn();
 
 vi.mock('../../lib/api', () => ({
+  media: { job: (...a: unknown[]) => jobGet(...a) },
   runsApi: { get: (...a: unknown[]) => runsGet(...a), list: vi.fn() },
   discussions: { contextFileBlob: (...a: unknown[]) => contextFileBlob(...a) },
   getApiBase: () => 'http://localhost',
@@ -108,7 +110,11 @@ describe('InlineMediaJob', () => {
   });
 
   // KT-1214 — a failure says which model failed and offers the way out.
-  it('names the model of a failed generation and offers to relaunch it', () => {
+  it('reopens a failed job with the original slot, parameters and references', async () => {
+    jobGet.mockResolvedValueOnce({
+      discussion_id: 'disc-1', modality: 'image', model: 'vertex_ai/gemini-3-pro-image',
+      requested: { aspect_ratio: '1:1' },
+    });
     const onRetry = vi.fn();
     render(
       <InlineMediaJob
@@ -118,7 +124,7 @@ describe('InlineMediaJob', () => {
         run={mediaRun({
           status: 'failed',
           diagnostic: 'image response carries no image',
-          result: { schema_version: 1, modality: 'image', phase: 'persisting', model: 'vertex_ai/gemini-3-pro-image' },
+          result: { schema_version: 1, modality: 'image', phase: 'persisting', model: 'vertex_ai/gemini-3-pro-image', reference_asset_ids: ['a', 'b'], reference_mode: 'reference' },
         })}
         onOpenAsset={vi.fn()}
         onRetry={onRetry}
@@ -126,7 +132,14 @@ describe('InlineMediaJob', () => {
     );
     expect(screen.getByTestId('media-bubble-failure').textContent).toContain('vertex_ai/gemini-3-pro-image');
     fireEvent.click(screen.getByTestId('media-bubble-retry'));
-    expect(onRetry).toHaveBeenCalledWith('A small generated landscape', 'image');
+    fireEvent.click(screen.getByTestId('media-bubble-retry'));
+    expect(jobGet).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onRetry).toHaveBeenCalledWith({
+      prompt: 'A small generated landscape', modality: 'image',
+      slotKey: 'conn-1:image', model: 'vertex_ai/gemini-3-pro-image',
+      requested: { aspect_ratio: '1:1' },
+      reference: { assetIds: ['a', 'b'], mode: 'reference' },
+    }));
   });
 
   it('offers no relaunch while a generation is still running', () => {

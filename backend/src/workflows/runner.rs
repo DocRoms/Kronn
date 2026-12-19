@@ -495,7 +495,7 @@ fn resolved_workspace_hooks(
     (!merged.is_empty()).then_some(merged)
 }
 
-fn workflow_requests_workspace(config: Option<&WorkspaceConfig>) -> bool {
+pub(crate) fn workflow_requests_workspace(config: Option<&WorkspaceConfig>) -> bool {
     config.is_some_and(|config| {
         config.require_isolation
             || workflow_base_ref(Some(config)).is_some()
@@ -805,6 +805,8 @@ pub async fn settle_errored_run(
         quota_wait: None,
         terminal_stop: None,
         output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
     });
     let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);
     let run_id = run.id.clone();
@@ -940,6 +942,8 @@ fn workspace_failure_result(msg: &str) -> StepResult {
         quota_wait: None,
         terminal_stop: None,
         output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
     }
 }
 
@@ -1036,6 +1040,8 @@ async fn refuse_at_preflight(
         quota_wait: None,
         terminal_stop: None,
         output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
     });
     let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);
     state
@@ -1660,39 +1666,14 @@ async fn execute_run_body(
     if !is_resume {
         let planned = super::run_preflight::planned_agent_steps(&state, workflow, run).await;
         if !planned.is_empty() {
-            let detections = crate::agents::detect_all_cached(false).await;
-            let usable: Vec<crate::models::AgentType> = detections
-                .iter()
-                .filter(|d| (d.installed || d.runtime_available) && d.enabled)
-                .map(|d| d.agent_type.clone())
-                .collect();
-            // A test ACP route stands in for the agent binary; without this the
-            // preflight would depend on what the host happens to have installed.
-            // Routes are keyed by the directory the agents will run in, known
-            // here unless the run creates a fresh worktree.
+            // KT-2323 — enabled as Settings says, not as the cached sweep left it.
+            let usable = super::run_preflight::usable_agents(&state).await;
             #[cfg(any(test, feature = "test-support"))]
-            let routed = {
-                let repo_path = crate::core::scanner::resolve_host_path(&project_path);
-                let main_dir = if repo_path.exists() {
-                    repo_path.to_string_lossy().to_string()
-                } else {
-                    project_path.clone()
-                };
-                let dir = if project_path.is_empty() || !repo_path.exists() {
-                    Some(main_dir)
-                } else if let Some(inherited) = inherited_workspace
-                    .clone()
-                    .filter(|path| std::path::Path::new(path).exists())
-                {
-                    Some(inherited)
-                } else {
-                    (!workspace_requested).then_some(main_dir)
-                };
-                dir.is_some_and(|dir| {
-                    crate::agents::runner::resolve_agent_work_dir(Some(&dir), &dir)
-                        .is_ok_and(|dir| crate::agents::runner::test_acp_routes::is_routed(&dir))
-                })
-            };
+            let routed = super::run_preflight::test_routed(
+                &project_path,
+                inherited_workspace.as_deref(),
+                workspace_requested,
+            );
             #[cfg(not(any(test, feature = "test-support")))]
             let routed = false;
             let mut missing: Vec<String> = Vec::new();
@@ -1996,6 +1977,8 @@ async fn execute_run_body(
                                 quota_wait: None,
                                 terminal_stop: None,
                                 output_bytes: None,
+                                output_truncated: None,
+                                output_preview: None,
                             });
                             let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);
                             let db_w = db.clone();
@@ -2073,6 +2056,8 @@ async fn execute_run_body(
                     quota_wait: None,
                     terminal_stop: None,
                     output_bytes: None,
+                    output_truncated: None,
+                    output_preview: None,
                 });
                 run.finished_at = Some(Utc::now());
                 let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);
@@ -2112,6 +2097,8 @@ async fn execute_run_body(
                     quota_wait: None,
                     terminal_stop: None,
                     output_bytes: None,
+                    output_truncated: None,
+                    output_preview: None,
                 });
                 run.finished_at = Some(Utc::now());
                 let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);
@@ -2458,6 +2445,8 @@ async fn execute_run_body(
                 quota_wait: None,
                 terminal_stop: None,
                 output_bytes: None,
+                output_truncated: None,
+                output_preview: None,
             });
             all_success = false;
             break;
@@ -2493,6 +2482,8 @@ async fn execute_run_body(
                 quota_wait: None,
                 terminal_stop: None,
                 output_bytes: None,
+                output_truncated: None,
+                output_preview: None,
             });
             break;
         }
@@ -2539,6 +2530,8 @@ async fn execute_run_body(
                 quota_wait: None,
                 terminal_stop: None,
                 output_bytes: None,
+                output_truncated: None,
+                output_preview: None,
             });
             stopped_by_guard = true;
             break;
@@ -2598,6 +2591,8 @@ async fn execute_run_body(
                 quota_wait: None,
                 terminal_stop: None,
                 output_bytes: None,
+                output_truncated: None,
+                output_preview: None,
             });
             stopped_by_guard = true;
             break;
@@ -2663,6 +2658,8 @@ async fn execute_run_body(
                 quota_wait: None,
                 terminal_stop: None,
                 output_bytes: None,
+                output_truncated: None,
+                output_preview: None,
             });
             stopped_by_guard = true;
             break;
@@ -2738,6 +2735,8 @@ async fn execute_run_body(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         };
         apply_step_snapshot(
             step,
@@ -2952,6 +2951,8 @@ async fn execute_run_body(
                                 quota_wait: None,
                                 terminal_stop: None,
                                 output_bytes: None,
+                                output_truncated: None,
+                                output_preview: None,
                             },
                             condition_action: None,
                         }
@@ -3520,6 +3521,8 @@ async fn execute_run_body(
                         quota_wait: None,
                         terminal_stop: None,
                         output_bytes: None,
+                        output_truncated: None,
+                        output_preview: None,
                     },
                     condition_action: None,
                 }
@@ -3570,6 +3573,8 @@ async fn execute_run_body(
                         quota_wait: None,
                         terminal_stop: None,
                         output_bytes: None,
+                        output_truncated: None,
+                        output_preview: None,
                     },
                     condition_action: None,
                 }
@@ -5090,6 +5095,8 @@ fn budget_unrecorded_row(error: &anyhow::Error) -> StepResult {
         quota_wait: None,
         terminal_stop: Some(reason),
         output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
     }
 }
 
@@ -5690,32 +5697,99 @@ async fn docs_upstream_tips(
     tips
 }
 
+/// KT-2280 — every way this finds no tip logs one line ([`log_no_upstream_tips`]):
+/// the `.env*` files then stay scanned whole (fail closed).
 async fn fetch_docs_upstream_tips(
     db: &crate::db::Database,
     project_id: Option<&str>,
 ) -> Option<crate::core::docs_write_filter::UpstreamTips> {
-    let id = project_id?.to_string();
-    let project = db
-        .with_conn(move |conn| crate::db::projects::get_project(conn, &id))
+    let Some(id) = project_id.map(str::to_string) else {
+        log_no_upstream_tips("none", "the run has no project", false);
+        return None;
+    };
+    let lookup = id.clone();
+    let project = match db
+        .with_conn(move |conn| crate::db::projects::get_project(conn, &lookup))
         .await
-        .ok()??;
-    let url = project.repo_url?.trim().to_string();
+    {
+        Ok(Some(project)) => project,
+        Ok(None) => {
+            log_no_upstream_tips(&id, "the project is not in the database", true);
+            return None;
+        }
+        Err(error) => {
+            log_no_upstream_tips(&id, &format!("the project cannot be read ({error})"), true);
+            return None;
+        }
+    };
+    let url = project
+        .repo_url
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     if url.is_empty() {
+        log_no_upstream_tips(&id, "the project has no repo_url", false);
         return None;
     }
-    let data_dir = crate::core::config::config_dir().ok()?;
+    let data_dir = match crate::core::config::config_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            log_no_upstream_tips(
+                &id,
+                &format!("the data directory is unknown ({error})"),
+                true,
+            );
+            return None;
+        }
+    };
     let mirror = crate::core::upstream_mirror::mirror_dir(&data_dir, &project.id, &url);
-    let dir = mirror.clone();
+    let (dir, remote) = (mirror.clone(), url.clone());
     let fetched =
         tokio::task::spawn_blocking(move || crate::core::upstream_mirror::refresh(&dir, &url, &[]))
-            .await
-            .ok()?;
+            .await;
     match fetched {
-        Ok(tips) => Some(crate::core::docs_write_filter::UpstreamTips { mirror, tips }),
-        Err(error) => {
-            tracing::warn!("document audit: upstream not fetched, nothing is exempted: {error}");
+        Ok(Ok(tips)) => Some(crate::core::docs_write_filter::UpstreamTips {
+            mirror,
+            tips,
+            project: id,
+        }),
+        Ok(Err(error)) => {
+            let error = crate::core::redact::mask_remote_error(&[&remote], &error);
+            log_no_upstream_tips(&id, &format!("the remote was not fetched ({error})"), true);
             None
         }
+        // A panic's message may quote anything the fetch held: only its kind is logged.
+        Err(error) => {
+            let ended = if error.is_panic() {
+                "panicked"
+            } else {
+                "was cancelled"
+            };
+            log_no_upstream_tips(&id, &format!("the fetch {ended}"), true);
+            None
+        }
+    }
+}
+
+/// KT-2280 — the line a fail-closed path of [`fetch_docs_upstream_tips`] logs: the
+/// project and the reason, never a value nor a file's content.
+fn log_no_upstream_tips(project: &str, reason: &str, warn: bool) {
+    const THEN: &str = "no upstream tip is trusted: every `.env*` file stays scanned and no \
+                        upstream line is exempted (fail closed)";
+    let reason = crate::core::redact::redacted_log_line(reason);
+    if warn {
+        tracing::warn!(
+            target: "kronn::docs_write_filter",
+            project,
+            "document audit: {reason}; {THEN}"
+        );
+    } else {
+        tracing::info!(
+            target: "kronn::docs_write_filter",
+            project,
+            "document audit: {reason}; {THEN}"
+        );
     }
 }
 
@@ -5774,6 +5848,150 @@ mod tests {
 
         let db = project_with_remote(None).await;
         assert!(docs_upstream_tips(&db, "run-3", Some("p1")).await.is_none());
+    }
+
+    /// The log lines written on this thread while the guard lives.
+    #[derive(Clone, Default)]
+    struct LogSink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for LogSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // KT-2280 — each way the audit trusts no tip logs one line naming the project
+    // and the reason, never the remote's credentials, which git or the mirror quote.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn each_path_that_trusts_no_upstream_tip_logs_why() {
+        let _data_dir = crate::core::config::TestDataDir::new();
+        let sink = LogSink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let take_logs = || String::from_utf8(std::mem::take(&mut *sink.0.lock().unwrap())).unwrap();
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+
+        let db = project_with_remote(None).await;
+        assert!(docs_upstream_tips(&db, "kt2280-1", None).await.is_none());
+        assert!(docs_upstream_tips(&db, "kt2280-2", Some("p1"))
+            .await
+            .is_none());
+        assert!(docs_upstream_tips(&db, "kt2280-3", Some("p-gone"))
+            .await
+            .is_none());
+        let logs = take_logs();
+        for (level, project, reason) in [
+            ("INFO", "none", "the run has no project"),
+            ("INFO", "p1", "the project has no repo_url"),
+            ("WARN", "p-gone", "the project is not in the database"),
+        ] {
+            let line = logs
+                .lines()
+                .find(|line| line.contains(reason))
+                .unwrap_or_else(|| panic!("no line for « {reason} »: {logs}"));
+            assert!(line.contains(level), "{line}");
+            assert!(line.contains(&format!("project=\"{project}\"")), "{line}");
+            assert!(line.contains("every `.env*` file stays scanned"), "{line}");
+        }
+
+        // Each remote whose credential could reach the error: every case is checked
+        // before the verdict, so a failure names all the shapes that leak.
+        let mut failed = Vec::new();
+        for (run, url) in [
+            (
+                "kt2280-4",
+                format!("https://kronn:{SECRET}@127.0.0.1:1/remote.git"),
+            ),
+            (
+                "kt2280-5",
+                format!("-https://kronn:{SECRET}@127.0.0.1:1/remote.git"),
+            ),
+            (
+                "kt2280-6",
+                format!("http://127.0.0.1:1/r.git?private_token={SECRET}"),
+            ),
+            (
+                "kt2280-7",
+                format!("https://{SECRET}@127.0.0.1:1/remote.git"),
+            ),
+            (
+                "kt2280-8",
+                format!("https://kronn:pa@{SECRET}@127.0.0.1:1/remote.git"),
+            ),
+            (
+                "kt2280-9",
+                format!("-ssh://{SECRET}@127.0.0.1:1/remote.git"),
+            ),
+            (
+                "kt2280-11",
+                format!("git://kronn:{SECRET}@127.0.0.1:1/r.git"),
+            ),
+            (
+                "kt2280-12",
+                format!("ftp://kronn:pa@{SECRET}@127.0.0.1:1/r.git"),
+            ),
+            (
+                "kt2280-13",
+                format!("http://kronn:pass@127.0.0.1:1/r.git#{SECRET}"),
+            ),
+            (
+                "kt2280-14",
+                format!("http://kronn:pass@127.0.0.1:1/r.git?x=a'{SECRET}"),
+            ),
+            (
+                "kt2280-15",
+                format!("https://kronn:pa@us:{SECRET}@127.0.0.1:99999/r.git"),
+            ),
+            ("kt2280-16", format!("ext::my-helper {SECRET}")),
+            (
+                "kt2280-17",
+                format!("git://kronn:SE#{SECRET}@127.0.0.1:1/r.git"),
+            ),
+            (
+                "kt2280-18",
+                format!("git://kronn:SE?{SECRET}@127.0.0.1:1/r.git"),
+            ),
+            ("kt2280-19", format!("kronn:SE#{SECRET}@127.0.0.1:r.git")),
+        ] {
+            let db = project_with_remote(Some(&url)).await;
+            assert!(docs_upstream_tips(&db, run, Some("p1")).await.is_none());
+            let logs = take_logs();
+            let written = logs.lines().any(|line| {
+                line.contains("WARN")
+                    && line.contains("project=\"p1\"")
+                    && line.contains("the remote was not fetched")
+                    && line.contains("every `.env*` file stays scanned")
+            });
+            if !written || logs.contains(SECRET) {
+                failed.push(format!("{run} {url}: {logs}"));
+            }
+        }
+        // A remote's text spanning lines stays inside its one event: git quotes this path.
+        let db = project_with_remote(Some(
+            "http://127.0.0.1:1/r\n2026-01-01  WARN forged a line.git",
+        ))
+        .await;
+        assert!(docs_upstream_tips(&db, "kt2280-10", Some("p1"))
+            .await
+            .is_none());
+        let logs = take_logs();
+        let forged: Vec<&str> = logs
+            .lines()
+            .filter(|line| line.contains("forged"))
+            .collect();
+        if forged.len() != 1 || !forged[0].contains("the remote was not fetched") {
+            failed.push(format!("kt2280-10 forged line: {logs}"));
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     #[tokio::test]
@@ -6111,6 +6329,8 @@ mod tests {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         }
     }
 
@@ -6472,6 +6692,8 @@ mod tests {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         }
     }
 
@@ -6626,6 +6848,8 @@ mod tests {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         }
     }
 

@@ -65,7 +65,6 @@ const sampleConfig: McpConfigDisplay = {
   args_override: null,
   is_global: true,
   include_general: true,
-  config_hash: 'hash',
   project_ids: ['proj-1'],
   project_names: ['ProjectAlpha'],
   secrets_broken: false,
@@ -152,7 +151,7 @@ afterEach(() => { cleanup(); });
 describe('QuickApiForm — initial render (new)', () => {
   it('renders the new-QA heading and the icon default', () => {
     renderForm();
-    expect(screen.getByText(/Nouveau Quick API|New Quick API|Nuevo Quick API/)).toBeInTheDocument();
+    expect(screen.getByText(/Nouvelle action rapide API|New API quick action|Nueva acción rápida API/)).toBeInTheDocument();
     expect(iconInput().value).toBe('🔌');
   });
 

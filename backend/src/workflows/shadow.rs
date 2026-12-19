@@ -970,6 +970,8 @@ fn blank_result(name: &str, status: RunStatus, output: String) -> StepResult {
         quota_wait: None,
         terminal_stop: None,
         output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
     }
 }
 

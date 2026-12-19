@@ -27,9 +27,26 @@ struct Scripted {
     /// A prompt containing the first of a pair is answered with the second;
     /// any other gets `answer`.
     replies: Vec<(String, String)>,
+    /// The prompts dropped before they answered: their task was stopped where it stood.
+    dropped: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 type Prompts = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+/// How long a wait gives one step to reach what it waits for: no scripted step
+/// comes near it, even on a loaded host (KT-2390).
+const STEP_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Counts its prompt as dropped unless it is disarmed once the answer is due.
+struct Unanswered<'a>(Option<&'a std::sync::atomic::AtomicUsize>);
+
+impl Drop for Unanswered<'_> {
+    fn drop(&mut self) {
+        if let Some(dropped) = self.0 {
+            dropped.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
 
 fn scripted(answer: &str) -> Scripted {
     Scripted {
@@ -40,6 +57,7 @@ fn scripted(answer: &str) -> Scripted {
         cost_micros: None,
         fails: false,
         replies: Vec::new(),
+        dropped: Default::default(),
     }
 }
 
@@ -86,9 +104,11 @@ impl crate::acp::AcpTransport for Scripted {
         events: tokio::sync::mpsc::Sender<crate::acp::AcpSessionEvent>,
     ) -> Result<(), crate::acp::AcpError> {
         self.prompts.lock().unwrap().push(prompt.to_string());
+        let mut unanswered = Unanswered(Some(&self.dropped));
         if let Some(delay) = self.delay {
             tokio::time::sleep(delay).await;
         }
+        unanswered.0 = None;
         if self.fails {
             return Err(crate::acp::AcpError::Transport("the model is gone".into()));
         }
@@ -237,23 +257,29 @@ impl Fixture {
 
     /// The shadow rows of `run_id`, once `count` of them exist and none runs.
     async fn settled(&self, run_id: &str, count: usize) -> Vec<StepShadowRow> {
-        for _ in 0..400 {
-            let shadows: Vec<StepShadowRow> = self
-                .rows(run_id)
-                .await
-                .into_iter()
-                .filter(|row| row.shadow_id != step_shadows::MAIN)
-                .collect();
-            if shadows.len() >= count
-                && shadows
-                    .iter()
-                    .all(|row| row.status != ShadowStatus::Running)
-            {
-                return shadows;
+        let settled = tokio::time::timeout(STEP_BUDGET, async {
+            loop {
+                let shadows: Vec<StepShadowRow> = self
+                    .rows(run_id)
+                    .await
+                    .into_iter()
+                    .filter(|row| row.shadow_id != step_shadows::MAIN)
+                    .collect();
+                if shadows.len() >= count
+                    && shadows
+                        .iter()
+                        .all(|row| row.status != ShadowStatus::Running)
+                {
+                    return shadows;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        })
+        .await;
+        match settled {
+            Ok(shadows) => shadows,
+            Err(_) => panic!("the shadows never settled: {:?}", self.rows(run_id).await),
         }
-        panic!("the shadows never settled: {:?}", self.rows(run_id).await);
     }
 }
 
@@ -568,25 +594,39 @@ async fn a_stalled_shadow_is_stopped_by_its_time_budget_and_never_delays_the_mai
     assert!(rows[0].duration_ms.unwrap_or_default() >= 3000);
 }
 
-/// Waits until `prompts` holds a prompt: the model is mid-step.
-async fn until_asked(prompts: &Prompts) {
-    for _ in 0..400 {
-        if !prompts_of(prompts).is_empty() {
-            return;
+/// Waits, for a step's budget at most, until `condition` holds.
+async fn until(what: &str, condition: impl Fn() -> bool) {
+    tokio::time::timeout(STEP_BUDGET, async {
+        while !condition() {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    panic!("the model was never asked");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never happened: {what}"));
 }
 
-/// A shadow that is answering in 2 s, on a model of its own.
-fn answering_late(fx: &mut Fixture) -> (StepShadow, Prompts) {
+/// Waits until `prompts` holds a prompt: the model is mid-step.
+async fn until_asked(prompts: &Prompts) {
+    until("the model is asked", || !prompts_of(prompts).is_empty()).await;
+}
+
+/// A shadow still answering a minute from now, on a model of its own: what the
+/// test does in between, however slow the host, comes first. Also returns the
+/// count of its prompts dropped before they answered.
+fn answering_late(
+    fx: &mut Fixture,
+) -> (
+    StepShadow,
+    Prompts,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
     let mut slow = scripted("too late");
-    slow.delay = Some(std::time::Duration::from_secs(2));
+    slow.delay = Some(std::time::Duration::from_secs(60));
+    let dropped = slow.dropped.clone();
     let asked = fx.model_for(AgentType::Codex, slow);
     let mut local = shadow_of("local");
     local.agent = on(AgentType::Codex, "qwen");
-    (local, asked)
+    (local, asked, dropped)
 }
 
 fn shadow_keys(state: &crate::AppState) -> Vec<String> {
@@ -604,13 +644,16 @@ fn shadow_keys(state: &crate::AppState) -> Vec<String> {
 async fn cancelling_the_run_tree_stops_the_shadows_that_outlive_the_runner_and_they_write_nothing_after(
 ) {
     let mut fx = fixture("proj-shadow-tree-cancel", scripted("quick")).await;
-    let (local, asked) = answering_late(&mut fx);
+    let (local, asked, dropped) = answering_late(&mut fx);
     let wf = fx.workflow(vec![local]);
     let run = fx.run(&wf, "run-tree-cancel").await;
     // The main step is done and its runner gone; the shadow still answers.
     assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
     until_asked(&asked).await;
-    assert_eq!(shadow_keys(&fx.state).len(), 1, "the shadow is registered");
+    until("the shadow is registered", || {
+        shadow_keys(&fx.state).len() == 1
+    })
+    .await;
 
     crate::workflows::cancellation::cancel_run_tree(
         &fx.state,
@@ -624,8 +667,12 @@ async fn cancelling_the_run_tree_stops_the_shadows_that_outlive_the_runner_and_t
     let rows = fx.settled("run-tree-cancel", 1).await;
     assert_eq!(rows[0].status, ShadowStatus::Interrupted, "{:?}", rows[0]);
     assert!(rows[0].output.is_empty());
-    // Well past the 2 s the model needed: the row has not been written again.
-    tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+    // Its prompt was dropped mid-answer: nothing it was doing can land later.
+    assert_eq!(
+        dropped.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the shadow stopped where it stood"
+    );
     let later = fx.settled("run-tree-cancel", 1).await;
     assert_eq!(later[0].status, ShadowStatus::Interrupted, "{:?}", later[0]);
     assert!(later[0].output.is_empty(), "{:?}", later[0]);
@@ -635,10 +682,11 @@ async fn cancelling_the_run_tree_stops_the_shadows_that_outlive_the_runner_and_t
 
 #[tokio::test]
 async fn cancelling_the_run_mid_step_stops_its_shadows_with_the_runs_token() {
+    // Held for a minute: the run is mid-step whenever the stop lands.
     let mut slow_main = scripted("main answer");
-    slow_main.delay = Some(std::time::Duration::from_secs(2));
+    slow_main.delay = Some(std::time::Duration::from_secs(60));
     let mut fx = fixture("proj-shadow-run-cancel", slow_main).await;
-    let (local, asked) = answering_late(&mut fx);
+    let (local, asked, dropped) = answering_late(&mut fx);
     let wf = fx.workflow(vec![local]);
     let state = fx.state.clone();
     let canceller = async {
@@ -657,12 +705,20 @@ async fn cancelling_the_run_mid_step_stops_its_shadows_with_the_runs_token() {
 
     let rows = fx.settled("run-mid-cancel", 1).await;
     assert_eq!(rows[0].status, ShadowStatus::Interrupted, "{:?}", rows[0]);
-    tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+    assert_eq!(
+        dropped.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the shadow stopped where it stood"
+    );
+    // The shadow leaves the registry as its task ends, just after its last write.
+    until("the registry is clean", || {
+        shadow_keys(&fx.state).is_empty()
+    })
+    .await;
     let later = fx.settled("run-mid-cancel", 1).await;
     assert_eq!(later[0].status, ShadowStatus::Interrupted, "{:?}", later[0]);
     assert!(later[0].output.is_empty(), "{:?}", later[0]);
     assert_eq!(later[0].finished_at, rows[0].finished_at);
-    assert!(shadow_keys(&fx.state).is_empty(), "the registry is clean");
 }
 
 #[tokio::test]

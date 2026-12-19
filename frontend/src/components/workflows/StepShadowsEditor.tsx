@@ -18,7 +18,7 @@ import { StepMergeEditor } from './StepShadowMergeEditor';
 import { stepCanCarryShadows, useVersions, type Versions } from './shadowEditorModel';
 import { agentModelLabel, shadowLabelMisleads, shadowSkillIds, stepMainAgent, withShadowAgent } from './shadowRowModel';
 import type {
-  ModelTiersConfig, Project, QuickPrompt, ShadowAgent, ShadowBudget, ShadowMerge, ShadowPrompt, Skill, StepShadow, WorkflowStep,
+  AgentType, ModelTiersConfig, Project, QuickPrompt, ShadowAgent, ShadowBudget, ShadowMerge, ShadowPrompt, Skill, StepShadow, WorkflowStep,
 } from '../../types/generated';
 import { useT } from '../../lib/I18nContext';
 import { usePlural } from '../settings/usePlural';
@@ -40,6 +40,8 @@ interface Props {
   agentChoices?: readonly AgentSwitchTarget[];
   /** The agent families' configured models, to name a default model. */
   modelTiers?: ModelTiersConfig | null;
+  /** KT-2327 — agents not enabled yet, badged in the pickers as in the step's own. */
+  needsFullAccess?: (agent: AgentType) => boolean;
   t: Translate;
   /** Opened from a link to the shadow settings: start expanded, scrolled into view. */
   focusOnOpen?: boolean;
@@ -168,6 +170,7 @@ interface AgentContext {
   main: MainAgent;
   choices?: readonly AgentSwitchTarget[];
   modelTiers?: ModelTiersConfig | null;
+  needsFullAccess?: (agent: AgentType) => boolean;
 }
 
 /**
@@ -189,6 +192,7 @@ function AgentFields({ value, onChange, testId, context, t }: {
         availableAgents={[]}
         availableTargets={context.choices?.length ? [...context.choices] : undefined}
         modelTiers={context.modelTiers}
+        needsFullAccess={context.needsFullAccess}
         variant="field"
         title={t('wf.shadow.agentTitle')}
         ariaLabel={t('wf.shadow.agentTitle')}
@@ -431,9 +435,9 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
   );
 }
 
-export function StepShadowsEditor({ step, onChange, projects, skills, quickPrompts, agentChoices, modelTiers, t, focusOnOpen = false, onFocused, defaultExpanded, testId = 'wf-step-shadows' }: Props) {
+export function StepShadowsEditor({ step, onChange, projects, skills, quickPrompts, agentChoices, modelTiers, needsFullAccess, t, focusOnOpen = false, onFocused, defaultExpanded, testId = 'wf-step-shadows' }: Props) {
   const { tp } = useT();
-  const agentContext: AgentContext = { main: stepMainAgent(step), choices: agentChoices, modelTiers };
+  const agentContext: AgentContext = { main: stepMainAgent(step), choices: agentChoices, modelTiers, needsFullAccess };
   const shadows = step.shadows ?? [];
   const [expanded, setExpanded] = useState(focusOnOpen || (defaultExpanded ?? shadows.length > 0));
   // A later request to open it (the rows' « Settings ») opens it too.
@@ -532,6 +536,8 @@ export function ShadowStatusButton({ steps, projects, onOpen, t }: {
   const projectNames = projectIds.map(id => projects.find(p => p.id === id)?.name ?? id).join(', ');
   // KT-1696 — « ⑂ 2 shadows · 1 step · ⊕ merge »: what is doubled, and whether it is merged.
   const tally = shadowTally(steps);
+  // KT-2325 — a workflow with no step that may carry a shadow has nothing to configure here.
+  if (!active && !(steps ?? []).some(stepCanCarryShadows)) return null;
   const label = active
     ? [
       tp('wf.shadow.entryShadows', tally.shadows),

@@ -314,3 +314,66 @@ fn the_active_board_names_the_gate_a_waiting_run_waits_on() {
         "only a waiting run names a Gate"
     );
 }
+
+/// KT-1516 — a launch card stores a limit refusal coded: its counts, key and
+/// first blocker read back from the very wording `insert_run_within_limit` writes.
+#[test]
+fn a_limit_refusal_is_coded_from_its_own_wording() {
+    use crate::models::launch_refusal::{parse_config_refusal, CONCURRENCY_LIMIT_REACHED};
+    let conn = Connection::open_in_memory().unwrap();
+    let workflow = limited_workflow(&conn);
+    let held = run_for("5d917cf0-aaaa", "p", RunStatus::WaitingApproval);
+    insert_run_within_limit(&conn, &workflow, &held)
+        .unwrap()
+        .unwrap();
+    let refused =
+        insert_run_within_limit(&conn, &workflow, &run_for("r-new", "p", RunStatus::Pending))
+            .unwrap()
+            .unwrap_err();
+    let coded = parse_config_refusal(&coded_limit_refusal(refused.clone())).expect("coded");
+    assert_eq!(coded.code, CONCURRENCY_LIMIT_REACHED);
+    assert_eq!(
+        coded.sentence, refused,
+        "the English sentence is kept whole"
+    );
+    let expected = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(
+        coded.params,
+        expected(&[("active", "1"), ("max", "1"), ("run", "5d917cf0")])
+    );
+
+    let keyed = |id: &str, key: Option<&str>| {
+        let mut run = run_for(id, "p", RunStatus::Pending);
+        run.concurrency_key = key.map(String::from);
+        run
+    };
+    for (holder, key) in [("held-key", Some("EW-1 (2/3)")), ("held-nil", None)] {
+        let conn = Connection::open_in_memory().unwrap();
+        let mut workflow = limited_workflow(&conn);
+        workflow.concurrency_key = Some("{{ticket}}".into());
+        insert_run_within_limit(&conn, &workflow, &keyed(holder, key))
+            .unwrap()
+            .unwrap();
+        let refused = insert_run_within_limit(&conn, &workflow, &keyed("again", key))
+            .unwrap()
+            .unwrap_err();
+        let coded = parse_config_refusal(&coded_limit_refusal(refused)).expect("coded");
+        let mut params = expected(&[("active", "1"), ("max", "1"), ("run", holder)]);
+        if let Some(key) = key {
+            params.insert("key".into(), key.into());
+        }
+        assert_eq!(coded.params, params, "{key:?}");
+    }
+
+    for other in [
+        "Workflow not found",
+        "Concurrency limit reached (1/1): another run of this workflow is active. Resume this run once it has finished.",
+    ] {
+        assert_eq!(coded_limit_refusal(other.into()), other);
+    }
+}
