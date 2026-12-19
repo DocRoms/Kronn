@@ -150,7 +150,7 @@ this is permission to attempt execution, not proof of account access. Missing CL
 authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1347-1357#retained_claude_model]
-[src: file: backend/src/api/discussions/streaming.rs:5134-5180#preflight_resolve]
+[src: file: backend/src/api/discussions/streaming.rs:5168-5214#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:1766-1851#preflight_resolve]
 [src: file: backend/src/workflows/steps.rs:1556-1609#preflight_workflow_launch]
 
@@ -263,7 +263,7 @@ when it was not. QPs with no effort or only whitespace keep the old behavior.
 [src: file: backend/src/db/sql/176_discussion_effort_snapshots.sql:1-8#discussion_effort_snapshots]
 [src: file: backend/src/api/discussions/crud.rs:787-820#capture]
 [src: file: backend/src/api/discussions/crud.rs:897-905#UnresolvedQuickPromptEffort]
-[src: file: backend/src/api/discussions/streaming.rs:5047-5100#for_run]
+[src: file: backend/src/api/discussions/streaming.rs:5081-5134#for_run]
 [src: file: backend/src/db/discussion_effort.rs:56-76#for_run]
 
 These snapshots are local execution state, not a portable QP setting. Exporting
