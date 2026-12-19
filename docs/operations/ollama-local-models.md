@@ -418,7 +418,7 @@ backend bounds (2,048–1,048,576) and shows the warnings the save returns. The
 stepper is absent when raising the override cannot help: the model's own
 window, the `KRONN_OLLAMA_NUM_CTX_CAP` env cap, the server-wide byte ceiling,
 or a hosted model.
-[src: file: backend/src/api/discussions/start_refusal.rs:91-111#raisable_context]
+[src: file: backend/src/api/discussions/start_refusal.rs:101-121#raisable_context]
 [src: file: frontend/src/components/ContextRaiseControl.tsx:12-77#ContextRaiseControl]
 
 ### The ceiling is computed per model (KT-943)

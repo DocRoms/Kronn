@@ -95,7 +95,7 @@ a project's own config — typically a local Ollama — was offered to every run
 that project and appeared in no selector. This, not a filter or a cache, is why
 models were missing: the Config UI applies no filter to what the catalogue
 holds (`catalogModelOptions`).
-[src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
+[src: file: frontend/src/lib/modelCatalogSelection.ts:140-203#catalogModelOptions]
 
 OpenCode opens an ACP session and starts the configured MCP servers. Discovery
 uses the 90 s ACP session setup limit for OpenCode. Other agents keep their

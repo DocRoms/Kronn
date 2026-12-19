@@ -1287,7 +1287,7 @@ all-letter fingerprint included), never the kind every such id starts with; an
 id made of short parts only (`delivery-summary:exec-1:0`) shows them whole. The
 reply composer names the replied message the same way; the pill still copies
 the full id.
-[src: file: frontend/src/components/MessageBubble.tsx:596-605#copyMessageId] [src: file: frontend/src/lib/discussionUiUtils.ts:31-37#messageShortLabel]
+[src: file: frontend/src/components/MessageBubble.tsx:586-595#copyMessageId] [src: file: frontend/src/lib/discussionUiUtils.ts:31-37#messageShortLabel]
 `disc_get_message` accepts that UUID, the compact `MSG-xxxxxxxx` reference
 returned by the API, or the existing positive/negative `idx`. Pass `before`
 and/or `after` (0–10) to retrieve only the nearby messages needed for context:

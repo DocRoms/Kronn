@@ -306,7 +306,7 @@ or audit view. The primary audit action sits directly beside Details.
 At Full access the discussion panel shows all repositories as accessible.
 It keeps the saved permissions in a disclosure and hides the project request
 form. Switching to Standard or Trusted shows the previous permissions again.
-[src: file: frontend/src/components/DiscussionScope.tsx:377#full_access_projects]
+[src: file: frontend/src/components/DiscussionScope.tsx:382#full_access_projects]
 [src: file: backend/src/db/discussion_scope_tests.rs:34#full_room_runs_workers_everywhere_without_rewriting_saved_grants]
 
 ## Launching and reassigning a task
@@ -483,14 +483,14 @@ saved, the disclosure explicitly says the reason was not recorded.
 `[src: file: backend/src/agents/runner.rs:9693-9703#http_tool_duration]`
 `[src: file: frontend/src/components/ActivityToggle.tsx:6-21#ActivityToggle]`
 `[src: file: frontend/src/components/MessageVariants.tsx:130-185#logsInDetails]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1801-1803#ToolCallsGroup]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1786-1788#ToolCallsGroup]`
 
 When a completed Ollama reply has no recorded tool calls linked to it,
 the footer states that fact (KT-2440). An acknowledgement such as “OK”
 does not prove a file changed. The label is informational, leaves the
 reply untouched and never triggers a retry. Partial replies and imported
 messages without reliable turn metadata are excluded.
-`[src: file: frontend/src/components/MessageBubble.tsx:1523-1533#noRecordedCall]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1508-1518#noRecordedCall]`
 
 **Per-reply cancellation:** every durable pending/running agent response is
 rendered in its source turn as one `AgentWorking` block (queued, running or
@@ -517,7 +517,7 @@ note. The first meaningful line stays visible as a compact summary while the
 full operational payload is collapsed behind “Show details” by default; that
 toggle lives in the fixed card header so expanding it never moves the pointer
 target. `[src: file: backend/src/db/discussions.rs:4066-4142#tombstone_message]`
-`[src: file: frontend/src/components/MessageBubble.tsx:578-590#orchestratorPreview]`
+`[src: file: frontend/src/components/MessageBubble.tsx:568-580#orchestratorPreview]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1077-1089#disc-msg-orchestrator-toggle]`
 
 **Attachment preview:** message attachments and the Assets panel share the

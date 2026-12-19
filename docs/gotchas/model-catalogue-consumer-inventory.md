@@ -47,7 +47,7 @@ stored model's availability or operator metadata. Opening a mention/picker
 reads a snapshot once; typing filters locally, without provider discovery.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:86-97#AGENT_RUNTIME_TARGETS]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
+[src: file: frontend/src/lib/modelCatalogSelection.ts:140-203#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 
 | Surface | Shared path and source |
@@ -57,14 +57,14 @@ reads a snapshot once; typing filters locally, without provider discovery.
 | QP and workflow authoring, including compensation and review | QP headers use `AgentSwitchPicker` alone. Workflows also use `ModelCatalogPicker` for explicit model and reasoning overrides. [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:195#AgentSwitchPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:462#AgentSwitchPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4773#ModelCatalogPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4837#AgentSwitchPicker] [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1447#AgentSwitchPicker] [src: file: frontend/src/pages/WorkflowsPage.tsx:4088#AgentSwitchPicker] [src: file: frontend/src/components/AgentCompareSelector.tsx:85#AgentSwitchPicker] |
 | Planning launch/reassignment | The same agent and model controls, without clearing unrelated execution policy/history. [src: file: frontend/src/components/TaskLaunchDialog.tsx:340-349#AgentSwitchPicker] [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1263-1272#AgentSwitchPicker] |
 | Comparison rerun/reviewer | Shared target picker for new selections; historical identity stays recorded/attested/unknown rather than being replaced by current settings. [src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:346#AgentSwitchPicker] [src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:416#AgentSwitchPicker] See [comparison identity](compare-model-identity.md). |
-| Agent and Ollama settings | Shared `catalogModelOptions`, exact runtime target and searchable model choices. [src: file: frontend/src/components/settings/AgentsSection.tsx:979#catalogModelOptions] [src: file: frontend/src/components/settings/OllamaCard.tsx:517#catalogModelOptions] See [tier settings](agent-tier-catalogue-settings.md). |
+| Agent and Ollama settings | Shared `catalogModelOptions`, exact runtime target and searchable model choices. [src: file: frontend/src/components/settings/AgentsSection.tsx:980#catalogModelOptions] [src: file: frontend/src/components/settings/OllamaCard.tsx:514#catalogModelOptions] See [tier settings](agent-tier-catalogue-settings.md). |
 | HTTP connection draft | Searchable choices come from that draft's test result; missing/untested saved IDs remain visible but unverified. A changed endpoint cannot borrow another saved target's verified catalogue. [src: file: frontend/src/components/settings/ExternalApiSection.tsx:267-275#catalogModels] [src: file: frontend/src/components/settings/ExternalApiSection.tsx:267-277#catalogModels] [src: file: frontend/src/components/settings/ExternalApiSection.tsx:712-718#changeConnection] See [HTTP probe isolation](http-probe-catalogue-isolation.md). |
 | Manual catalogue management | Searchable runtime target, model/ID/source filtering and shared derived provenance. Failed refresh/reload retains identities as cached; manual provenance is preserved. [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:104-114#visibleRows] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:272-289#SearchableSelect] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:92-102#rows] |
 
 `ModelCatalogPicker` additionally preserves an unrecognized saved reasoning
 mode and labels explicitly typed model IDs as outside the catalogue. An empty
 override means the configured/durable default, not an invented model.
-[src: file: frontend/src/components/ModelCatalogPicker.tsx:30-80#ModelCatalogPicker]
+[src: file: frontend/src/components/ModelCatalogPicker.tsx:28-75#ModelCatalogPicker]
 
 The management table's create/update/delete/refresh actions share a synchronous
 guard through snapshot reload; failure releases it for an explicit retry.

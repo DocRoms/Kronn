@@ -10,7 +10,7 @@ and preserves an unknown configured model as a disabled, explicitly labelled
 option. Cache provenance never becomes a live discovery merely because the
 snapshot request succeeded. Clearing an override is an explicit action; its
 placeholder and agent preview show the catalogue's tier assignment when known.
-[src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
+[src: file: frontend/src/lib/modelCatalogSelection.ts:140-203#catalogModelOptions]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/settings/AgentsSection.tsx:992-1017#renderSelect]
 
@@ -52,7 +52,7 @@ is appended separately.
 [src: file: frontend/src/components/settings/OllamaCard.tsx:201-229#refresh]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:267-286#pickTierModel]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:288-344#saveContextOverride]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:662-663#tiersLoadError]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:671-672#tiersLoadError]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:508-512#configuredDefault]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:105-141#merges]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:182-194#initial]
@@ -126,7 +126,7 @@ clears its old override when choosing a new agent/tier. A discussion's exact
 model (KT-1993) is no tier override: the header passes it as `customModel` and
 the picker shows it as « Personnalisé » unless it is the current mode's own
 model (KT-1994).
-[src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
+[src: file: frontend/src/lib/modelCatalogSelection.ts:140-203#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:357#customModel]
@@ -261,7 +261,7 @@ Workflow editors use the searchable model catalogue. The saved snapshot
 supplies availability, provenance and reasoning modes for the exact runtime.
 Operators can enter an unknown ID explicitly. Unavailable entries stay
 disabled and a saved reasoning mode absent from the catalogue stays visible.
-[src: file: frontend/src/components/ModelCatalogPicker.tsx:30-80#ModelCatalogPicker]
+[src: file: frontend/src/components/ModelCatalogPicker.tsx:28-75#ModelCatalogPicker]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4764-4779#ModelCatalogPicker]
 
 The regressions exercise the actual form payload, explicit unknown Unicode IDs,

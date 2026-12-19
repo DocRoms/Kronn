@@ -192,9 +192,9 @@ read; opening a selector additionally refreshes stale CLI targets in the
 background, preserving visible options and configuration. Claude's
 initialization-only SDK catalogue is independent of the ACP execution toggle.
 See [Claude discovery and freshness](../gotchas/claude-catalogue-discovery.md).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:285#useModelCatalogSnapshot]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:984#SearchableSelect]
-[src: file: frontend/src/lib/modelCatalogSelection.ts:132-194#catalogModelOptions]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:286#useModelCatalogSnapshot]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:986#SearchableSelect]
+[src: file: frontend/src/lib/modelCatalogSelection.ts:140-202#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-74#useModelCatalogSnapshot]
 [src: file: backend/src/core/model_catalog/mod.rs:433-443#discover_inner]
 
@@ -217,7 +217,7 @@ choice; known unavailable rows are disabled. Reasoning modes come from the
 effective model's metadata instead of a fixed list, and existing unadvertised
 values remain visible. Quick Prompts use one agent and tier selector in the
 header. Text edits preserve the saved model, reasoning mode and token limit. See [form preservation](../gotchas/agent-tier-catalogue-settings.md).
-[src: file: frontend/src/components/ModelCatalogPicker.tsx:30-76#ModelCatalogPicker]
+[src: file: frontend/src/components/ModelCatalogPicker.tsx:28-71#ModelCatalogPicker]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:161-180#handleSave]
 
 Explicit QP/workflow target changes now clear old model/reasoning overrides,
