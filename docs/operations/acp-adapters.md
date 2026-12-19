@@ -265,7 +265,7 @@ project path never reuses that identifier.
   including confirmation of an increase. Cancellation or refusal leaves the
   saved message without launching an agent.
   [src: file: frontend/src/components/NewDiscussionForm.tsx:1380-1408#new-disc-access]
-  [src: file: frontend/src/components/AccessLevel.tsx:384-410#NewRoomAccessGate]
+  [src: file: frontend/src/components/AccessLevel.tsx:400-426#NewRoomAccessGate]
   [src: file: frontend/src/pages/DiscussionsPage.tsx:2597-2625#launchNewDiscussion]
 - **Activity per response.** Live logs belong to the stream that started
   them. Saved calls link to their agent message. For older traces linked to a
