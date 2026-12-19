@@ -1690,7 +1690,9 @@ describe('NewDiscussionForm — pre-launch agent check (KT-1107)', () => {
     expect(picker).toHaveValue('inherit');
     await waitFor(() => expect(picker.querySelector('option[value="inherit"]')).toHaveTextContent('trust.level.full'));
     fireEvent.change(picker, { target: { value: 'standard' } });
-    expect(await screen.findByText('access.restricted.link')).toBeVisible();
+    // The form's own level holds them, not the default access: no link to it.
+    await waitFor(() => expect(document.querySelector('.disc-restricted-warn')).not.toBeNull());
+    expect(screen.queryByText('access.restricted.link')).toBeNull();
     await clickCreate();
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ accessLevel: 'standard' })));
   });

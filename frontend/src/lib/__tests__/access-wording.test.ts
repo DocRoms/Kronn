@@ -82,6 +82,8 @@ describe('access sentences outside the room panel (KT-2451)', () => {
       'trust.risk.room_scope_read': "Un agent lit les tâches, discussions, runs et Artifacts de vos autres dépôts, et leurs fichiers en lecture seule. Leurs identifiants restent fermés aux agents confinés ; un agent passé seul en Accès complet et Codex sous Docker ne sont retenus que par une consigne, et Codex sur une machine sans bac à sable lit le disque tel quel, secrets compris.",
       'access.projects.hint': "La discussion travaille dans son projet. Ouvrez-lui d'autres projets en lecture ou en modification ; leurs identifiants et leurs réglages d'API restent fermés aux agents confinés. Un agent en Accès complet, ou Codex sous Docker, n'est retenu que par une consigne ; en dessous de l'Accès complet, Codex sur une machine sans bac à sable lit le disque tel quel, secrets compris, et ne modifie rien. Sur macOS, le shell de Claude Code et de Codex lit aussi les projets non ouverts, secrets masqués ; sous Linux avec bubblewrap, ils lui restent fermés.",
       'access.projects.agents.codex_sandbox': "le lit, ainsi que tout le disque tel quel, secrets compris, et ne modifie rien : cette machine n'a pas de bac à sable pour Codex en dessous de l'Accès complet.",
+      'wf.scopeHint': "Les étapes des runs de ce workflow peuvent aussi lire ces projets par les outils de Kronn (tâches, discussions, runs, Artifacts), ou écrire leur planning ; ce périmètre n'ouvre aucun de leurs fichiers, ni leurs identifiants et réglages d’API. Une étape en Accès complet, ou Codex sous Docker, n'est retenue que par une consigne ; en dessous de l'Accès complet, Codex sur une machine sans bac à sable lit le disque tel quel, secrets compris, et ne modifie rien. Enregistrer vaut validation ; toute modification du workflow la suspend jusqu’à ce que vous revalidiez.",
+      'access.restricted.codexContainerWorkflow': "Sous Docker, Codex tourne sans confinement à tous les niveaux : il peut modifier le projet de ce workflow et les autres dépôts montés dans le conteneur, et lit le disque tel quel.",
     },
     en: {
       'disc.scopeReadAllows': 'Reads this project: its tasks, discussions, runs and Artifacts, and its files read-only (not its .env files or credentials). An agent at Full access, or Codex under Docker (unconfined), is held back by an instruction only; below Full access, Codex on a machine with no sandbox reads the disk as it is, secrets included, and edits nothing.',
@@ -90,6 +92,8 @@ describe('access sentences outside the room panel (KT-2451)', () => {
       'trust.risk.room_scope_read': "An agent reads your other repositories' tasks, discussions, runs and Artifacts, and their files read-only. Their credentials stay closed to confined agents; an agent raised to Full access on its own and Codex under Docker are held back by an instruction only, and Codex on a machine with no sandbox reads the disk as it is, secrets included.",
       'access.projects.hint': "The discussion works in its own project. Open other projects to it for reading or for edits; their credentials and API settings stay closed to confined agents. An agent at Full access, or Codex under Docker, is held back by an instruction only; below Full access, Codex on a machine with no sandbox reads the disk as it is, secrets included, and edits nothing. On macOS, Claude Code's and Codex's shell also reads the projects not opened, secrets hidden; on Linux with bubblewrap, they stay closed to it.",
       'access.projects.agents.codex_sandbox': 'reads it, and the whole disk as it is, secrets included, and edits nothing: this machine has no sandbox for Codex below Full access.',
+      'wf.scopeHint': "The steps of this workflow's runs may also read these projects through Kronn's tools (tasks, discussions, runs, Artifacts), or write their tasks; this scope opens none of their files, nor their credentials and API settings. A step at Full access, or Codex under Docker, is held back by an instruction only; below Full access, Codex on a machine with no sandbox reads the disk as it is, secrets included, and edits nothing. Saving is your validation; any change to the workflow suspends it until you validate again.",
+      'access.restricted.codexContainerWorkflow': "Under Docker, Codex runs unconfined at every level: it can edit this workflow's project and the other repositories the container mounts, and reads the disk as it is.",
     },
   } as const;
 
@@ -109,6 +113,9 @@ describe('access sentences outside the room panel (KT-2451)', () => {
         expect((locale[key].match(/Codex/g) ?? []).length, key).toBe(key === 'access.projects.hint' ? 3 : 2);
       }
       expect(locale['access.projects.hint']).toContain('bubblewrap');
+      expect((locale['wf.scopeHint'].match(/Codex/g) ?? []).length).toBe(2);
+      expect(locale['wf.scopeHint']).toContain('Docker');
+      expect(locale['access.restricted.codexContainerWorkflow']).toContain('Docker');
     }
     expect(es['access.projects.agents.codex_sandbox']).toContain('secretos incluidos');
     expect(zh['access.projects.agents.codex_sandbox']).toContain('包括机密');

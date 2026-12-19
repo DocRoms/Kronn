@@ -904,7 +904,7 @@ describe('WorkflowWizard — data pipeline forms', () => {
     );
     fireEvent.click(screen.getByText('wiz.next'));
     fireEvent.click(screen.getByText('wiz.next'));
-    expect((await screen.findAllByText('access.restricted.codexContainer')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('access.restricted.codexContainerWorkflow')).length).toBeGreaterThan(0);
     expect(screen.queryByText('config.restrictedStep')).toBeNull();
     vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
   });

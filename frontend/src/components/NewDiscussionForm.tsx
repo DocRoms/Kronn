@@ -1444,8 +1444,9 @@ export function NewDiscussionForm({
                 agent => AGENT_LABELS[agent] ?? agent,
                 { codexInContainer },
               )}
-              {/* The default access cannot confine Codex under Docker. */}
-              {effectiveLaunchAgents.some(agent => isAgentRestricted(agent)) && (
+              {/* Only the default access, when the form inherits it, holds them;
+                  it cannot confine Codex under Docker. */}
+              {accessLevel === 'inherit' && effectiveLaunchAgents.some(agent => isAgentRestricted(agent)) && (
                 <>
                   {' — '}
                   <AppLink

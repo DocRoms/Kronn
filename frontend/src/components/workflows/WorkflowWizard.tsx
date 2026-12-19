@@ -2704,7 +2704,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 {stepRunsAgent(step) && codexUnconfinedInContainer(inContainer, agentAccess, step.agent, workflowAccess) && (
                   <div className="wf-restricted-warning" data-testid={`wf-wiz-codex-container-${i}`}>
                     <AlertTriangle size={12} />
-                    <span>{t('access.restricted.codexContainer')}</span>
+                    <span>{t('access.restricted.codexContainerWorkflow')}</span>
                   </div>
                 )}
                 {renderAgentBlocks(i)}

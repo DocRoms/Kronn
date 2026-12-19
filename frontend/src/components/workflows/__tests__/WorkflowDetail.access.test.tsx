@@ -168,7 +168,7 @@ describe('WorkflowDetail — a Codex step under Docker', () => {
   it('says Codex runs unconfined below Accès complet, never that it runs confined', async () => {
     vi.mocked(trustApi.get).mockResolvedValue(accessWith('trusted'));
     renderInContainer();
-    expect((await screen.findByTestId('step-codex-container')).textContent).toContain('access.restricted.codexContainer');
+    expect((await screen.findByTestId('step-codex-container')).textContent).toBe('access.restricted.codexContainerWorkflow');
     expect(screen.queryByText('config.restrictedStep')).toBeNull();
   });
 

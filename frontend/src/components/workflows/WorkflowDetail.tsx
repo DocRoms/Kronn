@@ -913,7 +913,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
         ) : isAgentLike && codexUnconfinedInContainer(inContainer, agentAccess ?? undefined, step.agent, workflowAccess) && (
           <span className="flex-row gap-1 text-xs text-warning" data-testid="step-codex-container">
             <AlertTriangle size={10} />
-            {t('access.restricted.codexContainer')}
+            {t('access.restricted.codexContainerWorkflow')}
           </span>
         )}
         {/* The Test button is a dry-run mock for Agent / Batch steps —
