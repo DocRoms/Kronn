@@ -123,9 +123,9 @@ and immediate pre-dispatch checks use its `http:<connection-id>` target and
 effective model. The guard remains caller-owned; centralizing it
 at the runner boundary is a possible follow-up once overlapping runner work is
 integrated. [src: file: backend/src/api/discussions/orchestration.rs:66-132#checked_launch_connection]
-(summary: [src: file: backend/src/api/discussions/orchestration.rs:644-652#checked_launch_connection],
-participant round: [src: file: backend/src/api/discussions/orchestration.rs:759-767#checked_launch_connection],
-synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1008-1016#checked_launch_connection])
+(summary: [src: file: backend/src/api/discussions/orchestration.rs:675-683#checked_launch_connection],
+participant round: [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection],
+synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1073-1081#checked_launch_connection])
 Workflow Agent steps: the connection resolver
 [src: file: backend/src/workflows/steps.rs:1395-1435#resolve_step_connection],
 the run-start check

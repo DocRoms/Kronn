@@ -228,9 +228,9 @@ behaviour is the same as for a joined CLI; see
   is available for that refactor.
   [src: file: backend/src/core/model_catalog/mod.rs:1573-1580#preflight_resolve]
   [src: file: backend/src/api/discussions/orchestration.rs:66-132#checked_launch_connection]
-  [src: file: backend/src/api/discussions/orchestration.rs:759-767#checked_launch_connection]
-  [src: file: backend/src/api/discussions/orchestration.rs:644-652#checked_launch_connection]
-  [src: file: backend/src/api/discussions/orchestration.rs:1008-1016#checked_launch_connection]
+  [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection]
+  [src: file: backend/src/api/discussions/orchestration.rs:675-683#checked_launch_connection]
+  [src: file: backend/src/api/discussions/orchestration.rs:1073-1081#checked_launch_connection]
   [src: file: backend/src/workflows/steps.rs:1399-1439#resolve_step_connection]
   [src: file: backend/src/workflows/steps.rs:1556-1609#preflight_workflow_launch]
 - **Mid-thread `@mention` autocomplete doesn't suggest connection aliases.**
