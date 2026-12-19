@@ -398,7 +398,14 @@ fn settings_of(argv: &[String]) -> Vec<serde_json::Value> {
     argv.windows(2)
         .filter(|pair| pair[0] == "--settings")
         .map(|pair| {
-            serde_json::from_str(&pair[1])
+            // A document too large for an argument is handed over as a file.
+            let document = if pair[1].starts_with('{') {
+                pair[1].clone()
+            } else {
+                std::fs::read_to_string(&pair[1])
+                    .unwrap_or_else(|error| panic!("{error}: {}", pair[1]))
+            };
+            serde_json::from_str(&document)
                 .unwrap_or_else(|error| panic!("{error}: {} in {argv:?}", pair[1]))
         })
         .collect()

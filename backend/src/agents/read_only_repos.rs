@@ -46,10 +46,6 @@ pub struct ReadOnlyRepos {
     /// A room's policy: the secrets of every opened checkout stay unreadable,
     /// whatever its level (`read`, `plan` or `code`).
     guard_secrets: bool,
-    /// Use paths relative to the primary working directory when they are shorter.
-    /// This is enabled only when the mandatory absolute-path policy would exceed
-    /// the room-wide settings byte budget.
-    compact_paths: bool,
     /// KT-1587 — the plain `dirs` Kronn granted this launch (a workflow step's
     /// run artifacts directory), canonical. The typed source of the run
     /// artifacts grant: nothing reads it back out of the arguments.
@@ -639,8 +635,7 @@ struct ScannedSecrets {
 }
 
 /// A Claude permission rule for `tool` on `rel`, below `root`. Absolute roots
-/// keep Claude's `//abs/path` spelling; compact roots are relative to the primary
-/// working directory.
+/// keep Claude's `//abs/path` spelling.
 fn rule(tool: &str, root: &str, rel: &str) -> String {
     let path = if root.starts_with('/') {
         format!("/{root}/{rel}")
@@ -957,8 +952,6 @@ fn executable_sandbox_paths(
     root: &Path,
     settings_root: &str,
     hooks: &[PathBuf],
-    work_dir: &Path,
-    compact: bool,
     own: bool,
 ) -> Result<Vec<ClaudeSandboxPath>, String> {
     let mut paths: Vec<ClaudeSandboxPath> = hooks
@@ -968,7 +961,7 @@ fn executable_sandbox_paths(
             // KT-2273 — written in a sandbox list: spelled as itself, or refused.
             // Both texts come from the same components; only a Windows path spells them apart, and rooms refuse Windows.
             claude_rule_text(hooks)?;
-            settings_path(hooks, work_dir, compact).map(ClaudeSandboxPath::Literal)
+            settings_path(hooks).map(ClaudeSandboxPath::Literal)
         })
         .collect::<Result<_, _>>()?;
     for name in executable_names(own) {
@@ -1234,37 +1227,15 @@ fn named_by_patterns(relative: &Path) -> bool {
         })
 }
 
-/// A lexical path from `base` to `path`. Both inputs are canonical directories or
-/// descendants, so no symlink is resolved here.
-fn relative_path(path: &Path, base: &Path) -> Option<PathBuf> {
-    let path: Vec<_> = path.components().collect();
-    let base: Vec<_> = base.components().collect();
-    let common = path
-        .iter()
-        .zip(&base)
-        .take_while(|(left, right)| left == right)
-        .count();
-    if common == 0 {
-        return None;
-    }
-    let mut relative = PathBuf::new();
-    for _ in common..base.len() {
-        relative.push("..");
-    }
-    for component in &path[common..] {
-        relative.push(component.as_os_str());
-    }
-    (!relative.as_os_str().is_empty()).then_some(relative)
-}
-
-/// The path placed in Claude settings. Absolute paths preserve the existing
-/// policy. Under pressure, a shorter lexical path is safe because Claude anchors
-/// relative permission and sandbox paths at the primary working directory.
+/// The path placed in Claude settings, always absolute: Claude Code 2.1.353
+/// ignores a rule such as `Edit(../other/**)`, so a relative spelling would
+/// leave a read-only project editable. A document too large for an argument is
+/// handed over as a file (`spill_large_settings`).
 ///
 /// KT-2273 (R8) — the text is the path's own (UTF-8), never a lossy rendering.
 /// A control character is refused: the CLI writes these lists into a Seatbelt
 /// profile (R9). Pattern characters stay, a literal entry is not a pattern.
-fn settings_path(path: &Path, work_dir: &Path, compact: bool) -> Result<String, String> {
+fn settings_path(path: &Path) -> Result<String, String> {
     let absolute = crate::core::task_worker_sandbox::sandbox_text(path)?.to_string();
     if absolute.chars().any(char::is_control) {
         return Err(format!(
@@ -1273,16 +1244,13 @@ fn settings_path(path: &Path, work_dir: &Path, compact: bool) -> Result<String, 
             shown(path)
         ));
     }
-    if !compact {
-        return Ok(absolute);
+    if !path.is_absolute() {
+        return Err(format!(
+            "{} is not an absolute path: Claude Code ignores a relative rule, so the launch is refused",
+            shown(path)
+        ));
     }
-    if path == work_dir {
-        return Ok(".".into());
-    }
-    Ok(relative_path(path, work_dir)
-        .and_then(|path| path.to_str().map(str::to_string))
-        .filter(|relative| relative.len() < absolute.len())
-        .unwrap_or(absolute))
+    Ok(absolute)
 }
 
 /// Replace paths by their directories, or directories by their parents, one
@@ -3251,7 +3219,6 @@ impl ReadOnlyRepos {
             scanned: Vec::new(),
             code_hooks: Vec::new(),
             guard_secrets: false,
-            compact_paths: false,
             closed_roots: Vec::new(),
             granted_dirs,
             own: None,
@@ -3421,7 +3388,7 @@ impl ReadOnlyRepos {
         {
             claude_rule_text(hooks)?;
         }
-        policy.fit_scanned_to_room_budget(&work_dir, &scans, max_bytes, true)?;
+        policy.fit_scanned_to_room_budget(&work_dir, &scans, max_bytes)?;
         // The CLI's `allowRead` re-opens a denied path below a kept tree.
         if policy.guard_secrets && cfg!(target_os = "macos") {
             let args = policy.args(&AgentType::ClaudeCode, &work_dir)?;
@@ -3575,15 +3542,14 @@ impl ReadOnlyRepos {
             scanned: Vec::new(),
             code_hooks,
             guard_secrets: true,
-            compact_paths: false,
             granted_dirs: Vec::new(),
             own: None,
             hidden_roots: Vec::new(),
         })
     }
 
-    fn settings_root(&self, root: &Path, work_dir: &Path) -> Result<String, String> {
-        settings_path(root, work_dir, self.compact_paths)
+    fn settings_root(&self, root: &Path) -> Result<String, String> {
+        settings_path(root)
     }
 
     fn settings_document<'a>(&self, args: &'a [String]) -> &'a str {
@@ -3603,19 +3569,8 @@ impl ReadOnlyRepos {
         work_dir: &Path,
         scans: &[(PathBuf, ScannedSecrets)],
         max_bytes: usize,
-        may_compact: bool,
     ) -> Result<(), String> {
-        self.compact_paths = false;
         self.scanned.clear();
-        let absolute = self.args(&AgentType::ClaudeCode, work_dir)?;
-        if may_compact && self.settings_document(&absolute).len() > SETTINGS_INLINE_MAX_BYTES {
-            // Paths relative to the working directory only where they keep
-            // the document an argument: a file carries absolute paths.
-            self.compact_paths = true;
-            let compact = self.args(&AgentType::ClaudeCode, work_dir)?;
-            self.compact_paths =
-                self.settings_document(&compact).len() <= SETTINGS_INLINE_MAX_BYTES;
-        }
         let required = self.args(&AgentType::ClaudeCode, work_dir)?;
         let mandatory_len = self.settings_document(&required).len();
         if mandatory_len > max_bytes || !sandbox_holds(self.settings_document(&required), 100) {
@@ -3644,7 +3599,7 @@ impl ReadOnlyRepos {
                         root.clone(),
                         paths
                             .iter()
-                            .map(|path| settings_path(path, work_dir, self.compact_paths))
+                            .map(|path| settings_path(path))
                             .collect::<Result<Vec<_>, _>>()?,
                     ))
                 })
@@ -3703,7 +3658,7 @@ impl ReadOnlyRepos {
             let code = self.code_roots.contains(root)
                 || (self.own.is_some() && root.as_path() == work_dir);
             for path in &scan.named {
-                let path = settings_path(path, work_dir, self.compact_paths)?;
+                let path = settings_path(path)?;
                 let encoded = ClaudeSandboxPath::Literal(path.clone()).entry().to_string();
                 let read_bytes = usize::from(!deny_read.contains(&encoded)) * (encoded.len() + 1);
                 let write_bytes =
@@ -3739,11 +3694,6 @@ impl ReadOnlyRepos {
                  what the agent's sandbox carries ({max_bytes} bytes, {SANDBOX_PATHS_MAX} paths)",
                 sandbox_weight(self.settings_document(&final_args)).0
             ));
-        }
-        // The secrets no pattern names grew it past an argument: a file
-        // carries absolute paths, so the selection is made again with them.
-        if self.compact_paths && final_len > SETTINGS_INLINE_MAX_BYTES {
-            return self.fit_scanned_to_room_budget(work_dir, scans, max_bytes, false);
         }
         Ok(())
     }
@@ -3794,7 +3744,7 @@ impl ReadOnlyRepos {
                 let ruled = |root: &Path| -> Result<String, String> {
                     // Both texts come from the same components; only a Windows path spells them apart, and rooms refuse Windows.
                     claude_rule_text(root)?;
-                    self.settings_root(root, work_dir)
+                    self.settings_root(root)
                 };
                 let mut deny: Vec<String> = self
                     .roots
@@ -3802,18 +3752,14 @@ impl ReadOnlyRepos {
                     .map(|path| Ok(rule("Edit", &ruled(path)?, "**")))
                     .collect::<Result<_, String>>()?;
                 let literal = ClaudeSandboxPath::Literal;
-                let mut allow_write = vec![literal(settings_path(
-                    work_dir,
-                    work_dir,
-                    self.compact_paths,
-                )?)];
+                let mut allow_write = vec![literal(settings_path(work_dir)?)];
                 for root in &self.code_roots {
-                    allow_write.push(literal(self.settings_root(root, work_dir)?));
+                    allow_write.push(literal(self.settings_root(root)?));
                 }
                 let mut deny_write: Vec<ClaudeSandboxPath> = self
                     .roots
                     .iter()
-                    .map(|root| self.settings_root(root, work_dir).map(literal))
+                    .map(|root| self.settings_root(root).map(literal))
                     .collect::<Result<_, _>>()?;
                 let mut deny_read: Vec<ClaudeSandboxPath> = Vec::new();
                 // KT-2100 — a linked worktree's `.git` pointer names the repository Kronn and
@@ -3832,7 +3778,7 @@ impl ReadOnlyRepos {
                 // A granted project the launch does not open has no rule of its
                 // own: its directory is closed whole, secrets included.
                 for closed in &self.closed_roots {
-                    let root = self.settings_root(closed, work_dir)?;
+                    let root = self.settings_root(closed)?;
                     // Inside an opened project the file tools reach it too. A
                     // name no rule spells never gets here
                     // (`refuse_unspellable_closed_inside` refused the launch).
@@ -3877,14 +3823,9 @@ impl ReadOnlyRepos {
                         push_entry(&mut deny_read, path.clone());
                         push_entry(&mut deny_write, path);
                     }
-                    for path in executable_sandbox_paths(
-                        root,
-                        &settings_root,
-                        &self.code_hooks,
-                        work_dir,
-                        self.compact_paths,
-                        false,
-                    )? {
+                    for path in
+                        executable_sandbox_paths(root, &settings_root, &self.code_hooks, false)?
+                    {
                         push_entry(&mut deny_write, path);
                     }
                 }
@@ -3900,14 +3841,9 @@ impl ReadOnlyRepos {
                         push_entry(&mut deny_read, path.clone());
                         push_entry(&mut deny_write, path);
                     }
-                    for path in executable_sandbox_paths(
-                        work_dir,
-                        &settings_root,
-                        &own.hooks,
-                        work_dir,
-                        self.compact_paths,
-                        true,
-                    )? {
+                    for path in
+                        executable_sandbox_paths(work_dir, &settings_root, &own.hooks, true)?
+                    {
                         push_entry(&mut deny_write, path);
                     }
                     // The Git policy shared with Codex: a `.git` file stays closed,
@@ -3915,10 +3851,7 @@ impl ReadOnlyRepos {
                     for path in &own.git.closed {
                         // KT-2273 — spelled as itself, or the launch is refused.
                         let text = claude_rule_text(path)?;
-                        push_entry(
-                            &mut deny_write,
-                            literal(settings_path(path, work_dir, self.compact_paths)?),
-                        );
+                        push_entry(&mut deny_write, literal(settings_path(path)?));
                         for tool in ["Edit", "Write"] {
                             for suffix in ["", "/**"] {
                                 push_unique_string(&mut deny, format!("{tool}(/{text}{suffix})"));
@@ -3930,17 +3863,11 @@ impl ReadOnlyRepos {
                     // own `.git` and a linked worktree's Git directory read-only.
                     if cfg!(target_os = "linux") {
                         for git in &own.git.sealed {
-                            push_entry(
-                                &mut deny_write,
-                                literal(settings_path(git, work_dir, self.compact_paths)?),
-                            );
+                            push_entry(&mut deny_write, literal(settings_path(git)?));
                         }
                     } else {
                         for path in &own.git.writable {
-                            push_entry(
-                                &mut allow_write,
-                                literal(settings_path(path, work_dir, self.compact_paths)?),
-                            );
+                            push_entry(&mut allow_write, literal(settings_path(path)?));
                         }
                     }
                     if own.read_only {
@@ -5769,12 +5696,7 @@ mod tests {
         let allow = list(&settings["sandbox"]["filesystem"]["allowWrite"]);
         let deny_write = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
         let deny = list(&settings["permissions"]["deny"]);
-        // A sandbox path is written as `settings_path` writes it: absolute, or relative
-        // to the worktree once the absolute document would pass the inline budget. Which
-        // one depends on how long the temp folder's path is (a lane's lies deep inside
-        // the project's checkout), never on what is opened, so both forms are accepted.
-        let compact = policy.compact_paths;
-        let path = |p: PathBuf| settings_path(&p, &work, compact).unwrap();
+        let path = |p: PathBuf| settings_path(&p).unwrap();
         let opened = [
             common.join("objects"),
             gitdir.clone(),
@@ -5830,8 +5752,7 @@ mod tests {
         let detached =
             ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &work, &[]).unwrap();
         let settings = settings_of(&detached);
-        let compact = detached.compact_paths;
-        let path = |p: PathBuf| settings_path(&p, &work, compact).unwrap();
+        let path = |p: PathBuf| settings_path(&p).unwrap();
         let allow = list(&settings["sandbox"]["filesystem"]["allowWrite"]);
         assert_eq!(allow.contains(&path(common.join("objects"))), !linux);
         assert!(!allow.iter().any(|p| p.contains("/refs/")), "{allow:?}");
@@ -7154,16 +7075,13 @@ mod tests {
     // literal entry keeps its pattern characters.
     #[test]
     fn a_sandbox_list_path_with_a_control_character_is_refused() {
-        let work = Path::new("/w");
         for odd in ["/p/a\nb", "/p/a\tb", "/p/a\u{1b}[31mb"] {
-            let error = settings_path(Path::new(odd), work, false).unwrap_err();
+            let error = settings_path(Path::new(odd)).unwrap_err();
             assert!(error.contains("control character"), "{odd:?}: {error}");
             assert!(error.contains("sandbox lists, so"), "{error}");
         }
-        assert_eq!(
-            settings_path(Path::new("/p/a[b]*"), work, false).unwrap(),
-            "/p/a[b]*"
-        );
+        assert_eq!(settings_path(Path::new("/p/a[b]*")).unwrap(), "/p/a[b]*");
+        assert!(settings_path(Path::new("p/a")).is_err());
     }
 
     // KT-2273 (landing review 2) — a directory a rule names is checked as every

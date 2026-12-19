@@ -859,9 +859,7 @@ pub fn http_turn_record(
 mod tests {
     use super::*;
     #[cfg(unix)] // used only by tests that need VerifiedCheckout::verify, refused on Windows
-    use crate::agents::read_only_repos::{
-        ReadOnlyRepos, ROOM_SETTINGS_MAX_BYTES, SETTINGS_INLINE_MAX_BYTES,
-    };
+    use crate::agents::read_only_repos::{ReadOnlyRepos, ROOM_SETTINGS_MAX_BYTES};
 
     /// KT-2451 — a Claude Code the host cannot sandbox edits no project: its
     /// block says so for every grant instead of opening the checkout in words.
@@ -2370,7 +2368,7 @@ mod tests {
             .find(|arg| arg.starts_with('{'))
             .expect("the settings document");
         assert!(
-            settings_arg.len() <= SETTINGS_INLINE_MAX_BYTES,
+            settings_arg.len() <= ROOM_SETTINGS_MAX_BYTES,
             "{} bytes exceed the room-wide limit",
             settings_arg.len()
         );
@@ -2416,7 +2414,7 @@ mod tests {
             .find(|arg| arg.starts_with('{'))
             .expect("the settings document");
         assert!(
-            settings_arg.len() <= SETTINGS_INLINE_MAX_BYTES,
+            settings_arg.len() <= ROOM_SETTINGS_MAX_BYTES,
             "{} bytes exceed the shared room budget",
             settings_arg.len()
         );
@@ -2522,9 +2520,7 @@ mod tests {
                 "{tool} rule for app.env.production missing"
             );
         }
-        assert!(
-            args.iter().find(|a| a.starts_with('{')).unwrap().len() <= SETTINGS_INLINE_MAX_BYTES
-        );
+        assert!(args.iter().find(|a| a.starts_with('{')).unwrap().len() <= ROOM_SETTINGS_MAX_BYTES);
     }
 
     #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
@@ -3154,8 +3150,11 @@ mod tests {
         assert_eq!(distinct.len(), globs.len(), "{globs:?}");
         assert_eq!(!globs.is_empty(), cfg!(target_os = "macos"), "{globs:?}");
         assert!(paths <= SANDBOX_PATHS_MAX && bytes <= SANDBOX_PATH_BYTES_MAX);
-        // Nothing was dropped to make room: each opened project keeps its
-        // rules (paths relative to the working directory in an argument).
+        // Every path is absolute: Claude Code ignores a rule such as `Edit(../x/**)`.
+        let text = settings.to_string();
+        let relative = ["(../", "(./", "\"../", "\"./", "\".\""].map(|form| text.contains(form));
+        assert_eq!(relative, [false; 5], "a relative rule or sandbox path");
+        // Nothing was dropped to make room: each opened project keeps its rules.
         let has = |pointer: &str, start: &str, end: &str| {
             settings
                 .pointer(pointer)
