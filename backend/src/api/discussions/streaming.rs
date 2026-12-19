@@ -4627,7 +4627,7 @@ pub(super) async fn make_agent_stream_inner(
     let native_agent = runner::requires_explicit_full_access(&agent_type);
     let native_enabled = crate::core::config::saved_native_enabled(&agent_type);
     let mut access_level = None;
-    let mut level_unread = false;
+    let mut level_refusal = None;
     if (native_agent
         || matches!(
             agent_type,
@@ -4644,7 +4644,10 @@ pub(super) async fn make_agent_stream_inner(
         let own_overlaps = work_dir
             .as_deref()
             .is_none_or(crate::agents::read_only_repos::overlaps_protected_dir);
-        if !own_overlaps {
+        // A work dir that does not resolve opens nothing: the runner refuses it.
+        if own_overlaps && work_dir.is_some() {
+            level_refusal = Some(super::start_refusal::LevelRefusal::OverKronnData);
+        } else if !own_overlaps {
             // A native agent's switch is its enable: it never lifts its level.
             let (did, agent, switch_on) = (
                 discussion_id.clone(),
@@ -4660,14 +4663,47 @@ pub(super) async fn make_agent_stream_inner(
             {
                 Ok(level) => access_level = Some(level),
                 Err(error) => {
-                    level_unread = true;
+                    level_refusal = Some(super::start_refusal::LevelRefusal::Unread);
                     tracing::warn!(
                         discussion_id,
-                        "Unable to read the access level; the launch is held at Standard: {error}"
+                        "Unable to read the access level; the turn is refused: {error}"
                     )
                 }
             }
         }
+    }
+    // KT-2451 — no launch at a level nobody decided: the room reads why.
+    if let Some(refusal) = level_refusal {
+        let content = super::start_refusal::level_refusal_card(
+            refusal,
+            &disc.language,
+            disc_tier,
+            dispatch_job_id.as_deref(),
+        );
+        super::start_refusal::record_refusal_card(
+            &state,
+            super::start_refusal::RefusedStart {
+                discussion_id: &discussion_id,
+                agent_type: &agent_type,
+                model: disc_model.clone(),
+                tier: disc_tier,
+                dispatch_id: dispatch_job_id.as_deref(),
+                tracked_dispatch,
+                reply_to: dispatch_trigger_message_id.clone(),
+            },
+            content,
+        )
+        .await;
+        finish_tracked_preflight(&mut completion_tx, refusal.diagnostic());
+        let summary = refusal.summary(&disc.language);
+        let stream: SseStream = Box::pin(futures::stream::once(async move {
+            Ok::<_, Infallible>(
+                Event::default()
+                    .event("error")
+                    .data(serde_json::json!({ "error": summary }).to_string()),
+            )
+        }));
+        return Sse::new(prepend_initial_event(stream, initial_event.take()));
     }
     let own_access = access_level.as_ref().map(|level| {
         let own = crate::core::access::ProjectInput {
@@ -4689,7 +4725,6 @@ pub(super) async fn make_agent_stream_inner(
     // whether the switch lifts it; a work dir over Kronn's data never is lifted.
     let mut levelless_full = None;
     if own_confinement.is_none()
-        && !level_unread
         && !tool_free_judge
         && cli_task_worker_context.is_none()
         && matches!(
@@ -4717,12 +4752,11 @@ pub(super) async fn make_agent_stream_inner(
                 })
         });
     }
-    // No decision: a failed read is Standard, and a native agent's switch is only
-    // its enable, never Accès complet.
+    // No decision: a native agent's switch is only its enable, never Accès complet.
     let full_access = match (own_confinement, levelless_full) {
         (Some(confinement), _) => crate::agents::room_reach::launch_flags(confinement).0,
         (None, Some(lifted)) => lifted,
-        (None, None) if level_unread || native_agent => false,
+        (None, None) if native_agent => false,
         (None, None) => full_access,
     };
     // Kronn's Codex profile, or a native agent held to the broker's roots.
@@ -11410,3 +11444,7 @@ mod briefing_completion_tests;
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "streaming_access_record_tests.rs"]
 mod access_record_tests;
+
+#[cfg(all(test, feature = "full-tests", unix))]
+#[path = "streaming_level_refusal_tests.rs"]
+mod level_refusal_tests;

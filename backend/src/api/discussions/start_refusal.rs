@@ -480,6 +480,58 @@ pub fn quota_exhausted_card(
     )
 }
 
+/// Why a launch that reads its access level did not start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LevelRefusal {
+    /// The room's level could not be read.
+    Unread,
+    /// The work dir overlaps Kronn's data directory.
+    OverKronnData,
+}
+
+impl LevelRefusal {
+    /// One line for `last_error`.
+    pub fn diagnostic(self) -> &'static str {
+        match self {
+            Self::Unread => "access level unread before start",
+            Self::OverKronnData => "work dir overlaps the Kronn data directory",
+        }
+    }
+
+    /// What the room reads. It names no path.
+    pub fn summary(self, language: &str) -> &'static str {
+        match (language, self) {
+            ("fr", Self::Unread) => "Kronn n'a pas pu lire le niveau d'accès de cette room : le tour n'a pas démarré. Renvoyez le message.",
+            ("fr", Self::OverKronnData) => "Le dossier de ce projet chevauche le dossier de données de Kronn : Kronn n'y lance aucun agent.",
+            ("es", Self::Unread) => "Kronn no pudo leer el nivel de acceso de esta sala, así que el turno no empezó. Vuelve a enviar el mensaje.",
+            ("es", Self::OverKronnData) => "La carpeta de este proyecto se solapa con la carpeta de datos de Kronn, así que Kronn no inicia ningún agente en ella.",
+            ("zh", Self::Unread) => "Kronn 无法读取此房间的访问级别，因此本轮未启动。请重新发送消息。",
+            ("zh", Self::OverKronnData) => "此项目的文件夹与 Kronn 的数据文件夹重叠，因此 Kronn 不会在其中启动任何智能体。",
+            (_, Self::Unread) => "Kronn could not read this room's access level, so the turn did not start. Send the message again.",
+            (_, Self::OverKronnData) => "This project's folder overlaps Kronn's data folder, so Kronn starts no agent there.",
+        }
+    }
+}
+
+/// The card of a launch refused before its level decided anything. A retry
+/// can meet a readable level, never a folder that moved off Kronn's data.
+pub fn level_refusal_card(
+    refusal: LevelRefusal,
+    language: &str,
+    tier: ModelTier,
+    retry_dispatch_id: Option<&str>,
+) -> String {
+    card(
+        "agent_error",
+        None,
+        refusal.summary(language),
+        refusal.diagnostic(),
+        tier,
+        retry_dispatch_id.filter(|_| refusal == LevelRefusal::Unread),
+        None,
+    )
+}
+
 /// Who a refused start belongs to, for the System card it leaves.
 pub struct RefusedStart<'a> {
     pub discussion_id: &'a str,
