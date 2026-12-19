@@ -814,3 +814,11 @@ fn only_a_card_a_model_change_could_fix_offers_one() {
     ));
     assert_eq!(silent["model_change"], true, "{silent}");
 }
+
+/// The summary names the agent as Settings does, never its wire name.
+#[test]
+fn a_catalogue_refusal_names_the_agent_by_its_label() {
+    let failure = failure(ModelUnavailableReason::CliMissing, "install_cli");
+    let summary = preflight_refusal_summary(&AgentType::ClaudeCode, "fr", &failure);
+    assert!(summary.contains("pour Claude Code"), "{summary}");
+}

@@ -274,7 +274,7 @@ pub fn preflight_refusal_summary(
     language: &str,
     failure: &CatalogPreflightFailure,
 ) -> String {
-    let label = format!("{agent_type:?}");
+    let label = crate::agents::runner::agent_settings_label(agent_type);
     let model = failure.model_id.as_deref().unwrap_or("default");
     let why = refusal_phrase(language, failure.reason);
     let since = stamp(failure.last_checked_at);

@@ -1931,7 +1931,7 @@ fn agent_start_error_content(
     error: &str,
     retry_dispatch_id: Option<&str>,
 ) -> Option<String> {
-    let backend = format!("{agent_type:?}");
+    let backend = crate::agents::runner::agent_settings_label(agent_type);
     let status = agent_http_status(error);
     // A LiteLLM refusal that names the model — 404, or a 401/403 from the
     // proxy's own allow-list — is a verdict on the model, not on the request.
@@ -5172,9 +5172,10 @@ pub(super) async fn make_agent_stream_inner(
         super::start_refusal::unreachable_endpoint(&agent_type, external_endpoint, &http_endpoints)
             .await
     {
-        let label = external_http_runtime
-            .as_ref()
-            .map_or_else(|| format!("{agent_type:?}"), |r| r.display_name.clone());
+        let label = external_http_runtime.as_ref().map_or_else(
+            || crate::agents::runner::agent_settings_label(&agent_type).to_string(),
+            |r| r.display_name.clone(),
+        );
         let content = super::start_refusal::unreachable_card(
             &label,
             &disc.language,
@@ -7653,7 +7654,7 @@ fn auth_required_system_message(
     language: &str,
     setup_command: Option<&str>,
 ) -> DiscussionMessage {
-    let agent = format!("{agent_type:?}");
+    let agent = crate::agents::runner::agent_settings_label(agent_type);
     let setup = setup_command
         .map(|command| format!(" `{command}`"))
         .unwrap_or_default();
