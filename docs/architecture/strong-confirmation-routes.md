@@ -578,7 +578,7 @@ operations, not for everyday maintenance. `ALWAYS` is an explicit list: being in
 `is_destructive` (the local-or-token gate of `auth_allows`, unchanged) does not
 make a route ask. A test scans the route table of `lib.rs` and fails for any
 `is_destructive` route that is neither protected nor listed as open on purpose, so
-a new route has to be classified. [src: file: backend/src/core/strong_confirm_tests.rs:331-358#every_destructive_route_is_classified_on_purpose]
+a new route has to be classified. [src: file: backend/src/core/strong_confirm_tests.rs:358-385#every_destructive_route_is_classified_on_purpose]
 
 **Which deletions ask.** Only an irreversible loss of
 value, by an explicit list (`SENSITIVE_DELETES`), not "every `DELETE`":
@@ -628,7 +628,7 @@ Checked safe and left alone: `GET /api/config/tokens` (masked),
 `POST /api/projects/{id}/remap-path` refuse a path inside the Kronn data
 directory, equal to it, or containing it (symlinks resolved), because a project's
 commands (`projects/git.rs`, `disc_git.rs`) would otherwise read the vault from
-there. [src: file: backend/src/core/strong_confirm.rs:354-357#overlaps_data_dir]
+there. [src: file: backend/src/core/strong_confirm.rs:374-377#overlaps_data_dir]
 
 Out of scope on purpose: plugin sync writes decrypted MCP env into
 `<project>/.mcp.json`. Agents need those values to run their MCP servers; a

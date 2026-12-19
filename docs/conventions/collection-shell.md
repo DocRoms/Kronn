@@ -195,7 +195,7 @@ alone is not an edit: it changes no `updated_at`, journals no task event and
 syncs no plugin file. Nothing is kept in the browser or the UI preferences, so a
 filtered or paginated list cannot lose a favorite, and a deleted object takes
 its favorite with it.
-[src: file: backend/src/api/projects/crud.rs:105-123#update_project]
+[src: file: backend/src/api/projects/crud.rs:123-141#update_project]
 [src: file: frontend/src/lib/uiPreferences.ts:65-67#SYNCED_PREFIXES]
 
 `useObjectPins` turns the star at once, saves, and follows the list once it
