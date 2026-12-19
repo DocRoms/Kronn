@@ -1,7 +1,7 @@
 // 0.8.8 — render the files a user pinned to a message (Option B per-message
 // attachments). Images become thumbnails fetched as auth'd blobs (an `<img
 // src>` can't carry the auth header, so we fetch → object URL → revoke on
-// unmount). Disk-backed text opens an escaped, bounded preview; unsupported
+// unmount). Disk-backed text opens a bounded preview; unsupported
 // files remain filename chips. Lives in its own file so the lifecycle is testable in
 // isolation from the heavy MessageBubble.
 import { newTabClickProps } from '../lib/newTabNavigation';
@@ -581,6 +581,7 @@ export function MessageAttachments({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') setSelectedId(null);
       if (event.key === 'ArrowLeft') moveSelection(-1);
       if (event.key === 'ArrowRight') moveSelection(1);

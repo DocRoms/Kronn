@@ -22,6 +22,15 @@
   border-radius: var(--kr-radius-pill);
 }
 
+.ui-status-badge[data-size="sm"] {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  padding: var(--kr-sp-1) var(--kr-sp-3);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .ui-status-badge[data-tone="success"] { --ui-status-rgb: var(--kr-success-rgb); --ui-status-colour: var(--kr-status-success); }
 .ui-status-badge[data-tone="warning"] { --ui-status-rgb: var(--kr-warning-rgb); --ui-status-colour: var(--kr-status-warning); }
 .ui-status-badge[data-tone="danger"] { --ui-status-rgb: var(--kr-danger-rgb); --ui-status-colour: var(--kr-status-danger); }

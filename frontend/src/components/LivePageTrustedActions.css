@@ -12,7 +12,6 @@
 .live-page-trusted-actions ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .live-page-trusted-actions li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .live-page-trusted-actions__name { color: var(--kr-text-secondary); overflow-wrap: anywhere; }
-.live-page-trusted-actions__name code { color: var(--kr-text-muted); }
 .live-page-trusted-actions button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border: 1px solid var(--kr-border-medium); border-radius: 6px; background: var(--kr-bg-surface); color: var(--kr-text-secondary); font-size: 11px; cursor: pointer; }
 .live-page-trusted-actions button:hover { border-color: rgba(var(--kr-accent-rgb), .45); background: var(--kr-bg-hover); }
 .live-page-trusted-actions button:focus-visible,

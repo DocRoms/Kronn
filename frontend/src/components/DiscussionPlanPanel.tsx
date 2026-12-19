@@ -46,6 +46,8 @@ import { ExtendReviewRoundsForm } from './ExtendReviewRoundsForm';
 import { TaskLaunchDialog } from './TaskLaunchDialog';
 import { campaignForTask } from '../lib/roomCampaigns';
 import { orchestrationResolution } from './taskLaunchResolution';
+import { useTaskWorkers } from '../hooks/useTaskWorkers';
+import { TaskWorkerRoute } from './TaskWorkerRoute';
 import { AgentSwitchPicker } from './AgentSwitchPicker';
 import { ModelCatalogPicker } from './ModelCatalogPicker';
 import type {
@@ -139,6 +141,7 @@ export function DiscussionPlanPanel({
   const [reassignOpen, setReassignOpen] = useState(false);
   const [extendOpen, setExtendOpen] = useState(false);
   const [reassignAgent, setReassignAgent] = useState<AgentType>('Codex');
+  const [reassignSession, setReassignSession] = useState<number | null>(null);
   const [reassignModel, setReassignModel] = useState('');
   const selectedTaskIdRef = useRef<string | null>(initialPanelState.selectedTaskId);
 
@@ -411,6 +414,7 @@ export function DiscussionPlanPanel({
   const openReassign = () => {
     const execution = executionDetail?.lineage.execution;
     setReassignAgent((execution?.worker_agent_type as AgentType | null) ?? discussion?.agent ?? 'Codex');
+    setReassignSession(execution?.worker_cli_session_id ?? null);
     setReassignModel(execution?.worker_model ?? '');
     setReassignOpen(true);
   };
@@ -445,26 +449,28 @@ export function DiscussionPlanPanel({
       && Boolean(approvalEvidence[item.id]?.trim())
     ));
 
+  const reassignWorkers = useTaskWorkers(
+    reassignOpen ? discussionId : null, selectedCampaign?.run.project_id ?? null,
+    selectedCampaign?.run.allowed_agents, reassignAgent, reassignSession, reassignModel,
+  );
   const reassignSelectedExecution = () => {
     const execution = executionDetail?.lineage.execution;
-    if (!execution) return;
+    const target = reassignWorkers.target;
+    if (!execution || !target) return;
     void runExecutionAction('reassign', () => orchestration.reassignExecution(
       execution.id,
       {
-        target: { kind: 'agent', agent_type: reassignAgent },
-        model: reassignModel.trim() || null,
+        target,
+        model: reassignSession === null ? reassignModel.trim() || null : null,
         profile_id: null,
       },
       'Réassignation demandée depuis le panneau d’orchestration',
     ));
   };
-  const reassignAgents = useMemo(() => Array.from(new Set([
-    ...(selectedCampaign?.run.allowed_agents ?? []),
-    discussion?.agent ?? 'Codex',
-  ])), [selectedCampaign?.run.allowed_agents, discussion?.agent]);
   const selectReassignAgent = async (next: AgentType) => {
     if (next === reassignAgent) return;
     setReassignAgent(next);
+    setReassignSession(null);
     // A model override is target-scoped, so retain it until an explicit
     // target change and clear it exactly when that change occurs.
     setReassignModel('');
@@ -1136,7 +1142,9 @@ export function DiscussionPlanPanel({
                 {selectedCandidate && !selectedCandidate.launchable && (
                   <ul className="orch-campaign-reasons" role="status">
                     {selectedCandidate.reasons.map(reason => (
-                      <li key={reason.code}>{reason.detail}</li>
+                      <li key={reason.code}>{reason.code === 'cli_concurrency_limit' && selectedCampaign
+                        ? t('orch.config.cliLimit', selectedCampaign.run.max_cli_concurrent_executions)
+                        : reason.detail}</li>
                     ))}
                   </ul>
                 )}
@@ -1254,24 +1262,28 @@ export function DiscussionPlanPanel({
                 <div className="orch-launch-catalogue-field">
                   <AgentSwitchPicker
                     currentAgent={reassignAgent}
-                    availableAgents={reassignAgents}
+                    availableAgents={reassignWorkers.agents}
                     onChange={selectReassignAgent}
                     disabled={Boolean(actionBusy)}
                     title={t('orch.config.agent')}
                     ariaLabel={t('orch.config.agent')}
                   />
                 </div>
-                <div className="orch-launch-catalogue-field">
-                  <ModelCatalogPicker
-                    agent={reassignAgent}
-                    value={reassignModel}
-                    onChange={setReassignModel}
-                    disabled={Boolean(actionBusy)}
-                  />
-                </div>
+                <TaskWorkerRoute workers={reassignWorkers} session={reassignSession} disabled={Boolean(actionBusy)}
+                  onChange={id => { setReassignSession(id); setReassignModel(''); }} />
+                {reassignSession === null && (reassignWorkers.loading || reassignWorkers.native) && (
+                  <div className="orch-launch-catalogue-field">
+                    <ModelCatalogPicker
+                      agent={reassignAgent}
+                      value={reassignModel}
+                      onChange={setReassignModel}
+                      disabled={Boolean(actionBusy)}
+                    />
+                  </div>
+                )}
                 <div>
                   <button type="button" onClick={() => setReassignOpen(false)} disabled={Boolean(actionBusy)}>{t('common.cancel')}</button>
-                  <Button disabled={Boolean(actionBusy)} onClick={reassignSelectedExecution}>
+                  <Button disabled={Boolean(actionBusy) || !reassignWorkers.target} onClick={reassignSelectedExecution}>
                     {t('orch.exec.reassign')}
                   </Button>
                 </div>
@@ -1429,6 +1441,7 @@ export function DiscussionPlanPanel({
         projectName={launchElsewhere ? launchTarget.project?.project_name ?? null : null}
         taskReference={launchTaskReference ?? ''}
         defaultAgent={discussion?.agent ?? 'Codex'}
+        room={discussion}
         defaultBranch={launchElsewhere ? null : launchWorkspaces[0]?.branch ?? 'main'}
         workspaces={launchWorkspaces}
         campaign={launchTarget.campaign}

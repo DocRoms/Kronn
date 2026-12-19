@@ -615,10 +615,14 @@ pub async fn revalidate_audit_route(
             return sse_refusal(payload);
         }
     }
-    super::revalidate::revalidate_audit(
+    let opener = bridge
+        .as_deref()
+        .map(crate::db::trust::TrustOrigin::from_caller);
+    super::revalidate::revalidate_audit_opened(
         axum::extract::State(state),
         axum::extract::Path(id),
         axum::Json(req),
+        opener,
     )
     .await
 }
@@ -959,6 +963,7 @@ mod tests {
             model: None,
             lint_report: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
         };
         crate::db::discussions::insert_message(conn, discussion, &msg).unwrap();

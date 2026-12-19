@@ -47,6 +47,20 @@ const paint = (props: Partial<React.ComponentProps<typeof FolderPicker>> = {}) =
 afterEach(() => { cleanup(); vi.clearAllMocks(); isTauriRuntime.mockReturnValue(false); });
 
 describe('FolderPicker', () => {
+  // KT-2335 — the add-project modal reuses the picker for its one folder.
+  it('picks one folder for a project, the latest choice replacing the earlier one', async () => {
+    vi.mocked(setupApi.browse).mockResolvedValue(listing());
+    const onConfirm = vi.fn();
+    paint({ onConfirm, single: true });
+    expect(await screen.findByRole('dialog', { name: 'Choisissez le dossier du projet' })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('radio', { name: 'Sélectionner agaches' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Sélectionner depot' }));
+    expect(screen.getByRole('radio', { name: 'Sélectionner agaches' })).not.toBeChecked();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    await userEvent.click(screen.getByText('Utiliser ce dossier'));
+    expect(onConfirm).toHaveBeenCalledWith(['/workspace/git/depot']);
+  });
+
   it('can select a mounted repository root without selecting one of its children', async () => {
     vi.mocked(setupApi.browse).mockResolvedValue(listing({ path: '/workspace', parent: null, entries: [] }));
     const onConfirm = vi.fn();

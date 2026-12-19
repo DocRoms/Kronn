@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setStorageWriteListener } from '../../../lib/safeStorage';
 import {
   clearTourProgress,
   loadTourProgress,
@@ -10,6 +11,10 @@ const STEPS = ['welcome', 'projects', 'discussion', 'automation'];
 
 beforeEach(() => {
   localStorage.clear();
+});
+
+afterEach(() => {
+  setStorageWriteListener(null);
 });
 
 describe('guided-tour progress', () => {
@@ -108,5 +113,17 @@ describe('guided-tour progress', () => {
     expect(localStorage.getItem(TOUR_PROGRESS_KEYS.current)).toBeNull();
     expect(localStorage.getItem(TOUR_PROGRESS_KEYS.legacyCompleted)).toBeNull();
     expect(localStorage.getItem(TOUR_PROGRESS_KEYS.legacyStep)).toBeNull();
+  });
+
+  // KT-2335 — progress is a synced preference: a write the mirror does not hear
+  // reaches the server only at its next periodic check.
+  it('tells the server mirror about every progress write', () => {
+    const heard = vi.fn();
+    setStorageWriteListener(heard);
+    saveTourProgress(STEPS, ['welcome'], 'projects');
+    expect(heard).toHaveBeenCalledWith(TOUR_PROGRESS_KEYS.current);
+    heard.mockClear();
+    clearTourProgress();
+    expect(heard).toHaveBeenCalledWith(TOUR_PROGRESS_KEYS.current);
   });
 });

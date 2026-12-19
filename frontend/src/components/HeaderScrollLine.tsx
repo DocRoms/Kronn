@@ -8,15 +8,16 @@ import './HeaderScrollLine.css';
 
 export interface HeaderScrollLineProps {
   children: ReactNode;
+  start?: ReactNode;
   className?: string;
 }
 
 /**
  * KT-1936 review round 2 — the room header's agent line (owner decision
  * 2026-11-20, option A): ONE line that scrolls sideways when its content does
- * not fit. The main agent's trigger comes first, so it is the first thing read;
- * the participant chips, the scope and the trust chips follow it in the
- * scroller. The end slot is pinned at the right, outside what scrolls: the
+ * not fit. A fixed start slot holds the access chip under the title. The
+ * scrolling track begins with the main agent, followed by participants.
+ * The end slot is pinned at the right, outside what scrolls: the
  * participants strip renders its « +N » counter there, so the way to the full
  * list stays in view. The right edge fades while something lies past it.
  *
@@ -24,7 +25,7 @@ export interface HeaderScrollLineProps {
  * sideways here, its lines and pages counted in pixels) and by keyboard (the browser scrolls a focused control into
  * view). The line never wraps and keeps the header's height.
  */
-export function HeaderScrollLine({ children, className }: HeaderScrollLineProps) {
+export function HeaderScrollLine({ children, start, className }: HeaderScrollLineProps) {
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [end, setEnd] = useState<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -79,6 +80,7 @@ export function HeaderScrollLine({ children, className }: HeaderScrollLineProps)
       data-fade-end={fadeEnd || undefined}
       data-testid="header-scroll-line"
     >
+      {start}
       <div ref={attachScroller} className="kr-header-line-scroller" data-testid="header-scroll-line-scroller">
         <div ref={trackRef} className="kr-header-line-track">
           <HeaderScrollLineContext.Provider value={slots}>{children}</HeaderScrollLineContext.Provider>

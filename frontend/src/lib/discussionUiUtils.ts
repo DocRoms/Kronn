@@ -25,3 +25,16 @@ export function unseenBasis(
   }
   return discussion.message_count ?? 0;
 }
+
+/** A composed id (`kronn-publish:<room>:<fingerprint>`) shows its last part
+ *  that reads as an id (8+ characters, a digit or hex only), not a kind or a
+ *  state word; one made of short parts only (`delivery-summary:exec-1:0`)
+ *  shows them whole. */
+export function messageShortLabel(id: string): string {
+  const [, ...after] = id.split(':');
+  const parts = [...after].reverse();
+  const own = parts.find(part => part.length >= 8 && (/\d/.test(part) || /^[0-9a-f-]+$/i.test(part)))
+    ?? parts.find(part => part.length >= 8);
+  if (own) return `#${own.slice(0, 8)}`;
+  return after.length ? `#${after.join(':')}` : `#${id.slice(0, 8)}`;
+}

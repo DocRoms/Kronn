@@ -58,6 +58,8 @@ export const SYNCED_KEYS: readonly string[] = [
   'kronn:githubUpgradeNoticeDismissed',
   // KT-2291 — projects whose « no validated AI audit » notice was closed (`lib/unauditedNotice.ts`).
   'kronn:unauditedNoticeDismissed',
+  // S7 — the shipped Todo board kept over (`DefaultTodoOffer`).
+  'kronn:defaultTodoUpdateKept',
 ];
 
 // KT-1894 — `kronn:collection-view:<page>`: a list's filters and sort (`useCollectionView`).

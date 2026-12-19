@@ -20,10 +20,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // thin fixture would otherwise fail inside the real card and say nothing about
 // positioning.
 vi.mock('../LivePageActionCard', () => ({
-  LivePageActionCard: ({ skin }: { skin?: Record<string, string> | null }) => (
-    <div data-testid="card" data-skin={JSON.stringify(skin ?? {})} />
+  LivePageActionCard: ({ skin, outcomeUnknown }: { skin?: Record<string, string> | null; outcomeUnknown?: boolean }) => (
+    <div data-testid="card" data-skin={JSON.stringify(skin ?? {})} data-outcome-unknown={String(Boolean(outcomeUnknown))} />
   ),
 }));
+// The French dictionary itself, interpolated as the app does.
+vi.mock('../../lib/I18nContext', async () => {
+  const { dictionaries } = await import('../../lib/i18n/testing');
+  const fr: Record<string, string> = dictionaries.fr;
+  const t = (key: string, ...args: (string | number)[]) =>
+    args.reduce<string>((text, arg, i) => text.split(`{${i}}`).join(String(arg)), fr[key] ?? key);
+  return { useT: () => ({ t, tp: t, locale: 'fr' }) };
+});
 import { readFileSync } from 'node:fs';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { LivePageActionOverlay } from '../LivePageActionOverlay';
@@ -143,6 +151,40 @@ describe('LivePageActionOverlay', () => {
     expect(onChanged).toHaveBeenCalledWith(previous, 1);
   });
 
+  // KT-1516 — the row's last launch, refused at its workflow's run limit, reads as not started.
+  it('names a previous launch refused at the run limit as not started', () => {
+    const previous = {
+      id: 'launch-1', state: 'preflight_failed', diagnostic_code: 'concurrency_limit_reached',
+    } as unknown as LivePageAction;
+    render(
+      <LivePageActionOverlay
+        active={{ ...activeAt(8), previous }}
+        action={action}
+        onChanged={() => {}}
+        onClose={() => {}}
+        onOpenDiscussion={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('page-action-overlay-previous')).toHaveTextContent('Dernier lancement : Non lancé — voir');
+  });
+
+  // KT-1516 — the close button sits over the top right corner: a notice there
+  // keeps clear of it, as the previous-launch link does.
+  it('keeps the notices clear of the close button', () => {
+    const rule = (selector: string) => {
+      const start = CSS.indexOf(`${selector} {`);
+      return CSS.slice(start, CSS.indexOf('}', start));
+    };
+    const px = (block: string, property: string) =>
+      Number(new RegExp(`\\n\\s*${property}:\\s*(\\d+)px`).exec(block)?.[1]);
+    const close = rule('.live-page-action-overlay__close');
+    const covered = px(close, 'inset-inline-end') + px(close, 'width');
+    const rightMargin = (selector: string) => Number(/\n\s*margin:\s*\S+\s+(\d+)px/.exec(rule(selector))?.[1]);
+    expect(covered).toBeGreaterThan(0);
+    expect(rightMargin('.live-page-action-overlay__previous')).toBeGreaterThan(covered);
+    expect(rightMargin('.live-page-action-overlay__trust-notice')).toBeGreaterThan(covered);
+  });
+
   it('shows no previous-launch link on a running card', () => {
     const previous = { id: 'launch-1', state: 'succeeded' } as unknown as LivePageAction;
     render(
@@ -155,6 +197,43 @@ describe('LivePageActionOverlay', () => {
       />,
     );
     expect(screen.queryByTestId('page-action-overlay-previous')).toBeNull();
+  });
+
+  // KT-1516 — a trusted launch whose result is unknown opens on that, not on a refusal.
+  it('says a launch result is unknown and where to check it', () => {
+    const coder = { ...action, target_name: 'Coder' } as unknown as LivePageAction;
+    render(
+      <LivePageActionOverlay
+        active={{ ...activeAt(8), outcomeUnknown: true }}
+        action={coder}
+        onChanged={() => {}}
+        onClose={() => {}}
+        onOpenDiscussion={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('page-action-outcome-unknown')).toHaveTextContent(
+      'Kronn n’a pas pu confirmer si cette action a démarré un run. Elle n’a pas été relancée : vérifiez les runs du workflow « Coder » avant de la relancer.',
+    );
+    expect(screen.getByRole('alert')).toBe(screen.getByTestId('page-action-outcome-unknown'));
+    expect(screen.queryByTestId('page-action-trust-notice')).toBeNull();
+    expect(screen.getByTestId('card')).toHaveAttribute('data-outcome-unknown', 'true');
+  });
+
+  // KT-1516 — once the reader acted on the card, it shows that launch, not the old doubt.
+  it('drops the unknown result once the card shows a launch', () => {
+    const coder = { ...action, target_name: 'Coder' } as unknown as LivePageAction;
+    const launched = { ...coder, id: 'page-launch:2', state: 'running' } as unknown as LivePageAction;
+    render(
+      <LivePageActionOverlay
+        active={{ ...activeAt(8), outcomeUnknown: true, card: launched }}
+        action={launched}
+        onChanged={() => {}}
+        onClose={() => {}}
+        onOpenDiscussion={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('page-action-outcome-unknown')).toBeNull();
+    expect(screen.getByTestId('card')).toHaveAttribute('data-outcome-unknown', 'false');
   });
 });
 

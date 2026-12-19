@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { CopyIdPill } from './CopyIdPill';
 import { Button } from './ui/Button';
+import { CopyButton } from './ui/CopyButton';
 import { DetailHeader } from './ui/DetailHeader';
 import { Dialog } from './ui/Dialog';
 import { StatusBadge } from './ui/StatusBadge';
@@ -71,8 +72,9 @@ import { ProjectRepositoryResourcesPanel } from './ProjectRepositoryResourcesPan
 import { rememberProjectRepositoryResourcesTab } from '../lib/projectRepositoryResourcesTab';
 import { DocStateSummary } from './DocStateSummary';
 import { docStateNeedsAttention, type DocStateCounts } from './docState';
-import { PAGE_PATHS, PROJECT_VIEWS, discussionPath, projectPath, type ProjectLocation, type ProjectView } from '../lib/routes';
+import { PAGE_PATHS, PROJECT_VIEWS, discussionPath, pluginsPath, projectPath, type ProjectLocation, type ProjectView } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 type ProjectDetailView = ProjectView;
 
@@ -734,6 +736,12 @@ export function ProjectCard({
   const briefingDefaults = !!proj.briefing_notes?.includes('kronn:briefing-defaults');
   const projMcps = mcpConfigs.filter(c => c.is_global || c.project_ids.includes(proj.id));
   const projWorkflows = workflows.filter(w => w.project_id === proj.id);
+  const skillCount = (proj.default_skill_ids ?? []).length;
+  const techDebtCount = proj.tech_debt_count ?? 0;
+  // Drift exists only once audited (useProjectDrift): until it answers, the tile names the docs instead of claiming none.
+  const staleCount = driftStatus
+    ? driftStatus.stale_sections.length
+    : (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? null : 0;
   const contextDrift = contextAudit?.drift;
   const contextGrowthCount = contextDrift?.paid_agent_growth.length ?? 0;
   const contextBrokenRouteCount = contextDrift?.newly_broken_routes.length ?? 0;
@@ -754,6 +762,7 @@ export function ProjectCard({
   const mcpSyncTone = proj.mcp_sync_report?.status === 'Written' || proj.mcp_sync_report?.status === 'Unchanged'
     ? 'success'
     : proj.mcp_sync_report?.status === 'ReadOnly' || proj.mcp_sync_report?.status === 'MissingSecrets'
+      || proj.mcp_sync_report?.status === 'NameClash'
       ? 'warning'
       : 'error';
   // 0.8.2 — Tracker-MCP hint. The audit Phase 3 + AutoPilot workflow get
@@ -783,7 +792,13 @@ export function ProjectCard({
   const closeDeleteDialog = () => { setDeleteConfirmId(null); setDeleteConfirmInput(''); };
 
   const handleDeleteProject = async (id: string, hard: boolean) => {
-    await projectsApi.delete(id, hard);
+    try {
+      await projectsApi.delete(id, hard);
+    } catch (e) {
+      // A declined code deletes nothing: the dialog stays open, with no error.
+      if (!isStrongDeclined(e)) toast(t('collection.deleteError', userError(e)), 'error');
+      return;
+    }
     setDeleteConfirmId(null);
     setDeleteConfirmInput('');
     onRefetch();
@@ -1573,6 +1588,24 @@ export function ProjectCard({
   // tab whose own main action takes that place.
   const headerAuditSolid = !TABS_WITH_OWN_PRIMARY.has(detailView);
 
+  const headerStatuses = (
+    <>
+      <StatusBadge
+        className="project-detail-status"
+        data-testid={auditActive ? 'project-audit-progress' : undefined}
+        tone={HEADER_STATUS_TONES[auditHeaderStatus.tone]}
+        icon={auditHeaderStatus.icon}
+      >
+        {auditHeaderStatus.label}
+        {auditActive && ` ${auditStep}/${auditTotalSteps}`}
+      </StatusBadge>
+      <DocStateSummary
+        counts={docStateCounts}
+        onOpen={() => (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? setVerifyDocsOpen(true) : openAuditView()}
+      />
+    </>
+  );
+
   const auditHeaderDetails = (
     <div className="project-audit-details-content">
       {dockerRunning && (
@@ -1632,15 +1665,16 @@ export function ProjectCard({
                 <Loader2 size={13} className="spin text-accent" aria-label={t('audit.activityInProgress')} />
               )}
             </>}
-            status={(
-              <span className="project-detail-status" data-testid={auditActive ? 'project-audit-progress' : undefined}>
-                <StatusBadge tone={HEADER_STATUS_TONES[auditHeaderStatus.tone]} icon={auditHeaderStatus.icon}>
-                  {auditHeaderStatus.label}
-                  {auditActive && ` ${auditStep}/${auditTotalSteps}`}
-                </StatusBadge>
+            status={headerStatuses}
+            description={(
+              <span className="project-detail-path">
+                {/* The isolated LTR run keeps the path's slashes in place inside the RTL box that cuts it from the start. */}
+                <span className="project-detail-path-text" title={proj.path} data-testid="project-detail-path">
+                  <span dir="ltr">{proj.path}</span>
+                </span>
+                <CopyButton text={proj.path} label={t('projects.master.copyPath')} size="sm" />
               </span>
             )}
-            description={<span className="project-detail-path" title={proj.path}>{proj.path}</span>}
             primaryAction={(
               <Button
                 variant={headerAuditSolid ? 'primary' : 'neutral'}
@@ -1651,13 +1685,6 @@ export function ProjectCard({
                 {primaryAuditAction.label}
               </Button>
             )}
-            secondaryActions={[
-              <DocStateSummary
-                key="doc-state"
-                counts={docStateCounts}
-                onOpen={() => (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? setVerifyDocsOpen(true) : openAuditView()}
-              />,
-            ]}
             details={sidePanel.details}
             menu={{
               items: [{
@@ -1806,10 +1833,7 @@ export function ProjectCard({
                 />
               )}
             </span>
-            <span className="project-status-chip" data-tone={auditHeaderStatus.tone}>
-              {auditHeaderStatus.icon} {auditHeaderStatus.label}
-              {auditActive && ` ${auditStep}/${auditTotalSteps}`}
-            </span>
+            {headerStatuses}
             <Button
               variant="primary"
               size="sm"
@@ -1820,10 +1844,6 @@ export function ProjectCard({
             >
               {primaryAuditAction.label}
             </Button>
-            <DocStateSummary
-              counts={docStateCounts}
-              onOpen={() => (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? setVerifyDocsOpen(true) : openAuditView()}
-            />
             <details
               className="project-audit-details"
               onClick={event => event.stopPropagation()}
@@ -2361,46 +2381,39 @@ export function ProjectCard({
                 projectId={proj.id}
                 enabled={detailMode && isOpen && detailView === 'overview' && proj.path_exists !== false}
               />
-              <div className="project-overview-grid">
+              {/* KT-2321 — every tile is a count and its noun (« Aucune … » at zero). The views
+                  with nothing to count (audit, docs, code) are the tab bar's: no tile repeats them. */}
+              <div className="project-overview-grid" data-testid="project-overview-tiles">
                 <button type="button" {...newTabClickProps(projectPath(proj.id, { view: 'discussions' }))} onClick={() => selectDetailView('discussions')}>
                   <MessageSquare size={16} />
-                  <strong>{projDiscussions.length}</strong>
-                  <span>{t('projects.master.tab.discussions')}</span>
+                  <strong>
+                    {projDiscussions.length === 0
+                      ? t('projects.master.overview.tile.discussions.none')
+                      : tp('projects.master.overview.tile.discussions', projDiscussions.length)}
+                  </strong>
                 </button>
                 <button type="button" {...newTabClickProps(projectPath(proj.id, { view: 'tasks' }))} onClick={() => selectDetailView('tasks')}>
                   <ListTodo size={16} />
-                  <strong>{t('projects.master.overview.browse')}</strong>
-                  <span>{t('projects.master.tab.tasks')}</span>
-                </button>
-                <button type="button" {...newTabClickProps(projectPath(proj.id, { view: 'audit' }))} onClick={() => selectDetailView('audit')}>
-                  <Cpu size={16} />
                   <strong>
-                    {proj.audit_status === 'Validated'
-                      ? t('projects.status.valid')
-                      : proj.audit_status === 'Audited'
-                        ? t('projects.status.auditOk')
-                        : proj.audit_status === 'Bootstrapped'
-                          ? t('projects.status.bootstrapped')
-                          : proj.audit_status === 'TemplateInstalled'
-                            ? t('projects.status.template')
-                            : t('projects.status.none')}
+                    {projectTaskCount === null
+                      ? t('projects.master.tab.tasks')
+                      : projectTaskCount === 0
+                        ? t('projects.master.overview.tile.tasks.none')
+                        : tp('projects.master.overview.tile.tasks', projectTaskCount)}
                   </strong>
-                  <span>{t('projects.master.tab.audit')}</span>
                 </button>
-                <button type="button" {...newTabClickProps(projectPath(proj.id, { view: 'docs' }))} onClick={() => selectDetailView('docs')}>
-                  <BookOpen size={16} />
-                  <strong>{t('projects.master.overview.browse')}</strong>
-                  <span>{t('projects.master.tab.docs')}</span>
-                </button>
-                <button type="button" {...newTabClickProps(projectPath(proj.id, { view: 'code' }))} onClick={() => selectDetailView('code')}>
-                  <Code2 size={16} />
-                  <strong>{t('projects.master.overview.browse')}</strong>
-                  <span>{t('projects.master.tab.code')}</span>
-                </button>
-                <button type="button" onClick={() => onNavigate('mcps')}>
+                <button
+                  type="button"
+                  {...newTabClickProps(pluginsPath(proj.id))}
+                  onClick={() => onNavigate(`mcps-project:${proj.id}`)}
+                  data-testid="project-linked-mcps"
+                >
                   <Puzzle size={16} />
-                  <strong>{projMcps.length}</strong>
-                  <span>{t('projects.master.overview.linkedMcps')}</span>
+                  <strong>
+                    {projMcps.length === 0
+                      ? t('projects.master.overview.tile.plugins.none')
+                      : tp('projects.master.overview.tile.plugins', projMcps.length)}
+                  </strong>
                 </button>
                 <button type="button" onClick={() => {
                   rememberProjectRepositoryResourcesTab('automation');
@@ -2408,8 +2421,11 @@ export function ProjectCard({
                   selectDetailView('resources');
                 }}>
                   <Workflow size={16} />
-                  <strong>{projWorkflows.length}</strong>
-                  <span>{t('projects.workflows')}</span>
+                  <strong>
+                    {projWorkflows.length === 0
+                      ? t('projects.master.overview.tile.workflows.none')
+                      : tp('projects.master.overview.tile.workflows', projWorkflows.length)}
+                  </strong>
                 </button>
                 <button type="button" onClick={() => {
                   // The skills that apply, with their origin (KT-1924).
@@ -2418,26 +2434,42 @@ export function ProjectCard({
                   selectDetailView('resources');
                 }}>
                   <Zap size={16} />
-                  <strong>{(proj.default_skill_ids ?? []).length}</strong>
-                  <span>{t('projects.skills')}</span>
+                  <strong>
+                    {skillCount === 0
+                      ? t('projects.master.overview.tile.skills.none')
+                      : tp('projects.master.overview.tile.skills', skillCount)}
+                  </strong>
                 </button>
                 <button
                   type="button"
-                  data-tone={(proj.tech_debt_count ?? 0) > 0 ? 'warning' : 'success'}
+                  data-tone={techDebtCount > 0 ? 'warning' : undefined}
                   onClick={() => {
                     selectDetailView('docs');
                     setExpandedTab('docAi');
-                    if ((proj.tech_debt_count ?? 0) > 0) setDocDeepLink('docs/tech-debt');
+                    if (techDebtCount > 0) setDocDeepLink('docs/tech-debt');
                   }}
                 >
                   <AlertTriangle size={16} />
-                  <strong>{proj.tech_debt_count ?? 0}</strong>
-                  <span>{t('projects.master.sort.techDebt')}</span>
+                  <strong>
+                    {techDebtCount === 0
+                      ? t('projects.master.overview.tile.techDebt.none')
+                      : tp('projects.master.overview.tile.techDebt', techDebtCount)}
+                  </strong>
                 </button>
-                <button type="button" {...newTabClickProps(projectPath(proj.id, { view: 'audit' }))} onClick={() => selectDetailView('audit')}>
+                <button
+                  type="button"
+                  data-tone={(staleCount ?? 0) > 0 ? 'warning' : undefined}
+                  {...newTabClickProps(projectPath(proj.id, { view: 'audit' }))}
+                  onClick={() => selectDetailView('audit')}
+                >
                   <RefreshCw size={16} />
-                  <strong>{driftStatus?.stale_sections.length ?? 0}</strong>
-                  <span>{t('projects.master.overview.stale')}</span>
+                  <strong>
+                    {staleCount === null
+                      ? t('projects.master.overview.stale')
+                      : staleCount === 0
+                        ? t('projects.master.overview.tile.stale.none')
+                        : tp('projects.master.overview.tile.stale', staleCount)}
+                  </strong>
                 </button>
               </div>
               <TechDebtBlock

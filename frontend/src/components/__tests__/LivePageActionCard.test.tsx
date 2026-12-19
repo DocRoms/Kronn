@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LivePageAction } from '../../types/generated';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { workflowPath } from '../../lib/routes';
 
 const mocks = vi.hoisted(() => ({
   getAction: vi.fn(),
@@ -11,12 +13,14 @@ const mocks = vi.hoisted(() => ({
 const catalog = vi.hoisted(() => ({
   getWorkflow: vi.fn(),
   detect: vi.fn(),
+  autoDisabled: vi.fn(),
+  reenable: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => ({
   discussionActions: { get: vi.fn(), cancel: vi.fn(), launch: vi.fn() },
   pages: mocks,
-  workflows: { get: catalog.getWorkflow },
+  workflows: { get: catalog.getWorkflow, autoDisabled: catalog.autoDisabled, reenable: catalog.reenable },
   agents: { detect: catalog.detect },
   config: { getAgentAccess: () => Promise.resolve({}) },
 }));
@@ -102,6 +106,34 @@ describe('LivePageActionCard', () => {
       variables: { debrief: 'Déjà saisi, complété' },
       bindings: { debrief: 'EW-1' },
     }));
+  });
+
+  // KT-2323 — a Page launch refused for its agent reads in the interface's language,
+  // from the code and values the server stores beside its English sentence.
+  it('words a Quick Prompt launch refused for a turned-off agent from its code', async () => {
+    const english = "Quick Prompt 'Triage' not launched, no discussion was created: Kiro is turned off.";
+    const prompt = action({ kind: 'quick_prompt', target_id: 'qp-1', target_name: 'Triage' });
+    const refused = action({
+      kind: 'quick_prompt', target_id: 'qp-1', target_name: 'Triage', state: 'preflight_failed',
+      diagnostic: english,
+      diagnostic_code: 'agents_unavailable',
+      diagnostic_params: { launch: 'quick_prompt', agents: 'Kiro', turned_off: 'Kiro' },
+    });
+    mocks.launchAction.mockResolvedValue(refused);
+    const onChanged = vi.fn();
+    const { rerender } = render(
+      <LivePageActionCard action={prompt} bindings={{ ticket: 'KT-538' }} onChanged={onChanged} onOpenDiscussion={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(refused));
+    rerender(<LivePageActionCard action={refused} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    const line = screen.queryByTestId('thread-card-disclosure');
+    if (line?.getAttribute('aria-expanded') === 'false') fireEvent.click(line);
+
+    expect(await screen.findByText(/agentLaunch\.quickPromptRefused/)).toHaveTextContent(
+      'agentLaunch.quickPromptRefused:agentLaunch.notEnabled:Kiro',
+    );
+    expect(screen.queryByText(english)).not.toBeInTheDocument();
   });
 
   it('never overwrites what the reader already typed with a late prefill', () => {
@@ -259,6 +291,143 @@ describe('LivePageActionCard', () => {
     fireEvent.click(screen.getByTestId('action-card-relaunch'));
     await waitFor(() => expect(onChanged).toHaveBeenCalledWith(offer));
     expect(mocks.launchAction).not.toHaveBeenCalled();
+  });
+
+  it('offers no relaunch after a success: it would add a duplicate', () => {
+    render(
+      <LivePageActionCard
+        action={action({ id: 'page-launch:1', state: 'succeeded', binding_key: '', shared_run_id: 'run-1' })}
+        offer={action()}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('action-card-relaunch')).not.toBeInTheDocument();
+  });
+
+  // KT-1516 — the launch answer carries the refusal: the card says why, never "starting".
+  it('a launch refused for a full workflow shows its reason at once and offers a relaunch', async () => {
+    const offer = action({ kind: 'workflow', target_id: 'wf-1', target_name: 'Coder', values: [] });
+    const refused = {
+      ...offer, id: 'page-launch:2', state: 'preflight_failed' as const, binding_key: '',
+      diagnostic: 'Concurrency limit reached (1/1). Blocked by: run 5d917cf0 of "Coder" is Running. Actions: open the run, or cancel it.',
+      diagnostic_code: 'concurrency_limit_reached',
+      diagnostic_params: { active: '1', max: '1', run: '5d917cf0' },
+    };
+    mocks.launchAction.mockResolvedValue(refused);
+    catalog.getWorkflow.mockResolvedValue({ id: 'wf-1', steps: [] });
+    catalog.detect.mockResolvedValue([]);
+    catalog.autoDisabled.mockResolvedValue([]);
+    const onChanged = vi.fn();
+    const { rerender } = render(
+      <LivePageActionCard action={offer} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(refused));
+    rerender(<LivePageActionCard action={refused} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    // Worded in the interface language, never the server's English.
+    const diagnostic = screen.getByTestId('action-card-diagnostic');
+    expect(diagnostic).toHaveTextContent('refusal.concurrencyLimitReached:1/1 refusal.concurrencyLimitHeldBy:5d917cf0');
+    expect(diagnostic).not.toHaveTextContent('Concurrency limit reached');
+    expect(document.querySelector('.ui-thread-card-state')).toHaveTextContent('disc.action.state.notStarted');
+    expect(screen.queryByTestId('action-card-starting')).not.toBeInTheDocument();
+    expect(screen.getByTestId('action-card-relaunch')).toBeInTheDocument();
+  });
+
+  // KT-1516 — a launch whose result the server could not read back is never a success.
+  it('says a launch result is unknown, puts checking its runs first, and never relaunches it', async () => {
+    const offer = action({ kind: 'workflow', target_id: 'wf-1', target_name: 'Coder', values: [] });
+    mocks.launchAction.mockRejectedValue(new ApiRequestError(
+      'Kronn could not confirm whether this launch of workflow "Coder" started.', 'launch_outcome_unknown',
+    ));
+    catalog.getWorkflow.mockResolvedValue({ id: 'wf-1', steps: [] });
+    catalog.detect.mockResolvedValue([]);
+    catalog.autoDisabled.mockResolvedValue([]);
+    const onChanged = vi.fn();
+    render(<LivePageActionCard action={offer} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
+    const alert = await screen.findByText('disc.action.outcomeUnknown:Coder');
+    expect(alert).toHaveAttribute('role', 'alert');
+    // Its run may exist: the main action checks the runs; launching stays possible.
+    const viewRuns = screen.getByTestId('action-card-view-runs');
+    expect(viewRuns).toHaveClass('ui-thread-card-primary');
+    expect(viewRuns).toHaveTextContent('disc.action.viewRuns');
+    expect(screen.getByTestId('action-card-launch')).not.toHaveClass('ui-thread-card-primary');
+    expect(screen.getByTestId('action-card-launch')).toBeEnabled();
+    fireEvent.click(viewRuns);
+    expect(window.location.pathname).toBe(workflowPath('wf-1'));
+    window.history.replaceState(null, '', '/');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(mocks.launchAction).toHaveBeenCalledTimes(1);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  // KT-1516 — a trusted click whose result is unknown opens the card on the same choice.
+  it('opens on checking the runs when a trusted launch of the row has an unknown result', () => {
+    const offer = action({ kind: 'workflow', target_id: 'wf-1', target_name: 'Coder', values: [] });
+    catalog.getWorkflow.mockResolvedValue({ id: 'wf-1', steps: [] });
+    catalog.detect.mockResolvedValue([]);
+    catalog.autoDisabled.mockResolvedValue([]);
+    render(<LivePageActionCard action={offer} offer={offer} outcomeUnknown onChanged={vi.fn()} onOpenDiscussion={vi.fn()} />);
+    expect(screen.getByTestId('action-card-view-runs')).toHaveClass('ui-thread-card-primary');
+    expect(screen.getByTestId('action-card-launch')).not.toHaveClass('ui-thread-card-primary');
+  });
+
+  it('a retry after a failure keeps what the reader typed', async () => {
+    const offer = action({ values: [{
+      name: 'title', label: 'Title', placeholder: '', description: null,
+      required: true, allow_manual_override: false, provenance: 'user_input',
+    }] });
+    const failed = { ...offer, id: 'page-launch:1', state: 'preflight_failed' as const, diagnostic: 'workflow_disabled: disabled' };
+    mocks.launchAction.mockResolvedValue(failed);
+    catalog.autoDisabled.mockResolvedValue([]);
+    const onChanged = vi.fn();
+    const { rerender } = render(
+      <LivePageActionCard action={offer} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />,
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Carte de recette' } });
+    fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(failed));
+    rerender(<LivePageActionCard action={failed} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('action-card-relaunch'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(offer));
+    rerender(<LivePageActionCard action={offer} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Carte de recette');
+  });
+
+  it('words a disabled workflow in the UI language and offers to review and enable it', async () => {
+    catalog.autoDisabled.mockResolvedValue([{
+      id: 'wf-add', name: 'Ma Todo — ajouter', project_id: null, trigger: { type: 'Manual' }, reason: 'imported',
+      disabled_at: '2026-12-10T09:00:00Z', disabled_by: 'import', summary: 'imported from an artifact',
+      enabled: false, pending_lines: [], unlisted_approvals: 0, sub_workflow_ids: [],
+    }]);
+    catalog.reenable.mockResolvedValue([]);
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    render(
+      <LivePageActionCard
+        action={action({
+          id: 'page-launch:1', kind: 'workflow', target_id: 'wf-add', target_name: 'Ma Todo — ajouter',
+          state: 'preflight_failed', binding_key: '',
+          diagnostic: 'workflow_disabled: this workflow is disabled; a human reviews and enables it in Kronn before it runs',
+        })}
+        offer={action()}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    const diagnostic = screen.getByTestId('action-card-diagnostic');
+    expect(diagnostic).toHaveTextContent('disc.action.diagnostic.workflow_disabled');
+    expect(diagnostic).not.toHaveTextContent('this workflow is disabled');
+    const review = await screen.findByTestId('disabled-workflows-review');
+    expect(review).toHaveTextContent('disc.action.disabledWorkflows.one:1');
+    fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    catalog.autoDisabled.mockResolvedValue([]);
+    fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.reenable' }));
+    await waitFor(() => expect(catalog.reenable).toHaveBeenCalledWith(['wf-add']));
+    expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.reenabled.one:1');
+    // Enabled, the failed launch can be retried.
+    expect(screen.getByTestId('action-card-relaunch')).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it('offers no relaunch without an offer to go back to', () => {

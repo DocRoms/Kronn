@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, Loader2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
-import { userError } from '../lib/userError';
+import { localizedRefusal, userError } from '../lib/userError';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { Button } from './ui/Button';
 import type { ProjectDocsLocation } from '../types/generated';
@@ -40,7 +40,7 @@ export function ProjectDocsLocationSetting({ projectId, t }: Props) {
       setState(value);
       setDraft(value.override_dir ?? '');
     } catch (e) {
-      setError(userError(e));
+      setError(localizedRefusal(e, t));
     } finally {
       setSaving(false);
     }

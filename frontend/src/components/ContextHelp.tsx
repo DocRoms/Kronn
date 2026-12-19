@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { CircleHelp, X } from 'lucide-react';
+import { placeFocus } from '../hooks/useDialogFocus';
+import { useAnchoredLayer } from './ui/useAnchoredLayer';
 import './ContextHelp.css';
 
 interface ContextHelpProps {
@@ -12,6 +15,9 @@ interface ContextHelpProps {
  * Small, reusable explanation panel for product concepts that are difficult to
  * infer from a label alone. It stays opt-in so help does not crowd experienced
  * users, while remaining keyboard accessible and dismissible.
+ *
+ * KT-2327 — an anchored layer in <body> (`useAnchoredLayer`): a sidebar that
+ * clips its overflow no longer cuts it, and it stays in the window by its « ? ».
  */
 export function ContextHelp({
   title,
@@ -19,35 +25,19 @@ export function ContextHelp({
   align = 'start',
 }: ContextHelpProps) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
-  const closeAndRestoreFocus = useCallback(() => {
-    setOpen(false);
-    requestAnimationFrame(() => triggerRef.current?.focus());
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeAndRestoreFocus();
-      }
-    };
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('keydown', closeOnEscape);
-    document.addEventListener('pointerdown', closeOnOutsideClick);
-    return () => {
-      document.removeEventListener('keydown', closeOnEscape);
-      document.removeEventListener('pointerdown', closeOnOutsideClick);
-    };
-  }, [open, closeAndRestoreFocus]);
+  const close = useCallback(() => setOpen(false), []);
+  const { ref: layerRef, style } = useAnchoredLayer<HTMLElement>({
+    anchorRef: triggerRef, open, placement: 'bottom', align, onClose: close,
+  });
+  const closeAndRestoreFocus = () => {
+    close();
+    placeFocus(triggerRef.current);
+  };
 
   return (
-    <div className="kr-context-help" data-align={align} ref={rootRef}>
+    <div className="kr-context-help" data-align={align}>
       <button
         ref={triggerRef}
         type="button"
@@ -60,12 +50,14 @@ export function ContextHelp({
       >
         <CircleHelp size={14} />
       </button>
-      {open && (
+      {open && createPortal(
         <section
+          ref={layerRef}
           id={`${titleId}-panel`}
           className="kr-context-help-panel"
           role="dialog"
           aria-labelledby={titleId}
+          style={style}
         >
           <header>
             <strong id={titleId}><CircleHelp size={13} /> {title}</strong>
@@ -78,7 +70,8 @@ export function ContextHelp({
             </button>
           </header>
           <div className="kr-context-help-content">{children}</div>
-        </section>
+        </section>,
+        document.body,
       )}
     </div>
   );

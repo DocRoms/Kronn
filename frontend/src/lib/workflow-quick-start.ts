@@ -20,7 +20,7 @@ import type {
   WorkflowStep,
 } from '../types/generated';
 import type { StarterTemplate } from './workflow-templates/chartbeat-top5';
-import type { WorkflowPreset } from './workflow-templates/v07-presets';
+import { presetPrimitiveLabel, type WorkflowPreset } from './workflow-templates/v07-presets';
 import type { ApiPluginOption } from '../components/workflows/ApiCallStepCard';
 
 /** Where this entry came from — drives the badge + the apply path. */
@@ -126,32 +126,26 @@ function compareEntries(a: UnifiedQuickStart, b: UnifiedQuickStart): number {
 // Always advanced-mode wiring but conceptually entry-level UX ("clic →
 // ça marche"). We classify as `intermediate` so they sit between simple
 // presets and full advanced suggestions.
-//
-// Note: title_fr is used directly here. The picker layer doesn't know
-// the current locale at construction time — we'd need to thread the
-// `Lang` value through to pick `title_fr` vs `title_en`. For 0.8.5 we
-// keep `title_fr` to match the previous wizard behaviour (it always
-// rendered title_fr). Localising the catalogue properly is a follow-up.
 function fromStarterTemplate(
-  t: StarterTemplate,
+  template: StarterTemplate,
   ctx: { availableApiPlugins: ApiPluginOption[] },
 ): UnifiedQuickStart {
   const pluginAvailable = ctx.availableApiPlugins.some(
-    p => p.server.id === t.primary_plugin_slug,
+    p => p.server.id === template.primary_plugin_slug,
   );
   return {
-    id: `starter:${t.id}`,
+    id: `starter:${template.id}`,
     source: 'starter',
-    title: t.title_fr,
-    description: t.description_fr,
+    title: template.title,
+    description: template.description,
     complexity: 'intermediate',
-    stepsCount: t.steps.length,
-    badges: [t.primary_plugin_slug],
+    stepsCount: template.steps.length,
+    badges: [template.primary_plugin_slug],
     applicable: pluginAvailable,
     notApplicableReason: pluginAvailable
       ? undefined
-      : `requires plugin: ${t.primary_plugin_slug}`,
-    payload: { kind: 'starter', template: t },
+      : `requires plugin: ${template.primary_plugin_slug}`,
+    payload: { kind: 'starter', template },
   };
 }
 
@@ -212,7 +206,7 @@ function fromPreset(p: WorkflowPreset, t: Translator): UnifiedQuickStart {
     description: t(p.descKey),
     complexity,
     stepsCount: p.steps.length,
-    badges: p.primitives.slice(0, 5),
+    badges: [...new Set(p.primitives.slice(0, 5).map(primitive => presetPrimitiveLabel(primitive, t)))],
     applicable: true,
     payload: { kind: 'preset', preset: p },
   };

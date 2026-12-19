@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+// @ts-expect-error no declaration file for the check script
+import * as termsRaw from '../../../scripts/i18n-terms.mjs';
+import glossary from '../i18n/glossary.json';
 
 // KT-1030 — the board Kronn ships as a Live Page, run as the sandbox runs it:
 // its HTML in the document, its inline script evaluated once.
@@ -182,7 +185,9 @@ describe('the first-view notice', () => {
     mount([A]);
     expect(notice().hidden).toBe(false);
     expect(notice().textContent).toContain('This page runs without an agent.');
-    expect(notice().textContent).toContain('todo-move');
+    // KT-2328 — the hint names the action as the trust panel lists it, never its internal id.
+    expect(notice().textContent).toContain('“My Todo — move”');
+    expect(notice().textContent).not.toContain('todo-move');
     document.querySelector<HTMLButtonElement>('#avis-fermer')!.click();
     await flush();
     expect(notice().hidden).toBe(true);
@@ -207,6 +212,22 @@ describe('the first-view notice', () => {
     for (const phrase of PHRASES[lang].text) expect(body.textContent).toContain(phrase);
     expect(body.textContent).not.toContain('**');
     expect(body.querySelectorAll('*:not(p):not(strong)')).toHaveLength(0);
+  });
+
+  // KT-2330 — the board lists only the tasks tagged « todo »: its notice says so, and how to add one.
+  const TAG_PHRASES: Record<string, string[]> = {
+    fr: ['l’étiquette « todo »', 'dans la Planification', '« + Ajouter »'],
+    en: ['tagged “todo”', 'in Planning', '“+ Add”'],
+    es: ['la etiqueta «todo»', 'en la Planificación', '«+ Añadir»'],
+    zh: ['带有“todo”标签', '在规划中', '“+ 添加”'],
+  };
+
+  it.each(Object.keys(TAG_PHRASES))('says it shows the tasks tagged “todo” and how to add one (%s)', lang => {
+    mount([A], lang);
+    const body = document.getElementById('avis-texte')!;
+    for (const phrase of TAG_PHRASES[lang]) expect(body.textContent).toContain(phrase);
+    // The add button the notice names is the board's own.
+    expect(body.textContent).toContain(document.getElementById('ajouter')!.textContent);
   });
 
   it('still renders the board, notice shown, when storage throws', () => {
@@ -304,5 +325,28 @@ describe('the search', () => {
     mount([A]);
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
     expect(document.activeElement?.id).toBe('recherche');
+  });
+});
+
+// KT-2330 — the board's French says « vous », as the app does: the app's register
+// check (glossary.json), and the same imperatives after a comma (« …, approuvez »).
+describe('the French text', () => {
+  const terms = termsRaw as {
+    compileGlossary: (g: unknown) => unknown;
+    findViolations: (compiled: unknown, locale: string, text: string) => string[];
+  };
+  const compiled = terms.compileGlossary(glossary);
+  const block = BOARD_SOURCE.slice(BOARD_SOURCE.indexOf('\n    fr: {'), BOARD_SOURCE.indexOf('\n    en: {'));
+  const french = [...block.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(match => match[1]);
+  const tuForms = (text: string) => [
+    ...terms.findViolations(compiled, 'fr', text).filter(rule => rule.startsWith('register:')),
+    ...glossary.register.fr.imperatives
+      .filter(verb => new RegExp(`,\\s*${verb.toLowerCase()}(?![\\p{L}\\p{N}_])`, 'u').test(text))
+      .map(verb => `register:fr:${verb} after a comma`),
+  ];
+
+  it('has no « tu » form', () => {
+    expect(french.length).toBeGreaterThan(30);
+    expect(french.flatMap(text => tuForms(text).map(rule => `${rule} — ${text}`))).toEqual([]);
   });
 });

@@ -9,7 +9,7 @@ import { useCallback, useState } from 'react';
 import { AlertTriangle, Gauge, RefreshCw, Trash2 } from 'lucide-react';
 import { config as configApi, diskApi } from '../../lib/api';
 import type { DiskEntry, DiskReport, DiskState } from '../../lib/api';
-import { formatBytes } from '../../lib/weightFormat';
+import { useFormatBytes } from '../../hooks/useFormatBytes';
 import type { ToastFn } from '../../hooks/useToast';
 import { DiskBackups, DiskDatabase } from './DiskDatabase';
 import { usePlural } from './usePlural';
@@ -17,6 +17,7 @@ import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface DiskSectionProps {
   toast: ToastFn;
@@ -30,7 +31,7 @@ function idleLabel(seconds: number | null, t: DiskSectionProps['t']): string {
   return t('settings.disk.days', Math.floor(seconds / 86_400));
 }
 
-function sizeLabel(bytes: number, partial: boolean): string {
+function sizeLabel(bytes: number, partial: boolean, formatBytes: (bytes: number) => string): string {
   return `${partial ? '≥ ' : ''}${formatBytes(bytes)}`;
 }
 
@@ -48,6 +49,7 @@ function confirmKey(entry: DiskEntry): string {
 }
 
 export function DiskSection({ toast, t }: DiskSectionProps) {
+  const formatBytes = useFormatBytes();
   const tp = usePlural(t);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const [report, setReport] = useState<DiskReport | null>(null);
@@ -133,6 +135,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
       toast(t('settings.disk.policySaved'), 'success');
       await load();
     } catch (cause) {
+      if (isStrongDeclined(cause)) return;
       toast(cause instanceof Error ? cause.message : String(cause), 'error');
     }
   };
@@ -177,8 +180,8 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
                   <div className="text-sm text-dim">{t(`settings.disk.kind.${total.kind}`)}</div>
                   <div className="font-semibold">
                     {total.unique_bytes !== null
-                      ? t('settings.disk.real', sizeLabel(total.unique_bytes, total.bytes_are_partial))
-                      : t('settings.disk.apparent', sizeLabel(total.bytes, total.bytes_are_partial))}
+                      ? t('settings.disk.real', sizeLabel(total.unique_bytes, total.bytes_are_partial, formatBytes))
+                      : t('settings.disk.apparent', sizeLabel(total.bytes, total.bytes_are_partial, formatBytes))}
                   </div>
                   <small className="text-dim">
                     {total.unique_bytes !== null && `${t('settings.disk.apparent', formatBytes(total.bytes))} · `}
@@ -232,8 +235,8 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
                       <td>{entry.owner ? `${entry.owner.task_ref ?? entry.owner.execution_id.slice(0, 8)} · ${entry.owner.status}` : '—'}</td>
                       <td className="set-db-usage-num" title={t('settings.disk.apparent', formatBytes(entry.bytes))} data-testid="disk-entry-size">
                         {entry.unique_bytes !== null
-                          ? t('settings.disk.real', sizeLabel(entry.unique_bytes, entry.bytes_are_partial))
-                          : t('settings.disk.apparent', sizeLabel(entry.bytes, entry.bytes_are_partial))}
+                          ? t('settings.disk.real', sizeLabel(entry.unique_bytes, entry.bytes_are_partial, formatBytes))
+                          : t('settings.disk.apparent', sizeLabel(entry.bytes, entry.bytes_are_partial, formatBytes))}
                       </td>
                       <td className="set-db-usage-num">{idleLabel(entry.idle_seconds, t)}</td>
                       <td title={entry.reason ?? undefined}>{stateLabel(entry.state)}</td>

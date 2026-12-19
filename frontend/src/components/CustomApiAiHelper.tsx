@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot, X, Send, Sparkles, Loader2, Minus, Maximize2,
-  ClipboardPaste, Link2, MessageSquareText,
+  ClipboardPaste, Link2, MessageSquareText, AlertTriangle,
 } from 'lucide-react';
 import { assistantConversations, discussions as discussionsApi } from '../lib/api';
 import { isLocaleLoaded, loadLocale, t as translate, type UILocale } from '../lib/i18n';
@@ -34,12 +34,15 @@ import {
   transcriptToChat,
 } from './assistantConversation';
 import { parseKronnApply } from '../lib/kronnApply';
+import { launchRefusal } from '../lib/agentLaunch';
 import { KronnApplyNotice } from './KronnApplyNotice';
 import {
   applyToCustomForm,
   buildContextBlock,
   buildSystemPrompt,
   customApiSecrets,
+  descriptionWasMasked,
+  maskedProposalFields,
   type CustomApiFormSnapshot,
   type Translator,
 } from './customApiAiHelperUtils';
@@ -78,6 +81,8 @@ type Phase = 'closed' | 'chatting';
 interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
+  /** KT-2343 — the server placed this turn's description masked. */
+  descriptionMasked?: boolean;
 }
 
 export function CustomApiAiHelper({
@@ -106,6 +111,9 @@ export function CustomApiAiHelper({
   const [error, setError] = useState<string | null>(null);
   const [minimized, setMinimized] = useState(false);
   const [appliedSignatures, setAppliedSignatures] = useState<Set<string>>(new Set());
+  // KT-2343 — once the assistant received the description masked, no proposed
+  // description is applied in this conversation.
+  const [descriptionMasked, setDescriptionMasked] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   // Each open/resume/switch/close starts a new session: a late response of an
   // older one (a slow GET, a create, a stream chunk) is dropped.
@@ -147,6 +155,7 @@ export function CustomApiAiHelper({
     setInput('');
     setError(null);
     setAppliedSignatures(new Set());
+    setDescriptionMasked(false);
     setStreaming(false);
     setMinimized(false);
     setActiveAgent(null);
@@ -167,16 +176,24 @@ export function CustomApiAiHelper({
     setInput('');
     setError(null);
     setAppliedSignatures(new Set(conversation.last_applied_signature ? [conversation.last_applied_signature] : []));
+    setDescriptionMasked(false);
     try {
       if (!isLocaleLoaded(agentLocale)) await loadLocale(agentLocale);
       const disc = await discussionsApi.get(conversation.discussion_id);
       if (session !== sessionRef.current) return;
       // KT-1885 — the picker shows what the conversation runs on: its connection and its tier.
       setActiveAgent(assistantChoiceFromDiscussion(conversation.agent, disc));
-      setMessages(transcriptToChat(disc.messages, [
+      const chat = transcriptToChat(disc.messages, [
         agentT('mcp.custom.helper.sys.userQuestion'),
         t('mcp.custom.helper.sys.userQuestion'),
-      ]));
+      ]);
+      // The user turns, in the order `transcriptToChat` keeps them.
+      const maskedTurns = disc.messages
+        .filter((message, index) => message.channel !== 'note' && message.role === 'User' && index > 0)
+        .map(message => descriptionWasMasked(message.content));
+      let turn = 0;
+      setMessages(chat.map(msg => (msg.role === 'user' ? { ...msg, descriptionMasked: maskedTurns[turn++] ?? false } : msg)));
+      setDescriptionMasked(maskedTurns.some(Boolean));
       // An unattached conversation joins this plugin, or the draft being created.
       if (!conversation.target_id) {
         if (targetId) {
@@ -212,6 +229,7 @@ export function CustomApiAiHelper({
     setInput('');
     setError(null);
     setAppliedSignatures(new Set());
+    setDescriptionMasked(false);
     void startWithAgentRef.current?.(agent);
   }, [activeAgent, streaming]);
 
@@ -221,6 +239,7 @@ export function CustomApiAiHelper({
     setActiveAgent(agent);
     setMessages([]);
     setError(null);
+    setDescriptionMasked(false);
     try {
       if (!isLocaleLoaded(agentLocale)) await loadLocale(agentLocale);
       const label = formSnapshot.name.trim();
@@ -247,7 +266,7 @@ export function CustomApiAiHelper({
     } catch (e) {
       if (session !== sessionRef.current) return;
       console.error('[CustomApiAiHelper] startWithAgent failed:', e);
-      setError(String(e));
+      setError(launchRefusal(t, e) ?? String(e));
     }
   }, [t, configLanguage, agentLocale, agentT, formSnapshot.name, targetId, onConversationStarted, beginSession, formSecrets]);
 
@@ -291,7 +310,8 @@ export function CustomApiAiHelper({
 
     await discussionsApi.sendMessageStream(
       discussionId,
-      { content: enriched, assistant_secrets: secrets },
+      // The description is sent as typed: the server masks it and says so.
+      { content: enriched, assistant_secrets: secrets, assistant_description: formSnapshot.description },
       chunk => {
         if (session !== sessionRef.current) return;
         reply += chunk;
@@ -317,6 +337,17 @@ export function CustomApiAiHelper({
         setStreaming(false);
       },
       controller.signal,
+      undefined,
+      undefined,
+      receipt => {
+        if (session !== sessionRef.current || !receipt.description_masked) return;
+        setDescriptionMasked(true);
+        setMessages(prev => {
+          const at = prev.map(msg => msg.role).lastIndexOf('user');
+          if (at < 0) return prev;
+          return prev.map((msg, index) => (index === at ? { ...msg, descriptionMasked: true } : msg));
+        });
+      },
     );
   }, [input, discussionId, formSnapshot, formSecrets, agentLocale, agentT]);
 
@@ -330,14 +361,14 @@ export function CustomApiAiHelper({
   }, [discussionId]);
 
   const handleApply = useCallback((sig: string, parsed: Record<string, unknown>) => {
-    onApply(applyToCustomForm(parsed));
+    onApply(applyToCustomForm(parsed, descriptionMasked));
     if (discussionId) recordApplied(discussionId, sig);
     setAppliedSignatures(prev => {
       const next = new Set(prev);
       next.add(sig);
       return next;
     });
-  }, [onApply, discussionId]);
+  }, [onApply, discussionId, descriptionMasked]);
 
   const conversationList = (
     <AssistantConversationList
@@ -490,6 +521,7 @@ export function CustomApiAiHelper({
                 onRetry={() => void sendMessage(t('aiHelper.apply.retryPrompt'))}
                 retryDisabled={streaming || loading || !discussionId}
                 secrets={formSecrets}
+                descriptionMasked={descriptionMasked}
                 t={t}
               />
             ))}
@@ -578,10 +610,14 @@ interface ChatMessageViewProps {
   retryDisabled: boolean;
   /** Form values masked from what is displayed, replies and resumed history included. */
   secrets: string[];
+  /** The assistant received the description masked in this conversation. */
+  descriptionMasked: boolean;
   t: Translator;
 }
 
-function ChatMessageView({ msg, streaming, appliedSignatures, onApply, onRetry, retryDisabled, secrets, t }: ChatMessageViewProps) {
+function ChatMessageView({
+  msg, streaming, appliedSignatures, onApply, onRetry, retryDisabled, secrets, descriptionMasked, t,
+}: ChatMessageViewProps) {
   const { blocks, prose, unreadable } = msg.role === 'assistant'
     ? parseKronnApply(msg.text)
     : { blocks: [], prose: msg.text, unreadable: null };
@@ -589,6 +625,12 @@ function ChatMessageView({ msg, streaming, appliedSignatures, onApply, onRetry, 
   return (
     <div className={`wf-apicall-ai-msg wf-apicall-ai-msg-${msg.role}`}>
       {prose && <div className="wf-apicall-ai-msg-text">{scrubSecrets(prose, secrets)}</div>}
+      {msg.descriptionMasked && (
+        <div className="wf-apicall-ai-description-masked" role="note">
+          <AlertTriangle size={11} aria-hidden="true" />
+          <span>{t('mcp.custom.helper.descriptionMasked')}</span>
+        </div>
+      )}
       {blocks.map(block => (
         <SuggestionCard
           key={block.signature}
@@ -596,6 +638,7 @@ function ChatMessageView({ msg, streaming, appliedSignatures, onApply, onRetry, 
           applied={appliedSignatures.has(block.signature)}
           onApply={() => onApply(block.signature, block.parsed)}
           secrets={secrets}
+          descriptionMasked={descriptionMasked}
           t={t}
         />
       ))}
@@ -611,11 +654,15 @@ interface SuggestionCardProps {
   applied: boolean;
   onApply: () => void;
   secrets: string[];
+  descriptionMasked: boolean;
   t: Translator;
 }
 
-function SuggestionCard({ parsed, applied, onApply, secrets, t }: SuggestionCardProps) {
+function SuggestionCard({ parsed, applied, onApply, secrets, descriptionMasked, t }: SuggestionCardProps) {
   const fields = Object.entries(parsed).filter(([, v]) => v !== undefined && v !== null);
+  // KT-2343 — the fields Apply leaves as they were: marked before, explained after.
+  const skipped = maskedProposalFields(parsed, descriptionMasked);
+  const masked = applied ? skipped : [];
   return (
     <div className={`wf-apicall-ai-suggestion${applied ? ' wf-apicall-ai-suggestion-applied' : ''}`}>
       <div className="wf-apicall-ai-suggestion-header">
@@ -626,6 +673,9 @@ function SuggestionCard({ parsed, applied, onApply, secrets, t }: SuggestionCard
         {fields.map(([k, v]) => (
           <li key={k}>
             <strong>{k}</strong>: <code>{scrubSecrets(typeof v === 'string' ? v : JSON.stringify(v), secrets)}</code>
+            {skipped.includes(k) && (
+              <span className="wf-apicall-ai-suggestion-skip">{t('mcp.custom.helper.willNotApply')}</span>
+            )}
           </li>
         ))}
       </ul>
@@ -637,6 +687,20 @@ function SuggestionCard({ parsed, applied, onApply, secrets, t }: SuggestionCard
       >
         {applied ? t('mcp.custom.helper.applied') : t('mcp.custom.helper.apply')}
       </button>
+      {masked.length > 0 && (
+        <div className="wf-apicall-ai-suggestion-masked" role="status">
+          {masked.map(key => (
+            <div key={key} className="wf-apicall-ai-suggestion-masked-line">
+              <AlertTriangle size={11} aria-hidden="true" />
+              <span>
+                {key === 'description' && descriptionMasked
+                  ? t('mcp.custom.helper.descriptionMaskedNotApplied')
+                  : t('mcp.custom.helper.maskedNotApplied', key)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

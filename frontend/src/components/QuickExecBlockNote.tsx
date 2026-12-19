@@ -8,7 +8,8 @@ import { useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { trust as trustApi } from '../lib/api';
 import { ApiRequestError } from '../lib/apiRequestError';
-import { askStrongCode, isStrongRequired } from '../lib/strongConfirm';
+import { askStrongCode, CONFIRMATION_LOCKED, isCodeRefusal, StrongConfirmExhausted } from '../lib/strongConfirm';
+import { localizedRefusal } from '../lib/userError';
 import { formatResourceDate } from '../lib/formatResourceDate';
 import { useT } from '../lib/I18nContext';
 import type { QuickExecBinaryBlock } from '../types/generated';
@@ -24,7 +25,6 @@ const MAX_CODES = 5;
  * asks for one if this read was wrong (round 8). */
 async function liftBlock(block: QuickExecBinaryBlock): Promise<boolean> {
   let proof: string | undefined;
-  let message: string | null = null;
   let enrolled = false;
   try {
     enrolled = (await trustApi.overview())?.proof.enrolled === true;
@@ -46,13 +46,14 @@ async function liftBlock(block: QuickExecBinaryBlock): Promise<boolean> {
       });
       return true;
     } catch (error) {
-      if (!(error instanceof ApiRequestError) || !isStrongRequired(error.code) || asked >= MAX_CODES) {
-        throw error;
-      }
-      const code = await askStrongCode('POST', LIFT_PATH, message);
+      // A wrong code, or the lock after repeated ones, which a backup code lifts: ask again.
+      if (!(error instanceof ApiRequestError) || !isCodeRefusal(error.code)) throw error;
+      if (asked >= MAX_CODES) throw new StrongConfirmExhausted(error);
+      // The dialog words the refusal of the code just sent, and a lock met before any: a backup code lifts it.
+      const shown = proof !== undefined || error.code === CONFIRMATION_LOCKED;
+      const code = await askStrongCode('POST', LIFT_PATH, shown ? error.message : null, shown ? { messageCode: error.code } : {});
       if (code === null) return false;
       proof = code;
-      message = error.message;
     }
   }
 }
@@ -64,7 +65,7 @@ export function QuickExecBlockNote({ block, onLifted, showReason = true }: {
   /** Without it, the lift control alone (a list that says the rest). */
   showReason?: boolean;
 }) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +82,7 @@ export function QuickExecBlockNote({ block, onLifted, showReason = true }: {
         onLifted?.();
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(localizedRefusal(cause, t, tp, locale));
     } finally {
       setBusy(false);
     }

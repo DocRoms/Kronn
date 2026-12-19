@@ -46,7 +46,13 @@
 .collection-shell-menu button > svg { flex-shrink: 0; }
 .collection-shell-menu button:hover, .collection-shell-menu button:focus-visible { background: var(--kr-bg-hover); }
 .collection-shell-menu button:disabled { opacity: .5; cursor: not-allowed; }
+/* KT-2394 — under its trigger, a popover keeps to the room the window leaves it
+   (useRoomBelow) and scrolls inside; a ring drawn inside the scroll is not cut. */
+.collection-shell-menu, .collection-shell-filter-panel { overflow-y: auto; overscroll-behavior: contain; }
+.collection-shell-menu button:focus-visible { outline-offset: -2px; }
 .collection-shell-open { position: sticky; top: 0; z-index: 2; margin-bottom: var(--kr-sp-3); background: var(--kr-bg-raised); border: 1px solid var(--kr-border); }
+/* KT-2320 — a sidebar-only page lays out its own detail: the opener sits in its flow, above or beside it. */
+.collection-shell-open[data-sidebar-only] { position: static; flex: 0 0 auto; align-self: flex-start; margin: var(--kr-sp-4) var(--kr-sp-4) 0; }
 
 .collection-shell-collapse-button {
   position: relative;
@@ -184,4 +190,42 @@
   .collection-shell-titlebar .collection-shell-icon,
   .collection-shell-titlebar .kr-context-help-trigger,
   .collection-shell-titlebar .collection-shell-collapse-button { flex-basis: var(--kr-control-h-touch); width: var(--kr-control-h-touch); height: var(--kr-control-h-touch); }
+}
+
+/* KT-2394 — a phone on its side: the list's actions share the search's row and
+   the keyboard hints step aside, so the drawer keeps three rows under the bar. */
+@media (max-width: 767px) and (max-height: 480px) {
+  .collection-shell-sidebar[data-mobile="true"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .collection-shell-sidebar[data-mobile="true"] > * {
+    grid-column: 1 / -1;
+  }
+
+  .collection-shell-sidebar[data-mobile="true"] > .collection-shell-header {
+    grid-area: 1 / 1;
+    padding-block: var(--kr-space-1);
+  }
+
+  .collection-shell-sidebar[data-mobile="true"] > .collection-shell-titlebar {
+    grid-area: 1 / 2;
+    padding-block: var(--kr-space-1);
+    padding-inline-start: 0;
+  }
+
+  .collection-shell-sidebar[data-mobile="true"] .collection-shell-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .collection-shell-sidebar[data-mobile="true"] .disc-sidebar-footer {
+    display: none;
+  }
 }

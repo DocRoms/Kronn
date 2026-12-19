@@ -1,4 +1,4 @@
-import { Fragment, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { IconButton } from './ui/IconButton';
 import { Menu, type MenuItem } from './ui/Menu';
@@ -107,7 +107,6 @@ export function CollectionSectionView<TItem>(props: CollectionSectionViewProps<T
       data-section-id={section.id}
       data-depth={depth}
       data-expanded={!collapsed}
-      style={{ '--collection-section-depth': depth } as CSSProperties}
     >
       <div className="collection-section-header">
         {collapsible

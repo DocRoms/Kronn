@@ -62,6 +62,7 @@ mod tests {
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -829,6 +830,7 @@ mod tests {
             job_id: "dispatch-revise-1",
             agent_override: Some(&AgentType::Codex),
             dedupe_key: None,
+            connection_id: None,
         }];
         let first = revise_message_with_dispatch(
             &conn,
@@ -887,6 +889,7 @@ mod tests {
             job_id: "dispatch-revise-2",
             agent_override: Some(&AgentType::Codex),
             dedupe_key: None,
+            connection_id: None,
         }];
         let duplicate = revise_message_with_dispatch(
             &conn,
@@ -1038,11 +1041,13 @@ mod tests {
                 job_id: "plural-revise-codex",
                 agent_override: Some(&AgentType::Codex),
                 dedupe_key: None,
+                connection_id: None,
             },
             UserDispatchSpec {
                 job_id: "plural-revise-claude",
                 agent_override: Some(&AgentType::ClaudeCode),
                 dedupe_key: None,
+                connection_id: None,
             },
         ];
 
@@ -1107,6 +1112,7 @@ mod tests {
             job_id: "dispatch-disabled-revise",
             agent_override: Some(&AgentType::Codex),
             dedupe_key: None,
+            connection_id: None,
         }];
         let revised = revise_message_with_dispatch(
             &conn,
@@ -1155,6 +1161,21 @@ mod tests {
             &make_message("a-remote", MessageRole::Agent, Some(AgentType::ClaudeCode)),
         )
         .unwrap();
+        // The reviser's own reply goes with its revision; another member's and
+        // a local one stay (KT-2369).
+        set_message_origin(&conn, "u-remote", "c-reviser").unwrap();
+        set_message_origin(&conn, "a-remote", "c-reviser").unwrap();
+        for (id, origin) in [("a-local", None), ("a-other", Some("c-other"))] {
+            insert_message(
+                &conn,
+                "d-remote-revise",
+                &make_message(id, MessageRole::Agent, Some(AgentType::ClaudeCode)),
+            )
+            .unwrap();
+            if let Some(origin) = origin {
+                set_message_origin(&conn, id, origin).unwrap();
+            }
+        }
 
         let previous_content_hash = content_hash("same content on both mirrors");
         let event = MessageRevisionEvent {
@@ -1174,10 +1195,11 @@ mod tests {
             created_at: Utc::now(),
         };
 
-        assert!(apply_remote_message_revision(&conn, &event).unwrap());
-        assert!(!apply_remote_message_revision(&conn, &event).unwrap());
+        assert!(apply_remote_message_revision(&conn, &event, "c-reviser").unwrap());
+        assert!(!apply_remote_message_revision(&conn, &event, "c-reviser").unwrap());
         let messages = list_messages(&conn, "d-remote-revise").unwrap();
-        assert_eq!(messages.len(), 1);
+        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["u-remote", "a-local", "a-other"]);
         assert_eq!(messages[0].content, "remote edit");
         let events: i64 = conn
             .query_row(
@@ -1273,7 +1295,10 @@ mod tests {
                 .unwrap();
             // A wire target must never turn a note into a conversation dispatch.
             let targets = [MessageTarget::agent(AgentType::Codex)];
-            assert!(apply_remote_message_revision_with_targets(&mirror, &event, &targets).unwrap());
+            assert!(apply_remote_message_revision_with_targets(
+                &mirror, &event, &targets, "c-host"
+            )
+            .unwrap());
             let after_messages = remote_note_main_messages(&mirror);
             assert_eq!(
                 serde_json::to_value(&after_messages).unwrap(),
@@ -1310,9 +1335,10 @@ mod tests {
             assert_eq!((jobs, tombstones), (0, 0));
             assert_eq!(summary, "unchanged main-thread summary");
             let applied = remote_note_projection(&mirror);
-            assert!(
-                !apply_remote_message_revision_with_targets(&mirror, &event, &targets).unwrap()
-            );
+            assert!(!apply_remote_message_revision_with_targets(
+                &mirror, &event, &targets, "c-host"
+            )
+            .unwrap());
             assert_eq!(
                 remote_note_projection(&mirror),
                 applied,
@@ -1337,7 +1363,7 @@ mod tests {
             .unwrap();
         let before = remote_note_projection(&mirror);
         mirror.execute_batch("CREATE TRIGGER refuse_remote_note_audit BEFORE INSERT ON message_revision_events BEGIN SELECT RAISE(ABORT, 'injected remote audit failure'); END;").unwrap();
-        let error = apply_remote_message_revision(&mirror, &event).unwrap_err();
+        let error = apply_remote_message_revision(&mirror, &event, "c-host").unwrap_err();
         assert!(error.to_string().contains("injected remote audit failure"));
         assert_eq!(remote_note_projection(&mirror), before);
         mirror
@@ -1345,9 +1371,9 @@ mod tests {
             .unwrap();
         let mut divergent = event.clone();
         divergent.previous_content_hash = content_hash("a different local revision");
-        assert!(!apply_remote_message_revision(&mirror, &divergent).unwrap());
+        assert!(!apply_remote_message_revision(&mirror, &divergent, "c-host").unwrap());
         assert_eq!(remote_note_projection(&mirror), before);
-        assert!(apply_remote_message_revision(&mirror, &event).unwrap());
+        assert!(apply_remote_message_revision(&mirror, &event, "c-host").unwrap());
         assert_eq!(
             remote_note_main_messages(&mirror).len(),
             3,
@@ -2019,6 +2045,76 @@ mod tests {
         );
         assert!(!awaiting_agent);
         assert_eq!(dispatch_count, 0);
+    }
+
+    #[test]
+    fn interactive_dispatch_limits_queue_sends_and_revisions_until_a_slot_opens() {
+        use crate::db::agent_dispatch::{claim_with_limits, get, mark_completed, DispatchStatus};
+        let conn = test_conn();
+        for id in ["first", "second", "edited"] {
+            insert_discussion(&conn, &make_discussion(id)).unwrap();
+        }
+        let limits = r#"{"Ollama":1,"__local_global":5}"#;
+        let targets = [MessageTarget::agent(AgentType::Ollama)];
+        let job = |id| UserDispatchSpec {
+            job_id: id,
+            agent_override: Some(&AgentType::Ollama),
+            dedupe_key: None,
+            connection_id: None,
+        };
+        for (room, id) in [("first", "j1"), ("second", "j2")] {
+            let msg = make_message(&format!("msg-{room}"), MessageRole::User, None);
+            let accepted = insert_user_message_with_dispatch_limits(
+                &conn,
+                room,
+                &msg,
+                &targets,
+                &[job(id)],
+                false,
+                limits,
+            )
+            .unwrap();
+            let InsertUserMessageOutcome::Inserted { dispatch_job, .. } = accepted else {
+                panic!("turn dropped")
+            };
+            assert_eq!(dispatch_job.is_some(), id == "j1");
+            assert_eq!(list_messages(&conn, room).unwrap().len(), 1);
+        }
+        let mut msg = make_message("edit-id", MessageRole::User, None);
+        msg.content = "before".into();
+        insert_message(&conn, "edited", &msg).unwrap();
+        let stamp = list_messages(&conn, "edited").unwrap()[0]
+            .timestamp
+            .to_rfc3339();
+        let edit = revise_message_with_dispatch_limits(
+            &conn,
+            ReviseMessageParams {
+                discussion_id: "edited",
+                message_id: "edit-id",
+                content: "after",
+                expected_revision: &stamp,
+                idempotency_key: "edited-once",
+                targets: &targets,
+                dispatches: &[job("j3")],
+            },
+            Some(limits),
+        )
+        .unwrap();
+        assert!(edit.claimed_dispatch.is_none());
+        assert_eq!(list_messages(&conn, "edited").unwrap()[0].content, "after");
+        for (previous, next) in [("j1", "j2"), ("j2", "j3")] {
+            assert_eq!(
+                get(&conn, next).unwrap().unwrap().status,
+                DispatchStatus::Pending
+            );
+            assert!(claim_with_limits(&conn, next, Some(limits))
+                .unwrap()
+                .is_none());
+            assert!(mark_completed(&conn, previous).unwrap());
+            assert!(claim_with_limits(&conn, next, Some(limits))
+                .unwrap()
+                .is_some());
+        }
     }
 
     #[test]
@@ -3294,11 +3390,13 @@ mod tests {
                 job_id: "plural-codex",
                 agent_override: Some(&AgentType::Codex),
                 dedupe_key: None,
+                connection_id: None,
             },
             UserDispatchSpec {
                 job_id: "plural-claude",
                 agent_override: Some(&AgentType::ClaudeCode),
                 dedupe_key: None,
+                connection_id: None,
             },
         ];
 
@@ -3347,11 +3445,13 @@ mod tests {
                     job_id: "plural-codex-retry",
                     agent_override: Some(&AgentType::Codex),
                     dedupe_key: None,
+                    connection_id: None,
                 },
                 UserDispatchSpec {
                     job_id: "plural-claude-retry",
                     agent_override: Some(&AgentType::ClaudeCode),
                     dedupe_key: None,
+                    connection_id: None,
                 },
             ],
             false,
@@ -3381,6 +3481,7 @@ mod tests {
             job_id: "deferred-job",
             agent_override: None,
             dedupe_key: None,
+            connection_id: None,
         }];
 
         let inserted = insert_user_message_with_pending_dispatches(
@@ -3416,6 +3517,7 @@ mod tests {
                 job_id: "deferred-job-retry",
                 agent_override: None,
                 dedupe_key: None,
+                connection_id: None,
             }],
             false,
         )
@@ -4298,11 +4400,13 @@ mod tests {
                 job_id: "orch-native",
                 agent_override: Some(&AgentType::ClaudeCode),
                 dedupe_key: Some("orch-dispatch:exec-1:0"),
+                connection_id: None,
             },
             UserDispatchSpec {
                 job_id: "peer-native",
                 agent_override: Some(&AgentType::Codex),
                 dedupe_key: None,
+                connection_id: None,
             },
         ];
 
@@ -4371,6 +4475,7 @@ mod tests {
             job_id: "rollback-job",
             agent_override: Some(&AgentType::ClaudeCode),
             dedupe_key: Some("orch-dispatch:exec-2:0"),
+            connection_id: None,
         }];
 
         {
@@ -4660,5 +4765,184 @@ mod tests {
         assert_eq!(seen.total, 1, "{seen:?}");
         assert!(stored.contains(&marker), "{stored}");
         assert!(!stored.contains("t0kenNotShapedLikeAVendor01"), "{stored}");
+    }
+
+    /// KT-2371 — a copy's title is the sharer's, fit to show; a chat the sharer
+    /// opened with this side reads from this side.
+    #[test]
+    fn a_mirror_title_reads_from_the_receiver() {
+        let settings = MirrorSettings {
+            language: "fr".into(),
+            ui_language: "fr".into(),
+            own_pseudo: "Bob".into(),
+        };
+        // In this side's language, whatever the sharer's.
+        assert_eq!(
+            settings.title("s-1", "Chat — Bob", "Alice"),
+            "Conversation — Alice"
+        );
+        let english = MirrorSettings {
+            ui_language: "en".into(),
+            ..settings.clone()
+        };
+        assert_eq!(english.title("s-1", "聊天 — Bob", "Alice"), "Chat — Alice");
+        assert_eq!(
+            settings.title("s-1", "Design", "Alice"),
+            "Design (partagée par Alice)"
+        );
+        let long = settings.title(
+            "s-1",
+            &format!("A\u{1b}[31m\n{}", "x".repeat(400)),
+            "Al\u{7}ice",
+        );
+        assert!(!long.chars().any(char::is_control), "{long:?}");
+        assert!(long.ends_with("(partagée par Al ice)"), "{long}");
+        assert!(
+            long.chars().count() <= MIRROR_TITLE_MAX_CHARS + 40,
+            "{long}"
+        );
+    }
+
+    /// KT-2369 — a contact chat is known by its shared id: the sharer titles it
+    /// with its own name for this side, which is not this side's pseudo.
+    #[test]
+    fn a_contact_chat_copy_names_the_sharer_as_stored_here() {
+        let conn = test_conn();
+        let settings = MirrorSettings {
+            language: "fr".into(),
+            ui_language: "fr".into(),
+            own_pseudo: "Alice Atelier".into(),
+        };
+        let chat = ensure_mirror_by_shared_id(
+            &conn,
+            "chat-1",
+            "Conversation — Ali (local B)",
+            "Bob (local A)",
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(
+            get_discussion(&conn, &chat).unwrap().unwrap().title,
+            "Conversation — Bob (local A)"
+        );
+        let room =
+            ensure_mirror_by_shared_id(&conn, "s-2", "Chat — Ali", "Bob (local A)", &settings)
+                .unwrap();
+        assert_eq!(
+            get_discussion(&conn, &room).unwrap().unwrap().title,
+            "Chat — Ali (partagée par Bob (local A))"
+        );
+    }
+
+    /// KT-2526 — a message carries the access its own turn ran with, so its badge
+    /// does not follow the room's level of today; no record, or an unreadable
+    /// one, sends nothing and the UI falls back to the room.
+    #[test]
+    fn the_message_read_path_returns_the_access_its_turn_ran_with() {
+        use crate::core::access::{AccessRecord, Confinement};
+        use serde_json::json;
+        let conn = test_conn();
+        insert_discussion(&conn, &make_discussion("d-access")).unwrap();
+        let record = |level, origin: &str| AccessRecord {
+            level,
+            confinement: Confinement::None,
+            origin: origin.into(),
+            reasons: Vec::new(),
+        };
+        let stored = [
+            ("turn-full", Some(record("full", "room:d-access"))),
+            (
+                "turn-migrated",
+                Some(record("full", "instance+agent+migrated")),
+            ),
+            (
+                "turn-switch",
+                Some(AccessRecord::without_decision(true, false)),
+            ),
+            ("turn-standard", Some(record("standard", "room:d-access"))),
+            (
+                "turn-worker",
+                Some(AccessRecord::without_decision(false, true)),
+            ),
+            ("turn-none", None),
+        ];
+        for (id, access) in &stored {
+            insert_message(
+                &conn,
+                "d-access",
+                &make_message(id, MessageRole::Agent, Some(AgentType::ClaudeCode)),
+            )
+            .unwrap();
+            if let Some(access) = access {
+                let json = serde_json::to_string(access).unwrap();
+                record_message_access(&conn, id, &json).unwrap();
+            }
+        }
+        for (id, raw) in [
+            ("turn-garbled", "{\"level\":\"full\""),
+            (
+                "turn-unknown-level",
+                "{\"level\":\"root\",\"origin\":\"room\"}",
+            ),
+        ] {
+            insert_message(
+                &conn,
+                "d-access",
+                &make_message(id, MessageRole::Agent, Some(AgentType::ClaudeCode)),
+            )
+            .unwrap();
+            record_message_access(&conn, id, raw).unwrap();
+        }
+        insert_message(
+            &conn,
+            "d-access",
+            &make_message("turn-blob", MessageRole::Agent, Some(AgentType::Codex)),
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE messages SET access = x'00ff' WHERE id = 'turn-blob'",
+            [],
+        )
+        .unwrap();
+        insert_message(
+            &conn,
+            "d-access",
+            &make_message("human", MessageRole::User, None),
+        )
+        .unwrap();
+
+        let loaded = get_discussion(&conn, "d-access").unwrap().unwrap();
+        let wire = serde_json::to_value(&loaded).unwrap();
+        let access = |id: &str| {
+            wire["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|message| message["id"] == id)
+                .unwrap_or_else(|| panic!("{id} is listed"))
+                .get("access")
+                .cloned()
+        };
+        assert_eq!(access("turn-full"), Some(json!({"level": "full"})));
+        assert_eq!(
+            access("turn-migrated"),
+            Some(json!({"level": "full", "migrated": true}))
+        );
+        assert_eq!(
+            access("turn-switch"),
+            Some(json!({"level": "full"})),
+            "a launch with no level decision may follow a project-less room's level"
+        );
+        assert_eq!(access("turn-standard"), Some(json!({"level": "standard"})));
+        assert_eq!(access("turn-worker"), Some(json!({"level": "standard"})));
+        for id in [
+            "turn-none",
+            "turn-garbled",
+            "turn-unknown-level",
+            "turn-blob",
+            "human",
+        ] {
+            assert_eq!(access(id), None, "{id} falls back to the room's level");
+        }
     }
 }

@@ -22,10 +22,12 @@ export interface CollectionRowMarker {
   label?: string;
 }
 
-/** A count after the title (unread messages). */
+/** Descriptive badges wrap below the metadata. Only short counts share the title. */
 export interface CollectionRowBadge {
   id: string;
   text: string;
+  kind?: 'count' | 'label';
+  icon?: ReactNode;
   /** Accessible name and tooltip. */
   label: string;
   tone?: 'accent' | 'warning' | 'danger' | 'neutral';
@@ -119,6 +121,12 @@ function CollectionRowView<TItem>({
   const badges = binding.getBadges?.(item, state) ?? [];
   const meta = binding.getMeta?.(item, state);
   const status = binding.getStatus?.(item) ?? null;
+  const counts: CollectionRowBadge[] = [];
+  const labels: CollectionRowBadge[] = [];
+  for (const badge of badges) {
+    if (badge.kind === 'count' && badge.text.length <= 4) counts.push(badge);
+    else labels.push(badge);
+  }
   const swipe = selecting ? undefined : binding.swipe;
   const canSwipe = Boolean(swipe?.right || swipe?.left);
   const pickable = selecting && (binding.isSelectable?.(item) ?? true);
@@ -207,37 +215,57 @@ function CollectionRowView<TItem>({
         >
           <span className="collection-row-body">
             <span className="collection-row-title">
-              {markers.map(marker => (
-                <span
-                  key={marker.id}
-                  className="collection-row-marker"
-                  data-marker={marker.id}
-                  role={marker.label ? 'img' : undefined}
-                  aria-label={marker.label}
-                  aria-hidden={marker.label ? undefined : true}
-                  title={marker.label}
-                >{marker.icon}</span>
-              ))}
-              <span className="collection-row-title-text" title={binding.getTitleHint?.(item, state)}><MatrixText text={title} /></span>
-              {badges.map(badge => (
-                <span
-                  key={badge.id}
-                  className="collection-row-badge"
-                  data-tone={badge.tone ?? 'accent'}
-                  data-testid={badge.testId}
-                  role="img"
-                  aria-label={badge.label}
-                  title={badge.label}
-                >{badge.text}</span>
-              ))}
+              <span className="collection-row-name">
+                {markers.map(marker => (
+                  <span
+                    key={marker.id}
+                    className="collection-row-marker"
+                    data-marker={marker.id}
+                    role={marker.label ? 'img' : undefined}
+                    aria-label={marker.label}
+                    aria-hidden={marker.label ? undefined : true}
+                    title={marker.label}
+                  >{marker.icon}</span>
+                ))}
+                <span className="collection-row-title-text" title={binding.getTitleHint?.(item, state)}><MatrixText text={title} /></span>
+                {counts.map(badge => (
+                  <span
+                    key={badge.id}
+                    className="collection-row-badge"
+                    data-tone={badge.tone ?? 'accent'}
+                    data-testid={badge.testId}
+                    role="img"
+                    aria-label={badge.label}
+                    title={badge.label}
+                  >{badge.text}</span>
+                ))}
+              </span>
+              {status && (
+                <span className="collection-row-status" title={status.hint} data-testid={status.testId}>
+                  <StatusBadge size="sm" tone={status.tone} icon={status.icon}>{status.label}</StatusBadge>
+                </span>
+              )}
             </span>
             {meta != null && meta !== false && <span className="collection-row-meta">{meta}</span>}
+            {labels.length > 0 && (
+              <span className="collection-row-alerts">
+                {labels.map(badge => (
+                  <StatusBadge
+                    key={badge.id}
+                    size="sm"
+                    tone={badge.tone === 'accent' ? 'info' : badge.tone ?? 'neutral'}
+                    icon={badge.icon}
+                    role="img"
+                    aria-label={badge.label}
+                    title={badge.label}
+                    data-testid={badge.testId}
+                  >
+                    {badge.text}
+                  </StatusBadge>
+                ))}
+              </span>
+            )}
           </span>
-          {status && (
-            <span className="collection-row-status" title={status.hint} data-testid={status.testId}>
-              <StatusBadge tone={status.tone} icon={status.icon}>{status.label}</StatusBadge>
-            </span>
-          )}
         </button>
         {(accessory || favorite !== null || actions.length > 0 || destructive) && (
           <span className="collection-row-actions">

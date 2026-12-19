@@ -168,13 +168,82 @@ fn required(message: &str) -> Response {
     )
 }
 
+const NO_PROOF: &str = "this action needs the strong confirmation: send the current code of your authenticator in the X-Kronn-Confirm header, or confirm it on the Kronn screen";
+
+/// The refusal of a call that carried no proof, for a handler that finds the
+/// need for one only once it holds the write connection (KT-2332).
+pub fn proof_required() -> Response {
+    required(NO_PROOF)
+}
+
+/// What an agent's bridge token reads on a route only a person calls.
+pub const PERSON_ONLY: &str =
+    "this route is not available to a Kronn-launched agent's bridge token, code or not";
+
+/// KT-2342 PERSON_ONLY_ROUTES — the refusal of a bridge token on a route only a
+/// person calls, before any code it carries is checked.
+pub fn person_only() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(ApiResponse::<()>::err_coded(
+            crate::models::ApiErrorCode::Validation,
+            PERSON_ONLY,
+        )),
+    )
+        .into_response()
+}
+
+/// What `auth_middleware` found: a local caller or the operator token, the
+/// trust `DESTRUCTIVE_POSTS` require even with auth off (KT-2332). A request
+/// it did not mark has neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LocalOrToken(pub bool);
+
+impl<S: Send + Sync> FromRequestParts<S> for LocalOrToken {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(parts
+            .extensions
+            .get::<LocalOrToken>()
+            .copied()
+            .unwrap_or_default())
+    }
+}
+
+/// The 401 of a caller that is neither on this machine nor carries the
+/// operator token, where only such a caller may act (KT-2332).
+pub fn local_or_token_required(message: &str) -> Response {
+    refusal(
+        StatusCode::UNAUTHORIZED,
+        ApiErrorCode::LocalOrTokenRequired,
+        message,
+    )
+}
+
+/// Why a code from a caller [`may_present_proof`] refuses is not checked.
+pub const STRANGERS_CODE: &str =
+    "a confirmation code is accepted only from the machine Kronn runs on, or with the API token";
+
+/// Whether a code from this request may be checked: a local caller or the
+/// operator token (`LocalOrToken`), or a bridge token of this instance. Any
+/// other caller's wrong codes would lock the owner out.
+pub fn may_present_proof(extensions: &axum::http::Extensions) -> bool {
+    extensions
+        .get::<LocalOrToken>()
+        .is_some_and(|trust| trust.0)
+        || extensions
+            .get::<crate::core::bridge_token::BridgeCaller>()
+            .is_some()
+}
+
 fn proof_refusal(error: ProofError) -> Response {
     match &error {
         ProofError::NotEnrolled | ProofError::Invalid => required(&error.to_string()),
         ProofError::Locked(_) | ProofError::NowLocked(_) | ProofError::RecoveryRefused(_) => {
             refusal(
                 StatusCode::TOO_MANY_REQUESTS,
-                ApiErrorCode::StrongConfirmationRequired,
+                ApiErrorCode::ConfirmationLocked,
                 &error.to_string(),
             )
         }
@@ -249,13 +318,20 @@ async fn journal(
 }
 
 /// Check a proof for one call and spend it. `binding` names the route, the
-/// object and the channel the journal records.
+/// object and the channel the journal records; `trusted` is
+/// [`may_present_proof`] of the request.
 async fn spend(
     state: &AppState,
     presented: &Presented,
     binding: Binding,
     target: &str,
+    trusted: bool,
 ) -> Result<(), Response> {
+    // Refused before it is checked: a stranger's guesses never count toward
+    // the lockout the owner would then meet.
+    if !trusted && !presented.is_empty() {
+        return Err(local_or_token_required(STRANGERS_CODE));
+    }
     if let Some(grant) = presented.grant.as_deref() {
         let spent = strong::consume(grant, target, now_secs());
         let reason = if spent {
@@ -276,9 +352,7 @@ async fn spend(
     // No proof at all is the first request of a dialog, not a failed guess: it
     // neither counts toward the lockout nor fills the journal.
     let Some(code) = presented.code.clone() else {
-        return Err(required(
-            "this action needs the strong confirmation: send the current code of your authenticator in the X-Kronn-Confirm header, or confirm it on the Kronn screen",
-        ));
+        return Err(required(NO_PROOF));
     };
     let (key, dir) = store(state).await?;
     let spent_on = binding.clone();
@@ -367,7 +441,8 @@ pub async fn strong_gate(State(state): State<AppState>, request: Request, next: 
         object: strong::object_of(&pattern, &path),
     };
     let target = strong::target_of(&method, &path);
-    if let Err(refused) = spend(&state, &presented, binding, &target).await {
+    let trusted = may_present_proof(&parts.extensions);
+    if let Err(refused) = spend(&state, &presented, binding, &target, trusted).await {
         return refused;
     }
     parts.extensions.insert(presented);
@@ -380,6 +455,7 @@ pub async fn strong_gate(State(state): State<AppState>, request: Request, next: 
 pub struct Strong {
     presented: Presented,
     proven: bool,
+    trusted: bool,
     channel: Channel,
     method: String,
     pattern: String,
@@ -397,6 +473,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Strong {
                 .cloned()
                 .unwrap_or_else(|| Presented::from_headers(&parts.headers)),
             proven: parts.extensions.get::<StrongProven>().is_some(),
+            trusted: may_present_proof(&parts.extensions),
             channel: channel_of(parts),
             method: parts.method.as_str().to_owned(),
             pattern: parts
@@ -410,6 +487,21 @@ impl<S: Send + Sync> FromRequestParts<S> for Strong {
 }
 
 impl Strong {
+    /// A call that carries no proof, for a handler a test calls in-process:
+    /// `require` then asks whenever a strong confirmation is enrolled.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn without_proof(method: &str, path: &str) -> Self {
+        Self {
+            presented: Presented::default(),
+            proven: false,
+            trusted: true,
+            channel: Channel::Http,
+            method: method.to_owned(),
+            pattern: String::new(),
+            path: path.to_owned(),
+        }
+    }
+
     /// Ask for the proof of this call. Nothing is asked when no strong
     /// confirmation is enrolled, or when the gate already spent a proof.
     pub async fn require(&self, state: &AppState) -> Result<(), Response> {
@@ -422,8 +514,14 @@ impl Strong {
             object: strong::object_of(&self.pattern, &self.path),
         };
         let target = strong::target_of(&self.method, &self.path);
-        spend(state, &self.presented, binding, &target).await
+        spend(state, &self.presented, binding, &target, self.trusted).await
     }
+}
+
+/// Whether a strong confirmation is enrolled, for a handler that must word a
+/// refusal by it. An unreadable record is the refusal to return.
+pub async fn is_enrolled() -> Result<bool, Response> {
+    enrolled().await
 }
 
 /// POST /api/trust/grants — exchange a code for a single-use grant bound to one
@@ -475,7 +573,7 @@ pub async fn mint_grant(
         object: "grant".to_owned(),
     };
     let target = strong::target_of(&method, &path);
-    if let Err(refused) = spend(&state, &presented, binding, &target).await {
+    if let Err(refused) = spend(&state, &presented, binding, &target, parts.2).await {
         return refused;
     }
     let grant = strong::mint(&target, now_secs());
@@ -489,8 +587,9 @@ pub async fn mint_grant(
         .into_response()
 }
 
-/// The code a mint request carries in its header, and the channel it came by.
-pub struct StrongMint(Presented, Channel);
+/// The code a mint request carries in its header, the channel it came by, and
+/// whether its caller may present one.
+pub struct StrongMint(Presented, Channel, bool);
 
 impl<S: Send + Sync> FromRequestParts<S> for StrongMint {
     type Rejection = std::convert::Infallible;
@@ -499,6 +598,7 @@ impl<S: Send + Sync> FromRequestParts<S> for StrongMint {
         Ok(Self(
             Presented::from_headers(&parts.headers),
             channel_of(parts),
+            may_present_proof(&parts.extensions),
         ))
     }
 }

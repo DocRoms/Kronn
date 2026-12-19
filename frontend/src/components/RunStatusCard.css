@@ -41,6 +41,7 @@
 
 .run-status-card-steps li[data-status='success'] svg { color: var(--kr-success); }
 .run-status-card-steps li[data-status='failed'] svg { color: var(--kr-danger); }
+.run-status-card-steps li[data-status='routed'] svg { color: var(--kr-text-secondary); }
 
 .run-status-card-step-name { color: var(--kr-text-primary); font-weight: 500; }
 .run-status-card-step-kind { color: var(--kr-text-tertiary); font-size: var(--kr-fs-2xs); }

@@ -10,7 +10,7 @@
  * DetailHeader — the title is the page's h1 and the id sits on its row, right
  * after it; « Détails » comes after the actions and before « … », which is
  * last, flush right. « Détails » opens the vertical side panel;
- * on an Artifact its « Détails » tab holds the metadata the third row used to
+ * on an Artifact its « Infos » tab holds the metadata the third row used to
  * fold. KT-1532: that panel is ONE component on both pages — full window
  * height, about 490px wide, a vertical rail, a single close button — and its
  * captures (discussion and Artifact, light and dark) land in `test-results/`.
@@ -61,21 +61,39 @@ async function slidIn(panel: Locator) {
     .map(animation => animation.finished)));
 }
 
+/** The bottom of the app's top bar, as the app publishes it (--app-bar-h). */
+async function appBarBottom(page: Page): Promise<number> {
+  const bar = await page.evaluate(() => parseFloat(document.documentElement.style.getPropertyValue('--app-bar-h')) || 0);
+  expect(bar, 'the app publishes its top bar').toBeGreaterThan(0);
+  return bar;
+}
+
 /**
- * The shared side panel: from the top of the window to its bottom edge, flush
- * right, about 490px wide on a desktop window, a vertical rail, ONE close
- * button, and no tab label wrapped onto a second line.
+ * The shared side panel: from the app's top bar to the window's bottom edge
+ * (KT-2327: it never covers the navigation), flush right, about 490px wide on
+ * a desktop window, a vertical rail, ONE close button, and no tab label
+ * wrapped onto a second line.
  */
 async function expectSharedPanel(page: Page, panel: Locator, closeName: string, maxWidth = 520) {
   const viewport = page.viewportSize();
   await slidIn(panel);
   const box = await panel.boundingBox();
   if (!viewport || !box) throw new Error('the side panel must be on screen');
-  expect(box.y, 'the panel starts at the top of the window, over the menu').toBe(0);
-  expect(box.height, 'the panel is the full window height').toBe(viewport.height);
+  const bar = await appBarBottom(page);
+  expect(box.y, 'the panel starts under the top bar').toBeCloseTo(bar, 0);
+  expect(box.height, 'the panel reaches the bottom of the window').toBeCloseTo(viewport.height - bar, 0);
   expect(box.x + box.width, 'the panel is flush with the right edge').toBeCloseTo(viewport.width, 0);
   expect(box.width, 'about 490px wide').toBeGreaterThanOrEqual(480);
   expect(box.width, 'about 490px wide').toBeLessThanOrEqual(maxWidth);
+  // KT-2327 — the shell sets the width: a long unbroken line in the view wraps inside it.
+  await panel.locator('.side-panel-shell-body > *').first().evaluate(view => {
+    const line = document.createElement('p');
+    line.dataset.longLine = '';
+    line.textContent = 'x'.repeat(2000);
+    view.prepend(line);
+  });
+  expect((await panel.boundingBox())?.width, 'a long line does not widen the panel').toBeCloseTo(box.width, 0);
+  await panel.locator('[data-long-line]').evaluate(line => line.remove());
   await expect(panel.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
   await expect(panel.getByRole('button', { name: /ferm/i }), 'a single close button').toHaveCount(1);
   await expect(panel.getByRole('button', { name: closeName })).toHaveCount(1);
@@ -167,13 +185,28 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: `test-results/kt1532-discussion-panel-${theme}.png` });
     });
 
-    test('Artifact: id next to the title, Synchroniser + Détails, metadata in the Détails tab', async ({ request, page }) => {
+    test('Artifact: id next to the title, Synchroniser + Détails, metadata in Infos and a stable width for linked workflows', async ({ request, page }) => {
       const created = await request.post('/api/pages', {
-        data: { title: `Header pair Artifact PW ${stamp} ${theme}`, html: '<h1>KT-1530</h1>' },
+        data: {
+          title: `Header pair Artifact PW ${stamp} ${theme}`,
+          html: '<h1>KT-1530</h1>',
+          datasets: Array.from({ length: 23 }, (_, index) => ({
+            name: `daily_statistics_${index}`, kind: 'snapshot', initial: { total: index },
+          })),
+        },
       });
       expect(created.ok()).toBe(true);
-      const pageId: string = (await created.json()).data.id;
+      const { id: pageId, revision, data_revision } = (await created.json()).data;
       createdPages.push(pageId);
+      // A long unbroken name next to a disabled badge and a list taller than the viewport.
+      const linked = Array.from({ length: 27 }, (_, index) => ({
+        id: `workflow-${index}`,
+        name: index === 0 ? 'W'.repeat(65) : `Daily statistics report ${index}`,
+        enabled: index !== 0,
+        step_names: ['Publish'],
+      }));
+      await page.route(`**/api/pages/${pageId}/workflows`, route =>
+        route.fulfill({ json: { success: true, data: linked, error: null } }));
 
       await page.goto(`/pages/${encodeURIComponent(pageId)}`);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
@@ -203,18 +236,24 @@ for (const theme of ['light', 'dark'] as const) {
       await details.click();
       const panel = page.locator('#live-page-side-panel');
       await expect(panel).toBeVisible();
-      await expect(page.getByTestId('live-page-panel-tab-details')).toHaveAttribute('aria-selected', 'true');
-      await expect(panel).toContainText(/données r\d+ · HTML r\d+/);
+      await expect(panel.getByRole('tab', { name: 'Infos', exact: true })).toHaveAttribute('aria-selected', 'true');
+      await expect(panel).toContainText(`Version du HTML : ${revision.revision} · version des données : ${data_revision}`);
       await expect(panel.locator('.live-page-slug-pill')).toBeVisible();
       await page.screenshot({ path: `test-results/kt1530-artifact-panel-${theme}.png` });
 
       await expectSharedPanel(page, panel, 'Fermer le panneau latéral', 560);
 
-      await sync.click();
-      await expect(page.getByTestId('live-page-sync-workflows')).toBeVisible();
-      // « Synchronisation » is the longest label: it stays on one line (the
-      // rail grows to hold it; the sync lists are also wider than the details).
+      const infoBox = await panel.boundingBox();
+      await panel.getByRole('tab', { name: 'Workflows liés', exact: true }).click();
+      const workflows = panel.getByRole('tabpanel', { name: 'Workflows liés' });
+      await expect(workflows.getByTestId('live-page-sync-workflows').getByRole('link')).toHaveCount(linked.length);
+      await expect(workflows.getByTestId('live-page-sync-datasets').getByRole('listitem')).toHaveCount(23);
       await expectSharedPanel(page, panel, 'Fermer le panneau latéral', 560);
+      expect((await panel.boundingBox())?.width, 'same width as Infos').toBeCloseTo(infoBox?.width ?? 0, 0);
+      const body = workflows.locator('.live-pages-sync-body');
+      expect(await body.evaluate(view => view.scrollWidth <= view.clientWidth), 'no horizontal overflow').toBe(true);
+      const longLink = workflows.getByRole('link', { name: linked[0].name });
+      expect(await longLink.evaluate(link => link.scrollWidth > link.clientWidth), 'the long name is ellipsized').toBe(true);
       await page.screenshot({ path: `test-results/kt1532-artifact-panel-sync-${theme}.png` });
     });
   });
@@ -237,7 +276,7 @@ test.describe('side panel in a narrow window (KT-1532)', () => {
     await page.setViewportSize({ width: 400, height: 760 });
   });
 
-  test('discussion: the panel fills the window, above the mobile sidebar, and closes once', async ({ request, page }) => {
+  test('discussion: the panel fills the window under the top bar, above the mobile sidebar, and closes once', async ({ request, page }) => {
     const created = await request.post('/api/discussions', {
       data: { title: `Narrow panel PW ${stamp}`, agent: 'ClaudeCode', language: 'fr', initial_prompt: 'Aucun modèle ne tourne.' },
     });
@@ -253,7 +292,8 @@ test.describe('side panel in a narrow window (KT-1532)', () => {
     const panel = page.getByTestId('panel-switcher');
     await expect(panel).toBeVisible();
     await slidIn(panel);
-    expect(await panel.boundingBox()).toMatchObject({ x: 0, y: 0, width: 400, height: 760 });
+    const bar = await appBarBottom(page);
+    expect(await panel.boundingBox()).toMatchObject({ x: 0, y: bar, width: 400, height: 760 - bar });
     await expectPanelOnTop(panel);
     await expect(panel.getByRole('button', { name: /ferm/i })).toHaveCount(1);
     await page.screenshot({ path: 'test-results/kt1532-discussion-panel-narrow.png' });
@@ -267,7 +307,7 @@ test.describe('side panel in a narrow window (KT-1532)', () => {
     await expect(page.getByTestId('panel-switcher')).toHaveCount(0);
   });
 
-  test('Artifact: the panel fills the window', async ({ request, page }) => {
+  test('Artifact: the panel fills the window under the top bar', async ({ request, page }) => {
     const created = await request.post('/api/pages', {
       data: { title: `Narrow Artifact PW ${stamp}`, html: '<h1>KT-1532</h1>' },
     });
@@ -283,7 +323,8 @@ test.describe('side panel in a narrow window (KT-1532)', () => {
     const panel = page.locator('#live-page-side-panel');
     await expect(panel).toBeVisible();
     await slidIn(panel);
-    expect(await panel.boundingBox()).toMatchObject({ x: 0, y: 0, width: 400, height: 760 });
+    const bar = await appBarBottom(page);
+    expect(await panel.boundingBox()).toMatchObject({ x: 0, y: bar, width: 400, height: 760 - bar });
     await expectPanelOnTop(panel);
     await expect(panel.getByRole('button', { name: /ferm/i })).toHaveCount(1);
   });

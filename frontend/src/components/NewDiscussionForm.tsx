@@ -2,7 +2,8 @@ import { useState, useEffect, useId, useLayoutEffect, useMemo, useRef } from 're
 import { AppLink } from './AppLink';
 import { Button } from './ui/Button';
 import { PAGE_PATHS, settingsSectionPath } from '../lib/routes';
-import { useAccessLevel } from '../hooks/useAccessLevel';
+import { Select } from './ui/Select';
+import { ACCESS_LEVELS, useAccessLevel } from '../hooks/useAccessLevel';
 import { TRUST_SETTINGS_SECTION } from './TrustLevel';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import '../pages/DiscussionsPage.css';
@@ -19,8 +20,10 @@ import { blockingAgents, readinessFixTarget } from '../lib/agentReadiness';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { userError } from '../lib/userError';
 import type { ExternalApiConnectionView } from '../lib/api';
-import type { Project, AgentDetection, AgentReadiness, AgentType, AgentsConfig, Skill, AgentProfile, Directive, MessageTarget, ModelTier, ModelTierConfig } from '../types/generated';
-import { requiresFullAccessToRun } from '../lib/agentFullAccess';
+import type { Project, AgentDetection, AgentReadiness, AgentType, AgentsConfig, Skill, AgentProfile, Directive, MessageTarget, ModelTier, ModelTierConfig, TrustLevel } from '../types/generated';
+import { isNativeAgent, requiresFullAccessToRun } from '../lib/agentFullAccess';
+import { restrictedAgentsText } from '../lib/accessRows';
+import { useInContainer } from '../lib/hostContext';
 import { AGENT_LABELS, AGENT_MENTIONS, MODEL_TIER_ICONS, isAgentRestricted as isAgentRestrictedUtil, isUsable, isHiddenPath, RTK_APPLICABLE, isRtkActive } from '../lib/constants';
 import { resolveCatalogTier, matchesCatalogSearch, catalogTargetSearchTerms } from '../lib/modelCatalogSelection';
 import { agentsSettingsLinkLabel, fullAccessRequiredText, serverReasonText } from '../lib/serverReason';
@@ -87,6 +90,7 @@ function mentionedLaunchTargets(text: string, targets: LaunchTarget[]): LaunchTa
 // ─── Public types ────────────────────────────────────────────────────────────
 
 export interface NewDiscConfig {
+  accessLevel?: TrustLevel;
   title: string;
   agent: AgentType;
   projectId: string | null;
@@ -293,9 +297,27 @@ export function NewDiscussionForm({
 
   // KT-2103 — a new discussion starts at the default access.
   const { view: defaultAccess } = useAccessLevel({ scope: 'instance' });
-  const isAgentRestricted = (agentType: AgentType): boolean =>
-    isAgentRestrictedUtil(agentAccess ?? undefined, agentType, defaultAccess)
-    && !requiresFullAccessToRun(agentAccess, agentType);
+  const [accessLevel, setAccessLevel] = useState<TrustLevel | 'inherit'>('inherit');
+  const accessExceptions = accessLevel === 'inherit' && launchAgentNow
+    ? defaultAccess?.agents.filter(row => effectiveLaunchAgents.includes(row.agent)
+      && row.level !== defaultAccess.effective.level) ?? []
+    : [];
+  const inContainer = useInContainer();
+  const isAgentRestricted = (agentType: AgentType): boolean => {
+    // A native agent not yet enabled has its own warning above.
+    if (requiresFullAccessToRun(agentAccess, agentType)) return false;
+    // KT-2451 — nothing holds Codex in a container: its own line says so.
+    if (inContainer && agentType === 'Codex') return false;
+    if (accessLevel !== 'inherit'
+      && (agentType === 'ClaudeCode' || agentType === 'Codex' || isNativeAgent(agentType))) {
+      return accessLevel !== 'full';
+    }
+    return isAgentRestrictedUtil(agentAccess ?? undefined, agentType, defaultAccess);
+  };
+  const codexInContainer = inContainer && launchAgentNow && effectiveLaunchAgents.includes('Codex')
+    && (accessLevel !== 'inherit'
+      ? accessLevel !== 'full'
+      : isAgentRestrictedUtil(agentAccess ?? undefined, 'Codex', defaultAccess));
 
   // ─── Effects ─────────────────────────────────────────────────────────────
 
@@ -685,6 +707,7 @@ export function NewDiscussionForm({
         profileIds: newDiscProfileIds,
         directiveIds: newDiscDirectiveIds,
         workspaceMode: newDiscWorkspaceMode,
+        ...(accessLevel !== 'inherit' ? { accessLevel } : {}),
         tier: agentLaunchMode === 'prompt' ? primaryTier : newDiscTier,
         ...(agentLaunchMode === 'selected' && newDiscModel ? { model: newDiscModel } : {}),
         baseBranch: newDiscBaseBranch,
@@ -1368,6 +1391,30 @@ export function NewDiscussionForm({
           </div>
         )}
 
+        {entryMode === 'conversation' && (
+          <div className="disc-new-access">
+            <label htmlFor="new-disc-access" className="disc-form-label">{t('access.title')}</label>
+            <Select
+              id="new-disc-access"
+              size="sm"
+              value={accessLevel}
+              options={[
+                {
+                  value: 'inherit',
+                  label: defaultAccess
+                    ? [t('access.source.instance'), t(`trust.level.${defaultAccess.effective.level}`)].join(' · ')
+                    : t('access.inherit'),
+                },
+                ...ACCESS_LEVELS.map(level => ({ value: level, label: t(`trust.level.${level}`) })),
+              ]}
+              onChange={value => setAccessLevel(value as TrustLevel | 'inherit')}
+            />
+            {accessExceptions.map(row => (
+              <small key={row.agent}>{AGENT_LABELS[row.agent] ?? row.agent} · {t(`trust.level.${row.level}`)}</small>
+            ))}
+          </div>
+        )}
+
         {launchAgentNow && fullAccessRequiredAgents.length > 0 && (
           <div className="disc-restricted-warn" role="alert" data-testid="full-access-required">
             <AlertTriangle size={11} style={{ color: 'var(--kr-warning)', flexShrink: 0 }} />
@@ -1386,23 +1433,29 @@ export function NewDiscussionForm({
           </div>
         )}
 
-        {effectiveLaunchAgents.some(agent => isAgentRestricted(agent)) && (
+        {entryMode === 'conversation' && launchAgentNow
+          && (effectiveLaunchAgents.some(agent => isAgentRestricted(agent)) || codexInContainer) && (
           <div className="disc-restricted-warn">
             <AlertTriangle size={11} style={{ color: 'var(--kr-warning)', flexShrink: 0 }} />
             <span className="disc-restricted-warn-text">
-              {t(
-                'access.restricted.agent',
-                effectiveLaunchAgents
-                  .filter(agent => isAgentRestricted(agent))
-                  .map(agent => AGENT_LABELS[agent] ?? agent)
-                  .join(', '),
+              {restrictedAgentsText(
+                t,
+                effectiveLaunchAgents.filter(agent => isAgentRestricted(agent)),
+                agent => AGENT_LABELS[agent] ?? agent,
+                { codexInContainer },
               )}
-              {' — '}
-              <AppLink
-                className="kr-inline-link"
-                to={settingsSectionPath(TRUST_SETTINGS_SECTION)}
-                onNavigate={() => { dismiss(); onNavigate('settings', { scrollTo: TRUST_SETTINGS_SECTION }); }}
-              >{t('access.restricted.link')}</AppLink>
+              {/* Only the default access, when the form inherits it, holds them;
+                  it cannot confine Codex under Docker. */}
+              {accessLevel === 'inherit' && effectiveLaunchAgents.some(agent => isAgentRestricted(agent)) && (
+                <>
+                  {' — '}
+                  <AppLink
+                    className="kr-inline-link"
+                    to={settingsSectionPath(TRUST_SETTINGS_SECTION)}
+                    onNavigate={() => { dismiss(); onNavigate('settings', { scrollTo: TRUST_SETTINGS_SECTION }); }}
+                  >{t('access.restricted.link')}</AppLink>
+                </>
+              )}
             </span>
           </div>
         )}

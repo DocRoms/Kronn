@@ -44,27 +44,36 @@ export function setSourceOfTruth(rows: DocRow[], path: string, on: boolean): Doc
 export type SavedDocs = BriefingDocLocation[] | null | 'loading';
 
 /**
+ * KT-2296 — the detection folded into the rows shown: a detected path fills in
+ * its row's folder mark and last commit, one not shown yet is appended, checked
+ * only without a saved briefing. Rows added by hand meanwhile stay.
+ */
+export function foldDetectedDocs(rows: DocRow[], found: BriefingDetectedDoc[], checked: boolean): DocRow[] {
+  const shown = rows.map(r => {
+    const detected = found.find(d => d.path === r.path);
+    return detected ? { ...r, is_dir: detected.is_dir, last_commit: detected.last_commit ?? r.last_commit } : r;
+  });
+  const fresh = found
+    .filter(d => !rows.some(r => r.path === d.path))
+    .map(d => ({ ...toRow(d), included: checked }));
+  return [...shown, ...fresh];
+}
+
+/**
  * KT-1196 — rows for a re-opened briefing: the saved locations first, in their
  * saved order and with their answers; a location detected since is offered
  * unchecked, so saving unchanged writes the same section.
  */
 export function mergeSavedDocs(found: BriefingDetectedDoc[], saved: BriefingDocLocation[] | null): DocRow[] {
-  if (saved === null) return found.map(toRow);
-  const kept: DocRow[] = saved.map(l => {
-    const detected = found.find(d => d.path === l.path);
-    return {
-      path: l.path,
-      kind: l.kind,
-      is_dir: detected?.is_dir ?? false,
-      last_commit: detected?.last_commit ?? l.last_commit ?? null,
-      included: true,
-      state: l.state,
-      note: l.note,
-      source_of_truth: l.source_of_truth,
-    };
-  });
-  const fresh = found
-    .filter(d => !saved.some(l => l.path === d.path))
-    .map(d => ({ ...toRow(d), included: false }));
-  return [...kept, ...fresh];
+  const kept: DocRow[] = (saved ?? []).map(l => ({
+    path: l.path,
+    kind: l.kind,
+    is_dir: false,
+    last_commit: l.last_commit ?? null,
+    included: true,
+    state: l.state,
+    note: l.note,
+    source_of_truth: l.source_of_truth,
+  }));
+  return foldDetectedDocs(kept, found, saved === null);
 }

@@ -42,12 +42,14 @@
   outline-offset: 2px;
 }
 
+/* KT-2327 — in <body> at a fixed place next to its trigger (ui/anchor.ts),
+   which also sets a max-height when the window has less room than the panel. */
 .kr-context-help-panel {
-  position: absolute;
-  top: calc(100% + var(--kr-sp-6));
-  left: 0;
-  z-index: var(--kr-z-modal);
-  width: min(348px, calc(100vw - 24px));
+  z-index: var(--kr-z-popover);
+  box-sizing: border-box;
+  width: min(348px, calc(100vw - 2 * var(--kr-space-2)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--kr-sp-6);
   color: var(--kr-text-primary);
   background: var(--kr-bg-input);
@@ -57,11 +59,6 @@
   font-size: var(--kr-fs-sm);
   font-weight: 400;
   line-height: 1.45;
-}
-
-.kr-context-help[data-align='end'] .kr-context-help-panel {
-  right: 0;
-  left: auto;
 }
 
 .kr-context-help-panel > header {
@@ -128,16 +125,4 @@
   border-radius: var(--kr-r-sm);
   font-size: var(--kr-fs-xs);
   line-height: 1.35;
-}
-
-@media (max-width: 700px) {
-  .kr-context-help-panel,
-  .kr-context-help[data-align='end'] .kr-context-help-panel {
-    position: fixed;
-    top: 72px;
-    right: var(--kr-sp-6);
-    left: var(--kr-sp-6);
-    width: auto;
-    padding: var(--kr-sp-5);
-  }
 }

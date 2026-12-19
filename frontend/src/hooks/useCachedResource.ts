@@ -84,6 +84,8 @@ export function useCachedResource<T>({ key, load }: Options<T>) {
   }, [key, run]);
 
   const refresh = useCallback(() => (key === null ? Promise.resolve() : run(key, true)), [key, run]);
+  // Reads again without forcing: the server answers from its own caches.
+  const revalidate = useCallback(() => (key === null ? Promise.resolve() : run(key, false)), [key, run]);
   const set = useCallback((value: T) => {
     if (key === null) return;
     latest.set(key, ++tickets);
@@ -98,6 +100,7 @@ export function useCachedResource<T>({ key, load }: Options<T>) {
     refreshing,
     error,
     refresh,
+    revalidate,
     set,
   };
 }

@@ -1,0 +1,13 @@
+/* KT-2542 — a room's access note in the thread. */
+.disc-scope-note {
+  margin: 0;
+}
+
+.disc-scope-note p {
+  margin: 0 0 var(--kr-space-1);
+}
+
+.disc-scope-note ul {
+  margin: 0 0 var(--kr-space-1);
+  padding-inline-start: var(--kr-space-4);
+}

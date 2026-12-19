@@ -1,4 +1,15 @@
-.gh-row { display: grid; gap: var(--kr-sp-4); }
+/* KT-2321 — the card has no padding of its own: its text keeps the inner
+   padding of the Dépôt and Dépendances cards, and only the card spaces its rows. */
+.gh-row { display: grid; gap: var(--kr-sp-4); padding-bottom: var(--kr-sp-7); }
+.gh-row > .project-overview-repository-head { padding-bottom: 0; }
+.gh-row > .project-overview-repository-meta { padding-bottom: 0; }
+.gh-row > .gh-row-loading,
+.gh-row > .gh-notice,
+.gh-row > .gh-meaning,
+.gh-row > .gh-limit,
+.gh-row > .gh-error { margin-inline: var(--kr-space-4); }
+.gh-row > .gh-row-loading:first-child,
+.gh-row > .gh-notice:first-child { margin-top: var(--kr-sp-7); }
 .gh-row-loading { color: var(--kr-text-muted); font-size: var(--kr-fs-sm); }
 .gh-meaning { margin: 0; color: var(--kr-text-secondary); font-size: var(--kr-fs-sm); }
 .gh-limit { margin: 0; color: var(--kr-text-muted); font-size: var(--kr-fs-xs); line-height: 1.5; }
@@ -63,6 +74,8 @@
   color: var(--kr-text-primary);
   box-shadow: var(--kr-shadow-modal);
 }
+/* The dialog holds the focus only while its first control is disabled. */
+.gh-dialog:focus { outline: none; }
 .gh-dialog h3 { margin: 0; font-size: var(--kr-fs-lg); }
 .gh-dialog p { margin: 0; font-size: var(--kr-fs-sm); line-height: 1.5; }
 .gh-dialog-risk {

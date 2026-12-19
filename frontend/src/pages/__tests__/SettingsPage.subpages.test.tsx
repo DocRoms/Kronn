@@ -72,10 +72,15 @@ const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 2, 'settings-
  * KT-2103: the per-agent access switch became a read-only level line with a link to the
  * default access, and the default access is set with one select instead of three level buttons.
  */
-const ACCESS_REWORK: Record<string, ControlCount> = {
+const CONTROL_CHANGES: Record<string, ControlCount> = {
   // KT-1925 (owner): the agent card's header holds one action and a « … » menu; the
   // enable toggle and Uninstall became entries of that menu (3 buttons → 2).
-  'settings-agent-config': { buttons: -2, fields: 0, links: 1 },
+  // The installed CLI in this fixture now has its own tab.
+  'settings-agent-config': { buttons: -1, fields: 0, links: 1 },
+  // Ollama settings remain accessible while the local server is offline.
+  'settings-local-models': { buttons: 1, fields: 0, links: 0 },
+  // Annual and all-time usage tabs.
+  'settings-usage': { buttons: 2, fields: 0, links: 0 },
   'settings-trust': { buttons: -3, fields: 1, links: 0 },
   // KT-1924: skills, profiles and directives are managed in Automation ›
   // « Consignes des agents ». The card keeps its help and the MCP accordion,
@@ -110,8 +115,8 @@ const FORMER_LABELS: readonly (readonly [string, string])[] = [
   ['settings-appearance', "Mode d'affichage"],
   ['settings-appearance', "Langue de l'interface"],
   ['settings-appearance', 'Langue de sortie'],
-  ['settings-voice', 'Speech-to-Text (Whisper)'],
-  ['settings-voice', 'Text-to-Speech (Piper)'],
+  ['settings-voice', 'Reconnaissance vocale (Whisper)'],
+  ['settings-voice', 'Synthèse vocale (Piper)'],
   ['settings-user-context', 'Nom du nouveau fichier de contexte'],
   ['settings-agent-config', 'Agents locaux simultanés max'],
   ['settings-agent-config', "Durée maximale d'une exécution agent"],
@@ -201,9 +206,9 @@ describe('Settings sub-pages — the inventory against the single page of the ba
         const [buttons, fields, links] = BASE[id];
         expect({ id, ...countControls(sections[index]) }).toEqual({
           id,
-          buttons: buttons + (FOLD_BUTTONS[id] ?? 0) + (ACCESS_REWORK[id]?.buttons ?? 0),
-          fields: fields + (ADDED_FIELDS[id] ?? 0) + (ACCESS_REWORK[id]?.fields ?? 0),
-          links: links + (ACCESS_REWORK[id]?.links ?? 0),
+          buttons: buttons + (FOLD_BUTTONS[id] ?? 0) + (CONTROL_CHANGES[id]?.buttons ?? 0),
+          fields: fields + (ADDED_FIELDS[id] ?? 0) + (CONTROL_CHANGES[id]?.fields ?? 0),
+          links: links + (CONTROL_CHANGES[id]?.links ?? 0),
         });
       }
       // Outside the sections, the sub-page holds only the links to them.

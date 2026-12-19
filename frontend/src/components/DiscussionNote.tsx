@@ -4,15 +4,12 @@ import type { DiscussionMessage } from '../types/generated';
 import { MarkdownContent } from './MessageBubble';
 import { Message } from './Message';
 import { useT } from '../lib/I18nContext';
+import { messageShortLabel } from '../lib/discussionUiUtils';
 
 interface DiscussionNoteProps {
   message: DiscussionMessage;
   discussionId: string;
   t: (key: string, ...args: (string | number)[]) => string;
-}
-
-function shortMessageId(id: string): string {
-  return `#${id.slice(0, 8)}`;
 }
 
 export const DiscussionNote = memo(function DiscussionNote({
@@ -73,7 +70,7 @@ export const DiscussionNote = memo(function DiscussionNote({
         aria-label={t('disc.idPillTooltip', message.id)}
       >
         {copied ? <Check size={8} /> : null}
-        {shortMessageId(message.id)}
+        {messageShortLabel(message.id)}
       </button>
     </Message>
   );

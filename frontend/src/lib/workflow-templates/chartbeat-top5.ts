@@ -19,13 +19,15 @@
 
 import type { Workflow, WorkflowStep } from '../../types/generated';
 
+// The step shapes; their texts come from the locale files (`chartbeatTop5Template`).
+
 /** Pre-wired `ApiCall` step targeting Chartbeat's top-pages endpoint.
  *  `api_plugin_slug` stays `"chartbeat"` — the wizard re-injects the
  *  user's `api_config_id` on clone. */
-export const CHARTBEAT_FETCH_TOP_PAGES: WorkflowStep = {
+const CHARTBEAT_FETCH_TOP_PAGES: WorkflowStep = {
   name: 'fetch_top_pages',
   step_type: { type: 'ApiCall' },
-  description: 'Top 5 articles en direct (Chartbeat)',
+  description: '',
   agent: 'ClaudeCode', // Required by the model but ignored for ApiCall steps.
   prompt_template: '',
   mode: { type: 'Normal' },
@@ -65,16 +67,12 @@ export const CHARTBEAT_FETCH_TOP_PAGES: WorkflowStep = {
 };
 
 /** Agent summary step that consumes the extracted titles. */
-export const AGENT_SUMMARIZE: WorkflowStep = {
+const AGENT_SUMMARIZE: WorkflowStep = {
   name: 'summarize',
   step_type: { type: 'Agent' },
-  description: 'Synthèse rédactionnelle des titres',
+  description: '',
   agent: 'ClaudeCode',
-  prompt_template:
-    'Voici les 5 titres les plus consultés à l\'instant :\n\n' +
-    '{{steps.fetch_top_pages.data}}\n\n' +
-    'Génère un paragraphe de 2-3 phrases qui met en perspective ces titres : ' +
-    'angles communs, thématiques dominantes, éléments remarquables. Style télégraphique.',
+  prompt_template: '',
   mode: { type: 'Normal' },
   output_format: { type: 'FreeText' },
   mcp_config_ids: [],
@@ -109,10 +107,10 @@ export const AGENT_SUMMARIZE: WorkflowStep = {
 
 /** Notify step — posts the synthesis to Slack. User must replace the
  *  placeholder URL. */
-export const NOTIFY_SLACK: WorkflowStep = {
+const NOTIFY_SLACK: WorkflowStep = {
   name: 'notify_slack',
   step_type: { type: 'Notify' },
-  description: 'Notification Slack',
+  description: '',
   agent: 'ClaudeCode',
   prompt_template: '',
   mode: { type: 'Normal' },
@@ -136,8 +134,7 @@ export const NOTIFY_SLACK: WorkflowStep = {
     url: 'https://hooks.slack.com/services/XXX/YYY/ZZZ',
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body_template:
-      '{"text": "🔥 Top Chartbeat du jour\\n\\n{{steps.summarize.output}}"}',
+    body_template: '',
   },
   api_plugin_slug: null,
   api_config_id: null,
@@ -153,45 +150,52 @@ export const NOTIFY_SLACK: WorkflowStep = {
   api_output_var: null,
 };
 
+type Translator = (key: string, ...args: (string | number)[]) => string;
+
 /** Full workflow skeleton. `id` + `project_id` are stamped by the wizard at
  *  clone time so the template itself stays project-agnostic. */
 export interface StarterTemplate {
   id: string;
-  title_fr: string;
-  title_en: string;
-  description_fr: string;
-  description_en: string;
+  title: string;
+  description: string;
   /** Slug of the primary plugin this template showcases — used by the
    *  wizard to pick the right `api_config_id` on clone. */
   primary_plugin_slug: string;
   steps: WorkflowStep[];
 }
 
-export const CHARTBEAT_TOP5_TEMPLATE: StarterTemplate = {
-  id: 'chartbeat-top5-to-slack',
-  title_fr: 'Chartbeat top 5 → Résumé IA → Slack',
-  title_en: 'Chartbeat top 5 → AI summary → Slack',
-  description_fr:
-    'Démo désagentification : récupère les 5 articles les plus consultés via ' +
-    'l\'API Chartbeat (0 token), un agent les résume, le résultat est posté sur Slack.',
-  description_en:
-    'Désagentification demo: fetches the 5 most-read articles from the ' +
-    'Chartbeat API (0 tokens), an agent summarises them, the result is posted to Slack.',
-  primary_plugin_slug: 'chartbeat',
-  steps: [
-    CHARTBEAT_FETCH_TOP_PAGES,
-    AGENT_SUMMARIZE,
-    NOTIFY_SLACK,
-  ],
-};
+/** The template in the interface's language: its texts become the steps the user saves. */
+export function chartbeatTop5Template(t: Translator): StarterTemplate {
+  return {
+    id: 'chartbeat-top5-to-slack',
+    title: t('wiz.starter.chartbeatTop5.title'),
+    description: t('wiz.starter.chartbeatTop5.desc'),
+    primary_plugin_slug: 'chartbeat',
+    steps: [
+      { ...CHARTBEAT_FETCH_TOP_PAGES, description: t('wiz.starter.chartbeatTop5.fetchDesc') },
+      {
+        ...AGENT_SUMMARIZE,
+        description: t('wiz.starter.chartbeatTop5.summarizeDesc'),
+        prompt_template: t('wiz.starter.chartbeatTop5.summarizePrompt'),
+      },
+      {
+        ...NOTIFY_SLACK,
+        description: t('wiz.starter.chartbeatTop5.notifyDesc'),
+        notify_config: NOTIFY_SLACK.notify_config && {
+          ...NOTIFY_SLACK.notify_config,
+          body_template: JSON.stringify({ text: `${t('wiz.starter.chartbeatTop5.notifyTitle')}\n\n{{steps.summarize.output}}` }),
+        },
+      },
+    ],
+  };
+}
 
-/** Every starter template the wizard exposes. Keeping them in one array
- *  means the "Load template" picker doesn't need to enumerate files.
+/** Every starter template the wizard exposes, in the interface's language.
  *  Future templates (Jira → Agent → Jira transition, CF anomaly → ticket,
  *  etc.) drop in here. */
-export const STARTER_TEMPLATES: StarterTemplate[] = [
-  CHARTBEAT_TOP5_TEMPLATE,
-];
+export function buildStarterTemplates(t: Translator): StarterTemplate[] {
+  return [chartbeatTop5Template(t)];
+}
 
 /** Clone helper — returns a deep copy of the template's steps ready to
  *  be inserted into a fresh workflow. Injects the caller-supplied

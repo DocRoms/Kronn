@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { GitBranch, ExternalLink, GitPullRequest, Tag, RefreshCw } from 'lucide-react';
 import { projects as projectsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
@@ -25,6 +26,10 @@ const LANGUAGE_COLORS: Record<string, string> = {
   Shell: '#89e051',
 };
 
+// The server scans languages off the response path; a cold scan took up to
+// ~51 s (KT-94). Ask again at about 5, 15, 30 and 60 s, then stop.
+const LANGUAGE_RETRY_DELAYS_MS = [5_000, 10_000, 15_000, 30_000];
+
 /** The project's repository state: local Git status at once, the PR link and the
  *  language bar completing behind it, the last result kept while it refreshes. */
 export function ProjectGitBlock({
@@ -37,7 +42,7 @@ export function ProjectGitBlock({
   enabled: boolean;
 }) {
   const { t, locale, tp } = useT();
-  const { data: git, fetchedAt, refreshing, error, refresh } = useCachedResource<GitStatusResponse>({
+  const { data: git, fetchedAt, refreshing, error, refresh, revalidate } = useCachedResource<GitStatusResponse>({
     key: enabled ? projectGitCacheKey(projectId) : null,
     load: async (force, publish) => {
       if (force) return projectsApi.gitStatus(projectId, true);
@@ -47,12 +52,29 @@ export function ProjectGitBlock({
     },
   });
   const refreshLanguages = () => void refresh();
+  const [retries, setRetries] = useState({ projectId, used: 0 });
+  const retriesUsed = retries.projectId === projectId ? retries.used : 0;
+  const awaitingScan = !!git && !git.languages_checked_at;
+  useEffect(() => {
+    if (!awaitingScan || refreshing || retriesUsed >= LANGUAGE_RETRY_DELAYS_MS.length) return;
+    const timer = setTimeout(() => {
+      setRetries({ projectId, used: retriesUsed + 1 });
+      void revalidate();
+    }, LANGUAGE_RETRY_DELAYS_MS[retriesUsed]);
+    return () => clearTimeout(timer);
+  }, [awaitingScan, refreshing, retriesUsed, projectId, revalidate]);
 
   const repositoryUrl = git?.remote_url
     ?? (repoUrl?.startsWith('http') ? repoUrl.replace(/\.git\/?$/, '') : null);
   const pullRequestsUrl = git?.pull_requests_url ?? git?.pr_url ?? null;
   const languageStats = git?.languages ?? [];
   const languageTotalBytes = languageStats.reduce((total, item) => total + item.bytes, 0);
+  const hasLanguages = languageStats.length > 0 && languageTotalBytes > 0;
+  // A finished scan may find nothing (a README-only repo): only an unscanned one is pending,
+  // and only while the retries last; after them the slot offers the scan instead of waiting.
+  const languagesGaveUp = awaitingScan && !refreshing && retriesUsed >= LANGUAGE_RETRY_DELAYS_MS.length;
+  const languagesPending = !hasLanguages && !git?.languages_checked_at && !languagesGaveUp
+    && (!!git || (enabled && !error));
   const timeOf = (iso: string | number) => new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   const languageCheckedTime = git?.languages_checked_at ? timeOf(git.languages_checked_at) : null;
   const checkedTime = fetchedAt ? timeOf(fetchedAt) : null;
@@ -171,7 +193,7 @@ export function ProjectGitBlock({
           status (background computation). Rendering nothing until then
           made the whole card jump when it landed; keep the slot at its
           final height with a pending shimmer instead (CLS ≈ 0). */}
-      {languageStats.length === 0 && (
+      {languagesPending && (
         <div className="project-overview-languages" aria-hidden="true">
           <div className="project-overview-languages-title">
             <strong>{t('projects.master.overview.languages')}</strong>
@@ -186,7 +208,36 @@ export function ProjectGitBlock({
           </div>
         </div>
       )}
-      {languageStats.length > 0 && languageTotalBytes > 0 && (
+      {languagesGaveUp && (
+        <div className="project-overview-languages" data-testid="project-languages-not-computed">
+          <div className="project-overview-languages-title">
+            <strong>{t('projects.master.overview.languages')}</strong>
+            <span>{t('projects.master.overview.languagesNotComputed')}</span>
+          </div>
+          <div className="project-overview-language-legend">
+            <button
+              type="button"
+              className="project-overview-language-refresh"
+              onClick={() => void refreshLanguages()}
+            >
+              <RefreshCw size={11} aria-hidden="true" />
+              {t('projects.master.overview.languagesComputeNow')}
+            </button>
+          </div>
+        </div>
+      )}
+      {!hasLanguages && git?.languages_checked_at && (
+        <div className="project-overview-languages" data-testid="project-languages-none">
+          <div className="project-overview-languages-title">
+            <strong>{t('projects.master.overview.languages')}</strong>
+            <span>{t('projects.master.overview.languagesHint')}</span>
+          </div>
+          <div className="project-overview-language-legend">
+            <span>{t('projects.master.overview.languagesNone')}</span>
+          </div>
+        </div>
+      )}
+      {hasLanguages && (
         <div className="project-overview-languages">
           <div className="project-overview-languages-title">
             <strong>{t('projects.master.overview.languages')}</strong>

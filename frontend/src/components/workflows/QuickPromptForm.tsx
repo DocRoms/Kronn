@@ -1,25 +1,27 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useId } from 'react';
 import { useT } from '../../lib/I18nContext';
-import { MarkdownEditor } from '../MarkdownComposerTools';
+import { MarkdownEditor, type MarkdownEditorControls } from '../MarkdownComposerTools';
 import { config as configApi, mcps as mcpsApi } from '../../lib/api';
 import { AgentSwitchPicker } from '../AgentSwitchPicker';
 import type { AgentSwitchTarget } from '../AgentSwitchPicker';
 import { SearchableSelect } from '../SearchableSelect';
-import { ModelCatalogPicker } from '../ModelCatalogPicker';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { SearchField } from '../ui/SearchField';
+import { useApi } from '../../hooks/useApi';
 import { PromptVariableControlEditor } from './PromptVariableControlEditor';
 import type {
   QuickPrompt,
   PromptVariable,
   CreateQuickPromptRequest,
   Project,
-  AgentType,
   Skill,
   AgentProfile,
   Directive,
   ModelTier,
   ModelTiersConfig,
 } from '../../types/generated';
-import { Plus, Save, X } from 'lucide-react';
+import { Braces, Plus, Save, X } from 'lucide-react';
 import { ContextPicker } from '../ContextPicker';
 
 /** Extract {{variable}} names from a template string (includes {{var}} and {{#var}}) */
@@ -30,7 +32,44 @@ function extractVars(template: string): string[] {
   return [...new Set(names)];
 }
 
+// Keep the labels and input settings of variables still present in the prompt.
+function variablesIn(template: string, previous: PromptVariable[]): PromptVariable[] {
+  const existing = new Map(previous.map(variable => [variable.name, variable]));
+  return extractVars(template).map(name => existing.get(name) ?? {
+    name, label: name, placeholder: '', description: null, required: true,
+    source: 'user_input', source_ref: null, allow_manual_override: false,
+  });
+}
+
+// Mounted only on demand and keyed by project. Late replies can't populate a
+// different project's list. The endpoint returns names only.
+function EnvironmentNames({ projectId, onPick }: { projectId: string; onPick: (name: string) => void }) {
+  const { t } = useT();
+  const [query, setQuery] = useState('');
+  const { data, loading, error, refetch } = useApi(() => mcpsApi.projectEnvironmentNames(projectId), [projectId]);
+  const names = [...new Set(data)].sort().filter(name => name.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <div className="qp-environment" data-testid="qp-environment-variables">
+      <SearchField autoFocus size="sm" label={t('qp.searchEnvironment')} placeholder={t('qp.searchEnvironment')}
+        value={query} onChange={setQuery} />
+      {loading ? <span role="status">{t('common.loading')}</span> : error ? (
+        <Button size="sm" onClick={refetch}>{t('qp.retryEnvironment')}</Button>
+      ) : names.length === 0 ? <span role="status">{t('qp.noEnvironment')}</span> : (
+        <>
+          <span>{t('qp.environmentVariablesHint')}</span>
+          <div className="qp-environment-list">
+            {names.map(name => (
+              <Button key={name} size="sm" variant="ghost" onClick={() => onPick(name)}>{name}</Button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 interface Props {
+  busy?: boolean;
   editPrompt?: QuickPrompt;
   projects: Project[];
   /** 0.8.5 — full skills catalog, used by the multi-select picker. Empty array hides the section. */
@@ -46,6 +85,7 @@ interface Props {
 }
 
 export function QuickPromptForm({
+  busy = false,
   editPrompt,
   projects,
   skills = [],
@@ -61,27 +101,21 @@ export function QuickPromptForm({
   const [icon, setIcon] = useState(editPrompt?.icon ?? '');
   const [description, setDescription] = useState(editPrompt?.description ?? '');
   const [template, setTemplate] = useState(editPrompt?.prompt_template ?? '');
-  const [variables, setVariables] = useState<PromptVariable[]>(editPrompt?.variables ?? []);
-  const [agent, setAgent] = useState<AgentType>(editPrompt?.agent ?? 'ClaudeCode');
-  const [connectionId, setConnectionId] = useState(editPrompt?.connection_id ?? '');
+  const [variables, setVariables] = useState(() => variablesIn(template, editPrompt?.variables ?? []));
+  // The detail header owns the persisted selection. Only a new prompt
+  // needs draft choices. A slow config response must respect a manual pick.
+  const [choice, setChoice] = useState<AgentSwitchTarget>({ agent: 'ClaudeCode' });
+  const [selectedTier, setSelectedTier] = useState<ModelTier>();
+  const [defaultTier, setDefaultTier] = useState<ModelTier>('default');
   const [projectId, setProjectId] = useState(editPrompt?.project_id ?? '');
-  const [environmentVariableNamesResult, setEnvironmentVariableNamesResult] = useState<{
-    projectId: string;
-    names: string[];
-  } | null>(null);
-  // 0.8.6 phase 4 — tier carried through across edits. New QPs start
-  // with 'default' then the effect below replaces it with the user's
-  // `ServerConfig.default_model_tier` on mount (strict semantic — only
-  // applied to new QPs, never overwrites an editPrompt's saved tier).
-  const [tier, setTier] = useState<ModelTier>(editPrompt?.tier ?? 'default');
-  // Explicit model and reasoning remain independent operator settings.
-  const [model, setModel] = useState<string>(editPrompt?.agent_settings?.model ?? '');
-  const [reasoningEffort, setReasoningEffort] = useState(editPrompt?.agent_settings?.reasoning_effort ?? '');
+  const [environmentOpen, setEnvironmentOpen] = useState(false);
+  const environmentButton = useRef<HTMLButtonElement>(null);
+  const editor = useRef<MarkdownEditorControls>(null);
+  const id = useId();
   // 0.8.5 — three binding axes mirroring the Discussion form.
   const [skillIds, setSkillIds] = useState<string[]>(editPrompt?.skill_ids ?? []);
   const [profileIds, setProfileIds] = useState<string[]>(editPrompt?.profile_ids ?? []);
   const [directiveIds, setDirectiveIds] = useState<string[]>(editPrompt?.directive_ids ?? []);
-  // Accordion: only one section open at a time, none by default.
   const [saving, setSaving] = useState(false);
   // Race-free guard: `disabled={saving}` is closure-stale between two
   // synchronous clicks, so a fast double-click on Save creates the
@@ -89,81 +123,35 @@ export function QuickPromptForm({
   const savingRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // 0.8.6 phase 4 — for NEW QPs (no editPrompt), pre-fill `tier` from
-  // the user's saved default. For edits we keep the existing tier so a
-  // settings change doesn't silently bump every legacy QP into Reasoning.
   useEffect(() => {
     if (editPrompt) return;
     configApi.getServerConfig()
       .then(cfg => {
-        if (cfg?.default_model_tier) setTier(cfg.default_model_tier);
+        if (cfg?.default_model_tier) setDefaultTier(cfg.default_model_tier);
       })
       .catch(() => { /* keep 'default' fallback */ });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [editPrompt]);
 
-  useEffect(() => {
-    if (!projectId) {
-      return;
-    }
-    let active = true;
-    mcpsApi.projectEnvironmentNames(projectId)
-      .then(names => {
-        if (!active) return;
-        setEnvironmentVariableNamesResult({
-          projectId,
-          names: [...new Set(names)].sort(),
-        });
-      })
-      .catch(() => {
-        if (active) setEnvironmentVariableNamesResult({ projectId, names: [] });
-      });
-    return () => { active = false; };
-  }, [projectId]);
-
-  // A result belongs to the project that fetched it. Matching in render hides
-  // the prior project's names synchronously when the selection changes.
-  const environmentVariableNames = environmentVariableNamesResult?.projectId === projectId
-    ? environmentVariableNamesResult.names
-    : [];
-
-  // Auto-sync variables from template. We preserve any description /
-  // required flag / label the user already set — only the `name` field
-  // is authoritative from the template.
-  useEffect(() => {
-    const detected = extractVars(template);
-    setVariables(prev => {
-      const existing = new Map(prev.map(v => [v.name, v]));
-      return detected.map(n => existing.get(n) ?? {
-        name: n, label: n, placeholder: '', description: null, required: true,
-        source: 'user_input', source_ref: null, allow_manual_override: false,
-      });
-    });
-  }, [template]);
-
-  const insertVariable = () => {
-    const el = textareaRef.current;
-    if (!el) return;
-    const varName = `var${variables.length + 1}`;
-    const insert = `{{${varName}}}`;
-    const pos = el.selectionStart;
-    const before = template.slice(0, pos);
-    const after = template.slice(pos);
-    setTemplate(before + insert + after);
-    // Restore cursor after React re-render
-    requestAnimationFrame(() => {
-      el.focus();
-      const newPos = pos + insert.length;
-      el.setSelectionRange(newPos, newPos);
-    });
+  const updateTemplate = (text: string) => {
+    setTemplate(text);
+    setVariables(previous => variablesIn(text, previous));
   };
 
-  const insertEnvironmentVariable = (environmentName: string) => {
+  const addVariable = () => {
+    const names = new Set(variables.map(variable => variable.name));
+    let index = 1;
+    while (names.has('var' + index)) index++;
+    insertVariable('var' + index);
+  };
+
+  const insertVariable = (name: string) => {
     const el = textareaRef.current;
     if (!el) return;
-    const insert = `{{env.${environmentName}}}`;
+    const insert = '{{' + name + '}}';
     const pos = el.selectionStart;
-    setTemplate(template.slice(0, pos) + insert + template.slice(pos));
+    updateTemplate(template.slice(0, pos) + insert + template.slice(el.selectionEnd));
+    setEnvironmentOpen(false);
+    editor.current?.setPreview(false);
     requestAnimationFrame(() => {
       el.focus();
       el.setSelectionRange(pos + insert.length, pos + insert.length);
@@ -171,7 +159,7 @@ export function QuickPromptForm({
   };
 
   const handleSave = async () => {
-    if (savingRef.current) return;
+    if (busy || savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     try {
@@ -180,23 +168,14 @@ export function QuickPromptForm({
         icon: icon || null,
         prompt_template: template,
         variables,
-        agent,
-        connection_id: connectionId || null,
+        agent: editPrompt?.agent ?? choice.agent,
+        connection_id: editPrompt ? editPrompt.connection_id ?? null : choice.connectionId ?? null,
         project_id: projectId || null,
         skill_ids: skillIds,
         profile_ids: profileIds,
         directive_ids: directiveIds,
-        tier,
-        agent_settings: model.trim() || reasoningEffort || editPrompt?.agent_settings
-          ? {
-            ...editPrompt?.agent_settings,
-            model: model.trim() || null,
-            tier: null,
-            connection_id: connectionId || null,
-            reasoning_effort: reasoningEffort || null,
-            max_tokens: editPrompt?.agent_settings?.max_tokens ?? null,
-          }
-          : null,
+        tier: editPrompt ? editPrompt.tier ?? 'default' : selectedTier ?? defaultTier,
+        agent_settings: editPrompt?.agent_settings ?? null,
         description,
       });
     } finally {
@@ -206,54 +185,23 @@ export function QuickPromptForm({
   };
 
   const bindingCount = skillIds.length + profileIds.length + directiveIds.length;
-  const effectiveAgentChoices: AgentSwitchTarget[] = agentChoices.length > 0
-    ? agentChoices
-    : [{ agent, connectionId: connectionId || undefined }];
-  const selectedAgentChoice = effectiveAgentChoices.find(choice =>
-    choice.agent === agent && (choice.connectionId ?? '') === connectionId
-  );
+  const effectiveAgentChoices = agentChoices.length > 0 ? agentChoices : [choice];
 
   return (
-    <div className="qp-form">
-      <div className="flex-between mb-4">
-        <h3 className="font-semibold">{editPrompt ? name || t('qp.name') : t('qp.new')}</h3>
-        <button type="button" className="wf-icon-btn" onClick={onCancel} aria-label={t('common.close')}><X size={14} /></button>
-      </div>
-
-      <div className="flex-row gap-4 mb-4">
-        <input
-          className="wf-input"
-          style={{ width: 50, textAlign: 'center', fontSize: 20 }}
-          value={icon}
-          onChange={e => setIcon(e.target.value)}
-          placeholder="⚡"
-          maxLength={2}
-        />
-        <input
-          className="wf-input flex-1"
-          value={name}
-          onChange={e => setName(e.target.value)}
-          placeholder={t('qp.namePlaceholder')}
-        />
-      </div>
-
-      <div className="flex-row gap-4 mb-4">
-        <div className="flex-1">
-          <label className="wf-label">{t('disc.agent')}</label>
+    <div className="qp-form qp-editor">
+      {!editPrompt && (
+        <div className="qp-editor-header">
+          <h3 className="font-semibold">{t('qp.new')}</h3>
           <AgentSwitchPicker
-            currentAgent={agent}
+            currentAgent={choice.agent}
             availableAgents={effectiveAgentChoices.map(choice => choice.agent)}
-            currentConnectionId={connectionId || undefined}
-            currentTargetLabel={selectedAgentChoice?.label}
+            currentConnectionId={choice.connectionId}
+            currentTargetLabel={choice.label}
             availableTargets={effectiveAgentChoices}
-            currentTier={tier}
-            currentModel={model}
+            currentTier={selectedTier ?? defaultTier}
             onTargetSelectionChange={async (choice, nextTier) => {
-              setAgent(choice.agent);
-              setConnectionId(choice.connectionId ?? '');
-              setTier(nextTier);
-              setModel('');
-              setReasoningEffort('');
+              setChoice(choice);
+              setSelectedTier(nextTier);
             }}
             tierLabels={{
               economy: t('disc.tier.economy'),
@@ -265,8 +213,19 @@ export function QuickPromptForm({
             title={t('disc.switchAgentAndTier')}
             ariaLabel={t('disc.switchAgentAndTier')}
           />
+          <IconButton label={t('common.close')} icon={<X />} onClick={onCancel} />
         </div>
-        <div className="flex-1">
+      )}
+      <div className="qp-editor-fields">
+        <label className="qp-editor-icon">
+          <span className="wf-label">{t('qe.icon')}</span>
+          <input className="wf-input" value={icon} onChange={e => setIcon(e.target.value)} placeholder="⚡" maxLength={2} />
+        </label>
+        <label>
+          <span className="wf-label">{t('qp.name')}</span>
+          <input className="wf-input" value={name} onChange={e => setName(e.target.value)} placeholder={t('qp.namePlaceholder')} />
+        </label>
+        <div className="qp-editor-project">
           <label className="wf-label">{t('disc.project')}</label>
           <SearchableSelect
             value={projectId}
@@ -276,7 +235,7 @@ export function QuickPromptForm({
               keywords: project.path,
               description: project.path,
             }))}
-            onChange={setProjectId}
+            onChange={next => { setProjectId(next); setEnvironmentOpen(false); }}
             label={t('disc.project')}
             placeholder={t('disc.searchProjects')}
             emptyLabel={t('disc.noMatchingProjects')}
@@ -286,36 +245,44 @@ export function QuickPromptForm({
         </div>
       </div>
 
-      {projectId && environmentVariableNames.length > 0 && (
-        <div className="qp-environment-variables mb-4" data-testid="qp-environment-variables">
-          <label className="wf-label">{t('qp.environmentVariables')}</label>
-          <p className="text-xs text-ghost mt-0 mb-2">{t('qp.environmentVariablesHint')}</p>
-          <div className="disc-advanced-chips">
-            {environmentVariableNames.map(environmentName => (
-              <button
-                key={environmentName}
-                type="button"
-                className="disc-chip"
-                onClick={() => insertEnvironmentVariable(environmentName)}
-              >
-                {`{{env.${environmentName}}}`}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="mb-4">
-        <ModelCatalogPicker
-          agent={agent} connectionId={connectionId} value={model} onChange={setModel}
-          tier={tier} modelTiers={modelTiers} targetModelTiers={selectedAgentChoice?.modelTiers}
-          reasoningEffort={reasoningEffort} onReasoningChange={setReasoningEffort} disabled={saving}
-        />
+      <div className="qp-editor-toolbar" onKeyDown={event => {
+        if (event.key === 'Escape' && environmentOpen) {
+          event.stopPropagation();
+          setEnvironmentOpen(false);
+          environmentButton.current?.focus();
+        }
+      }}>
+        <label className="wf-label" htmlFor={id}>{t('qp.prompt')}</label>
+        <Button size="sm" icon={<Plus />} onClick={addVariable}>
+          {t('qp.addVariable')}
+        </Button>
+        {projectId && (
+          <Button size="sm" icon={<Braces />} ref={environmentButton} aria-expanded={environmentOpen}
+            data-testid="qp-environment-toggle" onClick={() => setEnvironmentOpen(open => !open)}>
+            {t('qp.environmentVariables')}
+          </Button>
+        )}
+        {projectId && environmentOpen && (
+          <EnvironmentNames key={projectId} projectId={projectId} onPick={name => insertVariable('env.' + name)} />
+        )}
+      </div>
+      <div className="wf-markdown-prompt-field mb-4">
+        <MarkdownEditor content={template} controlRef={editor} helpContent={t('qp.syntaxHint')}>
+          <textarea
+            id={id}
+            ref={textareaRef}
+            className="wf-textarea"
+            rows={10}
+            value={template}
+            onChange={e => updateTemplate(e.target.value)}
+            placeholder={t('qp.promptPlaceholder')}
+          />
+        </MarkdownEditor>
       </div>
 
-      {/* Prompt description — documents what this QP does. */}
-      <label className="wf-label">{t('qp.descriptionLabel')}</label>
+      <label className="wf-label" htmlFor={id + '-description'}>{t('qp.descriptionLabel')}</label>
       <textarea
+        id={id + '-description'}
         className="wf-textarea mb-4"
         rows={2}
         value={description}
@@ -323,21 +290,12 @@ export function QuickPromptForm({
         placeholder={t('qp.descriptionPlaceholder')}
       />
 
-      {/* 0.8.5 — Bindings accordion: skills + profiles + directives.
-          Renders the same chip-pickers the Discussion form uses so the
-          user has a single mental model. Hidden entirely when no
-          catalogs are provided (e.g. embed contexts that don't load
-          them). */}
       {(skills.length + profiles.length + directives.length > 0) && (
-        <div className="qp-bindings mb-4" data-testid="qp-bindings">
-          <div className="disc-advanced-section-label" style={{ marginBottom: 6 }}>
+        <details className="qp-bindings mb-4" data-testid="qp-bindings">
+          <summary>
             {t('qp.bindingsLabel')}
-            {bindingCount > 0 && (
-              <span className="disc-advanced-count" style={{ marginLeft: 6 }}>
-                {bindingCount}
-              </span>
-            )}
-          </div>
+            {bindingCount > 0 && <span className="disc-advanced-count">{bindingCount}</span>}
+          </summary>
 
           {/* KT-1924 — the shared picker, with the version pin of a picked custom skill. */}
           <ContextPicker
@@ -363,7 +321,7 @@ export function QuickPromptForm({
               onChange: setDirectiveIds,
             } : undefined}
           />
-        </div>
+        </details>
       )}
 
       {/* Variables — each can now have an optional description + a
@@ -372,22 +330,24 @@ export function QuickPromptForm({
         <div className="qp-vars mb-4">
           <label className="wf-label">{t('qp.variables')}</label>
           {variables.map((v, i) => (
-            <div key={v.name} className="qp-var-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-              <div className="flex-row gap-4" style={{ alignItems: 'center' }}>
+            <div key={v.name} className="qp-var-row">
+              <div className="flex-row gap-4">
                 <code className="qp-var-name">{`{{${v.name}}}`}</code>
                 <input
                   className="wf-input flex-1"
                   value={v.label}
                   onChange={e => setVariables(prev => prev.map((pv, j) => j === i ? { ...pv, label: e.target.value } : pv))}
+                  aria-label={v.name + ' · ' + t('qp.varLabel')}
                   placeholder={t('qp.varLabel')}
                 />
                 <input
                   className="wf-input flex-1"
                   value={v.placeholder}
                   onChange={e => setVariables(prev => prev.map((pv, j) => j === i ? { ...pv, placeholder: e.target.value } : pv))}
+                  aria-label={v.name + ' · ' + t('qp.varPlaceholder')}
                   placeholder={t('qp.varPlaceholder')}
                 />
-                <label className="flex-row gap-2" style={{ fontSize: 12, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                <label className="flex-row gap-2">
                   <input
                     type="checkbox"
                     checked={v.required ?? true}
@@ -400,8 +360,8 @@ export function QuickPromptForm({
                 className="wf-input"
                 value={v.description ?? ''}
                 onChange={e => setVariables(prev => prev.map((pv, j) => j === i ? { ...pv, description: e.target.value || null } : pv))}
+                aria-label={v.name + ' · ' + t('qp.varDescriptionPlaceholder')}
                 placeholder={t('qp.varDescriptionPlaceholder')}
-                style={{ fontSize: 12, opacity: 0.85 }}
               />
               <PromptVariableControlEditor
                 variable={v}
@@ -412,41 +372,23 @@ export function QuickPromptForm({
         </div>
       )}
 
-      <div className="flex-between mb-2">
-        <label className="wf-label mb-0">{t('qp.prompt')}</label>
-        <button className="qp-add-var-btn" onClick={insertVariable}>
-          <Plus size={12} /> {t('qp.addVariable')}
-        </button>
-      </div>
-      <div className="wf-markdown-prompt-field mb-4">
-        <MarkdownEditor content={template}>
-          <textarea
-            ref={textareaRef}
-            className="wf-textarea"
-            rows={8}
-            value={template}
-            onChange={e => setTemplate(e.target.value)}
-            placeholder={t('qp.promptPlaceholder')}
-          />
-        </MarkdownEditor>
-      </div>
-      <p className="qp-syntax-hint">{t('qp.syntaxHint')}</p>
-
       {(!name || !template) && (
         <p className="text-xs text-ghost mb-2">
           {t('qp.saveBlockedHint')} :{' '}
           {[!name && t('qp.fieldName'), !template && t('qp.fieldPrompt')].filter(Boolean).join(', ')}
         </p>
       )}
-      <div className="flex-row gap-4">
-        <button
-          className="wf-create-btn"
+      <div className="qp-form-actions">
+        <Button
+          variant={editPrompt ? 'neutral' : 'primary'}
+          icon={<Save />}
           onClick={handleSave}
-          disabled={saving || !name || !template}
+          disabled={busy || saving || !name || !template}
           title={(!name || !template) ? t('qp.saveBlockedHint') : undefined}
         >
-          <Save size={14} /> {saving ? '...' : t('qp.save')}
-        </button>
+          {saving ? t('common.loading') : t('qp.save')}
+        </Button>
+        {editPrompt && <Button variant="ghost" onClick={onCancel}>{t('common.close')}</Button>}
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { codex, ollama, openCode } from './taskWorkerFixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   launch: vi.fn(),
   cancelExecution: vi.fn(),
   reassignExecution: vi.fn(),
+  workerCatalogue: vi.fn(),
   extendReviewRounds: vi.fn(),
   reviewExecution: vi.fn(),
   detectAgents: vi.fn(),
@@ -40,6 +42,7 @@ vi.mock('../../lib/api', () => buildApiMock({
     participants: mocks.participants,
   },
   orchestration: {
+    workerCatalogue: mocks.workerCatalogue as never,
     discussionCampaigns: mocks.discussionCampaigns,
     discussionLinks: mocks.discussionLinks,
     execution: mocks.execution,
@@ -166,6 +169,7 @@ describe('DiscussionPlanPanel', () => {
     mocks.discussionCampaigns.mockResolvedValue(roomOf(null));
     mocks.discussionLinks.mockResolvedValue([]);
     mocks.detectAgents.mockResolvedValue([]);
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama, openCode] });
     mocks.profiles.mockResolvedValue([]);
     mocks.catalog.mockResolvedValue({ targets: [] });
   });
@@ -474,6 +478,8 @@ describe('DiscussionPlanPanel', () => {
       expect(within(dialog).getByText('KT-2 · docs-sdk')).toBeInTheDocument();
       await waitFor(() => expect(within(dialog).getByTestId('launch-target-branch')).toHaveValue('develop'));
       expect(mocks.gitBranches).toHaveBeenCalledWith('proj-b');
+      expect(mocks.workerCatalogue).toHaveBeenCalledWith('disc-1', 'proj-b');
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'orch.launch' })).toBeEnabled());
       fireEvent.click(within(dialog).getByRole('button', { name: 'orch.launch' }));
 
       await waitFor(() => expect(mocks.launch).toHaveBeenCalled());
@@ -502,6 +508,7 @@ describe('DiscussionPlanPanel', () => {
       expect(await screen.findByTestId('orch-campaign-project')).toHaveTextContent('docs-sdk');
       fireEvent.click(screen.getByTestId('orch-launch-KT-2'));
       const dialog = screen.getByRole('dialog', { name: 'orch.config.title' });
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'orch.launch' })).toBeEnabled());
       fireEvent.click(within(dialog).getByRole('button', { name: 'orch.launch' }));
 
       await waitFor(() => expect(mocks.launch).toHaveBeenCalled());
@@ -588,6 +595,7 @@ describe('DiscussionPlanPanel', () => {
 
       fireEvent.click((await screen.findAllByTestId('orch-launch-KT-2'))[0]);
       const dialog = screen.getByRole('dialog', { name: 'orch.config.title' });
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'orch.launch' })).toBeEnabled());
       fireEvent.click(within(dialog).getByRole('button', { name: 'orch.launch' }));
 
       await waitFor(() => expect(mocks.launch).toHaveBeenCalled());
@@ -775,7 +783,7 @@ describe('DiscussionPlanPanel', () => {
   });
 
   it('searches reassignment targets and clears the previous model only after selecting a new target', async () => {
-    mocks.discussionCampaigns.mockResolvedValue(roomOf({ run: { allowed_agents: ['Codex', 'OpenCode'] }, candidates: [], principal_attention: {} }));
+    mocks.discussionCampaigns.mockResolvedValue(roomOf({ run: { allowed_agents: ['Codex', 'Ollama'] }, candidates: [], principal_attention: {} }));
     mocks.discussionLinks.mockResolvedValue([{
       execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1', task_reference: 'KT-1',
       task_title: 'Build the panel', parent_discussion_id: 'disc-1', sub_discussion_id: null, status: 'Working',
@@ -791,18 +799,19 @@ describe('DiscussionPlanPanel', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: 'Build the panel' }))[0]);
     fireEvent.click(await screen.findByTestId('orch-exec-reassign'));
     const dialog = screen.getByRole('dialog', { name: 'orch.exec.reassign' });
-    expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('saved-override — modelCatalog.notInCatalog');
+    expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('⚠ saved-override');
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'orch.config.agent' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'orch.config.agent' }));
     const search = screen.getByRole('searchbox', { name: 'agentPicker.search' });
-    fireEvent.change(search, { target: { value: 'open' } });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'OpenCode' }));
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'orch.config.agent' })).toHaveTextContent('OpenCode'));
+    fireEvent.change(search, { target: { value: 'olla' } });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ollama' }));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'orch.config.agent' })).toHaveTextContent('Ollama'));
     expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('');
 
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'orch.exec.reassign' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'orch.exec.reassign' }));
     await waitFor(() => expect(mocks.reassignExecution).toHaveBeenCalledWith('exec-1', {
-      target: { kind: 'agent', agent_type: 'OpenCode' }, model: null, profile_id: null,
+      target: ollama.worker, model: null, profile_id: null,
     }, 'Réassignation demandée depuis le panneau d’orchestration'));
   });
 
@@ -849,8 +858,9 @@ describe('DiscussionPlanPanel', () => {
     fireEvent.click(await screen.findByTestId('orch-exec-reassign'));
     const dialog = screen.getByRole('dialog', { name: 'orch.exec.reassign' });
     expect(dialog.querySelector('label label')).toBeNull();
-    expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('saved-override — modelCatalog.notInCatalog');
+    expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('⚠ saved-override');
 
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'orch.exec.reassign' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'orch.exec.reassign' }));
     await waitFor(() => expect(mocks.reassignExecution).toHaveBeenCalledWith('exec-1', {
       target: { kind: 'agent', agent_type: 'Codex' }, model: 'saved-override', profile_id: null,

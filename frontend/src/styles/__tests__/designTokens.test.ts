@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   appSources, composite, contrastRatio, cssRules, declarations, loadThemes, resolveValue, themeColor,
 } from '../themeAudit';
-import { BREAKPOINTS, DESIGN_TOKEN_GROUPS, DESIGN_TOKENS, OVERLAY_WIDTHS, remToPx } from '../designTokens';
+import { BREAKPOINTS, CONTAINER_BREAKPOINTS, DESIGN_TOKEN_GROUPS, DESIGN_TOKENS, OVERLAY_WIDTHS, remToPx } from '../designTokens';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const THEMES = loadThemes(SRC);
@@ -64,15 +64,15 @@ describe('design scales (KT-1878)', () => {
     expect(new Set(px).size).toBe(5);
   });
 
-  it('has three radii, three breakpoints, three text roles', () => {
+  it('has three radii, one container and three viewport breakpoints, three text roles', () => {
     expect(names('radius')).toHaveLength(3);
-    expect(names('breakpoint')).toHaveLength(3);
+    expect(names('breakpoint')).toHaveLength(4);
     expect(names('textRole')).toEqual(['--kr-text-primary', '--kr-text-secondary', '--kr-text-muted']);
   });
 
   it('keeps the breakpoints of scripts equal to the tokens', () => {
     expect(names('breakpoint').map(n => BASE.get(n))).toEqual(
-      Object.values(BREAKPOINTS).map(px => `${px}px`));
+      Object.values({ ...CONTAINER_BREAKPOINTS, ...BREAKPOINTS }).map(px => `${px}px`));
   });
 
   it('keeps the overlay widths of scripts equal to the tokens (KT-1881)', () => {

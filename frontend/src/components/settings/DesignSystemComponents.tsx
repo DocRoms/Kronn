@@ -124,11 +124,15 @@ function MenuDemo({ t }: { t: T }) {
 
 function StatusBadgeDemo({ t }: { t: T }) {
   return (
-    <Row label={t('designSystem.demo.tones')}>
-      {STATUS_TONES.map(tone => (
-        <StatusBadge key={tone} tone={tone}>{t(`designSystem.demo.status.${tone}`)}</StatusBadge>
+    <>
+      {(['md', 'sm'] as const).map(size => (
+        <Row key={size} label={t(`designSystem.demo.size.${size}`)}>
+          {STATUS_TONES.map(tone => (
+            <StatusBadge key={tone} size={size} tone={tone}>{t(`designSystem.demo.status.${tone}`)}</StatusBadge>
+          ))}
+        </Row>
       ))}
-    </Row>
+    </>
   );
 }
 

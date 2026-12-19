@@ -1,7 +1,7 @@
 /* Sheet of a skill on the Automation page (KT-914). The header reuses the
  * compact command bar of the other types (`.qp-card[data-detail]`); the body
  * below is the skill itself, and its Markdown is styled by `.rr-markdown`
- * (RepositoryResourceSheets.css), the same rendering as a repository resource. */
+ * (FileMarkdown.css), the same rendering as a repository resource. */
 .skill-sheet { display: flex; flex-direction: column; gap: var(--kr-sp-4); min-width: 0; }
 .skill-sheet-body {
   display: flex;

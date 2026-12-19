@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 const mocks = vi.hoisted(() => ({
   proposal: vi.fn(),
   decideProposalItem: vi.fn(),
+  get: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => ({
@@ -93,6 +94,33 @@ describe('PlanningActionCard', () => {
       }),
     ));
     expect(await screen.findByText('planning.proposalItem.accepted')).toBeInTheDocument();
+  });
+
+  // S9 — the human gate names the task a proposed subtask goes under.
+  it('shows a proposed subtask\'s parent by its reference and title', async () => {
+    mocks.proposal.mockResolvedValue({
+      id: 'proposal:message-1:0', discussion_id: 'disc-1', source_message_id: 'message-1', fence_index: 0,
+      aggregate_state: 'pending', project_id: 'p1', project_name: 'Kronn',
+      created_at: '2026-07-26T00:00:00Z', updated_at: '2026-07-26T00:00:00Z',
+      items: [
+        { id: 'i0', item_index: 0, action: 'create', payload: { title: 'Sub', parent_id: 'KT-920' }, state: 'pending' },
+        { id: 'i1', item_index: 1, action: 'create', payload: { title: 'Other', parent_id: 'KT-404' }, state: 'pending' },
+      ],
+    });
+    mocks.get.mockImplementation((ref: string) => (ref === 'KT-920'
+      ? Promise.resolve({ reference: 'KT-920', title: 'Refonte du site' })
+      : Promise.reject(new Error('not found'))));
+    render(
+      <PlanningActionCard
+        discussionId="disc-1"
+        sourceMessageId="message-1"
+        fenceIndex={0}
+        proposal={{ action: 'create_many', parent_id: 'KT-920', tasks: [{ title: 'Sub' }, { title: 'Other', parent_id: 'KT-404' }] }}
+      />,
+    );
+    expect(await screen.findByText('planning.proposalParent:KT-920/Refonte du site')).toBeInTheDocument();
+    expect(screen.getByText('planning.proposalParentRef:KT-404')).toBeInTheDocument();
+    expect(mocks.get).toHaveBeenCalledTimes(2);
   });
 
   // KT-1903 — a ThreadCard: pending while it waits, resolved and folded once applied.

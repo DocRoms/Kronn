@@ -10,7 +10,7 @@
  * WebSocket never reaches the server, so it can run against a live backend:
  *   VITE_DEV_PORT=5199 pnpm test:e2e e2e/specs/a11y-dark-themes.spec.ts
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import type { DiscussionAction } from '../../src/types/generated';
 import { DashboardPage, SETTINGS_SUB_PAGES, type SettingsSubPage } from '../pages/DashboardPage';
@@ -51,6 +51,15 @@ async function readOnly(page: Page, theme: string) {
     await route.fulfill({ response, json });
   });
   await page.addInitScript(([name, secret]) => {
+    // A visibilitychange flush can outlive Playwright routes during teardown.
+    // Keep the theme local for the entire lifetime of this document.
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if (url.pathname !== '/api/ui-preferences') return originalFetch(input, init);
+      const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+      return Promise.resolve(Response.json({ success: true, data: method === 'GET' ? {} : null, error: null }));
+    };
     try {
       window.localStorage.setItem('kronn:tour-completed', 'true');
       window.localStorage.setItem('kronn:theme', name as string);
@@ -65,11 +74,6 @@ async function readOnly(page: Page, theme: string) {
   });
   await page.route('**/api/pages/capability', route => route.fulfill({
     json: { success: true, data: { activated: true, activated_at: '2026-08-29T00:00:00Z' }, error: null },
-  }));
-  // A fresh origin hydrates its theme from the server mirror (KT-972): a theme
-  // a previous test leaked there would replace the one set above.
-  await page.route('**/api/ui-preferences', route => route.fulfill({
-    json: { success: true, data: route.request().method() === 'GET' ? {} : null, error: null },
   }));
 }
 
@@ -276,6 +280,22 @@ async function focusStops(page: Page, presses: number): Promise<{ checked: numbe
   }
   return { checked, misses };
 }
+
+async function serverTheme(request: APIRequestContext) {
+  const response = await request.get('/api/ui-preferences');
+  expect(response.ok()).toBe(true);
+  const { success, data } = await response.json();
+  expect(success).toBe(true);
+  return [data['kronn:theme'], data['kronn:unlockedThemes']];
+}
+
+let initialTheme: Awaited<ReturnType<typeof serverTheme>>;
+test.beforeAll(async ({ request }) => {
+  initialTheme = await serverTheme(request);
+});
+test.afterAll(async ({ request }) => {
+  expect(await serverTheme(request)).toEqual(initialTheme);
+});
 
 test.describe.configure({ timeout: 90_000, retries: 0 });
 

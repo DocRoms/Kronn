@@ -1,5 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { appBarBottom } from '../hooks/useAppBarHeight';
 
 export interface SearchableSelectOption {
   value: string;
@@ -35,6 +36,8 @@ interface SearchableSelectProps {
    *  list does not carry — never just a fixed set of detected values. */
   allowCustomValue?: boolean;
   customValueHint?: string;
+  /** Id of the hint shown under the field, read with it. */
+  describedBy?: string;
 }
 
 // Mirrors the CSS cap: min(420px, 50vh). The gap is the menu's offset from
@@ -42,6 +45,14 @@ interface SearchableSelectProps {
 const MENU_MAX_HEIGHT = 420;
 const MENU_VIEWPORT_SHARE = 0.5;
 const MENU_EDGE_GAP = 13;
+/** Less room than this on both sides (about four rows), and a longer list: the control goes to the top first. */
+const MENU_MIN_ROOM = 120;
+
+/** Whether the app bar shows at a control's top edge, not a dialog over the bar. */
+function underAppBar(bounds: DOMRect): boolean {
+  const hit = document.elementFromPoint?.(bounds.left + bounds.width / 2, Math.max(bounds.top, 0) + 1);
+  return !!hit?.closest('.dash-nav');
+}
 
 export function SearchableSelect({
   value,
@@ -59,10 +70,12 @@ export function SearchableSelect({
   dataModelTier,
   allowCustomValue = false,
   customValueHint,
+  describedBy,
 }: SearchableSelectProps) {
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const scrolledForRoomRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<'bottom' | 'top'>('bottom');
   const [menuMaxHeight, setMenuMaxHeight] = useState<number>();
@@ -102,24 +115,49 @@ export function SearchableSelect({
     : Math.max(firstEnabledIndex, 0);
 
   // Open on the side the list fits, else the roomier one, and never taller
-  // than that side's room, so the whole menu stays in the viewport.
+  // than that side's room, so the whole menu stays in the viewport. KT-2394:
+  // the room ends at what stays over the page: the app's top bar above, and
+  // below the actions a page pins there (its declared scroll padding).
   const placeMenu = useCallback(() => {
-    if (!rootRef.current) return;
-    const bounds = rootRef.current.getBoundingClientRect();
+    const root = rootRef.current;
+    if (!root) return;
     const cap = Math.min(MENU_MAX_HEIGHT, window.innerHeight * MENU_VIEWPORT_SHARE);
-    const roomBelow = Math.max(0, window.innerHeight - bounds.bottom - MENU_EDGE_GAP);
-    const roomAbove = Math.max(0, bounds.top - MENU_EDGE_GAP);
+    const pinnedBelow = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+    const topBar = appBarBottom();
+    const measure = () => {
+      const bounds = root.getBoundingClientRect();
+      const ceiling = bounds.top >= topBar ? topBar : 0;
+      return [
+        Math.max(0, bounds.top - ceiling - MENU_EDGE_GAP),
+        Math.max(0, window.innerHeight - pinnedBelow - bounds.bottom - MENU_EDGE_GAP),
+      ];
+    };
     const menu = menuRef.current;
     // Without layout (jsdom) scrollHeight is 0: assume the list fills the cap.
     const natural = menu?.scrollHeight ? menu.scrollHeight + menu.offsetHeight - menu.clientHeight : cap;
     const needed = Math.min(cap, natural);
+    let [roomAbove, roomBelow] = measure();
+    // A short landscape phone leaves a few rows either side: once per opening, bring
+    // the control to the top (under the page's top scroll padding) and open below.
+    if (Math.max(roomAbove, roomBelow) < Math.min(needed, MENU_MIN_ROOM) && !scrolledForRoomRef.current) {
+      scrolledForRoomRef.current = true;
+      root.scrollIntoView?.({ block: 'start' });
+      // A page that declares no top scroll padding leaves it under the sticky bar; a
+      // dialog over the bar does not, and the page behind it stays put.
+      const after = root.getBoundingClientRect();
+      if (after.top < topBar && underAppBar(after)) window.scrollBy(0, after.top - topBar - MENU_EDGE_GAP);
+      [roomAbove, roomBelow] = measure();
+    }
     const next = needed <= roomBelow || roomBelow >= roomAbove ? 'bottom' : 'top';
     setPlacement(next);
     setMenuMaxHeight(Math.floor(Math.min(cap, next === 'bottom' ? roomBelow : roomAbove)));
   }, []);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) {
+      scrolledForRoomRef.current = false;
+      return;
+    }
     placeMenu();
     const onScroll = (event: Event) => {
       if (event.target !== menuRef.current) placeMenu();
@@ -173,6 +211,7 @@ export function SearchableSelect({
           aria-label={label}
           aria-expanded={open}
           aria-controls={listId}
+          aria-describedby={describedBy}
           aria-activedescendant={open && displayedOptions[resolvedActiveIndex]
             ? `${listId}-${resolvedActiveIndex}`
             : undefined}

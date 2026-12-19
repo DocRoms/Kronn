@@ -1,7 +1,8 @@
 /* KT-1892 — the shell's sections: one heading style at every depth, indented by depth. */
 
 .collection-section {
-  --collection-section-indent: calc(var(--collection-section-depth, 0) * var(--kr-space-2));
+  position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -11,7 +12,7 @@
   min-width: 0;
   align-items: center;
   gap: var(--kr-space-1);
-  padding: 0 var(--kr-space-2) 0 calc(var(--kr-space-2) + var(--collection-section-indent));
+  padding: 0 var(--kr-space-2);
 }
 
 .collection-section[data-depth="0"] > .collection-section-header {
@@ -80,6 +81,11 @@ button.collection-section-toggle:focus-visible,
 
 .collection-section-count {
   flex: 0 0 auto;
+  margin-inline-start: auto;
+  padding-inline: var(--kr-space-1);
+  border-radius: var(--kr-radius-control);
+  background: var(--kr-bg-hover);
+  font-variant-numeric: tabular-nums;
   font-weight: var(--kr-weight-medium);
 }
 
@@ -128,8 +134,30 @@ button.collection-section-toggle:focus-visible,
 
 .collection-section-rows {
   margin: 0;
-  padding: 0 0 0 var(--collection-section-indent);
+  padding: 0;
   list-style: none;
+}
+
+/* Each parent contributes one indent. A delegated group lives inside a
+   row list, so it already inherits that list's step. */
+.collection-section > .collection-section {
+  margin-inline-start: var(--kr-space-3);
+}
+
+.collection-section:not([data-depth="0"]) > .collection-section-rows {
+  margin-inline-start: var(--kr-space-4);
+}
+
+/* Follow the disclosure chevron to the last child, including "show more".
+   Flat top-level lists keep the full width of the sidebar. */
+.collection-section:not([data-depth="0"])[data-expanded="true"]::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--kr-control-h-sm) var(--kr-space-1);
+  inset-inline-start: calc(var(--kr-space-3) + var(--kr-space-3) / 2);
+  width: 1px;
+  background: var(--kr-border);
+  pointer-events: none;
 }
 
 .collection-section-nested {
@@ -138,7 +166,7 @@ button.collection-section-toggle:focus-visible,
 
 .collection-section-more {
   align-self: flex-start;
-  margin: 0 0 var(--kr-space-1) calc(var(--kr-space-6) + var(--collection-section-indent));
+  margin: 0 0 var(--kr-space-1) var(--kr-space-6);
   padding: var(--kr-space-1);
   border: 0;
   border-radius: var(--kr-radius-control);

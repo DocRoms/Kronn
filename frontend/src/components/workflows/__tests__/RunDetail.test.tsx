@@ -117,7 +117,7 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
       ],
     });
     render(<RunDetail run={run} onDelete={() => {}} />);
-    expect(screen.getByText('API')).toBeInTheDocument();
+    expect(screen.getByText('wiz.stepTypeApiCall')).toBeInTheDocument();
     expect(screen.getByText(/mcp-github · \/repos\/anthropics\/cookbook\/issues/)).toBeInTheDocument();
   });
 
@@ -330,12 +330,12 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
     expect(screen.queryByTestId('wf-native-tools-empty')).not.toBeInTheDocument();
   });
 
-  it('renders a NOTIFY badge for snapshotted Notify steps', () => {
+  it('renders a Notify badge for snapshotted Notify steps', () => {
     const run = mkRun({
       step_results: [mkResult({ step_kind: 'Notify' })],
     });
     render(<RunDetail run={run} onDelete={() => {}} />);
-    expect(screen.getByText('NOTIFY')).toBeInTheDocument();
+    expect(screen.getByText('wiz.stepTypeNotify')).toBeInTheDocument();
   });
 
   it('surfaces a foreach fan-out: chip on the row, per-task table when expanded', async () => {
@@ -367,12 +367,12 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
     expect(table).toBeInTheDocument();
     expect(screen.getByText('scss-tokens')).toBeInTheDocument();
     expect(screen.getByText('MechanicalApplied · 0 tk')).toBeInTheDocument();
-    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getByText('run.status.failed')).toBeInTheDocument();
     expect(screen.getByText('aaaabbbb…')).toBeInTheDocument();
     // per-sub-run metrics columns: real values for a child run…
     const brandRow = screen.getByText('brand-context').closest('tr')!;
     expect(within(brandRow).getByText('750')).toBeInTheDocument();
-    expect(within(brandRow).getByText('45.2s')).toBeInTheDocument();
+    expect(within(brandRow).getByText(/^45[.,]2 s$/)).toBeInTheDocument();
     // …and an em-dash fallback (tokens + duration) for an item with no child run.
     const scssRow = screen.getByText('scss-tokens').closest('tr')!;
     expect(within(scssRow).getAllByText('—').length).toBeGreaterThanOrEqual(2);
@@ -466,6 +466,19 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
 });
 
 describe('RunDetail — heavy step outputs (KT-1525)', () => {
+  it('labels a retained preview and shows it as text without parsing it as a result', () => {
+    const preview = '---STEP_OUTPUT---{"data":"cut';
+    const run = mkRun({ step_results: [mkResult({
+      step_name: 'tickets', output: '', output_truncated: true, output_preview: preview,
+    })] });
+    render(<RunDetail run={run} onDelete={() => {}} />);
+    expect(screen.getByText('wf.outputPreviewOnly')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('tickets'));
+    expect(screen.getByText('wf.outputPreviewHint')).toBeInTheDocument();
+    expect(screen.getByText(preview)).toBeInTheDocument();
+    expect(screen.queryByText('wf.noOutput')).toBeNull();
+  });
+
   const collectOutput = (sources: { alias: string; output_bytes: number }[]) =>
     `---STEP_OUTPUT---\n${JSON.stringify({ data: { sources: {}, meta: { sources } }, status: 'OK', summary: 'collected' })}\n---END_STEP_OUTPUT---`;
 
@@ -474,7 +487,7 @@ describe('RunDetail — heavy step outputs (KT-1525)', () => {
     render(<RunDetail run={run} onDelete={() => {}} />);
     expect(screen.queryByTestId('wf-heavy-output-badge')).toBeNull();
     await act(async () => { screen.getByText('light').click(); });
-    expect(screen.getByTestId('wf-step-output-size').textContent).toContain('2.0 KB');
+    expect(screen.getByTestId('wf-step-output-size').textContent).toContain('2 KB');
     expect(screen.queryByTestId('wf-heavy-output')).toBeNull();
   });
 
@@ -529,7 +542,7 @@ describe('RunDetail — heavy step outputs (KT-1525)', () => {
     render(<RunDetail run={run} onDelete={() => {}} />);
     await act(async () => { screen.getByText('collect').click(); });
     const items = within(screen.getByTestId('wf-heavy-output-sources')).getAllByRole('listitem');
-    expect(items.map(item => item.textContent)).toEqual(['jira · 590.0 KB', 'usage · 1.5 KB']);
+    expect(items.map(item => item.textContent)).toEqual(['jira · 590 KB', 'usage · 1.5 KB']);
   });
 
   it('shows the per-source payload of a light CollectApiData step too', async () => {
@@ -551,6 +564,19 @@ describe('RunDetail — heavy step outputs (KT-1525)', () => {
 });
 
 describe('RunDetail — status chips and interrupted resume trail', () => {
+  // KT-2328 — chips, step statuses and the collapsed preview never show an enum or an engine marker.
+  it('names statuses in the UI language and previews a step as plain text', () => {
+    const output = `---STEP_OUTPUT---\n${JSON.stringify({ data: {}, status: 'OK', summary: '**Décision** : on garde le plan' })}\n---END_STEP_OUTPUT---\n[SIGNAL: OK]`;
+    const run = mkRun({ status: 'Failed', step_results: [mkResult({ step_name: 'decide', output })] });
+    const { container } = render(<RunDetail run={run} onDelete={() => {}} />);
+    const trail = screen.getByTestId('wf-run-status-trail');
+    expect(within(trail).getByText('run.status.failed')).toBeInTheDocument();
+    expect(trail.textContent).not.toContain('Failed');
+    const preview = container.querySelector('.wf-step-output-preview')!;
+    expect(preview.textContent).toBe('Décision : on garde le plan');
+    expect(container.textContent).not.toMatch(/STEP_OUTPUT|\[SIGNAL|\*\*/);
+  });
+
   it('keeps the interruption visible after the resumed run succeeds', () => {
     const run = mkRun({
       status: 'Success',
@@ -568,8 +594,8 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
     render(<RunDetail run={run} onDelete={() => {}} />);
 
     const trail = screen.getByTestId('wf-run-status-trail');
-    expect(within(trail).getAllByText(/Interrupted|Running|Success/).map(node => node.textContent))
-      .toEqual(['Interrupted', 'Running', 'Success']);
+    expect(within(trail).getAllByText(/^run\.status\./).map(node => node.textContent))
+      .toEqual(['run.status.interrupted', 'run.status.running', 'run.status.success']);
     expect(trail.querySelector('[data-status="Success"]')).toHaveAttribute('data-current', 'true');
   });
 
@@ -582,7 +608,7 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
     expect(runStatusTimeline(run)).toEqual(['Failed']);
     render(<RunDetail run={run} onDelete={() => {}} />);
     const trail = screen.getByTestId('wf-run-status-trail');
-    expect(within(trail).getByText('Failed')).toHaveAttribute('data-current', 'true');
+    expect(within(trail).getByText('run.status.failed')).toHaveAttribute('data-current', 'true');
   });
 
   it('requires an explicit confirmation before retrying an uncertain external effect', () => {

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentsSettingsLinkLabel, entryReasonText, fullAccessRequiredText, fullAccessSettingsPath, serverReasonText,
+  settingsSectionPath,
 } from '../serverReason';
 import { dictionaries } from '../i18n/testing';
 import type { CatalogReasonCode } from '../../types/generated';
@@ -33,6 +34,7 @@ const EVERY_CODE: CatalogReasonCode[] = [
   { code: 'model_not_listed', model_id: 'm-1', agent: 'Codex', version: '0.99.0' },
   { code: 'agent_cli_missing', agent: 'Claude Code' },
   { code: 'agent_auth_required', agent: 'Claude Code' },
+  { code: 'agent_turned_off', agent: 'Codex' },
   { code: 'catalog_invalid', agent: 'Ollama' },
   { code: 'catalog_too_large', agent: 'Ollama' },
   { code: 'discovery_failed', agent: 'Codex' },
@@ -143,5 +145,20 @@ describe('serverReasonText (KT-2003)', () => {
       .toMatch(/^Acceso denegado \(HTTP 401\)/);
     expect(entryReasonText(t, { unavailable_detail: 'upstream 502', unavailable_reason: 'not_found' }))
       .toBe('Modelo no encontrado: «upstream 502»');
+  });
+});
+
+// KT-2335 — a Settings section is named through its sub-page, in every language.
+describe('settingsSectionPath', () => {
+  it('names the tab, the sub-page and the section', () => {
+    expect(settingsSectionPath(translator('fr'), 'settings-trust')).toBe('Réglages › Sécurité › Accès par défaut');
+    expect(settingsSectionPath(translator('en'), 'settings-trust')).toBe('Settings › Security › Default access');
+    for (const locale of LOCALES) {
+      expect(settingsSectionPath(translator(locale), 'settings-trust').split(' › ')).toHaveLength(3);
+    }
+  });
+
+  it('falls back to the tab for an unknown anchor', () => {
+    expect(settingsSectionPath(translator('fr'), 'settings-nowhere')).toBe('Réglages');
   });
 });

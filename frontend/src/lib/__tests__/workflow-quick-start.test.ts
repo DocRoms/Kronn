@@ -10,7 +10,8 @@ import {
   type UnifiedQuickStart,
 } from '../workflow-quick-start';
 import type { StarterTemplate } from '../workflow-templates/chartbeat-top5';
-import type { WorkflowPreset } from '../workflow-templates/v07-presets';
+import { buildV07Presets, type WorkflowPreset } from '../workflow-templates/v07-presets';
+import { dictionaries } from '../i18n/testing';
 import type { WorkflowSuggestion, WorkflowStep } from '../../types/generated';
 import type { ApiPluginOption } from '../../components/workflows/ApiCallStepCard';
 
@@ -28,10 +29,8 @@ function makeStep(name: string): WorkflowStep {
 function makeStarter(overrides: Partial<StarterTemplate> = {}): StarterTemplate {
   return {
     id: 'starter-id',
-    title_fr: 'Démo Chartbeat',
-    title_en: 'Chartbeat demo',
-    description_fr: 'Récupère le top 5 et résume.',
-    description_en: 'Pulls top 5 and summarises.',
+    title: 'Démo Chartbeat',
+    description: 'Récupère le top 5 et résume.',
     primary_plugin_slug: 'mcp-chartbeat',
     steps: [makeStep('fetch'), makeStep('summarize'), makeStep('notify')],
     ...overrides,
@@ -256,7 +255,7 @@ describe('buildQuickStartCatalogue', () => {
 describe('filterQuickStart', () => {
   function fixture(): UnifiedQuickStart[] {
     return buildQuickStartCatalogue({
-      starters: [makeStarter({ id: 's', title_fr: 'Chartbeat top 5' })],
+      starters: [makeStarter({ id: 's', title: 'Chartbeat top 5' })],
       suggestions: [makeSuggestion({ id: 'g', title: 'Triage des issues' })],
       presets: [makePreset({ id: 'auto-dev' })],
       ctx: emptyCtx,
@@ -323,5 +322,29 @@ describe('comparator stability', () => {
       .toBeLessThan(__testing.COMPLEXITY_ORDER.intermediate);
     expect(__testing.COMPLEXITY_ORDER.intermediate)
       .toBeLessThan(__testing.COMPLEXITY_ORDER.advanced);
+  });
+});
+
+describe('preset chips and descriptions in the UI language (KT-2325)', () => {
+  const tFr = (key: string, ...args: (string | number)[]) =>
+    args.reduce<string>((text, arg, i) => text.split(`{${i}}`).join(String(arg)), dictionaries.fr[key] ?? key);
+  const catalogue = () => buildQuickStartCatalogue({
+    starters: [], suggestions: [], presets: buildV07Presets(tFr), ctx: emptyCtx, t: tFr,
+  });
+
+  it('names every building block by its label, never by a type id or a raw key', () => {
+    const badges = catalogue().flatMap(entry => entry.badges);
+    expect(badges.length).toBeGreaterThan(0);
+    for (const badge of badges) {
+      expect(badge).not.toMatch(/^wiz\./);
+      expect(['JsonData', 'BatchQuickPrompt', 'BatchApi', 'SubWorkflow', 'Notify', 'Gate']).not.toContain(badge);
+    }
+    expect(catalogue().find(entry => entry.id === 'preset:daily-host-audit')?.badges)
+      .toEqual(['JSON', 'Quick Prompt en lot', 'Notification']);
+  });
+
+  it('no longer names the JSON step by its type id', () => {
+    const audit = catalogue().find(entry => entry.id === 'preset:daily-host-audit');
+    expect(audit?.description).not.toMatch(/JsonData|`/);
   });
 });

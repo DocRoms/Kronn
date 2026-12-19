@@ -61,6 +61,39 @@ fn a_stored_access_denial_names_the_model_the_reason_and_its_date() {
 }
 
 #[test]
+fn a_catalogue_probe_failure_does_not_claim_a_model_was_rejected() {
+    use ModelUnavailableReason as R;
+    for (reason, action) in [
+        (R::ProviderError, "recheck_catalog"),
+        (R::Timeout, "recheck_catalog"),
+        (R::CliMissing, "install_cli"),
+        (R::AuthRequired, "authenticate"),
+        (R::InvalidCatalog, "configure_manual_model"),
+    ] {
+        let mut refusal = failure(reason, action);
+        refusal.agent_type = AgentType::Codex;
+        refusal.detail = "Failed to synchronize managed preferences".into();
+        for (locale, expected) in [
+            ("fr", "vérification du modèle"),
+            ("en", "could not verify"),
+            ("es", "no pudo verificar"),
+            ("zh", "无法验证"),
+        ] {
+            let text = preflight_refusal_summary(&AgentType::Codex, locale, &refusal);
+            assert!(text.contains(expected), "{text}");
+            assert!(
+                text.contains("Codex") && text.contains("2026-10-06 08:15 UTC"),
+                "{text}"
+            );
+            assert!(!text.contains("managed preferences"), "{text}");
+            if locale == "fr" {
+                assert!(text.contains("Réglages › Agents et modèles"), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
 fn every_catalogue_refusal_reads_as_its_own_cause() {
     use ModelUnavailableReason as R;
     let reasons = [
@@ -123,12 +156,12 @@ fn the_vpn_card_is_typed_and_never_carries_the_address() {
 fn the_probed_address_is_the_one_the_runner_calls() {
     let endpoints = HttpEndpoints {
         tools: Default::default(),
-        lite_llm: Some("http://litellm.internal".into()),
+        lite_llm: Some("http://litellm.example.test".into()),
         nvidia: None,
     };
     assert_eq!(
         launch_endpoint(&AgentType::LiteLlm, None, &endpoints).as_deref(),
-        Some("http://litellm.internal")
+        Some("http://litellm.example.test")
     );
     assert_eq!(
         launch_endpoint(&AgentType::Custom, Some(" http://named "), &endpoints).as_deref(),
@@ -272,6 +305,7 @@ async fn discussion(
             author_avatar_email: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             source_msg_id: None,
             duration_ms: None,
@@ -484,6 +518,104 @@ fn a_prompt_the_provider_refused_names_its_size_the_limit_and_the_way_out() {
     }
 }
 
+fn ollama_limit(origin: CtxCapOrigin) -> PromptLimit {
+    PromptLimit {
+        bytes: 36_864,
+        model: "qwen3.8:27b-mlx".into(),
+        window_tokens: 12_272,
+        ceiling_bound: false,
+        local_window: Some(origin),
+    }
+}
+
+#[test]
+fn an_ollama_refusal_the_override_can_fix_carries_the_raisable_context() {
+    for (origin, expect_origin) in [
+        (
+            CtxCapOrigin::ModelEstimate {
+                model_limit: 1_048_576,
+            },
+            "model_estimate",
+        ),
+        (
+            CtxCapOrigin::MachineCeiling {
+                model_limit: 262_144,
+            },
+            "machine_ceiling",
+        ),
+        (CtxCapOrigin::ModelOverride, "model_override"),
+    ] {
+        let card = payload(&prompt_too_large_card(
+            "fr",
+            None,
+            60_000,
+            &ollama_limit(origin),
+            "prompt is about 20093 tokens but the context window is 12272",
+            ModelTier::Default,
+            Some("job-ctx"),
+        ));
+        let context = &card["context"];
+        assert_eq!(context["model"], "qwen3.8:27b-mlx", "{expect_origin}");
+        assert_eq!(context["window_tokens"], 12_272, "{expect_origin}");
+        assert_eq!(context["origin"], expect_origin, "{expect_origin}");
+        let expected_limit: serde_json::Value = match expect_origin {
+            "model_estimate" => serde_json::json!(1_048_576),
+            "machine_ceiling" => serde_json::json!(262_144),
+            _ => serde_json::Value::Null,
+        };
+        assert_eq!(context["model_limit"], expected_limit, "{expect_origin}");
+    }
+}
+
+#[test]
+fn a_refusal_the_override_cannot_fix_carries_no_context() {
+    for origin in [
+        CtxCapOrigin::ModelWindow,
+        CtxCapOrigin::OperatorOverride,
+        CtxCapOrigin::PortableFallback,
+    ] {
+        let card = payload(&prompt_too_large_card(
+            "en",
+            None,
+            60_000,
+            &ollama_limit(origin),
+            "refused",
+            ModelTier::Default,
+            None,
+        ));
+        assert!(card.get("context").is_none(), "{card}");
+    }
+    let mut maxed = ollama_limit(CtxCapOrigin::ModelOverride);
+    maxed.window_tokens = crate::agents::runner::OLLAMA_NUM_CTX_OVERRIDE_MAX;
+    assert!(raisable_context(&maxed).is_none());
+    // A hosted model has no local window at all.
+    let hosted = payload(&prompt_too_large_card(
+        "en",
+        Some(400),
+        196_608,
+        &model_limit(),
+        "refused",
+        ModelTier::Default,
+        None,
+    ));
+    assert!(hosted.get("context").is_none(), "{hosted}");
+    // The server-wide byte ceiling binds, not the model window.
+    let mut ceiling = ollama_limit(CtxCapOrigin::ModelEstimate {
+        model_limit: 1_048_576,
+    });
+    ceiling.ceiling_bound = true;
+    let capped = payload(&prompt_too_large_card(
+        "en",
+        None,
+        60_000,
+        &ceiling,
+        "refused",
+        ModelTier::Default,
+        None,
+    ));
+    assert!(capped.get("context").is_none(), "{capped}");
+}
+
 #[test]
 fn a_run_that_ended_without_a_reply_says_so_and_stays_retryable() {
     let card = payload(&unexplained_end_card(
@@ -601,4 +733,92 @@ fn a_quota_card_quotes_the_provider_and_names_the_way_out() {
     let summary = unannounced["summary"].as_str().unwrap();
     assert!(!summary.contains("UTC"), "{summary}");
     assert!(unannounced["retry_dispatch_id"].is_null());
+}
+
+/// A start no model would make offers no model change; a card about the model
+/// still does, and an older card without the field keeps it.
+#[test]
+fn only_a_card_a_model_change_could_fix_offers_one() {
+    use crate::models::CatalogReasonCode as C;
+    let refused = |code| {
+        let mut failure = failure(ModelUnavailableReason::ProviderError, "check_runtime");
+        failure.detail_code = Some(code);
+        payload(&preflight_refusal_card(
+            "s",
+            ModelTier::Default,
+            &failure,
+            None,
+        ))
+    };
+    let agent = || "OpenCode".to_string();
+    let unreachable = StartRefusal {
+        reason: UnreachableReason::Dns,
+        checked_at: Utc::now(),
+    };
+    for (what, card) in [
+        (
+            "native",
+            refused(C::NativeFullAccessRequired { agent: agent() }),
+        ),
+        ("off", refused(C::AgentTurnedOff { agent: agent() })),
+        ("missing", refused(C::AgentCliMissing { agent: agent() })),
+        (
+            "vpn",
+            payload(&unreachable_card(
+                "LiteLlm",
+                "en",
+                ModelTier::Default,
+                &unreachable,
+                None,
+            )),
+        ),
+        (
+            "level",
+            payload(&level_refusal_card(
+                LevelRefusal::OverKronnData,
+                "fr",
+                ModelTier::Default,
+                None,
+            )),
+        ),
+        (
+            "unread",
+            payload(&level_refusal_card(
+                LevelRefusal::Unread,
+                "en",
+                ModelTier::Default,
+                Some("job-1"),
+            )),
+        ),
+    ] {
+        assert_eq!(card["model_change"], false, "{what}: {card}");
+        assert_eq!(
+            card["retry_dispatch_id"].is_string(),
+            what == "unread",
+            "{what}"
+        );
+    }
+    let denied = failure(ModelUnavailableReason::AccessDenied, "choose_another_model");
+    let model = payload(&preflight_refusal_card(
+        "s",
+        ModelTier::Default,
+        &denied,
+        None,
+    ));
+    assert_eq!(model["model_change"], true, "{model}");
+    let silent = payload(&unexplained_end_card(
+        "en",
+        "no reply",
+        ModelTier::Default,
+        Some("job-2"),
+    ));
+    assert_eq!(silent["model_change"], true, "{silent}");
+}
+
+/// The summary names the agent as Settings does, never its wire name.
+#[test]
+fn a_catalogue_refusal_names_the_agent_by_its_label() {
+    let failure = failure(ModelUnavailableReason::CliMissing, "install_cli");
+    let summary = preflight_refusal_summary(&AgentType::ClaudeCode, "fr", &failure);
+    assert!(summary.contains("pour Claude Code"), "{summary}");
 }

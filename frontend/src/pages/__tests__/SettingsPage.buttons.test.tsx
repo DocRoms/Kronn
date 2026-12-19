@@ -12,16 +12,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { settingsSectionsOf, type SettingsSubPage } from '../../lib/routes';
 import { solidButtonsByScope } from '../../lib/solidButtons';
-import { renderSettings, settingsProps } from './settingsTestKit';
+import { renderSettings, settingsProps, settingsToast } from './settingsTestKit';
 
 vi.mock('../../hooks/useWebSocket', () => ({ useWebSocket: vi.fn(() => ({ connected: false, connectionState: 'connecting' })) }));
 vi.mock('../../lib/api', async () => (await import('./settingsApiMock')).settingsApiMock());
 
 import { SettingsPage } from '../SettingsPage';
+import { config as configApi } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
 
 const BEFORE: Record<string, string[]> = {
   'settings-identity': ['À quels agents la bio est-elle transmise ?', 'Quand ce contexte est-il injecté ?', 'Contexte global', "Autoriser les connexions depuis d'autres appareils (LAN / Tailscale)Permet à un autre Kronn (autre PC, via le réseau local ou Tailscale) de vous joindre, pour les discussions inter-machines.", 'Enregistrer la déclaration', 'Accepter les connexions P2PPermet au Kronn de vos contacts de se connecter à celui-ci et de partager des discussions. Désactivé par défaut.', 'Comment connecter deux KronnGuide réseau, choix de l’adresse IP et connexion avec un autre Kronn.'],
-  'settings-appearance': ['Système', 'Clair', 'Sombre', 'Small (1000px)', 'Medium (1400px)', 'Large (plein écran)', '🇫🇷 Français', '🇬🇧 English', '🇪🇸 Español', '🇨🇳 简体中文', 'Comment cette langue est-elle appliquée ?', 'FR Français', 'EN English', 'ES Español', 'ZH 中文', 'BR Brezhoneg'],
+  'settings-appearance': ['Système', 'Clair', 'Sombre', 'Étroite (1000px)', 'Moyenne (1400px)', 'Large (plein écran)', '🇫🇷 Français', '🇬🇧 English', '🇪🇸 Español', '🇨🇳 简体中文', 'Comment cette langue est-elle appliquée ?', 'FR Français', 'EN English', 'ES Español', 'ZH 中文', 'BR Brezhoneg'],
   'settings-voice': ['Tiny~40 MBRapide, qualité basique', 'Base~140 MBBon compromis vitesse/qualité', 'Small~460 MBHaute qualité, plus lent', 'MUPMC', 'FSiwis', 'MTom', 'FHFC Female', 'MHFC Male', 'FLessac', 'MSharvard', 'MDaveFX', 'FAld (MX)'],
   'settings-user-context': ['Ajouter'],
   'settings-agent-config': ['⚡ÉcoRapide et sobre pour les tâches simples.', '🎯StandardÉquilibre recommandé entre vitesse et qualité.', '🧠AvancéPlus d’analyse pour les sujets complexes.', 'Quand utiliser la synthèse automatique ?', 'DésactivéeCoupe globalement la synthèse automatique et conserve l’historique brut.', "À la demandeNe résume que sur demande, via l'agent ou l'action de résumé.", 'Agents séparés', 'Auto-détecter', 'Revérifier les versions disponibles', 'Actif', 'Configurer', 'Désinstaller', 'Ajouter un repli', 'Ajouter un repli', 'Ajouter un repli', 'Ajouter une clé', 'Mode API externe', 'Ajouter une connexion'],
@@ -33,8 +36,8 @@ const BEFORE: Record<string, string[]> = {
   // KT-1924: the filters and the skills, profiles and directives accordions left for
   // Automation › « Consignes des agents » (their actions: WorkflowsPage and AgentInstructionSheets tests).
   'settings-capabilities': ['Comprendre les capacités', 'MCP externes détectés'],
-  'settings-scan': ['Supprimer', 'Ajouter', 'Sauvegarder', 'Supprimer', 'Supprimer', 'Ajouter'],
-  'settings-workers': ['Sauvegarder', 'Valeurs par défaut'],
+  'settings-scan': ['Supprimer', 'Ajouter', 'Enregistrer', 'Supprimer', 'Supprimer', 'Ajouter'],
+  'settings-workers': ['Enregistrer', 'Valeurs par défaut'],
   'settings-worktrees': ['Copier les assets générés dans les worktrees de tâche', 'Adopter automatiquement les seeds suggérés par Kronn', 'Confirmation forte pour modifier les lane seeds'],
   'settings-sourcing': ['Quels agents sont concernés ?', 'Anti-hallucination', 'Voir la spec complète (Kronn AGENTS.md v1)Convention technique appliquée par cette installation de Kronn.'],
   'settings-continual-learning': ["Activer l'apprentissage continu"],
@@ -42,20 +45,27 @@ const BEFORE: Record<string, string[]> = {
   'settings-recovery': ['Créer le code de récupération'],
   'settings-authenticator': ['Copier', "2. Configurer l'authentificateur"],
   'settings-trust': [],
-  'settings-server': ['Créer un token maintenant', 'Sauvegarder le domaine', 'Enregistrer le fuseau'],
+  'settings-server': ['Créer un token maintenant', 'Enregistrer le domaine', 'Enregistrer le fuseau'],
   credentials: ['Déverrouiller'],
-  'settings-database': ['Mesurer le poids', 'Exporter', 'Snapshot DB', 'Importer'],
+  'settings-database': ['Mesurer le poids', 'Exporter', 'Instantané de la base', 'Importer'],
   'settings-disk': ["Mesurer l'usage disque"],
   'settings-api-audit': ['Masquer Logs des appels API', 'Tous', 'Workflow', 'Agent (broker)', 'Test manuel', 'Tous', 'OK', 'ERROR', 'RateLimited', 'TimedOut', 'Rafraîchir', '🗑 Purger'],
-  'settings-debug': ['Notes de discussion hors contexte', 'Indicateur de poids des discussions', 'Sauvegarder', 'Masquer Logs backend (temps réel)', 'Suivre', 'Rafraîchir', 'Copier', 'Vider', 'Signaler un bug sur GitHub'],
-  'settings-general': ['Relancer le tour guidé', 'Reset configuration'],
+  'settings-debug': ['Notes de discussion hors contexte', 'Indicateur de poids des discussions', 'Enregistrer', 'Masquer Logs backend (temps réel)', 'Suivre', 'Rafraîchir', 'Copier', 'Vider', 'Signaler un bug sur GitHub'],
+  'settings-general': ['Relancer le tour guidé', 'Réinitialiser les réglages'],
 };
 
 /** The names that changed. The bin emoji became the button's Trash icon. The
  *  agent card's enable button said the state (« Actif ») and toggled it: the
  *  state is the header's status badge now, and the « … » menu entry says the
  *  action (« Mettre en pause », or « Réactiver » on a paused agent). */
-const RENAMED: Record<string, string> = { '🗑 Purger': 'Purger', Actif: 'Mettre en pause' };
+const RENAMED: Record<string, string> = {
+  'Mode API externe': 'Connexions HTTP',
+  '🗑 Purger': 'Purger',
+  Actif: 'Mettre en pause',
+  // KT-2369 — the hint says what the switch is no longer needed for.
+  "Autoriser les connexions depuis d'autres appareils (LAN / Tailscale)Permet à un autre Kronn (autre PC, via le réseau local ou Tailscale) de vous joindre, pour les discussions inter-machines.":
+    "Autoriser les connexions depuis d'autres appareils (LAN / Tailscale)Écouter au-delà de cette machine. Inutile pour les contacts et les discussions entre machines : elles passent par un proxy TLS déclaré (codes kronns:). Sans TLS, Kronn refuse de l'activer.",
+};
 
 /** The destructive actions of the fixture: red, and asked before they act. */
 const DANGER: Record<string, string[]> = {
@@ -63,7 +73,7 @@ const DANGER: Record<string, string[]> = {
   'settings-database': ['Importer'],
   'settings-api-audit': ['Purger'],
   'settings-debug': ['Vider'],
-  'settings-general': ['Reset configuration'],
+  'settings-general': ['Réinitialiser les réglages'],
 };
 
 /** Controls that hold a state rather than run an action — segmented choices,
@@ -71,7 +81,7 @@ const DANGER: Record<string, string[]> = {
  *  fallback-chain editor — keep their own component and are not Buttons. */
 const STATE_CONTROLS = [
   'set-choice-btn', 'set-radio-option', 'set-voice-btn', 'set-agent-choice', 'set-agent-handoff-toggle',
-  'set-enable-btn', 'set-identity-network-toggle', 'set-identity-guide-toggle', 'set-usage-toggle-btn',
+  'set-enable-btn', 'set-identity-network-toggle', 'set-identity-guide-toggle', 'ui-tab',
   'set-accordion-header', 'set-agent-access-switch', 'set-beta-reference-toggle',
   'set-beta-feature-switch', 'api-call-logs-chip', 'kr-context-help-trigger', 'kr-dropdown-trigger',
   'fbr-add', 'set-ignore-chip-x',
@@ -189,7 +199,7 @@ describe('Settings buttons (KT-1925)', () => {
 
   it.each([
     ['agents', 'settings-agent-config', 'Désinstaller'],
-    ['system', 'settings-general', 'Reset configuration'],
+    ['system', 'settings-general', 'Réinitialiser les réglages'],
   ] as const)('asks before acting (%s › %s › %s)', async (page, sectionId, name) => {
     await openPage(page);
     const section = document.getElementById(sectionId)!;
@@ -219,6 +229,36 @@ describe('Settings buttons (KT-1925)', () => {
     // Not awaited: the handler waits on the dialog's answer.
     act(() => { void (picker!.onchange as (event: Event) => Promise<void>)(new Event('change')); });
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+  });
+
+  it('shows no import error when the code dialog of the import is closed (KT-2332)', async () => {
+    vi.mocked(configApi.importData).mockReset();
+    vi.mocked(configApi.importData).mockRejectedValue(new StrongConfirmDeclined(
+      new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+    ));
+    vi.mocked(settingsToast).mockClear();
+    await openPage('system');
+    const realCreate = document.createElement.bind(document);
+    let picker: HTMLInputElement | undefined;
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const el = realCreate(tag, options);
+      if (tag === 'input') {
+        picker = el as HTMLInputElement;
+        picker.click = () => {};
+      }
+      return el;
+    }) as typeof document.createElement);
+    const section = document.getElementById('settings-database')!;
+    fireEvent.click(buttonsOf(section).find(button => nameOf(button) === 'Importer')!);
+    Object.defineProperty(picker!, 'files', { value: [new File(['zip'], 'backup.zip')] });
+    let imported: Promise<void> | undefined;
+    act(() => { imported = (picker!.onchange as (event: Event) => Promise<void>)(new Event('change')); });
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Importer' }));
+    await act(async () => { await imported; });
+
+    expect(configApi.importData).toHaveBeenCalledTimes(1);
+    expect(settingsToast).not.toHaveBeenCalled();
   });
 
   it('asks how old the API logs to purge must be, and purges nothing when that is cancelled', async () => {

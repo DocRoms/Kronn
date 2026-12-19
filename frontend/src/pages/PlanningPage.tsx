@@ -28,6 +28,7 @@ import { campaignForTask } from '../lib/roomCampaigns';
 import { listAllPlanningTasks } from '../lib/planningPages';
 import { useT } from '../lib/I18nContext';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { useCollectionSidebarOpen } from '../hooks/usePersistentSidebarOpen';
 import { userError } from '../lib/userError';
 import { CopyIdPill } from '../components/CopyIdPill';
 import { DetailHeader, type DetailHeaderDetails } from '../components/ui/DetailHeader';
@@ -54,7 +55,9 @@ import type { ToastFn } from '../hooks/useToast';
 import type {
   Discussion,
   DiscussionWorkspace,
+  JsonValue,
   PlanningTaskDetail,
+  PlanningTaskEvent,
   PlanningTaskPriority,
   PlanningTaskStatus,
   PlanningTaskSummary,
@@ -65,6 +68,7 @@ import './DiscussionsPage.css';
 import './PlanningPage.css';
 import { LoadingState } from '../components/LoadingState';
 import { awaitingMergeTitle, shortBranch } from '../lib/awaitingMerge';
+import { SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
 
 interface Props {
   /** The task to open on mount, when the page keeps its own selection. */
@@ -138,7 +142,6 @@ function PlanningPageView({
 }: Props) {
   const { t, tp } = useT();
   const isMobile = useIsMobile();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tasks, setTasks] = useState<PlanningTaskSummary[]>([]);
   // The backend's counts for the whole filtered set. `tasks` is only the loaded
   // page, so a group cannot count its own rows: a project's count here is the
@@ -158,6 +161,7 @@ function PlanningPageView({
   const [creating, setCreating] = useState(false);
   const [ownSelectedId, setOwnSelectedId] = useState<string | null>(initialSelectedTaskId ?? null);
   const selectedId = selectedTaskId !== undefined ? selectedTaskId : ownSelectedId;
+  const [sidebarOpen, setSidebarOpen] = useCollectionSidebarOpen(isMobile, selectedId);
   const setSelectedId = useCallback((taskId: string | null) => {
     setOwnSelectedId(taskId);
     onSelectedTaskChange?.(taskId);
@@ -322,6 +326,8 @@ function PlanningPageView({
       refreshTasks();
       setQuickTitle('');
       setCreateModalOpen(false);
+      // KT-2329 — the new task opens, as every collection opens what it just created.
+      setSelectedId(created.id);
       toast(t('planning.created'), 'success');
     } catch (cause) {
       toast(userError(cause), 'error');
@@ -453,6 +459,23 @@ function PlanningPageView({
     confirmLabel: tp('planning.bulk.archiveAction', selected.length),
   });
   const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
+  // KT-2330 — starting a task that still waits on others asks first, naming them.
+  const saveTaskPatch = async (task: PlanningTaskDetail, patch: TaskPatch) => {
+    const waitingOn = task.status === 'in_progress' || patch.status !== 'in_progress' ? [] : openBlockers(task);
+    if (waitingOn.length > 0) {
+      const names = waitingOn
+        .map(blocker => t('planning.startBlocked.blocker', blocker.reference, t(`planning.status.${blocker.status}`)))
+        .join(', ');
+      const confirmed = await askConfirm({
+        title: t('planning.startBlocked.title', task.reference),
+        message: t('planning.startBlocked.message', names),
+        confirmLabel: t('planning.startBlocked.action', task.reference),
+        tone: 'primary',
+      });
+      if (!confirmed) return;
+    }
+    await saveDetail(task.id, patch);
+  };
   // KT-2243 — a task that runs is never archived: the dialog says why instead.
   const [unarchivable, setUnarchivable] = useState<PlanningTaskSummary | null>(null);
   const archiveOneTask = async (task: PlanningTaskSummary) => {
@@ -505,7 +528,9 @@ function PlanningPageView({
     // "Favourites only" narrows the rows here, not the server's counts.
     const localCounts = planningView.view.favoritesOnly;
     const favorites = selectionMode ? [] : visibleItems.filter(isFavoriteTask);
-    const recent = selectionMode ? [] : visibleItems
+    // As in Projects and Discussions: a recent section only on a large backlog (KT-2335).
+    const smart = !selectionMode && tasks.length >= SMART_SECTIONS_MIN_ITEMS;
+    const recent = !smart ? [] : visibleItems
       .filter(task => !isFavoriteTask(task))
       .sort(byMostRecentlyUpdated)
       .slice(0, 10);
@@ -660,7 +685,7 @@ function PlanningPageView({
                       linkControlId={linkControlId}
                       details={sidePanel.details}
                       onClose={() => setSelectedId(null)}
-                      onStep={patch => void saveDetail(detail.id, patch)}
+                      onStep={patch => void saveTaskPatch(detail, patch)}
                       onHandToAgent={discussionId => void handToAgent(detail, discussionId)}
                       onArchive={() => { void archiveRef.current(detail).catch(() => {}); }}
                     />
@@ -771,7 +796,7 @@ function PlanningPageView({
                           throw cause;
                         }
                       }}
-                      onSave={patch => saveDetail(detail.id, patch)}
+                      onSave={patch => saveTaskPatch(detail, patch)}
                     />
                   )}
                 </aside>
@@ -879,6 +904,7 @@ function PlanningPageView({
         projectName={launchElsewhere ? launch?.project?.project_name ?? null : null}
         taskReference={launch?.taskReference ?? ''}
         defaultAgent={launchDiscussion?.agent ?? 'Codex'}
+        room={launchDiscussion}
         defaultBranch={launchElsewhere ? null : launchWorkspaces[0]?.branch ?? 'main'}
         workspaces={launchWorkspaces}
         campaign={launch?.campaign ?? null}
@@ -951,6 +977,11 @@ function restoreStep(task: PlanningTaskDetail): TaskStatusStep {
 /** KT-2243 — the execution a task runs, from the worker the plan shows on it. */
 function runningExecution(task: PlanningTaskSummary) {
   return task.assignees.find(assignee => assignee.source === 'execution');
+}
+
+/** The blockers a task still waits on: those not done or archived. */
+function openBlockers(task: PlanningTaskDetail) {
+  return task.blockers.filter(blocker => blocker.status !== 'done' && blocker.status !== 'archived');
 }
 
 interface TaskDetailHeaderProps {
@@ -1064,6 +1095,38 @@ interface DetailProps {
   onNavigateDiscussion: (discussionId: string, options?: { gitWorkspaceId?: string; planTaskId?: string }) => void;
 }
 
+/** KT-2330 — only the fields the form changed, so the update and the event it
+ *  records name what changed instead of every field. */
+function changedFields(task: PlanningTaskDetail, form: TaskPatch): TaskPatch {
+  const saved: TaskPatch = {
+    title: task.title,
+    description: task.description,
+    status: task.status,
+    priority: task.priority,
+    blocked_reason: task.blocked_reason ?? null,
+    tags: task.tags,
+    project_ids: task.project_ids,
+    definition_of_done: task.definition_of_done.map(({ id, sentence, completed, verification }) => ({ id, sentence, completed, verification })),
+    links: task.links.map(({ label, url }) => ({ label, url })),
+  };
+  const same = (left: unknown, right: unknown) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+  return Object.fromEntries(
+    Object.entries(form).filter(([field, value]) => !same(value, saved[field as keyof TaskPatch])),
+  ) as TaskPatch;
+}
+
+/** Each unsaved criterion (no id) takes the id of the stored one with its sentence. */
+function adoptStoredDodIds<T extends { id: string; sentence: string }>(items: T[], stored: PlanningTaskDetail['definition_of_done']): T[] {
+  const held = new Set(items.map(item => item.id).filter(Boolean));
+  return items.map(item => {
+    if (item.id) return item;
+    const match = stored.find(candidate => !held.has(candidate.id) && candidate.sentence === item.sentence.trim());
+    if (!match) return item;
+    held.add(match.id);
+    return { ...item, id: match.id };
+  });
+}
+
 function PlanningDetailForm({
   task,
   projects,
@@ -1103,6 +1166,7 @@ function PlanningDetailForm({
   const [creatingSubtask, setCreatingSubtask] = useState(false);
   const [blockerReference, setBlockerReference] = useState('');
   const [linking, setLinking] = useState(false);
+  const tagsHintId = useId();
   // The header changes the status on its own: follow it, or Save would send the old one back.
   const [shown, setShown] = useState({ status: task.status, reason: task.blocked_reason });
   if (shown.status !== task.status || shown.reason !== task.blocked_reason) {
@@ -1110,6 +1174,30 @@ function PlanningDetailForm({
     setStatus(task.status);
     setBlockedReason(task.blocked_reason ?? '');
   }
+  // KT-2330 — a criterion the server just stored takes its id, so a tick and the
+  // next Save address it instead of sending it again as a new one.
+  const [storedDod, setStoredDod] = useState(task.definition_of_done);
+  if (storedDod !== task.definition_of_done) {
+    setStoredDod(task.definition_of_done);
+    setDefinitionOfDone(items => adoptStoredDodIds(items, task.definition_of_done));
+  }
+  const edits = changedFields(task, {
+    title: title.trim(),
+    description,
+    status,
+    priority,
+    blocked_reason: blockedReason.trim() || null,
+    tags: tags.split(',').map(value => value.trim()).filter(Boolean),
+    project_ids: projectIds,
+    definition_of_done: definitionOfDone.filter(item => item.sentence.trim()).map(item => ({
+      ...item,
+      sentence: item.sentence.trim(),
+    })),
+    links: links.filter(link => link.label.trim() && link.url.trim()).map(link => ({
+      label: link.label.trim(),
+      url: link.url.trim(),
+    })),
+  });
 
   return (
     <div className="planning-detail-form">
@@ -1124,13 +1212,18 @@ function PlanningDetailForm({
           {t('planning.parentTask')} · {task.parent_reference} · {task.parent_title}
         </button>
       )}
-      <input className="planning-detail-title" value={title} onChange={event => setTitle(event.target.value)} />
+      <input
+        className="planning-detail-title"
+        aria-label={t('planning.field.title')}
+        value={title}
+        onChange={event => setTitle(event.target.value)}
+      />
       <div className="planning-detail-row">
-        <select value={status} onChange={event => setStatus(event.target.value as PlanningTaskStatus)}>
+        <select aria-label={t('planning.field.status')} value={status} onChange={event => setStatus(event.target.value as PlanningTaskStatus)}>
           {(['idea', 'todo', 'in_progress', 'blocked', 'done', 'archived'] as PlanningTaskStatus[])
             .map(value => <option value={value} key={value}>{t(`planning.status.${value}`)}</option>)}
         </select>
-        <select value={priority} onChange={event => setPriority(event.target.value as PlanningTaskPriority)}>
+        <select aria-label={t('planning.field.priority')} value={priority} onChange={event => setPriority(event.target.value as PlanningTaskPriority)}>
           {PRIORITIES.map(value => <option value={value} key={value}>{t(`planning.priority.${value}`)}</option>)}
         </select>
       </div>
@@ -1193,10 +1286,14 @@ function PlanningDetailForm({
           <textarea rows={2} value={blockedReason} onChange={event => setBlockedReason(event.target.value)} />
         </label>
       )}
-      <label>
-        <span>{t('planning.tags')}</span>
-        <input value={tags} onChange={event => setTags(event.target.value)} />
-      </label>
+      <div className="planning-tags-field">
+        <label>
+          <span>{t('planning.tags')}</span>
+          <input value={tags} aria-describedby={tagsHintId} onChange={event => setTags(event.target.value)} />
+        </label>
+        {/* KT-2330 — « Ma Todo » shows only the tasks tagged « todo ». */}
+        <small id={tagsHintId} className="planning-field-hint">{t('planning.tagsTodoHint')}</small>
+      </div>
 
       <section className="planning-detail-dod">
         <h3>{t('planning.definitionOfDone')}</h3>
@@ -1220,17 +1317,16 @@ function PlanningDetailForm({
                   completed: candidateIndex === index ? completed : candidate.completed,
                 }));
                 setDefinitionOfDone(definition_of_done);
-                if (item.id) {
-                  void onToggleDod(item.id, completed);
-                } else {
-                  void onSave({ definition_of_done });
-                }
+                // A criterion never saved is ticked in the form; Save writes it with the rest.
+                if (item.id) void onToggleDod(item.id, completed);
               }}
             >
               {item.completed ? <Check size={13} /> : <Circle size={13} />}
             </button>
             <input
               value={item.sentence}
+              placeholder={t('planning.dodPlaceholder')}
+              aria-label={t('planning.dodCriterion', index + 1)}
               onChange={event => setDefinitionOfDone(items => items.map((candidate, candidateIndex) =>
                 candidateIndex === index ? { ...candidate, sentence: event.target.value } : candidate
               ))}
@@ -1283,6 +1379,7 @@ function PlanningDetailForm({
             <input
               value={link.label}
               placeholder={t('planning.linkLabel')}
+              aria-label={t('planning.linkLabel')}
               onChange={event => setLinks(items => items.map((candidate, candidateIndex) =>
                 candidateIndex === index ? { ...candidate, label: event.target.value } : candidate
               ))}
@@ -1290,6 +1387,7 @@ function PlanningDetailForm({
             <input
               value={link.url}
               placeholder="https://…"
+              aria-label={t('planning.linkUrl')}
               onChange={event => setLinks(items => items.map((candidate, candidateIndex) =>
                 candidateIndex === index ? { ...candidate, url: event.target.value } : candidate
               ))}
@@ -1323,6 +1421,7 @@ function PlanningDetailForm({
           ))}
         </div>
         <select
+          aria-label={t('planning.addProject')}
           value=""
           onChange={event => {
             if (event.target.value) setProjectIds(ids => [...new Set([...ids, event.target.value])]);
@@ -1349,6 +1448,7 @@ function PlanningDetailForm({
           <Plus size={13} />
           <input
             value={subtaskTitle}
+            aria-label={t('planning.addSubtask')}
             onChange={event => setSubtaskTitle(event.target.value)}
             onKeyDown={event => {
               if (event.key !== 'Enter' || !subtaskTitle.trim() || creatingSubtask) return;
@@ -1364,37 +1464,36 @@ function PlanningDetailForm({
         </div>
       </section>
 
-      {task.discussion_ids.length > 0 && (
-        <section className="planning-detail-links">
-          <h3>{t('planning.linkedDiscussions')}</h3>
-          {task.discussion_ids.map(id => (
-            <button type="button" key={id} {...newTabClickProps(discussionPath(id))} onClick={() => onNavigateDiscussion(id)}>
-              <Link2 size={12} />
-              {discussions.find(discussion => discussion.id === id)?.title ?? id}
-              <ChevronRight size={12} />
-            </button>
-          ))}
-        </section>
-      )}
-      <select
-        id={linkControlId}
-        aria-label={t('planning.linkDiscussion')}
-        value=""
-        disabled={linking}
-        onChange={event => {
-          const discussionId = event.target.value;
-          if (!discussionId) return;
-          setLinking(true);
-          void onLinkDiscussion(discussionId)
-            .catch(() => undefined)
-            .finally(() => setLinking(false));
-        }}
-      >
-        <option value="">{t('planning.linkDiscussion')}</option>
-        {discussions.filter(discussion => !task.discussion_ids.includes(discussion.id)).map(discussion => (
-          <option key={discussion.id} value={discussion.id}>{discussion.title}</option>
+      {/* KT-2330 — the link control sits under its heading, like the projects'. */}
+      <section className="planning-detail-links planning-detail-discussions">
+        <h3>{t('planning.linkedDiscussions')}</h3>
+        {task.discussion_ids.map(id => (
+          <button type="button" key={id} {...newTabClickProps(discussionPath(id))} onClick={() => onNavigateDiscussion(id)}>
+            <Link2 size={12} />
+            {discussions.find(discussion => discussion.id === id)?.title ?? id}
+            <ChevronRight size={12} />
+          </button>
         ))}
-      </select>
+        <select
+          id={linkControlId}
+          aria-label={t('planning.linkDiscussion')}
+          value=""
+          disabled={linking}
+          onChange={event => {
+            const discussionId = event.target.value;
+            if (!discussionId) return;
+            setLinking(true);
+            void onLinkDiscussion(discussionId)
+              .catch(() => undefined)
+              .finally(() => setLinking(false));
+          }}
+        >
+          <option value="">{t('planning.linkDiscussion')}</option>
+          {discussions.filter(discussion => !task.discussion_ids.includes(discussion.id)).map(discussion => (
+            <option key={discussion.id} value={discussion.id}>{discussion.title}</option>
+          ))}
+        </select>
+      </section>
 
       <section className="planning-detail-blockers">
         <h3>{t('planning.blockers')}</h3>
@@ -1426,9 +1525,12 @@ function PlanningDetailForm({
             value={blockerReference}
             onChange={event => setBlockerReference(event.target.value)}
             placeholder="KT-…"
+            aria-label={t('planning.blockerReference')}
           />
           <button
             type="button"
+            aria-label={t('planning.addBlocker')}
+            title={t('planning.addBlocker')}
             disabled={!blockerReference.trim() || linking}
             onClick={() => {
               setLinking(true);
@@ -1447,24 +1549,8 @@ function PlanningDetailForm({
       <Button
         className="planning-save"
         icon={saving ? <Loader2 className="spin" /> : <Check />}
-        disabled={saving || !title.trim()}
-        onClick={() => void onSave({
-          title: title.trim(),
-          description,
-          status,
-          priority,
-          blocked_reason: blockedReason.trim() || null,
-          tags: tags.split(',').map(value => value.trim()).filter(Boolean),
-          project_ids: projectIds,
-          definition_of_done: definitionOfDone.filter(item => item.sentence.trim()).map(item => ({
-            ...item,
-            sentence: item.sentence.trim(),
-          })),
-          links: links.filter(link => link.label.trim() && link.url.trim()).map(link => ({
-            label: link.label.trim(),
-            url: link.url.trim(),
-          })),
-        })}
+        disabled={saving || !title.trim() || Object.keys(edits).length === 0}
+        onClick={() => void onSave(edits)}
       >
         {t('common.save')}
       </Button>
@@ -1504,10 +1590,72 @@ function taskEventLabel(action: string, t: (key: string, ...args: (string | numb
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+type TaskField = 'title' | 'status' | 'priority' | 'description' | 'tags' | 'blocked_reason'
+  | 'project_ids' | 'definition_of_done' | 'links' | 'parent_id';
+const TASK_FIELDS: readonly TaskField[] = [
+  'title', 'status', 'priority', 'description', 'tags', 'blocked_reason', 'project_ids', 'definition_of_done', 'links', 'parent_id',
+];
+/** Fields the log shows with their value; the others by their name alone. */
+const VALUED_FIELDS: ReadonlySet<TaskField> = new Set(['title', 'status', 'priority', 'tags', 'blocked_reason']);
+/** Actions whose changes hold task fields (backend db/planning.rs). */
+const FIELD_ACTIONS = new Set(['created', 'updated', 'status', 'integrated_pending_live_check', 'integrated_awaiting_merge']);
+/** Of those, the ones the log spells out. */
+const DESCRIBED_ACTIONS = new Set(['updated', 'status']);
+
+interface FieldChange {
+  field: TaskField;
+  /** Undefined when no older event recorded the field. */
+  from?: JsonValue;
+  to: JsonValue;
+}
+
+const isEmptyValue = (value: JsonValue | undefined) =>
+  value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0);
+
+/** KT-2330 — what each event changed. An event records the values it set, not
+ *  the ones it replaced: the earlier value is the one an older event set. */
+function fieldChanges(events: PlanningTaskEvent[]): Map<string, FieldChange[]> {
+  const known = new Map<TaskField, JsonValue>();
+  const described = new Map<string, FieldChange[]>();
+  // Events come newest first.
+  for (const event of [...events].reverse()) {
+    const action = event.action.startsWith(IMPORTED_PREFIX) ? event.action.slice(IMPORTED_PREFIX.length) : event.action;
+    const changes = event.changes;
+    if (!FIELD_ACTIONS.has(action) || typeof changes !== 'object' || changes === null || Array.isArray(changes)) continue;
+    const listed: FieldChange[] = [];
+    for (const field of TASK_FIELDS) {
+      if (!(field in changes)) continue;
+      const to = changes[field] ?? null;
+      const from = known.get(field);
+      known.set(field, to);
+      // A field no older event recorded was empty, as far as the log knows.
+      const unchanged = from === undefined ? isEmptyValue(to) : JSON.stringify(from) === JSON.stringify(to);
+      if (!unchanged && DESCRIBED_ACTIONS.has(action)) listed.push({ field, from, to });
+    }
+    if (listed.length > 0) described.set(event.id, listed);
+  }
+  return described;
+}
+
+function fieldChangeText(change: FieldChange, t: (key: string, ...args: (string | number)[]) => string): string {
+  const label = t(`planning.field.${change.field}`);
+  if (!VALUED_FIELDS.has(change.field)) return label;
+  const shown = (value: JsonValue | undefined): string => {
+    if (isEmptyValue(value)) return '—';
+    if (change.field === 'status' && TASK_STATUSES.includes(value as PlanningTaskStatus)) return t(`planning.status.${value}`);
+    if (change.field === 'priority' && PRIORITIES.includes(value as PlanningTaskPriority)) return t(`planning.priority.${value}`);
+    return Array.isArray(value) ? value.join(', ') : String(value);
+  };
+  return change.from === undefined
+    ? t('planning.change.to', label, shown(change.to))
+    : t('planning.change.fromTo', label, shown(change.from), shown(change.to));
+}
+
 /** KT-1900 — the task's events, newest first, in its side panel: one compact
  *  row each, what happened, then who and when in muted text. */
 function TaskActivity({ task }: { task: PlanningTaskDetail }) {
   const { t, locale } = useT();
+  const changes = useMemo(() => fieldChanges(task.events), [task.events]);
   if (task.events.length === 0) {
     return <p className="planning-detail-events-empty" data-testid="task-activity-empty">{t('planning.noActivity')}</p>;
   }
@@ -1516,6 +1664,11 @@ function TaskActivity({ task }: { task: PlanningTaskDetail }) {
       {task.events.map(event => (
         <li key={event.id} data-action={event.action}>
           <span className="planning-detail-event-label">{taskEventLabel(event.action, t)}</span>
+          {changes.has(event.id) && (
+            <ul className="planning-detail-event-changes">
+              {changes.get(event.id)?.map(change => <li key={change.field}>{fieldChangeText(change, t)}</li>)}
+            </ul>
+          )}
           <small className="planning-detail-event-meta">
             {event.actor_kind === 'agent'
               ? event.actor_id ?? t('planning.agentActor')

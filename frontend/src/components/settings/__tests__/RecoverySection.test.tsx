@@ -253,6 +253,27 @@ describe('RecoverySection', () => {
     expect(screen.getByTestId('recovery-single-copy')).toBeTruthy();
     expect(screen.getByTestId('recovery-locked-credentials').textContent).toContain('2');
   });
+  // KT-2334 — a fresh install's unprotected key: one warning, the one that acts.
+  it('gives one warning for a key no passphrase protects, not three', async () => {
+    config.getRecoveryStatus.mockResolvedValue({
+      configured: false, key_locked: false, matches_key: false, copies: 1, config_holds_key: true,
+    });
+    render(<RecoverySection toast={toast} t={t} />);
+    expect(await screen.findByTestId('recovery-key-beside-data')).toBeTruthy();
+    expect(screen.getByTestId('recovery-generate')).toBeTruthy();
+    expect(screen.queryByTestId('recovery-single-copy')).toBeNull();
+    expect(screen.queryByTestId('recovery-nudge')).toBeNull();
+    cleanup();
+
+    // Without the copy in config.toml, the copy count says it, and the nudge stays quiet.
+    config.getRecoveryStatus.mockResolvedValue({
+      configured: false, key_locked: false, matches_key: false, copies: 1, config_holds_key: false,
+    });
+    render(<RecoverySection toast={toast} t={t} />);
+    expect(await screen.findByTestId('recovery-single-copy')).toBeTruthy();
+    expect(screen.queryByTestId('recovery-nudge')).toBeNull();
+  });
+
   // KT-1594
   it('flags a key stored beside its data', async () => {
     config.getRecoveryStatus.mockResolvedValue({ configured: false, key_locked: false, config_holds_key: true });

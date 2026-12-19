@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { TourProvider, useTour } from '../TourProvider';
 import { TourOverlay } from '../TourOverlay';
-import { TOUR_STEPS } from '../tourSteps';
+import { groupLabelKey, TOUR_STEPS } from '../tourSteps';
 import { loadTourProgress, TOUR_PROGRESS_KEYS } from '../tourProgress';
 import { discussions as discussionsApi } from '../../../lib/api';
+import { flushUiPreferences } from '../../../lib/uiPreferences';
+import { DEFAULT_PAGE } from '../../../lib/routes';
 import { expectOnePrimary } from '../../../test/onePrimary';
 
 vi.mock('../../../lib/I18nContext', () => ({
@@ -24,6 +26,10 @@ vi.mock('../../../lib/api', () => ({
     }),
     update: vi.fn().mockResolvedValue(undefined),
   },
+}));
+
+vi.mock('../../../lib/uiPreferences', () => ({
+  flushUiPreferences: vi.fn().mockResolvedValue(undefined),
 }));
 
 const STORAGE_KEY = 'kronn:tour-completed';
@@ -67,9 +73,9 @@ function TourAnchors() {
   );
 }
 
-function renderTour({ withAnchors = true } = {}) {
-  return render(
-    <TourProvider setPage={setPage}>
+function tourTree({ withAnchors = true, landingReached = true } = {}) {
+  return (
+    <TourProvider setPage={setPage} landingReached={landingReached}>
       <TestConsumer />
       {withAnchors && <TourAnchors />}
       <TourOverlay />
@@ -77,9 +83,14 @@ function renderTour({ withAnchors = true } = {}) {
   );
 }
 
+function renderTour(options: { withAnchors?: boolean; landingReached?: boolean } = {}) {
+  return render(tourTree(options));
+}
+
 beforeEach(() => {
   localStorage.clear();
   setPage.mockClear();
+  vi.mocked(flushUiPreferences).mockClear();
   vi.mocked(discussionsApi.ensureTourDemo).mockClear();
   vi.mocked(discussionsApi.update).mockClear();
 });
@@ -98,6 +109,21 @@ describe('Guided Tour', () => {
     await act(async () => { vi.advanceTimersByTime(1000); });
     expect(screen.getByTestId('active').textContent).toBe('true');
     expect(screen.getByTestId('step').textContent).toBe('0');
+    vi.useRealTimers();
+  });
+
+  // KT-2335 — a new user who opened a link to another page kept it for less
+  // than a second: the tour took them back to the projects page.
+  it('does not auto-launch on another page, and starts once the user reaches the landing page', async () => {
+    vi.useFakeTimers();
+    const view = renderTour({ landingReached: false });
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    expect(screen.getByTestId('active').textContent).toBe('false');
+    expect(setPage).not.toHaveBeenCalled();
+
+    view.rerender(tourTree({ landingReached: true }));
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByTestId('active').textContent).toBe('true');
     vi.useRealTimers();
   });
 
@@ -231,6 +257,56 @@ describe('Guided Tour', () => {
       currentStepId: TOUR_STEPS[1].id,
       isComplete: false,
     });
+  });
+
+  // KT-2335 — « Terminer » right after reaching the last step: the server copy
+  // still held the step before it, and a fresh origin restored that one.
+  it('finish pushes the progress to the server copy at once', () => {
+    renderTour();
+    fireEvent.click(screen.getByTestId('start'));
+    expect(flushUiPreferences).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('finish'));
+    expect(flushUiPreferences).toHaveBeenCalledTimes(1);
+  });
+
+  // KT-2335 — the agents step on Réglages read « Discussions », the planning
+  // steps « Automatisation »: each step now names its page as the navigation does.
+  it('labels every page step with its page name from the navigation', () => {
+    const navKeys = {
+      projects: 'nav.projects',
+      discussions: 'nav.discussions',
+      planning: 'nav.planning',
+      mcps: 'nav.mcps',
+      workflows: 'nav.workflows',
+      settings: 'nav.config',
+    } as const;
+    const pageSteps = TOUR_STEPS.filter(step => step.id !== 'welcome' && step.id !== 'done');
+    for (const step of pageSteps) {
+      expect([step.id, groupLabelKey(step)]).toEqual([step.id, navKeys[step.page]]);
+    }
+  });
+
+  it('shows the settings page name over the agents step', async () => {
+    vi.useFakeTimers();
+    const at = TOUR_STEPS.findIndex(step => step.id === 'agents-config');
+    localStorage.setItem(TOUR_PROGRESS_KEYS.current, JSON.stringify({
+      schemaVersion: 1,
+      completedStepIds: TOUR_STEPS.slice(0, at).map(step => step.id),
+      currentStepId: TOUR_STEPS[at].id,
+      hasStarted: true,
+      skippedStepIds: [],
+    }));
+    renderTour();
+    fireEvent.click(screen.getByTestId('resume'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.getByTestId('step').textContent).toBe(String(at));
+    expect(document.querySelector('.tour-group-label')?.textContent).toBe('nav.config');
+    vi.useRealTimers();
+  });
+
+  // KT-2335 — the tour ended inside the demo discussion it archives on finish.
+  it('ends on the landing page, not in the demo discussion', () => {
+    expect(TOUR_STEPS[TOUR_STEPS.length - 1]).toMatchObject({ id: 'done', page: DEFAULT_PAGE });
   });
 
   it('does not create a demo discussion before the discussion act', async () => {

@@ -18,7 +18,8 @@ vi.mock('../../lib/api', () => ({
     getContinualLearningEnabled: vi.fn().mockResolvedValue(false),
     saveContinualLearningEnabled: vi.fn().mockResolvedValue(undefined),
     getTokens: vi.fn().mockResolvedValue({ keys: [], overrides: {} }),
-    dbUsage: vi.fn().mockResolvedValue({ file_bytes: 1024, wal_bytes: 0, free_bytes: 0, tables: [] }),
+    // Past the banner's threshold (KT-2335), so retention-off tests see it.
+    dbUsage: vi.fn().mockResolvedValue({ file_bytes: 512 * 1024 * 1024, wal_bytes: 0, free_bytes: 0, tables: [] }),
     dbInfo: vi.fn().mockResolvedValue({
       size_bytes: 1024,
       project_count: 5,
@@ -182,6 +183,7 @@ vi.mock('../../lib/api', () => ({
     ping: vi.fn().mockResolvedValue(false),
   },
   usage: {
+    http: vi.fn().mockResolvedValue([]),
     get: vi.fn().mockResolvedValue({
       period_kind: 'daily',
       rows: [],
@@ -238,6 +240,7 @@ import { dictionaries } from '../../lib/i18n/testing';
 import type { AgentsConfig, AgentDetection, RtkVersionInfo } from '../../types/generated';
 import type { ToastFn } from '../../hooks/useToast';
 import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
 
 const noop = () => {};
 const toastFn: ToastFn = vi.fn();
@@ -352,8 +355,8 @@ describe('SettingsPage', () => {
     expect(body).toContain('Directives');
     // Profiles: a link to Automation › « Consignes des agents » (KT-1924)
     expect(body).toContain('Profils');
-    expect(body).toContain('chaque step Agent');
-    expect(body).toContain('chaque carte agent');
+    expect(body).toContain('chaque étape Agent');
+    expect(body).toContain('l’onglet de chaque agent');
     // Database section: on the System sub-page, not drawn before its first visit.
     expect(document.getElementById('settings-database')).toBeNull();
     fireEvent.click(screen.getByTestId('settings-subpage-system'));
@@ -457,7 +460,7 @@ describe('SettingsPage', () => {
     await wrap(<SettingsPage {...defaultProps} agents={[sampleAgent]} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Comment cette langue est-elle appliquée ?' }));
-    expect(screen.getByText(/chaque exécution d’un agent lancé par l’application/)).toBeInTheDocument();
+    expect(screen.getByText(/chaque fois que l’application lance un agent/)).toBeInTheDocument();
     expect(screen.getByText(/agent CLI externe déjà rattaché/)).toBeInTheDocument();
   });
 
@@ -583,6 +586,33 @@ describe('SettingsPage', () => {
     expect(body).toContain('Skills custom');
     expect(body).toContain('Profils custom');
     expect(body).toContain('Directives custom');
+  });
+
+  // KT-2335/KT-2337 — the header, the section and the fleet give one count: the agents
+  // a person can run now, a connection with its key included.
+  it('gives one agent count everywhere', async () => {
+    const agents: AgentDetection[] = [
+      sampleAgent,
+      { ...sampleAgent, name: 'Codex', agent_type: 'Codex', installed: false, runtime_available: true, path: null },
+      { ...sampleAgent, name: 'Gemini', agent_type: 'GeminiCli', installed: false, runtime_available: false, path: null },
+      { ...sampleAgent, name: 'LiteLLM', agent_type: 'LiteLlm', installed: true },
+      { ...sampleAgent, name: 'NVIDIA', agent_type: 'Nvidia', installed: true },
+    ];
+    await wrap(<SettingsPage {...defaultProps} agents={agents} subPage="agents" />);
+    expect(document.querySelector('.set-page-summary')?.textContent).toContain('4 agents prêts');
+    expect(document.querySelector('#settings-agent-config .set-accordion-count')?.textContent).toBe('4 prêts');
+    expect(document.querySelector('.set-agent-active-count')?.textContent).toBe('4 prêts');
+  });
+
+  // KT-2335 — the path the backend reads, never a hardcoded Linux one.
+  it('names the config file the backend reads', async () => {
+    const dbInfo = vi.mocked(configApi.dbInfo);
+    const base = await dbInfo();
+    dbInfo.mockResolvedValue({ ...base, config_path: '/Users/u/Library/Application Support/com.kronn.kronn/config.toml' });
+    await wrap(<SettingsPage {...defaultProps} subPage="system" />);
+    expect(await screen.findByText('/Users/u/Library/Application Support/com.kronn.kronn/config.toml')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('~/.config/kronn/config.toml');
+    dbInfo.mockResolvedValue(base);
   });
 
   it('export button exists', async () => {
@@ -947,14 +977,27 @@ describe('SettingsPage — security and system', () => {
   it('says nothing when the owner closes the authenticator dialog on the token', async () => {
     exposeWithToken();
     vi.mocked(toastFn).mockClear();
-    vi.mocked(configApi.regenerateAuthToken).mockRejectedValueOnce(
+    vi.mocked(configApi.regenerateAuthToken).mockRejectedValueOnce(new StrongConfirmDeclined(
       new ApiRequestError('needs a code', 'strong_confirmation_required'),
-    );
+    ));
     await wrap(<SettingsPage {...defaultProps} subPage="security" />);
     await act(async () => { fireEvent.click(await screen.findByTestId('settings-auth-replace')); });
     await acceptConfirm();
     await waitFor(() => expect(configApi.regenerateAuthToken).toHaveBeenCalled());
     expect(toastFn).not.toHaveBeenCalledWith(expect.anything(), 'error');
+  });
+
+  it('says the token was not replaced when every code try was refused (KT-2332)', async () => {
+    exposeWithToken();
+    vi.mocked(toastFn).mockClear();
+    // Out of tries, the server's own refusal comes back: it is a failure, not a choice.
+    vi.mocked(configApi.regenerateAuthToken).mockRejectedValueOnce(
+      new ApiRequestError('invalid code', 'strong_confirmation_required'),
+    );
+    await wrap(<SettingsPage {...defaultProps} subPage="security" />);
+    await act(async () => { fireEvent.click(await screen.findByTestId('settings-auth-replace')); });
+    await acceptConfirm();
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(expect.any(String), 'error'));
   });
 
   it('replaces a token in force only after the confirmation', async () => {

@@ -130,6 +130,9 @@ describe('AgentsSection — runtime catalogue and tier preservation (KT-531)', (
     expect((await picker('OpenCode')).value).toContain('vendor/fast');
     expect((await picker('OpenCode', 'default')).value).toContain('vendor/standard');
     expect((await picker('OpenCode', 'reasoning')).value).toContain('vendor/deep');
+    // KT-2325 — « ⚠ value » in the field, the reason under it, read with it.
+    expect(await picker('OpenCode')).toHaveValue('⚠ vendor/fast');
+    expect(await picker('OpenCode')).toHaveAccessibleDescription('modelCatalog.notInCatalogHint');
     fireEvent.focus(await picker('OpenCode'));
     expect(await screen.findByRole('option', { name: /vendor\/fast/ })).toHaveAttribute('aria-disabled', 'true');
     expect(setTiers).not.toHaveBeenCalled();

@@ -786,8 +786,8 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     await waitFor(() => {
       expect(screen.getAllByText('Analyse ticket')).toHaveLength(2);
     });
-    // Find the batch icon button — it has title `qp.batch.launch` ("Batch").
-    const batchBtn = document.querySelector('button[title*="Batch"], button[title*="atch"]');
+    // Find the batch button — its title is `qp.batch.launch` (« Lancer en lot »).
+    const batchBtn = document.querySelector('button[title="Lancer en lot"]');
     expect(batchBtn).not.toBeNull();
     await act(async () => { fireEvent.click(batchBtn!); });
 
@@ -854,6 +854,77 @@ describe('WorkflowsPage — QP launch on a named connection (KT-2025)', () => {
     expect(payload.agent).toBe('ClaudeCode');
     expect(payload).not.toHaveProperty('connection_id');
     expect(payload.initial_targets).toEqual([]);
+  });
+
+  // KT-2323 — a Quick Prompt whose agent cannot start creates nothing, says why, and links to the agents.
+  it('refuses a Quick Prompt whose agent is not installed or turned off, before creating anything', async () => {
+    const toast = vi.fn();
+    const onNavigateSettingsAnchor = vi.fn();
+    mockQuickPromptsApi.list.mockResolvedValue([
+      { ...sampleQpNoVar, agent: 'Codex' },
+      { ...sampleQpNoVar, id: 'qp-gemini', name: 'Gemini standup', agent: 'GeminiCli' },
+    ]);
+    await wrap(
+      <WorkflowsPage
+        projects={[]}
+        installedAgentTypes={['ClaudeCode']}
+        agentStates={[
+          { agent_type: 'Codex', installed: false, runtime_available: false, enabled: true },
+          { agent_type: 'GeminiCli', installed: true, runtime_available: false, enabled: false },
+        ]}
+        agentAccess={fullConfig}
+        toast={toast}
+        onNavigateSettingsAnchor={onNavigateSettingsAnchor}
+      />,
+    );
+    await showQuickPrompts();
+    const launches = document.querySelectorAll<HTMLButtonElement>('.qp-card .qp-launch-btn');
+    await act(async () => { fireEvent.click(launches[0]); });
+    await act(async () => { fireEvent.click(launches[1]); });
+
+    expect(mockDiscussionsApi.create).not.toHaveBeenCalled();
+    expect(toast.mock.calls.map(call => call[0])).toEqual([
+      'Quick Prompt non lancé : Codex n’est pas installé sur cette machine.',
+      'Quick Prompt non lancé : Gemini CLI est désactivé dans Réglages › Agents et modèles.',
+    ]);
+    const [, type, options] = toast.mock.calls[0];
+    expect(type).toBe('error');
+    expect(options.action.label).toBe('Gérer les agents');
+    options.action.onSelect(() => {});
+    expect(onNavigateSettingsAnchor).toHaveBeenCalledWith('settings-agent-config');
+  });
+
+  // KT-2323 — the server is the source of truth: its refusal reads like the early one.
+  it('words the server refusal of a Quick Prompt whose agent cannot start', async () => {
+    const toast = vi.fn();
+    const onNavigateSettingsAnchor = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockQuickPromptsApi.list.mockResolvedValue([{ ...sampleQpNoVar, agent: 'Codex' }]);
+    mockDiscussionsApi.create.mockRejectedValue(new ApiRequestError(
+      "Quick Prompt 'Standup' not launched, no discussion was created: Codex is turned off.",
+      'agents_unavailable',
+      { success: false, error_code: 'agents_unavailable', error_params: { agents: 'Codex' } },
+    ));
+    // No detection yet: the early check lets it through, the server refuses.
+    await wrap(
+      <WorkflowsPage
+        projects={[]}
+        installedAgentTypes={['ClaudeCode', 'Codex']}
+        agentAccess={fullConfig}
+        toast={toast}
+        onNavigateSettingsAnchor={onNavigateSettingsAnchor}
+      />,
+    );
+    await showQuickPrompts();
+    await act(async () => { fireEvent.click(document.querySelector<HTMLButtonElement>('.qp-card .qp-launch-btn')!); });
+
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    const [message, type, options] = toast.mock.calls[0];
+    expect(message).toBe('Quick Prompt non lancé : Codex ne peut pas démarrer sur cette machine.');
+    expect(type).toBe('error');
+    options.action.onSelect(() => {});
+    expect(onNavigateSettingsAnchor).toHaveBeenCalledWith('settings-agent-config');
+    warn.mockRestore();
   });
 
   it('says why a refused launch failed, keeps the form and gives the button back', async () => {

@@ -59,6 +59,8 @@ pub struct LauncherRunner {
     pub project_id: String,
     pub tokens: TokensConfig,
     pub step_target: String,
+    /// The launch behind the audit, whose level each agent is held to.
+    pub opener: Option<crate::db::trust::TrustOrigin>,
 }
 
 impl CrossAgentRunner for LauncherRunner {
@@ -68,9 +70,13 @@ impl CrossAgentRunner for LauncherRunner {
         prompt: String,
     ) -> BoxFuture<'a, Result<AgentReply, String>> {
         Box::pin(async move {
-            let launcher =
-                super::agent_launch::AuditAgentLauncher::for_request(&self.state, agent, None)
-                    .await?;
+            let launcher = super::agent_launch::AuditAgentLauncher::for_request(
+                &self.state,
+                agent,
+                None,
+                self.opener.as_ref(),
+            )
+            .await?;
             launcher.bind_project(&self.project_id);
             let cancel = launcher
                 .stops_with_token()
@@ -537,6 +543,7 @@ pub fn dispute_discussion(
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
         model: None,
         lint_report: None,

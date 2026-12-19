@@ -64,6 +64,8 @@ export function ProjectsRoute() {
       onNavigate={(target) => {
         if (target.startsWith('mcps:')) {
           nav.toPlugin(target.slice('mcps:'.length));
+        } else if (target.startsWith('mcps-project:')) {
+          nav.toPlugins(target.slice('mcps-project:'.length));
         } else if (target.startsWith('planning:')) {
           nav.toPlanningTask(target.slice('planning:'.length));
         } else if (target.startsWith('import-workflow-bundle:')) {

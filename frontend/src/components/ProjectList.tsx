@@ -2,8 +2,9 @@ import '../pages/Dashboard.css';
 import '../pages/DiscussionsPage.css';
 import { useState, useMemo, useDeferredValue, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import { useT } from '../lib/I18nContext';
-import { getProjectGroup, isHiddenPath, isValidationDisc } from '../lib/constants';
+import { getProjectGroup, isHiddenPath, isValidationDisc, SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { useCollectionSidebarOpen } from '../hooks/usePersistentSidebarOpen';
 import { ProjectCard } from './ProjectCard';
 import { CollectionSidebarFooter } from './CollectionSidebarFooter';
 import { CollectionShell, type CollectionFilterGroup, type CollectionSectionsContext, type CollectionSortOption } from './CollectionShell';
@@ -17,10 +18,12 @@ import { useCollectionView } from '../hooks/useCollectionView';
 import { projectPath, type ProjectLocation } from '../lib/routes';
 import type { Project, AgentDetection, AuditProgress, DriftCheckResponse, Discussion, Skill, McpConfigDisplay, ModelTiersConfig, WorkflowSummary } from '../types/generated';
 import {
-  Folder, AlertTriangle, ShieldCheck, Loader2, FileCode, Clock, Copy, EyeOff, Search, Star, Trash2, Container,
+  FolderX, FileClock, FilePenLine, MessageSquare, Plug, Workflow,
+  Folder, AlertTriangle, ShieldCheck, Loader2, FileCode, Clock, Copy, EyeOff, FolderSearch, Star, Trash2, Container,
 } from 'lucide-react';
 import { MatrixText } from './MatrixText';
 import { DetectRepositoriesDialog } from './DetectRepositoriesDialog';
+import { deleteEach } from '../lib/deleteEach';
 
 type ProjectFilter = 'visible' | 'attention' | 'validated' | 'docker' | 'missing' | 'hidden' | 'all';
 const PROJECT_SORTS = ['name', 'updated', 'status', 'techDebt'] as const;
@@ -126,7 +129,7 @@ export function ProjectList({
   const setProjectFilter = (value: ProjectFilter) => projectView.setFilter('show', value);
   const projectSort = projectView.view.sort as ProjectSort;
   const projectSortReversed = projectView.view.sortReversed;
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useCollectionSidebarOpen(isMobile, expandedId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [collapsedSections, setCollapsedSections] = useState(readCollapsedProjectSections);
   // KT-1896 — the favourite is the project's `pinned`, written through its API.
@@ -225,6 +228,7 @@ export function ProjectList({
             || (p.tech_debt_count ?? 0) > 0
             || p.needs_docs_migration
             || (driftByProject[p.id]?.stale_sections.length ?? 0) > 0
+            || (driftByProject[p.id]?.placeholder_docs?.length ?? 0) > 0
           ),
       },
       { id: 'validated', label: t('projects.master.filter.validated'), matches: p => !isHiddenPath(p.path) && p.audit_status === 'Validated' },
@@ -293,16 +297,18 @@ export function ProjectList({
     });
   };
 
+  // Each deletion may ask its own code: a closed code dialog stops the batch,
+  // and what is left stays selected (the shell keeps the selection on a throw).
   const deleteSelectedProjects = async (selected: Project[]) => {
-    try {
-      await Promise.all(selected.map(project => projectsApi.delete(project.id)));
-      if (expandedId && selected.some(project => project.id === expandedId)) onSetExpandedId(null);
+    const { deleted, failure, codesRanOut, left } = await deleteEach(selected, project => projectsApi.delete(project.id));
+    if (deleted.length > 0) {
+      if (expandedId && deleted.some(project => project.id === expandedId)) onSetExpandedId(null);
       onRefetch();
-      toast(tp('collection.deleteSuccess', selected.length), 'success');
-    } catch (cause) {
-      toast(t('collection.deleteError', String(cause)), 'error');
-      throw cause;
+      toast(tp('collection.deleteSuccess', deleted.length), 'success');
     }
+    if (failure !== undefined) toast(t('collection.deleteError', userError(failure)), 'error');
+    if (codesRanOut) toast(t('collection.deleteCodesRanOut'), 'error');
+    if (left !== undefined) throw left;
   };
 
   const copyId = useCallback((id: string) => {
@@ -314,6 +320,7 @@ export function ProjectList({
   // Every former row feature: the audit state is the status, Docker and a
   // hidden path are markers, a missing path, tech debt and stale docs are badges.
   const row: CollectionRowModel<Project> = {
+    getTitleHint: project => project.name,
     getMarkers: project => {
       const markers: CollectionRowMarker[] = [];
       if (dockerRunningIds.has(project.id)) markers.push({ id: 'docker', icon: <Container size={11} />, label: t('projects.master.dockerUp') });
@@ -322,23 +329,37 @@ export function ProjectList({
     },
     getBadges: project => {
       const badges: CollectionRowBadge[] = [];
-      if (project.path_exists === false) badges.push({ id: 'missing', tone: 'warning', text: t('projects.master.pathMissing'), label: t('projects.master.pathMissing') });
+      if (project.path_exists === false) badges.push({ id: 'missing', tone: 'danger', icon: <FolderX />, text: t('projects.master.pathMissing'), label: t('projects.master.pathMissing') });
       const debt = project.tech_debt_count ?? 0;
-      if (debt > 0) badges.push({ id: 'debt', tone: 'warning', text: tp('projects.row.techDebt', debt), label: tp('projects.techDebtBadge', debt) });
+      if (debt > 0) badges.push({ id: 'debt', tone: 'warning', icon: <AlertTriangle />, text: tp('projects.row.techDebt', debt), label: tp('projects.techDebtBadge', debt) });
       const stale = driftByProject[project.id]?.stale_sections.length ?? 0;
-      if (stale > 0) badges.push({ id: 'stale', tone: 'warning', text: tp('projects.row.stale', stale), label: tp('projects.row.stale', stale) });
+      if (stale > 0) badges.push({ id: 'stale', tone: 'warning', icon: <FileClock />, text: tp('projects.row.stale', stale), label: tp('projects.row.stale', stale) });
+      const incomplete = driftByProject[project.id]?.placeholder_docs?.length ?? 0;
+      if (incomplete > 0) {
+        const label = tp('audit.placeholderDocs', incomplete);
+        badges.push({ id: 'incomplete', tone: 'warning', icon: <FilePenLine />, text: label, label });
+      }
       return badges;
     },
     getMeta: project => {
       const discussions = (discussionsByProject[project.id] ?? []).length;
       const plugins = mcpConfigs.filter(config => config.is_global || config.project_ids.includes(project.id)).length;
       const projectWorkflows = workflows.filter(workflow => workflow.project_id === project.id).length;
-      return <>
-        <span title={project.path}>{project.path}</span>
-        {' · '}{tp('projects.row.discussions', discussions)}
-        {' · '}{tp('projects.row.plugins', plugins)}
-        {' · '}{tp('projects.row.workflows', projectWorkflows)}
-      </>;
+      const activity = [
+        { count: discussions, icon: MessageSquare, label: tp('projects.row.discussions', discussions) },
+        { count: plugins, icon: Plug, label: tp('projects.row.plugins', plugins) },
+        { count: projectWorkflows, icon: Workflow, label: tp('projects.row.workflows', projectWorkflows) },
+      ];
+      return (
+        <span className="project-row-meta">
+          <span className="project-row-path" title={project.path}><bdi dir="ltr">{project.path}</bdi></span>
+          {activity.map(({ count, icon: Icon, label }) => count > 0 && (
+            <span className="project-row-count" key={label} role="img" aria-label={label} title={label}>
+              <Icon size={12} aria-hidden="true" />{count}
+            </span>
+          ))}
+        </span>
+      );
     },
     getStatus: project => auditStatus(project),
     rowActions: project => [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyId(project.id) }],
@@ -366,7 +387,9 @@ export function ProjectList({
       onToggle: () => toggleSection(id),
     });
     const favorites = selectionMode ? [] : visibleItems.filter(isFavoriteProject);
-    const recent = selectionMode ? [] : visibleItems
+    // As in Discussions: recents earn their duplication on a large workspace only.
+    const smart = !selectionMode && projects.length >= SMART_SECTIONS_MIN_ITEMS;
+    const recent = !smart ? [] : visibleItems
       .filter(project => !isFavoriteProject(project))
       .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
       .slice(0, 10);
@@ -444,7 +467,7 @@ export function ProjectList({
             // An icon like its neighbours: a labelled button left the title no room.
             <IconButton
               label={t('projects.detect.title')}
-              icon={<Search />}
+              icon={<FolderSearch />}
               variant="neutral"
               data-tour-id="scan-btn"
               data-testid="detect-repos-btn"

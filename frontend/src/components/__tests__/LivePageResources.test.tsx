@@ -1,6 +1,7 @@
 // KT-1450, KT-1459 — the resources behind a Page: per step, what each shadow loads,
 // a promotion that names its step and confirms what changed, and a failed
 // read that says so instead of hiding the panel.
+import { describeViolations, runAxe } from '../../test/axe';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -58,6 +59,7 @@ describe('LivePageResources (KT-1450)', () => {
 
     fireEvent.click(promote);
     let dialog = await screen.findByRole('alertdialog', { name: 'Promouvoir « Review » v5 ?' });
+    expect(describeViolations(await runAxe(dialog))).toEqual([]);
     expect(dialog).toHaveAccessibleDescription(/L’étape « reason » de « PR review » chargera v5/);
     expect(within(dialog).getByRole('button', { name: 'Annuler' })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));

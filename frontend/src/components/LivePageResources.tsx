@@ -19,6 +19,7 @@ import QPHistoryDrawer from './QPHistoryDrawer';
 import { useVersions, MAX_SHADOWS } from './workflows/shadowEditorModel';
 import type { LivePageResource, LivePageResourceUse, StepShadow, WorkflowStep } from '../types/generated';
 import './LivePageResources.css';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -99,7 +100,7 @@ export function LivePageResources({ pageId, onNavigateWorkflow }: Props) {
       setDone(saved);
       refresh();
     } catch (e) {
-      setError(String((e as Error).message ?? e));
+      if (!isStrongDeclined(e)) setError(String((e as Error).message ?? e));
     }
   });
 

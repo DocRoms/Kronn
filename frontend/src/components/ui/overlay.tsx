@@ -133,10 +133,10 @@ export function OverlayFrame({
         tabIndex={-1}
       >
         {renderHeader ? renderHeader(titleId) : (
-          <header className="ui-overlay-header">
+          <div className="ui-overlay-header">
             <h2 id={titleId} className="ui-overlay-title">{title}</h2>
             <IconButton className="ui-overlay-close" label={t('ui.overlay.close')} icon={<X />} onClick={onClose} />
-          </header>
+          </div>
         )}
         {description && <p id={descriptionId} className="ui-overlay-description">{description}</p>}
         {renderHeader ? children : <div className="ui-overlay-body">{children}</div>}
