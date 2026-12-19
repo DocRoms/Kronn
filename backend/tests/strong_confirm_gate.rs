@@ -4087,26 +4087,31 @@ async fn every_route_placing_a_project_refuses_the_data_dir_before_writing() {
     if project["data"]["path"] != json!(regular.to_string_lossy()) {
         unrefused.push(format!("moved: {}", project["data"]["path"]));
     }
-    // Last: an import that goes through replaces every project.
+    // Last: an import that goes through replaces every project. It may bring
+    // the folder as the project's path or as one of its linked repositories.
     for folder in [&inside, &outer] {
-        let mut imported = project["data"].clone();
-        imported["id"] = json!("imported");
-        imported["path"] = json!(folder.to_string_lossy());
-        let export = serde_json::from_value(json!({
-            "version": kronn::models::db::CURRENT_EXPORT_VERSION,
-            "exported_at": project["data"]["created_at"],
-            "projects": [imported],
-            "discussions": [],
-        }))
-        .unwrap();
-        let blobs = kronn::api::setup::ContextBlobs::default();
-        let imported = kronn::api::setup::do_import_db(&harness.state, &export, blobs).await;
-        let error = imported.err().unwrap_or_default();
-        refused_here(
-            &mut unrefused,
-            &format!("import {}", folder.display()),
-            &json!({ "error": error }),
-        );
+        let location = folder.to_string_lossy();
+        let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": location}]);
+        for (field, value) in [("path", json!(location)), ("linked_repos", linked)] {
+            let mut imported = project["data"].clone();
+            imported["id"] = json!("imported");
+            imported[field] = value;
+            let export = serde_json::from_value(json!({
+                "version": kronn::models::db::CURRENT_EXPORT_VERSION,
+                "exported_at": project["data"]["created_at"],
+                "projects": [imported],
+                "discussions": [],
+            }))
+            .unwrap();
+            let blobs = kronn::api::setup::ContextBlobs::default();
+            let imported = kronn::api::setup::do_import_db(&harness.state, &export, blobs).await;
+            let error = imported.err().unwrap_or_default();
+            refused_here(
+                &mut unrefused,
+                &format!("import {field} {}", folder.display()),
+                &json!({ "error": error }),
+            );
+        }
     }
     let after = (paths_under(&outer, &data), paths_under(&inside, &data));
     if before != after {
