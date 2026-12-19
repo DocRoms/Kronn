@@ -10,7 +10,7 @@ confirmed rate the cost is NULL (unknown), and `message_usage.cost_unknown_reaso
 says why. Rows written before KT-894 keep their old figure, and nothing marks
 which ones those are.
 [src: file: backend/src/core/pricing.rs:372-395#price_reply]
-[src: file: backend/src/api/discussions/streaming.rs:6646-6652#price_reply]
+[src: file: backend/src/api/discussions/streaming.rs:6652-6658#price_reply]
 [src: file: backend/src/db/message_usage.rs:17-24#MessageUsage]
 [src: file: backend/src/db/message_usage.rs:26-61#record]
 
@@ -19,7 +19,7 @@ which ones those are.
 measurement — but there is no column recording whether a given `ClaudeCode`
 row actually got one, or fell back to the same estimate as everyone else.
 [src: file: backend/src/agents/runner.rs:16889-16896#total_cost_usd]
-[src: file: backend/src/api/discussions/streaming.rs:5999-6025#stream_json_cost]
+[src: file: backend/src/api/discussions/streaming.rs:6005-6031#stream_json_cost]
 [src: file: backend/src/db/message_usage.rs:38-48#message_usage]
 
 So a non-null `cost_usd`, for ANY agent_type, is data whose provenance is
