@@ -11,14 +11,42 @@ Release notes for 0.9.3 and earlier are available in the
 
 ## [Unreleased]
 
+## [0.15.4] - 2026-12-20
+
 ### Security
 
-- Dependencies: `cookie` 0.18.3 in the desktop lock file for RUSTSEC-2026-0594
-  (private cookie nonces can repeat in a process that forks; KT-2027). The
-  desktop build does not compile the crate's private-cookie code, and 0.18.3
-  changes nothing else.
-- Dependencies: `url` 2.5.9 for RUSTSEC-2026-0592, a stack overflow in
-  `Url::origin()` on nested `blob:` URLs (KT-2007). `url` 2.5.9 also escapes a
+- Plugins: more credential forms are recognised in a plugin's headers and
+  arguments, so they are masked wherever Kronn shows, logs or exports them:
+  quoted values (also behind escapes and references), values after a scheme
+  word (`Token token="…"`), and header names such as `X-Api-Keys`,
+  `X-DbPassword` or `X-SessionValue`. Ordinary settings stay readable: a
+  boolean, a short number or a setting word under such a name
+  (`X-Token-Limit: 4096`) is not masked.
+- Plugins: replacing a credential argument with a new value counts as a change
+  for the launch approval even when the value is the same, and a masked value
+  sent back unchanged keeps the stored one.
+- Shared discussions: a message received from a peer is never shown as this
+  side's orchestrator, and the cards it contains stay plain text.
+- Dependencies: `semver` (6.x and 7.x) and `minimatch` updated in the frontend
+  lock file; the frontend audit passes with no new exception.
+- Strong confirmation: with an authenticator enrolled, widening a project's
+  validations access, installing an agent from its card, and opening Docker to
+  the validations from Kronn's Docker elevation card ask for the code;
+  narrowing an access asks for nothing. An agent install names a missing
+  prerequisite (Node.js, uv or Homebrew) before it asks for the code. While the
+  stored API token cannot be read, the locked screen lets the owner set a new
+  one with the authenticator code.
+- The frontend development server now uses Vite 8.3.7 (GHSA-p4f5-76q4-ffq7).
+
+- Plugin launch approvals survive configuration edits only when the stored
+  launch is already approved and the change permits it. The approval view
+  masks sensitive values using the parsing rules of the consuming runtime.
+  Tool-specific password detection in exports retains the 0.15.3 behavior.
+
+- Dependencies: `cookie` 0.18.3 in the desktop lock file (RUSTSEC-2026-0594).
+  The desktop build does not compile the crate's private-cookie code, and
+  0.18.3 changes nothing else.
+- Dependencies: `url` 2.5.9 (RUSTSEC-2026-0592). `url` 2.5.9 also escapes a
   caret in a path (`^` is sent as `%5E`), so the API access policy's canonical
   form now escapes it too: the characters it escapes in a path are space,
   quote, angle brackets, backtick, caret and braces. `/a^b`, `/a%5Eb` and
@@ -75,18 +103,164 @@ Release notes for 0.9.3 and earlier are available in the
   label). A non-secret query value of 8 bytes or more inside a URL secret
   (`?mode=production&token=…`) is masked in the data of a successful call too,
   and a part under 8 bytes is not masked alone, the password excepted.
-- Dependencies: `calamine` 0.39 for RUSTSEC-2026-0628: 0.38 panics or
-  allocates without bound on a crafted `.xls`, `.xlsb` or `.ods` file. The
-  spreadsheet reader is unchanged.
-- Dependencies: `dompurify` 3.5.0, pulled in by mermaid, for GHSA-hrxw-jjj6-2g2j
-  (high) and GHSA-qm7q-q8h9-jg8q (moderate): two ways around
-  `SAFE_FOR_TEMPLATES`, where a template expression reassembles when the
-  sanitized output is parsed again.
+- Dependencies: `calamine` 0.39 (RUSTSEC-2026-0628). The spreadsheet reader is
+  unchanged.
+- Dependencies: `dompurify` 3.5.0, pulled in by mermaid (GHSA-hrxw-jjj6-2g2j,
+  GHSA-qm7q-q8h9-jg8q).
 - Dependencies: `protobufjs` 7.6.6, pulled in by onnxruntime-web for the
-  voice features, for GHSA-vr58-973w-rrxh (moderate): `Any.fromObject`
-  recursed without bound on a crafted nested message.
+  voice features (GHSA-vr58-973w-rrxh).
+- Plugins (KT-2333): a plugin adopted from a local CLI file is written into no
+  CLI file, and a project-local entry is linked to the one Kronn project at its
+  path, or to none. Before, a user-level entry was written into the global
+  files of all four CLIs (Claude, Codex, Gemini, Copilot). **If you adopted
+  plugins in Settings before this version, check their scope on the Plugins
+  page.** Two plugins with one name but another command, arguments or URL are
+  no longer merged, and an add or a rescan merges only into a plugin with the
+  same launch and the same credentials. With authentication off, every plugin
+  change, the scan of the host CLI files and the creation of a project with
+  plugins now need a local caller or a token. A project's file declaring a
+  catalogue plugin with other arguments keeps them, and a rescan unlinks from
+  the project a plugin, detected or written there by Kronn, whose command,
+  arguments, URL or credentials the file no longer declares. A plugin that
+  loses its last project (by a rescan, an unlink, a project deletion or an
+  import) also leaves the local CLI files, and linking a plugin to a project
+  that no longer exists is refused and changes nothing. A rescan takes no
+  plugin from an entry as Kronn wrote it, nor from Kronn's own
+  `${KRONN_MCP_…}` references under Docker or `kronn-internal`: beside each
+  file, Kronn records a keyed digest of every entry it writes, never the
+  credentials; a file from an earlier version is compared with the plugins
+  until its next sync. An entry you edited replaces the plugin in that
+  project; a URL entry that replaces a Streamable plugin stays Streamable.
+  When two plugins share a
+  name in one file, that name is left out of it and every other plugin is
+  still written, so removing another plugin always reaches the disk; the
+  project's sync status and the Plugins page name it. A plugin whose
+  credentials cannot be decrypted, after a change of key too, keeps its
+  entries in the project files as they are until its credentials are
+  entered again, even under a shared name; a rescan neither adopts them,
+  edited or not, nor unlinks it, and every other plugin is still
+  written. Adding, renaming, widening or linking a
+  plugin so that it would share a name with another in one file is refused,
+  naming both, and an adopt or an import takes the first free name
+  ("name (2)"), as the add dialog now proposes; a rescan keeps the name its
+  file declares. **Unticking "Also available in my local CLIs" removes the plugin from the four CLI files,
+  including an entry you had there before Kronn managed it, and Kronn keeps no
+  copy: save that entry first if you still need it.** The plugin list no longer returns a
+  digest of the credentials, and a backup no longer holds one.
+
+- Access levels: a room turn or a debate turn whose access level cannot be
+  read, or whose project folder overlaps Kronn's data folder, is refused before
+  any agent starts, and the room says why. Below Full access, a confined Claude
+  Code turn opens no granted project folder.
+- The room's access panel and the discussion, workflow and launch forms say
+  what each agent really reaches: Codex under Docker or on a host without a
+  sandbox, workflow steps at Full access, and HTTP agents whose model runs
+  without file tools.
+- Projects: creating, cloning, bootstrapping, moving or importing a project,
+  and saving a linked repository, refuse a folder inside Kronn's data folder or
+  containing it, before anything is written there.
+
 ### Added
 
+- Rooms: one ticket across several repositories. In a room with Full access,
+  or with a `code` grant on the other projects, the principal can hand one task
+  per repository to task workers (CLI, local or HTTP agents). Each delivery
+  comes back to the principal for review and is integrated on a branch of its
+  own repository; the room can create that integration branch in a
+  code-granted project (KT-2387). A « Branch publication » card then lists each
+  repository's integrated branch, its commits and the size of its diff. After
+  your confirmation, Kronn pushes the branches you kept and, on GitHub and
+  GitLab, opens one pull request per repository against its default branch,
+  optionally as drafts. A repository with no push destination named `origin`
+  stays integrated locally, and the card names it while the others stay
+  selectable. After a reload, the card shows what is already published, with
+  each pull request, and offers again a branch that moved since. A repository
+  left unpublished, or whose push or pull request failed, says why in the
+  room's language (a branch that moved, a repository that no longer exists,
+  `gh` or `glab` missing, a refused authentication). With an authenticator
+  enrolled, the code dialog names the publication it confirms (KT-2353, #985).
+  The card's title shows in the reader's language (KT-2505, #1223), and a reply
+  quotes the card by its title.
+- Ollama: when a run is refused because its prompt does not fit, and raising
+  the model's context override would help, the refusal card offers a − / +
+  stepper for that override. A tool-free step or shadow sizes its answer from
+  the prompt estimate (up to 32,768 output tokens by default; a step or shadow
+  can set its own `max_tokens`), with a margin learned from the input counts
+  Ollama reports. Kronn keeps each installed model's parsed profile on disk,
+  keyed by endpoint, tag and installed digest, and reuses it after a restart;
+  the cache holds no prompt, answer or endpoint URL.
+- Activity bell: while Kronn rebuilds its backend in the background at start,
+  the bell shows one live notice. It clears when the binary is unchanged,
+  reports the swap, and confirms readiness after the health check. A failed or
+  blocked update leaves the running backend in service.
+- Settings: five sub-pages (You, Agents and models, Work, Security, System)
+  with a search that finds a setting, an agent or a sub-page by name. Links to
+  the former single page land on the right sub-page and section. A sub-page's
+  section links stay in a band under the top bar, and the design system
+  gallery has a sub-page of its own (KT-1923, KT-2017, KT-1987). A Settings
+  card shows one action and puts the others in a « … » menu; Uninstall and
+  Delete are red and ask for a confirmation (KT-1925). The page title heads
+  the list column (KT-2254).
+- Activity bell: it opens the side panel, in three sections by urgency
+  (« Waiting for you », « In progress », « Recently ») with one row of category
+  chips. Pinned, the panel stays open through clicks and navigation; unpinned,
+  it closes on a click outside, a page change or Escape. The bell's badge
+  counts only what waits for you. The panel opens narrow, and widening it
+  folds the page's list to its rail (KT-2247, KT-2253).
+- Discussions: the composer shows Attach, Mention, Dictate and a More menu,
+  then Send, which becomes Stop while an agent works; a setting that is on
+  shows as a chip (KT-1905). A queued, waiting or running reply, and a
+  workflow step in a room, show one « agent is working » block with the
+  agent, its model, the phase and the elapsed time (KT-1906). The notices
+  about a room share one slot above the thread and one in the composer: the
+  most urgent shows and the others are counted (KT-1904). Every message is
+  drawn the same way, and every card in a thread shares one header, state and
+  footer; Ctrl/Cmd+Enter runs a card's main action (KT-1902, KT-1903).
+- Agent picker: one picker wherever an agent is chosen (a field, a compact
+  chip, a multi-choice list or an exact model). It lists each agent's modes
+  with their model, then its other models and your recent choices, and marks
+  a free model « Free »; a discussion can be created on an exact model or
+  switched to one (KT-1885, KT-1993, KT-1994, KT-2010, KT-2013). An agent, its
+  role and its model show the same way in the header, the messages, the
+  participants and the activity (KT-1935, KT-1936).
+- Decision cards: « Decline » with no message only closes a pending card: no
+  agent is told and nothing is launched. A pending card shows its place among
+  the room's pending cards (« 2 / 3 ») with previous and next buttons, and the
+  banner above the thread offers « Decline all » (KT-1955, KT-2287, KT-2288).
+- Agent instructions: skills, profiles and directives are created and edited
+  in one place, Automation › Agent instructions; elsewhere they are picked
+  (KT-1924).
+- Access: one « Access » panel for a room and a workflow, opened from the
+  header chip, shows the level the agents run at and the projects opened to
+  them (KT-2185).
+- Workflows: a step execution whose output is a complete HTML page opens as an
+  Artifact, and a step's shadows render side by side in a mosaic, grouped in a
+  run folder (KT-1990).
+- Import and export: an Artifact or workflow import lists each plugin or model
+  connection the file needs and this Kronn lacks, with the steps that use it,
+  and binds it to a local connection or leaves it to configure later
+  (KT-2203). An export includes the Quick Prompts, workflows and Artifacts that
+  its scripts and prompts cite by id, and the import points those ids at the
+  copies it makes (KT-2206). A shared workflow binds its repository skills to
+  the importing project, a published workflow names the custom skills it does
+  not carry, and an import lists the skills it cannot find (KT-2187, KT-2188).
+- Tasks: a task is removed by archiving it from its « … » menu, and Restore
+  brings back its previous status; a task with a running execution cannot be
+  archived (KT-2243).
+- Batches: an Isolated batch child gets its own worktree, and a child whose
+  worktree cannot be made is refused with the reason before any agent starts.
+  MCP `qp_run` and `qp_batch_run` take the same isolation and base branch as
+  the interface, and the sidebar can stop a running batch (KT-2209). A batch
+  delete names, in a few words, every worktree it keeps and why (KT-2270).
+- Rooms: a task of another project, launched from a room that holds a code
+  grant on it, runs in that project's campaign on its own base branch
+  (KT-2354).
+- Workers: a validation or a workflow Exec step can run past 30 minutes, up to
+  a ceiling set in Settings › Workers and per project; a timeout names the
+  ceiling that stopped it (KT-2129).
+- Workers: a worker whose provider cannot be reached is parked once a probe of
+  its endpoint fails too, and resumed when the endpoint answers; one still
+  refused after 30 minutes is escalated (KT-1777).
 - Workflows: a Claude Code Agent step can drive the owner's Chrome through
   Claude in Chrome (`agent_settings.owner_browser`, "Owner's browser" in the
   step editor). Only a human grants it: an agent that gives it to a step, or
@@ -161,6 +335,102 @@ Release notes for 0.9.3 and earlier are available in the
   as before.
 
 ### Changed
+
+- Access levels: Gemini CLI, Copilot, Kiro, Vibe and OpenCode start only at
+  Full access, on every route (a discussion turn, a debate, an on-demand
+  summary, a workflow step or review, an audit). Below Full access the launch
+  is refused with its reason in the interface language, and a step that keeps
+  a repository read-only is refused for them at any level. A project opened
+  read-only, closed, or registered and not opened stays read-only for every
+  agent family, in a room and outside one (task worker, workflow step, Quick
+  Prompt). A launch whose confinement cannot be guaranteed is refused instead
+  of started; the refusal says what to move or which level to choose, shows
+  once in the discussion and is not retried. Testing a workflow step runs the
+  agent at that workflow's access level, an on-demand summary at the room's,
+  and an audit at the level of what launched it.
+- Validations: a trust level no longer opens Docker to the validations it
+  runs. The project setting « Docker for the validations a trust level runs »
+  (off by default, changed only by a human) lets Trusted open Docker to its
+  validations and lets Full access keep it. With it off, a validation that
+  needs Docker is held with a message naming the setting.
+- Rooms: lowering a room or the instance from Full access now also reaches the
+  cross-project workers and idle campaigns that relied on it, after the parent
+  turn has ended. A worker on a project with a saved `code` grant keeps
+  running; one with a `plan` grant or no grant is stopped (KT-2432).
+- Rooms: each room is told its effective project access at launch. A Trusted
+  room is told which project requests need a human decision and to use the
+  existing decision card; HTTP agents are told when a Full room can commit and
+  how to ask for project access.
+- Rooms: a joined CLI's message that addresses no one no longer gives the turn
+  to the room's own agent. To hand it the turn, a joined CLI addresses the
+  room's agent.
+- Usage: dated reports combine CLI usage with the known cost of HTTP calls; an
+  HTTP call without a price is counted apart, never as zero.
+- Agents: for a long answer or one spread over several files, agents offer a
+  standalone Artifact and pass the requested format and permissions to the
+  agent that writes it; short answers stay in the discussion. A standalone
+  Artifact no longer shows an empty sync control or a pending first run
+  (KT-2425).
+- Quick Prompts: the editor has a single agent selector, in its header, and
+  shows the prompt right below the project and name. Editing the text keeps
+  the saved settings, and a draft survives a tier change.
+- Lists: the collection list folds to its rail when a docked panel leaves it
+  less than a phone's width.
+- Text: the French interface says « étape » everywhere it said « step »
+  (KT-2322), and the Chinese interface addresses the reader with « 您 »
+  throughout (KT-2341).
+- Language: the French interface, and Kronn's French messages to people and
+  agents, say « vous » throughout (KT-2144, KT-2148). Dates and numbers follow
+  Kronn's interface language, not the browser's (KT-2248), and so do the
+  desktop tray menu and the line under a message (KT-2241). Reasons the server
+  writes (an unavailable agent, a refused model, a model discovery) show in
+  the interface language (KT-2003), and messages name the Settings page that
+  holds a setting (KT-2240). The last hard-coded labels moved to the locale
+  files, and counted labels use each language's plural (KT-1914, KT-1916).
+- Naming: the interface, the agent tools, the notices and the docs call what
+  agents and people read an « Artifact », no longer « Live Page »; API
+  identifiers are unchanged (KT-2143).
+- Interface: buttons, menus, tabs, tooltips, dialogs, drawers, form fields,
+  notices, empty states, loaders and tables share one set of components, with
+  a 12 px minimum text size, and confirmations use Kronn's own dialog instead
+  of the browser's (KT-1878, KT-1880, KT-1881, KT-1882, KT-1883, KT-1884,
+  KT-1886, KT-2004). The six lists draw their rows and sections the same way
+  (KT-1892, KT-1893).
+- Messages: a System line is red only when Kronn marks it a failure; other
+  system lines read as information (KT-2242).
+- Storage: scheduled workflows keep the step outputs of their last 50 runs and
+  of 30 days, whichever is less (`server.run_payload_keep_last_runs`,
+  `server.run_payload_scheduled_days`; 0 turns a rule off). A finished run
+  stores each step output up to 256 KiB, and an Artifact keeps what it
+  published (KT-2142). Backups stay within a disk budget
+  (`KRONN_BACKUP_MAX_GIB`, default 20; the newest copy always stays), a copy
+  that would leave the disk under its critical level is refused, and an
+  interrupted backup leaves nothing behind (KT-2141).
+- Rooms at Full access: an agent reaches every project as its owner would
+  (resources, API configurations, Quick APIs, Quick Execs and workflows),
+  while Kronn's own settings and other rooms' discussions stay closed
+  (KT-2286). HTTP and local agents commit what they wrote at Full access;
+  below it, only a task worker is offered `git_commit` (KT-2316, KT-2400).
+- Workers: a generic task worker is never moved to an HTTP model (LiteLLM,
+  NVIDIA, Ollama) by the agent's fallback chain or a quota refusal, since such
+  a model cannot build, test or commit (KT-1991, KT-2000). A refusal scoped to
+  one model cools only that model (KT-2048). A worker reassigned to another
+  kind receives the brief of its own kind (KT-2146), and a Definition of Done
+  item added under review is adopted by the rework (KT-2125).
+- Automation: a scheduled workflow whose runs could only fail (a disabled
+  sub-workflow, missing isolation) is paused by Kronn, which says why and names
+  the fix, instead of failing on every tick (KT-2339). A launch on an agent that
+  cannot start here is refused at once with the reason, so a Quick Prompt no
+  longer waits in the queue (KT-2323). More server reasons reach the interface
+  as codes and are written in its language (KT-2340).
+- Full access covers all repositories in a discussion. Returning to the previous
+  mode restores repository grants. CLI, HTTP and local agents can collaborate
+  across repositories in the same discussion.
+- Discussion replies group tool calls, timings and recorded errors under
+  Details. Markdown attachments open as rendered documents with a source view.
+- Agent settings group CLI, local and HTTP agents in tabs. Usage reports
+  include annual and all-time views, reported costs where available and a
+  breakdown when an agent is selected.
 
 - Details: every detail screen (discussion, workflow, Quick Prompt, quick
   action, quick exec, Artifact, project, task, plugin) shares one header. The
@@ -273,6 +543,356 @@ Release notes for 0.9.3 and earlier are available in the
   moved by the chain.
 
 ### Fixed
+
+- Artifacts built by an agent: the page tools tell the agent where each dataset
+  sits in the page data (`datasets.<name>.current` and `points`) and that the
+  page reads it rather than copying its rows, and a dataset sent as JSON text
+  is stored as its value, so the page shows the data (KT-2540).
+- Access screens: the notes a room writes when a project is opened, revoked,
+  requested or declined read in the interface's language; a refused start
+  names the agent as Settings does and offers a model change only when the
+  model may be the cause; the read grant list fits its card; Settings ›
+  Agents, Ollama and ComfyUI mark a saved model the catalogue lacks as
+  « ⚠ value » with its explanation under the field, phone width included
+  (KT-2542).
+- Each agent reply keeps the access badge of the level its turn ran with after
+  the room's level changes (KT-2526).
+- Workflows: the Agent step's model, effort and token fields stack on a narrow
+  screen; a model or effort missing from the loaded catalogue shows as
+  « ⚠ value » with its explanation under the field (KT-2325).
+- Workflows and Artifacts in French: compensation steps, trusted actions,
+  step durations and run badges use the reader's words and stay whole on a
+  narrow screen (KT-2328).
+
+- A completed Ollama reply with no recorded tool call now says so. A text
+  reply stays valid, and Kronn does not repeat the requested action (KT-2440).
+- HTTP agent history now shows the access level and source that actually
+  applied to the turn, including worker discussions and turns without a
+  project or file tools (KT-2447).
+- When Gravatar is unavailable, discussions and identity settings show
+  initials or an icon. Kronn fetches avatars on the server and pauses retries
+  after a network failure (KT-2448).
+- Launch dialog: the focus and an open model list stay put while the plan
+  refreshes, the validations field matches the other fields in the dark
+  theme, and the default validations name `cargo` only for a project with a
+  Cargo root (KT-2452, #1069).
+- The GitHub and import dialogs keep the focus inside the dialog when they
+  open, while the GitHub connection is busy, and after a refused connect
+  (KT-2452).
+- Launch dialog: an Ollama worker on the endpoint of an Ollama room defaults
+  to the room's model, and a campaign launched with no model keeps it. A
+  default model the runtime does not have is marked unavailable, and the
+  dialog waits for a model to be chosen. Opening the dialog on Ollama
+  refreshes the local model list (KT-2508, #1226).
+- A room on a Custom connection (OpenRouter, for example) names the
+  connection and its model in the chat header and the sidebar, instead of
+  « Custom » and the bare model (KT-2453, #1070).
+- Rooms: a connection agent (an OpenRouter connection, for example) that a
+  person addresses in a room led by another agent, as a target or an
+  @mention, runs on its own connection instead of failing as unavailable. Two
+  connection agents addressed in one message each run on their own
+  connection, and so does an edited message (KT-2512, #1227).
+- Rooms: the refusals of the file tools and of the HTTP agents' executor (a
+  project opened read-only, a refused path, a lost worktree, another
+  project's room) read in the room's language, French or English, in the tool
+  trace and for the agent. Commit refusals stay in English (KT-2513, #1228).
+- Rooms: before a room's turn leaves an agent that is cooling down after a
+  provider refusal, Kronn asks the provider again on the turn's model, at most
+  once every 20 minutes per agent and model. If it answers, the cooldown is
+  cleared and the turn stays on its agent, instead of moving to the fallback
+  until the announced reset, days away at times. A cooldown on one model now
+  also moves a room's turn to the fallback (KT-2506, #1224).
+- Rooms: when a worker delivers, a room whose own agent is the principal
+  starts its review at once instead of waiting for a human message. One review
+  turn is queued per delivery attempt and one waits per room; a joined CLI
+  principal, a delegation step and a review held by a pending decision card
+  keep their own wake-up (KT-2507, #1225).
+- Discussions: the thread's ↑ / ↓ arrows no longer cover the last message's
+  « ⋯ » actions. At the bottom, the thread keeps room for them and stays at
+  the bottom while the last message grows (when its details unfold, for
+  example). Away from the bottom, they fade out two seconds after the last
+  scroll and come back on the next scroll or a keyboard focus (KT-2504,
+  #1222).
+- Workflows: a run paused on a provider quota is re-checked with the agent of
+  the revision it runs, not the agent the saved workflow names since. A run
+  whose step agent was changed after it started no longer switches between
+  paused and running every 20 minutes (KT-2517, #1232).
+- Shared discussions: a message the host relays for another member shows under
+  the name this side knows for its author, marked « Author (via Host) »; the
+  host's own messages keep its stored name, even after it renamed itself. A
+  received one-to-one chat is titled from this side (« Conversation — <contact>
+  »), whatever name the sharer uses for you.
+- Contacts: deleting a contact closes its connection on both sides. Within one
+  ping, the other side shows the contact as needing a re-pair, and a message
+  sent to it is marked not delivered instead of waiting for a link that never
+  comes back.
+- Contacts: a contact that cannot save a chat message says so; the message is
+  marked as not stored and can be sent again (KT-2409). « Chat » on a contact
+  opens the existing one-to-one chat, including one made before 0.15.4,
+  instead of the first room shared with that contact (KT-2410). A missing
+  contact is reported as such, never as a failed pairing.
+- Shared discussions: a host can withdraw a share while either side is
+  offline. The recipient keeps a read-only transcript that says why, and a new
+  invitation from the same host reopens that copy (KT-2401). A received shared
+  discussion's settings no longer show an agent card: no agent answers there
+  (KT-2402).
+- Artifacts: CLI agents can list a project's Artifacts before creating one,
+  instead of being refused with 403 (KT-2439, #976). A link to a section
+  scrolls inside the Artifact, existing pages included, without reloading
+  Kronn inside the frame, and agents are told how to open links through
+  Kronn's relay (KT-2429).
+- Quick API: a global Quick API call made at Full access returns its result to
+  the room that launched it, and a headless agent still delivers its
+  independent work after a refused call (KT-2424).
+- Multi-repository rooms: a relative path given to a file tool or to
+  `git_commit` in a Full access room is answered with the checked location, so
+  a later edit or commit no longer lands in the room's own repository. A
+  failed HTTP commit names a known reason (unchanged files, mixed
+  repositories, a hook refusal or Git's exit code) (KT-2419).
+- Ollama: an agent that names several sibling repository paths wrongly in one
+  batch can recover: Kronn suggests the checked absolute path of a matching
+  open sibling, and the batch counts once per tool, so `read_file` is no
+  longer disabled before the agent can correct its paths (KT-2426).
+- Ollama: an untiered Ollama task worker in an Ollama room keeps the room's
+  selected local model instead of starting another one (KT-2427).
+- Ollama: step shadows are no longer cut at 8,192 output tokens, and the
+  shadow views name the model that ran (KT-2289).
+- Rooms: an identical, successful Git history query is replayed once without
+  spending the budget of a new Git run, so a room that already checked its
+  repositories no longer gets a partial answer (KT-2430).
+- OpenCode: when a local model disappears, an automatic replacement stays on
+  the same provider; when none qualifies, Kronn asks you to choose one. A
+  partial model discovery (a project that timed out or was skipped) no longer
+  marks the models it did not see as gone (KT-2431).
+- Codex rooms on large projects: the folder scan before launch counts Kronn's
+  task lanes (`.kronn/worktrees`) and pnpm stores as one entry each, so a
+  project with many lanes can start a Codex room.
+- MCP: a run from a linked checkout, such as a task lane, no longer rewrites
+  the global CLI configuration files (for example `~/.codex/config.toml`);
+  project sync is unchanged (KT-2434).
+- Setup wizard: « Add and scan » finds the repositories under a saved scan
+  path, and the wizard completes only once the selected projects exist. A
+  failed creation is named, and a retry does not create twice the projects
+  that already exist (KT-2331, #971).
+- Workflows: a live run opened from navigation shows the running step as
+  running and counts the pending steps in its total (KT-2359, #991). The run
+  history, live polling, shared cards and the MCP bridge show interrupted
+  steps with the recorded stop reason, and an expired resume window is
+  explained.
+- Workflows: when a run's stream ends early, the message says what happened in
+  the interface language; a run Kronn confirmed keeps going on the server
+  (KT-2386).
+- Usage: the Daily, Weekly and Monthly views show their own period instead of
+  the all-time total; the week starts on Monday (KT-1471, #270).
+- Planning: accepting an agent's proposed subtask keeps it under its parent
+  task (KT-2302).
+- « Ma Todo »: a board installed by an earlier version gets the new board text
+  as a new revision when nobody edited it; an edited board is left as it is,
+  and the update is offered (KT-2344).
+- Agents: a silent run is no longer stopped for inactivity before its
+  countdown reaches zero (KT-2408).
+- Phone and narrow screens: the discussion list stays visible when the
+  collection opens, also after an earlier session selected a room (KT-2320);
+  at 360 px the app bar's icons no longer overlap, and the documents drop zone
+  has a visible border in the dark theme (KT-2394); the « New discussion »
+  panel's footer covers the list's footer (KT-2398).
+- Start-up: a checkout shared by many finished workflow runs is inspected once
+  per boot instead of once per run, and each run whose checkout is gone is
+  cleared.
+- Workers and delivery: an HTTP connection that answers a network probe is no
+  longer counted as a task worker by that alone. A merge conflict on a worker
+  that has no Git shell waits for a reassignment to one that has it, also
+  across a restart. Full access no longer reopens an isolated room's main
+  checkout. An immediate launch checks the integration branch before it saves
+  the campaign; a refused branch stays editable, and a retry reuses the saved
+  campaign.
+- Worktrees: Kronn keeps its worktree registrations readable by git older than
+  2.48 (Ubuntu 24.04 ships 2.43): it writes git's relative back-reference only
+  when the git it runs can read it, and at start-up it turns the relative ones
+  an earlier version wrote back into absolute paths for such a git. An
+  integration branch name that already exists as a symbolic ref is refused,
+  whatever the git version. The Docker image installs git 2.53 from Debian
+  trixie-backports, and its build fails below 2.48 (KT-2449, #1071).
+- Workers: an HTTP task worker's launch is recorded like a CLI worker's, so a
+  release, a launch hold and the boot stop settle it. The watchdog requeues
+  only a dispatch that is really dead. One that 20 stops leave running is
+  escalated instead of stopped again until its timeout: its execution is
+  parked as interrupted, its room and batch are settled, so a batch step no
+  longer waits out its budget, and the room is told which processes are left,
+  with the worktree and the branch. A stop whose caller went away is still
+  recorded. After two ends without a delivery in a row, the principal's notice
+  says to reassign the worker rather than resume it (KT-2118, #738).
+- Export and import: in a workflow or Artifact export, every Notify step URL
+  is masked by default, since a URL can itself be the key, and a Gate URL
+  always is. The export dialog lists each Notify URL and offers « Keep in the
+  export », off by default and available once the URL's value is shown. A URL
+  in which Kronn recognizes a secret cannot be kept, and the dialog says why;
+  a URL changed since the dialog showed it is not kept, and the dialog says
+  so. A downloaded or served file, a discussion's context file included,
+  keeps an accented name: separators and runs of dots become plain
+  characters, and invisible characters that could disguise the name are
+  dropped. A Quick Prompt or quick action imported next to one of the same
+  name is offered a free name; a typed name that is already taken is flagged
+  and keeps Import disabled, for workflows too (KT-2329, #969).
+- Automation: re-enabling a scheduled workflow, or « Re-enable all », asks in
+  Kronn's own dialog, not the browser's; with Exec lines waiting, the
+  confirmation names the approval it gives (KT-2324, #964). At 400 px the
+  Agent step's fields stay within the column and the « Custom » chip keeps its
+  word; on a phone the wizard names the current step and numbers the others
+  (KT-2325, #965). A profile's agent is picked among the installed agents, and
+  a saved agent that cannot run says why (turned off, not signed in,
+  unavailable) instead of « not installed ». Quick actions are called « API
+  quick action » and « CLI quick action » on every screen, in the workflow
+  wizard and in Kronn's messages, no longer « Quick API » or « Quick Exec »
+  (KT-2326, #966). The remaining Automation labels and a workflow starter's
+  text are translated; built-in profiles and directives show in the interface
+  language, in the launch dialog too, which also names the allowed agents as
+  the interface does and words why no worker is configured. Kronn's French
+  step refusals name each step as the wizard does (KT-2328, #968).
+- Strong confirmation: closing the code dialog cancels the action without an
+  error: a switch turns back and a form stays open. The dialog names every
+  protected action, the publication of a room's pull requests included, and
+  words every refusal in the interface language. After too many wrong codes,
+  every protected action says that the confirmation is locked and asks for a
+  backup code. A bulk delete of projects or plugins asks its codes one at a
+  time, stops when a code dialog is closed or the tries run out, keeps the
+  rest selected and says it was not deleted. A run value that cannot be
+  revealed says why.
+- Refusals name the Settings path the interface really shows (for example
+  Settings › Security › Authenticator, or Settings › You › Identity for the
+  network exposure), in every language (KT-2335, #975).
+- Phone: a link to a room, project, task, workflow or Artifact opens that item
+  instead of the collection list; an address that names nothing, or the
+  deletion of the Artifact shown, opens the list (KT-2320, #961). The list
+  opener no longer covers the project header (KT-2321, #987). A confirmation's
+  message is never clipped above its list on a short window (KT-2314, #960).
+- Contacts: a contact deleted and then paired again is offered back the shared
+  discussions it was a member of, once Kronn has reached it at its own
+  address. That offer now shows as soon as the new pairing is proven, without
+  a reload (KT-2370, #993). The contacts guide is linked from the site and
+  from Settings, and says when to delete a listed entry and which code
+  re-pairs a contact still listed (KT-2361, #992).
+- Connections and models: a workflow step on a named HTTP connection
+  (OpenRouter, a second LiteLLM) passes the run preflight when the connection
+  can be called (KT-2030, #672). NVIDIA without an API key is no longer
+  reported ready, and its card says « API key required » (KT-2031, #673).
+  Saving a workflow refuses an agent and connection pair the run would refuse
+  (KT-2032, #674); a LiteLLM or NVIDIA step with an unusable connection or key
+  is refused before the run starts (KT-2045, #686), and every Agent step,
+  shadow, fallback and resumed step is checked again at dispatch (KT-2055,
+  #692). A Quick Prompt saved on a named connection launches on it (KT-2025).
+  A discussion created with an exact model runs it from its first turn
+  (KT-2023), and that model applies only to its own agent's turns (KT-2012). A
+  workflow step's message names the model its attempt ran (KT-2009).
+- Agents: Claude starts in a project whose plugin label holds a space
+  (KT-2180). A long tool-free Ollama answer is no longer cut, and a reply
+  stopped at its output limit is reported as cut, not as a success (KT-2123).
+  An Ollama served from another machine, a container or `OLLAMA_HOST` is
+  runnable instead of « disabled or uninstalled » (KT-2336); a tier model that
+  Ollama has not pulled is refused as such, and the tier asks for another
+  (KT-2318). A step served by a fallback names the agent that ran it and why
+  (KT-2124).
+- Fresh install: Settings › Agents tells ready agents from those waiting for a
+  sign-in or a key and those to install (KT-2337). The setup wizard shows its
+  access step even with no agent yet (KT-2166), and its flag chip reads in the
+  light theme (KT-2149). The RTK and ccusage update popups give the command
+  for the detected install and read in both themes (KT-1956), and the update
+  pill meets the contrast minimum in every theme (KT-2373).
+- Workflows: a step error routed by its own `on_result` rule is shown as
+  Routed, not Failed (KT-2175). Data holding `{{…}}` given to a step is never
+  read as a template (KT-2134). Re-enabling a workflow an agent edited shows
+  its Exec lines waiting for approval first, also on a narrow panel (KT-2127,
+  KT-2193). A restart no longer marks the main execution of past runs with
+  shadows as interrupted (KT-2029, #671). An Artifact that uses localStorage
+  runs in its sandbox instead of rendering black (KT-2198), and Mermaid
+  diagrams are readable on a dark theme (KT-2186). A caller polling an
+  independent run gets its full step results for a short while after the run
+  ends, and each stored step result says whether its output was truncated
+  (KT-2420).
+- Workflow editor: a step that runs no agent no longer shows the agent access
+  warning (KT-2222); a disabled « Next » or « Save » looks disabled (KT-2227);
+  Decide steps count with the steps that call a model (KT-2195); a shadow row
+  shows its whole agent and model (KT-2196); the Task step adds shadows from
+  one place (KT-1710); and a workflow card's armed delete button fits its word
+  (KT-1996).
+- Rooms: a room switched to an HTTP agent launches when it opens another
+  project below Full access (KT-2297); an HTTP agent's file tools say that an
+  opened project takes an absolute path (KT-2317); and a message that names
+  room agents only in its text starts each of them once (KT-2319, KT-2347).
+- Reviews: an Approve that no longer applies says so, and a successful one
+  leaves the card (KT-2301). The review request in a room carries the
+  execution's Stop, behind a confirmation that says the branch and worktree
+  are kept (KT-1683). Every execution awaiting review in a room gets its
+  notice, even while the room is busy, and several share one queued review
+  turn; a review held by a decision card is proposed when the card's message
+  is deleted (KT-2115).
+- Orchestration: a validation that only hit its time limit at integration
+  waits for the principal instead of sending the work back (KT-2239); a gate
+  whose Cargo target directory leaves the lane is refused at launch
+  (KT-2224); `task_exec_resume` answers once the resume is accepted, so a
+  client timeout no longer strands an execution (KT-2225); a hung lane warm-up
+  is given up at its bound (KT-2226), and a lane's wait for a seed or a build
+  slot has its own bound (KT-2260); a lane fetches the lock file of every Rust
+  root (KT-2034); the start-up sweep locks only the checkouts Kronn records
+  (KT-2157); and a tag named like the target branch no longer becomes a
+  worker's base (KT-2393). A red `cargo test` or `vitest` validation keeps why
+  its first failing tests failed (KT-2035, #677).
+- Interface: the navigation counters show at most « 99+ », beside their label
+  (KT-1711); the fallback menu focuses its search (KT-1704); the shell-limit
+  fields in Settings › Workers have their own labels (KT-1737); a table in a
+  message scrolls sideways (KT-2051); Plugins shows its overview when nothing
+  is open (KT-2262); the task execution card stays within the plan panel
+  (KT-2264); the « no validated AI audit » notice shows once per room
+  (KT-2291); the discussion's own agent shows once in the participants while
+  it runs (KT-2026), and a joined session's model says it was declared at join
+  (KT-2015); the Git panel keeps the keyboard focus between list and
+  diff (KT-1989); Escape closes the right layer when a tooltip or a menu is
+  open (KT-2014); the add-plugin form meets WCAG AA (KT-2006), and a CLI plugin
+  card reads « CLI » (KT-2020).
+- Docker: after `make start-build`, the gateway follows the rebuilt backend
+  and frontend instead of answering 502 (KT-2303, #941). A repository outside
+  the read-write mounts lists its resources in « In the repository » and says
+  how to make it writable (KT-2304, #942).
+- Layout: popovers open next to their trigger, inside the window, and side
+  panels start under the top bar (KT-2327).
+- Planning: a task's activity shows what each edit changed, one field per
+  line, and « Ma Todo » says it lists only the tasks tagged « todo » and how to
+  add one (KT-2330).
+- Identity and authenticator: identity fields are saved once, when you leave
+  them (KT-2372), and authenticator enrolment shows one refusal at a time
+  beside the action, in the interface language, telling a missing admin secret
+  from a wrong one (KT-2334).
+- Projects: a created or cloned project goes beside the existing ones, never
+  inside a lone project's folder, and the form shows the folder it will use
+  (KT-2385).
+- Windows: cancelling an audit or stopping an agent ends its whole process
+  tree (KT-2396).
+- HTTP agents in a review read the detached worktree. If the worktree is
+  missing or has switched to a branch, the tools refuse the operation instead
+  of reading the main checkout. Full access still includes the other projects
+  in the room (KT-2011, #651).
+- A restart test now verifies that a CLI's first room-scoped call restores its
+  principal discussion even after a stale transfer (KT-1514, #426).
+- The shared confirmation dialog no longer introduces a second page banner
+  when it opens inside another dialog (KT-1456, #389).
+- When someone changes a task status during an approved integration, the
+  principal can restore the status and resume the same execution. Kronn
+  identifies the task and the status that stopped it. A Definition of Done
+  item added while the validations run holds the integration the same way,
+  before the target branch moves (KT-1515, #427).
+- An Artifact action now reports when its workflow has no free slot. If the
+  launch result cannot be confirmed, check the runs before trying again.
+  Kronn does not repeat the launch automatically (KT-1516, #428).
+
+- A repeated creation request for an automatically named Artifact in one agent
+  launch reuses the existing Artifact. Explicit names remain independent.
+- Retrying a media generation restores the original source, model and settings.
+  If that model is unavailable, the form asks for a new selection.
+- Shared discussions received before 0.14.3 regain eligible host memberships
+  without reopening later withdrawals. Missed messages are requested again if
+  the connection closed before the request was written.
+- Linked worktrees keep separate Vite caches. If Mermaid cannot load, the
+  diagram keeps its original source and offers a page reload.
 
 - Workflows: a polled run (the run page, MCP `workflow_run_get` and
   `workflow_run_status`) keeps each masked step output in a bounded memory
@@ -446,8 +1066,9 @@ Release notes for 0.9.3 and earlier are available in the
   reviews (KT-2022). A joined CLI principal gets the notice itself; the room's
   agent is no longer started in its place. While a decision card about the
   task waits for the owner's answer in the principal's room, the notice is
-  held, then posted as soon as the card is answered or declined. A delivery
-  whose joined CLI worker left is still proposed for review.
+  held, then posted as soon as the card leaves its pending state: answered,
+  declined, or closed without a message (KT-2122). A delivery whose joined CLI
+  worker left is still proposed for review.
 - Workers: a worker Kronn stopped for lack of output, or that its provider
   refused with no fallback link to take it over, says so (KT-2107). Both ended
   as "the worker reported a failure". A stop for lack of output is journaled
@@ -457,9 +1078,6 @@ Release notes for 0.9.3 and earlier are available in the
   reason and the reset it announced. A reply Kronn cut at its time or
   inactivity limit is no longer read as a provider refusal that would move
   the worker to a fallback agent.
-  held, then posted as soon as the card leaves its pending state: answered,
-  declined, or closed without a message (KT-2122). A delivery whose joined CLI
-  worker left is still proposed for review.
 - Workers: a worker stopped by the run time limit is reported as such
   (KT-2037). The dispatch error says Kronn stopped the worker, with the minutes
   run, the limit and what was kept, and the principal's room gets a notice of
@@ -528,8 +1146,6 @@ Release notes for 0.9.3 and earlier are available in the
   `openai/` or `anthropic/` prefix is dropped to find the model's rate; a model
   with no rate (`gemini-*` for now) reads « no rate for model ».
 
-### Fixed
-
 - Workflows: `{{name ?? "text"}}` now renders the fallback for an optional
   launch variable that is left blank or omitted. Since #213 an omitted optional
   variable is set to `""` before the run starts, so the fallback never applied
@@ -538,6 +1154,47 @@ Release notes for 0.9.3 and earlier are available in the
   launch variables change: a blank step output, trigger field or undeclared
   launch value is still a present value, and a blank required variable is
   still refused before the run starts.
+
+### Internal
+
+- CI: the Linux test jobs install bubblewrap and check that it starts. A test
+  that needs the real OS sandbox now fails, naming what is missing, instead of
+  printing « skipped » and passing when CI requires the sandbox (KT-2274,
+  #900).
+- Tests: flaky and host-dependent tests are isolated or made deterministic:
+  serial keys and scratch data directories, clocks that no longer depend on
+  the time of day, and fixtures that no longer collide with random ids
+  (KT-1590, KT-2046, KT-2263, KT-2272, KT-2292, KT-2293, KT-2296, KT-2357,
+  KT-2364, KT-2374, KT-2378, KT-2379, KT-2388, KT-2395, KT-2403, KT-2404,
+  KT-2405, KT-2406, KT-2411, KT-2412, KT-2413, KT-2414, KT-2415, KT-2433).
+- Tests: a contact's presence is announced under its stored pseudo, whatever
+  name it sends, and a peer's presence frames change no other contact's link
+  state. A test that starts Kiro without `kiro-cli` installed fails instead of
+  running Kiro's network installer.
+- MCP: the tool catalogue (117 tools) is pinned at its measured size after the
+  Artifact tool descriptions were shortened.
+- Backend: three shared modules move from `kronn-l0` to other crates to keep
+  it under the crate size limit; public imports are unchanged. For the same
+  gate, the workspace tools move from `kronn-l1` to `kronn-lanes`, and the
+  plugin reach, the API connections and the MCP scan tests to
+  `kronn-plugins`; files stay where they are and every `crate::` path still
+  resolves.
+- Frontend: tests check that the code dialog has words for every route the
+  server protects, and that every refusal naming a Settings path matches the
+  Settings pages in the same language. A glossary term can apply to some
+  locale keys only.
+- Frontend: the Matrix theme's titles settle after a React StrictMode replay,
+  and the theme contrast scans no longer write into the server's interface
+  preferences (KT-2446). Toast timers are cleared on unmount, and the compact
+  header threshold is a design-system token.
+- Development: a backend rebuilt during start-up recovery gets a full
+  readiness window, and the macOS power lease test checks the process exit
+  without relying on `ps`.
+- Frontend: lint guards keep the design-system components, the French « vous »
+  register and an explicit locale on every date or number format, and a test
+  that leaves a React duplicate-key, nesting or update-loop error now fails
+  (KT-1879, KT-2144, KT-2248, KT-2300). Tests check for an empty commit before
+  Git runs (KT-2423).
 
 ## [0.15.3] - 2026-11-19
 

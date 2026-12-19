@@ -5,7 +5,7 @@ services:
     # it instead of compiling the 715 k-line backend crate (19 GB peak) on the
     # user's machine. `build:` stays for `make start-build` and for a VERSION
     # with no published image yet. The tag below is bumped with VERSION (`make bump`).
-    image: ghcr.io/docroms/kronn-backend:${KRONN_IMAGE_TAG:-0.15.3}
+    image: ghcr.io/docroms/kronn-backend:${KRONN_IMAGE_TAG:-0.15.4}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -181,6 +181,8 @@ services:
       # KRONN_ALLOW_INSECURE_LAN=1 on a trusted network.
       - KRONN_BIND=${KRONN_BIND:-127.0.0.1}
       - KRONN_ALLOW_INSECURE_LAN=${KRONN_ALLOW_INSECURE_LAN:-}
+      # Plain peer links only. This does not change API authentication.
+      - KRONN_ALLOW_PLAIN_CONTACTS=${KRONN_ALLOW_PLAIN_CONTACTS:-}
       # KT-1596 — declare that proxy (nginx, Caddy, `tailscale serve`) with
       # KRONN_TLS_TERMINATED_BY_PROXY=1 and its public address in
       # KRONN_PUBLIC_ORIGIN (https://…, what invite codes advertise).
@@ -223,7 +225,7 @@ services:
 
   frontend:
     restart: unless-stopped
-    image: ghcr.io/docroms/kronn-frontend:${KRONN_IMAGE_TAG:-0.15.3}
+    image: ghcr.io/docroms/kronn-frontend:${KRONN_IMAGE_TAG:-0.15.4}
     build:
       context: ./frontend
       dockerfile: Dockerfile

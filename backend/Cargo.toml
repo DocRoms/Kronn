@@ -2,7 +2,7 @@
 name = "kronn"
 version.workspace = true
 edition = "2021"
-description = "Self-hosted AI dev workflow control plane"
+description = "Self-hosted agentic engineering platform"
 license = "AGPL-3.0-only"
 # Integration tests are modules of one binary (tests/it.rs): one link of the
 # library instead of one per file.
@@ -36,7 +36,7 @@ default-members = [".", "crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.15.3"
+version = "0.15.4"
 edition = "2021"
 license = "AGPL-3.0-only"
 
@@ -104,6 +104,7 @@ ts-rs = { workspace = true }
 utoipa = { workspace = true }
 utoipa-swagger-ui = { workspace = true }
 html5ever = { workspace = true }
+unicode-normalization = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
@@ -210,6 +211,7 @@ async-trait = "0.1"
 # Utilities
 uuid = { version = "1", features = ["v4", "serde"] }
 regex-lite = "0.1"
+aho-corasick = "1.1"     # Every known form of a secret found in one pass
 thiserror = "2"
 anyhow = "1"
 # Link-time registry: a lower crate calls into a higher one (core::uplink).
@@ -241,6 +243,8 @@ utoipa = { version = "6", features = ["chrono", "uuid", "axum_extras"] }
 # which fails inside slim Docker builders that don't ship curl.
 utoipa-swagger-ui = { version = "10.0.2", features = ["axum", "vendored"] }
 html5ever = "0.40.1"
+# Lane folder names in NFC, the form git gives a worktree's id on macOS (KT-2100).
+unicode-normalization = "0.1"
 
 # rooted_io reads a file's link count through its handle on Windows.
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
