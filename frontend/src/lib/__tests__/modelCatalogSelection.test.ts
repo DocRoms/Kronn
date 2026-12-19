@@ -104,7 +104,7 @@ describe('catalogue selection contract', () => {
     const target = view([entry('same', { runtime_target_id: 'http:two' })]);
     const options = catalogModelOptions(target, 'same', key => key, () => '');
     expect(options).toEqual([{
-      value: 'same', label: 'same — modelCatalog.notInCatalog', keywords: 'same',
+      value: 'same', label: '⚠ same', keywords: 'same',
       description: 'modelCatalog.keepConfigured', disabled: true, notInCatalog: true,
     }]);
   });

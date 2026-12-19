@@ -3,8 +3,10 @@ import { useT } from '../../lib/I18nContext';
 import { AlertTriangle, Download, ExternalLink, Loader2, RefreshCw, Save, X } from 'lucide-react';
 import { comfyui, type ComfyUiPullProgress } from '../../lib/api';
 import type { ComfyFamily, ComfyGenSettings, ComfyUiModel, ComfyUiStatus, ComfyUiSuggestion, MediaModality } from '../../types/generated';
+import { NotInCatalogField } from '../NotInCatalogField';
 import { SearchableSelect } from '../SearchableSelect';
 import { comfyUiSlotOptions } from '../../lib/comfyUi';
+import { notInCatalogLabel } from '../../lib/modelCatalogSelection';
 import { MediaReferenceSettings } from './MediaReferenceSettings';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
@@ -234,22 +236,27 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
     const field = modality === 'image' ? 'image_model' : 'video_model';
     const value = current[field] ?? '';
     const options = comfyUiSlotOptions(current.models, modality, t);
-    if (value && !options.some(option => option.value === value)) {
-      options.push({ value, label: `${value} — ${t('modelCatalog.notInCatalog')}`, keywords: value, disabled: true });
+    const missing = Boolean(value) && !options.some(option => option.value === value);
+    if (missing) {
+      options.push({ value, label: notInCatalogLabel(value), keywords: value,
+        description: t('modelCatalog.notInCatalog'), disabled: true });
     }
     return (
-      <SearchableSelect
-        className="searchable-select--compact"
-        value={value}
-        options={options}
-        disabled={saving !== null || !online}
-        onChange={next => void pick(modality, next || null)}
-        label={t(`comfyui.slot.${modality}`)}
-        placeholder={online ? t('comfyui.none') : t('comfyui.offlineModels')}
-        emptyLabel={online ? t('comfyui.noModel') : t('comfyui.offlineModels')}
-        clearLabel={t('comfyui.none')}
-        testId={`comfyui-slot-${modality}`}
-      />
+      <NotInCatalogField missing={missing} t={t}>
+        {describedBy => <SearchableSelect
+          className="searchable-select--compact"
+          value={value}
+          options={options}
+          disabled={saving !== null || !online}
+          onChange={next => void pick(modality, next || null)}
+          label={t(`comfyui.slot.${modality}`)}
+          placeholder={online ? t('comfyui.none') : t('comfyui.offlineModels')}
+          emptyLabel={online ? t('comfyui.noModel') : t('comfyui.offlineModels')}
+          clearLabel={t('comfyui.none')}
+          testId={`comfyui-slot-${modality}`}
+          describedBy={describedBy}
+        />}
+      </NotInCatalogField>
     );
   };
   const statusLabel = loading ? null

@@ -21,6 +21,7 @@ import { ToolsSwitch } from './ToolsSwitch';
 import { ModelCatalogSection } from './ModelCatalogSection';
 import { CompressionSection } from './CompressionSection';
 import { ContextHelp } from '../ContextHelp';
+import { NotInCatalogField } from '../NotInCatalogField';
 import { SearchableSelect } from '../SearchableSelect';
 import { useApi } from '../../hooks/useApi';
 import { useModelCatalogSnapshot } from '../../hooks/useModelCatalogSnapshot';
@@ -981,19 +982,22 @@ export function AgentsSection({
         ? ` — ${t('modelCatalog.unavailable')}` : resolved ? modelCostSuffix(resolved.model_id) : '';
       const autoLabel = resolved ? t('agents.modelAuto', resolved.model_id) : t('config.defaultModel');
       return (
-        <SearchableSelect
-          className="searchable-select--compact set-agent-model-select"
-          value={editing[field]}
-          options={options}
-          disabled={savingTiers || catalog.loading}
-          onChange={value => void saveTiers(field, value)}
-          label={`${t('disc.modelTier')} ${field}`}
-          placeholder={editing[field] ? t('config.searchModel') : autoLabel}
-          emptyLabel={t('modelCatalog.empty')}
-          clearLabel={`${autoLabel}${resolvedDetail}`}
-          dataModelTierAgent={agent.agent_type}
-          dataModelTier={field}
-        />
+        <NotInCatalogField missing={options.some(option => option.notInCatalog)} t={t}>
+          {describedBy => <SearchableSelect
+            className="searchable-select--compact set-agent-model-select"
+            value={editing[field]}
+            options={options}
+            disabled={savingTiers || catalog.loading}
+            onChange={value => void saveTiers(field, value)}
+            label={`${t('disc.modelTier')} ${field}`}
+            placeholder={editing[field] ? t('config.searchModel') : autoLabel}
+            emptyLabel={t('modelCatalog.empty')}
+            clearLabel={`${autoLabel}${resolvedDetail}`}
+            dataModelTierAgent={agent.agent_type}
+            dataModelTier={field}
+            describedBy={describedBy}
+          />}
+        </NotInCatalogField>
       );
     };
 

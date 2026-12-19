@@ -24,6 +24,7 @@ import { catalogModelOptions, catalogTierEntry, modelRuntimeTargetId } from '../
 import type { FallbackMode, OllamaHealthResponse, OllamaModel, OllamaRegistryResponse, OllamaUpdateStatus, ModelTiersConfig } from '../../types/generated';
 import { RefreshCw, ExternalLink, Download, AlertTriangle, Loader2, Save, RotateCcw, Circle, Plus } from 'lucide-react';
 import { suggestedModelsFor } from './ollamaModels';
+import { NotInCatalogField } from '../NotInCatalogField';
 import { SearchableSelect } from '../SearchableSelect';
 import { CatalogHint } from './CatalogHint';
 import { Button } from '../ui/Button';
@@ -510,37 +511,45 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
     const resolvedId = configuredDefault || resolved?.model_id;
     const resolvedDetail = resolved?.availability === 'unavailable' ? ` — ${t('modelCatalog.unavailable')}` : '';
     const autoLabel = resolvedId ? t('agents.modelAuto', resolvedId) : t('ollama.tierAuto');
+    const options = withSizes(catalogModelOptions(target, tiers?.ollama[tier] ?? '', t, model => modelCostSuffix?.(model) ?? ''));
     pickers[mode] = (
-      <SearchableSelect
-        className="searchable-select--compact"
-        value={tiers?.ollama?.[tier] ?? ''}
-        options={withSizes(catalogModelOptions(target, tiers?.ollama[tier] ?? '', t, model => modelCostSuffix?.(model) ?? ''))}
-        disabled={pickerLocked}
-        onChange={value => void pickTierModel(tier, value || null)}
-        label={t(`disc.tier.${tier}`)}
-        placeholder={tiers?.ollama[tier] ? t('config.searchModel') : autoLabel}
-        emptyLabel={t('modelCatalog.empty')}
-        clearLabel={`${autoLabel}${resolvedDetail}`}
-        dataModelTierAgent="Ollama"
-        dataModelTier={tier}
-      />
+      <NotInCatalogField missing={options.some(option => option.notInCatalog)} t={t}>
+        {describedBy => <SearchableSelect
+          className="searchable-select--compact"
+          value={tiers?.ollama?.[tier] ?? ''}
+          options={options}
+          disabled={pickerLocked}
+          onChange={value => void pickTierModel(tier, value || null)}
+          label={t(`disc.tier.${tier}`)}
+          placeholder={tiers?.ollama[tier] ? t('config.searchModel') : autoLabel}
+          emptyLabel={t('modelCatalog.empty')}
+          clearLabel={`${autoLabel}${resolvedDetail}`}
+          dataModelTierAgent="Ollama"
+          dataModelTier={tier}
+          describedBy={describedBy}
+        />}
+      </NotInCatalogField>
     );
   }
   // KT-1366 — the Decision slot: same picker, decision models only.
+  const decisionOptions = withSizes(catalogModelOptions(target, tiers?.ollama.decision ?? '', t, () => '', 'decision'));
   pickers.decision = (
-    <SearchableSelect
-      className="searchable-select--compact"
-      value={tiers?.ollama?.decision ?? ''}
-      options={withSizes(catalogModelOptions(target, tiers?.ollama.decision ?? '', t, () => '', 'decision'))}
-      disabled={pickerLocked}
-      onChange={value => void pickTierModel('decision', value || null)}
-      label={t('ollama.decisionSlot')}
-      placeholder={t('ollama.decisionNone')}
-      emptyLabel={t('ollama.decisionEmpty')}
-      clearLabel={t('ollama.decisionNone')}
-      dataModelTierAgent="Ollama"
-      dataModelTier="decision"
-    />
+    <NotInCatalogField missing={decisionOptions.some(option => option.notInCatalog)} t={t}>
+      {describedBy => <SearchableSelect
+        className="searchable-select--compact"
+        value={tiers?.ollama?.decision ?? ''}
+        options={decisionOptions}
+        disabled={pickerLocked}
+        onChange={value => void pickTierModel('decision', value || null)}
+        label={t('ollama.decisionSlot')}
+        placeholder={t('ollama.decisionNone')}
+        emptyLabel={t('ollama.decisionEmpty')}
+        clearLabel={t('ollama.decisionNone')}
+        dataModelTierAgent="Ollama"
+        dataModelTier="decision"
+        describedBy={describedBy}
+      />}
+    </NotInCatalogField>
   );
 
   const settings = (

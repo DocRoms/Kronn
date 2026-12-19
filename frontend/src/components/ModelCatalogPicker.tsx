@@ -2,8 +2,9 @@ import { useEffect, useId } from 'react';
 import { useModelCatalogSnapshot } from '../hooks/useModelCatalogSnapshot';
 import { modelForAgentTier } from '../lib/constants';
 import { useT } from '../lib/I18nContext';
-import { catalogModelOptions, catalogTierEntry, modelRuntimeTargetId } from '../lib/modelCatalogSelection';
+import { catalogModelOptions, catalogTierEntry, modelRuntimeTargetId, notInCatalogLabel } from '../lib/modelCatalogSelection';
 import type { AgentType, ModelTier, ModelTierConfig, ModelTiersConfig } from '../types/generated';
+import { NotInCatalogHint } from './NotInCatalogField';
 import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect';
 import { Button } from './ui/Button';
 
@@ -23,9 +24,6 @@ interface Props {
   /** KT-2508 — whether the empty field's default is a model the runtime lacks. */
   onDefaultMissing?: (missing: boolean) => void;
 }
-
-/** A saved value absent from the catalog: the value and a marker short enough for the field. */
-const notInCatalogLabel = (value: string) => `⚠ ${value}`;
 
 /** CLI refreshes do not select a model or probe an HTTP connection. */
 export function ModelCatalogPicker({
@@ -48,8 +46,7 @@ export function ModelCatalogPicker({
   useEffect(() => { onDefaultMissing?.(missing); }, [missing, onDefaultMissing]);
   // KT-2325 — a saved value the catalog lacks: the field shows it with a short
   // marker that fits, the explanation stays visible under the field.
-  const modelOptions = catalogModelOptions(target, value, t, () => '')
-    .map(option => option.notInCatalog ? { ...option, label: notInCatalogLabel(option.value) } : option);
+  const modelOptions = catalogModelOptions(target, value, t, () => '');
   const modelMissing = modelOptions.some(option => option.notInCatalog);
   const modes: SearchableSelectOption[] = [...new Set(effective?.reasoning_modes ?? [])].map(mode => ({
     value: mode, label: mode, disabled: effective?.availability === 'unavailable',
@@ -60,9 +57,7 @@ export function ModelCatalogPicker({
       description: t('modelCatalog.notInCatalog'), disabled: true });
   }
   const hintId = useId();
-  const hint = (id: string) => <p id={id} className="text-xs text-ghost">
-    <span aria-hidden="true">⚠ </span>{t('modelCatalog.notInCatalogHint')}
-  </p>;
+  const hint = (id: string) => <NotInCatalogHint id={id} t={t} />;
 
   return (
     <div>

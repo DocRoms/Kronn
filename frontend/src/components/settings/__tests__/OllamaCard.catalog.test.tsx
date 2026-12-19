@@ -63,10 +63,12 @@ describe('OllamaCard shared catalogue and safe persistence (KT-531)', () => {
     health.mockResolvedValue({ status: 'offline', version: null, endpoint: 'fixture', models_count: 0, hint: null });
     list.mockResolvedValue(snapshot(target([model('manual-local', { display_alias: 'Local manuel', provenance: 'manual' })], { stale: true, live_refresh_ok: false })));
     const input = await show();
-    expect(input.value).toContain('current');
+    // KT-2325 — the field keeps the value and a short marker; the reason shows under it.
+    expect(input).toHaveValue('⚠ current');
+    expect(input).toHaveAccessibleDescription('modelCatalog.notInCatalogHint');
     fireEvent.focus(input);
     expect(await screen.findByRole('option', { name: 'Local manuel' })).toHaveTextContent('modelCatalog.provenance.manual');
-    expect(screen.getByRole('option', { name: /current.*modelCatalog.notInCatalog/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('option', { name: /⚠ current/ })).toHaveAttribute('aria-disabled', 'true');
     expect(models).not.toHaveBeenCalled();
     expect(setTiers).not.toHaveBeenCalled();
   });
