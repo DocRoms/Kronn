@@ -14,3 +14,8 @@
 .not-in-catalog-field > .searchable-select .searchable-select-control input {
   text-overflow: ellipsis;
 }
+
+/* The setting beside the model stays level with the field, not with its hint. */
+.fbr-line:has(> .fbr-model > .not-in-catalog-field) {
+  align-items: flex-start;
+}
