@@ -242,10 +242,20 @@ fn at_full_access_every_agent_writes_every_project_of_its_room() {
 /// plan's checkouts go to the launch, and a scripted `claude` first on `PATH`
 /// records the argv. Returns the plan, the launch access and that argv for the
 /// direct CLI route and the ACP adapter route.
+/// What a Claude Code room turn is handed.
+#[derive(Clone, Copy, PartialEq)]
+enum Handed {
+    /// The plan and the decision, as `streaming` builds them.
+    AsStreaming,
+    /// The checkouts of a plan no host decision trimmed.
+    Untrimmed,
+}
+
 async fn claude_room_turn(
     host: crate::core::access::HostFacts,
     own_dir: &Path,
     other: &Path,
+    handed: Handed,
 ) -> (
     RoomReachPlan,
     crate::core::access::EffectiveAccess,
@@ -308,7 +318,7 @@ async fn claude_room_turn(
         carried,
         reach,
     );
-    let plan = if confinement == Confinement::Restricted {
+    let plan = if confinement == Confinement::Restricted && handed == Handed::AsStreaming {
         plan.without_host_sandbox()
     } else {
         plan
@@ -411,7 +421,8 @@ async fn a_restricted_claude_room_turn_receives_no_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let own = repository(dir.path(), "own");
     let other = repository(dir.path(), "other");
-    let (plan, access, argvs) = claude_room_turn(NO_SANDBOX, &own, &other).await;
+    let (plan, access, argvs) =
+        claude_room_turn(NO_SANDBOX, &own, &other, Handed::AsStreaming).await;
     assert_eq!(access.confinement, Confinement::Restricted);
     assert!(plan.checkouts().is_empty(), "{:?}", plan.checkouts());
     assert_eq!(
@@ -461,6 +472,33 @@ async fn a_restricted_claude_room_turn_receives_no_checkout() {
     }
 }
 
+/// KT-2451 — the launch itself holds a Restricted Claude Code to the
+/// Restricted rules, whatever checkouts a caller hands it.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(acp_adapter_env_toggle)]
+async fn a_restricted_claude_launch_opens_no_checkout_it_is_handed() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = repository(dir.path(), "own");
+    let other = repository(dir.path(), "other");
+    let (plan, access, argvs) = claude_room_turn(NO_SANDBOX, &own, &other, Handed::Untrimmed).await;
+    assert_eq!(access.confinement, Confinement::Restricted);
+    assert_eq!(plan.checkouts().len(), 1);
+    assert_eq!(
+        room_read_policy(&AgentType::ClaudeCode, false, Some(&access), true),
+        RoomReadPolicy::Unopened
+    );
+    for argv in argvs {
+        assert!(argv.contains(&"--allowedTools=mcp__kronn-internal".to_string()));
+        assert!(
+            !argv
+                .iter()
+                .any(|arg| arg.contains(&other.display().to_string()) || arg == "--add-dir"),
+            "the handed checkout reached the launch: {argv:?}"
+        );
+    }
+}
+
 /// KT-2451 — the same room on a host with a sandbox: Claude Code's checkouts
 /// still open in its sandbox, the code grant writable.
 #[tokio::test]
@@ -475,7 +513,7 @@ async fn a_sandboxed_claude_room_turn_keeps_its_checkouts() {
     let dir = tempfile::tempdir().unwrap();
     let own = repository(dir.path(), "own");
     let other = repository(dir.path(), "other");
-    let (plan, access, argvs) = claude_room_turn(SANDBOX, &own, &other).await;
+    let (plan, access, argvs) = claude_room_turn(SANDBOX, &own, &other, Handed::AsStreaming).await;
     assert_eq!(access.confinement, Confinement::ClaudeSandbox);
     assert_eq!(plan.checkouts().len(), 1);
     assert!(plan.checkouts()[0].is_writable());

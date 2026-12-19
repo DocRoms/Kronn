@@ -3,7 +3,7 @@
 use super::*;
 use crate::core::config::default_config;
 use crate::db::Database;
-use crate::models::discussion_scope::CodeEdit;
+use crate::models::discussion_scope::{CodeEdit, ReadEdit};
 use crate::models::{AgentType, AppConfig};
 use crate::DEFAULT_MAX_CONCURRENT_AGENTS;
 use std::sync::Arc;
@@ -147,20 +147,7 @@ async fn a_code_grant_never_says_a_tool_less_http_model_edits_it() {
 #[tokio::test]
 async fn a_request_the_level_grants_tells_a_tool_less_asker_it_cannot_edit() {
     let state = room("default", tools_off).await;
-    state
-        .db
-        .with_conn(|conn| {
-            crate::db::trust::set_level(
-                conn,
-                crate::models::TrustScope::Room,
-                Some("room"),
-                crate::models::TrustLevel::Full,
-                "Romu",
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+    at_full(&state).await;
     let caller = crate::core::bridge_token::BridgeCaller {
         token_id: "token".into(),
         project: Some("app".into()),
@@ -203,25 +190,149 @@ async fn a_request_the_level_grants_tells_a_tool_less_asker_it_cannot_edit() {
     );
 }
 
-#[tokio::test]
-async fn a_room_whose_connection_cannot_be_read_claims_no_file_tools() {
-    let state = room("default", |_| {}).await;
-    assert_eq!(ollama_edit(&scope(&state).await), CodeEdit::Opened);
-    // A connection row its reader refuses: the room's turns cannot be decided.
+async fn run(state: &AppState, sql: &'static str) {
+    state
+        .db
+        .with_conn(move |conn| Ok(conn.execute_batch(sql)?))
+        .await
+        .unwrap();
+}
+
+async fn at_full(state: &AppState) {
     state
         .db
         .with_conn(|conn| {
-            conn.execute_batch(
-                "INSERT INTO external_api_connections \
-                 (id, display_name, mention_alias, credential_slug, origin_preset, tools_enabled) \
-                 VALUES ('broken', 'Broken', 'broken', 'slug-broken', 'other', 'not-a-switch'); \
-                 UPDATE discussions SET connection_id = 'broken' WHERE id = 'room';",
+            crate::db::trust::set_level(
+                conn,
+                crate::models::TrustScope::Room,
+                Some("room"),
+                crate::models::TrustLevel::Full,
+                "Romu",
             )?;
             Ok(())
         })
         .await
         .unwrap();
-    assert_eq!(ollama_edit(&scope(&state).await), CodeEdit::NoFileTools);
+}
+
+fn access_of(scope: &DiscussionScope, agent: AgentType) -> (CodeEdit, ReadEdit) {
+    let each = scope
+        .code_access
+        .iter()
+        .find(|each| each.agent == agent)
+        .unwrap();
+    (each.edit, each.read)
+}
+
+/// Unknown keeps the tools: marking an agent tool-less hides what it edits at Full.
+#[tokio::test]
+async fn a_room_that_cannot_be_read_keeps_every_http_agents_tools() {
+    let state = room("default", |_| {}).await;
+    at_full(&state).await;
+    let before = access_of(&scope(&state).await, AgentType::Ollama);
+    assert_eq!(before.1, ReadEdit::EveryProjectTools);
+    // A connection row its reader refuses.
+    run(
+        &state,
+        "INSERT INTO external_api_connections \
+         (id, display_name, mention_alias, credential_slug, origin_preset, tools_enabled) \
+         VALUES ('broken', 'Broken', 'broken', 'slug-broken', 'other', 'not-a-switch'); \
+         UPDATE discussions SET connection_id = 'broken' WHERE id = 'room';",
+    )
+    .await;
+    assert_eq!(access_of(&scope(&state).await, AgentType::Ollama), before);
+}
+
+#[tokio::test]
+async fn a_deleted_connection_holds_only_the_agent_it_served() {
+    let state = room("default", |_| {}).await;
+    run(
+        &state,
+        "PRAGMA foreign_keys=OFF; \
+         UPDATE discussions SET agent = 'LiteLlm', connection_id = 'gone' WHERE id = 'room'; \
+         PRAGMA foreign_keys=ON;",
+    )
+    .await;
+    let scope = scope(&state).await;
+    assert_eq!(
+        access_of(&scope, AgentType::LiteLlm).0,
+        CodeEdit::NoFileTools
+    );
+    assert_eq!(access_of(&scope, AgentType::Ollama).0, CodeEdit::Opened);
+}
+
+/// Another agent is reached through any connection that serves it: one with
+/// tools keeps them, whatever the agent's own setting says.
+#[tokio::test]
+async fn a_connection_with_tools_keeps_its_agents_tools() {
+    let state = room("default", |config| {
+        config.agents.lite_llm.tools_enabled = Some(false)
+    })
+    .await;
+    run(
+        &state,
+        "UPDATE discussions SET participants_json = '[\"LiteLlm\"]' WHERE id = 'room';",
+    )
+    .await;
+    assert_eq!(
+        access_of(&scope(&state).await, AgentType::LiteLlm).0,
+        CodeEdit::NoFileTools
+    );
+    run(
+        &state,
+        "INSERT INTO external_api_connections \
+         (id, display_name, mention_alias, endpoint, credential_slug, origin_preset, tools_enabled) \
+         VALUES ('corp', 'Corp', 'corp', 'http://127.0.0.1:1', 'slug-corp', 'litellm', 1);",
+    )
+    .await;
+    assert_eq!(
+        access_of(&scope(&state).await, AgentType::LiteLlm).0,
+        CodeEdit::Opened
+    );
+}
+
+/// An agent that asks from outside the room's agents is judged too.
+#[tokio::test]
+async fn a_requester_outside_the_room_learns_it_cannot_edit() {
+    let state = room("default", tools_off).await;
+    at_full(&state).await;
+    run(
+        &state,
+        "UPDATE discussions SET participants_json = '[]' WHERE id = 'room';",
+    )
+    .await;
+    let filed = state
+        .db
+        .with_conn(|conn| {
+            discussion_scope::file_request(
+                conn,
+                "room",
+                Some("infra"),
+                "infra",
+                ScopeAccess::Code,
+                "edit it",
+                "@Ollama",
+            )
+        })
+        .await
+        .unwrap();
+    let Filed::New(request) = filed else {
+        panic!("a new request: {filed:?}");
+    };
+    let (status, Json(reply)) = decide(
+        state.clone(),
+        "room".into(),
+        request.id,
+        Some(ScopeAccess::Code),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let receipts = code_receipts(&state).await;
+    assert!(
+        receipts[0].contains("Ollama cannot edit it yet: its model uses no file tools"),
+        "{}",
+        receipts[0]
+    );
 }
 
 #[tokio::test]

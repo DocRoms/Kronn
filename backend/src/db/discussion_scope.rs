@@ -482,19 +482,21 @@ const HTTP_AGENTS: [AgentType; 4] = [
     AgentType::Custom,
 ];
 
-/// KT-2451 — the HTTP agents of the room whose turns run without Kronn's file
-/// tools, decided as an addressed turn decides it (`runner::gate_http_tools`):
-/// the room's agent at the room's mode and model, another at the default mode,
-/// each with the room's connection when it targets that agent. A room that
-/// cannot be read claims tools for none.
+/// KT-2451 — the HTTP agents whose turns in the room surely run without Kronn's
+/// file tools, decided as a turn decides it (`runner::gate_http_tools`). An
+/// agent is held only when every route it can take is tool-less: the room's
+/// agent by the room's mode, model and connection, another by the default mode
+/// an addressed turn carries, and either through each registered connection
+/// that serves it. Unknown keeps the tools: marking an agent tool-less hides
+/// what it edits at Accès complet, so a read error holds none.
 pub fn agents_without_file_tools(
     conn: &Connection,
     discussion_id: &str,
     settings: &FileToolSettings,
 ) -> Vec<AgentType> {
     without_tools(conn, discussion_id, settings).unwrap_or_else(|error| {
-        tracing::warn!(discussion_id, %error, "room unreadable: no HTTP agent has file tools");
-        HTTP_AGENTS.to_vec()
+        tracing::warn!(discussion_id, %error, "room unreadable: every HTTP agent keeps its file tools");
+        Vec::new()
     })
 }
 
@@ -503,7 +505,8 @@ fn without_tools(
     discussion_id: &str,
     settings: &FileToolSettings,
 ) -> Result<Vec<AgentType>> {
-    use crate::models::ModelTier;
+    use crate::db::external_api_connections::target_for_connection;
+    use crate::models::{ExternalApiConnection, ModelTier};
     let row = conn
         .query_row(
             "SELECT agent, model, model_tier, connection_id FROM discussions WHERE id = ?1",
@@ -518,39 +521,28 @@ fn without_tools(
             },
         )
         .optional()?;
-    let Some((own, model, tier, connection_id)) = row else {
+    let Some((own, model, tier, room_connection)) = row else {
         return Ok(Vec::new());
     };
-    // A room whose connection is gone starts no turn.
-    let connection = match connection_id {
-        Some(id) => match crate::db::external_api_connections::get(conn, &id)? {
-            None => return Ok(HTTP_AGENTS.to_vec()),
-            found => found,
-        },
-        None => None,
-    };
+    let connections = crate::db::external_api_connections::list(conn)?;
     let own = crate::db::discussions::parse_agent_type(&own).ok();
     let room_tier = match tier.as_deref() {
         Some("economy") => ModelTier::Economy,
         Some("reasoning") => ModelTier::Reasoning,
         _ => ModelTier::Default,
     };
-    let withheld = |agent: &AgentType| {
-        let own_turn = own.as_ref() == Some(agent);
-        let tier = if own_turn {
-            room_tier
-        } else {
-            ModelTier::Default
-        };
-        let connection = connection.as_ref().filter(|connection| {
-            crate::db::external_api_connections::target_for_connection(connection).agent_type
-                == *agent
-        });
+    let serves = |connection: &ExternalApiConnection, agent: &AgentType| {
+        target_for_connection(connection).agent_type == *agent
+    };
+    let tool_less = |agent: &AgentType,
+                     connection: Option<&ExternalApiConnection>,
+                     tier: ModelTier,
+                     exact: Option<String>| {
         let setting = match connection.filter(|connection| connection.endpoint.is_some()) {
             Some(connection) => connection.tools_enabled,
             None => settings.endpoints.tools_setting_for(agent),
         };
-        let exact = model.clone().filter(|_| own_turn).or_else(|| {
+        let exact = exact.or_else(|| {
             connection.and_then(|connection| {
                 crate::http_transport::connection_tier_model(connection, tier)
             })
@@ -567,9 +559,36 @@ fn without_tools(
         crate::http_transport::http_tools_verdict(agent, setting, catalogue)
             != crate::http_transport::HttpToolsVerdict::Attach
     };
-    Ok(room_agents(conn, discussion_id)?
-        .into_iter()
-        .filter(|agent| is_http_agent(agent) && withheld(agent))
+    Ok(HTTP_AGENTS
+        .iter()
+        .filter(|agent| {
+            let own_turn = own.as_ref() == Some(*agent);
+            // The route of a turn that names no connection.
+            let room_route = if own_turn {
+                match room_connection.as_deref() {
+                    // Its connection is gone: the room's turn does not start.
+                    Some(id) => match connections.iter().find(|each| each.id == id) {
+                        None => true,
+                        Some(connection) if serves(connection, agent) => {
+                            tool_less(agent, Some(connection), room_tier, model.clone())
+                        }
+                        Some(_) => tool_less(agent, None, room_tier, model.clone()),
+                    },
+                    None => tool_less(agent, None, room_tier, model.clone()),
+                }
+            } else {
+                tool_less(agent, None, ModelTier::Default, None)
+            };
+            room_route
+                && connections
+                    .iter()
+                    .filter(|connection| serves(connection, agent))
+                    .filter(|connection| {
+                        !own_turn || room_connection.as_deref() != Some(connection.id.as_str())
+                    })
+                    .all(|connection| tool_less(agent, Some(connection), ModelTier::Default, None))
+        })
+        .cloned()
         .collect())
 }
 

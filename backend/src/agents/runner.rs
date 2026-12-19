@@ -4379,7 +4379,11 @@ pub fn room_read_policy(
 ) -> RoomReadPolicy {
     use crate::core::access::Confinement;
     let confinement = access.map(|access| access.confinement);
-    if *agent == AgentType::ClaudeCode
+    // KT-2451 — a Restricted Claude Code keeps the Restricted rules, whatever
+    // checkouts a caller hands it.
+    if *agent == AgentType::ClaudeCode && confinement == Some(Confinement::Restricted) {
+        RoomReadPolicy::Unopened
+    } else if *agent == AgentType::ClaudeCode
         && !task_worker
         && confinement == Some(Confinement::ClaudeSandbox)
     {
