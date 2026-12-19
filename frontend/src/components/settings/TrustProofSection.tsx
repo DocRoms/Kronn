@@ -116,6 +116,24 @@ export function TrustProofSection() {
 
   useLockExpiry(status?.locked_for_secs ?? 0, load);
 
+  // A code field shown by a click takes the focus: the owner types the code next.
+  const codeRef = useRef<HTMLInputElement>(null);
+  const proofRef = useRef<HTMLInputElement>(null);
+  const adminRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (enrolment) codeRef.current?.focus();
+  }, [enrolment]);
+  useEffect(() => {
+    if (replacing) (proofRef.current?.value === '' ? proofRef : adminRef).current?.focus();
+  }, [replacing]);
+  // A refused code: its field takes the focus back, the text selected.
+  useEffect(() => {
+    if (!failure) return;
+    const field = (enrolment ? codeRef : proofRef).current;
+    field?.focus();
+    field?.select();
+  }, [failure, enrolment]);
+
   const refusal = (error: unknown, wrongCode: string) => {
     switch (error instanceof ApiRequestError ? error.code : undefined) {
       case 'strong_confirmation_required': return t(wrongCode);
@@ -189,6 +207,7 @@ export function TrustProofSection() {
     <label className="trust-proof">
       <span>{t('trust.proof.adminSecret')}</span>
       <input
+        ref={adminRef}
         type="password"
         autoComplete="off"
         value={adminSecret}
@@ -264,6 +283,7 @@ export function TrustProofSection() {
             <label className="trust-proof">
               <span>{t('trust.proof.firstCode')}</span>
               <input
+                ref={codeRef}
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
@@ -345,6 +365,7 @@ export function TrustProofSection() {
             <label className="trust-proof">
               <span>{t('trust.proof.actionCode')}</span>
               <input
+                ref={proofRef}
                 type="text"
                 autoComplete="one-time-code"
                 value={proof}

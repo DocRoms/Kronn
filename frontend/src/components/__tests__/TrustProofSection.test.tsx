@@ -65,6 +65,8 @@ describe('TrustProofSection', () => {
     expect(await screen.findByTestId('trust-proof-qr')).toBeTruthy();
     expect(screen.getByTestId('trust-proof-qr').querySelectorAll('path')).toHaveLength(1);
     expect(screen.getByTestId('trust-proof-secret').textContent).toBe('GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ');
+    // The button that started it is gone: the code field takes the focus, not the page.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('trust-proof-code')));
 
     const confirm = screen.getByTestId('trust-proof-confirm');
     expect(confirm).toBeDisabled();
@@ -159,6 +161,8 @@ describe('TrustProofSection', () => {
     // Once enrolled, the admin secret is not asked until a replacement starts.
     expect(screen.queryByTestId('trust-proof-admin-secret')).toBeNull();
     fireEvent.click(screen.getByTestId('trust-proof-replace-open'));
+    // The current code is typed: the admin secret field, the one still empty, takes the focus.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('trust-proof-admin-secret')));
     // The current code is not enough: a replacement is authorised by the admin secret too.
     expect(screen.getByTestId('trust-proof-replace')).toBeDisabled();
     fireEvent.change(screen.getByTestId('trust-proof-admin-secret'), { target: { value: 'kr-admin-secret' } });
@@ -172,6 +176,8 @@ describe('TrustProofSection', () => {
     wrap();
     await screen.findByTestId('trust-proof-status');
     fireEvent.click(screen.getByTestId('trust-proof-replace-open'));
+    // No current code typed yet: its field takes the focus.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('trust-proof-action-code')));
     const help = screen.getByTestId('trust-proof-admin-hint');
     expect(help.textContent).toContain('Pour remplacer');
     expect(help.textContent).toContain(`cat "${ENROLLED.admin_secret_path}"`);
@@ -397,6 +403,10 @@ describe('TrustProofSection refusals (KT-2334)', () => {
     expect(error.textContent).toBe('Ce code n\'est pas le bon : saisissez le code que l\'application affiche maintenant pour Kronn.');
     expect(within(screen.getByTestId('trust-proof-enrol')).getByTestId('trust-proof-error')).toBe(error);
     expect(screen.getByTestId('trust-proof-qr')).toBeTruthy();
+    // The field takes the focus back, its text selected: the next code replaces it.
+    const field = screen.getByTestId('trust-proof-code') as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 6]);
   });
 
   it('says a wrong current code in French when renewing the backup codes', async () => {
@@ -408,5 +418,8 @@ describe('TrustProofSection refusals (KT-2334)', () => {
     expect((await screen.findByTestId('trust-proof-error')).textContent).toBe(
       'Ce code est incorrect ou a déjà servi : saisissez le code que l\'application affiche maintenant, ou un code de secours.',
     );
+    const field = screen.getByTestId('trust-proof-action-code') as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 6]);
   });
 });

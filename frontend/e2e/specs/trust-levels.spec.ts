@@ -82,6 +82,8 @@ test.describe('trust levels (KT-1492)', () => {
     await expect(section.getByTestId('trust-proof-qr')).toBeVisible();
     const secret = (await section.getByTestId('trust-proof-secret').innerText()).trim();
     expect(secret.replace(/\s+/g, '')).toMatch(/^[A-Z2-7]{32}$/);
+    // The first code is typed next: its field has the focus.
+    await expect(section.getByTestId('trust-proof-code')).toBeFocused();
 
     await section.getByTestId('trust-proof-code').fill(totp(secret));
     await section.getByTestId('trust-proof-confirm').click();
