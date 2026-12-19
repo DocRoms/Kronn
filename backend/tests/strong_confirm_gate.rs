@@ -3935,6 +3935,191 @@ async fn a_project_path_overlapping_the_data_dir_is_refused_enrolled_or_not() {
     }
 }
 
+/// Every path under `dir`, `skip` and what it holds left out.
+fn paths_under(dir: &std::path::Path, skip: &std::path::Path) -> Vec<std::path::PathBuf> {
+    walkdir::WalkDir::new(dir)
+        .into_iter()
+        .filter_entry(|entry| entry.path() != skip)
+        .map(|entry| entry.unwrap().into_path())
+        .collect()
+}
+
+/// Notes `what` when its answer is not the data directory refusal.
+fn refused_here(unrefused: &mut Vec<String>, what: &str, answer: &Value) {
+    if !answer["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("data directory")
+    {
+        unrefused.push(format!("{what}: {answer}"));
+    }
+}
+
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let status = kronn::core::cmd::git_cmd()
+        .args(args)
+        .current_dir(dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// Every route that registers a project, creates its folder or moves it refuses
+/// a folder inside the data directory or containing it, before writing into it.
+#[tokio::test]
+async fn every_route_placing_a_project_refuses_the_data_dir_before_writing() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "every_route_placing_a_project_refuses_the_data_dir_before_writing",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let outer = harness.data.path().to_owned();
+    let data = outer.join("kronn-data");
+    let inside = data.join("inside");
+    std::fs::create_dir_all(&inside).unwrap();
+    kronn::core::child_env::set_var("KRONN_DATA_DIR", &data);
+    // With no project yet, a create or a clone goes in this folder.
+    kronn::core::child_env::set_var("KRONN_REPOS_DIR", &data);
+    let work = tempfile::tempdir().unwrap();
+    let origin = work.path().join("origin.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git_in(&origin, &["init", "--bare", "-q"]);
+    let before = (paths_under(&outer, &data), paths_under(&inside, &data));
+    let mut unrefused = Vec::new();
+
+    let clone = json!({"url": origin.to_string_lossy(), "name": "cloned-demo"});
+    let (_, answer) = harness
+        .send(req("POST", "/api/projects/clone", Some(clone)))
+        .await;
+    refused_here(&mut unrefused, "clone", &answer);
+    let request = kronn::models::BootstrapProjectRequest {
+        name: "Boot Demo".into(),
+        description: "A demo".into(),
+        agent: kronn::models::AgentType::ClaudeCode,
+        mcp_config_ids: vec![],
+        skill_ids: vec![],
+        tier: None,
+    };
+    let usable = [kronn::api::projects::usable_for_tests(
+        kronn::models::AgentType::ClaudeCode,
+    )];
+    let strong =
+        kronn::api::strong_confirm::Strong::without_proof("POST", "/api/projects/bootstrap");
+    let state = harness.state.clone();
+    let boot = kronn::api::projects::bootstrap_as(state, request, "boot".into(), &usable, &strong);
+    let Ok((_, axum::Json(answer))) = boot.await else {
+        panic!("bootstrap asked for a proof")
+    };
+    refused_here(
+        &mut unrefused,
+        "bootstrap",
+        &serde_json::to_value(answer).unwrap(),
+    );
+    for folder in [&inside, &outer] {
+        let path = folder.to_string_lossy();
+        let repo = json!({"path": path, "name": "demo", "remote_url": null, "branch": "main",
+            "ai_configs": [], "has_project": false, "hidden": false});
+        let (_, answer) = harness.send(req("POST", "/api/projects", Some(repo))).await;
+        refused_here(&mut unrefused, &format!("create {path}"), &answer);
+        let (_, answer) = harness
+            .send(req(
+                "POST",
+                "/api/projects/add-folder",
+                Some(json!({"path": path})),
+            ))
+            .await;
+        refused_here(&mut unrefused, &format!("add-folder {path}"), &answer);
+    }
+    let (_, listed) = harness.send(req("GET", "/api/projects", None)).await;
+    if listed["data"] != json!([]) {
+        unrefused.push(format!("registered: {}", listed["data"]));
+    }
+
+    let regular = work.path().join("regular");
+    std::fs::create_dir_all(&regular).unwrap();
+    git_in(&regular, &["init", "-q"]);
+    let remote = origin.to_string_lossy();
+    git_in(&regular, &["remote", "add", "origin", &remote]);
+    let body = json!({"path": regular.to_string_lossy()});
+    let (_, added) = harness
+        .send(req("POST", "/api/projects/add-folder", Some(body)))
+        .await;
+    let id = added["data"]["id"]
+        .as_str()
+        .expect("the regular project")
+        .to_owned();
+    for folder in [&inside, &outer] {
+        let path = folder.to_string_lossy();
+        let (_, answer) = harness
+            .send(req(
+                "POST",
+                &format!("/api/projects/{id}/remap-path"),
+                Some(json!({ "path": path })),
+            ))
+            .await;
+        refused_here(&mut unrefused, &format!("remap-path {path}"), &answer);
+        let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": path}]);
+        let (_, answer) = harness
+            .send(req(
+                "PUT",
+                &format!("/api/projects/{id}/linked-repos"),
+                Some(linked),
+            ))
+            .await;
+        refused_here(&mut unrefused, &format!("linked-repos {path}"), &answer);
+    }
+    let body = json!({"parent_dir": data.to_string_lossy()});
+    let (_, answer) = harness
+        .send(req(
+            "POST",
+            &format!("/api/projects/{id}/clone-and-remap"),
+            Some(body),
+        ))
+        .await;
+    refused_here(&mut unrefused, "clone-and-remap", &answer);
+    let (_, project) = harness
+        .send(req("GET", &format!("/api/projects/{id}"), None))
+        .await;
+    if project["data"]["path"] != json!(regular.to_string_lossy()) {
+        unrefused.push(format!("moved: {}", project["data"]["path"]));
+    }
+    // Last: an import that goes through replaces every project.
+    for folder in [&inside, &outer] {
+        let mut imported = project["data"].clone();
+        imported["id"] = json!("imported");
+        imported["path"] = json!(folder.to_string_lossy());
+        let export = serde_json::from_value(json!({
+            "version": kronn::models::db::CURRENT_EXPORT_VERSION,
+            "exported_at": project["data"]["created_at"],
+            "projects": [imported],
+            "discussions": [],
+        }))
+        .unwrap();
+        let blobs = kronn::api::setup::ContextBlobs::default();
+        let imported = kronn::api::setup::do_import_db(&harness.state, &export, blobs).await;
+        let error = imported.err().unwrap_or_default();
+        refused_here(
+            &mut unrefused,
+            &format!("import {}", folder.display()),
+            &json!({ "error": error }),
+        );
+    }
+    let after = (paths_under(&outer, &data), paths_under(&inside, &data));
+    if before != after {
+        unrefused.push(format!("written: {before:?} -> {after:?}"));
+    }
+    for folder in ["cloned-demo", "boot-demo", "regular"] {
+        if data.join(folder).exists() {
+            unrefused.push(format!("folder created in the data directory: {folder}"));
+        }
+    }
+    assert!(unrefused.is_empty(), "{}", unrefused.join("\n"));
+}
+
 /// On the loopback a vault route is guarded by this gate alone: one code is
 /// enough for one action, and it is spent once (KT-1496 review: a second,
 /// loopback-only gate used to spend the same code first).

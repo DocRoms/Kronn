@@ -19,7 +19,7 @@ use super::{enrich_audit_status, enrich_audit_status_with_runs};
 /// KT-1496 — a project inside the Kronn data directory, or containing it, is
 /// refused whatever the enrolment: project commands run in a project and would
 /// read the vault from there. `None` when the path is fine.
-fn data_dir_refusal(path: &std::path::Path) -> Option<String> {
+pub fn data_dir_refusal(path: &std::path::Path) -> Option<String> {
     let data_dir = crate::core::config::config_dir().ok()?;
     crate::core::strong_confirm::overlaps_data_dir(path, &data_dir).then(|| {
         format!(
@@ -339,6 +339,9 @@ pub async fn create(
         return Json(ApiResponse::err(
             "Project path may not contain '..' components",
         ));
+    }
+    if let Some(refusal) = data_dir_refusal(&scanner::resolve_host_path(&repo.path)) {
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
     }
 
     // A scan lists the repositories already registered too: sending one back
@@ -1037,14 +1040,16 @@ pub async fn set_linked_repos(
         // A missing local path cannot be read by agents here; `try_exists` keeps
         // permission errors out of this check.
         if let Some(location) = repo.local_location() {
-            if matches!(
-                crate::core::scanner::resolve_host_path(location).try_exists(),
-                Ok(false)
-            ) {
+            let path = crate::core::scanner::resolve_host_path(location);
+            if matches!(path.try_exists(), Ok(false)) {
                 return Json(ApiResponse::err(format!(
                     "Linked repository `{}`: the local path `{location}` does not exist on this machine. Fix the path, or use a remote URL.",
                     repo.name.trim()
                 )));
+            }
+            if let Some(refusal) = data_dir_refusal(&path) {
+                let message = format!("Linked repository `{}`: {refusal}", repo.name.trim());
+                return Json(ApiResponse::err_coded(ApiErrorCode::Validation, message));
             }
         }
     }

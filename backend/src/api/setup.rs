@@ -3012,6 +3012,13 @@ pub async fn do_import_db(
         quick_execs.push(qe.clone());
     }
     for project in &data.projects {
+        let path = crate::core::scanner::resolve_host_path(&project.path);
+        if let Some(refusal) = crate::api::projects::data_dir_refusal(&path) {
+            return Err(format!(
+                "Import aborted, nothing was changed: project `{}`: {refusal}",
+                project.name
+            ));
+        }
         if !std::path::Path::new(&project.path).exists() {
             invalid_paths.push(project.path.clone());
         }

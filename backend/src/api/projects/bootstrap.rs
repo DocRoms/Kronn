@@ -167,6 +167,12 @@ pub async fn bootstrap_as(
             ),
         ));
     }
+    let folder = scanner::resolve_host_path(&parent_dir).join(super::project_dir_name(&req.name));
+    if let Some(refusal) = super::data_dir_refusal(&folder) {
+        let detail = [("detail", refusal.as_str())];
+        let answer = refused(ApiErrorCode::ProjectCreateFailed, &refusal, &detail);
+        return Ok((StatusCode::OK, answer));
+    }
     // API clients bypass the form's agent list: refuse an agent that cannot run.
     if let Some((code, refusal)) = agent_refusal(&req.agent, detected) {
         let label = runner::agent_settings_label(&req.agent);

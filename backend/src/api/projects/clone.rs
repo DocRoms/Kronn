@@ -235,6 +235,9 @@ pub async fn clone_project(
             project_path
         )));
     }
+    if let Some(refusal) = super::data_dir_refusal(&host_path) {
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
+    }
 
     // Git clone — try the bare URL (native credential helper) first, then any
     // configured PAT, then SSH. See `clone_with_fallbacks`.
@@ -465,6 +468,9 @@ pub async fn clone_and_remap(
         return Json(ApiResponse::err(format!(
             "Directory already exists: {project_path}. Remap to it directly instead of cloning."
         )));
+    }
+    if let Some(refusal) = super::data_dir_refusal(&host_path) {
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
     }
 
     // Git clone — bare URL (native credential helper) first, then any
