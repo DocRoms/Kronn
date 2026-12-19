@@ -247,10 +247,10 @@ guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
 [src: file: backend/src/models/setup.rs:1254-1265#agent_handoff_paid_limit]
-[src: file: backend/src/db/discussions.rs:2061-2062#MAX_AGENT_HANDOFF_DEPTH]
+[src: file: backend/src/db/discussions.rs:2063-2064#MAX_AGENT_HANDOFF_DEPTH]
 [src: file: backend/src/db/discussions.rs:2067-2102#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:2298-2338#cli_mention_targets]
-[src: file: backend/src/db/discussions.rs:2366-2409#already_scheduled]
+[src: file: backend/src/db/discussions.rs:2368-2411#already_scheduled]
 
 ### Warming, queueing and which clock applies
 
@@ -270,7 +270,7 @@ The activity clock default is 20 minutes
 (`KRONN_TASK_ACTIVITY_TIMEOUT_SECS`, or the campaign's resilience policy, which
 wins). A tool call in flight (a cold build run by the worker itself) is activity
 up to `KRONN_TASK_TOOL_IN_FLIGHT_CAP_SECS` (2 h by default).
-[src: file: backend/src/db/orchestration.rs:9698-9703#DEFAULT_ACTIVITY_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9706-9711#DEFAULT_ACTIVITY_TIMEOUT_SECS]
 
 **Queue deadline.** An execution queued longer than the queue deadline is
 reported, never interrupted: the principal room receives one orchestration
@@ -281,8 +281,8 @@ deadline is 6 hours by default and is set host-wide with
 `KRONN_TASK_QUEUE_TIMEOUT_SECS` (a positive number of seconds; an unusable value
 falls back to the default). It counts from the creation of the queued dispatch.
 A resumed execution queues a new dispatch and gets its own deadline.
-[src: file: backend/src/db/orchestration.rs:9731-9734#DEFAULT_QUEUE_TIMEOUT_SECS]
-[src: file: backend/src/db/orchestration.rs:9742-9744#queue_wait_reported]
+[src: file: backend/src/db/orchestration.rs:9739-9742#DEFAULT_QUEUE_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9750-9752#queue_wait_reported]
 
 ### Highlight a message without changing the task
 
@@ -723,7 +723,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:21167#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:21169#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

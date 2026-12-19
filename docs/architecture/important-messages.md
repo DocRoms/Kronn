@@ -116,7 +116,7 @@ orchestrator display label or ordinary notification alone renders no card and
 no false refusal notice.
 [src: file: frontend/src/components/MessageBubble.tsx:2326-2333#ImportantMessageCard]
 [src: file: frontend/src/components/ImportantMessageCard.tsx:36-130#ImportantMessageCard]
-[src: file: frontend/src/components/MessageBubble.tsx:1256-1266#serverEventOnly]
+[src: file: frontend/src/components/MessageBubble.tsx:1259-1269#serverEventOnly]
 
 The bar re-fetches when the transcript's newest durable message id changes
 (`messageRevision`, the same idiom the pending-question notice of

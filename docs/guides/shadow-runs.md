@@ -241,7 +241,7 @@ a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
 [src: file: backend/src/api/step_artifacts.rs:200-208#redact_agent_output_ahead]
 [src: file: backend/src/core/redact.rs:4559-4608#redact_agent_output]
-[src: file: backend/src/db/discussions.rs:3323-3332#mask_agent_output]
+[src: file: backend/src/db/discussions.rs:3345-3354#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see
 [the Artifacts architecture](../architecture/live-pages.md#run-folders-kt-1990)).
@@ -426,7 +426,7 @@ that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
 [src: file: backend/src/workflows/shadow.rs:1459#legacy_shadow_to_steps]
 [src: file: backend/src/workflows/shadow.rs:1459#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:3147-3150#split_shadows]
+[src: file: backend/src/db/workflows.rs:3148-3151#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

@@ -261,7 +261,7 @@ Workflow editors use the searchable model catalogue. The saved snapshot
 supplies availability, provenance and reasoning modes for the exact runtime.
 Operators can enter an unknown ID explicitly. Unavailable entries stay
 disabled and a saved reasoning mode absent from the catalogue stays visible.
-[src: file: frontend/src/components/ModelCatalogPicker.tsx:21-71#ModelCatalogPicker]
+[src: file: frontend/src/components/ModelCatalogPicker.tsx:30-80#ModelCatalogPicker]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4764-4779#ModelCatalogPicker]
 
 The regressions exercise the actual form payload, explicit unknown Unicode IDs,
@@ -330,7 +330,7 @@ requested field is written: an explicit clear is refused for Custom.
 Resending the same agent no longer clears an existing connection or invalidates
 the summary cache. A lightweight agent lookup avoids loading the transcript
 merely to compare targets.
-[src: file: backend/src/models/discussions.rs:651-660#connection_id]
+[src: file: backend/src/models/discussions.rs:666-675#connection_id]
 [src: file: backend/src/api/discussions/crud.rs:1146-1176#validate_connection_target]
 [src: file: backend/src/api/discussions/crud.rs:1212-1236#invalidate_summary_cache]
 [src: file: backend/src/db/discussions.rs:1391-1400#get_discussion_agent]

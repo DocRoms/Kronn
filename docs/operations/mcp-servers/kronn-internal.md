@@ -594,7 +594,7 @@ after the worker delivered and the review passed. The contract is served by
 and a task header (reference, title, status, DoD items); the description and
 the history stay in `task_get`.
 `[src: file: backend/src/core/quick_exec.rs:56-72#ALLOWED_BINARIES]` `[src: file: backend/src/core/quick_exec.rs:400-447#check_command_line]`
-`[src: file: backend/src/api/orchestration.rs:18211-18221#validations_refusal]`
+`[src: file: backend/src/api/orchestration.rs:18213-18223#validations_refusal]`
 
 To correct the gates of an execution that already exists, the principal calls
 `task_exec_reassign({task_execution_id, validations, reason})` — `validations`
@@ -605,7 +605,7 @@ the reason and the previous set); nothing is relaunched and earlier validation
 results stay as evidence. It is refused while the execution is Integrating,
 Validating or Applying, once it is Done, Failed or Cancelled, and for an
 execution of a campaign run, whose gates are the campaign's shared policy.
-`[src: file: backend/src/db/orchestration.rs:9248-9341#replace_execution_validations]`
+`[src: file: backend/src/db/orchestration.rs:9256-9349#replace_execution_validations]`
 The swap is a change of `task_exec_reassign` and not a tool of its own because
 every declaration is paid for on every session (`mcp_surface_budget.py`), and
 because that tool is already the principal's amendment of a live execution:
@@ -625,7 +625,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:24667-24672#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:24669-24674#extend_execution_review_rounds]`
 
 The worker brief of a worker with a shell says who runs which gates: the worker
 runs the TARGETED tests, the long validations the principal persisted are played
@@ -648,9 +648,9 @@ principal may then call
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
 returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
-[src: file: backend/src/api/orchestration.rs:23542-23658#compact_next_action]
-[src: file: backend/src/api/orchestration.rs:19745-19852#resume_blocked_apply]
-[src: file: backend/src/api/orchestration.rs:23528-23576#task_exec_resume]
+[src: file: backend/src/api/orchestration.rs:23544-23660#compact_next_action]
+[src: file: backend/src/api/orchestration.rs:19747-19854#resume_blocked_apply]
+[src: file: backend/src/api/orchestration.rs:23530-23578#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6348-6426#call_task_exec_status]
 
 `task_exec_resume` (and the human `POST /resume`) does not hold the request for
@@ -691,7 +691,7 @@ candidate are not run again. The relaunched worker is stood down first, and the
 call is refused once the worker committed or left changes since the send-back,
 or delivered again (that delivery is reviewed instead). Attempts stay monotonic:
 the re-validation does not rewind the attempt the send-back opened.
-[src: file: backend/src/api/orchestration.rs:9793-10013#send_back] [src: file: backend/src/api/orchestration.rs:19879-19981#revalidate_sent_back_execution]
+[src: file: backend/src/api/orchestration.rs:9793-10013#send_back] [src: file: backend/src/api/orchestration.rs:19881-19983#revalidate_sent_back_execution]
 [src: file: backend/src/db/orchestration.rs:6741-6814#reopen_approval_after_rework]
 
 `task_exec_status({view: "compact"})` returns id, task, status, attempt,
@@ -723,8 +723,8 @@ integration refusal, campaign pause, undelivered worker, terminal state)
 address the joined CLI that last launched, reviewed, resumed or reassigned it
 while that session remains in the room, so its `disc_wait_for_peer` wakes on
 them; without such a session they address the room's configured agent.
-`[src: file: backend/src/api/orchestration.rs:23404-23459#EXEC_WAIT_DEFAULT_SECS]`
-`[src: file: backend/src/db/orchestration.rs:7703-7745#pin_principal_cli_session]`
+`[src: file: backend/src/api/orchestration.rs:23406-23461#EXEC_WAIT_DEFAULT_SECS]`
+`[src: file: backend/src/db/orchestration.rs:7709-7751#pin_principal_cli_session]`
 
 When the worker identity is not already known, call `agent_list()` first and
 copy one returned `worker` object unchanged into `task_exec_prepare`. Native
@@ -855,8 +855,8 @@ event rows separately persist `actor_session_id` (the CLI session id, or
 of the same provider remain distinguishable in the audit trail.
 `[src: file: backend/scripts/disc-introspection-mcp.py:5860-5875#_task_exec_identity]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5953-5962#_task_exec_principal]`
-`[src: file: backend/src/api/orchestration.rs:21886-21896#principal_cli_is_authorized]`
-`[src: file: backend/src/api/orchestration.rs:22098-22136#room_agent_is_authorized]`
+`[src: file: backend/src/api/orchestration.rs:21888-21898#principal_cli_is_authorized]`
+`[src: file: backend/src/api/orchestration.rs:22100-22138#room_agent_is_authorized]`
 `[src: file: backend/src/api/agent_tools.rs:4646-4682#native_execution_for_caller]`
 `[src: file: backend/src/db/sql/136_planning_actor_session.sql:1-5#actor_session_id]`
 
@@ -868,7 +868,7 @@ one, it has no influence. The regression test uses two real concurrent
 executions and forges B's valid id in worker A's call to prove that A remains
 the only target.
 `[src: file: backend/src/api/agent_tools.rs:4684-4706#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api_tests_tests_up.rs:7802-7941#worker_delivery_ignores_a_forged_valid_execution_id_and_uses_its_dispatch]`
+`[src: file: backend/src/api_tests_tests_up.rs:7806-7945#worker_delivery_ignores_a_forged_valid_execution_id_and_uses_its_dispatch]`
 
 Accepting a CLI worker control offer (`task_exec_accept_worker_offer`) crosses
 two deliberately distinct identity domains. The live
@@ -888,7 +888,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:11420-11791#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:11569-11573#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:24892-24893#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:24894-24895#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6482-6528#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -906,7 +906,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:24892-24893#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:24894-24895#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6506-6531#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
@@ -1287,7 +1287,7 @@ all-letter fingerprint included), never the kind every such id starts with; an
 id made of short parts only (`delivery-summary:exec-1:0`) shows them whole. The
 reply composer names the replied message the same way; the pill still copies
 the full id.
-[src: file: frontend/src/components/MessageBubble.tsx:593-602#copyMessageId] [src: file: frontend/src/lib/discussionUiUtils.ts:31-37#messageShortLabel]
+[src: file: frontend/src/components/MessageBubble.tsx:596-605#copyMessageId] [src: file: frontend/src/lib/discussionUiUtils.ts:31-37#messageShortLabel]
 `disc_get_message` accepts that UUID, the compact `MSG-xxxxxxxx` reference
 returned by the API, or the existing positive/negative `idx`. Pass `before`
 and/or `after` (0–10) to retrieve only the nearby messages needed for context:
@@ -1340,7 +1340,7 @@ other visible timeline message.
 [src: file: backend/src/api/disc_invite.rs:130-132#note_count] [src: file: backend/src/api/disc_invite.rs:449-454#note_count]
 [src: file: backend/src/api/disc_source.rs:1815-1902#disc_load_other]
 [src: file: backend/src/api/discussions/messaging.rs:620-697#MessageChannel]
-[src: file: backend/src/db/discussions.rs:1781-1821#insert_note_message]
+[src: file: backend/src/db/discussions.rs:1783-1823#insert_note_message]
 
 A workflow Agent step receives its rendered `prompt_template` separately from
 the room transcript. A workflow may therefore inject a launch variable into

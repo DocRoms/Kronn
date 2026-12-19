@@ -8,7 +8,7 @@ workflow steps, stored IDs and sandbox event names keep their established
 contracts. An Artifact is the same persisted resource; renaming its product
 label does not migrate or duplicate it. Code identifiers keep
 “page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
-[src: file: frontend/src/lib/i18n/locales/en.ts:394-395#nav.pages]
+[src: file: frontend/src/lib/i18n/locales/en.ts:395-396#nav.pages]
 [src: file: frontend/src/lib/live-page-navigation.ts:50-55#standaloneLivePageUrl]
 
 ## Portable JSON bundles
@@ -1121,10 +1121,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:21448-21637#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:22822-22864#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:23118-23166#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:23168-23238#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:21450-21639#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:22824-22866#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:23120-23168#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:23170-23240#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for

@@ -20,7 +20,7 @@ The form's draft, selection and in-flight guard are local state/refs.
 [src: commit: 6503ecd14af145a5f668e1afd845b6f839abc7ef]
 `[src: file: frontend/src/pages/DiscussionsPage.tsx:987-1002#reloadDiscussion]`
 `[src: file: frontend/src/pages/DiscussionsPage.tsx:958-959#reconcileLoadedDiscussion]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1324-1334#sources]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1327-1337#sources]`
 `[src: file: frontend/src/components/DiscussionQuestionCard.tsx:100-114]`
 
 ## Deterministic local evidence
@@ -54,7 +54,7 @@ does not transfer the previous draft.
 `[src: file: frontend/src/components/MessageBubble.tsx:2242-2258#MarkdownRenderContext]`
 `[src: file: frontend/src/components/MessageBubble.tsx:2268-2340#MarkdownPre]`
 `[src: file: frontend/src/components/MessageBubble.tsx:2356-2361#discussionMdComponents]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2399-2401#renderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2402-2404#renderContext]`
 
 Seven product regressions cover question-store refresh, same-reference and
 repeated equivalent sources, changing citation verdicts in paragraphs/lists,

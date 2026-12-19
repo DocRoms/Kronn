@@ -19,7 +19,7 @@ Sources:
 
 - The lease is the single gate of every launch. [src: file: backend/src/api/audit/full.rs:445-452#try_acquire_lease]
 - The row is inserted `Running`. [src: file: backend/src/db/audit_runs.rs:17-19#insert_running]
-- The drift baseline is written before the terminal write, and only by a Full run; a baseline failure keeps the run `Interrupted`. [src: file: backend/src/api/audit/full.rs:3476-3482#baseline_ok] [src: file: backend/src/api/audit/full.rs:3781-3786#baseline_ok] [src: file: backend/src/api/audit/full.rs:4539-4545#should_write_full_baseline]
+- The drift baseline is written before the terminal write, and only by a Full run; a baseline failure keeps the run `Interrupted`. [src: file: backend/src/api/audit/full.rs:3476-3482#baseline_ok] [src: file: backend/src/api/audit/full.rs:3782-3787#baseline_ok] [src: file: backend/src/api/audit/full.rs:4539-4545#should_write_full_baseline]
 - `Completed` or `Interrupted`, with the validation discussion, is one transaction. [src: file: backend/src/api/audit/full.rs:4244-4250#write_terminal_state]
 - `Interrupted` only moves a `Running` row. [src: file: backend/src/db/audit_runs.rs:893-900#mark_interrupted]
 - The worker marks a cancel before it acknowledges it. [src: file: backend/src/api/audit/full.rs:1425-1477#mark_cancelled_at_step] [src: file: backend/src/db/audit_runs.rs:184-213#mark_cancelled_at_step]
@@ -205,7 +205,7 @@ this degrades and continues.
   runs. While an audit of the project shows progress, such an agent is not
   started: its dispatch goes back to the queue with its attempts intact. A
   run clears its progress before it spawns its own validation agent.
-  [src: file: backend/src/api/audit/full.rs:795-797#stop_validation_agents] [src: file: backend/src/api/audit/full.rs:223-258#stop_validation_agents] [src: file: backend/src/api/discussions/runtime.rs:2214-2217#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2214-2217#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2219-2240#progress] [src: file: backend/src/api/audit/full.rs:3900-3903#clear_progress]
+  [src: file: backend/src/api/audit/full.rs:795-797#stop_validation_agents] [src: file: backend/src/api/audit/full.rs:223-258#stop_validation_agents] [src: file: backend/src/api/discussions/runtime.rs:2215-2218#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2215-2218#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2219-2240#progress] [src: file: backend/src/api/audit/full.rs:3900-3903#clear_progress]
 - **Cancel.** A cancel waits for the worker to acknowledge it. Without that
   acknowledgement it answers with an error, and the UI keeps the audit shown,
   marked "cancel pending". It deletes only the validation discussion linked to
@@ -342,7 +342,7 @@ sections.
   unchanged step re-verified its section. The drift baseline is merged for
   the done steps, whatever the run's status, after the terminal commit. A
   failed step's section stays stale.
-  [src: file: backend/src/api/audit/drift.rs:2034-2042#done_steps] [src: file: backend/src/api/audit/drift.rs:2383-2391#compute_merged_baseline]
+  [src: file: backend/src/api/audit/drift.rs:2034-2042#done_steps] [src: file: backend/src/api/audit/drift.rs:2384-2392#compute_merged_baseline]
 - **Status.** Without a failed step the run is `Completed`. The SSE `done`
   reads `complete` when a step rewrote its target, `no_change` when none did.
   With a failed step it is `Interrupted`.
@@ -439,8 +439,8 @@ committed provenance nor a matching timestamp replaces this local proof.
 Historical runs without fingerprints require a new audit before signoff.
 [src: file: backend/src/core/audit_documents.rs:11-45#capture]
 [src: file: backend/src/core/audit_documents.rs:51-65#verify]
-[src: file: backend/src/db/discussions.rs:2202-2239#insert_native_agent_message_with_audit_documents]
-[src: file: backend/src/api/discussions/streaming.rs:6282-6321#validation_documents]
+[src: file: backend/src/db/discussions.rs:2204-2241#insert_native_agent_message_with_audit_documents]
+[src: file: backend/src/api/discussions/streaming.rs:6286-6325#validation_documents]
 [src: file: backend/src/db/sql/260_audit_document_fingerprints.sql:1-3#final_doc_fingerprints_json]
 
 The explicit re-anchor action sends `deterministic_only: true`. It returns the

@@ -14,7 +14,7 @@ responders may all be Codex without being interchangeable:
 `message_targets` preserves those identities in textual order.
 `messages.target_agent` and `target_agents` remain compatibility projections
 for older clients and peers.
-[src: file: backend/src/models/discussions.rs:814-840#MessageTargetKind]
+[src: file: backend/src/models/discussions.rs:829-855#MessageTargetKind]
 [src: file: backend/src/db/sql/099_typed_message_targets.sql:1-37#message_targets]
 
 The composer parses prose once and submits the typed target list. The backend
@@ -121,15 +121,15 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:13-26#QueuedMessage]
 [src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef]
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
-[src: file: backend/src/db/discussions.rs:1662-1682#insert_user_message_with_dispatches]
+[src: file: backend/src/db/discussions.rs:1664-1684#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:4015-4017#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:4037-4039#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1338-1346#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4267-4522#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4289-4544#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1980-1988#resolved_targets]
-[src: file: backend/src/api/ws.rs:1573#target_agent]
+[src: file: backend/src/api/ws.rs:1574#target_agent]
 
 New-discussion aliases follow the same independent fan-out contract. Creation
 persists the initial typed targets and keeps every native target visible as a
@@ -163,7 +163,7 @@ reach the others; "parallel" keeps the fan-out above. A native reply's prose
 mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
 [src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
-[src: file: backend/src/db/discussions.rs:2131-2175#native_agents_scheduled_for_root_turn]
+[src: file: backend/src/db/discussions.rs:2133-2177#native_agents_scheduled_for_root_turn]
 [src: file: backend/src/api/discussions/crud.rs:722-734#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/api/discussions/crud.rs:1249-1253#attach_discussion_participants]
@@ -245,7 +245,7 @@ starts. A delivery after that turn has started queues the next one. A pinned
 CLI principal is woken through its session, a delegation step reviews on its
 own resume, and a review held by a decision card waits for the card.
 [src: file: backend/src/db/agent_dispatch.rs:390-457#enqueue_coalescing_peer_wake]
-[src: file: backend/src/db/discussions.rs:1924-1987#insert_message_with_targets_and_dispatches_within_tx]
+[src: file: backend/src/db/discussions.rs:1926-1989#insert_message_with_targets_and_dispatches_within_tx]
 
 ## When a start is refused
 
@@ -347,7 +347,7 @@ the model its tier maps to.
 - A backend restart resets a claimed durable job to pending for the boot drain.
 - A watchdog timeout is a completed failed attempt, not a restart. Its message
   names the elapsed deadline and offers an explicit retry.
-[src: file: backend/src/db/discussions.rs:1837-1880#insert_message_with_targeted_dispatch]
+[src: file: backend/src/db/discussions.rs:1839-1882#insert_message_with_targeted_dispatch]
   [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
 [src: file: backend/src/api/discussions/streaming.rs:782-798#timeout_notice]
