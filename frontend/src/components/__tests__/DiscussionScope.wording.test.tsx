@@ -116,7 +116,11 @@ describe.each(LOCALES)('the room access panel in %s (KT-2451)', locale => {
     }));
     renderSection();
     const line = await screen.findByTestId('disc-scope-grant-g-read');
-    const text = within(line).getByTestId('disc-scope-read-agents').textContent ?? '';
+    const list = within(line).getByTestId('disc-scope-read-agents');
+    // KT-2542 — laid out as the Modification list: same block, one dot per agent.
+    expect(list).toHaveClass('disc-scope-agents');
+    expect(list.querySelectorAll('li .disc-scope-agent-dot')).toHaveLength(3);
+    const text = list.textContent ?? '';
     expect(text).toContain(words.everyProject);
     expect(text).toContain(words.everyProjectTools);
     expect(text).toContain(words.container);

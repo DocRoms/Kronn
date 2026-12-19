@@ -144,7 +144,7 @@ describe('DiscussionScopeSection', () => {
     }));
     renderSection();
     expect(await screen.findByText('access.projects.full')).toBeTruthy();
-    expect(screen.getByText('access.projects.saved')).toBeTruthy();
+    expect(screen.getByText('access.projects.saved').closest('details')).toHaveClass('disc-scope-saved');
     expect(screen.queryByLabelText('access.projects.project')).toBeNull();
     api.scope.mockResolvedValue(scope({ grants: [grant({ access: 'read' })] }));
     fireEvent(window, new Event('kronn:trust-changed'));

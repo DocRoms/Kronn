@@ -22,6 +22,8 @@ export interface AgentErrorEvent {
   retry_dispatch_id: string | null;
   retried: boolean;
   context?: AgentErrorContext | null;
+  /** False when no model would have started the turn; older cards lack it. */
+  model_change: boolean;
 }
 
 const CONTEXT_ORIGINS = ['machine_ceiling', 'model_estimate', 'model_override'] as const;
@@ -67,6 +69,7 @@ export function parseAgentErrorEvent(content: string): AgentErrorEvent | null {
         ? parsed.retry_dispatch_id
         : null,
       retried: parsed.retried === true,
+      model_change: parsed.model_change !== false,
       // Validated separately: a malformed context must not discard the card.
       context: parseAgentErrorContext(parsed.context),
     } as AgentErrorEvent;

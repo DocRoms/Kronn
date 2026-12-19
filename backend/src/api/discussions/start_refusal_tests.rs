@@ -734,3 +734,83 @@ fn a_quota_card_quotes_the_provider_and_names_the_way_out() {
     assert!(!summary.contains("UTC"), "{summary}");
     assert!(unannounced["retry_dispatch_id"].is_null());
 }
+
+/// A start no model would make offers no model change; a card about the model
+/// still does, and an older card without the field keeps it.
+#[test]
+fn only_a_card_a_model_change_could_fix_offers_one() {
+    use crate::models::CatalogReasonCode as C;
+    let refused = |code| {
+        let mut failure = failure(ModelUnavailableReason::ProviderError, "check_runtime");
+        failure.detail_code = Some(code);
+        payload(&preflight_refusal_card(
+            "s",
+            ModelTier::Default,
+            &failure,
+            None,
+        ))
+    };
+    let agent = || "OpenCode".to_string();
+    let unreachable = StartRefusal {
+        reason: UnreachableReason::Dns,
+        checked_at: Utc::now(),
+    };
+    for (what, card) in [
+        (
+            "native",
+            refused(C::NativeFullAccessRequired { agent: agent() }),
+        ),
+        ("off", refused(C::AgentTurnedOff { agent: agent() })),
+        ("missing", refused(C::AgentCliMissing { agent: agent() })),
+        (
+            "vpn",
+            payload(&unreachable_card(
+                "LiteLlm",
+                "en",
+                ModelTier::Default,
+                &unreachable,
+                None,
+            )),
+        ),
+        (
+            "level",
+            payload(&level_refusal_card(
+                LevelRefusal::OverKronnData,
+                "fr",
+                ModelTier::Default,
+                None,
+            )),
+        ),
+        (
+            "unread",
+            payload(&level_refusal_card(
+                LevelRefusal::Unread,
+                "en",
+                ModelTier::Default,
+                Some("job-1"),
+            )),
+        ),
+    ] {
+        assert_eq!(card["model_change"], false, "{what}: {card}");
+        assert_eq!(
+            card["retry_dispatch_id"].is_string(),
+            what == "unread",
+            "{what}"
+        );
+    }
+    let denied = failure(ModelUnavailableReason::AccessDenied, "choose_another_model");
+    let model = payload(&preflight_refusal_card(
+        "s",
+        ModelTier::Default,
+        &denied,
+        None,
+    ));
+    assert_eq!(model["model_change"], true, "{model}");
+    let silent = payload(&unexplained_end_card(
+        "en",
+        "no reply",
+        ModelTier::Default,
+        Some("job-2"),
+    ));
+    assert_eq!(silent["model_change"], true, "{silent}");
+}

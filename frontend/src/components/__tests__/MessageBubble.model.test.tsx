@@ -93,6 +93,13 @@ describe('MessageBubble — per-message model', () => {
     expect(provenance.getAttribute('title')).toBe('disc.attemptedModel');
   });
 
+  it('names the attempted agent as the interface does, not by its wire name', () => {
+    renderBubble({ role: 'System', content: 'Erreur: refused', agent_type: 'ClaudeCode', model: null });
+
+    const provenance = screen.getByTestId('disc-msg-attempted-model');
+    expect(provenance.textContent).toBe('· Claude Code');
+  });
+
   it('keeps legacy System failures quiet when no provenance was recorded', () => {
     renderBubble({
       role: 'System',

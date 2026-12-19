@@ -40,6 +40,8 @@ import { QuickExecActivationCard } from './QuickExecActivation';
 import { parseActivationCard } from '../lib/activationCard';
 import { parseFallbackNotice } from '../lib/fallbackNotice';
 import { FallbackNoticeLine } from './FallbackNoticeLine';
+import { parseScopeNote } from '../lib/scopeNote';
+import { ScopeNoteLine } from './ScopeNoteLine';
 import { parsePlanningProposal } from '../lib/planningProposal';
 import { MermaidDiagram } from './MermaidDiagram';
 import remarkGfm from 'remark-gfm';
@@ -394,19 +396,6 @@ export interface MessageBubbleProps {
   t: (key: string, ...args: (string | number)[]) => string;
 }
 
-// Only shorten the standard human grant when every listed agent can edit.
-// Keep denials, unfamiliar receipts and agent-authored text in full.
-function grantedCodeAccess(msg: DiscussionMessage) {
-  if (msg.role !== 'System' || !msg.id.startsWith('scope-grant:')) return null;
-  const prefix = "[kronn-scope: human granted code (the agent edits its checkout like its own, and the room may run task workers there with that project's credentials) access to ";
-  if (!msg.content.startsWith(prefix) || !msg.content.endsWith(']')) return null;
-  const parts = msg.content.slice(prefix.length, -1).split(" — credentials and API configs stay this room's own project's. Who edits it now: ");
-  if (parts.length !== 2 || !parts[0]) return null;
-  const editors = parts[1].split('; ');
-  if (!editors.every(entry => /^[a-zA-Z0-9 ]+ yes$/.test(entry))) return null;
-  return { project: parts[0], agents: editors.map(entry => entry.slice(0, -4)).join(', ') };
-}
-
 export const MessageBubble = memo(function MessageBubble(props: MessageBubbleProps) {
   const { msg, workflowStep, isLastUser, isLastAgent, isEditing, isCopied, isTtsActive, ttsState: tts, isExpandedSummary,
     prevUserTs, defaultAgent, defaultAgentAlias, targetConnectionAliases = {}, summaryCache, language, sending, editingText, hasFullAccess, fullAccessMigrated = false,
@@ -484,6 +473,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       tier,
       retry_dispatch_id: null,
       retried: false,
+      model_change: true,
     };
   }, [msg.role, msg.content, msg.agent_type, msg.model, msg.model_tier, t]);
   const rawVisibleContent = isUser
@@ -701,7 +691,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   // transcript. Distinct visual treatment from regular System messages
   // (which carry summary-cache notices or errors) so the user
   // recognises tool activity at a glance.
-  const grant = grantedCodeAccess(msg);
+  // KT-2542 — an access note Kronn wrote, worded in the interface's language.
+  const scopeNote = parseScopeNote(msg);
   const isKronnTool = msg.role === 'System' && msg.content.startsWith('[kronn-internal:');
   const isKronnPlanning = msg.role === 'System' && msg.content.startsWith('[kronn-planning:');
   const activationCard = msg.role === 'System' ? parseActivationCard(msg.content) : null;
@@ -1063,7 +1054,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     data-testid="disc-msg-attempted-model"
                     title={msg.model ? t('disc.attemptedModel', msg.model) : undefined}
                   >
-                    · {msg.agent_type ?? defaultAgent}
+                    · {errorAgentType === defaultAgent && defaultAgentAlias ? defaultAgentAlias : AGENT_LABELS[errorAgentType] ?? errorAgentType}
                     {msg.model ? ` · ${msg.model}` : ''}
                   </span>
                 )}
@@ -1174,14 +1165,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
           // the markdown render — we don't want a second copy of
           // `[kronn-internal: ...]` rendered as raw text below.
           null
-        ) : grant ? (
-          <details>
-            <summary className="cursor-pointer">
-              <strong>{grant.project}</strong> · {t('disc.codeAccessGranted')} · {grant.agents}
-            </summary>
-            <p>{t('disc.codeAccessScope')}</p>
-            <p>{msg.content}</p>
-          </details>
+        ) : scopeNote ? (
+          <ScopeNoteLine note={scopeNote} />
         ) : fallbackNotice ? (
           <FallbackNoticeLine notice={fallbackNotice} />
         ) : activationCard ? (
@@ -1444,7 +1429,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             {retryDispatchId && modelError.retried && (
               <span className="disc-auth-error-hint">{t('disc.agentRetryQueued')}</span>
             )}
-            <button
+            {modelError.model_change && <button
               className="disc-scan-btn"
               style={{ fontSize: 11, padding: '5px 12px' }}
               // A new tab gets the section's address; the tier to point at is
@@ -1461,7 +1446,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             >
               <Settings size={11} />
               {t('disc.changeTierModel', t(`disc.tier.${modelError.tier}`))}
-            </button>
+            </button>}
             {modelError.status !== null && (
               <span className="disc-auth-error-hint">
                 {t('disc.modelErrorHint', modelError.status)}

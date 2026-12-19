@@ -64,8 +64,17 @@ fn stamp(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
+/// What a card blames. A start Kronn refused would refuse any model, so its
+/// card offers no model change (`model_change`; missing on older cards).
+#[derive(Clone, Copy, PartialEq)]
+enum CardKind {
+    Model,
+    Agent,
+    Refusal,
+}
+
 fn card(
-    kind: &str,
+    kind: CardKind,
     status: Option<u16>,
     summary: &str,
     detail: &str,
@@ -74,7 +83,8 @@ fn card(
     context: Option<serde_json::Value>,
 ) -> String {
     let mut payload = serde_json::json!({
-        "kind": kind,
+        "kind": if kind == CardKind::Model { "model_error" } else { "agent_error" },
+        "model_change": kind != CardKind::Refusal,
         "status": status,
         "summary": summary,
         "detail": detail,
@@ -166,7 +176,7 @@ pub fn unreachable_card(
         refusal.checked_at.to_rfc3339()
     );
     card(
-        "agent_error",
+        CardKind::Refusal,
         None,
         &summary,
         &detail,
@@ -318,12 +328,23 @@ pub fn preflight_refusal_card(
     failure: &CatalogPreflightFailure,
     retry_dispatch_id: Option<&str>,
 ) -> String {
+    use crate::models::CatalogReasonCode as C;
     use ModelUnavailableReason as R;
-    let kind = match failure.reason {
-        R::AccessDenied | R::NotFound | R::Disappeared | R::Unsupported | R::InvalidCatalog => {
-            "model_error"
-        }
-        R::AuthRequired | R::Timeout | R::CliMissing | R::ProviderError => "agent_error",
+    let kind = match (failure.reason, &failure.detail_code) {
+        // The agent itself cannot start here: no model would.
+        (
+            _,
+            Some(
+                C::AgentCliMissing { .. }
+                | C::AgentTurnedOff { .. }
+                | C::NativeFullAccessRequired { .. },
+            ),
+        ) => CardKind::Refusal,
+        (
+            R::AccessDenied | R::NotFound | R::Disappeared | R::Unsupported | R::InvalidCatalog,
+            _,
+        ) => CardKind::Model,
+        (R::AuthRequired | R::Timeout | R::CliMissing | R::ProviderError, _) => CardKind::Agent,
     };
     card(
         kind,
@@ -386,7 +407,7 @@ pub fn prompt_too_large_card(
         ),
     };
     card(
-        "agent_error",
+        CardKind::Agent,
         status,
         &summary,
         detail,
@@ -419,7 +440,7 @@ pub fn unexplained_end_card(
         ),
     };
     card(
-        "agent_error",
+        CardKind::Agent,
         None,
         &summary,
         reason,
@@ -470,7 +491,7 @@ pub fn quota_exhausted_card(
         ),
     };
     card(
-        "agent_error",
+        CardKind::Agent,
         None,
         &summary,
         provider_message,
@@ -522,7 +543,7 @@ pub fn level_refusal_card(
     retry_dispatch_id: Option<&str>,
 ) -> String {
     card(
-        "agent_error",
+        CardKind::Refusal,
         None,
         refusal.summary(language),
         refusal.diagnostic(),

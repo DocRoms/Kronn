@@ -1207,6 +1207,24 @@ describe('MessageBubble — inline CTAs', () => {
     expect(screen.queryByText('disc.retryAgent')).not.toBeInTheDocument();
   });
 
+  it('offers no model change on a start no model would lift, and keeps its retry', () => {
+    const onRetryAgentDispatch = vi.fn();
+    const card = {
+      kind: 'agent_error', status: null, summary: 'refused', detail: 'over the data folder',
+      tier: 'default', retry_dispatch_id: 'job-level', retried: false,
+    };
+    const content = '[kronn:agent-error]\n' + JSON.stringify({ ...card, model_change: false });
+    renderBubble(makeMessage({ role: 'System', content, agent_type: 'ClaudeCode' }), {
+      onRetryAgentDispatch,
+    });
+
+    expect(screen.queryByText('disc.changeTierModel')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('disc.retryAgent'));
+    expect(onRetryAgentDispatch).toHaveBeenCalledWith('job-level', 'ClaudeCode');
+    // A card stored before the field existed keeps the model change.
+    expect(parseModelErrorEvent('[kronn:agent-error]\n' + JSON.stringify(card))?.model_change).toBe(true);
+  });
+
   it('rejects malformed model-error events instead of hiding their raw content', () => {
     expect(parseModelErrorEvent('[kronn:model-error]\n{"status":404}')).toBeNull();
     expect(parseModelErrorEvent('ordinary system error')).toBeNull();

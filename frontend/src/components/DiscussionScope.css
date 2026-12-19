@@ -153,6 +153,15 @@
   background: var(--kr-status-success);
 }
 
+/* KT-2451 — the agents that edit a project opened in Lecture anyway: no title. */
+.disc-scope-read-agents ul {
+  margin-top: 0;
+}
+
+.disc-scope-agents li[data-read] .disc-scope-agent-dot {
+  background: var(--kr-status-warning);
+}
+
 .disc-scope-agent-link {
   color: var(--kr-accent);
 }
@@ -189,4 +198,17 @@
 .disc-scope-journal ul {
   margin: var(--kr-space-1) 0 0;
   padding-inline-start: var(--kr-space-4);
+}
+
+/* At Accès complet, the projects opened for a lower level, folded under a title. */
+.disc-scope-saved > summary {
+  cursor: pointer;
+  width: fit-content;
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  color: var(--kr-text-primary);
+}
+
+.disc-scope-saved > .disc-scope-list {
+  margin-top: var(--kr-space-2);
 }

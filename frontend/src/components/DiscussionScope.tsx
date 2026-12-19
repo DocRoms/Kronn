@@ -204,11 +204,16 @@ function ReadAccess({ access, t }: { access: RoomAgentCodeAccess[]; t: T }) {
   const writers = access.filter(each => each.read !== 'reads');
   if (writers.length === 0) return null;
   return (
-    <ul className="disc-scope-reason disc-scope-read-agents" data-testid="disc-scope-read-agents">
-      {writers.map(({ agent, read }) => (
-        <li key={agent} data-read={read}>{t(`access.projects.readEdit.${read}`, AGENT_LABELS[agent] ?? agent)}</li>
-      ))}
-    </ul>
+    <div className="disc-scope-agents disc-scope-read-agents" data-testid="disc-scope-read-agents">
+      <ul>
+        {writers.map(({ agent, read }) => (
+          <li key={agent} data-read={read}>
+            <span className="disc-scope-agent-dot" aria-hidden="true" />
+            <span>{t(`access.projects.readEdit.${read}`, AGENT_LABELS[agent] ?? agent)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -380,7 +385,7 @@ export function DiscussionScopeSection({
         <p className="disc-scope-title">{t('access.projects.full')}</p>
         <p className="disc-scope-hint">{t('access.projects.fullHint')}</p>
         {grants.length > 0 && (
-          <details>
+          <details className="disc-scope-saved">
             <summary>{t('access.projects.saved')}</summary>
             {lines}
           </details>
