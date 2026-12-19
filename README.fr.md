@@ -32,7 +32,7 @@ Pilote tes agents de code (Claude Code, Codex, Gemini CLI, OpenCode…), tes mod
 
 ## Nouveautés de la 0.15.4
 
-- **Une discussion pour plusieurs dépôts.** Confie l’API à un agent et le front à un autre. L’accès complet s’applique à tous les dépôts de la discussion. En quittant ce mode, tu retrouves les droits précédents.
+- **Un ticket, plusieurs dépôts.** Confie à une même discussion l’API et son front. L’accès complet s’applique à tous les dépôts de la discussion, et en quittant ce mode, tu retrouves les droits précédents. Chaque dépôt a son propre worker, chaque livraison est relue et, après ta confirmation, Kronn pousse chaque branche et ouvre une pull request par dépôt sur GitHub ou GitLab.
 - **Le détail du travail de chaque agent.** Sous chaque réponse, ouvre « Détails » pour voir les outils appelés, les durées et les erreurs enregistrées. Compare la consommation de tokens et les coûts disponibles par agent, de la journée à l’historique complet.
 - **Des relances sans repartir de zéro.** Si un agent répète la même demande de création pendant une exécution, Kronn réutilise l’Artifact nommé automatiquement. Pour une image ou une vidéo, tu retrouves le modèle et les réglages d’origine. Si le modèle a disparu, tu peux choisir son remplaçant.
 
@@ -40,7 +40,7 @@ Pilote tes agents de code (Claude Code, Codex, Gemini CLI, OpenCode…), tes mod
 
 > Lis la section 0.15.4 du fichier `CHANGELOG.md` de Kronn et examine ma façon de travailler sur mes dépôts, y compris les tâches récurrentes que je n’ai pas encore confiées à Kronn. Choisis un workflow où une étape déterministe pourrait remplacer des appels répétés au modèle. Montre-moi où un agent reste utile, comment vérifier le résultat et comment comparer les tokens consommés avant et après. Distingue les mesures des estimations. Propose-moi le changement avant de modifier quoi que ce soit.
 
-[Journal complet des modifications](CHANGELOG.md#0154)
+[Journal complet des modifications](CHANGELOG.md#0154---2026-12-20)
 
 ## Un workflow, n'importe quel moteur
 

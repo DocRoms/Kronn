@@ -32,7 +32,7 @@ Run your coding agents (Claude Code, Codex, Gemini CLI, OpenCode…), local mode
 
 ## What's new in 0.15.4
 
-- **One discussion across repositories.** Ask one agent to change an API and another to update its frontend. Full access applies to every repository in the discussion. Switch back to restore the previous permissions.
+- **One ticket, several repositories.** Ask one room to change an API and its frontend. Full access applies to every repository in the discussion, and switching back restores the previous permissions. Each repository gets its own task worker, each delivery is reviewed, and once you confirm, Kronn pushes each branch and opens one pull request per repository on GitHub or GitLab.
 - **See what each agent did.** Open Details under a reply to inspect tool calls, durations and recorded errors. Review token usage and available costs by agent, from one day to the entire history.
 - **Retry without starting over.** A repeated Artifact creation request in the same agent run reuses the automatically named Artifact. A media retry restores the original model and settings, or asks you to choose a replacement if the model is gone.
 
@@ -40,7 +40,7 @@ Run your coding agents (Claude Code, Codex, Gemini CLI, OpenCode…), local mode
 
 > Read the 0.15.4 section of Kronn’s `CHANGELOG.md` and review how I work across my repositories, including recurring tasks I haven’t moved into Kronn yet. Pick one workflow where a deterministic step could replace repeated model calls. Show which steps still need an agent, how to verify the result, and how to compare token usage before and after. Distinguish measurements from estimates. Propose the change before editing anything.
 
-[Full changelog](CHANGELOG.md#0154)
+[Full changelog](CHANGELOG.md#0154---2026-12-20)
 
 ## One workflow, any engine
 

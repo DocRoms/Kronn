@@ -15,7 +15,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 - Inspect tool calls and recorded failures under each reply. Compare agent token
   usage and available costs over a day, week, month, year or all time.
 - Retry media generation with the original model and settings. See the
-  [0.15.4 release notes](../CHANGELOG.md#0154) and the
+  [0.15.4 release notes](../CHANGELOG.md#0154---2026-12-20) and the
   [workflow review prompt](../README.md#whats-new-in-0154).
 
 ## Earlier releases
