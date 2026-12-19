@@ -48,6 +48,14 @@ describe('ScopeNoteLine', () => {
     expect(line.querySelector('summary')).toHaveTextContent('atelier-demo · Write access granted · by human · Claude Code, Codex');
   });
 
+  it('words a request around the agent\'s own reason', async () => {
+    await renderIn('fr', parsed('scope-request:4', '@agent asks for read access to “archive-demo”: Relire les anciens formulaires. — waiting for a human'));
+    const line = screen.getByTestId('scope-note');
+    expect(line).toHaveTextContent("« archive-demo » · Accès en lecture demandé · par @agent · en attente d'un humain");
+    expect(line).toHaveTextContent('Relire les anciens formulaires.');
+    expect(line.textContent).not.toMatch(/asks for|waiting/);
+  });
+
   it('words a declined request', async () => {
     await renderIn('en', decline);
     expect(screen.getByTestId('scope-note')).toHaveTextContent('« atelier-demo » · Request declined · by Camille');

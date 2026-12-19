@@ -43,6 +43,11 @@ describe('parseScopeNote', () => {
       .toEqual({ kind: 'decline', actor: { kind: 'name', name: 'Camille' }, name: 'atelier-demo' });
   });
 
+  it('reads a request, keeping the agent\'s own words as written', () => {
+    expect(parseScopeNote(note('scope-request:11', '@ClaudeCode asks for code access to “registre”: lire “a”: b — waiting for a human')))
+      .toEqual({ kind: 'request', by: '@ClaudeCode', access: 'code', name: 'registre', reason: 'lire “a”: b' });
+  });
+
   it('leaves alone what Kronn did not write word for word', () => {
     expect(parseScopeNote(note('scope-grant:7', `human granted ${CODE} access to atelier-demo${OWN}. Who edits it now: Codex no, read-only`))).toBeNull();
     expect(parseScopeNote(note('scope-request:8', 'Claude Code asks for read access to atelier-demo'))).toBeNull();

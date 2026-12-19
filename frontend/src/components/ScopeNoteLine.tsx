@@ -1,7 +1,7 @@
-// KT-2542 — a room's access note (a project opened or removed, a request
-// declined) in the interface's language, from the note Kronn stored in English.
+// KT-2542 — a room's access note (a project opened, asked for or removed, a
+// request declined) in the interface's language, from the note Kronn stored in English.
 import { useT } from '../lib/I18nContext';
-import type { ScopeActor, ScopeAgent, ScopeGrantAccess, ScopeNote, ScopeTarget } from '../lib/scopeNote';
+import type { ScopeActor, ScopeAgent, ScopeGrantAccess, ScopeNote, ScopeRequestAccess, ScopeTarget } from '../lib/scopeNote';
 import './ScopeNoteLine.css';
 
 type T = (key: string, ...args: (string | number)[]) => string;
@@ -22,6 +22,11 @@ function grantedText(t: T, access: ScopeGrantAccess) {
   return access === 'plan' ? t('disc.scopeNote.grantedPlan') : t('disc.codeAccessGranted');
 }
 
+function requestedText(t: T, access: ScopeRequestAccess) {
+  if (access === 'read') return t('disc.scopeNote.requestedRead');
+  return access === 'plan' ? t('disc.scopeNote.requestedPlan') : t('disc.scopeNote.requestedCode');
+}
+
 function credentialsText(t: T, access: ScopeGrantAccess) {
   if (access === 'write') return t('disc.scopeNote.noCredentials');
   return access === 'code' ? t('disc.codeAccessScope') : t('disc.scopeNote.ownCredentials');
@@ -38,6 +43,17 @@ function AgentLine({ agent, t }: { agent: ScopeAgent; t: T }) {
 
 export function ScopeNoteLine({ note }: { note: ScopeNote }) {
   const { t } = useT();
+  // The agent's name, the project it named and its reason stay as it wrote them.
+  if (note.kind === 'request') {
+    return (
+      <div className="disc-scope-note" data-testid="scope-note" data-kind="request">
+        <p>
+          <strong>« {note.name} »</strong> · {requestedText(t, note.access)} · {t('disc.scopeNote.by', note.by)} · {t('disc.scopeNote.waiting')}
+        </p>
+        <p>{note.reason}</p>
+      </div>
+    );
+  }
   const by = actorText(t, note.actor);
   if (note.kind === 'decline') {
     return (

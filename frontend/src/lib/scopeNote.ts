@@ -1,5 +1,5 @@
 // KT-2542 — the `[kronn-scope: …]` notes Kronn writes in a room when a project
-// is opened, removed or a request declined, read back so the thread words them
+// is opened, asked for, removed or a request declined, read back so the thread words them
 // in the interface's language. The stored English stays: agents read it. A note
 // this parser does not recognise word for word is shown as written.
 import type { CodeEdit, DiscussionMessage } from '../types/generated';
@@ -17,8 +17,12 @@ export interface ScopeAgent { label: string; edit: CodeEdit | null }
 /** `write` is the general resources' grant, `code` a project's. */
 export type ScopeGrantAccess = 'read' | 'plan' | 'code' | 'write';
 
+/** What an agent asks for, in its own words: `by`, `name` and `reason` stay as written. */
+export type ScopeRequestAccess = 'read' | 'plan' | 'code';
+
 export type ScopeNote =
   | { kind: 'grant'; actor: ScopeActor; access: ScopeGrantAccess; target: ScopeTarget; agents: ScopeAgent[] }
+  | { kind: 'request'; by: string; access: ScopeRequestAccess; name: string; reason: string }
   | { kind: 'revoke'; actor: ScopeActor; target: ScopeTarget }
   | { kind: 'decline'; actor: ScopeActor; name: string };
 
@@ -136,6 +140,12 @@ export function parseScopeNote(msg: Pick<DiscussionMessage, 'role' | 'id' | 'con
     const actor = at > 0 ? actorOf(body.slice(0, at)) : null;
     const target = at > 0 ? targetOf(body.slice(at + " revoked this room's access to ".length)) : null;
     return actor && target ? { kind: 'revoke', actor, target } : null;
+  }
+  if (msg.id.startsWith('scope-request:')) {
+    const request = /^(.+?) asks for (read|plan|code) access to “(.+?)”: ([\s\S]*) — waiting for a human$/.exec(body);
+    return request
+      ? { kind: 'request', by: request[1], access: request[2] as ScopeRequestAccess, name: request[3], reason: request[4] }
+      : null;
   }
   if (msg.id.startsWith('scope-decline:')) {
     const decline = /^(.+?) declined the access request to “(.+)”$/s.exec(body);
