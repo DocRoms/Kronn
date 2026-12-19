@@ -99,6 +99,8 @@ mod anti_hallu_verify_outcomes;
 mod api_access_policy_scope;
 #[path = "api_tests.rs"]
 mod api_tests;
+#[path = "bridge_restart_room_binding_e2e.rs"]
+mod bridge_restart_room_binding_e2e;
 #[path = "bridge_token_effect_log.rs"]
 mod bridge_token_effect_log;
 #[path = "bridge_token_launch.rs"]
@@ -117,6 +119,20 @@ mod discussion_target_model;
 mod http_model_resolution;
 #[path = "http_probe_catalog.rs"]
 mod http_probe_catalog;
+#[path = "kt2451_ancestor_rename.rs"]
+mod kt2451_ancestor_rename;
+#[path = "kt2451_claude_instruction_rules.rs"]
+mod kt2451_claude_instruction_rules;
+#[path = "kt2451_codex_temp_roots.rs"]
+mod kt2451_codex_temp_roots;
+#[path = "kt2451_opencode_full_only.rs"]
+mod kt2451_opencode_full_only;
+#[path = "kt2451_refusal_reach.rs"]
+mod kt2451_refusal_reach;
+#[path = "kt2451_typed_refusals.rs"]
+mod kt2451_typed_refusals;
+#[path = "kt2451_vault_guard_shells.rs"]
+mod kt2451_vault_guard_shells;
 #[path = "kt619_authority_review.rs"]
 mod kt619_authority_review;
 #[path = "kt619_credential_routes.rs"]
@@ -135,6 +151,16 @@ mod no_real_agent_cli;
 mod ollama_model_catalog;
 #[path = "orchestration_handoff_e2e.rs"]
 mod orchestration_handoff_e2e;
+#[path = "plugin_args_masking.rs"]
+mod plugin_args_masking;
+#[path = "plugin_launch_proof.rs"]
+mod plugin_launch_proof;
+#[path = "plugin_launch_review.rs"]
+mod plugin_launch_review;
+#[path = "plugin_launch_round3.rs"]
+mod plugin_launch_round3;
+#[path = "plugin_launch_round4.rs"]
+mod plugin_launch_round4;
 #[path = "power_guard_orphan.rs"]
 mod power_guard_orphan;
 #[path = "quick_exec_agent_activation.rs"]

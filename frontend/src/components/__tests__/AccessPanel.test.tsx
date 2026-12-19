@@ -1,7 +1,7 @@
 // KT-2185 — one « Accès » view for a room and a workflow: an intro, the level
 // the agents run at, then the projects opened to it.
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
@@ -40,6 +40,8 @@ describe('AccessPanel', () => {
     const projects = await within(panel).findByTestId('disc-scope-section');
     expect(control.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(trustApi.get).toHaveBeenCalledWith('room', 'd-1');
+    // KT-2451 — an agent line's « Accès › Niveau » link leads to this section.
+    expect(panel.querySelector('#access-panel-level')?.contains(control)).toBe(true);
     // The journal of every access change sits under both sections.
     const journal = within(panel).getByTestId('access-panel-journal');
     expect(journal.getAttribute('href')).toContain('settings-trust');
@@ -56,5 +58,21 @@ describe('AccessPanel', () => {
     const projects = within(panel).getByTestId('workflow-scope-editor');
     expect(control.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(trustApi.get).toHaveBeenCalledWith('workflow', 'wf-1');
+  });
+
+  it('scrolls to the journal when its Settings section is on the page, instead of loading Configuration', async () => {
+    vi.mocked(trustApi.get).mockResolvedValue(view('workflow', 'wf-1') as never);
+    const section = document.createElement('div');
+    section.id = 'settings-trust';
+    section.scrollIntoView = vi.fn();
+    document.body.appendChild(section);
+    try {
+      render(<AccessPanel subject={{ kind: 'workflow', workflowId: 'wf-1', ownProjectId: null }} projects={[]} toast={vi.fn()} />);
+      await screen.findByTestId('access-control-workflow');
+      fireEvent.click(screen.getByTestId('access-panel-journal'));
+      expect(section.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    } finally {
+      section.remove();
+    }
   });
 });

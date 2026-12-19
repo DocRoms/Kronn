@@ -266,17 +266,34 @@ describe('constants', () => {
       expect(isAgentRestricted(access, 'ClaudeCode', codexFull)).toBe(true);
     });
 
+    // KT-2451 — Codex's sandbox does not run in a container: nothing holds it there.
+    it('never calls Codex under Docker held back, at any level', () => {
+      for (const level of ['standard', 'trusted', 'full'] as const) {
+        expect(isAgentRestricted(access, 'Codex', view(level), true)).toBe(false);
+      }
+      expect(isAgentRestricted(access, 'ClaudeCode', view('standard'), true)).toBe(true);
+      expect(isAgentRestricted(access, 'Codex', view('standard'), false)).toBe(true);
+    });
+
     it('claims nothing for Claude Code or Codex before the level is read', () => {
       expect(isAgentRestricted(access, 'ClaudeCode')).toBe(false);
       expect(isAgentRestricted(access, 'ClaudeCode', null)).toBe(false);
     });
 
-    it('reads a native agent from its enable, whatever the level', () => {
-      expect(isAgentRestricted({ open_code: { full_access: true } } as never, 'OpenCode', view('standard'))).toBe(false);
-      expect(isAgentRestricted({ open_code: { full_access: false } } as never, 'OpenCode', view('full'))).toBe(true);
-      expect(isAgentRestricted({ open_code: { full_access: false, native_enabled: true } } as never, 'OpenCode')).toBe(false);
-      expect(isAgentRestricted(undefined, 'OpenCode')).toBe(false);
-    });
+    // KT-2451 — a native agent runs only once enabled, and only at Accès complet.
+    it.each([['OpenCode', 'open_code'], ['GeminiCli', 'gemini_cli']] as const)(
+      'holds %s back until it is enabled, and below Accès complet',
+      (agentType, key) => {
+        const enabled = { [key]: { full_access: true } } as never;
+        expect(isAgentRestricted(enabled, agentType, view('standard'))).toBe(true);
+        expect(isAgentRestricted(enabled, agentType, view('trusted'))).toBe(true);
+        expect(isAgentRestricted(enabled, agentType, view('full'))).toBe(false);
+        expect(isAgentRestricted(enabled, agentType, view('standard', [{ agent: agentType, level: 'full', source: 'instance', exception: true, migrated: false }]))).toBe(false);
+        expect(isAgentRestricted({ [key]: { full_access: false } } as never, agentType, view('full'))).toBe(true);
+        expect(isAgentRestricted({ [key]: { full_access: false, native_enabled: true } } as never, agentType)).toBe(false);
+        expect(isAgentRestricted(undefined, agentType)).toBe(false);
+      },
+    );
 
     it.each(['OpenCode', 'Vibe', 'CopilotCli', 'GeminiCli', 'Kiro'] as const)(
       'warns for %s, a native agent that needs its enable to run',

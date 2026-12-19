@@ -92,6 +92,13 @@ describe('TrustSection — Accès par défaut', () => {
     expect(screen.getByTestId('trust-need-proof-link').getAttribute('href')).toBe('/config/security#settings-authenticator');
   });
 
+  // KT-2451 — without an authenticator, an agent's shell can read the export over raw loopback.
+  it('says plainly that an agent can read the secrets through the local API while no authenticator is enrolled', async () => {
+    trustMock.instance.mockResolvedValue(instance(true, []));
+    render(<TrustSection />);
+    expect((await screen.findByTestId('trust-local-api-secrets')).textContent).toBe('access.default.localApiSecrets');
+  });
+
   it('dates the access log in the interface locale, under a sub-heading', async () => {
     const at = '2026-11-28T09:12:00Z';
     trustMock.instance.mockResolvedValue(instance(true, []));
@@ -111,6 +118,7 @@ describe('TrustSection — Accès par défaut', () => {
     await screen.findByTestId('access-control-instance');
     await waitFor(() => expect(trustMock.overview).toHaveBeenCalled());
     expect(screen.queryByTestId('trust-need-proof')).toBeNull();
+    expect(screen.queryByTestId('trust-local-api-secrets')).toBeNull();
   });
 });
 

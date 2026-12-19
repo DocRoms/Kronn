@@ -941,7 +941,7 @@ fn nearest_repository(path: &Path) -> PathBuf {
 /// `base` (a `..` is refused), then the nearest existing ancestor canonicalised, which
 /// catches symlink escapes while still naming a file not created yet below a
 /// real directory. Any ambiguity is `None`, which callers refuse.
-pub(crate) fn resolve_location(base: &Path, candidate: &Path) -> Option<PathBuf> {
+pub fn resolve_location(base: &Path, candidate: &Path) -> Option<PathBuf> {
     fn normalize(path: &Path) -> PathBuf {
         let mut out = PathBuf::new();
         for component in path.components() {
@@ -1060,8 +1060,8 @@ fn refusal_message(
             "Use a tool that reports its file paths, or ask the user to do this step.",
         ),
         Refusal::NoFullAccess => (
-            "full access is off for this agent, which allows only reads, searches and Kronn's own tools",
-            "The user can turn on full access for this agent in Kronn's agent settings.",
+            "this agent runs below Full access, which allows only reads, searches and Kronn's own tools",
+            "The user can raise its level to Full access (Access › Level) in the discussion or workflow.",
         ),
     };
     format!(
@@ -1969,7 +1969,7 @@ mod tests {
             )),
             "allow_once"
         );
-        // An unscoped session without full access names the setting to change.
+        // An unscoped session below Full access names the level to raise.
         let broker = AcpPermissionBroker::new(false);
         let response = broker.permission_response(
             "session/request_permission",
@@ -1977,7 +1977,7 @@ mod tests {
         );
         assert_eq!(option_of(&response), "reject-once");
         assert!(
-            refusal_of(&response).contains("turn on full access"),
+            refusal_of(&response).contains("raise its level to Full access"),
             "{response}"
         );
         assert!(refusal_of(&response).contains("`execute`"), "{response}");
@@ -2165,6 +2165,15 @@ mod tests {
             ),
             selected("reject_once")
         );
+    }
+
+    /// KT-2451 — a native agent is raised by the level, not by a per-agent switch.
+    #[test]
+    fn a_refusal_below_full_access_points_at_the_level() {
+        let refusal = refusal_message(Refusal::NoFullAccess, Some("edit"), None, None, None);
+        assert!(refusal.contains("below Full access"), "{refusal}");
+        assert!(refusal.contains("(Access › Level)"), "{refusal}");
+        assert!(!refusal.contains("agent settings"), "{refusal}");
     }
 
     // ---- KT-2103: the room's roots, at Standard (Within) and Accès complet (Unlimited) ----

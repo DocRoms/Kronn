@@ -448,6 +448,31 @@ pub fn resolve_host_path(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// `resolve_host_path` for a path that may not exist yet: its deepest existing
+/// ancestor is mapped, and the rest is appended as written.
+pub fn resolve_host_path_deep(path: &str) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut head = Path::new(path);
+    loop {
+        let mapped = resolve_host_path(&head.to_string_lossy());
+        let parent = head
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        match (mapped.exists(), head.components().next_back(), parent) {
+            (false, Some(last), Some(parent)) => {
+                tail.push(last);
+                head = parent;
+            }
+            _ => {
+                return tail
+                    .into_iter()
+                    .rev()
+                    .fold(mapped, |acc, part| acc.join(part))
+            }
+        }
+    }
+}
+
 /// Describe whether Kronn can write project-local runtime files.
 ///
 /// Docker deliberately exposes the full host home read-only and overlays only
@@ -1094,6 +1119,30 @@ mod tests {
             Some(("/".to_string(), true))
         );
         assert_eq!(mount_at("", Path::new("/x")), None);
+    }
+
+    /// A folder that does not exist yet is mapped from its deepest existing
+    /// ancestor; the plain mapping keeps its host spelling.
+    #[test]
+    #[serial]
+    fn a_host_path_not_created_yet_maps_from_its_deepest_existing_folder() {
+        let mount = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(mount.path().join("data")).unwrap();
+        let saved = crate::core::child_env::var_os("KRONN_HOST_HOME");
+        crate::core::child_env::set_var("KRONN_HOST_HOME", "/home/u");
+        test_host_home_mount::set(Some(mount.path()));
+        let deep = resolve_host_path_deep("/home/u/data/new/project");
+        let plain = resolve_host_path("/home/u/data/new/project");
+        let existing = resolve_host_path_deep("/home/u/data");
+        test_host_home_mount::set(None);
+        match saved {
+            Some(value) => crate::core::child_env::set_var("KRONN_HOST_HOME", value),
+            None => crate::core::child_env::remove_var("KRONN_HOST_HOME"),
+        }
+        let mounted = mount.path().display().to_string();
+        assert_eq!(deep, PathBuf::from(format!("{mounted}/data/new/project")));
+        assert_eq!(plain, PathBuf::from("/home/u/data/new/project"));
+        assert_eq!(existing, PathBuf::from(format!("{mounted}/data")));
     }
 
     /// The Claude round-2 case: `/home/u` is a symlink to `/data/u`, so the

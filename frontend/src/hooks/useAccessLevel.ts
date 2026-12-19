@@ -11,7 +11,7 @@ export type AccessTarget =
   | { scope: 'workflow'; id: string };
 
 /** The event TrustLevel.tsx listens to as well, so both stay in step. */
-const CHANGED = 'kronn:trust-changed';
+export const ACCESS_LEVEL_CHANGED = 'kronn:trust-changed';
 
 export const ACCESS_LEVELS: readonly TrustLevel[] = ['standard', 'trusted', 'full'];
 export const ACCESS_RANK: Record<TrustLevel, number> = { standard: 0, trusted: 1, full: 2 };
@@ -22,7 +22,7 @@ export function accessLevelTone(level: TrustLevel): StatusTone {
   return level === 'trusted' ? 'info' : 'neutral';
 }
 
-export const announceAccessChange = () => window.dispatchEvent(new CustomEvent(CHANGED));
+export const announceAccessChange = () => window.dispatchEvent(new CustomEvent(ACCESS_LEVEL_CHANGED));
 
 function read(target: AccessTarget): Promise<TrustScopeView> {
   return target.scope === 'instance' ? trustApi.instance() : trustApi.get(target.scope, target.id);
@@ -42,8 +42,8 @@ export function useAccessLevel(target: AccessTarget) {
   }, [key]);
   useEffect(() => {
     refresh();
-    window.addEventListener(CHANGED, refresh);
-    return () => window.removeEventListener(CHANGED, refresh);
+    window.addEventListener(ACCESS_LEVEL_CHANGED, refresh);
+    return () => window.removeEventListener(ACCESS_LEVEL_CHANGED, refresh);
   }, [refresh]);
   return { view: loaded?.key === key ? loaded.view : null, refresh };
 }

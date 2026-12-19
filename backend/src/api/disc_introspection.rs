@@ -854,7 +854,44 @@ pub async fn generate_summary_on_demand(
     let external_http = connection
         .as_ref()
         .and_then(|connection| crate::http_transport::external_http_runtime(connection, tokens));
+    // KT-2451 — a native agent starts only at Accès complet: this project-less
+    // turn reads the room's level, as a room turn does.
+    let access = if runner::runs_only_at_full_access(&disc.agent) {
+        let (did, agent) = (disc.id.clone(), disc.agent.clone());
+        let level = state
+            .db
+            .with_read_conn(move |conn| {
+                crate::core::access_launch::room_level(conn, &did, &agent, false)
+            })
+            .await
+            .map_err(|e| format!("access level unreadable: {e}"))?;
+        let enabled = crate::core::config::saved_native_enabled(&disc.agent);
+        Some(crate::core::access_launch::discussion_access(
+            &disc.agent,
+            level,
+            enabled,
+            &[],
+        ))
+    } else {
+        None
+    };
+    let full_access = match &access {
+        Some(access) => access.confinement == crate::core::access::Confinement::None,
+        // Every other agent: unconfined only at the room's Accès complet, as a
+        // project-less room turn reads it, never at a switch left on.
+        None => {
+            let (did, agent) = (disc.id.clone(), disc.agent.clone());
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::core::access_launch::room_level(conn, &did, &agent, full_access)
+                })
+                .await
+                .is_ok_and(|level| level.0 == crate::models::TrustLevel::Full)
+        }
+    };
     let mut process = runner::start_agent_with_config(runner::AgentStartConfig {
+        access: access.as_ref(),
         mcp_context_override: Some(""),
         tier: ModelTier::Economy,
         ollama_context_overrides: Some(&ollama_context_overrides),
@@ -876,7 +913,13 @@ pub async fn generate_summary_on_demand(
         )
     })
     .await
-    .map_err(|e| format!("agent start failed: {}", e))?;
+    .map_err(|e| {
+        if e.starts_with(runner::NATIVE_FULL_ACCESS_REQUIRED) {
+            runner::native_refusal_in(&e, &disc.agent, &lang)
+        } else {
+            format!("agent start failed: {}", e)
+        }
+    })?;
 
     let mut out = String::new();
     let mut text_blocks = runner::TextBlockJoiner::default();

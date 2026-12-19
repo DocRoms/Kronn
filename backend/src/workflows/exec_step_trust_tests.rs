@@ -23,10 +23,12 @@ fn step(command: &str, args: &[&str], by_trust: bool) -> WorkflowStep {
 #[serial]
 fn only_a_step_a_level_approved_is_wrapped_in_the_sandbox() {
     let args = vec!["s3".to_string(), "ls".to_string()];
-    let (program, launch) = confined_for_level(&step("aws", &["s3", "ls"], false), "aws", &args);
+    let (program, launch) =
+        confined_for_level(&step("aws", &["s3", "ls"], false), "aws", &args).unwrap();
     assert_eq!((program.as_str(), &launch), ("aws", &args));
 
-    let (program, launch) = confined_for_level(&step("aws", &["s3", "ls"], true), "aws", &args);
+    let (program, launch) =
+        confined_for_level(&step("aws", &["s3", "ls"], true), "aws", &args).unwrap();
     assert_eq!(program, Mechanism::of_host().unwrap().launcher());
     assert_eq!(&launch[launch.len() - 3..], ["aws", "s3", "ls"]);
     assert!(launch.len() > 3, "the sandbox's own arguments come first");
@@ -42,15 +44,17 @@ fn a_level_approved_step_or_quick_exec_line_never_reaches_a_runtime_socket() {
         bubblewrap_args_closing, protected_dirs, runtime_channels, seatbelt_profile_closing,
     };
     let args = vec!["s3".to_string()];
-    let (_, step_launch) = confined_for_level(&step("aws", &["s3"], true), "aws", &args);
+    let (_, step_launch) = confined_for_level(&step("aws", &["s3"], true), "aws", &args).unwrap();
     let (_, line_launch) =
         confined_quick_exec_line(&step("aws", &["s3"], true), "aws", &args).unwrap();
     let closed = match Mechanism::of_host().unwrap() {
         Mechanism::Seatbelt => vec![
             "-p".to_string(),
-            seatbelt_profile_closing(&protected_dirs(), &runtime_channels()),
+            seatbelt_profile_closing(&protected_dirs(), &runtime_channels()).unwrap(),
         ],
-        Mechanism::Bubblewrap => bubblewrap_args_closing(&protected_dirs(), &runtime_channels()),
+        Mechanism::Bubblewrap => {
+            bubblewrap_args_closing(&protected_dirs(), &runtime_channels()).unwrap()
+        }
     };
     for launch in [&step_launch, &line_launch] {
         assert_eq!(launch[..closed.len()], closed[..]);
@@ -80,22 +84,27 @@ fn run_touch(marker: &std::path::Path, dir: &std::path::Path) -> StepOutcome {
 /// A host with no sandbox does not refuse a level's line: it runs, without the
 /// vault protection (the level was raised knowing it).
 #[test]
-#[serial]
 fn a_level_approved_step_runs_unconfined_when_the_host_has_no_sandbox() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = dir.path().join("ran");
-    set_test_unavailable(Some("no sandbox here"));
-    let (program, _) = confined_for_level(&step("touch", &[], true), "touch", &[]);
-    let result = run_touch(&marker, dir.path());
-    set_test_unavailable(None);
-    assert_eq!(program, "touch", "no launcher: nothing to wrap it in");
-    assert_eq!(
-        result.result.status,
-        RunStatus::Success,
-        "{}",
-        result.result.output
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "a_level_approved_step_runs_unconfined_when_the_host_has_no_sandbox",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let marker = dir.path().join("ran");
+            set_test_unavailable(Some("no sandbox here"));
+            let (program, _) = confined_for_level(&step("touch", &[], true), "touch", &[]).unwrap();
+            let result = run_touch(&marker, dir.path());
+            set_test_unavailable(None);
+            assert_eq!(program, "touch", "no launcher: nothing to wrap it in");
+            assert_eq!(
+                result.result.status,
+                RunStatus::Success,
+                "{}",
+                result.result.output
+            );
+            assert!(marker.exists(), "the step did not run");
+        },
     );
-    assert!(marker.exists(), "the step did not run");
 }
 
 /// KT-2212 (N-1) — a saved Quick Exec line a level approved fails closed at the
@@ -103,86 +112,98 @@ fn a_level_approved_step_runs_unconfined_when_the_host_has_no_sandbox() {
 /// earlier checks; the same line as an ordinary step keeps KT-1492 (it runs),
 /// and a human's Quick Exec line is not concerned.
 #[test]
-#[serial]
 fn a_level_approved_quick_exec_line_is_refused_at_the_spawn_without_a_sandbox() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let run_line = |marker: &std::path::Path, dir: &std::path::Path, by_trust: bool| {
-        let step = step("touch", &[marker.to_str().unwrap()], by_trust);
-        runtime.block_on(execute_quick_exec_line(
-            &step,
-            &["touch".to_string()],
-            dir.to_str().unwrap(),
-            &TemplateContext::new(),
-            MAX_COLLECT_OUTPUT_BYTES,
-            None,
-        ))
-    };
-    for unprotected in ["no sandbox here", "setting off"] {
-        let dir = tempfile::tempdir().unwrap();
-        let refused = dir.path().join("refused");
-        let step_marker = dir.path().join("step");
-        let human_marker = dir.path().join("human");
-        if unprotected == "setting off" {
-            crate::core::trust_sandbox::set_protect_vault(false);
-        } else {
-            set_test_unavailable(Some(unprotected));
-        }
-        let direct = confined_quick_exec_line(&step("touch", &[], true), "touch", &[]);
-        let by_level = run_line(&refused, dir.path(), true);
-        let as_step = run_touch(&step_marker, dir.path());
-        let by_human = run_line(&human_marker, dir.path(), false);
-        set_test_unavailable(None);
-        crate::core::trust_sandbox::set_protect_vault(true);
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "a_level_approved_quick_exec_line_is_refused_at_the_spawn_without_a_sandbox",
+        || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let run_line = |marker: &std::path::Path, dir: &std::path::Path, by_trust: bool| {
+                let step = step("touch", &[marker.to_str().unwrap()], by_trust);
+                runtime.block_on(execute_quick_exec_line(
+                    &step,
+                    &["touch".to_string()],
+                    dir.to_str().unwrap(),
+                    &TemplateContext::new(),
+                    MAX_COLLECT_OUTPUT_BYTES,
+                    None,
+                ))
+            };
+            for unprotected in ["no sandbox here", "setting off"] {
+                let dir = tempfile::tempdir().unwrap();
+                let refused = dir.path().join("refused");
+                let step_marker = dir.path().join("step");
+                let human_marker = dir.path().join("human");
+                if unprotected == "setting off" {
+                    crate::core::trust_sandbox::set_protect_vault(false);
+                } else {
+                    set_test_unavailable(Some(unprotected));
+                }
+                let direct = confined_quick_exec_line(&step("touch", &[], true), "touch", &[]);
+                let by_level = run_line(&refused, dir.path(), true);
+                let as_step = run_touch(&step_marker, dir.path());
+                let by_human = run_line(&human_marker, dir.path(), false);
+                set_test_unavailable(None);
+                crate::core::trust_sandbox::set_protect_vault(true);
 
-        let refusal = direct.expect_err(unprotected);
-        assert!(refusal.contains("none is active at launch"), "{refusal}");
-        assert_eq!(by_level.result.status, RunStatus::Failed, "{unprotected}");
-        assert!(
-            by_level.result.output.contains("vault sandbox"),
-            "{unprotected}: {}",
-            by_level.result.output
-        );
-        assert!(!refused.exists(), "{unprotected}: the line was started");
-        assert_eq!(as_step.result.status, RunStatus::Success, "{unprotected}");
-        assert!(step_marker.exists(), "{unprotected}: KT-1492 step changed");
-        assert_eq!(by_human.result.status, RunStatus::Success, "{unprotected}");
-        assert!(
-            human_marker.exists(),
-            "{unprotected}: a human's line refused"
-        );
-    }
-    // With a sandbox, the Quick Exec line is wrapped exactly as a step is.
-    let args = vec!["s3".to_string()];
-    let wrapped = confined_quick_exec_line(&step("aws", &["s3"], true), "aws", &args).unwrap();
-    assert_eq!(
-        wrapped,
-        confined_for_level(&step("aws", &["s3"], true), "aws", &args)
+                let refusal = direct.expect_err(unprotected);
+                assert!(refusal.contains("none is active at launch"), "{refusal}");
+                assert_eq!(by_level.result.status, RunStatus::Failed, "{unprotected}");
+                assert!(
+                    by_level.result.output.contains("vault sandbox"),
+                    "{unprotected}: {}",
+                    by_level.result.output
+                );
+                assert!(!refused.exists(), "{unprotected}: the line was started");
+                assert_eq!(as_step.result.status, RunStatus::Success, "{unprotected}");
+                assert!(step_marker.exists(), "{unprotected}: KT-1492 step changed");
+                assert_eq!(by_human.result.status, RunStatus::Success, "{unprotected}");
+                assert!(
+                    human_marker.exists(),
+                    "{unprotected}: a human's line refused"
+                );
+            }
+            // With a sandbox, the Quick Exec line is wrapped exactly as a step is.
+            let args = vec!["s3".to_string()];
+            let wrapped =
+                confined_quick_exec_line(&step("aws", &["s3"], true), "aws", &args).unwrap();
+            assert_eq!(
+                wrapped,
+                confined_for_level(&step("aws", &["s3"], true), "aws", &args).unwrap()
+            );
+            assert_ne!(wrapped.0, "aws");
+        },
     );
-    assert_ne!(wrapped.0, "aws");
 }
 
 /// "Protect the Kronn vault from agents" off: the owner's choice, the line runs
 /// as it would for a human.
 #[test]
-#[serial]
 fn a_level_approved_step_runs_unconfined_when_the_vault_protection_is_off() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = dir.path().join("ran");
-    crate::core::trust_sandbox::set_protect_vault(false);
-    let (program, launch) = confined_for_level(&step("touch", &[], true), "touch", &[]);
-    let result = run_touch(&marker, dir.path());
-    crate::core::trust_sandbox::set_protect_vault(true);
-    assert_eq!((program.as_str(), launch.len()), ("touch", 0));
-    assert_eq!(
-        result.result.status,
-        RunStatus::Success,
-        "{}",
-        result.result.output
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "a_level_approved_step_runs_unconfined_when_the_vault_protection_is_off",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let marker = dir.path().join("ran");
+            crate::core::trust_sandbox::set_protect_vault(false);
+            let (program, launch) =
+                confined_for_level(&step("touch", &[], true), "touch", &[]).unwrap();
+            let result = run_touch(&marker, dir.path());
+            crate::core::trust_sandbox::set_protect_vault(true);
+            assert_eq!((program.as_str(), launch.len()), ("touch", 0));
+            assert_eq!(
+                result.result.status,
+                RunStatus::Success,
+                "{}",
+                result.result.output
+            );
+            assert!(marker.exists());
+        },
     );
-    assert!(marker.exists());
 }
 
 /// The line reads Kronn's key from inside the sandbox: it cannot. Applied for
@@ -191,8 +212,8 @@ fn a_level_approved_step_runs_unconfined_when_the_vault_protection_is_off() {
 #[serial]
 async fn a_level_approved_step_cannot_read_the_encryption_key() {
     if let Err(reason) = Mechanism::usable_on_host() {
-        eprintln!("skipped: no sandbox can be applied here ({reason})");
-        return;
+        let missing = format!("no sandbox can be applied here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let data = tempfile::tempdir().unwrap();
     std::fs::write(data.path().join("encryption_key"), "TOPSECRET").unwrap();
@@ -213,6 +234,21 @@ async fn a_level_approved_step_cannot_read_the_encryption_key() {
         control.result.output.contains("TOPSECRET"),
         "control: a human-approved step reads it: {}",
         control.result.output
+    );
+    // Control: the sandbox starts the line, which reads a file outside the data dir.
+    let readme = work.path().join("README");
+    std::fs::write(&readme, "kronn-control-read").unwrap();
+    let started = execute_exec_step(
+        &step("cat", &[readme.to_str().unwrap()], true),
+        &allow,
+        work.path().to_str().unwrap(),
+        &TemplateContext::new(),
+    )
+    .await;
+    assert!(
+        started.result.output.contains("kronn-control-read"),
+        "control: a level-approved step runs in its sandbox: {}",
+        started.result.output
     );
 
     let confined = execute_exec_step(

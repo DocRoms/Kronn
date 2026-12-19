@@ -12,6 +12,33 @@ pub struct UnitTestBinary;
 #[cfg(feature = "test-support")]
 inventory::collect!(UnitTestBinary);
 
+/// Writes `content` as an executable at `path` from a child process that
+/// starts nothing: the way a test writes a program it then runs. A descriptor
+/// this process opened for writing is copied into the child of any concurrent
+/// spawn until that child execs, and executing the file meanwhile fails with
+/// ETXTBSY (KT-2360).
+#[cfg(all(unix, any(test, feature = "test-support")))]
+#[allow(clippy::disallowed_methods)] // starts the writer process
+pub fn write_executable(path: &std::path::Path, content: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args(["-c", "exec /bin/cat > \"$1\"", "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("start the fixture writer");
+    writer
+        .stdin
+        .take()
+        .expect("the writer's stdin")
+        .write_all(content.as_bytes())
+        .expect("write the fixture");
+    let written = writer.wait().expect("the fixture writer ends");
+    assert!(written.success(), "the fixture writer failed: {written}");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod fixture");
+}
+
 /// True in a unit-test binary of any backend crate; false in the server and
 /// in an integration binary, whatever they were built beside.
 pub fn on() -> bool {
@@ -30,4 +57,78 @@ pub fn on() -> bool {
     {
         false
     }
+}
+
+/// Marks the copy of a test binary that [`in_own_process`] started.
+#[cfg(any(test, feature = "test-support"))]
+const OWN_PROCESS_ENV: &str = "KRONN_TEST_OWN_PROCESS";
+
+/// Whether this process is a copy [`in_own_process`] started for one test.
+#[cfg(any(test, feature = "test-support"))]
+pub fn alone_in_process() -> bool {
+    crate::core::child_env::var_os(OWN_PROCESS_ENV).is_some()
+}
+
+/// Whether this process runs one test only: a copy [`in_own_process`] started,
+/// or any test under nextest, which gives each test a process of its own.
+#[cfg(any(test, feature = "test-support"))]
+pub fn one_test_in_process() -> bool {
+    alone_in_process() || crate::core::child_env::var_os("NEXTEST").is_some()
+}
+
+/// Runs `body` in a copy of this test binary that runs this test alone, for a
+/// test that changes process-wide state other tests read: `cargo test` runs a
+/// binary's tests side by side in one process (KT-2350). `module` is the
+/// caller's `module_path!()`, `test` its function name.
+#[cfg(any(test, feature = "test-support"))]
+pub fn in_own_process(module: &str, test: &str, body: impl FnOnce()) {
+    in_own_process_with(module, test, &[], body);
+}
+
+/// [`in_own_process`] for an async test, run on a current-thread runtime as
+/// `#[tokio::test]` does.
+#[cfg(any(test, feature = "test-support"))]
+pub fn in_own_process_async<F: std::future::Future<Output = ()>>(
+    module: &str,
+    test: &str,
+    body: impl FnOnce() -> F,
+) {
+    in_own_process(module, test, || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("the test's runtime")
+            .block_on(body())
+    });
+}
+
+/// [`in_own_process`] with `envs` set for the copy.
+#[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::disallowed_methods)] // a test starts its own binary again
+pub fn in_own_process_with(
+    module: &str,
+    test: &str,
+    envs: &[(&str, &std::ffi::OsStr)],
+    body: impl FnOnce(),
+) {
+    if alone_in_process() {
+        return body();
+    }
+    // The harness names a test by its module path without the crate.
+    let module = module.split_once("::").map_or(module, |(_, rest)| rest);
+    let name = format!("{module}::{test}");
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+        .env(OWN_PROCESS_ENV, "1");
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let output = command.output().expect("the test in its own process");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{name} in its own process:\nstdout:\n{stdout}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

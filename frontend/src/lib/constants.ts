@@ -8,7 +8,7 @@ import type {
   TrustScopeView,
 } from '../types/generated';
 import { ACCESS_AGENT_KEYS, isNativeAgent, isNativeEnabled } from './agentFullAccess';
-import { agentLevel } from './accessRows';
+import { agentLevel, fullOnly } from './accessRows';
 
 export const AGENT_COLORS: Record<string, string> = {
   ClaudeCode: '#D4714E',
@@ -227,23 +227,38 @@ export const agentTextColor = (
 
 /**
  * KT-2103 — whether an agent runs held back, as the access line in Settings
- * shows it: a native agent until it is enabled; Claude Code and Codex below
- * Accès complet in the scope that `access` resolves (a room, or the default
- * access). Without that view, nothing is claimed. HTTP agents have no host
- * access to hold back.
+ * shows it: a native agent until it is enabled, and below Accès complet
+ * (KT-2451: refused there); Claude Code and Codex below Accès complet in the
+ * scope that `access` resolves (a room, or the default access). Without that
+ * view, no level is claimed. HTTP agents have no host access to hold back, and
+ * nothing holds Codex in a container (KT-2451: its sandbox does not run there).
  */
 export function isAgentRestricted(
   agentAccess: AgentsConfig | undefined,
   agentType: AgentType,
   access?: TrustScopeView | null,
+  inContainer = false,
 ): boolean {
+  if (inContainer && agentType === 'Codex') return false;
+  const row = agentLevel(access, agentType);
   if (isNativeAgent(agentType)) {
     const key = ACCESS_AGENT_KEYS[agentType];
-    return key && agentAccess?.[key] ? !isNativeEnabled(agentAccess, agentType) : false;
+    const disabled = key && agentAccess?.[key] ? !isNativeEnabled(agentAccess, agentType) : false;
+    return disabled || (row != null && fullOnly(row));
   }
   if (agentType !== 'ClaudeCode' && agentType !== 'Codex') return false;
-  const row = agentLevel(access, agentType);
   return row != null && row.level !== 'full';
+}
+
+/** Codex below Accès complet in a container: its sandbox does not run there,
+ *  so nothing holds it, at any level. */
+export function codexUnconfinedInContainer(
+  inContainer: boolean,
+  agentAccess: AgentsConfig | undefined,
+  agentType: AgentType,
+  access?: TrustScopeView | null,
+): boolean {
+  return inContainer && agentType === 'Codex' && isAgentRestricted(agentAccess, 'Codex', access);
 }
 
 /** Extract org/owner from a project's repo_url for grouping.
@@ -291,6 +306,10 @@ export function agentSupportsIntrospection(_agentType: AgentType): boolean {
 
 /** Check if a path contains a hidden segment (starts with '.') */
 export const isHiddenPath = (path: string) => path.split('/').some(s => s.startsWith('.'));
+
+/** A collection sidebar earns its shortcut sections (Récents, À suivre) from this many
+ *  items: below it they only repeat rows the full list already shows (KT-2335). */
+export const SMART_SECTIONS_MIN_ITEMS = 20;
 
 /** Agent is usable: runnable, enabled, and not known to be missing auth. */
 export const isUsable = (a: {
@@ -460,3 +479,7 @@ export const isBriefingDisc = (title: string) => title.includes('Briefing');
  *  appends the project name). Using `startsWith` keeps user-named
  *  discussions like "About bootstrap testing" out of this branch. */
 export const isBootstrapDisc = (title: string) => title.startsWith('Bootstrap: ');
+
+// Keep Settings and discussion cards within the Ollama override API bounds.
+export const OLLAMA_CONTEXT_FLOOR = 2_048;
+export const OLLAMA_CONTEXT_OVERRIDE_MAX = 1_048_576;

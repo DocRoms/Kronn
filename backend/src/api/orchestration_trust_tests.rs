@@ -49,10 +49,12 @@ fn spawned(launch: &ValidationLaunch) -> (String, Vec<String>) {
     let confinement = launch
         .confinement()
         .expect("a reach a trust level opened is confined");
-    let command = confinement.command(
-        &probe_of("true"),
-        crate::core::child_env::ChildRoute::QuickExec,
-    );
+    let command = confinement
+        .command(
+            &probe_of("true"),
+            crate::core::child_env::ChildRoute::QuickExec,
+        )
+        .unwrap();
     let std = command.as_std();
     (
         std.get_program().to_string_lossy().into_owned(),
@@ -95,7 +97,7 @@ fn full_access_by_a_level_launches_under_the_level_sandbox_never_unconfined() {
     if Mechanism::of_host() == Some(Mechanism::Seatbelt) {
         assert_eq!(
             args[1],
-            seatbelt_profile_closing(&protected_dirs(), &runtime_channels())
+            seatbelt_profile_closing(&protected_dirs(), &runtime_channels()).unwrap()
         );
         assert!(args[1].contains("(remote unix-socket (path-literal \"/var/run/docker.sock\"))"));
         assert!(
@@ -128,8 +130,11 @@ fn full_access_by_a_level_keeps_docker_where_the_project_reopened_it() {
     assert!(matches!(&launch, ValidationLaunch::InLane(lane) if lane.under_a_level()));
     let (_, args) = spawned(&launch);
     let vault_only = match Mechanism::of_host().unwrap() {
-        Mechanism::Seatbelt => vec!["-p".to_string(), seatbelt_profile(&protected_dirs())],
-        Mechanism::Bubblewrap => bubblewrap_args(&protected_dirs()),
+        Mechanism::Seatbelt => vec![
+            "-p".to_string(),
+            seatbelt_profile(&protected_dirs()).unwrap(),
+        ],
+        Mechanism::Bubblewrap => bubblewrap_args(&protected_dirs()).unwrap(),
     };
     assert_eq!(args[..vault_only.len()], vault_only[..]);
 }
@@ -155,7 +160,11 @@ fn env_under_a_server_target(
     let confinement = launch.confinement().expect("a shipped launch");
     let command = crate::core::child_env::with_parent_env(
         &[("PATH", "/usr/bin"), ("CARGO_TARGET_DIR", "/server/target")],
-        || confinement.command(&probe_of("true"), ChildRoute::QuickExec),
+        || {
+            confinement
+                .command(&probe_of("true"), ChildRoute::QuickExec)
+                .unwrap()
+        },
     );
     probe::env_of(command.as_std())
 }
@@ -352,47 +361,56 @@ async fn a_docker_volume_naming_the_data_dir_is_refused_before_it_runs() {
 /// A host with no sandbox, or the owner's choice to turn the protection off,
 /// does not refuse the reach a level opened: the validation runs as the user.
 #[test]
-#[serial_test::serial]
 fn a_host_with_no_sandbox_does_not_refuse_the_reach_a_level_opened() {
-    let tree = tempfile::tempdir().unwrap();
-    let as_the_user =
-        |launch| matches!(launch, Ok(ValidationLaunch::InLane(lane)) if !lane.under_a_level());
-    crate::core::trust_sandbox::set_test_unavailable(Some("no sandbox here"));
-    let launch = launch_for_reach(ValidationReachLaunch::TrustHost, tree.path());
-    crate::core::trust_sandbox::set_test_unavailable(None);
-    assert!(as_the_user(launch));
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "a_host_with_no_sandbox_does_not_refuse_the_reach_a_level_opened",
+        || {
+            let tree = tempfile::tempdir().unwrap();
+            let as_the_user = |launch| matches!(launch, Ok(ValidationLaunch::InLane(lane)) if !lane.under_a_level());
+            crate::core::trust_sandbox::set_test_unavailable(Some("no sandbox here"));
+            let launch = launch_for_reach(ValidationReachLaunch::TrustHost, tree.path());
+            crate::core::trust_sandbox::set_test_unavailable(None);
+            assert!(as_the_user(launch));
 
-    crate::core::trust_sandbox::set_protect_vault(false);
-    let launch = launch_for_reach(ValidationReachLaunch::TrustHost, tree.path());
-    crate::core::trust_sandbox::set_protect_vault(true);
-    assert!(as_the_user(launch));
+            crate::core::trust_sandbox::set_protect_vault(false);
+            let launch = launch_for_reach(ValidationReachLaunch::TrustHost, tree.path());
+            crate::core::trust_sandbox::set_protect_vault(true);
+            assert!(as_the_user(launch));
+        },
+    );
 }
 
-#[tokio::test]
-#[serial_test::serial]
-async fn with_the_vault_protection_off_a_docker_volume_naming_the_data_dir_is_not_refused() {
-    let tree = tempfile::tempdir().unwrap();
-    test_validation_mechanisms()
-        .lock()
-        .unwrap()
-        .insert(tree.path().to_path_buf(), Some(Mechanism::Seatbelt));
-    let data = protected_dirs().into_iter().next().unwrap();
-    crate::core::trust_sandbox::set_protect_vault(false);
-    let spec = crate::models::ValidationSpec {
-        command: format!("true -v {}:/data", data.display()),
-        quick_exec_id: None,
-        timeout_secs: None,
-    };
-    let (_, _, output) = run_one_validation_reaching(
-        &spec,
-        tree.path(),
-        ValidationReachLaunch::TrustDocker("/var/run/docker.sock".into()),
-    )
-    .await;
-    crate::core::trust_sandbox::set_protect_vault(true);
-    assert!(
-        !output.contains("would mount Kronn's data directory"),
-        "{output}"
+#[test]
+fn with_the_vault_protection_off_a_docker_volume_naming_the_data_dir_is_not_refused() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "with_the_vault_protection_off_a_docker_volume_naming_the_data_dir_is_not_refused",
+        || async {
+            let tree = tempfile::tempdir().unwrap();
+            test_validation_mechanisms()
+                .lock()
+                .unwrap()
+                .insert(tree.path().to_path_buf(), Some(Mechanism::Seatbelt));
+            let data = protected_dirs().into_iter().next().unwrap();
+            crate::core::trust_sandbox::set_protect_vault(false);
+            let spec = crate::models::ValidationSpec {
+                command: format!("true -v {}:/data", data.display()),
+                quick_exec_id: None,
+                timeout_secs: None,
+            };
+            let (_, _, output) = run_one_validation_reaching(
+                &spec,
+                tree.path(),
+                ValidationReachLaunch::TrustDocker("/var/run/docker.sock".into()),
+            )
+            .await;
+            crate::core::trust_sandbox::set_protect_vault(true);
+            assert!(
+                !output.contains("would mount Kronn's data directory"),
+                "{output}"
+            );
+        },
     );
 }
 
@@ -488,32 +506,38 @@ async fn with_the_setting_off_a_level_never_opens_docker_and_the_refusal_names_i
 /// sandbox of a Trusted validation does not depend on the vault protection;
 /// Full access runs on the host, closed only by the level's sandbox, which the
 /// protection turned off removes. With no sandbox on the host, neither.
-#[tokio::test]
-#[serial_test::serial]
-async fn docker_is_held_only_where_a_sandbox_closed_it() {
-    crate::core::trust_sandbox::set_protect_vault(false);
-    let trusted = reach_of_run(ValidationsAccess::Sandbox, false, TrustLevel::Trusted).await;
-    let full = reach_of_run(ValidationsAccess::Sandbox, false, TrustLevel::Full).await;
-    crate::core::trust_sandbox::set_protect_vault(true);
-    crate::core::trust_sandbox::set_test_unavailable(Some("no sandbox here"));
-    let bare = reach_of_run(ValidationsAccess::Sandbox, false, TrustLevel::Trusted).await;
-    crate::core::trust_sandbox::set_test_unavailable(None);
-    assert_eq!(trusted.launch(), ValidationReachLaunch::Sandbox);
-    assert!(trusted.docker_held, "the lane still closes Docker");
-    for output in [SEATBELT_REFUSAL, BWRAP_REFUSAL, PODMAN_REFUSAL] {
-        let cause = trusted
-            .environment_cause(&docker_refused(output))
-            .expect("held for a human");
-        assert_eq!(cause.fix, DOCKER_HELD_FIX);
-    }
-    assert_eq!(full.launch(), ValidationReachLaunch::TrustHostWithDocker);
-    for reach in [&full, &bare] {
-        assert!(!reach.docker_held);
-        for output in [SEATBELT_REFUSAL, BWRAP_REFUSAL] {
-            let cause = reach.environment_cause(&docker_refused(output));
-            assert!(cause.is_none_or(|cause| cause.fix != DOCKER_HELD_FIX));
-        }
-    }
+#[test]
+fn docker_is_held_only_where_a_sandbox_closed_it() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "docker_is_held_only_where_a_sandbox_closed_it",
+        || async {
+            crate::core::trust_sandbox::set_protect_vault(false);
+            let trusted =
+                reach_of_run(ValidationsAccess::Sandbox, false, TrustLevel::Trusted).await;
+            let full = reach_of_run(ValidationsAccess::Sandbox, false, TrustLevel::Full).await;
+            crate::core::trust_sandbox::set_protect_vault(true);
+            crate::core::trust_sandbox::set_test_unavailable(Some("no sandbox here"));
+            let bare = reach_of_run(ValidationsAccess::Sandbox, false, TrustLevel::Trusted).await;
+            crate::core::trust_sandbox::set_test_unavailable(None);
+            assert_eq!(trusted.launch(), ValidationReachLaunch::Sandbox);
+            assert!(trusted.docker_held, "the lane still closes Docker");
+            for output in [SEATBELT_REFUSAL, BWRAP_REFUSAL, PODMAN_REFUSAL] {
+                let cause = trusted
+                    .environment_cause(&docker_refused(output))
+                    .expect("held for a human");
+                assert_eq!(cause.fix, DOCKER_HELD_FIX);
+            }
+            assert_eq!(full.launch(), ValidationReachLaunch::TrustHostWithDocker);
+            for reach in [&full, &bare] {
+                assert!(!reach.docker_held);
+                for output in [SEATBELT_REFUSAL, BWRAP_REFUSAL] {
+                    let cause = reach.environment_cause(&docker_refused(output));
+                    assert!(cause.is_none_or(|cause| cause.fix != DOCKER_HELD_FIX));
+                }
+            }
+        },
+    );
 }
 
 /// On, a level reaches Docker as before KT-2295; a human who opened Docker to

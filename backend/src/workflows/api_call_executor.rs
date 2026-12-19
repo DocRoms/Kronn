@@ -198,7 +198,18 @@ async fn execute_core_gated(
     outcome
 }
 
-inventory::submit! { crate::core::uplink::ApiCallSecrets(call_secrets) }
+inventory::submit! { crate::core::uplink::ApiCallSecrets(written_secrets) }
+
+/// [`call_secrets`] as a text a person writes about the plugin repeats them
+/// (its description, a helper message): a URL's user is left out, a word
+/// there (`Connects to PostgreSQL as postgres`), its password kept (KT-2343,
+/// round-14 review D2). A call's output still loses the user.
+fn written_secrets(
+    plugin: &McpServer,
+    env: &HashMap<String, String>,
+) -> crate::core::secret_scrub::SecretSet {
+    secrets_of(plugin, env, false)
+}
 
 /// Every value this call takes from the env or the credential store is a
 /// secret wherever it lands, except the config values that are public (see
@@ -209,13 +220,22 @@ pub fn call_secrets(
     plugin: &McpServer,
     env: &HashMap<String, String>,
 ) -> crate::core::secret_scrub::SecretSet {
+    secrets_of(plugin, env, true)
+}
+
+/// [`call_secrets`], a URL's user included when `url_user`.
+fn secrets_of(
+    plugin: &McpServer,
+    env: &HashMap<String, String>,
+    url_user: bool,
+) -> crate::core::secret_scrub::SecretSet {
     let mut set = crate::core::secret_scrub::SecretSet::new();
     let Some(spec) = plugin.api_spec.as_ref() else {
         return set;
     };
     for value in masked_env_values(plugin, env) {
         set.add(value);
-        add_url_parts(&mut set, value);
+        add_url_parts(&mut set, value, url_user);
     }
     if let ApiAuthKind::Basic {
         user_env,
@@ -229,7 +249,52 @@ pub fn call_secrets(
     if let Ok(auth) = resolve_auth(&spec.auth, env) {
         add_resolved_auth(&mut set, &auth);
     }
+    for header in &spec.default_headers {
+        add_default_header(&mut set, &header.name, &header.value, env);
+    }
     set
+}
+
+/// A default header sends its value, `${ENV.X}` filled, as a call marks it
+/// sensitive (see `apply_default_headers`): every header, in order, a
+/// literal one and a name declared twice included. Its value as written
+/// adds the credentials it carries by the header's name ([`add_header_literal`]:
+/// the whole literal under `Authorization` or `X-Api-Key`, only shaped
+/// tokens under `Accept-Encoding`, so ordinary words stay readable). A value
+/// with references also adds itself filled and the credentials it carries.
+/// A reference the env lacks fails the call, but the value may still be
+/// repeated: each referenced value is added, after the header's scheme word
+/// (`Basic`, decoded).
+///
+/// [`add_header_literal`]: crate::core::secret_scrub::add_header_literal
+fn add_default_header(
+    set: &mut crate::core::secret_scrub::SecretSet,
+    name: &str,
+    value: &str,
+    env: &HashMap<String, String>,
+) {
+    use crate::core::secret_scrub::{add_credential_value, add_header_literal};
+    add_header_literal(set, name, value);
+    if crate::core::oauth2_cache::env_ref_keys(value).is_empty() {
+        return;
+    }
+    if let Ok(sent) = crate::core::oauth2_cache::substitute_env_in_string(value, env) {
+        add_credential_value(set, &sent);
+        return;
+    }
+    let scheme = value
+        .trim()
+        .split_once(char::is_whitespace)
+        .map(|(word, _)| word)
+        .filter(|word| word.chars().all(|c| c.is_ascii_alphabetic()));
+    for key in crate::core::oauth2_cache::env_ref_keys(value) {
+        if let Some(found) = env.get(&key) {
+            add_credential_value(set, found);
+            if let Some(scheme) = scheme {
+                add_credential_value(set, &format!("{scheme} {found}"));
+            }
+        }
+    }
 }
 
 /// The env values of this call that are secrets: all of them, except a
@@ -317,7 +382,8 @@ fn url_path_secrets(
 /// `user`: masked as whole tokens they would break the JSON handed to the
 /// next step); the password is a credential whatever its length. The whole
 /// URL value is still registered, so the request line hides it. The path
-/// segments are left to [`diagnostic_secrets`].
+/// segments are left to [`diagnostic_secrets`]. The user name only when
+/// `user` (see [`written_secrets`]).
 ///
 /// Limits: a part is split on `/`, `&`, `=` and `;` only, so a token glued
 /// to other text by any other character (`,`, `|`, `:`) is masked only with
@@ -326,7 +392,7 @@ fn url_path_secrets(
 /// (`?mode=production&token=…`) is masked in the data handed on too, since a
 /// value cannot tell which pair is the credential: keep a bare origin in the
 /// env value and the parameters in the endpoint.
-fn add_url_parts(set: &mut crate::core::secret_scrub::SecretSet, value: &str) {
+fn add_url_parts(set: &mut crate::core::secret_scrub::SecretSet, value: &str, user: bool) {
     use crate::core::secret_scrub::{
         add_semicolon_pieces, bare_query_tokens, literal_query_values, percent_decode,
         MIN_ANYWHERE_LEN,
@@ -341,7 +407,7 @@ fn add_url_parts(set: &mut crate::core::secret_scrub::SecretSet, value: &str) {
     // A short user name (`user`) masked as a whole token would rewrite every
     // `"user"` key of the JSON handed on: each form is gated on its own length.
     for form in [url.username().to_string(), percent_decode(url.username())] {
-        if form.len() >= MIN_ANYWHERE_LEN {
+        if user && form.len() >= MIN_ANYWHERE_LEN {
             set.add(&form);
         }
     }
@@ -514,13 +580,7 @@ fn add_resolved_auth(set: &mut crate::core::secret_scrub::SecretSet, auth: &Reso
         set.add(bearer);
     }
     for value in auth.headers.values().chain(auth.query.values()) {
-        set.add(value);
-        for scheme in ["Bearer ", "Token "] {
-            if let Some(token) = value.strip_prefix(scheme) {
-                set.add(token);
-            }
-        }
-        crate::core::secret_scrub::add_basic_authorization(set, value);
+        crate::core::secret_scrub::add_credential_value(set, value);
     }
 }
 
@@ -823,6 +883,8 @@ async fn execute_core_unscrubbed(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -3137,6 +3199,8 @@ fn fail(step: &WorkflowStep, start: Instant, msg: String) -> StepOutcome {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -6565,6 +6629,42 @@ mod tests {
         }
     }
 
+    /// Round 16 (round-15 review, F1, F3, F5) — an imported plugin's literal
+    /// default headers mask what they carry in a call's output and leave
+    /// the rest: `X-Api-Version: 2` no `2` of the answer, a URL's password
+    /// under `X-Target`, a padded Basic token whose letters hold `key`; a
+    /// bare password under `X-DbPassword` and a quoted token after `Token`
+    /// (round-16 review, S1, S2).
+    #[test]
+    fn literal_default_headers_mask_their_credentials_and_leave_the_answer() {
+        let mut plugin = mk_plugin(
+            "https://api.example.com/v1",
+            ApiAuthKind::None,
+            vec![mk_endpoint("GET", "/items")],
+        );
+        plugin.api_spec.as_mut().unwrap().default_headers = [
+            ("X-Api-Version", "2"),
+            (
+                "X-Target",
+                "https://alice:r16urlpass0123@api.example.com/v1",
+            ),
+            ("Authorization", "Basic YWxpY2U6MkEyc2VjcmV0IQ=="),
+            ("X-DbPassword", "correcthorsebattery"),
+            ("X-Trace", "Token token=\"opensesame\""),
+        ]
+        .into_iter()
+        .map(|(name, value)| ApiDefaultHeader {
+            name: name.into(),
+            value: value.into(),
+        })
+        .collect();
+        let set = call_secrets(&plugin, &HashMap::new());
+        assert_eq!(
+            set.scrub(r#"{"page": 2, "items": [{"id": 2}], "echo": "YWxpY2U6MkEyc2VjcmV0IQ== 2A2secret! r16urlpass0123 correcthorsebattery", "error": "invalid token opensesame"}"#),
+            r#"{"page": 2, "items": [{"id": 2}], "echo": "*** *** *** ***", "error": "invalid token ***"}"#
+        );
+    }
+
     /// KT-2007 — a server echoing one value of a URL secret's query (not the
     /// whole query) is masked; a value under 8 bytes is not registered, so
     /// `1` and the `{}` a short escape decodes to are left to the JSON.
@@ -7089,6 +7189,149 @@ mod tests {
         assert_eq!(
             set.scrub(text),
             "https://acme.atlassian.net/browse/EW-1 *** *** ***"
+        );
+    }
+
+    /// KT-2343 — every default header gives what it sends, in order: a name
+    /// declared twice (both values), a literal value (a key typed in the
+    /// spec, a literal `Basic`), a `Basic` value with parameters after it,
+    /// and a header whose reference the env lacks (the value it does read).
+    #[test]
+    fn call_secrets_reads_every_default_header() {
+        use base64::Engine as _;
+        let basic = |password: &str| {
+            base64::engine::general_purpose::STANDARD.encode(format!("alice:{password}"))
+        };
+        let literal = format!("Basic {}", basic("r13passLit0123"));
+        // Label, default headers, config env, the values each must mask.
+        type Case<'a> = (
+            &'a str,
+            Vec<(&'a str, &'a str)>,
+            Vec<(&'a str, String)>,
+            Vec<&'a str>,
+        );
+        let cases: Vec<Case<'_>> = vec![
+            (
+                "B7",
+                vec![
+                    ("Authorization", "Basic ${ENV.C1}"),
+                    ("Authorization", "Basic ${ENV.C2}"),
+                ],
+                vec![
+                    ("C1", basic("r13passB7x0123")),
+                    ("C2", basic("r13passB7y0123")),
+                ],
+                vec!["r13passB7x0123", "r13passB7y0123"],
+            ),
+            (
+                "F6A",
+                vec![("X-Auth", "Basic ${ENV.C1}"), ("X-Auth", "Basic ${ENV.C2}")],
+                vec![
+                    ("C1", basic("r13passF6aX0123")),
+                    ("C2", basic("r13passF6aY0123")),
+                ],
+                vec!["r13passF6aX0123", "r13passF6aY0123"],
+            ),
+            (
+                "F6B",
+                vec![
+                    ("X-Custom-Auth", "r13literalhdr0123"),
+                    ("X-Auth", literal.as_str()),
+                ],
+                vec![("OTHER", "r13otherenv0123".into())],
+                vec!["r13literalhdr0123", "r13passLit0123", literal.as_str()],
+            ),
+            (
+                "F6C",
+                vec![("X-Auth", "Basic ${ENV.CREDS}${ENV.MISSING}")],
+                vec![("CREDS", basic("r13passF6c0123"))],
+                vec!["r13passF6c0123"],
+            ),
+            (
+                "B9",
+                vec![("Authorization", "Basic ${ENV.CREDS}, realm=prod")],
+                vec![("CREDS", basic("r13passB90123"))],
+                vec!["r13passB90123"],
+            ),
+        ];
+        for (label, headers, env, secrets) in cases {
+            let plugin = McpServer {
+                id: "custom-headers".into(),
+                name: "Headers".into(),
+                description: String::new(),
+                transport: crate::models::McpTransport::ApiOnly,
+                source: crate::models::McpSource::Manual,
+                api_spec: Some(ApiSpec {
+                    base_url: "https://api.example.com/v1".into(),
+                    auth: ApiAuthKind::None,
+                    endpoints: vec![],
+                    docs_url: None,
+                    config_keys: vec![],
+                    default_headers: headers
+                        .into_iter()
+                        .map(|(name, value)| crate::models::ApiDefaultHeader {
+                            name: name.into(),
+                            value: value.into(),
+                        })
+                        .collect(),
+                    test_endpoint: None,
+                }),
+            };
+            let env: HashMap<String, String> = env
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect();
+            let set = call_secrets(&plugin, &env);
+            for secret in secrets {
+                assert_eq!(
+                    set.scrub(&format!("Sign in with {secret} end")),
+                    "Sign in with *** end",
+                    "{label}: {secret}"
+                );
+            }
+        }
+    }
+
+    /// Round 14 (R14-6b, c) — a literal default header adds the credentials
+    /// it carries, not its ordinary words (`X-Version: 2`, round-13 review
+    /// O1), and a header whose reference the env lacks still adds the
+    /// credential its literal part holds.
+    #[test]
+    fn a_literal_header_adds_its_credentials_not_its_words() {
+        let plugin = McpServer {
+            id: "custom-literals".into(),
+            name: "Literals".into(),
+            description: String::new(),
+            transport: crate::models::McpTransport::ApiOnly,
+            source: crate::models::McpSource::Manual,
+            api_spec: Some(ApiSpec {
+                base_url: "https://api.example.com/v1".into(),
+                auth: ApiAuthKind::None,
+                endpoints: vec![],
+                docs_url: None,
+                config_keys: vec![],
+                default_headers: [
+                    ("X-Version", "2"),
+                    ("Accept", "application/json"),
+                    ("User-Agent", "kronn-cli"),
+                    ("X-Tenant", "r14tenantlit0123"),
+                    ("X-Auth", "r14litmissing0123-${ENV.MISSING}"),
+                ]
+                .into_iter()
+                .map(|(name, value)| crate::models::ApiDefaultHeader {
+                    name: name.into(),
+                    value: value.into(),
+                })
+                .collect(),
+                test_endpoint: None,
+            }),
+        };
+        let set = call_secrets(&plugin, &HashMap::new());
+        let words = "Use version 2 with application/json from kronn-cli; page 2 end";
+        assert_eq!(set.scrub(words), words);
+        assert_eq!(
+            set.scrub("tenant r14tenantlit0123, key r14litmissing0123 end"),
+            "tenant ***, key *** end"
         );
     }
 

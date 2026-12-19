@@ -92,6 +92,8 @@ vi.mock('../../../lib/api', () => buildApiMock({
 }));
 
 import { AgentsSection } from '../AgentsSection';
+import { ApiRequestError } from '../../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../../lib/strongConfirm';
 import { chooseCardMenuItem, openCardMenuItem } from '../../../test/cardMenu';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -243,7 +245,7 @@ describe('AgentsSection — model-error deep link', () => {
   it('focuses the exact agent and reasoning-tier picker a System CTA arrives for, and acknowledges it', async () => {
     const onModelTierTargetConsumed = vi.fn();
     renderSection({
-      agents: [makeAgent({
+      agents: [makeAgent({ name: 'Codex', agent_type: 'Codex', installed: true, enabled: true }), makeAgent({
         name: 'AgentClaude',
         agent_type: 'ClaudeCode',
         installed: true,
@@ -252,6 +254,7 @@ describe('AgentsSection — model-error deep link', () => {
       modelTierTarget: { agentType: 'ClaudeCode', tier: 'reasoning' },
       onModelTierTargetConsumed,
     });
+    expect(screen.getByRole('tab', { name: 'AgentClaude' })).toHaveAttribute('aria-selected', 'true');
     // Acknowledged at once, so a reload or a Back never replays it…
     expect(onModelTierTargetConsumed).toHaveBeenCalledTimes(1);
 
@@ -379,7 +382,7 @@ describe('AgentsSection — per-agent concurrency', () => {
     renderSection({
       agents: [
         makeAgent({ name: 'Nvidia', agent_type: 'Nvidia', installed: true }),
-        makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true }),
+        makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true }),
       ],
     });
     expect(screen.queryByTestId('agent-concurrency-Nvidia')).toBeNull();
@@ -448,6 +451,32 @@ describe('AgentsSection — install action', () => {
         'error',
       ),
     );
+  });
+
+  // KT-2332 — a missing prerequisite is told on the card, from its code, not in a toast.
+  it('tells a missing prerequisite on the agent\'s install row, with no toast', async () => {
+    installMock.mockRejectedValueOnce(new ApiRequestError(
+      'Node.js is required. Install it from https://nodejs.org',
+      'agent_prerequisite_missing',
+      { success: false, error: 'Node.js is required.', error_code: 'agent_prerequisite_missing', error_params: { program: 'Node.js', url: 'https://nodejs.org' } },
+    ));
+    const { toastFn } = renderSection({ agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })] });
+    fireEvent.click(screen.getByText(/setup\.install/));
+    const refusal = await screen.findByTestId('agent-install-refusal-ClaudeCode');
+    expect(refusal.textContent).toBe('refusal.agentPrerequisiteMissing:Node.js,https://nodejs.org');
+    expect(toastFn).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when the owner closes the code dialog of an install', async () => {
+    installMock.mockRejectedValueOnce(new StrongConfirmDeclined(
+      new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+    ));
+    const { toastFn } = renderSection({ agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })] });
+    fireEvent.click(screen.getByText(/setup\.install/));
+    await waitFor(() => expect(installMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText(/setup\.install/).closest('button')).not.toBeDisabled());
+    expect(toastFn).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('agent-install-refusal-ClaudeCode')).toBeNull();
   });
 
   it('re-entry guard blocks a second install while the first is in flight', async () => {
@@ -630,6 +659,38 @@ describe('AgentsSection — access (KT-2103)', () => {
     expect(await screen.findByTestId('agent-access-forced-Codex')).toHaveTextContent('config.fullAccessForcedInContainer');
   });
 
+  // KT-2451 — a native agent's card says it starts only at Accès complet, below it.
+  it.each(['OpenCode', 'GeminiCli'] as const)(
+    'says on the %s card that it starts only at Full access while the level is below',
+    async agentType => {
+      const card = () => renderSection({
+        agents: [makeAgent({ name: `Agent${agentType}`, agent_type: agentType, installed: true, enabled: true })],
+        agentAccess: accessConfig(),
+      });
+      trustInstanceMock.mockResolvedValue(instanceView());
+      const { unmount } = card();
+      const note = await screen.findByTestId(`agent-access-full-only-${agentType}`);
+      expect(note).toHaveTextContent('access.agent.fullOnly');
+      unmount();
+      trustInstanceMock.mockResolvedValue(instanceView([
+        { agent: agentType, level: 'full', source: 'instance', exception: true, migrated: false },
+      ]));
+      card();
+      await screen.findByTestId(`agent-access-line-${agentType}`);
+      expect(screen.queryByTestId(`agent-access-full-only-${agentType}`)).toBeNull();
+    },
+  );
+
+  it.each(['ClaudeCode', 'Codex'] as const)('gives the %s card no such note below Full access: it runs confined', async agentType => {
+    trustInstanceMock.mockResolvedValue(instanceView());
+    renderSection({
+      agents: [makeAgent({ name: `Agent${agentType}`, agent_type: agentType, installed: true, enabled: true })],
+      agentAccess: accessConfig(),
+    });
+    expect((await screen.findByTestId(`agent-access-line-${agentType}`)).getAttribute('data-level')).toBe('standard');
+    expect(screen.queryByTestId(`agent-access-full-only-${agentType}`)).toBeNull();
+  });
+
   it('gives every native agent an « Activé » switch, and none to Claude Code or Ollama', async () => {
     trustInstanceMock.mockResolvedValue(instanceView());
     renderSection({
@@ -641,7 +702,9 @@ describe('AgentsSection — access (KT-2103)', () => {
       ],
       agentAccess: accessConfig({ vibe: { path: null, installed: true, version: null, full_access: false, native_enabled: true } as never }),
     });
-    expect(screen.getAllByRole('switch')).toHaveLength(2);
+    expect(screen.getAllByRole('switch')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('tab', { name: 'AgentVibe' }));
+    expect(screen.getByRole('switch')).toBe(screen.getByTestId('agent-native-enabled-Vibe'));
     expect(screen.getByTestId('agent-native-enabled-CopilotCli')).not.toBeChecked();
     expect(screen.getByTestId('agent-native-enabled-Vibe')).toBeChecked();
     expect(screen.queryByTestId('agent-native-enabled-ClaudeCode')).toBeNull();
@@ -1002,6 +1065,15 @@ describe('AgentsSection — runtime-available rendering', () => {
     expect(screen.queryByText(/agentRuntimeWarning.npxFallback/)).toBeNull();
   });
 
+  // KT-2335 — the npx explanation is said once for the fleet, not on every card.
+  it('explains the npx fallback once however many agents use it', () => {
+    renderSection({ agents: [
+      makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: false, runtime_available: true, path: null, version: null, fallback_command: ['npx', '--yes', '@openai/codex'] }),
+      makeAgent({ name: 'AgentGemini', agent_type: 'GeminiCli', installed: false, runtime_available: true, path: null, version: null, fallback_command: ['npx', '--yes', '@google/gemini-cli'] }),
+    ] });
+    expect(screen.getAllByText('agentRuntimeWarning.npxFallback')).toHaveLength(1);
+  });
+
   it('names the CLI copy Kronn runs and the one it shadows', () => {
     renderSection({
       agents: [makeAgent({
@@ -1097,7 +1169,6 @@ describe('AgentsSection — CLI / Local / External zones', () => {
     const button = screen.queryByTestId(`agent-configure-${agentType}`);
     if (agentType === 'OpenCode' || agentType === 'Kiro') {
       expect(button).toBeNull();
-      expect(screen.getByTestId(`agent-configure-slot-${agentType}`)).toHaveAttribute('aria-hidden', 'true');
     }
     if (!button) {
       expect(document.querySelector('.set-agent-card-body')).toBeNull();
@@ -1177,16 +1248,7 @@ describe('AgentsSection — CLI / Local / External zones', () => {
     }
   });
 
-  it('lays the CLI agents out in two columns', () => {
-    const css = readFileSync('src/pages/SettingsPage.css', 'utf8');
-    const rule = css.match(/\.set-agent-mode-grid\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
-  });
-
-  /// Each column is its own stack, not a grid track. In a grid a row is as tall
-  /// as its tallest card, so a short card left a hole beside a tall one and
-  /// expanding either pushed BOTH columns down.
-  it('splits the agents into two independent stacks', () => {
+  it('shows one CLI at a time, keeping each agent’s controls in its own panel', () => {
     renderSection({
       agents: [
         makeAgent({ name: 'A1', agent_type: 'ClaudeCode', installed: true, enabled: true }),
@@ -1195,12 +1257,12 @@ describe('AgentsSection — CLI / Local / External zones', () => {
       ],
     });
 
-    const columns = [...document.querySelectorAll('.set-agent-mode-col')];
-    expect(columns).toHaveLength(2);
-    const names = columns.map(column => [...column.querySelectorAll('.set-agent-row')]
-      .map(row => row.getAttribute('data-agent-type')));
-    // Alternating: a card must not change column when a neighbour expands.
-    expect(names).toEqual([['ClaudeCode', 'OpenCode'], ['Codex']]);
+    const cli = within(screen.getByTestId('agent-mode-cli'));
+    expect(cli.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['A1', 'A2', 'A3']);
+    expect(cli.getByRole('tabpanel', { name: 'A1' })).toContainElement(screen.getByTestId('agent-status-ClaudeCode'));
+    fireEvent.click(cli.getByRole('tab', { name: 'A2' }));
+    expect(cli.getByRole('tabpanel')).toContainElement(screen.getByTestId('agent-status-Codex'));
+    expect(screen.getByTestId('agent-status-ClaudeCode')).not.toBeVisible();
   });
 
   /// KT-1706 — the three tiers live in the card's one « Models and fallbacks » block, as the
@@ -1275,11 +1337,6 @@ describe('AgentsSection — CLI / Local / External zones', () => {
     expect(uninstall).toHaveAttribute('data-destructive', 'true');
   });
 
-  it('gives each column its own vertical stack in CSS', () => {
-    const css = readFileSync('src/pages/SettingsPage.css', 'utf8');
-    const rule = css.match(/\.set-agent-mode-col\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toContain('flex-direction: column');
-  });
 });
 
 describe('AgentsSection — Kronn tools switch (KT-1600)', () => {
@@ -1411,8 +1468,7 @@ describe('AgentsSection — ready, to finish and to install', () => {
       makeAgent({ agent_type: 'Ollama', name: 'Ollama', runtime_available: true, enabled: true }),
     ] });
 
-    const list = screen.getByTestId('agent-install-list') as HTMLDetailsElement;
-    expect(list.open).toBe(true);
+    expect(screen.getByTestId('agent-install-list')).toBeVisible();
     for (const type of ['ClaudeCode', 'Codex', 'Kiro']) {
       expect(screen.getByTestId(`agent-install-row-${type}`)).toHaveTextContent(`config.agentPitch.${type}`);
       expect(document.querySelector(`.set-agent-row[data-agent-type="${type}"]`)).toBeNull();
@@ -1432,10 +1488,33 @@ describe('AgentsSection — ready, to finish and to install', () => {
     expect(screen.getByTestId('agent-models-Codex')).toBeTruthy();
     expect(screen.getByTestId('agent-status-GeminiCli')).toHaveAttribute('data-state', 'auth-required');
     expect(screen.queryByTestId('agent-models-GeminiCli')).toBeNull();
-    expect((screen.getByTestId('agent-install-list') as HTMLDetailsElement).open).toBe(false);
+    expect(screen.getByTestId('agent-install-list')).not.toBeVisible();
     expect(screen.queryByTestId('agent-install-row-Codex')).toBeNull();
     expect(screen.queryByTestId('agent-cli-none-ready')).toBeNull();
     expect(screen.getByTestId('agent-ready-count')).toHaveTextContent('config.agentReadyCount.one:1');
+  });
+
+  it('keeps a paused CLI compact, then shows the sign-in step before its models', () => {
+    const kiro = makeAgent({
+      name: 'Kiro', agent_type: 'Kiro', installed: true, runtime_available: true, enabled: false,
+      auth_ready: true, auth_setup_command: 'kiro-cli login',
+    });
+    renderSection({ agents: [kiro] });
+    expect(screen.getByTestId('agent-status-Kiro')).toHaveAttribute('data-state', 'disabled');
+    expect(screen.queryByTestId('agent-install-row-Kiro')).toBeNull();
+    expect(screen.queryByTestId('agent-models-Kiro')).toBeNull();
+    expect(document.querySelector('.set-agent-header-fields')).toBeNull();
+    expect(screen.queryByText('kiro-cli login')).toBeNull();
+    cleanup();
+
+    renderSection({ agents: [{ ...kiro, enabled: true, auth_ready: false }] });
+    expect(screen.getByTestId('agent-status-Kiro')).toHaveAttribute('data-state', 'auth-required');
+    expect(screen.getByText('kiro-cli login')).toBeTruthy();
+    expect(screen.queryByTestId('agent-models-Kiro')).toBeNull();
+    cleanup();
+
+    renderSection({ agents: [{ ...kiro, enabled: true }] });
+    expect(screen.getByTestId('agent-models-Kiro')).toBeTruthy();
   });
 
   it('keeps the way to finish an agent awaiting its sign-in: its configure button and its command', () => {
@@ -1454,21 +1533,21 @@ describe('AgentsSection — ready, to finish and to install', () => {
 
   it('keeps the list open when the first agent lands, and opens it on a line an address names', () => {
     const { rerender } = renderSection({ agents: [missing('Codex', 'Codex'), missing('Kiro', 'Kiro')] });
-    expect((screen.getByTestId('agent-install-list') as HTMLDetailsElement).open).toBe(true);
+    expect(screen.getByTestId('agent-install-list')).toBeVisible();
     const props = {
       agentAccess: null, configLanguage: 'fr', refetchAgents: vi.fn(), refetchAgentAccess: vi.fn(), toast: vi.fn(), t,
     };
     rerender(<AgentsSection {...props} agents={[
       makeAgent({ agent_type: 'Codex', name: 'Codex', installed: true, enabled: true }), missing('Kiro', 'Kiro'),
     ]} />);
-    expect((screen.getByTestId('agent-install-list') as HTMLDetailsElement).open).toBe(true);
+    expect(screen.getByTestId('agent-install-list')).toBeVisible();
     cleanup();
 
     renderSection({
       agents: [makeAgent({ agent_type: 'Codex', name: 'Codex', installed: true, enabled: true }), missing('Kiro', 'Kiro')],
       revealAgent: { agentType: 'Kiro', token: 1 },
     });
-    expect((screen.getByTestId('agent-install-list') as HTMLDetailsElement).open).toBe(true);
+    expect(screen.getByTestId('agent-install-list')).toBeVisible();
     expect(document.getElementById('agent-config-Kiro')).toBe(screen.getByTestId('agent-install-row-Kiro'));
   });
 

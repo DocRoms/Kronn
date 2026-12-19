@@ -1180,11 +1180,14 @@ const RUN_TIME_PROGRAMS_ALLOWED: &[(&str, usize, usize)] = &[
     // on the claude CLI. The Exec step's program may be git, or start it: in a managed
     // worktree the worktrees are verified first and every git it starts carries the lane's
     // switches, its repository the one git finds.
+    // login_status moved from readiness.rs. It probes the selected CLI's account.
+    ("agents/login.rs", 1, 0),
     ("agents/mod.rs", 3, 5),
-    ("agents/readiness.rs", 1, 0),
     ("agents/runner.rs", 3, 3),
     ("api/git_ops.rs", 2, 0),
-    ("api/mcps.rs", 1, 0),
+    // The plugin probe prepares the command and, for a confined launch,
+    // the host's sandbox launcher (KT-2355). Neither runs a lane Git command.
+    ("api/mcps.rs", 2, 0),
     ("api/orchestration.rs", 1, 0),
     ("core/background_priority.rs", 1, 0),
     // The owner's hook through `/bin/sh -c`, in the lane's sandbox, its git pinned to the
@@ -1200,6 +1203,9 @@ const RUN_TIME_PROGRAMS_ALLOWED: &[(&str, usize, usize)] = &[
     // pinned (found by round 12's shell count, left to KT-2282).
     ("core/task_worker_lane_warm.rs", 1, 2),
     ("core/task_worker_sandbox.rs", 3, 0),
+    // Test helpers: the fixture writer's `/bin/sh -c` runs `cat` alone (KT-2360), and a test
+    // runs again in a copy of its own binary, `current_exe()` (KT-2350).
+    ("core/test_mode.rs", 1, 1),
     ("core/trust_sandbox.rs", 1, 0),
     ("core/usage.rs", 1, 0),
     ("core/versions.rs", 1, 0),
@@ -1250,9 +1256,10 @@ const EXPLAINED_GIT_ALLOWED: &[(&str, usize)] = &[
     ("core/lane_git.rs", 8),
     ("core/lane_git_snapshot.rs", 4),
     ("core/repository_bundles.rs", 2),
+    ("core/upstream_mirror.rs", 1),
     ("core/worktree.rs", 3),
     ("workflows/gate_checkpoint.rs", 1),
-    ("workflows/workspace.rs", 1),
+    ("workflows/workspace.rs", 2),
 ];
 
 #[test]
@@ -2061,10 +2068,7 @@ fn exported_builders(text: &str, lists: &[&[&str]]) -> (Vec<String>, Vec<String>
         if !exported || !builds || parameters.contains("Command") {
             continue;
         }
-        let program = parameters
-            .split(',')
-            .any(|parameter| parameter.trim_start().starts_with("program"));
-        let in_a_list = if program {
+        let in_a_list = if takes_program(parameters) {
             listed(&STARTS[..], &named)
         } else {
             lists.iter().any(|list| listed(list, &named))
@@ -2077,12 +2081,48 @@ fn exported_builders(text: &str, lists: &[&[&str]]) -> (Vec<String>, Vec<String>
     (builders, unlisted)
 }
 
+/// Whether a builder's `parameters` take the program it starts.
+fn takes_program(parameters: &str) -> bool {
+    parameters
+        .split(',')
+        .any(|parameter| parameter.trim_start().starts_with("program"))
+}
+
+/// What `cmd` exports that builds a command for one program no caller names: each a claim a
+/// reviewer checks.
+const FIXED_PROGRAM_BUILDERS: [&str; 1] = [
+    // It starts the one program its body names, never git, and the guard reads that start in
+    // cmd.rs.
+    "taskkill_tree",
+];
+
+/// The entries of `list` that are no builder `text` exports, or name one taking a `program`
+/// (that one belongs in [`STARTS`]) or one whose body starts git.
+fn misfiled_fixed_programs<'a>(text: &str, list: &[&'a str]) -> Vec<&'a str> {
+    let (builders, _) = exported_builders(text, &[]);
+    let code = blanked(&production(text), true);
+    list.iter()
+        .copied()
+        .filter(|entry| {
+            if !builders.iter().any(|name| name == entry) {
+                return true;
+            }
+            let takes_a_program = definitions(&code, |declared| declared == *entry)
+                .into_iter()
+                .filter_map(|(_, name)| signature(&code, name))
+                .any(|(parameters, _)| takes_program(parameters));
+            takes_a_program || !plain_git(function(text, entry)).is_empty()
+        })
+        .collect()
+}
+
 /// KT-2278 round 11: every builder `cmd` exports is in a list the guard reads; a new one,
 /// planted in a copy, fails here until it is listed.
 #[test]
 fn every_builder_cmd_exports_is_in_a_guard_list() {
     let text = source("core/cmd.rs");
-    let (builders, unlisted) = exported_builders(&text, &[&SPAWNS, &LANE_BUILDERS]);
+    let lists: [&[&str]; 3] = [&SPAWNS, &LANE_BUILDERS, &FIXED_PROGRAM_BUILDERS];
+    let (builders, unlisted) = exported_builders(&text, &lists);
     for known in [
         "sync_cmd_planned",
         "discovery_cmd",
@@ -2097,7 +2137,13 @@ fn every_builder_cmd_exports_is_in_a_guard_list() {
     assert!(
         unlisted.is_empty(),
         "cmd exports builders no guard list names (a program's in STARTS, git's in SPAWNS or \
-         LANE_BUILDERS): {unlisted:?}"
+         LANE_BUILDERS, one fixed program's in FIXED_PROGRAM_BUILDERS): {unlisted:?}"
+    );
+    let misfiled = misfiled_fixed_programs(&text, &FIXED_PROGRAM_BUILDERS);
+    assert!(
+        misfiled.is_empty(),
+        "FIXED_PROGRAM_BUILDERS names no builder cmd exports, one taking a program or one \
+         starting git: {misfiled:?}"
     );
     let planted = format!(
         "{text}\npub fn low_cmd<S: AsRef<OsStr>>(program: S) -> std::process::Command {{\n    \
@@ -2105,8 +2151,18 @@ fn every_builder_cmd_exports_is_in_a_guard_list() {
          git_cmd()\n}}\n"
     );
     assert_eq!(
-        exported_builders(&planted, &[&SPAWNS, &LANE_BUILDERS]).1,
+        exported_builders(&planted, &lists).1,
         ["low_cmd", "git_quiet"]
+    );
+    let fixed_git = format!(
+        "{text}\npub fn git_stop() -> std::process::Command {{\n    sync_tool_cmd(\"git\")\n}}\n"
+    );
+    assert_eq!(
+        misfiled_fixed_programs(
+            &fixed_git,
+            &["taskkill_tree", "gone_cmd", "sync_tool_cmd", "git_stop"]
+        ),
+        ["gone_cmd", "sync_tool_cmd", "git_stop"]
     );
 }
 

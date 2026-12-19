@@ -36,6 +36,12 @@
   margin-top: var(--kr-space-3);
 }
 
+.access-secrets-warning {
+  margin: var(--kr-space-2) 0 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-warning-ink);
+}
+
 /* Same level as F1's « Par agent » sub-heading. */
 .access-journal-title {
   margin: var(--kr-space-5) 0 0;

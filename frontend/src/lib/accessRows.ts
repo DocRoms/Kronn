@@ -1,8 +1,15 @@
 // KT-2103 — what the Settings and the discussion read from a scope's per-agent
 // access rows and the rows the migration of the old switch left.
 import type { AgentAccessView, AgentMigrationRow, AgentType, TrustScopeView } from '../types/generated';
+import { isNativeAgent } from './agentFullAccess';
 
 type View = TrustScopeView | null | undefined;
+
+/** KT-2451 — a native agent starts only at Accès complet: Kronn cannot confine
+ *  its shell, so below it Kronn refuses it. */
+export function fullOnly(row: AgentAccessView): boolean {
+  return isNativeAgent(row.agent) && row.level !== 'full';
+}
 
 /** The rows the boot migration of the old switch wrote that are still stored,
  *  in every scope: the server lists them, the card removes each on its scope. */
@@ -57,6 +64,24 @@ export function someAgentFull(view: View): boolean {
 
 type T = (key: string, ...args: (string | number)[]) => string;
 
+/** KT-2451 — the warning for agents held below Accès complet: Kronn refuses a
+ *  native agent there instead of running it confined. Codex under Docker is
+ *  held by nothing (`codexInContainer`): the warning says so instead. */
+export function restrictedAgentsText(
+  t: T,
+  agents: readonly AgentType[],
+  label: (agent: AgentType) => string,
+  { codexInContainer = false }: { codexInContainer?: boolean } = {},
+): string {
+  const confined = agents.filter(agent => !isNativeAgent(agent));
+  const refused = agents.filter(isNativeAgent);
+  return [
+    confined.length > 0 ? t('access.restricted.agent', confined.map(label).join(', ')) : '',
+    refused.length > 0 ? t('access.restricted.nativeRefused', refused.map(label).join(', ')) : '',
+    codexInContainer ? t('access.restricted.codexContainer') : '',
+  ].filter(Boolean).join(' ');
+}
+
 /** A row written without the raise gates only confines: below what it stores,
  *  the agent follows the wider setting. */
 export function rowFollowsWider(row: AgentAccessView): boolean {
@@ -78,6 +103,7 @@ function sourceOrigin(t: T, row: AgentAccessView) {
     case 'instance':
       return row.exception ? t('access.agent.origin.instanceException') : t('access.agent.origin.instance');
     default:
-      return t('access.agent.origin.default');
+      // KT-2335 — nothing set anywhere is the default access too: one wording before and after a change.
+      return t('access.agent.origin.instance');
   }
 }

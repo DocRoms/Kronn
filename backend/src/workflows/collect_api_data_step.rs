@@ -411,7 +411,7 @@ fn refuse_agent_line_changed_during_run(
     }
     if started.is_some_and(|started| exec.updated_at > started) {
         anyhow::bail!(
-            "Quick Exec « {} » modifiée par un agent après le début de ce run : elle ne tourne pas \
+            "Action rapide CLI « {} » modifiée par un agent après le début de ce run : elle ne tourne pas \
              dans ce run. Un humain relit la ligne et réactive le workflow ; le prochain run la lit.",
             exec.name
         );
@@ -808,6 +808,8 @@ fn outcome(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -1330,24 +1332,27 @@ mod tests {
     #[serial_test::serial]
     async fn a_level_approved_inline_source_cannot_read_the_encryption_key() {
         if let Err(reason) = crate::core::task_worker_sandbox::Mechanism::usable_on_host() {
-            eprintln!("skipped: no sandbox can be applied here ({reason})");
-            return;
+            let missing = format!("no sandbox can be applied here ({reason})");
+            return crate::core::cmd::skip_without_real_sandbox(&missing);
         }
         let data = tempfile::tempdir().unwrap();
         let key = data.path().join("encryption_key");
         std::fs::write(&key, "TOPSECRET").unwrap();
         std::env::set_var("KRONN_DATA_DIR", data.path());
-        let mut source = exec_source("peek", CollectQuickExecOutputFormat::Text);
-        let exec = source.quick_exec.as_mut().unwrap();
-        exec.command = "cat".into();
-        exec.args = vec![key.to_str().unwrap().into()];
+        let outside = tempfile::tempdir().unwrap();
+        let readme = outside.path().join("README");
+        std::fs::write(&readme, "kronn-control-read").unwrap();
 
-        let collect = |by_trust: bool| {
+        let collect = |file: &std::path::Path, by_trust: bool| {
+            let mut source = exec_source("peek", CollectQuickExecOutputFormat::Text);
+            let exec = source.quick_exec.as_mut().unwrap();
+            exec.command = "cat".into();
+            exec.args = vec![file.to_str().unwrap().into()];
             let step = WorkflowStep {
                 name: "collect".into(),
                 step_type: StepType::CollectApiData,
                 collect_api_data: Some(CollectApiDataConfig {
-                    sources: vec![source.clone()],
+                    sources: vec![source],
                     concurrent_limit: None,
                 }),
                 exec_unmodelled_args_approved: Some(true),
@@ -1370,9 +1375,14 @@ mod tests {
                 .output
             }
         };
-        let human = collect(false).await;
+        let human = collect(&key, false).await;
         assert!(human.contains("TOPSECRET"), "control: {human}");
-        let by_level = collect(true).await;
+        let started = collect(&readme, true).await;
+        assert!(
+            started.contains("kronn-control-read"),
+            "control: a level-approved source runs in its sandbox: {started}"
+        );
+        let by_level = collect(&key, true).await;
         assert!(
             !by_level.contains("TOPSECRET"),
             "the sandbox leaked: {by_level}"
@@ -1396,10 +1406,11 @@ mod tests {
                 by_trust,
             )
         };
-        let (program, _) = super::super::exec_step::confined_for_level(&child(None), "cat", &args);
+        let (program, _) =
+            super::super::exec_step::confined_for_level(&child(None), "cat", &args).unwrap();
         assert_eq!(program, "cat", "a human-approved source is not wrapped");
         let (program, launch) =
-            super::super::exec_step::confined_for_level(&child(Some(true)), "cat", &args);
+            super::super::exec_step::confined_for_level(&child(Some(true)), "cat", &args).unwrap();
         assert_eq!(
             program,
             crate::core::task_worker_sandbox::Mechanism::of_host()

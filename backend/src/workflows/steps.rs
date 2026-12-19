@@ -133,7 +133,23 @@ pub type ProgressSender = tokio::sync::mpsc::Sender<String>;
 pub fn native_full_access_refusal_for(agent: &AgentType) -> Option<String> {
     (runner::requires_explicit_full_access(agent)
         && !crate::core::config::saved_native_enabled(agent))
-    .then(|| runner::native_full_access_refusal(agent))
+    .then(|| native_step_refusal_text(agent, runner::NATIVE_FULL_ACCESS_REQUIRED))
+}
+
+/// KT-2451 — the refusal of a native step agent at the level `full` gives it;
+/// `None` when it may start.
+fn native_step_refusal(agent: &AgentType, full: bool, read_only: bool) -> Option<String> {
+    let access = crate::core::access_launch::native_step_access(agent, full);
+    let code = runner::native_launch_refusal(agent, access.as_ref(), read_only)?;
+    Some(native_step_refusal_text(agent, code))
+}
+
+/// A native refusal `code` as a step's output: the prefix every route matches,
+/// then the refusal in the saved UI language, whichever the reason.
+fn native_step_refusal_text(agent: &AgentType, code: &str) -> String {
+    let language = crate::core::config::saved_ui_language();
+    let refusal = runner::native_refusal_in(code, agent, &language);
+    format!("{}: {refusal}", runner::NATIVE_FULL_ACCESS_REQUIRED)
 }
 
 /// The step fails once on that refusal (`native_full_access_required: …`, or a
@@ -183,6 +199,8 @@ fn refusal_outcome(step: &WorkflowStep, refusal: String) -> StepOutcome {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     }
@@ -361,6 +379,23 @@ pub async fn execute_step(
     {
         return refusal_outcome(step, refusal);
     }
+    // KT-2451 — a native agent starts only at Accès complet, and never with
+    // projects to keep read-only: the author and the reviewer, each at its own
+    // level, are refused here before any turn.
+    let read_only = !step.read_only_repos.is_empty();
+    if let Some(refusal) = native_step_refusal(&step.agent, full_access, read_only) {
+        return refusal_outcome(step, refusal);
+    }
+    if let Some(cfg) = &step.multi_agent_review {
+        let reviewer = &cfg.reviewer_agent;
+        if runner::runs_only_at_full_access(reviewer) {
+            let full =
+                reviewer_launch_full_access(step, reviewer, full_access, catalog_db, run_id).await;
+            if let Some(refusal) = native_step_refusal(reviewer, full, read_only) {
+                return refusal_outcome(step, refusal);
+            }
+        }
+    }
     // KT-2055 — the dispatch half of the connection/key rule: whatever starts
     // this step (main run, shadow, merge condenser, fallback link, on_failure,
     // a resumed run), a gone/keyless/endpoint-less connection or a missing
@@ -426,6 +461,8 @@ pub async fn execute_step(
                     quota_wait: None,
                     terminal_stop: None,
                     output_bytes: None,
+                    output_truncated: None,
+                    output_preview: None,
                 },
                 condition_action: None,
             };
@@ -515,6 +552,8 @@ pub async fn execute_step(
                     quota_wait: None,
                     terminal_stop: None,
                     output_bytes: None,
+                    output_truncated: None,
+                    output_preview: None,
                 },
                 condition_action: None,
             };
@@ -563,6 +602,8 @@ pub async fn execute_step(
                     quota_wait: None,
                     terminal_stop: None,
                     output_bytes: None,
+                    output_truncated: None,
+                    output_preview: None,
                 },
                 condition_action: None,
             };
@@ -954,6 +995,8 @@ pub async fn execute_step(
                                         quota_wait: None,
                                         terminal_stop: None,
                                         output_bytes: None,
+                                        output_truncated: None,
+                                        output_preview: None,
                                     },
                                     condition_action: None,
                                 };
@@ -1100,6 +1143,8 @@ pub async fn execute_step(
                         quota_wait: None,
                         terminal_stop: None,
                         output_bytes: None,
+                        output_truncated: None,
+                        output_preview: None,
                     },
                     condition_action,
                 };
@@ -1161,6 +1206,8 @@ pub async fn execute_step(
                             quota_wait: Some(quota),
                             terminal_stop: None,
                             output_bytes: None,
+                            output_truncated: None,
+                            output_preview: None,
                         },
                         condition_action: None,
                     };
@@ -1204,6 +1251,8 @@ pub async fn execute_step(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -2181,6 +2230,23 @@ fn native_tool_calls_from_stderr(lines: &[String]) -> Vec<NativeToolCallLog> {
 
 /// The access of a debate reviewer that is not the step's own agent: the run's
 /// level, read in the catalog; held at Standard with no catalog to read it in.
+/// The access the debate launches `reviewer` with: the step's own when it is
+/// the step's agent, else that agent's own level. One rule for the launch and
+/// for the check before it.
+async fn reviewer_launch_full_access(
+    step: &WorkflowStep,
+    reviewer: &AgentType,
+    full_access: bool,
+    catalog_db: Option<&crate::db::Database>,
+    run_id: Option<&str>,
+) -> bool {
+    if *reviewer == step.agent {
+        full_access
+    } else {
+        reviewer_full_access(catalog_db, run_id, reviewer).await
+    }
+}
+
 async fn reviewer_full_access(
     catalog_db: Option<&crate::db::Database>,
     run_id: Option<&str>,
@@ -2267,11 +2333,9 @@ async fn run_multi_agent_debate(
         .then(|| step_model_override(&reviewer_step, author_connection))
         .flatten();
     // The reviewer runs with its own agent's access, never its author's.
-    let reviewer_full_access = if cfg.reviewer_agent == step.agent {
-        full_access
-    } else {
-        reviewer_full_access(catalog_db, run_id, &cfg.reviewer_agent).await
-    };
+    let reviewer_full_access =
+        reviewer_launch_full_access(step, &cfg.reviewer_agent, full_access, catalog_db, run_id)
+            .await;
 
     for round in 0..max_rounds {
         // ---- reviewer challenges ----
@@ -2525,6 +2589,8 @@ fn fail_fast_on_refs(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     })
@@ -2543,6 +2609,28 @@ fn condition_description(keyword: &str) -> &str {
 mod tests {
     use super::*;
     use crate::models::{ConditionAction, StepConditionRule};
+
+    /// KT-2451 — a native step refusal reads in the saved UI language whatever
+    /// its reason (not enabled, below Accès complet), behind the same prefix.
+    #[test]
+    fn a_native_step_refusal_is_in_the_saved_language_whatever_its_reason() {
+        let gemini = AgentType::GeminiCli;
+        let _fr = crate::core::config::test_ui_language::set("fr");
+        let off = {
+            let _off = crate::core::config::test_native_enabled::set(&gemini, false);
+            native_full_access_refusal_for(&gemini).unwrap()
+        };
+        let _on = crate::core::config::test_native_enabled::set(&gemini, true);
+        let below = native_step_refusal(&gemini, false, false).unwrap();
+        for refusal in [&off, &below] {
+            assert!(
+                refusal.starts_with("native_full_access_required: "),
+                "{refusal}"
+            );
+        }
+        assert!(off.contains("ne fonctionne qu'une fois activé"), "{off}");
+        assert!(below.contains("ne se lance qu'en Accès complet"), "{below}");
+    }
 
     #[tokio::test]
     async fn a_debate_reviewer_with_no_catalog_is_held_at_standard() {

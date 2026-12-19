@@ -123,9 +123,9 @@ fn a_codex_switch_that_is_on_or_a_room_at_full_stays_unconfined() {
     assert_eq!(codex_confinement(level), Confinement::None);
 }
 
-/// KT-2103 — a native agent's switch is its enable, never a level: it stays
-/// held to the broker at Standard, loses the shared credential stores there, and
-/// is unlimited with them only at Accès complet.
+/// KT-2103 — a native agent's switch is its enable, never a level. KT-2451 —
+/// Kronn cannot confine its shell: it is refused at Standard and launched,
+/// with the shared credential stores, only at Accès complet.
 #[test]
 #[serial_test::serial]
 fn a_native_agent_follows_the_level_and_only_full_access_keeps_the_shared_stores() {
@@ -137,7 +137,11 @@ fn a_native_agent_follows_the_level_and_only_full_access_keeps_the_shared_stores
     // Its switch is on, the room is at Standard: the switch lifts nothing.
     let level = room_level(&conn, "room", &agent, false).unwrap();
     let standard = discussion_access(&agent, level, true, &[own()]);
-    assert_eq!(standard.confinement, Confinement::Broker);
+    assert_eq!(
+        standard.launchable,
+        Err(crate::core::access::Reason::NativeFullLevelRequired)
+    );
+    assert_ne!(standard.confinement, Confinement::None);
     assert_eq!(standard.credentials, CredentialReach::Sandboxed);
     assert!(!native_launch_reach(true, Some(&standard), true));
     crate::db::trust::set_level(&conn, TrustScope::Room, Some("room"), TrustLevel::Full, "t")
@@ -292,12 +296,23 @@ async fn a_failed_read_launches_the_step_confined_and_no_database_keeps_the_swit
 }
 
 #[test]
-fn a_native_step_with_its_switch_on_and_no_level_row_is_held_by_the_broker() {
+fn a_native_step_with_its_switch_on_and_no_level_row_is_refused() {
     let conn = connection();
-    for agent in [AgentType::OpenCode, AgentType::Kiro, AgentType::Vibe] {
+    for agent in [
+        AgentType::OpenCode,
+        AgentType::GeminiCli,
+        AgentType::CopilotCli,
+        AgentType::Kiro,
+        AgentType::Vibe,
+    ] {
         assert!(!unconfined(&conn, &wf("wf"), &agent, true), "{agent:?}");
         let access = native_step_access(&agent, false).unwrap();
-        assert_eq!(access.confinement, Confinement::Broker, "{agent:?}");
+        // KT-2451 — below Accès complet a native step is refused, not brokered.
+        assert_eq!(
+            access.launchable,
+            Err(crate::core::access::Reason::NativeFullLevelRequired),
+            "{agent:?}"
+        );
         assert!(!access.every_project);
     }
     // Only a human's Accès complet lifts it, as in a room.

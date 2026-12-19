@@ -172,7 +172,9 @@ describe('AuditRecapPanel (0.8.4 #332, KT-1900 history in the side panel)', () =
 
     const latest = await screen.findByTestId('audit-recap-latest');
     expect(latest).toHaveTextContent('Échoué');
-    expect(projectsApi.auditRunSteps).toHaveBeenCalledWith('run-failed');
+    // The status renders before the effect that loads the selected run's steps.
+    expect(await screen.findByTestId('audit-recap-latest-table')).toBeInTheDocument();
+    expect(projectsApi.auditRunSteps).toHaveBeenCalledExactlyOnceWith('run-failed');
   });
 
   it.each([

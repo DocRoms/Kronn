@@ -139,22 +139,12 @@ async fn clone_with_fallbacks(
     for (i, cand) in candidates.iter().enumerate() {
         let cand_owned = cand.clone();
         let dest_buf = dest.to_path_buf();
-        let res = tokio::task::spawn_blocking(move || {
-            crate::core::cmd::git_cmd()
-                .env("GIT_TERMINAL_PROMPT", "0")
-                // Abort a clone stalled under 1 KB/s for 60s instead of
-                // pinning the blocking thread on a dead network forever.
-                .env("GIT_HTTP_LOW_SPEED_LIMIT", "1024")
-                .env("GIT_HTTP_LOW_SPEED_TIME", "60")
-                .args(["clone", &cand_owned, &dest_buf.to_string_lossy()])
-                .output()
-        })
-        .await;
+        let res = tokio::task::spawn_blocking(move || clone_once(&cand_owned, &dest_buf)).await;
 
         match res {
-            Ok(Ok(output)) if output.status.success() => return Ok(cand.clone()),
-            Ok(Ok(output)) => {
-                last_err = redact_url_credentials(String::from_utf8_lossy(&output.stderr).trim());
+            Ok(Ok(())) => return Ok(cand.clone()),
+            Ok(Err(e)) => {
+                last_err = e;
                 tracing::warn!(
                     "clone attempt {}/{} failed: {}",
                     i + 1,
@@ -162,7 +152,6 @@ async fn clone_with_fallbacks(
                     last_err
                 );
             }
-            Ok(Err(e)) => last_err = format!("failed to run git: {e}"),
             Err(e) => last_err = format!("clone task failed: {e}"),
         }
 
@@ -173,6 +162,35 @@ async fn clone_with_fallbacks(
     }
 
     Err(last_err)
+}
+
+/// One `git clone` of `url` into `dest`. Its error quotes no credential of the url,
+/// as given or as git resolved it (`insteadOf`), and a url git would read as an
+/// option or a command is refused.
+fn clone_once(url: &str, dest: &std::path::Path) -> Result<(), String> {
+    if crate::core::redact::is_refused_remote_url(url) {
+        return Err(format!(
+            "refusing remote url {}: git would read it as an option or a command",
+            crate::core::redact::REFUSED_REMOTE_URL
+        ));
+    }
+    let output = crate::core::cmd::git_cmd()
+        .env("GIT_TERMINAL_PROMPT", "0")
+        // Abort a clone stalled under 1 KB/s for 60s instead of
+        // pinning the blocking thread on a dead network forever.
+        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1024")
+        .env("GIT_HTTP_LOW_SPEED_TIME", "60")
+        .args(["clone", "--end-of-options", url, &dest.to_string_lossy()])
+        .output()
+        .map_err(|e| format!("failed to run git: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let resolved = crate::core::upstream_mirror::resolved_remote_url(None, url).unwrap_or_default();
+    Err(crate::core::redact::mask_remote_error(
+        &[url, &resolved],
+        String::from_utf8_lossy(&output.stderr).trim(),
+    ))
 }
 
 /// POST /api/projects/clone
@@ -186,19 +204,7 @@ pub async fn clone_project(
     }
 
     // Extract name from URL: last segment, remove .git suffix
-    let repo_name = req
-        .name
-        .as_deref()
-        .filter(|n| !n.trim().is_empty())
-        .map(|n| n.trim().to_string())
-        .unwrap_or_else(|| {
-            url.trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or("repo")
-                .trim_end_matches(".git")
-                .to_string()
-        });
+    let repo_name = super::clone_repo_name(&url, req.name.as_deref());
 
     if repo_name.is_empty() {
         return Json(ApiResponse::err(
@@ -214,21 +220,18 @@ pub async fn clone_project(
     };
 
     // Sanitize name for directory (kebab-case)
-    let dir_name: String = repo_name
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '-' })
-        .collect::<String>()
-        .trim_matches('-')
-        .to_string();
+    let dir_name = super::project_dir_name(&repo_name);
 
-    let project_path = format!("{}/{}", parent_dir, dir_name);
+    let project_path = super::project_folder(&parent_dir, &dir_name);
     // Resolve the *parent* directory (which exists) to get the correct Docker mount path,
     // then append the dir name. resolve_host_path on the full path would fail because
     // the target doesn't exist yet and the exists() check would fall through to the raw host path.
     let resolved_parent = scanner::resolve_host_path(&parent_dir);
     let host_path = resolved_parent.join(&dir_name);
 
+    if let Some(refusal) = super::data_dir_refusal(&host_path) {
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
+    }
     if host_path.exists() {
         return Json(ApiResponse::err(format!(
             "Directory already exists: {}",
@@ -456,11 +459,14 @@ pub async fn clone_and_remap(
         dir_name = kebab_dir_name(url_tail);
     }
 
-    let project_path = format!("{}/{}", parent_dir.trim_end_matches('/'), dir_name);
+    let project_path = super::project_folder(&parent_dir, &dir_name);
     // Resolve the *parent* (which exists) for the correct Docker mount path,
     // then append the dir name — same reasoning as `clone_project`.
     let resolved_parent = scanner::resolve_host_path(&parent_dir);
     let host_path = resolved_parent.join(&dir_name);
+    if let Some(refusal) = super::data_dir_refusal(&host_path) {
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
+    }
     if host_path.exists() {
         return Json(ApiResponse::err(format!(
             "Directory already exists: {project_path}. Remap to it directly instead of cloning."
@@ -520,6 +526,32 @@ pub async fn clone_and_remap(
 #[cfg(all(test, feature = "full-tests"))]
 mod clone_auth_tests {
     use super::*;
+
+    // KT-2280 — a clone that fails quotes no credential of its url, and a url git would
+    // read as an option or a command never reaches git.
+    #[test]
+    fn a_failed_clone_quotes_no_credential_and_a_refused_url_never_runs() {
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        let base = tempfile::tempdir().unwrap();
+        let dest = base.path().join("dest");
+        let error =
+            clone_once(&format!("git://kronn:SE#{SECRET}@127.0.0.1:1/r.git"), &dest).unwrap_err();
+        assert!(
+            error.contains("unable to look up") && !error.contains(SECRET),
+            "{error}"
+        );
+        for url in [
+            format!("--upload-pack=touch {SECRET}"),
+            format!(" ext::sh -c touch% {SECRET}"),
+        ] {
+            let error = clone_once(&url, &dest).unwrap_err();
+            assert!(
+                error.contains("refusing remote url") && !error.contains(SECRET),
+                "{error}"
+            );
+            assert!(!dest.exists(), "{url}");
+        }
+    }
 
     #[test]
     fn inject_github_token() {
