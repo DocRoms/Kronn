@@ -127,6 +127,16 @@ fn load_detail(
         target.connection_id = discussion.connection_id.clone();
         vec![target]
     };
+    let peer_messages = crate::db::discussions::list_peer_message_authors(conn, &id)?;
+    let relayed_by = crate::db::discussions::list_relayed_messages(conn, &id)?;
+    let undelivered = crate::db::discussions::list_undelivered(conn, &id)?;
+    let refused = |reason| crate::db::discussions::list_refused_for(conn, &id, reason);
+    let not_stored = refused(crate::models::DeliveryRefusal::NotStored)?;
+    let unknown_refusal = refused(crate::models::DeliveryRefusal::Unknown)?;
+    let received_from = crate::db::discussions::shared_host(conn, &id)?;
+    let unknown_origin = crate::db::discussions::list_unknown_origin_messages(conn, &id)?;
+    let share_pending = crate::db::discussions::share_pending(conn, &id)?;
+    let host_unknown = received_from.as_deref() == Some(crate::db::discussions::HOST_UNKNOWN);
     Ok(Some(crate::models::DiscussionDetail {
         discussion,
         active_agent_dispatches,
@@ -135,6 +145,15 @@ fn load_detail(
         message_targets,
         partial_response,
         default_targets,
+        peer_messages,
+        relayed_by,
+        undelivered,
+        not_stored,
+        unknown_refusal,
+        received_from,
+        unknown_origin,
+        share_pending,
+        host_unknown,
     }))
 }
 
@@ -321,7 +340,17 @@ pub async fn execution_variable_retention(
 /// POST /api/discussions
 pub async fn create(
     State(state): State<AppState>,
-    Json(mut req): Json<CreateDiscussionRequest>,
+    Json(req): Json<CreateDiscussionRequest>,
+) -> Json<ApiResponse<Discussion>> {
+    create_discussion(state, req, true).await
+}
+
+/// [`create`]; `check_agents` false for a discussion a workflow step opens for
+/// later, which starts no agent (KT-2323: only a launch is refused).
+async fn create_discussion(
+    state: AppState,
+    mut req: CreateDiscussionRequest,
+    check_agents: bool,
 ) -> Json<ApiResponse<Discussion>> {
     if let Err(error) = crate::core::skill_versions::validate_pins(&req.skill_ids) {
         return Json(ApiResponse::err(error));
@@ -368,6 +397,18 @@ pub async fn create(
             .await
         {
             return Json(ApiResponse::err(format!("preflight_failed:{error}")));
+        }
+        // KT-2323 — a Quick Prompt whose agent cannot start here creates nothing.
+        if !req.no_agent {
+            if let Some(refusal) = crate::workflows::run_preflight::quick_prompt_launch_refusal(
+                &state,
+                &qp.name,
+                &[(req.agent.clone(), req.connection_id.as_deref())],
+            )
+            .await
+            {
+                return Json(refusal);
+            }
         }
         let (secret, retention_days) = {
             let config = state.config.read().await;
@@ -572,6 +613,31 @@ pub async fn create(
         }
     }
 
+    // KT-2323 — a discussion whose agents cannot start here is refused before
+    // anything is made; a joined CLI session and a connection have their own checks.
+    if check_agents && !req.no_agent {
+        let mut targets = vec![(req.agent.clone(), req.connection_id.as_deref())];
+        targets.extend(
+            req.initial_targets
+                .iter()
+                .filter(|target| target.kind != MessageTargetKind::Cli)
+                .map(|target| {
+                    let own = target.kind == MessageTargetKind::DiscussionAgent;
+                    let connection = target.connection_id.as_deref().or(if own {
+                        req.connection_id.as_deref()
+                    } else {
+                        None
+                    });
+                    (target.agent_type.clone(), connection)
+                }),
+        );
+        if let Some(refusal) =
+            crate::workflows::run_preflight::discussion_launch_refusal(&state, &targets).await
+        {
+            return Json(refusal);
+        }
+    }
+
     // KT-1645 — a review (any discussion naming a commit) gets its own detached
     // worktree before anything is stored; a refusal fails the creation, it never
     // degrades to the project's main checkout.
@@ -631,6 +697,7 @@ pub async fn create(
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
         model: None,
         lint_report: None,
@@ -669,9 +736,11 @@ pub async fn create(
         }
     }
 
-    // A human-only room opened with nothing to say (the media entry) starts
-    // empty: an empty User message would show as a blank turn (KT-1214).
-    let initial_messages = if req.no_agent && initial_message.content.trim().is_empty() {
+    // An empty room has no authored turn. Keep a launch message when it
+    // carries explicit routing or a Quick Prompt snapshot.
+    let initial_messages = if initial_message.content.trim().is_empty()
+        && (req.no_agent || (req.initial_targets.is_empty() && req.originating_qp_id.is_none()))
+    {
         Vec::new()
     } else {
         vec![initial_message.clone()]
@@ -2762,67 +2831,182 @@ async fn remove_own_worktree_kept(
     }
 }
 
-/// POST /api/discussions/:id/share — share a discussion with contacts
+/// What a grant to contacts found once its request was read: it gives a
+/// contact access it did not have (the code is asked first), or it only
+/// announces again what is already shared.
+enum Share {
+    Widens,
+    Done(String, String),
+}
+
+/// The members `contact_ids` may join: contacts this side can reach, never a
+/// refused or unknown one.
+fn shareable_members(conn: &rusqlite::Connection, contact_ids: &[String]) -> anyhow::Result<()> {
+    if contact_ids.is_empty() {
+        anyhow::bail!("No contact to share with");
+    }
+    for id in contact_ids {
+        match crate::db::contacts::get_contact(conn, id)? {
+            Some(contact) if crate::db::contacts::dials_outbound(&contact.status) => {}
+            Some(contact) => anyhow::bail!(
+                "{} cannot be given access: pair this contact again first",
+                contact.pseudo
+            ),
+            None => anyhow::bail!("Contact not found"),
+        }
+    }
+    Ok(())
+}
+
+/// POST /api/discussions/:id/share — share a discussion with contacts.
+///
+/// KT-2369 (D19) — giving a contact access asks for the strong confirmation.
+/// Everything is checked first, so a code is never spent on a refused share
+/// (KT-2342's validate-then-require); a share that adds nobody only announces
+/// the discussion again and asks nothing.
+#[allow(clippy::result_large_err)] // the refusal is the response
 pub async fn share(
     State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    strong: crate::api::strong_confirm::Strong,
     Path(id): Path<String>,
     Json(req): Json<ShareDiscussionRequest>,
-) -> Json<ApiResponse<String>> {
-    let disc_id = id.clone();
-    let contact_ids = req.contact_ids.clone();
+) -> Result<Json<ApiResponse<String>>, Response> {
+    // KT-2342 PERSON_ONLY_ROUTES — granting another Kronn access is a person's
+    // act: an agent's bridge token is refused, code or not (the bridge gate
+    // refuses it before any code is checked).
+    if bridge.is_some() {
+        return Err(crate::api::strong_confirm::person_only());
+    }
+    let share = |proven: bool| {
+        let (database, disc_id, contact_ids) =
+            (state.db.clone(), id.clone(), req.contact_ids.clone());
+        async move {
+            database
+                .with_conn(move |conn| {
+                    // The members are read, checked and written in one write
+                    // transaction: no other change lands between the check
+                    // and the write.
+                    let tx = rusqlite::Transaction::new_unchecked(
+                        conn,
+                        rusqlite::TransactionBehavior::Immediate,
+                    )?;
+                    let conn: &rusqlite::Connection = &tx;
+                    let disc = crate::db::discussions::get_discussion(conn, &disc_id)?
+                        .ok_or_else(|| anyhow::anyhow!("Discussion not found"))?;
+                    if crate::db::discussions::shared_host(conn, &disc.id)?.is_some() {
+                        anyhow::bail!(
+                            "This discussion was shared with you: only its host shares it"
+                        );
+                    }
+                    shareable_members(conn, &contact_ids)?;
+                    let widens = contact_ids
+                        .iter()
+                        .any(|cid| !disc.shared_with.contains(cid));
+                    if widens && !proven {
+                        return Ok(Share::Widens);
+                    }
+                    let shared_id = disc.shared_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+                    let mut all_shared = disc.shared_with;
+                    let mut added = Vec::new();
+                    for cid in &contact_ids {
+                        if !all_shared.contains(cid) {
+                            all_shared.push(cid.clone());
+                            added.push(cid.clone());
+                        }
+                    }
+                    crate::db::discussions::update_discussion_sharing(
+                        conn,
+                        &disc.id,
+                        &shared_id,
+                        &all_shared,
+                    )?;
+                    // KT-2401 — sent when each new member's link is up: now
+                    // for one online, as soon as it comes up for one offline.
+                    crate::db::discussions::update_share_pending(conn, &disc.id, &added, &[])?;
+                    tx.commit()?;
+                    Ok(Share::Done(shared_id, disc.title))
+                })
+                .await
+        }
+    };
+    let result = match share(false).await {
+        Ok(Share::Widens) => {
+            strong.require(&state).await?;
+            share(true).await
+        }
+        judged => judged,
+    };
+    match result {
+        Ok(Share::Done(shared_id, title)) => {
+            crate::api::federation::announce_share(&state, shared_id.clone(), title).await;
+            Ok(Json(ApiResponse::ok(shared_id)))
+        }
+        Ok(Share::Widens) => Err(crate::api::strong_confirm::proof_required()),
+        Err(e) => Ok(Json(ApiResponse::err(format!("{}", e)))),
+    }
+}
 
-    // Get or create shared_id
+/// KT-2371 — `DELETE /api/discussions/{id}/share/{contact_id}`: the contact
+/// leaves the members, so nothing more reaches it and what it still sends is
+/// refused; the copy on its side stays. Taking access back asks for no code.
+pub async fn unshare(
+    State(state): State<AppState>,
+    Path((id, contact_id)): Path<(String, String)>,
+) -> Json<ApiResponse<Vec<String>>> {
     let result = state
         .db
         .with_conn(move |conn| {
-            let disc = crate::db::discussions::get_discussion(conn, &disc_id)?
-                .ok_or_else(|| anyhow::anyhow!("Discussion not found"))?;
-
-            let shared_id = disc.shared_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-            let mut all_shared = disc.shared_with;
-            for cid in &contact_ids {
-                if !all_shared.contains(cid) {
-                    all_shared.push(cid.clone());
-                }
+            let Some(disc) = crate::db::discussions::get_discussion(conn, &id)? else {
+                return Ok(Err("Discussion not found"));
+            };
+            let Some(shared_id) = disc.shared_id else {
+                return Ok(Err("This discussion is not shared"));
+            };
+            if crate::db::discussions::shared_host(conn, &disc.id)?.is_some() {
+                return Ok(Err(
+                    "This discussion was shared with you: only its host changes its members",
+                ));
+            }
+            let members: Vec<String> = disc
+                .shared_with
+                .iter()
+                .filter(|member| **member != contact_id)
+                .cloned()
+                .collect();
+            if members.len() == disc.shared_with.len() {
+                return Ok(Err("This contact is not a member of this discussion"));
             }
             crate::db::discussions::update_discussion_sharing(
+                conn, &disc.id, &shared_id, &members,
+            )?;
+            // KT-2401 — a share taken back before it reached the contact is
+            // never sent.
+            crate::db::discussions::update_share_pending(
                 conn,
                 &disc.id,
-                &shared_id,
-                &all_shared,
+                &[],
+                std::slice::from_ref(&contact_id),
             )?;
-            Ok((shared_id, disc.title))
+            Ok(Ok((members, shared_id, contact_id)))
         })
         .await;
-
     match result {
-        Ok((shared_id, title)) => {
-            // Send DiscussionInvite to peers via WS broadcast. Use the canonical
-            // invite-code builder (anonymous-pseudo fallback) so the "shared by"
-            // label + from_invite_code are well-formed — the old inline
-            // unwrap_or_default() leaked an empty pseudo (`kronn:@host`).
-            let config = state.config.read().await;
-            let pseudo = crate::api::contacts::invite_pseudo(&config.server);
-            let invite_code = crate::api::contacts::try_build_invite_code(&config.server).await;
-            drop(config);
-
-            // KT-1596 — a declared proxy with no public origin has no safe code:
-            // the share exists, the peers just are not told over the wire yet.
-            match invite_code {
-                Ok(invite_code) => {
-                    let _ = state.ws_broadcast.send(WsMessage::DiscussionInvite {
-                        shared_discussion_id: shared_id.clone(),
-                        title,
-                        from_pseudo: pseudo,
-                        from_invite_code: invite_code,
-                    });
-                }
-                Err(reason) => tracing::warn!("Shared discussion not announced to peers: {reason}"),
-            }
-
-            Json(ApiResponse::ok(shared_id))
+        Ok(Ok((members, shared_discussion_id, target))) => {
+            let _ = state.ws_broadcast.send(WsMessage::ShareWithdrawn {
+                shared_discussion_id,
+                target_contact: Some(target),
+            });
+            Json(ApiResponse::ok(members))
         }
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        Ok(Err(reason)) => Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::Validation,
+            reason,
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::Internal,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -3095,8 +3279,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_empty_agent_room_has_no_blank_user_turn() {
+        let state = state_with_disc("existing").await;
+        state.declare_installed(&[AgentType::Ollama]);
+        let request: CreateDiscussionRequest = serde_json::from_value(serde_json::json!({
+            "project_id": null,
+            "title": "Empty",
+            "agent": "Ollama",
+            "language": "fr",
+            "initial_prompt": "  \n"
+        }))
+        .unwrap();
+        let Json(response) = create(State(state.clone()), Json(request)).await;
+        let disc = response.data.expect("room created");
+        assert!(disc.messages.is_empty());
+        assert_eq!((disc.message_count, disc.non_system_message_count), (0, 0));
+        let stored = state
+            .db
+            .with_conn(move |conn| crate::db::discussions::list_messages(conn, &disc.id))
+            .await
+            .unwrap();
+        assert!(stored.is_empty());
+    }
+
+    #[tokio::test]
     async fn create_persists_initial_message_targets_and_their_tiers() {
         let state = state_with_disc("existing").await;
+        state.declare_installed(&[AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama]);
         let request: CreateDiscussionRequest = serde_json::from_value(serde_json::json!({
             "project_id": null,
             "title": "Tiered launch",
@@ -3227,6 +3436,7 @@ mod tests {
     #[tokio::test]
     async fn exact_model_create_pins_the_requested_model_over_the_tier() {
         let state = state_with_disc("exact-create").await;
+        state.declare_installed(&[AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama]);
         let response = create(
             State(state.clone()),
             Json(exact_model_create_request(Some("  claude-exact-7  "))),
@@ -3244,6 +3454,7 @@ mod tests {
     #[tokio::test]
     async fn exact_model_create_without_a_model_keeps_the_tier_only() {
         let state = state_with_disc("exact-create-none").await;
+        state.declare_installed(&[AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama]);
         let response = create(State(state.clone()), Json(exact_model_create_request(None))).await;
         let discussion = response.0.data.expect("discussion created");
         assert_eq!(discussion.model, None);
@@ -3266,6 +3477,103 @@ mod tests {
             body["model"] = serde_json::json!(model);
         }
         serde_json::from_value(body).expect("valid quick prompt launch payload")
+    }
+
+    // KT-2323 — the interface's Quick Prompt launch is refused on the server
+    // too, before the discussion or its variable snapshot exists.
+    #[tokio::test]
+    async fn a_quick_prompt_launch_on_a_turned_off_agent_creates_no_discussion() {
+        let state = exact_model_prompt_state().await;
+        state.config.write().await.disabled_agents = vec![AgentType::Kiro];
+        let request: CreateDiscussionRequest = serde_json::from_value(serde_json::json!({
+            "project_id": null, "title": "Quick Prompt launch", "agent": "Kiro",
+            "language": "en", "initial_prompt": "", "originating_qp_id": "global",
+            "launch_variables": { "topic": "Kronn" },
+        }))
+        .expect("valid quick prompt launch payload");
+        let Json(refused) = create(State(state.clone()), Json(request)).await;
+        assert_eq!(refused.error_code.as_deref(), Some("agents_unavailable"));
+        assert_eq!(
+            refused.error_params.get("agents").map(String::as_str),
+            Some("Kiro")
+        );
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Kiro is turned off")),
+            "{:?}",
+            refused.error
+        );
+        let counts = state
+            .db
+            .with_conn(|conn| {
+                let discussions: i64 =
+                    conn.query_row("SELECT COUNT(*) FROM discussions", [], |row| row.get(0))?;
+                let snapshots: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM execution_variable_snapshots",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok((discussions, snapshots))
+            })
+            .await
+            .unwrap();
+        assert_eq!(counts, (1, 0), "only the fixture's own discussion");
+    }
+
+    // KT-2323 — a plain discussion whose agent, or an agent it addresses first,
+    // is turned off is refused before it exists; a human-only room is not.
+    #[tokio::test]
+    async fn a_discussion_on_a_turned_off_agent_is_refused_before_it_exists() {
+        let state = exact_model_prompt_state().await;
+        state.config.write().await.disabled_agents = vec![AgentType::Kiro, AgentType::Vibe];
+        let request = |no_agent: bool| -> CreateDiscussionRequest {
+            serde_json::from_value(serde_json::json!({
+                "project_id": null, "title": "Plain", "agent": "Kiro", "language": "en",
+                "initial_prompt": "hello", "no_agent": no_agent,
+                "initial_targets": [
+                    {"kind": "discussion_agent", "agent_type": "Kiro"},
+                    {"kind": "agent", "agent_type": "Vibe"},
+                ],
+            }))
+            .expect("valid create payload")
+        };
+        let Json(refused) = create(State(state.clone()), Json(request(false))).await;
+        assert_eq!(refused.error_code.as_deref(), Some("agents_unavailable"));
+        assert_eq!(
+            refused.error_params.get("agents").map(String::as_str),
+            Some("Kiro,Vibe")
+        );
+        assert_eq!(
+            refused.error_params.get("launch").map(String::as_str),
+            Some("discussion")
+        );
+        assert_eq!(
+            refused.error.as_deref(),
+            Some(
+                "Discussion not created: Kiro is turned off; Vibe is turned off. Install or \
+                 enable the agent in Settings › Agents and models, or choose another one."
+            )
+        );
+        let count = || async {
+            state
+                .db
+                .with_conn(|conn| {
+                    Ok(
+                        conn.query_row("SELECT COUNT(*) FROM discussions", [], |row| {
+                            row.get::<_, i64>(0)
+                        })?,
+                    )
+                })
+                .await
+                .unwrap()
+        };
+        assert_eq!(count().await, 1, "only the fixture's own discussion");
+
+        let Json(room) = create(State(state.clone()), Json(request(true))).await;
+        assert!(room.success, "{:?}", room.error);
+        assert_eq!(count().await, 2);
     }
 
     #[tokio::test]
@@ -3585,6 +3893,7 @@ mod tests {
     async fn exact_model_run_resolves_the_exact_model_and_not_the_tier() {
         use crate::api::discussions::streaming::turn_exact_model;
         let state = state_with_disc("exact-run").await;
+        state.declare_installed(&[AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama]);
         let response = create(
             State(state.clone()),
             Json(exact_model_create_request(Some("claude-exact-run"))),
@@ -3616,6 +3925,7 @@ mod tests {
     async fn exact_model_run_a_per_message_tier_override_ignores_it() {
         use crate::api::discussions::streaming::turn_exact_model;
         let state = state_with_disc("exact-run-override").await;
+        state.declare_installed(&[AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama]);
         let response = create(
             State(state.clone()),
             Json(exact_model_create_request(Some("claude-exact-override"))),
@@ -3640,6 +3950,7 @@ mod tests {
         use crate::api::discussions::streaming::turn_exact_model;
         use crate::core::agent_fallback::Pin;
         let state = state_with_disc("exact-run-pin").await;
+        state.declare_installed(&[AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama]);
         let response = create(
             State(state.clone()),
             Json(exact_model_create_request(Some("claude-exact-discussion"))),
@@ -3677,6 +3988,7 @@ mod tests {
         use crate::api::discussions::streaming::turn_exact_model;
         use crate::core::agent_fallback::Pin;
         let state = state_with_disc("exact-run-tier-pin").await;
+        state.declare_installed(&[AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama]);
         let response = create(
             State(state.clone()),
             Json(exact_model_create_request(Some("claude-exact-tier-pin"))),
@@ -4123,6 +4435,7 @@ mod tests {
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -4170,6 +4483,7 @@ mod tests {
                 job_id: &job_id,
                 agent_override: Some(&AgentType::OpenCode),
                 dedupe_key: None,
+                connection_id: None,
             }],
             false,
         )?;
@@ -4280,6 +4594,6 @@ fn create_for_uplink(
     state: AppState,
     request: CreateDiscussionRequest,
 ) -> crate::core::uplink_state::Async<'static, ApiResponse<Discussion>> {
-    Box::pin(async move { create(State(state), Json(request)).await.0 })
+    Box::pin(async move { create_discussion(state, request, false).await.0 })
 }
 inventory::submit! { crate::core::uplink_state::DiscussionCreate(create_for_uplink) }

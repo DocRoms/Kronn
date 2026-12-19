@@ -15,6 +15,8 @@ import type {
 } from '../types/generated';
 import type { TemplateReinstallRequest, TemplateReinstallPlan, TemplateReinstallReport, MergeBase, TemplateMergeAccepted, TemplateMergeAcceptRequest, TemplateMergeRequest, TemplateMergeView } from '../types/generated';
 import { readTextAttachmentPreview } from './textAttachmentPreview';
+import { dispositionFilename } from './downloadBlob';
+import { getUILocale, t as translate } from './i18n';
 import type { StrongGrant } from '../types/generated';
 import type {
   AssistantConversation,
@@ -53,6 +55,7 @@ import type {
   LinkedRepo,
   DetectedRepo,
   McpDefinition,
+  McpMissingRuntime,
   McpOverview,
   ApiAccessPolicy,
   McpConfigDisplay,
@@ -102,6 +105,7 @@ import type {
   PromptVariable,
   SendMessageRequest,
   ReviseMessageRequest,
+  MessageAcceptedReceipt,
   MessageRevisionReceipt,
   RetryAgentDispatchResponse,
   OrchestrationRequest,
@@ -110,8 +114,9 @@ import type {
   AgentReadinessRequest,
   RtkVersionInfo,
   AgentType,
-  Contact,
+  ContactView,
   NetworkInfo,
+  FormerRooms,
   DetectedIp,
   TokenUsageSummary,
   DbInfo,
@@ -251,6 +256,7 @@ import type {
   ImportQuickPromptRequest,
   VersionCheck,
   DbBackupResponse,
+  HttpUsageDay,
   UsageReport,
   Learning,
   LearningStatus,
@@ -305,6 +311,7 @@ import type {
   OrchestrationRun,
   PrincipalAttention as GeneratedPrincipalAttention,
   TaskExecution,
+  TaskWorkerCatalogue,
   TaskExecutionDetail,
   TaskExecutionObservability,
   ValidationSpec,
@@ -327,7 +334,9 @@ import type {
   ProviderQuotaState,
 } from '../types/generated';
 import { ApiRequestError } from './apiRequestError';
+import { isLocalizedRefusal, storedLocaleRefusal } from './userError';
 import { registerGrantMinter, strongFetch, withStrongConfirm } from './strongConfirm';
+import { rememberAccessPolicies, rememberLaunchReviews, rememberPluginConfigs, rememberSubjectNames } from './strongActions';
 import { looksLikeBackendDown, reportBackendSuspect } from './backendReachability';
 import { isGatewayStatus, noteBackendAnswered, noteSuspectedOutage, recordServerError } from './notifications';
 
@@ -467,12 +476,68 @@ async function sseHttpError(res: Response): Promise<string> {
   const base = `HTTP ${res.status}`;
   if (res.ok) return base;
   try {
-    const body = await res.clone().json() as { error?: unknown };
+    const body = await res.clone().json() as { error?: unknown; error_code?: unknown };
     const reason = typeof body?.error === 'string' ? body.error.trim() : '';
+    // A refusal the interface words itself reads in its language.
+    if (typeof body?.error_code === 'string') {
+      const coded = new ApiRequestError(reason, body.error_code, body);
+      if (isLocalizedRefusal(coded)) return storedLocaleRefusal(coded);
+    }
     return reason && !reason.startsWith('{') ? `${base}: ${reason}` : base;
   } catch {
     return base;
   }
+}
+
+/** What a stream carries, for the words of its lost connection (KT-2386): a
+ *  run or a debate goes on server-side without its reader; a download, a step
+ *  test, and a send or a launch Kronn has not confirmed yet do not. */
+type StreamKind = 'run' | 'download' | 'stepTest' | 'send' | 'revise' | 'launch' | 'debate';
+
+const LOST_STREAM_KEYS: Readonly<Record<StreamKind, string>> = {
+  run: 'stream.runLost',
+  download: 'stream.downloadLost',
+  stepTest: 'stream.stepTestLost',
+  send: 'stream.sendLost',
+  revise: 'stream.reviseLost',
+  launch: 'stream.launchLost',
+  debate: 'stream.debateLost',
+};
+
+/** What a lost stream of this kind means for the person, in the interface language. */
+const lostStreamText = (kind: StreamKind) => translate(getUILocale(), LOST_STREAM_KEYS[kind]);
+
+/** JSON.parse's own type: each stream reads the fields its events carry. */
+type SSEPayload = ReturnType<typeof JSON.parse>;
+
+/** KT-2386 — the one SSE reader of every stream: an event's type, and a line
+ *  a network read cut in two, carry over to the next read. Throws what the body throws. */
+async function readSSE(body: ReadableStream<Uint8Array>, onEvent: (type: string, data: SSEPayload) => void) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let eventType = '';
+  const readLine = (line: string) => {
+    if (line.startsWith('event:')) {
+      eventType = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      try {
+        onEvent(eventType, JSON.parse(line.slice(5).trim()));
+      } catch { /* ignore non-JSON */ }
+    } else if (line.trim() === '') {
+      eventType = '';
+    }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    lines.forEach(readLine);
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) buffer.split('\n').forEach(readLine);
 }
 
 async function parseSSEStream(
@@ -482,75 +547,38 @@ async function parseSSEStream(
     onDone: () => void;
     onError: (error: string) => void;
   },
+  /** Read when the stream is lost: a send is a run only once Kronn confirmed it. */
+  kind: StreamKind | (() => StreamKind) = 'run',
 ) {
   if (!res.ok || !res.body) {
     handlers.onError(await sseHttpError(res));
     return;
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let eventType = '';
   let terminalEventSeen = false;
-  const dispatchEvent = (type: string, data: unknown) => {
-    handlers.onEvent(type, data);
-    if (['done', 'complete', 'run_done', 'success', 'error'].includes(type)) {
-      terminalEventSeen = true;
-    }
-  };
-
   try {
-    while (true) {
-      const { done: streamDone, value } = await reader.read();
-      if (streamDone) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        if (line.startsWith('event:')) {
-          eventType = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          const data = line.slice(5).trim();
-          try {
-            const parsed = JSON.parse(data);
-            dispatchEvent(eventType, parsed);
-          } catch { /* ignore non-JSON */ }
-        } else if (line.trim() === '') {
-          eventType = '';
-        }
+    await readSSE(res.body, (type, data) => {
+      handlers.onEvent(type, data);
+      if (['done', 'complete', 'run_done', 'success', 'error'].includes(type)) {
+        terminalEventSeen = true;
       }
-    }
-    // Process any remaining data in buffer
-    if (buffer.trim()) {
-      const lines = buffer.split('\n');
-      for (const line of lines) {
-        if (line.startsWith('event:')) {
-          eventType = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          const data = line.slice(5).trim();
-          try {
-            const parsed = JSON.parse(data);
-            dispatchEvent(eventType, parsed);
-          } catch { /* ignore non-JSON */ }
-        } else if (line.trim() === '') {
-          eventType = '';
-        }
-      }
-    }
+    });
   } catch (e: unknown) {
     if (e instanceof DOMException && e.name === 'AbortError') { handlers.onDone(); return; }
-    throw e;
+    // A connection reset mid-body (Chrome `network error`, Safari `Load failed`) is a lost stream too.
+    if (!terminalEventSeen) {
+      console.warn('SSE stream broke before a terminal event:', e);
+      handlers.onError(lostStreamText(typeof kind === 'function' ? kind() : kind));
+      return;
+    }
   }
 
   if (terminalEventSeen) {
     handlers.onDone();
   } else {
-    handlers.onError(
-      'SSE stream closed before a terminal event; the operation closed before completion.',
-    );
+    // The raw cause stays for developers; the person reads what it means for them.
+    console.warn('SSE stream closed before a terminal event; the operation closed before completion.');
+    handlers.onError(lostStreamText(typeof kind === 'function' ? kind() : kind));
   }
 }
 
@@ -757,6 +785,7 @@ async function fetchAndParseSSE(
     onError: (error: string) => void;
   },
   onResponse?: (res: Response) => void,
+  kind: StreamKind | (() => StreamKind) = 'run',
 ) {
   const res = await fetch(url, options).catch(e => {
     if (e.name === 'AbortError') { handlers.onDone(); return null; }
@@ -766,7 +795,7 @@ async function fetchAndParseSSE(
 
   if (onResponse) onResponse(res);
 
-  await parseSSEStream(res, handlers);
+  await parseSSEStream(res, handlers, kind);
 }
 
 // ─── Generic API wrapper ────────────────────────────────────────────────────
@@ -893,7 +922,7 @@ async function api<T>(
   // KT-1496: a route that returns a secret or destroys data asks for the strong
   // confirmation when one is enrolled; the owner types the code in a dialog and
   // the same request is sent again with it.
-  return withStrongConfirm(method, `/api${path}`, extra => execute(extra));
+  return withStrongConfirm(method, `/api${path}`, extra => execute(extra), body);
 }
 
 // KT-1496: the code the owner types buys a single-use grant for the one call
@@ -907,7 +936,10 @@ registerGrantMinter(async (method, path, code) => {
     body: JSON.stringify({ method, path, code }),
   });
   const json = await res.json().catch(() => null) as ApiResponse<StrongGrant> | null;
-  if (!json?.success || !json.data) throw new Error(json?.error ?? `Grant refused (HTTP ${res.status})`);
+  // The code keeps the dialog's wording in the interface's language (KT-2332).
+  if (!json?.success || !json.data) {
+    throw new ApiRequestError(json?.error ?? `Grant refused (HTTP ${res.status})`, json?.error_code, json ?? undefined);
+  }
   return json.data.grant;
 });
 
@@ -921,7 +953,6 @@ export const setup = {
    */
   browse: (path?: string) =>
     api<BrowseListing>('GET', path ? `/setup/browse?path=${encodeURIComponent(path)}` : '/setup/browse'),
-  installAgent: (agentType: AgentType) => api<string>('POST', '/setup/install-agent', agentType),
   complete: () => api<void>('POST', '/setup/complete'),
   reset: () => api<void>('POST', '/setup/reset'),
 };
@@ -1155,7 +1186,8 @@ export const config = {
 // ─── Contacts ───────────────────────────────────────────────────────────────
 
 export const contacts = {
-  list: () => api<Contact[]>('GET', '/contacts'),
+  /** KT-2369 — each contact with how its link travels (TLS, plain on loopback or not). */
+  list: () => api<ContactView[]>('GET', '/contacts'),
   add: (invite_code: string) => api<AddContactResult>('POST', '/contacts', { invite_code }),
   delete: (id: string) => api<void>('DELETE', `/contacts/${id}`),
   inviteCode: () => api<string>('GET', '/contacts/invite-code'),
@@ -1167,6 +1199,23 @@ export const contacts = {
     api<string>('POST', '/contacts/pairing-offer', contactId ? { contact_id: contactId } : {}),
   ping: (id: string) => api<boolean>('GET', `/contacts/${id}/ping`),
   networkInfo: () => api<NetworkInfo>('GET', '/contacts/network-info'),
+  // KT-2370 — a deleted contact's discussions, offered to the contact paired
+  // again under its invite code; given back only by `giveBack` (asks the code).
+  formerRooms: () => api<FormerRooms[]>('GET', '/contacts/former-rooms'),
+  giveBack: (id: string) => api<string[]>('POST', `/contacts/${encodeURIComponent(id)}/give-back`),
+  /** KT-2371 — a chat with this contact, created already shared with it: the new discussion's id. */
+  startChat: (id: string) => api<string>('POST', `/contacts/${encodeURIComponent(id)}/chat`),
+  /** KT-2448 — a Gravatar image fetched by the backend, `null` when Gravatar
+   *  cannot be reached (204): the browser never requests gravatar.com itself.
+   *  Any other status (401, 5xx) throws: it says nothing about the avatar. */
+  gravatar: async (hash: string, size: number): Promise<Blob | null> => {
+    const res = await fetch(`${_apiBase}/api/gravatar/${hash}?s=${size}`, {
+      headers: { ...authHeaders() },
+    });
+    if (res.status === 200) return res.blob();
+    if (res.status === 204) return null;
+    throw new Error(`avatar: HTTP ${res.status}`);
+  },
 };
 
 // ─── Projects ───────────────────────────────────────────────────────────────
@@ -1176,8 +1225,15 @@ export const contacts = {
 export type { MigrateDocsResponse, MigrateDocsStatus } from '../types/generated';
 
 export const projects = {
-  list: () => api<Project[]>('GET', '/projects'),
-  get: (id: string) => api<Project>('GET', `/projects/${id}`),
+  // The names a strong-confirmation dialog shows (KT-2332).
+  list: () => api<Project[]>('GET', '/projects').then(list => {
+    rememberSubjectNames('project', list);
+    return list;
+  }),
+  get: (id: string) => api<Project>('GET', `/projects/${id}`).then(project => {
+    rememberSubjectNames('project', project ? [project] : []);
+    return project;
+  }),
   /** KT-1896 — the fields a list changes in place: the favourite. */
   update: (id: string, request: UpdateProjectRequest) =>
     api<Project>('PATCH', `/projects/${encodeURIComponent(id)}`, request),
@@ -1197,6 +1253,9 @@ export const projects = {
   /** The project's worktree hooks, lane warm-up and commit settings (null: none stored). */
   workspace: (id: string) =>
     api<ProjectWorkspace | null>('GET', `/projects/${encodeURIComponent(id)}/workspace`),
+  /** The Rust workspace roots the lane warm-up finds (`.` for the root); empty for another stack. */
+  laneWarmRustRoots: (id: string) =>
+    api<string[]>('GET', `/projects/${encodeURIComponent(id)}/lane-warm/rust-roots`),
   /** Replaces the whole workspace settings: send every part back (an empty one clears them). */
   setWorkspace: (id: string, workspace: ProjectWorkspace | null) =>
     api<boolean>('PUT', `/projects/${encodeURIComponent(id)}/workspace`, workspace),
@@ -1238,6 +1297,15 @@ export const projects = {
    *  native skills "Use in Kronn" pointed at and the ones Kronn published —
    *  for the Automation page's Skills type. */
   usedSkills: () => api<ProjectUsedSkill[]>('GET', '/projects/used-skills'),
+  /** KT-2385 — the folder a created or cloned project goes in: its own once the
+   *  name (or the clone URL) gives one; null while Kronn has none. */
+  newFolder: (typed: { name?: string; url?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (typed.name?.trim()) query.set('name', typed.name.trim());
+    if (typed.url?.trim()) query.set('url', typed.url.trim());
+    const qs = query.toString();
+    return api<string | null>('GET', `/projects/new-folder${qs ? `?${qs}` : ''}`);
+  },
   /** The `SKILL.md` of one of those, read from the repository when its sheet
    *  opens. */
   usedSkillFile: (id: string, relativePath: string) =>
@@ -2055,13 +2123,32 @@ export interface TargetReachability {
 
 // ─── MCPs ───────────────────────────────────────────────────────────────────
 
+/** What a strong-confirmation dialog shows of the plugins: their names, the
+ *  launches to approve, which ones the CLI files get (KT-2332, KT-2355). */
+function rememberPluginOverview(overview: McpOverview | null | undefined) {
+  rememberSubjectNames('plugin', overview?.configs?.map(config => ({ id: config.id, name: config.label || config.server_name })));
+  // An access policy belongs to the plugin's server (KT-2342).
+  rememberSubjectNames('plugin', overview?.servers?.map(server => ({ id: server.id, name: server.name })));
+  rememberAccessPolicies(overview?.access_policies);
+  rememberLaunchReviews(overview?.configs?.map(config => config.launch_review));
+  rememberPluginConfigs(overview?.configs);
+}
+
 export const mcps = {
-  overview: () => api<McpOverview>('GET', '/mcps'),
+  overview: () => api<McpOverview>('GET', '/mcps').then(overview => {
+    rememberPluginOverview(overview);
+    return overview;
+  }),
   projectEnvironmentNames: (projectId: string) =>
     api<string[]>('GET', `/mcps/project-environment-names/${encodeURIComponent(projectId)}`),
   registry: (q?: string) => api<McpDefinition[]>('GET', `/mcps/registry${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  /** Catalogue plugins whose programs (`npx`, `uvx`…) this machine lacks. */
+  missingRuntimes: () => api<McpMissingRuntime[]>('GET', '/mcps/registry/missing-runtimes'),
   refresh: (dryRun = false) =>
-    api<McpRescanReport>('POST', `/mcps/refresh${dryRun ? '?dry_run=true' : ''}`),
+    api<McpRescanReport>('POST', `/mcps/refresh${dryRun ? '?dry_run=true' : ''}`).then(report => {
+      rememberPluginOverview(report?.overview);
+      return report;
+    }),
   testAll: () => api<McpTestAllResponse>('POST', '/mcps/test-all'),
   /** KT-1692 — probe one connection's token now (rate-limited server side). */
   checkToken: (configId: string) =>
@@ -2089,10 +2176,8 @@ export const mcps = {
       }
       throw new Error(message);
     }
-    const disposition = response.headers.get('content-disposition') || '';
-    const match = disposition.match(/filename="([^"]+)"/);
     return {
-      filename: match?.[1] || 'plugins.kronn-plugins.json',
+      filename: dispositionFilename(response.headers.get('content-disposition'), 'plugins.kronn-plugins.json'),
       blob: await response.blob(),
     };
   },
@@ -2103,6 +2188,9 @@ export const mcps = {
   createConfig: (req: CreateMcpConfigRequest) => api<McpConfigDisplay>('POST', '/mcps/configs', req),
   updateConfig: (id: string, req: UpdateMcpConfigRequest) => api<McpConfigDisplay>('PATCH', `/mcps/configs/${id}`, req),
   probeConfig: (id: string) => api<McpProbeResponse>('POST', `/mcps/configs/${id}/probe`),
+  /** KT-2355 — approve the launch the screen showed, named by its digest. */
+  approveLaunch: (id: string, digest: string) =>
+    api<McpConfigDisplay>('POST', `/mcps/configs/${encodeURIComponent(id)}/approve-launch`, { digest }),
   /** KT-1026 — set (or remove, with `null`) which agents may call a plugin. */
   setAccessPolicy: (serverId: string, policy: ApiAccessPolicy | null) =>
     api<ApiAccessPolicy | null>('PUT', `/mcps/servers/${encodeURIComponent(serverId)}/access-policy`, { policy }),
@@ -2225,6 +2313,15 @@ export const discussions = {
     | 'workflow_step_authors'
     | 'message_targets'
     | 'partial_response'
+    | 'peer_messages'
+    | 'relayed_by'
+    | 'undelivered'
+    | 'not_stored'
+    | 'unknown_refusal'
+    | 'received_from'
+    | 'unknown_origin'
+    | 'share_pending'
+    | 'host_unknown'
   >>>(
     'GET',
     `/discussions/${id}`,
@@ -2250,6 +2347,9 @@ export const discussions = {
   setFallback: (id: string, mode: FallbackMode, chainOverride: AgentFallback[] | null) =>
     api<DiscussionFallback>('PUT', `/discussions/${id}/fallback`, { mode, chain_override: chainOverride }),
   share: (id: string, contactIds: string[]) => api<string>('POST', `/discussions/${id}/share`, { contact_ids: contactIds }),
+  /** KT-2371 — the contact leaves the members; the members left. */
+  unshare: (id: string, contactId: string) =>
+    api<string[]>('DELETE', `/discussions/${id}/share/${encodeURIComponent(contactId)}`),
   /** Unified "join by code": paste any `kr-join-…` token and the backend
    *  resolves it LOCAL or cross-instance. If it isn't a local room, the backend
    *  asks our accepted contacts (claim-by-token) and mirrors the disc back over
@@ -2327,10 +2427,8 @@ export const discussions = {
       headers: authHeaders(),
     });
     if (!response.ok) throw new Error(`Export failed (${response.status})`);
-    const disposition = response.headers.get('content-disposition') || '';
-    const match = disposition.match(/filename="([^"]+)"/);
     return {
-      filename: match?.[1] || `discussion-${id}.kronn-discussion.json`,
+      filename: dispositionFilename(response.headers.get('content-disposition'), `discussion-${id}.kronn-discussion.json`),
       blob: await response.blob(),
     };
   },
@@ -2365,14 +2463,13 @@ export const discussions = {
     signal?: AbortSignal,
     onStart?: () => void,
     onLog?: (text: string) => void,
-    onAccepted?: (receipt: {
-      message_id: string;
-      sort_order: number;
-      duplicate: boolean;
-    }) => void,
+    onAccepted?: (receipt: MessageAcceptedReceipt) => void,
     onRevised?: (receipt: MessageRevisionReceipt) => void,
+    /** A send or a revision is not sent until its receipt: a lost stream before it says so. */
+    awaits?: 'send' | 'revise',
   ) => {
     let finished = false;
+    let receipt = false;
     const done = () => { if (!finished) { finished = true; onDone(); } };
 
     const hdrs: Record<string, string> = { ...authHeaders() };
@@ -2389,6 +2486,7 @@ export const discussions = {
             message_id?: string;
             sort_order?: number;
             duplicate?: boolean;
+            description_masked?: boolean;
             event_id?: string;
             revision?: string;
             dispatch_job_id?: string | null;
@@ -2403,10 +2501,15 @@ export const discussions = {
             && parsed.message_id !== undefined
             && parsed.sort_order !== undefined
           ) {
+            receipt = true;
             onAccepted?.({
               message_id: parsed.message_id,
               sort_order: parsed.sort_order,
               duplicate: parsed.duplicate ?? false,
+              // KT-2343 — only with the custom-API helper's description.
+              ...(typeof parsed.description_masked === 'boolean'
+                ? { description_masked: parsed.description_masked }
+                : {}),
             });
           } else if (
             type === 'message_revised'
@@ -2415,6 +2518,7 @@ export const discussions = {
             && parsed.revision !== undefined
             && parsed.sort_order !== undefined
           ) {
+            receipt = true;
             onRevised?.({
               event_id: parsed.event_id,
               message_id: parsed.message_id,
@@ -2436,6 +2540,7 @@ export const discussions = {
       // Response headers only mean the SSE stream opened. Persistence is
       // confirmed separately by the `accepted` event.
       () => { if (onStart) onStart(); },
+      () => (awaits && !receipt ? awaits : 'run'),
     );
   },
 
@@ -2698,6 +2803,7 @@ export const discussions = {
     onLog,
     undefined,
     onRevised,
+    'revise',
   ),
 
   /** Send a user message then stream the agent response. */
@@ -2710,11 +2816,7 @@ export const discussions = {
     signal?: AbortSignal,
     onStart?: () => void,
     onLog?: (text: string) => void,
-    onAccepted?: (receipt: {
-      message_id: string;
-      sort_order: number;
-      duplicate: boolean;
-    }) => void,
+    onAccepted?: (receipt: MessageAcceptedReceipt) => void,
   ) => discussions._streamSSE(
     `${_apiBase}/api/discussions/${id}/messages`,
     req,
@@ -2725,6 +2827,8 @@ export const discussions = {
     onStart,
     onLog,
     onAccepted,
+    undefined,
+    'send',
   ),
 
   /** Trigger agent on existing messages (used after create). */
@@ -2775,7 +2879,13 @@ export const discussions = {
     signal?: AbortSignal,
   ) => {
     let finished = false;
+    // KT-2386 — the debate said its last word (`done` or `error`); an end without it is a lost connection.
+    let ended = false;
     const done = () => { if (!finished) { finished = true; handlers.onDone(); } };
+    const lost = (cause: unknown) => {
+      console.warn('Debate stream lost before its last event:', cause);
+      handlers.onError(lostStreamText('debate'));
+    };
 
     const res = await fetch(`${_apiBase}/api/discussions/${id}/orchestrate`, {
       method: 'POST',
@@ -2784,7 +2894,8 @@ export const discussions = {
       signal,
     }).catch(e => {
       if (e.name === 'AbortError') { done(); return null; }
-      throw e;
+      handlers.onError(String(e));
+      return null;
     });
     if (!res) return;
 
@@ -2793,46 +2904,25 @@ export const discussions = {
       return;
     }
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
     try {
-      while (true) {
-        const { done: streamDone, value } = await reader.read();
-        if (streamDone) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-
-        let eventType = '';
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            eventType = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            const data = line.slice(5).trim();
-            try {
-              const p = JSON.parse(data);
-              switch (eventType) {
-                case 'system': handlers.onSystem(p.text); break;
-                case 'round': handlers.onRound(p.round, p.total); break;
-                case 'agent_start': handlers.onAgentStart(p.agent, p.agent_type, p.round); break;
-                case 'chunk': handlers.onChunk(p.text, p.agent, p.agent_type, p.round); break;
-                case 'agent_done': handlers.onAgentDone(p.agent, p.agent_type, p.round); break;
-                case 'done': done(); break;
-                case 'error': handlers.onError(p.error ?? 'Unknown error'); break;
-              }
-            } catch { /* ignore non-JSON */ }
-          }
+      await readSSE(res.body, (eventType, p) => {
+        switch (eventType) {
+          case 'system': handlers.onSystem(p.text); break;
+          case 'round': handlers.onRound(p.round, p.total); break;
+          case 'agent_start': handlers.onAgentStart(p.agent, p.agent_type, p.round); break;
+          case 'chunk': handlers.onChunk(p.text, p.agent, p.agent_type, p.round); break;
+          case 'agent_done': handlers.onAgentDone(p.agent, p.agent_type, p.round); break;
+          case 'done': ended = true; done(); break;
+          case 'error': ended = true; handlers.onError(p.error ?? 'Unknown error'); break;
         }
-      }
+      });
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === 'AbortError') { done(); return; }
-      throw e;
+      if (!ended) { lost(e); return; }
     }
 
-    done();
+    if (ended) done();
+    else lost('the stream closed');
   },
 };
 
@@ -2971,6 +3061,16 @@ export const planning = {
 
 // ─── Workflows ─────────────────────────────────────────────────────────────
 
+/** The query of an export: the cited objects it leaves out (KT-2206), the
+ *  notify URLs it writes as typed (KT-2329). */
+function exportQuery(exclude: string[], keep: string[]): string {
+  const query = new URLSearchParams();
+  if (exclude.length > 0) query.set('exclude', exclude.join(','));
+  if (keep.length > 0) query.set('keep', keep.join(','));
+  const text = query.toString();
+  return text ? `?${text}` : '';
+}
+
 export const workflows = {
   list: () => api<WorkflowSummary[]>('GET', '/workflows'),
   get: (id: string) => api<Workflow>('GET', `/workflows/${id}`),
@@ -3032,7 +3132,13 @@ export const workflows = {
     onStepStart: (data: { step_name: string; step_index: number; total_steps: number }) => void,
     onStepDone: (data: StepResult) => void,
     onRunDone: (data: { status: string }) => void,
-    onError: (error: string) => void,
+    /** `refusal`: a launch refused on the workflow's configuration, coded (KT-2339).
+     *  `lost`: the connection broke, not the run; with its id, Kronn keeps running it (KT-2386). */
+    onError: (
+      error: string,
+      refusal?: { code: string; params: Record<string, string> },
+      lost?: { runId: string | null },
+    ) => void,
     signal?: AbortSignal,
     variables?: Record<string, string>,
     /** Live agent stdout chunks for the step currently in flight. Optional
@@ -3052,52 +3158,48 @@ export const workflows = {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify({ variables });
     }
+    let runId: string | null = null;
+    let ended = false;
+    const lost = (cause: unknown) => {
+      console.warn('Workflow trigger stream lost before its last event:', cause);
+      onError(lostStreamText(runId ? 'run' : 'launch'), undefined, { runId });
+    };
     const res = await fetch(`${_apiBase}/api/workflows/${id}/trigger`, {
       method: 'POST',
       headers,
       body,
       signal,
     }).catch(e => {
-      if (e.name !== 'AbortError') onError(String(e));
+      if (e.name !== 'AbortError') lost(e);
       return null;
     });
     if (!res) return;
     if (!res.ok || !res.body) { onError(`HTTP ${res.status}`); return; }
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
     try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-
-        let eventType = '';
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            eventType = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            const data = line.slice(5).trim();
-            try {
-              const parsed = JSON.parse(data);
-              if (eventType === 'run_start' && onRunStart) onRunStart(parsed.run_id ?? '');
-              else if (eventType === 'step_start') onStepStart(parsed);
-              else if (eventType === 'step_progress' && onStepProgress) onStepProgress(parsed.text ?? '');
-              else if (eventType === 'step_done') onStepDone(parsed);
-              else if (eventType === 'run_done') onRunDone(parsed);
-              else if (eventType === 'error') onError(parsed.error ?? 'Unknown error');
-            } catch { /* ignore */ }
-          }
+      await readSSE(res.body, (eventType, parsed) => {
+        if (eventType === 'run_start') {
+          runId = parsed.run_id || null;
+          onRunStart?.(parsed.run_id ?? '');
         }
-      }
+        else if (eventType === 'step_start') onStepStart(parsed);
+        else if (eventType === 'step_progress' && onStepProgress) onStepProgress(parsed.text ?? '');
+        else if (eventType === 'step_done') onStepDone(parsed);
+        else if (eventType === 'run_done') { ended = true; onRunDone(parsed); }
+        else if (eventType === 'error') {
+          ended = true;
+          const refusal = typeof parsed.error_code === 'string'
+            ? { code: parsed.error_code as string, params: (parsed.error_params ?? {}) as Record<string, string> }
+            : undefined;
+          onError(parsed.error ?? 'Unknown error', refusal);
+        }
+      });
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
-      onError(String(e));
+      if (!ended) lost(e);
+      return;
     }
+    if (!ended) lost('the stream closed');
   },
 
   listRuns: (id: string, limit?: number, offset?: number, completeGroup = false, hideNoOp = false) => {
@@ -3167,14 +3269,18 @@ export const workflows = {
    *  Triggers a browser file download via Content-Disposition. Different
    *  contract from the regular `api()` helper (binary-style response,
    *  not the {success, data} envelope), so we bypass it. */
-  exportWorkflow: async (id: string, exclude: string[] = []): Promise<{ filename: string; blob: Blob }> => {
+  exportWorkflow: async (id: string, exclude: string[] = [], keep: string[] = []): Promise<{ filename: string; blob: Blob }> => {
     // KT-2206 — `exclude`: the objects the steps cite that the file leaves out.
-    const query = exclude.length > 0 ? `?exclude=${encodeURIComponent(exclude.join(','))}` : '';
-    const r = await fetch(`/api/workflows/${id}/export${query}`, { credentials: 'same-origin' });
-    if (!r.ok) throw new Error(`Export failed (${r.status})`);
-    const cd = r.headers.get('content-disposition') || '';
-    const m = cd.match(/filename="([^"]+)"/);
-    const filename = m?.[1] || `workflow-${id}.kronn-workflow.json`;
+    // KT-2329 — `keep`: the notify URLs the user chose to write as typed.
+    const r = await fetch(`/api/workflows/${id}/export${exportQuery(exclude, keep)}`, { credentials: 'same-origin' });
+    if (!r.ok) {
+      // A refusal the dialog words itself (a notify URL to keep that changed) comes coded.
+      let json: Partial<ApiResponse<unknown>> | null = null;
+      try { json = await r.json(); } catch { /* a plain-text answer */ }
+      if (json && typeof json.error === 'string') throw new ApiRequestError(json.error, json.error_code, json);
+      throw new Error(`Export failed (${r.status})`);
+    }
+    const filename = dispositionFilename(r.headers.get('content-disposition'), `workflow-${id}.kronn-workflow.json`);
     return { filename, blob: await r.blob() };
   },
   /** 0.7.0 UX pass — import a workflow from a previously-exported JSON. */
@@ -3184,6 +3290,15 @@ export const workflows = {
       notes = json.connection_notes ?? [];
     });
     return { workflow, connection_notes: notes };
+  },
+  /** KT-2329 — a copy made as the MCP `workflow_clone` makes one: the workflow's
+   *  own export imported back (fresh ids, the ids its texts cite kept), renamed
+   *  and disabled. */
+  clone: async (id: string, name: string, projectId: string | null): Promise<Workflow> => {
+    const r = await fetch(`/api/workflows/${id}/export?follow_cited=false`, { credentials: 'same-origin' });
+    if (!r.ok) throw new Error(`Export failed (${r.status})`);
+    const { workflow } = await workflows.importWorkflow({ content: await r.text(), project_id: projectId, keep_pasted: true });
+    return workflows.update(workflow.id, { name, enabled: false });
   },
   /** KT-1446 — what importing this file does with its custom skills. Read-only. */
   previewImport: (payload: ImportWorkflowRequest) =>
@@ -3295,7 +3410,7 @@ export const workflows = {
       },
       onDone: () => {},
       onError,
-    });
+    }, 'stepTest');
   },
 };
 
@@ -3337,8 +3452,8 @@ export const executionVariables = {
 
 export const pages = {
   /** KT-2206 — `exclude`: the objects the steps cite that the file leaves out. */
-  exportArtifact: (id: string, exclude: string[] = []) => api<ArtifactBundle>('GET',
-    `/pages/${encodeURIComponent(id)}/export${exclude.length > 0 ? `?exclude=${encodeURIComponent(exclude.join(','))}` : ''}`),
+  exportArtifact: (id: string, exclude: string[] = [], keep: string[] = []) => api<ArtifactBundle>('GET',
+    `/pages/${encodeURIComponent(id)}/export${exportQuery(exclude, keep)}`),
   previewImport: (request: ArtifactImportRequest) => api<ArtifactImportPreview>('POST', '/pages/import/preview', request),
   importArtifact: (request: ArtifactImportRequest) => api<ArtifactImportResult>('POST', '/pages/import', request),
   capability: () => api<LivePagesCapability>('GET', '/pages/capability'),
@@ -3495,9 +3610,7 @@ export const quickPrompts = {
   exportQp: async (id: string): Promise<{ filename: string; blob: Blob }> => {
     const r = await fetch(`/api/quick-prompts/${id}/export`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(`Export failed (${r.status})`);
-    const cd = r.headers.get('content-disposition') || '';
-    const m = cd.match(/filename="([^"]+)"/);
-    const filename = m?.[1] || `quick-prompt-${id}.kronn-qp.json`;
+    const filename = dispositionFilename(r.headers.get('content-disposition'), `quick-prompt-${id}.kronn-qp.json`);
     return { filename, blob: await r.blob() };
   },
   importQp: (payload: ImportQuickPromptRequest) =>
@@ -3537,9 +3650,7 @@ export const quickApis = {
   exportQa: async (id: string): Promise<{ filename: string; blob: Blob }> => {
     const r = await fetch(`/api/quick-apis/${id}/export`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(`Export failed (${r.status})`);
-    const cd = r.headers.get('content-disposition') || '';
-    const m = cd.match(/filename="([^"]+)"/);
-    const filename = m?.[1] || `quick-api-${id}.kronn-qa.json`;
+    const filename = dispositionFilename(r.headers.get('content-disposition'), `quick-api-${id}.kronn-qa.json`);
     return { filename, blob: await r.blob() };
   },
   importQa: (payload: ImportQuickApiRequest) =>
@@ -3573,10 +3684,8 @@ export const quickExecs = {
   export: async (id: string): Promise<{ filename: string; blob: Blob }> => {
     const response = await fetch(`/api/quick-execs/${id}/export`, { credentials: 'same-origin' });
     if (!response.ok) throw new Error(`Export failed (${response.status})`);
-    const disposition = response.headers.get('content-disposition') || '';
-    const match = disposition.match(/filename="([^"]+)"/);
     return {
-      filename: match?.[1] || `quick-exec-${id}.kronn-quick-exec.json`,
+      filename: dispositionFilename(response.headers.get('content-disposition'), `quick-exec-${id}.kronn-quick-exec.json`),
       blob: await response.blob(),
     };
   },
@@ -3679,6 +3788,7 @@ export const rtk = {
 // ─── Agent CLI usage / cost (via ccusage) ───────────────────────────────────
 
 export const usage = {
+  http: () => api<HttpUsageDay[]>('GET', '/usage/http'),
   /** 0.8.7 — global usage/cost report across the detected CLIs (Claude /
    *  Codex / Gemini …). `period` = daily | weekly | monthly. Real token +
    *  cache breakdown, not Kronn's rough estimate. */
@@ -3739,7 +3849,7 @@ export const comfyui = {
         terminal = true;
         handlers.onError(message);
       },
-    });
+    }, undefined, 'download');
   },
 };
 
@@ -3808,7 +3918,7 @@ export const ollama = {
         terminal = true;
         handlers.onError(message);
       },
-    });
+    }, undefined, 'download');
   },
   setContextOverride: (model: string, numCtx: number | null) =>
     api<SetOllamaContextOverrideResponse>('POST', '/ollama/context-override', {
@@ -3968,7 +4078,15 @@ export interface GeneratedMediaJob {
   message_id: string;
 }
 
+export interface MediaJobSettings {
+  aspect_ratio?: string | null;
+  duration_secs?: number | null;
+  resolution?: string | null;
+  generate_audio?: boolean | null;
+}
+
 export interface MediaJobView {
+  requested?: MediaJobSettings;
   id: string;
   modality: MediaModality;
   status: string;
@@ -4042,7 +4160,10 @@ export const media = {
 };
 
 export const externalApi = {
-  list: () => api<ExternalApiConnectionView[]>('GET', '/external-api/connections'),
+  list: () => api<ExternalApiConnectionView[]>('GET', '/external-api/connections').then(list => {
+    rememberSubjectNames('connection', list?.map(connection => ({ id: connection.id, name: connection.display_name })));
+    return list;
+  }),
   create: (body: UpsertExternalApiConnection) =>
     api<ExternalApiConnectionView>('POST', '/external-api/connections', body),
   update: (id: string, body: UpsertExternalApiConnection) =>
@@ -4129,6 +4250,7 @@ export interface CreateCampaignRequest {
   project_id?: string | null;
   target_workspace_id?: string | null;
   target_branch: string;
+  require_launchable_target?: boolean;
   integration_strategy?: IntegrationStrategy;
   /** A count, or "unlimited"; omitted = the Settings > Workers default. */
   max_review_rounds?: number | 'unlimited';
@@ -4161,6 +4283,8 @@ function timeoutSignal(ms: number): AbortSignal {
 }
 
 export const orchestration = {
+  workerCatalogue: (discussionId: string, projectId: string | null) =>
+    api<TaskWorkerCatalogue>('POST', '/orchestration/tool/workers', { parent_discussion_id: discussionId, project_id: projectId }),
   campaign: (runId: string) => api<CampaignView>('GET', `/orchestration/campaigns/${runId}`),
   discussionCampaign: (discussionId: string) =>
     api<CampaignView | null>('GET', `/orchestration/discussions/${discussionId}/campaign`),
@@ -4443,11 +4567,12 @@ export const userContext = {
 };
 
 export const runsApi = {
-  get: (id: string) => api<SharedRun>('GET', `/runs/${encodeURIComponent(id)}`),
+  /** With a `signal`, a request of its own: never one already in flight. */
+  get: (id: string, signal?: AbortSignal) => api<SharedRun>('GET', `/runs/${encodeURIComponent(id)}`, undefined, signal),
   outcome: (id: string) => api<RunOutcome>('GET', `/runs/${encodeURIComponent(id)}/outcome`),
   discussionOutcome: (discussionId: string) =>
     api<RunOutcome>('GET', `/discussions/${encodeURIComponent(discussionId)}/outcome`),
-  list: (filters: { kind?: string; sourceId?: string; projectId?: string; discussionId?: string; limit?: number; offset?: number } = {}) => {
+  list: (filters: { kind?: string; sourceId?: string; projectId?: string; discussionId?: string; limit?: number; offset?: number } = {}, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (filters.kind) query.set('kind', filters.kind);
     if (filters.sourceId) query.set('source_id', filters.sourceId);
@@ -4455,7 +4580,7 @@ export const runsApi = {
     if (filters.discussionId) query.set('discussion_id', filters.discussionId);
     if (filters.limit) query.set('limit', String(filters.limit));
     if (filters.offset) query.set('offset', String(filters.offset));
-    return api<SharedRun[]>('GET', `/runs${query.size ? `?${query}` : ''}`);
+    return api<SharedRun[]>('GET', `/runs${query.size ? `?${query}` : ''}`, undefined, signal);
   },
 };
 

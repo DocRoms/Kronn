@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   AlertTriangle,
-  Check,
   ChevronRight,
   Cpu,
   FileText,
@@ -59,14 +58,36 @@ interface Props {
   mcpConfigs: McpConfigDisplay[];
   mcpIncompatibilities: McpIncompatibility[];
   contacts: Contact[];
+  /** KT-2371 — which contacts have a live, authenticated link right now. */
+  contactsOnline?: Record<string, boolean>;
   /** Omitted when a surrounding panel (the side-panel shell) owns the close button. */
   onClose?: () => void;
   /** The test-mode CTA the details section carries. */
   onRequestTestMode?: () => void;
   onDiscussionUpdated: () => void;
   onShare: (contactIds: string[]) => void | Promise<void>;
+  /** KT-2371 — stop sharing with one member. */
+  onUnshare?: (contactId: string, name: string) => void | Promise<void>;
+  /** KT-2371 — the room was received from a contact: only its host shares it further. */
+  received?: boolean;
+  /** KT-2369 — a copy received before hosts were recorded: its host cannot be told. */
+  hostUnknown?: boolean;
+  /** KT-2401 — the members this share has not reached yet. */
+  sharePending?: readonly string[];
+  /** KT-2402 — no agent answers here: the agent's settings do not apply. */
+  noAgent?: boolean;
   toast: ToastFn;
 }
+
+/** KT-2371 — what a member of a shared discussion receives right now; KT-2401:
+ *  `waiting`, offline and not told of the discussion yet. */
+type ShareLink = 'online' | 'offline' | 'waiting' | 'pending' | 'repair' | 'deleted';
+
+/** KT-2370 — a deleted contact stays in its discussions as a marker naming it. */
+const DELETED_MEMBER = /^deleted-contact:kronns?:([^@]+)@/;
+
+const NO_PRESENCE: Record<string, boolean> = {};
+const NO_PENDING: readonly string[] = [];
 
 const noop = () => {};
 
@@ -81,13 +102,37 @@ export function DiscussionSettingsPanel({
   mcpConfigs,
   mcpIncompatibilities,
   contacts,
+  contactsOnline = NO_PRESENCE,
   onClose,
   onRequestTestMode,
   onDiscussionUpdated,
   onShare,
+  onUnshare,
+  received = false,
+  hostUnknown = false,
+  sharePending = NO_PENDING,
+  noAgent = false,
   toast,
 }: Props) {
   const { t, tp } = useT();
+  // KT-2371 — each member with what reaches it, and the paired contacts it can
+  // still be shared with.
+  const sharedWith = discussion.shared_with;
+  const withdrawn = received && !hostUnknown && !sharedWith?.length;
+  const shareMembers = useMemo(() => (sharedWith ?? []).map(id => {
+    const contact = contacts.find(c => c.id === id);
+    const link: ShareLink = !contact ? 'deleted'
+      : contact.status === 'needs_repair' || contact.status === 'refused' ? 'repair'
+      : contact.status !== 'accepted' ? 'pending'
+      : contactsOnline[contact.id] ? 'online'
+      : sharePending.includes(contact.id) ? 'waiting' : 'offline';
+    const name = contact?.pseudo ?? DELETED_MEMBER.exec(id)?.[1] ?? t('disc.deletedContact');
+    return { id, name, link };
+  }), [sharedWith, contacts, contactsOnline, sharePending, t]);
+  const shareCandidates = useMemo(
+    () => (received ? [] : contacts.filter(c => c.status === 'accepted' && !(sharedWith ?? []).includes(c.id))),
+    [contacts, sharedWith, received],
+  );
   const [expandedSection, setExpandedSection] = useState<ConfigSection>(null);
   const [mcpSearch, setMcpSearch] = useState('');
   const [handoffMode, setHandoffMode] = useState<DiscussionAgentHandoffMode | null>(null);
@@ -276,13 +321,87 @@ export function DiscussionSettingsPanel({
       )} />
 
       <div className="disc-tool-panel-body disc-settings-body">
+        {/* KT-2371 (D13) — sharing first: it decides who reads the room. */}
+        {(withdrawn || shareMembers.length > 0 || contacts.length > 0) && (
+          <section className="disc-settings-section" data-testid="share-section">
+            <div className="disc-settings-section-head">
+              <h3>{t('disc.sharing')}</h3>
+            </div>
+            {shareMembers.length > 0 && (
+              <>
+                <div className="disc-settings-share-label">
+                  <Users2 size={11} aria-hidden="true" /> {t('disc.shareMembers')}
+                </div>
+                <ul className="disc-settings-share-members">
+                  {shareMembers.map(member => (
+                    <li
+                      key={member.id}
+                      className="disc-settings-share-member"
+                      data-link={member.link}
+                      data-testid={`share-member-${member.id}`}
+                    >
+                      <span className="disc-settings-share-dot" aria-hidden="true" />
+                      <span className="disc-settings-share-name">{member.name}</span>
+                      <small>{t(`disc.shareLink.${member.link}`)}</small>
+                      {onUnshare && (
+                        <button
+                          type="button"
+                          className="disc-settings-share-remove"
+                          title={t('disc.unshare', member.name)}
+                          aria-label={t('disc.unshare', member.name)}
+                          data-testid={`unshare-${member.id}`}
+                          onClick={() => { void onUnshare(member.id, member.name); }}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {shareCandidates.length > 0 ? (
+              <>
+                <div className="disc-settings-share-label">{t('disc.shareCandidates')}</div>
+                <div className="disc-settings-contact-list">
+                  {shareCandidates.map(contact => (
+                    <button
+                      key={contact.id}
+                      type="button"
+                      className="disc-settings-contact"
+                      data-testid={`share-with-${contact.id}`}
+                      onClick={() => { void onShare([contact.id]); }}
+                    >
+                      <Share2 size={12} />
+                      <span>{contact.pseudo}</span>
+                      <small>{t('disc.shareWith')}</small>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : shareMembers.length === 0 && (
+              <p className="disc-settings-share-empty">{withdrawn ? t('disc.shareWithdrawn') : t('disc.shareNoContact')}</p>
+            )}
+            {hostUnknown && (
+              <p className="disc-settings-share-empty" data-testid="share-host-unknown">{t('disc.hostUnknown')}</p>
+            )}
+          </section>
+        )}
+
         <section className="disc-settings-overview" aria-label={t('disc.settingsOverview')}>
           <div className="disc-settings-agent">
             <Cpu size={13} />
-            <span>{t('disc.agent')}</span>
-            <strong>{AGENT_LABELS[discussion.agent] ?? discussion.agent}</strong>
+            {noAgent ? (
+              <span>{t('disc.settings.noAgent')}</span>
+            ) : (
+              <>
+                <span>{t('disc.agent')}</span>
+                <strong>{AGENT_LABELS[discussion.agent] ?? discussion.agent}</strong>
+              </>
+            )}
           </div>
-          <div className="disc-settings-stats">
+          {/* KT-2402 — with no agent, nothing below applies: it is the agent's. */}
+          {!noAgent && <div className="disc-settings-stats">
             <span title={tp('disc.introspectionPillTooltip', discussion.introspection_call_count ?? 0)}>
               <Wrench size={11} /> {discussion.introspection_call_count ?? 0}
             </span>
@@ -290,12 +409,12 @@ export function DiscussionSettingsPanel({
             <span title={t('skills.selectSkills')}><Zap size={11} /> {skillCount}</span>
             <span title={t('directives.title')}><FileText size={11} /> {directiveCount}</span>
             <span title={t('disc.mcps')}><Server size={11} /> {discussionMcps.length}</span>
-          </div>
-          {agentCollaborationControl}
+          </div>}
+          {!noAgent && agentCollaborationControl}
         </section>
 
         {/* KT-1693 — the fallback of the discussion's agent, per mode, right under the agent it belongs to. */}
-        <section className="disc-settings-section" data-testid="disc-fallback-section">
+        {!noAgent && <section className="disc-settings-section" data-testid="disc-fallback-section">
           <h3>{t('fallback.discussionTitle')}</h3>
           <small className="disc-settings-hint">{t('fallback.discussionHint')}</small>
           {TEXT_MODES.map(mode => (
@@ -311,7 +430,7 @@ export function DiscussionSettingsPanel({
               }}
             />
           ))}
-        </section>
+        </section>}
 
         <DiscussionDetailsSection
           discussion={discussion}
@@ -321,40 +440,6 @@ export function DiscussionSettingsPanel({
           toast={toast}
           t={t}
         />
-
-        {contacts.length > 0 && (
-          <section className="disc-settings-section">
-            <div className="disc-settings-section-head">
-              <h3>{t('disc.sharing')}</h3>
-              {discussion.shared_id && (
-                <span className="disc-settings-connected">
-                  <Users2 size={10} /> {t('contacts.wsConnected')}
-                </span>
-              )}
-            </div>
-            <div className="disc-settings-contact-list">
-              {contacts.map(contact => {
-                const alreadyShared = discussion.shared_with?.includes(contact.id) ?? false;
-                return (
-                  <button
-                    key={contact.id}
-                    type="button"
-                    className="disc-settings-contact"
-                    data-shared={alreadyShared}
-                    disabled={alreadyShared}
-                    onClick={() => {
-                      if (!alreadyShared) void onShare([contact.id]);
-                    }}
-                  >
-                    {alreadyShared ? <Check size={12} /> : <Share2 size={12} />}
-                    <span>{contact.pseudo}</span>
-                    <small>{alreadyShared ? t('disc.alreadyShared') : t('disc.shareWith')}</small>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
 
         <section className="disc-settings-section">
           <h3>{t('disc.settingsContext')}</h3>
@@ -374,7 +459,7 @@ export function DiscussionSettingsPanel({
             </select>
           </label>
 
-          {(availableProfiles.length > 0 || availableSkills.length > 0 || availableDirectives.length > 0 || discussion.project_id) && (
+          {!noAgent && (availableProfiles.length > 0 || availableSkills.length > 0 || availableDirectives.length > 0 || discussion.project_id) && (
             <ConfigAccordion
               icon={<Zap size={12} />}
               title={t('contextPicker.title')}
@@ -408,7 +493,7 @@ export function DiscussionSettingsPanel({
             </ConfigAccordion>
           )}
 
-          <div className="disc-settings-field">
+          {!noAgent && <div className="disc-settings-field">
             <span>{t('disc.modelTier')}</span>
             <div className="disc-settings-options">
               {(['economy', 'default', 'reasoning'] as const).map(tier => (
@@ -424,9 +509,9 @@ export function DiscussionSettingsPanel({
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
 
-          <div className="disc-settings-field">
+          {!noAgent && <div className="disc-settings-field">
             <span>{t('disc.summaryStrategyLabel')}</span>
             <div className="disc-settings-options">
               {(['OnDemand', 'Off'] as const).map(strategy => (
@@ -447,7 +532,7 @@ export function DiscussionSettingsPanel({
                 ⚠️ {t('disc.introspectionUnsupportedNote', AGENT_LABELS[discussion.agent] ?? discussion.agent)}
               </div>
             )}
-          </div>
+          </div>}
 
           <label className="disc-settings-field">
             <span>{t('disc.executionVariableRetention')}</span>
@@ -490,7 +575,7 @@ export function DiscussionSettingsPanel({
 
         </section>
 
-        <section className="disc-settings-section">
+        {!noAgent && <section className="disc-settings-section">
           <div className="disc-settings-section-head">
             <h3>{t('disc.mcps')}</h3>
             <span>{discussionMcps.length}</span>
@@ -528,7 +613,7 @@ export function DiscussionSettingsPanel({
               );
             })}
           </div>
-        </section>
+        </section>}
       </div>
     </aside>
   );
