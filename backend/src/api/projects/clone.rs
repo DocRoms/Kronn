@@ -229,14 +229,14 @@ pub async fn clone_project(
     let resolved_parent = scanner::resolve_host_path(&parent_dir);
     let host_path = resolved_parent.join(&dir_name);
 
+    if let Some(refusal) = super::data_dir_refusal(&host_path) {
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
+    }
     if host_path.exists() {
         return Json(ApiResponse::err(format!(
             "Directory already exists: {}",
             project_path
         )));
-    }
-    if let Some(refusal) = super::data_dir_refusal(&host_path) {
-        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
     }
 
     // Git clone — try the bare URL (native credential helper) first, then any
@@ -464,13 +464,13 @@ pub async fn clone_and_remap(
     // then append the dir name — same reasoning as `clone_project`.
     let resolved_parent = scanner::resolve_host_path(&parent_dir);
     let host_path = resolved_parent.join(&dir_name);
+    if let Some(refusal) = super::data_dir_refusal(&host_path) {
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
+    }
     if host_path.exists() {
         return Json(ApiResponse::err(format!(
             "Directory already exists: {project_path}. Remap to it directly instead of cloning."
         )));
-    }
-    if let Some(refusal) = super::data_dir_refusal(&host_path) {
-        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
     }
 
     // Git clone — bare URL (native credential helper) first, then any

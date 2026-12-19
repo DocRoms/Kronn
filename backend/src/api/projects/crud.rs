@@ -18,10 +18,28 @@ use super::{enrich_audit_status, enrich_audit_status_with_runs};
 
 /// KT-1496 — a project inside the Kronn data directory, or containing it, is
 /// refused whatever the enrolment: project commands run in a project and would
-/// read the vault from there. `None` when the path is fine.
-pub fn data_dir_refusal(path: &std::path::Path) -> Option<String> {
-    let data_dir = crate::core::config::config_dir().ok()?;
-    crate::core::strong_confirm::overlaps_data_dir(path, &data_dir).then(|| {
+/// read the vault from there. The path is checked as Kronn will open it (a
+/// Docker host path mapped from its deepest existing folder) and, when it starts
+/// with `~`, as an agent's shell would expand it. `None` when the path is fine.
+pub fn data_dir_refusal(path: impl AsRef<std::path::Path>) -> Option<String> {
+    let Ok(data_dir) = crate::core::config::config_dir() else {
+        return Some(
+            "Kronn cannot tell where its data directory is, so it places no project until it can."
+                .into(),
+        );
+    };
+    let raw = path.as_ref().to_string_lossy();
+    let mut opened = vec![scanner::resolve_host_path_deep(&raw)];
+    let home_relative = raw
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']));
+    if let (Some(rest), Some(dirs)) = (home_relative, directories::BaseDirs::new()) {
+        opened.push(dirs.home_dir().join(rest.trim_start_matches(['/', '\\'])));
+    }
+    let overlaps = opened
+        .iter()
+        .any(|path| crate::core::strong_confirm::overlaps_data_dir(path, &data_dir));
+    overlaps.then(|| {
         format!(
             "A project may not be inside, or contain, the Kronn data directory ({}): it holds the vault.",
             data_dir.display()
@@ -340,7 +358,7 @@ pub async fn create(
             "Project path may not contain '..' components",
         ));
     }
-    if let Some(refusal) = data_dir_refusal(&scanner::resolve_host_path(&repo.path)) {
+    if let Some(refusal) = data_dir_refusal(&repo.path) {
         return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
     }
 
@@ -437,15 +455,15 @@ pub async fn add_folder(
         ));
     }
 
+    if let Some(refusal) = data_dir_refusal(&req.path) {
+        return Json(ApiResponse::err(refusal));
+    }
     let resolved = crate::core::scanner::resolve_host_path(&req.path);
     if !resolved.is_dir() {
         return Json(ApiResponse::err(format!(
             "Directory does not exist: {}",
             resolved.display()
         )));
-    }
-    if let Some(refusal) = data_dir_refusal(&resolved) {
-        return Json(ApiResponse::err(refusal));
     }
 
     // Auto-detect name from last path component if not provided.
@@ -1040,16 +1058,18 @@ pub async fn set_linked_repos(
         // A missing local path cannot be read by agents here; `try_exists` keeps
         // permission errors out of this check.
         if let Some(location) = repo.local_location() {
-            let path = crate::core::scanner::resolve_host_path(location);
-            if matches!(path.try_exists(), Ok(false)) {
+            if let Some(refusal) = data_dir_refusal(location) {
+                let message = format!("Linked repository `{}`: {refusal}", repo.name.trim());
+                return Json(ApiResponse::err_coded(ApiErrorCode::Validation, message));
+            }
+            if matches!(
+                crate::core::scanner::resolve_host_path(location).try_exists(),
+                Ok(false)
+            ) {
                 return Json(ApiResponse::err(format!(
                     "Linked repository `{}`: the local path `{location}` does not exist on this machine. Fix the path, or use a remote URL.",
                     repo.name.trim()
                 )));
-            }
-            if let Some(refusal) = data_dir_refusal(&path) {
-                let message = format!("Linked repository `{}`: {refusal}", repo.name.trim());
-                return Json(ApiResponse::err_coded(ApiErrorCode::Validation, message));
             }
         }
     }
@@ -1490,12 +1510,12 @@ pub async fn remap_path(
         ));
     }
 
+    if let Some(refusal) = data_dir_refusal(&new_path) {
+        return Json(ApiResponse::err(refusal));
+    }
     // Validate path exists
     if !std::path::Path::new(&new_path).exists() {
         return Json(ApiResponse::err("Path does not exist".to_string()));
-    }
-    if let Some(refusal) = data_dir_refusal(std::path::Path::new(&new_path)) {
-        return Json(ApiResponse::err(refusal));
     }
 
     let lookup = id.clone();

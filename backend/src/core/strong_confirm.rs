@@ -322,33 +322,53 @@ pub fn consume(token: &str, target: &str, now: u64) -> bool {
     }
 }
 
-/// A path as the file system would resolve it, without needing it to exist:
-/// symlinks of the deepest existing ancestor are resolved, `.` and `..` folded.
+/// A path as the file system would resolve it, without needing it to exist. A
+/// relative path starts from the working directory; the file system resolves
+/// the deepest existing ancestor as written, so a `..` after a symlink climbs
+/// from its target; a dangling symlink is followed to its target; only the
+/// missing tail is folded.
 fn resolved(path: &Path) -> PathBuf {
-    let mut absolute = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                absolute.pop();
-            }
-            Component::CurDir => {}
-            other => absolute.push(other.as_os_str()),
-        }
-    }
+    resolved_following(path, 40)
+}
+
+fn resolved_following(path: &Path, links: u8) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut tail = Vec::new();
-    let mut head = absolute.clone();
+    let mut head = absolute.as_path();
     loop {
         if let Ok(real) = head.canonicalize() {
-            return tail.iter().rev().fold(real, |acc, part| acc.join(part));
+            return folded(real, tail.into_iter().rev());
         }
-        match (head.file_name().map(|n| n.to_owned()), head.parent()) {
-            (Some(name), Some(parent)) => {
-                tail.push(name);
-                head = parent.to_path_buf();
+        if let (Some(target), Some(parent), true) =
+            (std::fs::read_link(head).ok(), head.parent(), links > 0)
+        {
+            let next = tail
+                .into_iter()
+                .rev()
+                .fold(parent.join(target), |acc, part| acc.join(part));
+            return resolved_following(&next, links - 1);
+        }
+        match (head.components().next_back(), head.parent()) {
+            (Some(last), Some(parent)) => {
+                tail.push(last);
+                head = parent;
             }
-            _ => return absolute,
+            _ => return folded(PathBuf::new(), absolute.components()),
         }
     }
+}
+
+fn folded<'a>(mut path: PathBuf, parts: impl Iterator<Item = Component<'a>>) -> PathBuf {
+    for part in parts {
+        match part {
+            Component::ParentDir => {
+                path.pop();
+            }
+            Component::CurDir => {}
+            other => path.push(other.as_os_str()),
+        }
+    }
+    path
 }
 
 /// Whether `path` is the data directory, inside it, or contains it. A project

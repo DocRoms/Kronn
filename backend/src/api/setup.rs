@@ -3017,8 +3017,7 @@ pub async fn do_import_db(
             .iter()
             .filter_map(|repo| repo.local_location());
         for location in std::iter::once(project.path.as_str()).chain(linked) {
-            let path = crate::core::scanner::resolve_host_path(location);
-            if let Some(refusal) = crate::api::projects::data_dir_refusal(&path) {
+            if let Some(refusal) = crate::api::projects::data_dir_refusal(location) {
                 return Err(format!(
                     "Import aborted, nothing was changed: project `{}`: {refusal}",
                     project.name

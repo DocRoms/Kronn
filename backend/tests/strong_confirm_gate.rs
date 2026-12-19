@@ -4125,6 +4125,107 @@ async fn every_route_placing_a_project_refuses_the_data_dir_before_writing() {
     assert!(unrefused.is_empty(), "{}", unrefused.join("\n"));
 }
 
+/// The data directory written another way is refused like its plain path: `~`
+/// as an agent's shell expands it, and a `..` after a link as the file system
+/// climbs it, from the link's target.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_data_dir_written_another_way_is_refused_too() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "the_data_dir_written_another_way_is_refused_too",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let outer = harness.data.path().to_owned();
+    let data = outer.join("kronn-data");
+    let inside = data.join("inside");
+    std::fs::create_dir_all(&inside).unwrap();
+    kronn::core::child_env::set_var("KRONN_DATA_DIR", &data);
+    let work = tempfile::tempdir().unwrap();
+    let regular = work.path().join("regular");
+    std::fs::create_dir_all(&regular).unwrap();
+    let body = json!({"path": regular.to_string_lossy()});
+    let (_, added) = harness
+        .send(req("POST", "/api/projects/add-folder", Some(body)))
+        .await;
+    let id = added["data"]["id"]
+        .as_str()
+        .expect("the regular project")
+        .to_owned();
+    kronn::core::child_env::set_var("HOME", &outer);
+    let link = work.path().join("into");
+    std::os::unix::fs::symlink(&inside, &link).unwrap();
+    let climbed = link.join("..").to_string_lossy().into_owned();
+    let before = (paths_under(&outer, &data), paths_under(&inside, &data));
+    let mut unrefused = Vec::new();
+
+    for path in ["~", "~/kronn-data", "~/kronn-data/inside"] {
+        let repo = json!({"path": path, "name": "demo", "remote_url": null, "branch": "main",
+            "ai_configs": [], "has_project": false, "hidden": false});
+        let (_, answer) = harness.send(req("POST", "/api/projects", Some(repo))).await;
+        refused_here(&mut unrefused, &format!("create {path}"), &answer);
+        let body = Some(json!({ "path": path }));
+        let (_, answer) = harness
+            .send(req("POST", "/api/projects/add-folder", body.clone()))
+            .await;
+        refused_here(&mut unrefused, &format!("add-folder {path}"), &answer);
+        let remap = format!("/api/projects/{id}/remap-path");
+        let (_, answer) = harness.send(req("POST", &remap, body)).await;
+        refused_here(&mut unrefused, &format!("remap-path {path}"), &answer);
+    }
+    for path in ["~", "~/kronn-data", climbed.as_str()] {
+        let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": path}]);
+        let (_, answer) = harness
+            .send(req(
+                "PUT",
+                &format!("/api/projects/{id}/linked-repos"),
+                Some(linked),
+            ))
+            .await;
+        refused_here(&mut unrefused, &format!("linked-repos {path}"), &answer);
+    }
+    let (_, project) = harness
+        .send(req("GET", &format!("/api/projects/{id}"), None))
+        .await;
+    if project["data"]["path"] != json!(regular.to_string_lossy()) {
+        unrefused.push(format!("moved: {}", project["data"]["path"]));
+    }
+    let linked = &project["data"]["linked_repos"];
+    if !(linked.is_null() || *linked == json!([])) {
+        unrefused.push(format!("linked: {linked}"));
+    }
+    for path in ["~/kronn-data", climbed.as_str()] {
+        let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": path}]);
+        for (field, value) in [("path", json!(path)), ("linked_repos", linked)] {
+            let mut imported = project["data"].clone();
+            imported["id"] = json!("imported");
+            imported[field] = value;
+            let export = serde_json::from_value(json!({
+                "version": kronn::models::db::CURRENT_EXPORT_VERSION,
+                "exported_at": project["data"]["created_at"],
+                "projects": [imported],
+                "discussions": [],
+            }))
+            .unwrap();
+            let blobs = kronn::api::setup::ContextBlobs::default();
+            let imported = kronn::api::setup::do_import_db(&harness.state, &export, blobs).await;
+            let error = imported.err().unwrap_or_default();
+            refused_here(
+                &mut unrefused,
+                &format!("import {field} {path}"),
+                &json!({ "error": error }),
+            );
+        }
+    }
+    let after = (paths_under(&outer, &data), paths_under(&inside, &data));
+    if before != after {
+        unrefused.push(format!("written: {before:?} -> {after:?}"));
+    }
+    assert!(unrefused.is_empty(), "{}", unrefused.join("\n"));
+}
+
 /// On the loopback a vault route is guarded by this gate alone: one code is
 /// enough for one action, and it is spent once (KT-1496 review: a second,
 /// loopback-only gate used to spend the same code first).

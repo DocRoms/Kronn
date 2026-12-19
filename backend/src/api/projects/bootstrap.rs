@@ -167,8 +167,13 @@ pub async fn bootstrap_as(
             ),
         ));
     }
-    let folder = scanner::resolve_host_path(&parent_dir).join(super::project_dir_name(&req.name));
-    if let Some(refusal) = super::data_dir_refusal(&folder) {
+    // A name with no usable character is refused as such further on.
+    let dir_name = super::project_dir_name(&req.name);
+    let folder = scanner::resolve_host_path(&parent_dir).join(&dir_name);
+    let refusal = (!dir_name.is_empty())
+        .then(|| super::data_dir_refusal(&folder))
+        .flatten();
+    if let Some(refusal) = refusal {
         let detail = [("detail", refusal.as_str())];
         let answer = refused(ApiErrorCode::ProjectCreateFailed, &refusal, &detail);
         return Ok((StatusCode::OK, answer));

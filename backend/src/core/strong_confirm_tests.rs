@@ -225,6 +225,33 @@ fn the_data_dir_overlap_covers_inside_equal_and_containing() {
     }
 }
 
+/// The overlap reads a path as the file system does: a `..` after a link climbs
+/// from its target, a dangling link leads to its target, a relative path starts
+/// from the working directory.
+#[cfg(unix)]
+#[test]
+fn the_data_dir_overlap_reads_a_path_as_the_file_system_does() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().to_path_buf();
+    let data = root.join("data");
+    std::fs::create_dir_all(data.join("inner")).unwrap();
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    let into = root.join("other").join("into");
+    std::os::unix::fs::symlink(data.join("inner"), &into).unwrap();
+    assert!(
+        overlaps_data_dir(&into.join(".."), &data),
+        "a `..` after a link"
+    );
+    let dangling = root.join("other").join("dangling");
+    std::os::unix::fs::symlink(data.join("future"), &dangling).unwrap();
+    assert!(overlaps_data_dir(&dangling, &data), "a dangling link");
+    let cwd = std::env::current_dir().unwrap();
+    let up: PathBuf = std::iter::repeat_n("..", cwd.components().count() + 2).collect();
+    let relative = up.join(data.strip_prefix("/").unwrap());
+    assert!(overlaps_data_dir(&relative, &data), "a relative path");
+    assert!(!overlaps_data_dir(&root.join("other/missing/.."), &data));
+}
+
 /// Every `(method, pattern)` the production router registers under `/api/`,
 /// read from the route table of `lib.rs` (the part before its tests).
 fn registered_routes() -> Vec<(String, String)> {
