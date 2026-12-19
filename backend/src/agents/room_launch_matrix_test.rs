@@ -514,6 +514,12 @@ async fn a_sandboxed_claude_room_turn_keeps_its_checkouts() {
     let own = repository(dir.path(), "own");
     let other = repository(dir.path(), "other");
     let (plan, access, argvs) = claude_room_turn(SANDBOX, &own, &other, Handed::AsStreaming).await;
+    // Relative only when absolute paths would overflow the inline document,
+    // which depends on the temp dir's length (long on macOS, short on CI).
+    let written = [
+        "../other".to_string(),
+        other.canonicalize().unwrap().display().to_string(),
+    ];
     assert_eq!(access.confinement, Confinement::ClaudeSandbox);
     assert_eq!(plan.checkouts().len(), 1);
     assert!(plan.checkouts()[0].is_writable());
@@ -527,11 +533,10 @@ async fn a_sandboxed_claude_room_turn_keeps_its_checkouts() {
             .find(|document| document.get("sandbox").is_some())
             .unwrap_or_else(|| panic!("no sandbox document: {argv:?}"));
         assert_eq!(sandboxed["sandbox"]["failIfUnavailable"], true, "{argv:?}");
-        // Paths relative to the working directory, as the CLI reads them.
         assert!(
             sandboxed["sandbox"]["filesystem"]["allowWrite"]
                 .as_array()
-                .is_some_and(|roots| roots.iter().any(|root| root == "../other")),
+                .is_some_and(|roots| roots.iter().any(|root| written.iter().any(|w| root == w))),
             "the code grant is not writable: {sandboxed}"
         );
     }
