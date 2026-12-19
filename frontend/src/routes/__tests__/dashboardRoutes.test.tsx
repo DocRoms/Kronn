@@ -833,6 +833,18 @@ describe('Discussions route', () => {
     expect(props.openDiscussionId).toBeNull();
   });
 
+  it.each([
+    ['/discussions', null],
+    ['/discussions/disc-7', 'disc-7'],
+  ])('on a phone %s takes priority over the last room in this tab', async (path, expected) => {
+    const media = window.matchMedia('(max-width: 767px)');
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ ...media, matches: true });
+    await open(path, makeContext({ restorableDiscussionId: 'disc-42' }));
+
+    expect(received.discussions().initialActiveDiscussionId).toBe(expected);
+    expect(received.discussions().openDiscussionId).toBe(expected);
+  });
+
   it('hands an id that cannot be decoded to the page as it is, like any unknown id', async () => {
     await open('/discussions/%E0%A4%A');
 

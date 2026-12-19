@@ -40,7 +40,7 @@ vi.mock('../../lib/api', async () => {
   });
   api.config.dbInfo = vi.fn<typeof RealApi.config.dbInfo>().mockResolvedValue({
     size_bytes: 534 * 1024 * 1024, project_count: 0, discussion_count: 0, message_count: 0, mcp_count: 0,
-    workflow_count: 0, workflow_run_count: 0, custom_skill_count: 0, custom_profile_count: 0, custom_directive_count: 0,
+    workflow_count: 0, workflow_run_count: 0, custom_skill_count: 0, custom_profile_count: 0, custom_directive_count: 0, config_path: '',
   });
   // What the real pages read beyond the shared mock, declared with the shape
   // of the real API, so a branch runs on the answer it would get.

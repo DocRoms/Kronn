@@ -1479,6 +1479,7 @@ pub fn announce_campaign_rules(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     crate::db::discussions::insert_message(tx, discussion_id, &message)?;
@@ -3080,8 +3081,7 @@ pub fn undelivered_ends_in_a_row(conn: &Connection, exec_id: &str) -> Result<u32
                     LIKE 'worker\\_failed\\_without\\_delivery%' ESCAPE '\\') \
            AND NOT EXISTS (SELECT 1 FROM agent_dispatch_jobs j \
                            WHERE j.id = json_extract(e.changes_json, '$.dispatch_job_id') \
-                             AND (instr(COALESCE(j.last_error, ''), ?2) > 0 \
-                                  OR j.failure_kind IN ('launch_refused', 'launch_unavailable'))) \
+                             AND j.failure_kind IN ('launch_refused', 'launch_unavailable', ?2)) \
            AND e.rowid > COALESCE((SELECT MAX(rowid) FROM task_execution_events \
                                     WHERE task_execution_id = ?1 \
                                       AND (to_status = 'AwaitingReview' \
@@ -3170,6 +3170,14 @@ pub const WORKER_TIMED_OUT_REASON: &str = "worker_timed_out_without_delivery";
 /// KT-2107 — recovery reason of a worker Kronn stopped for lack of output.
 pub const WORKER_INACTIVE_REASON: &str = "worker_inactive_without_delivery";
 
+/// KT-2118 — recovery reason of a worker whose dead dispatch the watchdog escalated.
+pub const WORKER_STALLED_REASON: &str = "worker_stalled_without_delivery";
+
+/// KT-2118 — the same, escalated with processes Kronn could not stop: they hold
+/// any relaunch until they are gone.
+pub const WORKER_STALLED_PROCESSES_LEFT_REASON: &str =
+    "worker_stalled_without_delivery: processes left";
+
 /// KT-1777 — recovery reason of a worker whose provider was unreachable. The
 /// execution is parked on it and resumes without a reassign reason, once the
 /// provider answers again.
@@ -3184,6 +3192,7 @@ pub fn is_undelivered_worker_reason(reason: &str) -> bool {
         || reason.starts_with("worker_stopped_without_delivery")
         || reason.starts_with(WORKER_TIMED_OUT_REASON)
         || reason.starts_with(WORKER_INACTIVE_REASON)
+        || reason.starts_with(WORKER_STALLED_REASON)
         || reason.starts_with(WORKER_NETWORK_OUTAGE_REASON)
 }
 
@@ -4370,7 +4379,7 @@ pub fn hold_refused_integration(
                 "parked": parked.as_str(),
             }),
         )?;
-        announce_integration_refusal(conn, &execution, parked, reason, fix, now)?;
+        announce_integration_refusal(conn, &execution, parked, reason, fix, now, false)?;
         Ok(Some(parked))
     })
 }
@@ -4697,6 +4706,7 @@ fn announce_validation_timeout(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -4745,6 +4755,7 @@ fn announce_validation_timeout(
 }
 
 /// Post the refusal in the principal room, message and steering card together.
+/// `landed`: the target already moved, only the task could not close (KT-1515).
 fn announce_integration_refusal(
     conn: &Connection,
     execution: &TaskExecution,
@@ -4752,6 +4763,7 @@ fn announce_integration_refusal(
     reason: &str,
     fix: &str,
     now: DateTime<Utc>,
+    landed: bool,
 ) -> Result<()> {
     let exec_id = execution.id.as_str();
     let occurrence: i64 = conn.query_row(
@@ -4780,6 +4792,40 @@ fn announce_integration_refusal(
     let redact = crate::core::redact::redact_stored_text;
     let (reason, fix) = (redact(reason), redact(fix));
     let (headline, body, next, highlight) = match (parked, lang) {
+        (_, RoomLang::Fr) if landed => (
+            "Tâche non clôturée",
+            format!(
+                "L'exécution `{exec_id}` (**{title}**) est appliquée sur la branche cible, \
+                 mais sa tâche n'a pas pu être clôturée : {reason}\n\n\
+                 Elle est `Interrupted` ; la branche cible porte déjà le commit approuvé."
+            ),
+            "Puis relancez avec `task_exec_resume` : Kronn clôt l'exécution sans redéplacer \
+             la branche cible.",
+            format!("{reference} est intégrée mais sa tâche reste ouverte."),
+        ),
+        (_, RoomLang::En) if landed => (
+            "Task not closed",
+            format!(
+                "Execution `{exec_id}` (**{title}**) is applied to the target branch, but \
+                 its task could not be closed: {reason}\n\n\
+                 It is `Interrupted`; the target branch already carries the approved commit."
+            ),
+            "Then resume with `task_exec_resume`: Kronn closes the execution without moving \
+             the target branch again.",
+            format!("{reference} is integrated but its task stays open."),
+        ),
+        (TaskExecutionStatus::ChangesRequested, RoomLang::Fr) => (
+            "Conflit de fusion",
+            format!("L’intégration de **{title}** est suspendue. {reason}\n\nLe worker HTTP ne peut pas fusionner les branches. La branche cible est intacte et le worktree est conservé."),
+            "La nouvelle livraison devra être vérifiée.",
+            format!("{reference} nécessite un worker capable de résoudre le conflit Git."),
+        ),
+        (TaskExecutionStatus::ChangesRequested, RoomLang::En) => (
+            "Merge conflict",
+            format!("Integration of **{title}** is on hold. {reason}\n\nThe HTTP worker cannot merge branches. The target is unchanged and the worktree is preserved."),
+            "Review the new delivery before integration.",
+            format!("{reference} needs a worker able to resolve the Git conflict."),
+        ),
         (TaskExecutionStatus::Blocked, RoomLang::Fr) => (
             "Intégration suspendue",
             format!(
@@ -4871,6 +4917,7 @@ fn announce_integration_refusal(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -4894,10 +4941,17 @@ fn announce_integration_refusal(
                 lang.pick("intégration bloquée", "integration blocked")
             ),
             highlight: &highlight,
-            impact: lang.pick(
-                "La branche cible n'avance pas tant que la cause n'est pas corrigée.",
-                "The target branch does not advance until the cause is fixed.",
-            ),
+            impact: if landed {
+                lang.pick(
+                    "La tâche reste ouverte tant que la cause n'est pas corrigée.",
+                    "The task stays open until the cause is fixed.",
+                )
+            } else {
+                lang.pick(
+                    "La branche cible n'avance pas tant que la cause n'est pas corrigée.",
+                    "The target branch does not advance until the cause is fixed.",
+                )
+            },
             action_required: crate::db::discussion_important::ImportantAction::owed(
                 &fix,
                 lang.pick("Humain", "Human"),
@@ -4911,6 +4965,54 @@ fn announce_integration_refusal(
         &message.timestamp.to_rfc3339(),
     )?;
     Ok(())
+}
+
+/// KT-1515 — the target moved but the task could not close: journal it and tell
+/// the principal room, unless the last refusal of the execution said the same.
+pub fn announce_landed_refusal(
+    conn: &Connection,
+    exec_id: &str,
+    reason: &str,
+    fix: &str,
+    actor: &OrchestrationActor,
+) -> Result<()> {
+    in_savepoint(conn, |conn| {
+        let Some(execution) = get_task_execution(conn, exec_id)? else {
+            return Ok(());
+        };
+        let last: Option<String> = conn
+            .query_row(
+                "SELECT changes_json FROM task_execution_events \
+                 WHERE task_execution_id = ?1 AND action = 'integration_refused' \
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                [exec_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let repeated = last
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .is_some_and(|last| last["landed"] == true && last["reason"] == reason);
+        if repeated {
+            return Ok(());
+        }
+        let parked = TaskExecutionStatus::Interrupted;
+        record_execution_event(
+            conn,
+            exec_id,
+            "integration_refused",
+            None,
+            None,
+            actor,
+            serde_json::json!({
+                "reason": reason,
+                "code": BlockedReasonCode::IntegrationRefused.as_str(),
+                "fix": fix,
+                "parked": parked.as_str(),
+                "landed": true,
+            }),
+        )?;
+        announce_integration_refusal(conn, &execution, parked, reason, fix, Utc::now(), true)
+    })
 }
 
 /// The id prefix of a Docker elevation card: only Kronn posts a message under
@@ -5016,6 +5118,7 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     // The message and its card together, or the message and the reason its
@@ -5060,6 +5163,12 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
     })
 }
 
+/// The answers to a Docker elevation card that open Docker: a widening, which
+/// asks for the strong confirmation when one is enrolled (KT-2332).
+pub fn docker_elevation_grants(choice: &str) -> bool {
+    choice == "discussion" || choice == "project"
+}
+
 /// Record a human's answer to a Docker elevation card (KT-1433): `project`
 /// opens Docker to the run's project (never narrowing a full access),
 /// `discussion` to the run's discussion only. Returns the execution to resume,
@@ -5076,7 +5185,7 @@ pub fn record_docker_elevation(
     let Some((exec_id, _occurrence)) = rest.rsplit_once(':') else {
         return Ok(None);
     };
-    if choice != "discussion" && choice != "project" {
+    if !docker_elevation_grants(choice) {
         return Ok(None);
     }
     // Kronn's own message, not an agent's look-alike.
@@ -5187,6 +5296,7 @@ pub fn commit_provisioning_checkpoint(
         job_id: &job_id,
         agent_override,
         dedupe_key: Some(&dispatch_key),
+        connection_id: None,
     }];
     let (_sort_order, jobs) =
         crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
@@ -5578,7 +5688,8 @@ pub struct DeliveryCheckpoint<'a> {
     pub review_request: &'a DiscussionMessage,
     /// The exact principal target the review request is addressed to (the parent's native
     /// agent). Posted with ZERO dispatch: a joined-CLI principal is woken via
-    /// `wait_for_peer` (KT-330); a sleeping native principal's immediate wake is KT-335.
+    /// `wait_for_peer` (KT-330); the API queues a native principal's review turn after
+    /// this commit (KT-2507).
     pub principal_target: &'a MessageTarget,
     /// The `review_requested` event payload — carries the TARGETED principal identity so
     /// the obligation is auditable and queryable, never merely deduced (DoD-3).
@@ -5680,8 +5791,8 @@ pub fn commit_delivery_checkpoint(
                 input.actor,
                 input.review_requested_changes.clone(),
             )?;
-            // (4) Principal-targeted review request in the PARENT room, ZERO dispatch (no
-            // phantom native turn; a joined-CLI principal is woken by wait_for_peer).
+            // (4) Principal-targeted review request in the PARENT room, ZERO dispatch here (a
+            // joined-CLI principal is woken by wait_for_peer, a native one by the API, KT-2507).
             //
             // KT-648 — a repeated delivery is short-circuited above, by the
             // `AwaitingReview` + existing-delivery arm: THAT is what makes this checkpoint
@@ -5761,9 +5872,9 @@ pub struct ReviewFindingsDelivery<'a> {
 /// The escalation solicitation posted to the PRINCIPAL in the parent room when the review
 /// budget is exhausted (KT-319 DoD-6): `review_rounds` reached `max_review_rounds`, so instead
 /// of re-offering another attempt the run pauses in `Escalated` and asks a human to decide.
-/// Posted with ZERO dispatch (a joined-CLI principal is woken by `wait_for_peer`; a sleeping
-/// native principal's immediate wake is KT-335). Deterministic id per `(exec, attempt)` so a
-/// resume never double-posts.
+/// Posted with ZERO dispatch: it asks a human, and the principal that requested the changes
+/// reads the outcome in its own turn (a joined CLI through `wait_for_peer`). Deterministic id
+/// per `(exec, attempt)` so a resume never double-posts.
 pub struct EscalationDelivery<'a> {
     pub parent_discussion_id: &'a str,
     pub message: &'a DiscussionMessage,
@@ -6202,6 +6313,7 @@ pub fn commit_review_checkpoint(
                     job_id: native.job_id,
                     agent_override,
                     dedupe_key: Some(native.dedupe_key),
+                    connection_id: None,
                 }]
             });
             let (_sort_order, native_jobs) =
@@ -6336,6 +6448,8 @@ pub struct IntegrationRework<'a> {
     pub exec_id: &'a str,
     /// The attempt the execution is on; the rework opens the next one.
     pub from_attempt: u32,
+    /// The current worker cannot run the Git commands required by a merge conflict.
+    pub needs_git_worker: bool,
     /// KT-2239 — the status the row must still be in, checked in the same
     /// transaction, so a hold a resume took meanwhile is never sent back mid-validation.
     pub from_status: Option<TaskExecutionStatus>,
@@ -6448,12 +6562,42 @@ pub fn commit_integration_rework(
         serde_json::json!({
             "reason": input.reason,
             "head_sha": input.head_sha,
+            "needs_git_worker": input.needs_git_worker,
             "from_attempt": input.from_attempt,
             "to_attempt": next_attempt,
             "principal_discussion_id": execution.parent_discussion_id,
             "principal_target": principal_target,
         }),
     )?;
+
+    if input.needs_git_worker {
+        // Leave the new attempt available for reassignment. Dispatching the same
+        // HTTP worker here consumes a turn without giving it a way to merge.
+        let fix = lang.pick(
+            "Réaffectez cette tâche à un worker disposant de Git avec `task_exec_reassign`.",
+            "Reassign this task to a worker with Git access using `task_exec_reassign`.",
+        );
+        record_execution_event(
+            &tx,
+            input.exec_id,
+            "integration_refused",
+            None,
+            None,
+            input.actor,
+            serde_json::json!({"reason":input.reason,"fix":fix,"parked":"ChangesRequested"}),
+        )?;
+        announce_integration_refusal(
+            &tx,
+            &execution,
+            TaskExecutionStatus::ChangesRequested,
+            input.reason,
+            fix,
+            Utc::now(),
+            false,
+        )?;
+        tx.commit()?;
+        return Ok(IntegrationReworkOutcome::Reworked);
+    }
 
     // The failure, handed to the worker in its own room (the CLI worker reads this
     // very message as its instructions when it re-accepts).
@@ -6467,6 +6611,7 @@ pub fn commit_integration_rework(
             job_id: native.job_id,
             agent_override,
             dedupe_key: Some(native.dedupe_key),
+            connection_id: None,
         }]
     });
     let (_sort_order, native_jobs) =
@@ -7268,6 +7413,7 @@ fn publish_campaign_park_card(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let target = match anchor_exec {
@@ -7530,6 +7676,7 @@ fn publish_campaign_gate_card(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -7736,7 +7883,8 @@ fn held_reviews(conn: &Connection, discussion_id: &str) -> Result<Vec<(String, O
 
 /// Every terminal child event leaves a bounded, deterministic obligation in the
 /// principal room. It carries a typed target but zero native dispatch: joined
-/// principals wake via `wait_for_peer`; KT-335 owns immediate native wakeups.
+/// principals wake via `wait_for_peer`; nothing waits on a native turn here, as a
+/// campaign launches its next task and parks on a failure by itself (KT-2507).
 fn notify_principal_of_terminal(
     conn: &Connection,
     exec_id: &str,
@@ -7810,6 +7958,7 @@ fn notify_principal_of_terminal(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -7932,6 +8081,7 @@ fn return_cli_worker_to_origin(
         recovered_partial: false,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let child_message = message(
@@ -8119,6 +8269,54 @@ pub fn unverified_worker_dod(conn: &Connection, exec_id: &str) -> Result<Vec<(St
             .filter(|(dod_id, _)| !verified.contains(dod_id))
             .collect(),
     )
+}
+
+/// KT-1515 — `(reference, status)` of the task of `exec_id` when it is no longer
+/// `in_progress`: the Integrated checkpoint completes only a task in progress.
+fn task_left_in_progress(conn: &Connection, exec_id: &str) -> Result<Option<(String, String)>> {
+    Ok(conn
+        .query_row(
+            "SELECT t.task_number, t.status FROM task_executions e
+               JOIN planning_tasks t ON t.id = e.task_id
+              WHERE e.id = ?1",
+            params![exec_id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .filter(|(_, status)| status != "in_progress")
+        .map(|(number, status)| (format!("KT-{number}"), status)))
+}
+
+/// KT-1515 — why the Integrated checkpoint would not complete the task of
+/// `exec_id`, as `(cause, fix)`; `None` when it would. Read from durable state
+/// only, so it holds before the target moves what the checkpoint refuses after.
+pub fn task_completion_refusal(
+    conn: &Connection,
+    exec_id: &str,
+) -> Result<Option<(String, String)>> {
+    if let Some((reference, status)) = task_left_in_progress(conn, exec_id)? {
+        return Ok(Some((
+            format!(
+                "task {reference} is `{status}`, not `in_progress`: its status was changed \
+                 while this execution held it, and an integration completes only a task in \
+                 progress"
+            ),
+            format!("Remettez {reference} en `in_progress` (`task_update`)."),
+        )));
+    }
+    let unverified = unverified_worker_dod(conn, exec_id)?;
+    if unverified.is_empty() {
+        return Ok(None);
+    }
+    let listed = unverified
+        .iter()
+        .map(|(dod_id, sentence)| format!("`{dod_id}` ({sentence})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(Some((
+        format!("the DoD has item(s) the approve did not verify: {listed}"),
+        "Cochez chaque item avec sa preuve (`task_update_dod`).".to_string(),
+    )))
 }
 
 /// Commit one integration-saga step: pin its checkpoint columns and its transition
@@ -10003,6 +10201,7 @@ fn notify_principal_of_timeout(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -10474,6 +10673,11 @@ pub fn reassign_execution_worker_keeping_origin(
         if execution.status.is_terminal() {
             bail!("a terminal execution cannot be reassigned");
         }
+        if crate::agents::runner::is_http_chat_agent(&selection.target.agent_type)
+            && awaiting_git_worker(conn, &execution)?
+        {
+            bail!("merge conflict requires a worker with Git shell access");
+        }
         // KT-1345 — a reassignment schedules another worker attempt: the campaign's token
         // budget stays authoritative over it.
         if let Some(stop) = execution_token_budget_stop(conn, exec_id)? {
@@ -10836,6 +11040,24 @@ pub fn cancel_execution_tree(
 
 // ─── Boot reconcile (persistence half; KT-322 wires the tree resume) ─────────
 
+/// A conflict hold belongs to one rework attempt. Reassignment to a shell
+/// worker releases the hold even if the server stops before its first turn.
+fn awaiting_git_worker(conn: &Connection, execution: &TaskExecution) -> Result<bool> {
+    if execution.status != TaskExecutionStatus::ChangesRequested
+        || execution.worker_target_kind != Some(MessageTargetKind::DiscussionAgent)
+    {
+        return Ok(false);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_execution_events
+         WHERE task_execution_id = ?1 AND action = ?2
+           AND json_extract(changes_json, '$.to_attempt') = ?3
+           AND json_extract(changes_json, '$.needs_git_worker') = 1)",
+        params![execution.id, INTEGRATION_REWORKED, execution.attempt_no],
+        |row| row.get(0),
+    )?)
+}
+
 /// Non-terminal statuses — the set the boot reconcile flips to `Interrupted`.
 const NON_TERMINAL_STATUSES: &[&str] = &[
     "Pending",
@@ -10853,7 +11075,7 @@ const NON_TERMINAL_STATUSES: &[&str] = &[
 
 /// Flip every in-flight TaskExecution to `Interrupted` at boot, journaling each
 /// move and preserving its origin, returning the ids that moved. At boot there is
-/// no in-process driver, so every non-terminal (non-`Interrupted`) row is a zombie.
+/// no in-process driver. A merge waiting for a Git worker has no interrupted turn.
 ///
 /// Unlike a bulk UPDATE, this reconcile is **non-destructive and journaled**
 /// (DoD-3): each row is moved through the guarded `transition_execution`, so it
@@ -10904,6 +11126,9 @@ pub fn reconcile_stale_task_executions(conn: &Connection) -> Result<Vec<String>>
         let transitioned = in_savepoint(conn, |conn| {
             let execution = get_task_execution(conn, &id)?
                 .ok_or_else(|| anyhow::anyhow!("execution vanished during boot reconcile"))?;
+            if awaiting_git_worker(conn, &execution)? {
+                return Ok(false);
+            }
             if let (Some(child), Some(dispatch_id)) = (
                 execution.sub_discussion_id.as_deref(),
                 execution.dispatch_job_id.as_deref(),

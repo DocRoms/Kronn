@@ -329,11 +329,11 @@ test.describe('Audit card & tab states (0.9.0 dogfooding)', () => {
       };
 
       const controls = [
-        '.project-detail-header .ui-status-badge',
+        '.project-detail-header .project-detail-status',
         '.project-detail-header [data-testid="project-audit-next-action"], .project-detail-header [data-testid="project-revalidate"]',
         '.project-detail-header .doc-state-summary',
         '.project-detail-header [data-testid="project-details-toggle"]',
-        '.dash-card-header .project-status-chip',
+        '.dash-card-header .project-detail-status',
         '.dash-card-header .project-audit-primary',
         '.dash-card-header .doc-state-summary',
         '.dash-card-header .project-audit-details > summary',
@@ -348,6 +348,14 @@ test.describe('Audit card & tab states (0.9.0 dogfooding)', () => {
       await page.locator('.ui-drawer').filter({ has: page.locator('.project-detail-properties') }).evaluate(node => Promise.all(node.getAnimations()
         .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity))
         .map(animation => animation.finished)));
+      if (width === 768) {
+        // The docked drawer leaves less than a phone width. The list folds
+        // to its rail so the project actions remain reachable beside it.
+        await expect(page.locator('.collection-shell-sidebar-rail')).toBeVisible();
+        const drawer = await page.locator('.ui-drawer').filter({ has: page.locator('.project-detail-properties') }).boundingBox();
+        if (!drawer) throw new Error('The details drawer is missing');
+        for (const box of await measure(controls)) expect(box.right).toBeLessThanOrEqual(drawer.x);
+      }
       expectNoOverlap(await measure([
         controls,
         '.project-detail-properties .project-audit-details-content > *',

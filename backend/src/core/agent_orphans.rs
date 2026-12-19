@@ -112,7 +112,18 @@ pub fn kill_recorded_group(
     if sent == 0 {
         OrphanOutcome::Killed
     } else {
+        failed_kill_outcome(std::io::Error::last_os_error().raw_os_error())
+    }
+}
+
+/// KT-2118 — only ESRCH proves a recorded group gone; EPERM is a live group
+/// Kronn may not signal.
+#[cfg(unix)]
+fn failed_kill_outcome(errno: Option<i32>) -> OrphanOutcome {
+    if errno == Some(libc::ESRCH) {
         OrphanOutcome::Gone
+    } else {
+        OrphanOutcome::NotOurs
     }
 }
 
@@ -223,6 +234,16 @@ mod tests {
             kill_recorded_group(pid as i64, stamp.as_deref(), start_stamp),
             OrphanOutcome::Gone
         );
+    }
+
+    #[test]
+    fn only_a_group_that_no_longer_exists_is_gone_after_a_failed_kill() {
+        assert_eq!(failed_kill_outcome(Some(libc::ESRCH)), OrphanOutcome::Gone);
+        assert_eq!(
+            failed_kill_outcome(Some(libc::EPERM)),
+            OrphanOutcome::NotOurs
+        );
+        assert_eq!(failed_kill_outcome(None), OrphanOutcome::NotOurs);
     }
 
     #[test]

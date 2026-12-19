@@ -263,3 +263,40 @@ test.describe('Routing — addresses', () => {
     await expect(current(page, 'nav-projects')).toHaveCount(0);
   });
 });
+
+// KT-2320, KT-2394, KT-2398. Exercise the rendered layout, including the
+// measured two-row app bar and the layer actually receiving the last tap.
+test.describe('phone discussion navigation', () => {
+  test.use({ hasTouch: true });
+
+  for (const [width, height] of [[360, 740], [400, 860], [640, 860]]) {
+    test(`phone discussion navigation and creation at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const drawer = page.locator('.disc-sidebar[data-mobile="true"]');
+      await page.goto(`/discussions/${discA.id}`);
+      await expect(discussionTitle(page)).toContainText(discA.title);
+      await expect(drawer).toBeHidden();
+
+      await page.goto('/discussions');
+      await expect(drawer).toBeVisible();
+      await expect(page.locator('.dash-nav-tabs a')).toHaveCount(7);
+      const tabs = page.locator('.dash-nav a, .dash-nav button');
+      await expect.poll(() => tabs.evaluateAll(items => items.every(item => {
+        const rect = item.getBoundingClientRect();
+        return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth
+          && [rect.left + 1, rect.right - 1].every(x =>
+            item.contains(document.elementFromPoint(x, rect.top + rect.height / 2)));
+      }))).toBe(true);
+
+      await drawer.locator('.collection-shell-create').tap();
+      const card = page.locator('.disc-new-card');
+      await expect(card).toBeVisible();
+      await expect.poll(() => card.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        const sidebar = document.querySelector('.disc-sidebar[data-mobile="true"]')?.getBoundingClientRect();
+        return rect.top === sidebar?.top && rect.bottom === innerHeight
+          && element.contains(document.elementFromPoint(innerWidth / 2, innerHeight - 1));
+      })).toBe(true);
+    });
+  }
+});

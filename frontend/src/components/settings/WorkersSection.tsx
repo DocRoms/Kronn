@@ -18,7 +18,7 @@ import { useEffect, useId, useState } from 'react';
 import { AlertTriangle, Bot, Flame } from 'lucide-react';
 import { config as configApi } from '../../lib/api';
 import type { WorkersConfig } from '../../types/generated';
-import { userError } from '../../lib/userError';
+import { localizedRefusal, userError } from '../../lib/userError';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { MAX_REVIEW_ROUNDS, MIN_REVIEW_ROUNDS } from '../../lib/reviewRounds';
 import { DEFAULT_HEAVY_OUTPUT_KB, MAX_HEAVY_OUTPUT_KB, MIN_HEAVY_OUTPUT_KB } from '../../lib/heavyOutput';
@@ -230,7 +230,7 @@ export function WorkersSection({ t }: Props) {
       setManagedRoots((next.managed_worktree_roots ?? []).join('\n'));
       setLaneWarm(draftOf(next.lane_warm));
     } catch (cause) {
-      setError(userError(cause));
+      setError(localizedRefusal(cause, t));
     }
   });
 

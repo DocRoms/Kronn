@@ -183,7 +183,7 @@ describe('Projects route — the file open in the code view', () => {
   });
 });
 
-// KT-1924 — « AI & automatisation »: what applies to the project (read-only),
+// KT-1924 — « IA et workflows »: what applies to the project (read-only),
 // or its repository's sync. The tab's badge counts what « Dans le dépôt »
 // holds, so a badged tab lands there.
 describe('Projects route — the AI & automation tab (KT-1924)', () => {

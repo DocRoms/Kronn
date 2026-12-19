@@ -257,3 +257,35 @@ async fn a_saved_validation_path_that_escapes_or_hides_a_segment_is_refused() {
         assert!(stored(&state, "p4").await.is_none(), "`{entry}` was stored");
     }
 }
+
+/// KT-2335 — the project page asks which Rust roots the warm-up would build: none
+/// for a Node project, the nested crate's directory for a Rust one.
+#[tokio::test]
+async fn the_rust_roots_name_the_crates_the_warm_up_builds_and_none_for_a_node_project() {
+    let state = test_state();
+    let node = tempfile::tempdir().unwrap();
+    std::fs::write(node.path().join("package.json"), "{}").unwrap();
+    seed_project(&state, "node", node.path()).await;
+    let rust = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(rust.path().join("backend")).unwrap();
+    std::fs::write(
+        rust.path().join("backend").join("Cargo.toml"),
+        "[package]\nname = \"x\"\n",
+    )
+    .unwrap();
+    seed_project(&state, "rust", rust.path()).await;
+
+    let roots = |id: &str| {
+        let state = state.clone();
+        let id = id.to_string();
+        async move {
+            let response = get_project_rust_roots(State(state), Path(id)).await;
+            assert!(response.0.success, "{:?}", response.0.error);
+            response.0.data.unwrap()
+        }
+    };
+    assert!(roots("node").await.is_empty());
+    assert_eq!(roots("rust").await, vec!["backend".to_string()]);
+    let missing = get_project_rust_roots(State(state.clone()), Path("nope".into())).await;
+    assert!(!missing.0.success);
+}

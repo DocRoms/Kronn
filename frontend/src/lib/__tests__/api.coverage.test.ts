@@ -22,7 +22,7 @@ import {
   setup, version, config, contacts, projects, agents, mcps, discussions,
   workflows, quickPrompts, quickApis, skills, profiles, directives, stats,
   rtk, usage, ollama, apiCallLogs, debugApi, themes, docs, autoTriggersApi,
-  userContext, setApiBase, setAuthToken,
+  userContext, runsApi, setApiBase, setAuthToken,
 } from '../api';
 
 // ─── Fetch mock harness ─────────────────────────────────────────────────────
@@ -77,9 +77,6 @@ describe('api.setup', () => {
   });
   it('setScanPaths → POST /setup/scan-paths', async () => {
     await exec(setup.setScanPaths({ paths: ['/x'] }), 'POST', '/setup/scan-paths');
-  });
-  it('installAgent → POST /setup/install-agent', async () => {
-    await exec(setup.installAgent('ClaudeCode'), 'POST', '/setup/install-agent');
   });
   it('complete → POST /setup/complete', async () => {
     await exec(setup.complete(), 'POST', '/setup/complete');
@@ -303,6 +300,7 @@ describe('api.rtk', () => {
   it('version', async () => { await exec(rtk.version(), 'GET', '/rtk/version'); });
 });
 describe('api.usage', () => {
+  it('gets daily HTTP costs independently', async () => { await exec(usage.http(), 'GET', '/usage/http'); });
   it('get default', async () => { await exec(usage.get(), 'GET', '/usage?period=daily'); });
   it('get weekly', async () => { await exec(usage.get('weekly'), 'GET', '/usage?period=weekly'); });
 });
@@ -391,7 +389,7 @@ describe('api.projects', () => {
   it('create', async () => { await exec(projects.create({ name: 'n', path: '/p' } as never), 'POST', '/projects'); });
   it('delete', async () => { await exec(projects.delete('p-1'), 'DELETE', '/projects/p-1'); });
   it('bootstrap', async () => { await exec(projects.bootstrap({ name: 'n', description: 'd', agent: 'ClaudeCode' } as never), 'POST', '/projects/bootstrap'); });
-  it('clone', async () => { await exec(projects.clone({ url: 'https://x.git', name: null, agent: 'ClaudeCode' } as never), 'POST', '/projects/clone'); });
+  it('clone', async () => { await exec(projects.clone({ url: 'https://x.git', name: null }), 'POST', '/projects/clone'); });
   it('discoverRepos', async () => { await exec(projects.discoverRepos({ source_ids: [] }), 'POST', '/projects/discover-repos'); });
   it('installTemplate', async () => { await exec(projects.installTemplate('p-1'), 'POST', '/projects/p-1/install-template'); });
   it('checkDrift', async () => { await exec(projects.checkDrift('p-1'), 'GET', '/projects/p-1/drift'); });
@@ -452,6 +450,32 @@ describe('api() wrapper', () => {
     });
     await Promise.all([first, second]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  // KT-2201 — a read asked after an event must not answer with one sent before it.
+  it('sends a run read given a signal as a request of its own', async () => {
+    const pending: Array<() => void> = [];
+    fetchMock.mockImplementation(() => new Promise(resolve => {
+      pending.push(() => resolve({
+        ok: true,
+        status: 200,
+        headers: { get: (name: string) => (name === 'content-type' ? 'application/json' : null) },
+        json: async () => ({ success: true, data: [] }),
+        text: async () => '',
+      }));
+    }));
+    const reads = [
+      runsApi.get('run-1'),
+      runsApi.list({ kind: 'media', discussionId: 'd-1' }),
+      runsApi.get('run-1', new AbortController().signal),
+      runsApi.list({ kind: 'media', discussionId: 'd-1' }, new AbortController().signal),
+    ];
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/runs/run-1', '/api/runs?kind=media&discussion_id=d-1', '/api/runs/run-1', '/api/runs?kind=media&discussion_id=d-1',
+    ]);
+    pending.forEach(answer => answer());
+    await Promise.all(reads);
   });
 
   it('invalidates shared startup reads after a mutation', async () => {

@@ -215,6 +215,7 @@ async fn deleting_the_room_of_a_cli_worker_execution_is_refused() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn deleting_the_room_of_a_cancelled_execution_releases_its_clean_checkout() {
     let fx = running_native_worker().await;
     fx.finished_long_ago("Cancelled").await;
@@ -236,6 +237,7 @@ async fn deleting_the_room_of_a_cancelled_execution_releases_its_clean_checkout(
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn deleting_the_sub_discussion_of_a_done_execution_saves_its_diff_and_keeps_its_branch() {
     let fx = running_worker().await;
     std::fs::write(std::path::Path::new(&fx.path).join("README.md"), "# edited").unwrap();
@@ -293,6 +295,7 @@ fn assert_ignored_files_kept_as_evidence(fx: &RunningWorker) {
 /// KT-2084 — a finished checkout's ignored files (a `.env`, generated bindings) are copied
 /// into its evidence, then the delete releases it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_finished_checkout_holding_ignored_files_is_released_by_the_delete_with_a_copy() {
     let fx = finished_with_ignored_files().await;
 
@@ -305,6 +308,7 @@ async fn a_finished_checkout_holding_ignored_files_is_released_by_the_delete_wit
 
 /// The sweep does the same: the checkout no longer piles up.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_finished_checkout_holding_ignored_files_is_released_by_the_sweep_with_a_copy() {
     let fx = finished_with_ignored_files().await;
 
@@ -316,6 +320,7 @@ async fn a_finished_checkout_holding_ignored_files_is_released_by_the_sweep_with
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_finished_checkout_that_cannot_be_released_refuses_the_delete() {
     let fx = running_worker().await;
     std::fs::write(std::path::Path::new(&fx.path).join("README.md"), "# edited").unwrap();
@@ -451,6 +456,7 @@ async fn second_execution(fx: &RunningWorker) -> (String, String) {
 /// Every execution is judged before any is released: the second one blocked
 /// leaves the first one's checkout in place too.
 #[tokio::test]
+#[serial_test::parallel]
 async fn one_blocked_execution_keeps_every_checkout_of_the_room() {
     let fx = running_native_worker().await;
     let (second, second_path) = second_execution(&fx).await;
@@ -509,6 +515,7 @@ async fn two_finished_executions(fx: &RunningWorker, alter: &'static str) -> (St
 /// KT-2084 — what is cheap to know is judged for every checkout before any is
 /// released: a worker lease on the second keeps the first one too.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_lease_on_another_checkout_of_the_room_keeps_every_checkout() {
     let fx = running_native_worker().await;
     let (second, second_path) = two_finished_executions(
@@ -530,6 +537,7 @@ async fn a_lease_on_another_checkout_of_the_room_keeps_every_checkout() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_checkout_whose_project_is_gone_keeps_every_checkout_of_the_room() {
     let fx = running_native_worker().await;
     let (second, second_path) = two_finished_executions(
@@ -689,6 +697,7 @@ async fn a_finished_execution_is_active_while_anything_may_come_back_to_its_chec
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_held_release_claim_makes_the_sweep_skip_and_the_delete_refuse() {
     let fx = running_native_worker().await;
     fx.finished_long_ago("Cancelled").await;
@@ -786,6 +795,7 @@ impl RunningWorker {
 /// Its sub-discussion's row is the only one left leading to an orphaned
 /// checkout: deleting it while the checkout holds work would lose the work.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_orphaned_dirty_task_checkout_refuses_the_delete_of_its_sub_discussion() {
     let fx = running_native_worker().await;
     fx.orphan_the_checkout().await;
@@ -816,6 +826,7 @@ async fn an_orphaned_dirty_task_checkout_refuses_the_delete_of_its_sub_discussio
 /// The branch keeps the commits: the checkout goes, the branch stays, and the
 /// delete says so (the UI has no action to discard a branch).
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_orphaned_checkout_whose_branch_holds_a_commit_is_released_with_its_branch_kept() {
     let fx = running_native_worker().await;
     fx.orphan_the_checkout().await;
@@ -849,6 +860,7 @@ async fn an_orphaned_checkout_whose_branch_holds_a_commit_is_released_with_its_b
 /// notes keep a branch: the batch delete sorts them on that field, never on
 /// the note's wording.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_release_that_keeps_a_branch_flags_its_note_as_branch_kept() {
     let fx = running_native_worker().await;
     fx.orphan_the_checkout().await;
@@ -1037,6 +1049,7 @@ async fn a_batch_child_whose_task_checkout_cannot_be_released_yet_refuses_as_hel
 /// KT-2270 — an orphaned worker checkout holding work refuses the batch delete
 /// under `batch_child_orphan_checkout`.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_batch_child_whose_orphaned_checkout_holds_work_refuses_as_orphan_checkout() {
     let fx = running_native_worker().await;
     fx.orphan_the_checkout().await;
@@ -1059,6 +1072,7 @@ async fn a_batch_child_whose_orphaned_checkout_holds_work_refuses_as_orphan_chec
 /// KT-2270 — a branch a child's release keeps comes back in the batch delete
 /// as a kept branch coded `unmerged_commit`, with the commit only it reaches.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_branch_a_batch_childs_release_keeps_comes_back_as_an_unmerged_commit() {
     let fx = running_native_worker().await;
     fx.orphan_the_checkout().await;
@@ -1128,6 +1142,7 @@ fn a_refusal_after_releases_names_each_released_checkout_and_what_it_kept() {
 /// reporting (it holds nothing another ref does not): its note is a plain
 /// note, and the release is still named.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_release_that_only_copies_ignored_files_is_no_kept_branch() {
     let fx = running_native_worker().await;
     let evidence = fx.orphan_holding_an_ignored_file().await;
@@ -1187,6 +1202,7 @@ impl RunningWorker {
 /// KT-2084 — an orphaned checkout's ignored file (a `.env`) is copied into its evidence,
 /// then the delete releases it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_orphaned_checkout_holding_an_ignored_file_is_released_by_the_delete_with_a_copy() {
     let fx = running_native_worker().await;
     let evidence = fx.orphan_holding_an_ignored_file().await;
@@ -1207,6 +1223,7 @@ async fn an_orphaned_checkout_holding_an_ignored_file_is_released_by_the_delete_
 
 /// The boot collector releases it the same way, the copy first, and says where it went.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_boot_collector_releases_an_orphaned_checkout_holding_an_ignored_file_with_a_copy() {
     let fx = running_native_worker().await;
     let evidence = fx.orphan_holding_an_ignored_file().await;
@@ -1240,6 +1257,7 @@ fn ignore_in_repo(repo: &std::path::Path, pattern: &str) {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_clean_orphaned_checkout_with_nothing_of_its_own_is_released_by_the_delete() {
     let fx = running_native_worker().await;
     fx.orphan_the_checkout().await;
@@ -1366,6 +1384,7 @@ async fn insert_discussion_with_worktree(
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn deleting_an_isolated_discussion_keeps_a_branch_with_an_unpushed_commit() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -1394,6 +1413,7 @@ async fn deleting_an_isolated_discussion_keeps_a_branch_with_an_unpushed_commit(
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn deleting_an_isolated_discussion_deletes_a_branch_with_no_commit_of_its_own() {
     let repo = init_repo();
     // Copied into the worktree untracked: Kronn's copy, not uncommitted work.
@@ -1415,6 +1435,7 @@ async fn deleting_an_isolated_discussion_deletes_a_branch_with_no_commit_of_its_
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_delete_the_database_refuses_keeps_the_discussion_worktree() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -1439,6 +1460,7 @@ async fn a_delete_the_database_refuses_keeps_the_discussion_worktree() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_dirty_isolated_discussion_is_not_deleted() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -1494,6 +1516,7 @@ async fn a_dirty_review_discussion_is_deleted_with_its_checkout() {
 
 /// A gitignored file is the human's (a `.env`), Kronn's own copies are not.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_isolated_discussion_holding_an_ignored_file_is_not_deleted() {
     let repo = init_repo();
     std::fs::write(repo.path().join(".gitignore"), ".env\n.mcp.json\n").unwrap();
@@ -1543,6 +1566,7 @@ fn commit_gitignore(repo: &std::path::Path, patterns: &str) {
 /// KT-2084 — a build or an install makes these again: an ignored
 /// `node_modules/` or `target/` never refuses the delete.
 #[tokio::test]
+#[serial_test::parallel]
 async fn regenerable_build_output_never_refuses_the_delete() {
     let repo = init_repo();
     commit_gitignore(repo.path(), "node_modules/\ntarget/\n");
@@ -1565,6 +1589,7 @@ async fn regenerable_build_output_never_refuses_the_delete() {
 /// Removing a link loses nothing: what it points at stays.
 #[cfg(unix)] // symlink made through std::os::unix
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_ignored_link_never_refuses_the_delete() {
     let repo = init_repo();
     commit_gitignore(repo.path(), "node_modules\n");
@@ -1590,6 +1615,7 @@ async fn an_ignored_link_never_refuses_the_delete() {
 /// untracked, and still loses nothing when it goes.
 #[cfg(unix)] // symlink made through std::os::unix
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_untracked_link_never_refuses_the_delete() {
     let repo = init_repo();
     commit_gitignore(repo.path(), "node_modules/\n");
@@ -1611,9 +1637,10 @@ async fn an_untracked_link_never_refuses_the_delete() {
     );
 }
 
-/// KT-2084 — a submodule commit no remote branch or tag reaches cannot be proved saved
+/// KT-2084 — a submodule commit no remote branch reaches cannot be proved saved
 /// or lost offline: the discussion goes, its worktree stays, and the delete says why.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_submodule_commit_no_remote_reaches_keeps_the_worktree_of_the_deleted_discussion() {
     let upstream = init_repo();
     let repo = init_repo();
@@ -1663,7 +1690,7 @@ async fn a_submodule_commit_no_remote_reaches_keeps_the_worktree_of_the_deleted_
     assert!(
         note.contains(&format!(
             "worktree kept at {path}: the submodule sub holds commit {commit}"
-        )) && note.contains("no remote branch or tag reaches"),
+        )) && note.contains("no remote branch reaches"),
         "{note}"
     );
     assert!(checkout.exists());
@@ -1673,6 +1700,7 @@ async fn a_submodule_commit_no_remote_reaches_keeps_the_worktree_of_the_deleted_
 /// KT-2084 — a branch another discussion's worktree names is never deleted, even when
 /// nothing but that row would keep it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_branch_another_discussion_names_is_never_deleted() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -1700,6 +1728,7 @@ async fn a_branch_another_discussion_names_is_never_deleted() {
 /// KT-2084 — only the discussion's own branch is ever deleted: a worktree switched to
 /// another local branch keeps that branch.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_worktree_switched_to_another_branch_keeps_that_branch() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -1794,6 +1823,7 @@ async fn a_worktree_git_no_longer_lists_is_kept_when_its_discussion_is_deleted()
 /// KT-2084 — an ignored agent config in the worktree is Kronn's copy, even once
 /// the project's own changed (an MCP sync rewrites it).
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_project_agent_config_rewritten_after_creation_never_refuses_the_delete() {
     let repo = init_repo();
     commit_gitignore(repo.path(), ".mcp.json\n");
@@ -1814,6 +1844,7 @@ async fn a_project_agent_config_rewritten_after_creation_never_refuses_the_delet
 /// Commits on a detached HEAD live only in the worktree's own reflog, which
 /// the removal deletes.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_isolated_discussion_with_commits_on_a_detached_head_is_not_deleted() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -1848,6 +1879,7 @@ async fn an_isolated_discussion_with_commits_on_a_detached_head_is_not_deleted()
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_isolated_discussion_detached_on_a_branch_commit_is_deleted() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());

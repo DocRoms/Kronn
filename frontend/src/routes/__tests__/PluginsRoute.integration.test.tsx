@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../lib/I18nContext';
 import { withDashboardRoutes } from '../../test/routerWrapper';
 import { tourAlreadyTaken } from '../../test/tour';
-import type { McpConfigDisplay, McpOverview } from '../../types/generated';
+import type { McpConfigDisplay, McpOverview, Project } from '../../types/generated';
 
 vi.mock('../../hooks/useWebSocket', () => ({
   useWebSocket: vi.fn(() => ({ connected: false, connectionState: 'connecting' })),
@@ -16,13 +16,13 @@ vi.mock('../../lib/api', async () => {
   return buildApiMock();
 });
 
-import { mcps as mcpsApi, pages as pagesApi } from '../../lib/api';
+import { mcps as mcpsApi, pages as pagesApi, projects as projectsApi } from '../../lib/api';
 import { Dashboard } from '../../pages/Dashboard';
 
 const config = (id: string, label: string): McpConfigDisplay => ({
   id, server_id: 'github', server_name: 'GitHub', label,
   env_keys: [], env_masked: [], args_override: null, is_global: false, include_general: true,
-  config_hash: 'abc123', project_ids: [], project_names: [], secrets_broken: false, host_sync: 'None',
+  project_ids: [], project_names: [], secrets_broken: false, host_sync: 'None',
   preferred_interface: 'mcp', interfaces: ['mcp'], effective_kind: 'mcp', effective_preferred_interface: 'mcp',
   credential_source: 'stored', last_probes: [], token_probe: false, pinned: false
 });
@@ -86,5 +86,31 @@ describe('Plugins route — a direct link to a plugin', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/plugins'));
     expect(window.history.length).toBe(depth);
     expect(openDetail()).toBeNull();
+  });
+});
+
+describe('Plugins route — a link from a project (KT-2333)', () => {
+  const project = (id: string, name: string): Project => ({
+    id, name, path: `/repos/${name}`, repo_url: null, token_override: null,
+    ai_config: { detected: false, configs: [] }, audit_status: 'NoTemplate',
+    ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
+    pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  });
+
+  it('filters the list on the project the address names, then drops it from the address', async () => {
+    vi.mocked(projectsApi.list).mockResolvedValue([project('p1', 'Website'), project('p2', 'Docs')]);
+    vi.mocked(mcpsApi.overview).mockResolvedValue({
+      ...overview,
+      configs: [
+        { ...config('c1', 'GitHub Main'), include_general: false, project_ids: ['p1'] },
+        { ...config('c2', 'GitHub Docs'), include_general: false, project_ids: ['p2'] },
+      ],
+    });
+    await renderDashboard('/plugins?project=p1');
+
+    await waitFor(() => expect(window.location.search).toBe(''));
+    expect(window.location.pathname).toBe('/plugins');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'GitHub Docs — Voir les détails' })).toBeNull();
   });
 });

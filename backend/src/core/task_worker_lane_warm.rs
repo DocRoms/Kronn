@@ -35,8 +35,7 @@ use crate::core::integration_seed::{
 use crate::core::project_toolchains::{self, CargoMetadata, RustRoot};
 use crate::core::seed_prune::{self, PruneReport};
 use crate::core::task_worker_env::{
-    prepare_launch, ProbeCommand, ProbeRunner, ProcessProbeRunner, Provisioned, SharedCaches,
-    WorkerLane,
+    prepare_launch, ProbeCommand, ProbeRunner, ProcessProbeRunner, Provisioned, WorkerLane,
 };
 use crate::core::task_worker_lane_settings;
 use crate::core::task_worker_root_marks::{self, RootMark, RootState};

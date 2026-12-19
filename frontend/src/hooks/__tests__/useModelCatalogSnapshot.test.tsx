@@ -105,3 +105,19 @@ it('bounds concurrent refreshes and leaves HTTP targets untouched', async () => 
   await act(async () => { finishes[1](); finishes[2](); });
   await waitFor(() => expect(result.current.catalog?.targets.every(view => !view.stale)).toBe(true));
 });
+
+// KT-2508 — a picker naming the local Ollama refreshes it; remote paid catalogues and a list naming nothing do not.
+it('refreshes a never-refreshed local Ollama its picker names, never a remote HTTP runtime', async () => {
+  const local = target({ runtime_target_id: 'agent:ollama', agent_type: 'Ollama', target_label: 'Ollama' });
+  const remote = target({ runtime_target_id: 'agent:custom', agent_type: 'Custom', target_label: 'Custom' });
+  vi.mocked(modelCatalogApi.list).mockResolvedValue({ targets: [local, remote] });
+  vi.mocked(modelCatalogApi.refresh).mockResolvedValue({ ...local, stale: false, live_refresh_ok: true });
+  const all = renderHook(() => useModelCatalogSnapshot(true));
+  await waitFor(() => expect(all.result.current.catalog?.targets).toHaveLength(2));
+  expect(modelCatalogApi.refresh).not.toHaveBeenCalled();
+  all.unmount();
+  const named = renderHook(() => useModelCatalogSnapshot(true, ['agent:ollama', 'agent:custom']));
+  await waitFor(() => expect(named.result.current.catalog?.targets[0].live_refresh_ok).toBe(true));
+  expect(modelCatalogApi.refresh).toHaveBeenCalledTimes(1);
+  expect(modelCatalogApi.refresh).toHaveBeenCalledWith({ runtime_target_id: 'agent:ollama', agent_type: 'Ollama', force: false });
+});

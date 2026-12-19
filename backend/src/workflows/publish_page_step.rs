@@ -287,6 +287,8 @@ fn succeed(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -318,6 +320,8 @@ fn fail(step: &WorkflowStep, started: Instant, error: impl std::fmt::Display) ->
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     }
@@ -565,6 +569,8 @@ mod tests {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         };
         result.step_name = advise.name.clone();
         super::super::shadow_summary::summarize(&advise, &rows, Some(&merge), &result)
@@ -1008,6 +1014,8 @@ mod tests {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         };
         super::super::runner::record_step_completion(&step, &mut result, context, None);
         result

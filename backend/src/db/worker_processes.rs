@@ -15,6 +15,9 @@ pub struct WorkerProcessRow {
     pub execution_id: String,
     /// The backend instance that launched it (`core::dispatch_reaper::instance_id`).
     pub instance_id: String,
+    /// The agent launched, in its stored form (KT-2118). `None` on a launch
+    /// recorded before it was kept: only CLI launches were recorded then.
+    pub agent_type: Option<String>,
     /// The agent's process group, once it is spawned.
     pub agent_pgid: Option<i64>,
     /// The start stamp of that group's leader (`core::agent_orphans::start_stamp`).
@@ -25,7 +28,7 @@ pub struct WorkerProcessRow {
 }
 
 const COLUMNS: &str = "p.dispatch_job_id, p.execution_id, p.instance_id, p.agent_pgid, \
-                       p.agent_started_marker, p.recorded_at, p.stopped_at";
+                       p.agent_started_marker, p.recorded_at, p.stopped_at, p.agent_type";
 
 fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkerProcessRow> {
     Ok(WorkerProcessRow {
@@ -36,25 +39,28 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkerProcessRow> {
         agent_started_marker: row.get(4)?,
         recorded_at: row.get(5)?,
         stopped_at: row.get(6)?,
+        agent_type: row.get(7)?,
     })
 }
 
-/// A dispatch is about to start a task worker. A dispatch launched again (a
-/// watchdog requeue, a retry) opens its row again: the earlier agent is not
-/// the one that will run.
+/// A dispatch is about to start a task worker on `agent_type` (its stored
+/// form). A dispatch launched again (a watchdog requeue, a retry) opens its row
+/// again: the earlier agent is not the one that will run.
 pub fn record_launch(
     conn: &Connection,
     dispatch_job_id: &str,
     execution_id: &str,
     instance_id: &str,
+    agent_type: &str,
 ) -> Result<()> {
     conn.execute(
         "INSERT INTO task_worker_processes
-             (dispatch_job_id, execution_id, instance_id, recorded_at)
-         VALUES (?1, ?2, ?3, ?4)
+             (dispatch_job_id, execution_id, instance_id, recorded_at, agent_type)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(dispatch_job_id) DO UPDATE SET
              execution_id = excluded.execution_id,
              instance_id = excluded.instance_id,
+             agent_type = excluded.agent_type,
              agent_pgid = NULL,
              agent_started_marker = NULL,
              recorded_at = excluded.recorded_at,
@@ -63,7 +69,8 @@ pub fn record_launch(
             dispatch_job_id,
             execution_id,
             instance_id,
-            Utc::now().to_rfc3339()
+            Utc::now().to_rfc3339(),
+            agent_type
         ],
     )?;
     Ok(())
@@ -225,7 +232,7 @@ mod tests {
             "no launch, no agent"
         );
 
-        record_launch(&conn, "d-1", "exec-1", "inst-a").unwrap();
+        record_launch(&conn, "d-1", "exec-1", "inst-a", "ClaudeCode").unwrap();
         let recorded = get(&conn, "d-1").unwrap().expect("the launch");
         assert_eq!(recorded.execution_id, "exec-1");
         assert_eq!(recorded.instance_id, "inst-a");
@@ -252,14 +259,15 @@ mod tests {
     #[test]
     fn a_relaunch_of_the_same_dispatch_reopens_its_row() {
         let conn = connection();
-        record_launch(&conn, "d-1", "exec-1", "inst-a").unwrap();
+        record_launch(&conn, "d-1", "exec-1", "inst-a", "ClaudeCode").unwrap();
         set_agent(&conn, "d-1", 4242, Some("bsd:1.2")).unwrap();
         mark_stopped(&conn, "d-1").unwrap();
 
-        record_launch(&conn, "d-1", "exec-1", "inst-a").unwrap();
+        record_launch(&conn, "d-1", "exec-1", "inst-a", "LiteLlm").unwrap();
 
         let reopened = get(&conn, "d-1").unwrap().unwrap();
         assert_eq!(reopened.stopped_at, None);
+        assert_eq!(reopened.agent_type.as_deref(), Some("LiteLlm"));
         assert_eq!(reopened.agent_pgid, None);
         assert_eq!(reopened.agent_started_marker, None);
         assert_eq!(unsettled_for_instance(&conn, "inst-a").unwrap().len(), 1);
@@ -270,9 +278,9 @@ mod tests {
     #[test]
     fn only_unsettled_rows_of_this_instance_are_listed() {
         let conn = connection();
-        record_launch(&conn, "d-mine", "exec-1", "inst-a").unwrap();
-        record_launch(&conn, "d-stopped", "exec-1", "inst-a").unwrap();
-        record_launch(&conn, "d-foreign", "exec-1", "inst-b").unwrap();
+        record_launch(&conn, "d-mine", "exec-1", "inst-a", "ClaudeCode").unwrap();
+        record_launch(&conn, "d-stopped", "exec-1", "inst-a", "ClaudeCode").unwrap();
+        record_launch(&conn, "d-foreign", "exec-1", "inst-b", "ClaudeCode").unwrap();
         mark_stopped(&conn, "d-stopped").unwrap();
 
         let mine: Vec<String> = unsettled_for_instance(&conn, "inst-a")
@@ -325,8 +333,8 @@ mod tests {
             },
         )
         .unwrap();
-        record_launch(&conn, "j-room", "exec-gone", "inst-a").unwrap();
-        record_launch(&conn, "j-elsewhere", "exec-gone", "inst-a").unwrap();
+        record_launch(&conn, "j-room", "exec-gone", "inst-a", "ClaudeCode").unwrap();
+        record_launch(&conn, "j-elsewhere", "exec-gone", "inst-a", "ClaudeCode").unwrap();
 
         let of_room: Vec<String> = unsettled_for_discussion(&conn, "d-room")
             .unwrap()
@@ -344,10 +352,10 @@ mod tests {
     #[test]
     fn a_stop_of_an_earlier_launch_does_not_settle_the_new_one() {
         let conn = connection();
-        record_launch(&conn, "d-1", "exec-1", "inst-a").unwrap();
+        record_launch(&conn, "d-1", "exec-1", "inst-a", "ClaudeCode").unwrap();
         let first = get(&conn, "d-1").unwrap().unwrap().recorded_at;
         std::thread::sleep(std::time::Duration::from_millis(2));
-        record_launch(&conn, "d-1", "exec-1", "inst-a").unwrap();
+        record_launch(&conn, "d-1", "exec-1", "inst-a", "ClaudeCode").unwrap();
         assert!(!mark_stopped_launch(&conn, "d-1", &first).unwrap());
         assert!(get(&conn, "d-1").unwrap().unwrap().stopped_at.is_none());
         let second = get(&conn, "d-1").unwrap().unwrap().recorded_at;
@@ -384,7 +392,7 @@ mod tests {
             ("new-settled", "exec-gone", ago(1)),
         ];
         for (id, exec, stopped) in &rows {
-            record_launch(&conn, id, exec, "inst-a").unwrap();
+            record_launch(&conn, id, exec, "inst-a", "ClaudeCode").unwrap();
             conn.execute(
                 "UPDATE task_worker_processes SET recorded_at = ?2, stopped_at = ?3
                   WHERE dispatch_job_id = ?1",
@@ -392,7 +400,7 @@ mod tests {
             )
             .unwrap();
         }
-        record_launch(&conn, "old-unsettled", "exec-gone", "inst-a").unwrap();
+        record_launch(&conn, "old-unsettled", "exec-gone", "inst-a", "ClaudeCode").unwrap();
         conn.execute(
             "UPDATE task_worker_processes SET recorded_at = ?1 WHERE dispatch_job_id = 'old-unsettled'",
             params![ago(400)],

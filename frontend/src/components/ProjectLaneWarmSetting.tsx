@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Flame, Loader2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { userError } from '../lib/userError';
+import { settingsSectionPath } from '../lib/serverReason';
 import { LaneWarmFields } from './LaneWarmFields';
 import {
   EMPTY_LANE_WARM_DRAFT, configOf, draftOf, draftProblem, sameDraft,
@@ -24,6 +25,17 @@ export function ProjectLaneWarmSetting({ projectId, t }: Props) {
   const [draft, setDraft] = useState<LaneWarmDraft>(EMPTY_LANE_WARM_DRAFT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Whether the project builds with Cargo; `null` when unknown (an older server).
+  const [rust, setRust] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    Promise.resolve()
+      .then(() => projectsApi.laneWarmRustRoots(projectId))
+      .then(roots => { if (live) setRust(roots.length > 0); })
+      .catch(() => { if (live) setRust(null); });
+    return () => { live = false; };
+  }, [projectId]);
 
   useEffect(() => {
     let live = true;
@@ -78,11 +90,12 @@ export function ProjectLaneWarmSetting({ projectId, t }: Props) {
         <span className="label">{t('laneWarm.projectTitle')}</span>
         {(saving || !loaded) && !error && <Loader2 size={12} className="spin" aria-hidden="true" />}
       </div>
-      <p className="text-sm text-faint mb-4">{t('laneWarm.projectHelp')}</p>
+      <p className="text-sm text-faint mb-4">{t('laneWarm.projectHelp', settingsSectionPath(t, 'settings-workers'))}</p>
       <LaneWarmFields
         draft={draft}
         onChange={setDraft}
         scope="project"
+        rust={rust ?? undefined}
         disabled={!loaded || saving}
         idPrefix="project-lane-warm"
         t={t}

@@ -459,6 +459,11 @@ fn a_timed_out_worker_reason_is_an_undelivered_worker_reason() {
         "worker_timed_out_without_delivery: last task_exec_deliver was refused: no manifest"
     ));
     assert!(!is_undelivered_worker_reason("worker_timed_out"));
+    // KT-2118 — so is a worker whose dead dispatch the watchdog escalated.
+    assert!(is_undelivered_worker_reason(WORKER_STALLED_REASON));
+    assert!(is_undelivered_worker_reason(
+        WORKER_STALLED_PROCESSES_LEFT_REASON
+    ));
 
     let conn = setup();
     let exec_id = launch_and_drive(
@@ -1692,6 +1697,7 @@ fn activity_watchdog_interrupts_a_silent_dispatched_worker_and_settles_its_dispa
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
         model: None,
         lint_report: None,
@@ -5359,6 +5365,15 @@ fn integrated_checkpoint_rolls_back_when_plan_task_is_not_in_progress() {
     )
     .unwrap();
     assert_eq!(outcome, IntegrationCheckpointOutcome::TaskNotCompletable);
+    // KT-1515 — the refusal names its cause and the fix, not the bare variant.
+    let (cause, fix) = task_completion_refusal(&conn, &exec)
+        .unwrap()
+        .expect("a cause");
+    assert!(
+        cause.contains("task KT-902 is `idea`, not `in_progress`"),
+        "{cause}"
+    );
+    assert!(fix.contains("`task_update`"), "{fix}");
     let (status, integrated): (String, Option<String>) = conn
         .query_row(
             "SELECT status, integrated_sha FROM task_executions WHERE id = ?1",
@@ -5535,6 +5550,11 @@ fn a_task_does_not_reach_done_with_an_unticked_dod_item_unless_it_is_post_integr
     )
     .unwrap();
     assert_eq!(refused, IntegrationCheckpointOutcome::TaskNotCompletable);
+    let (cause, fix) = task_completion_refusal(&conn, &exec)
+        .unwrap()
+        .expect("a cause");
+    assert!(cause.contains("`dod-x` (X holds)"), "{cause}");
+    assert!(fix.contains("`task_update_dod`"), "{fix}");
     let task_status: String = conn
         .query_row(
             "SELECT status FROM planning_tasks WHERE id = 't-dod-unticked'",
@@ -6418,6 +6438,7 @@ fn requested_changes_publish_a_steering_card_beside_the_findings() {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     };
     let worker_target = MessageTarget::discussion_agent(AgentType::ClaudeCode);
@@ -6671,6 +6692,7 @@ fn a_replayed_campaign_gate_publishes_nothing_and_breaks_no_transition() {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     };
     crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
@@ -6937,6 +6959,7 @@ fn a_park_card_never_aborts_the_transition_that_triggers_it() {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     };
     crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(

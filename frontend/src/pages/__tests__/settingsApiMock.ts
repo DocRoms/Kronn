@@ -19,7 +19,8 @@ export function settingsApiMock() {
       getContinualLearningEnabled: vi.fn().mockResolvedValue(false),
       saveContinualLearningEnabled: vi.fn().mockResolvedValue(undefined),
       getTokens: vi.fn().mockResolvedValue({ keys: [], overrides: {} }),
-      dbUsage: vi.fn().mockResolvedValue({ file_bytes: 1024, wal_bytes: 0, free_bytes: 0, tables: [] }),
+      // Past the banner's threshold (KT-2335), so retention-off tests see it.
+      dbUsage: vi.fn().mockResolvedValue({ file_bytes: 512 * 1024 * 1024, wal_bytes: 0, free_bytes: 0, tables: [] }),
       dbInfo: vi.fn().mockResolvedValue({
         size_bytes: 1024, project_count: 5, discussion_count: 12, message_count: 150, mcp_count: 3,
         workflow_count: 2, workflow_run_count: 8, custom_skill_count: 4, custom_profile_count: 2, custom_directive_count: 1,
@@ -119,6 +120,7 @@ export function settingsApiMock() {
       inviteCode: vi.fn().mockResolvedValue('kronn:test@localhost:3456'), ping: vi.fn().mockResolvedValue(false),
     },
     usage: {
+      http: vi.fn().mockResolvedValue([]),
       get: vi.fn().mockResolvedValue({
         period_kind: 'daily', rows: [],
         totals: { input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, total_cost: 0 },

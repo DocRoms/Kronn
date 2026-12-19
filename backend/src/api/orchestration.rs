@@ -1002,7 +1002,39 @@ where
 
 /// [`stop_worker_dispatch_processes_with`] with the platform's ability to look
 /// given, so the path of a platform that cannot is tested on one that can.
+///
+/// KT-2118 — the stop runs detached: a caller dropped mid-stop (a closed
+/// request) leaves it to finish and to record what it found.
 pub async fn stop_worker_dispatch_processes_on<K, R>(
+    db: &Database,
+    dispatch_job_id: &str,
+    kill: K,
+    reap: R,
+    can_look: bool,
+) -> WorkerProcessStop
+where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Send + 'static,
+{
+    let (db, dispatch) = (db.share_handle(), dispatch_job_id.to_string());
+    tokio::spawn(async move { stop_and_record(&db, &dispatch, kill, reap, can_look).await })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                dispatch_job_id,
+                "the stop of a worker dispatch ended early: {error}"
+            );
+            WorkerProcessStop::Stopped {
+                agent: "none",
+                report: crate::core::dispatch_reaper::ReapReport {
+                    unverified: true,
+                    ..Default::default()
+                },
+            }
+        })
+}
+
+async fn stop_and_record<K, R>(
     db: &Database,
     dispatch_job_id: &str,
     kill: K,
@@ -1032,10 +1064,17 @@ where
                 None => crate::db::orchestration::get_execution_for_dispatch(conn, &lookup)?
                     .map(|execution| execution.id),
             };
-            Ok((row, execution_id))
+            // An HTTP worker runs no agent process. Read the agent it was launched
+            // on: a reassignment rewrites its room's agent before this stop.
+            let agentless = row
+                .as_ref()
+                .and_then(|row| row.agent_type.as_deref())
+                .and_then(|agent| crate::db::agent_dispatch::agent_type_from_db(agent).ok())
+                .is_some_and(|agent| crate::agents::runner::is_http_chat_agent(&agent));
+            Ok((row, execution_id, agentless))
         })
         .await;
-    let (row, execution_id) = match recorded {
+    let (row, execution_id, agentless) = match recorded {
         Ok(recorded) => recorded,
         Err(error) => {
             tracing::warn!(dispatch_job_id, "worker launch record unreadable: {error}");
@@ -1094,7 +1133,15 @@ where
     let mut report = tokio::task::spawn_blocking(move || reap(&tag))
         .await
         .unwrap_or_else(|_| unverified());
-    report.unverified |= !kill_completed;
+    if !kill_completed {
+        // A kill that did not complete is no hidden child: nothing exempts it.
+        (report.unverified, report.unverified_beside_run) = (true, false);
+    }
+    // KT-2118 — scoped to this worker: a hidden child of the backend is its
+    // only if it is its agent, and a recorded agent group killed or gone is not.
+    if report.unverified_beside_run && (agentless || matches!(agent, "killed" | "gone")) {
+        (report.unverified, report.unverified_beside_run) = (false, false);
+    }
     if agent == "killed" || report.signalled > 0 {
         tracing::info!(
             dispatch_job_id,
@@ -1768,6 +1815,7 @@ pub fn start_resilience_watchdog(state: AppState) {
         // KT-2226 — a warm-up journalled before this watchdog started belongs
         // to the boot recovery, not to the stall sweep.
         let watch_started = chrono::Utc::now();
+        let mut stop_passes = std::collections::HashMap::new();
         loop {
             interval.tick().await;
             return_quota_escalations_past_reset(&state).await;
@@ -1860,95 +1908,437 @@ pub fn start_resilience_watchdog(state: AppState) {
                 }
             }
 
-            // A disappeared provider process has no activity event to advance
-            // the execution clocks. The dispatch token is the honest liveness
-            // source: after a short grace period, absence means the run died.
-            let candidates = state
-                .db
-                .with_conn(|conn| {
-                    crate::db::agent_dispatch::list_watchdog_candidates(
-                        conn,
-                        chrono::Utc::now() - chrono::Duration::seconds(60),
-                    )
-                })
-                .await
-                .unwrap_or_else(|error| {
-                    tracing::warn!("agent dispatch watchdog scan failed: {error}");
-                    Vec::new()
-                });
-            for job in candidates {
-                let is_live = state
-                    .cancel_registry
-                    .lock()
-                    .ok()
-                    .is_some_and(|registry| registry.contains_key(&job.id));
-                if is_live || job.failure_kind.as_deref() == Some("quota_exhausted") {
-                    continue;
-                }
-                // KT-1266 — the run is gone (a restarted backend, a lost
-                // stream): what the worker started under it is not.
-                stop_worker_dispatch_processes(&state.db, &job.id).await;
-                let job_id = job.id.clone();
-                let transition = state
-                    .db
-                    .with_conn(move |conn| {
-                        let transition =
-                            crate::db::agent_dispatch::apply_watchdog_stall(conn, &job_id)?;
-                        if transition == crate::db::agent_dispatch::WatchdogTransition::Escalated {
-                            crate::db::agent_jobs::mark_completion_dispatch_failure(
-                                conn,
-                                &job_id,
-                                crate::models::AgentResumeJobStatus::Escalated,
-                                crate::models::AgentResumeFailureKind::DispatchStalled,
-                                "completion dispatch stalled after one watchdog redispatch",
-                            )?;
-                        }
-                        Ok(transition)
-                    })
-                    .await;
-                match transition {
-                    Ok(crate::db::agent_dispatch::WatchdogTransition::Redispatched) => {
-                        tracing::warn!(dispatch_job_id = %job.id, "dead agent dispatch requeued once by watchdog");
-                        state.agent_dispatch_notify.notify_one();
-                    }
-                    Ok(crate::db::agent_dispatch::WatchdogTransition::Escalated) => {
-                        tracing::error!(dispatch_job_id = %job.id, "agent dispatch stalled again; human intervention required");
-                        let discussion_id = job.discussion_id.clone();
-                        let job_id = &job.id;
-                        let message = orchestrator_message(
-                            format!("agent-dispatch-watchdog:{}", job.id),
-                            match room_lang(&state.db, &discussion_id).await {
-                                RoomLang::Fr => format!(
-                                    "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."
-                                ),
-                                RoomLang::En => format!(
-                                    "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider, then explicitly retry or reassign."
-                                ),
-                            },
-                        );
-                        if let Err(error) = state
-                            .db
-                            .with_conn(move |conn| {
-                                crate::db::discussions::insert_message(
-                                    conn,
-                                    &discussion_id,
-                                    &message,
-                                )?;
-                                Ok(())
-                            })
-                            .await
-                        {
-                            tracing::warn!("could not post dispatch stall escalation: {error}");
-                        }
-                    }
-                    Ok(crate::db::agent_dispatch::WatchdogTransition::Unchanged) => {}
-                    Err(error) => {
-                        tracing::warn!(dispatch_job_id = %job.id, "dispatch watchdog transition failed: {error}")
-                    }
-                }
-            }
+            requeue_dead_dispatches(&state, &mut stop_passes).await;
         }
     });
+}
+
+/// KT-2118 — the key under which the completion observer of a dispatch is
+/// registered, from its claim until its settlement is written.
+pub fn dispatch_settling_key(dispatch_job_id: &str) -> String {
+    format!("settling:{dispatch_job_id}")
+}
+
+/// A stream or a completion observer of `dispatch` is still registered.
+fn dispatch_is_live(state: &AppState, dispatch: &str) -> bool {
+    state.cancel_registry.lock().ok().is_some_and(|registry| {
+        registry.contains_key(dispatch) || registry.contains_key(&dispatch_settling_key(dispatch))
+    })
+}
+
+async fn requeue_dead_dispatches(
+    state: &AppState,
+    stop_passes: &mut std::collections::HashMap<String, u32>,
+) {
+    requeue_dead_dispatches_with(
+        state,
+        stop_passes,
+        kill_recorded_worker_group,
+        crate::core::dispatch_reaper::reap_dispatch,
+    )
+    .await
+}
+
+/// KT-2118 — the passes a dead dispatch whose processes may still run is
+/// stopped again before it is escalated (about 5 minutes).
+pub const WATCHDOG_STOP_PASSES: u32 = 20;
+
+/// The watchdog's pass over the running dispatches, with the stop injected.
+/// `stop_passes` counts, per dispatch, the stops that left something running.
+pub async fn requeue_dead_dispatches_with<K, R>(
+    state: &AppState,
+    stop_passes: &mut std::collections::HashMap<String, u32>,
+    kill: K,
+    reap: R,
+) where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
+{
+    // A disappeared provider process has no activity event to advance
+    // the execution clocks. The dispatch token is the honest liveness
+    // source: after a short grace period, absence means the run died.
+    let scanned = state
+        .db
+        .with_conn(|conn| {
+            crate::db::agent_dispatch::list_watchdog_candidates(
+                conn,
+                chrono::Utc::now() - chrono::Duration::seconds(60),
+            )
+        })
+        .await;
+    let candidates = match scanned {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            // A failed scan says nothing of the dispatches: their stops stay counted.
+            tracing::warn!("agent dispatch watchdog scan failed: {error}");
+            return;
+        }
+    };
+    stop_passes.retain(|id, _| candidates.iter().any(|job| job.id == *id));
+    for job in candidates {
+        if dispatch_is_live(state, &job.id)
+            || job.failure_kind.as_deref() == Some("quota_exhausted")
+        {
+            continue;
+        }
+        // KT-1266 — the run is gone (a restarted backend, a lost
+        // stream): what the worker started under it is not.
+        let stop =
+            stop_worker_dispatch_processes_with(&state.db, &job.id, kill.clone(), reap.clone())
+                .await;
+        // KT-2118 — requeued only once proven dead: a completion observer that
+        // registered meanwhile settles it, and a run whose processes may still
+        // run is stopped again at the next passes, then escalated, never requeued.
+        if dispatch_is_live(state, &job.id) {
+            continue;
+        }
+        let processes_left = stop.may_still_run();
+        if processes_left {
+            let passes = stop_passes.entry(job.id.clone()).or_insert(0);
+            *passes += 1;
+            if *passes < WATCHDOG_STOP_PASSES {
+                continue;
+            }
+        }
+        let (job_id, room, group) = (
+            job.id.clone(),
+            job.discussion_id.clone(),
+            job.group_id.clone(),
+        );
+        let survivors = processes_left.then(|| stop.survivors().to_vec());
+        let transition = state
+            .db
+            .with_conn(move |conn| {
+                let transaction = conn.unchecked_transaction()?;
+                let transition = if survivors.is_some() {
+                    crate::db::agent_dispatch::escalate_watchdog_stall(&transaction, &job_id)?
+                } else {
+                    crate::db::agent_dispatch::apply_watchdog_stall(&transaction, &job_id)?
+                };
+                let mut batch_run = None;
+                if transition == crate::db::agent_dispatch::WatchdogTransition::Escalated {
+                    crate::db::agent_jobs::mark_completion_dispatch_failure(
+                        &transaction,
+                        &job_id,
+                        crate::models::AgentResumeJobStatus::Escalated,
+                        crate::models::AgentResumeFailureKind::DispatchStalled,
+                        if survivors.is_some() {
+                            "completion dispatch stalled with processes Kronn could not stop"
+                        } else {
+                            "completion dispatch stalled after one watchdog redispatch"
+                        },
+                    )?;
+                    batch_run = settle_watchdog_escalation(
+                        &transaction,
+                        &job_id,
+                        &room,
+                        group.as_deref(),
+                        survivors.as_deref(),
+                    )?;
+                }
+                transaction.commit()?;
+                Ok((transition, batch_run))
+            })
+            .await;
+        match transition {
+            Ok((crate::db::agent_dispatch::WatchdogTransition::Redispatched, _)) => {
+                stop_passes.remove(&job.id);
+                tracing::warn!(dispatch_job_id = %job.id, "dead agent dispatch requeued once by watchdog");
+                state.agent_dispatch_notify.notify_one();
+            }
+            Ok((crate::db::agent_dispatch::WatchdogTransition::Escalated, batch_run)) => {
+                stop_passes.remove(&job.id);
+                tracing::error!(dispatch_job_id = %job.id, "agent dispatch stalled again; human intervention required");
+                if let Some(run) = batch_run {
+                    crate::workflows::batch_step::broadcast_batch_progress(
+                        state,
+                        &job.discussion_id,
+                        &run,
+                    );
+                }
+            }
+            // KT-2118 — nothing changed: the stops stay counted, so the next pass
+            // escalates again instead of counting from zero.
+            Ok((crate::db::agent_dispatch::WatchdogTransition::Unchanged, _)) => {}
+            Err(error) => {
+                tracing::warn!(dispatch_job_id = %job.id, "dispatch watchdog transition failed: {error}")
+            }
+        }
+    }
+}
+
+/// KT-2118 — an escalated dispatch is settled like a failed one, in the
+/// watchdog's transaction: its room stops waiting on it and drops a retention-0
+/// Quick Prompt snapshot once nothing else runs there, its batch counts it
+/// failed, and a task worker's `Working` execution is parked `Interrupted` for
+/// one resume. Returns the batch run to broadcast once committed.
+fn settle_watchdog_escalation(
+    conn: &rusqlite::Connection,
+    job_id: &str,
+    room: &str,
+    group_id: Option<&str>,
+    survivors: Option<&[u32]>,
+) -> anyhow::Result<Option<crate::models::WorkflowRun>> {
+    let still_awaiting = crate::db::agent_dispatch::has_active_for_discussion(conn, room)?;
+    crate::db::discussions::set_awaiting_agent(conn, room, still_awaiting)?;
+    if !still_awaiting {
+        for run_kind in ["quick_prompt", "quick_prompt_batch_item"] {
+            crate::db::execution_variable_snapshots::purge_run_lifetime_snapshot(
+                conn,
+                run_kind,
+                room,
+                chrono::Utc::now(),
+            )?;
+        }
+    }
+    let batch_run = match group_id {
+        Some(run_id) => crate::db::workflows::increment_batch_progress_with_outcome(
+            conn,
+            run_id,
+            crate::db::workflows::BatchChildOutcome::Failed,
+        )?,
+        None => None,
+    };
+    let actor = crate::models::PlanningActor {
+        kind: crate::models::PlanningActorKind::System,
+        id: Some("orchestration-watchdog".into()),
+        session_id: None,
+        source_message_id: None,
+        token_declared: false,
+    };
+    let parked = crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
+        conn,
+        job_id,
+        match survivors {
+            Some(_) => crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON,
+            None => crate::db::orchestration::WORKER_STALLED_REASON,
+        },
+        &actor,
+    )?;
+    let stall = survivors.map(|survivors| {
+        let lane = watchdog_stall_lane(conn, room).unwrap_or_else(|error| {
+            tracing::warn!(dispatch_job_id = %job_id, "stalled worker's lane not read: {error:#}");
+            None
+        });
+        (survivors, lane)
+    });
+    let (fr, en) = stall_notice(job_id, stall.clone(), true);
+    post_watchdog_notice(conn, job_id, |conn| {
+        let lang = crate::db::discussions::room_lang(conn, room);
+        let notice = orchestrator_message(
+            format!("agent-dispatch-watchdog:{job_id}"),
+            lang.pick(&fr, &en).to_string(),
+        );
+        crate::db::discussions::insert_message(conn, room, &notice)?;
+        Ok(())
+    })?;
+    let Some(parked) = parked else {
+        return Ok(batch_run);
+    };
+    post_watchdog_notice(conn, job_id, |conn| {
+        let parent = crate::db::discussions::get_discussion(conn, &parked.parent_discussion_id)?
+            .context("parent discussion vanished before the stall notice")?;
+        let target = crate::db::orchestration::principal_notice_target(
+            conn,
+            &parked.execution_id,
+            parent.agent,
+        )?;
+        let execution = &parked.execution_id;
+        let message = orchestrator_message(
+            format!("orch-worker-stalled:{execution}:{job_id}"),
+            parked_stall_notice(
+                RoomLang::from_code(&parent.language),
+                job_id,
+                stall,
+                execution,
+                &parked.task_id,
+                parked.undelivered_in_a_row,
+            ),
+        );
+        crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
+            conn,
+            &parked.parent_discussion_id,
+            &message,
+            &[target],
+            &[],
+            None,
+        )?;
+        Ok(())
+    })?;
+    Ok(batch_run)
+}
+
+/// KT-2118 — the processes a stall left, and their worker's lane (worktree, branch).
+type StallLeft<'a> = (&'a [u32], Option<(String, String)>);
+
+/// KT-2118 — the room's notice of an escalated dispatch (fr, en). Without
+/// `retry` it does not end on « retry or reassign »: a parked line that forbids
+/// the resume follows it.
+fn stall_notice(job_id: &str, stall: Option<StallLeft<'_>>, retry: bool) -> (String, String) {
+    let (fr_end, en_end) = stall_notice_end(retry);
+    match stall {
+        Some((survivors, lane)) => watchdog_stall_notice(job_id, survivors, lane, retry),
+        None => (
+            format!("**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider{fr_end}"),
+            format!("**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider{en_end}"),
+        ),
+    }
+}
+
+/// KT-2118 — the last words of a stall notice (fr, en).
+fn stall_notice_end(retry: bool) -> (&'static str, &'static str) {
+    if retry {
+        (
+            ", puis relancez ou réaffectez explicitement.",
+            ", then explicitly retry or reassign.",
+        )
+    } else {
+        (".", ".")
+    }
+}
+
+/// KT-2118 — the principal's notice of an execution the watchdog parked: the
+/// room's notice, then what to do with the execution after `ends` undelivered
+/// ends in a row.
+fn parked_stall_notice(
+    lang: RoomLang,
+    job_id: &str,
+    stall: Option<StallLeft<'_>>,
+    execution: &str,
+    task: &str,
+    ends: u32,
+) -> String {
+    let stop_first = stall.is_some();
+    // KT-2115 item 29 — the same bound as `compact_next_action`.
+    let no_more_resume = ends >= 2;
+    let (fr, en) = stall_notice(job_id, stall, !no_more_resume);
+    let parked_line = match lang {
+        RoomLang::Fr => {
+            let stop = if stop_first {
+                " Arrêtez d'abord les processus ci-dessus : tant qu'ils vivent, Kronn retient toute relance."
+            } else {
+                ""
+            };
+            let next = if no_more_resume {
+                format!(" Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne la reprenez plus. Réaffectez-la (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`).")
+            } else {
+                " Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."
+                    .to_string()
+            };
+            format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`.{stop}{next}")
+        }
+        RoomLang::En => {
+            let stop = if stop_first {
+                " Stop the processes above first: while they live, Kronn holds any relaunch."
+            } else {
+                ""
+            };
+            let next = if no_more_resume {
+                format!(" This worker ended {ends} times in a row without delivering since its last delivery or reassignment: do not resume it again. Reassign it (`task_exec_reassign`, whose `reason` tells the new worker what blocked it) or cancel it (`task_exec_cancel`).")
+            } else {
+                " Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`).".to_string()
+            };
+            format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`.{stop}{next}")
+        }
+    };
+    format!("{}\n\n{parked_line}", lang.pick(&fr, &en))
+}
+
+/// KT-2118 — a notice is best effort: one that cannot be posted is rolled back
+/// alone, and the settlement it reports still commits. An error that ended the
+/// whole transaction (a full disk) fails the escalation instead, retried at the
+/// next pass: a later notice would otherwise commit alone, on a state never written.
+/// So does a notice whose rollback fails with the transaction still open: the
+/// escalation's COMMIT would keep what it wrote.
+fn post_watchdog_notice(
+    conn: &rusqlite::Connection,
+    job_id: &str,
+    post: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let posted: anyhow::Result<()> = match conn.execute_batch("SAVEPOINT watchdog_notice") {
+        Err(error) => Err(error.into()),
+        Ok(()) => match post(conn) {
+            Ok(()) => conn
+                .execute_batch("RELEASE watchdog_notice")
+                .map_err(anyhow::Error::from),
+            Err(error) => {
+                let rollback =
+                    conn.execute_batch("ROLLBACK TO watchdog_notice; RELEASE watchdog_notice");
+                match rollback {
+                    Err(rollback) if !conn.is_autocommit() => {
+                        return Err(anyhow::Error::from(rollback).context(format!(
+                            "a stall notice could not be rolled back: {error:#}"
+                        )));
+                    }
+                    _ => Err(error),
+                }
+            }
+        },
+    };
+    match posted {
+        Ok(()) => Ok(()),
+        Err(error) if conn.is_autocommit() => {
+            Err(error.context("a stall notice ended the escalation's transaction"))
+        }
+        Err(error) => {
+            tracing::warn!(dispatch_job_id = %job_id, "watchdog stall notice not posted: {error:#}");
+            Ok(())
+        }
+    }
+}
+
+/// KT-2118 — the worktree and branch of a worker room's checkout, if it has one.
+fn watchdog_stall_lane(
+    conn: &rusqlite::Connection,
+    room: &str,
+) -> anyhow::Result<Option<(String, String)>> {
+    let workspace = crate::db::discussion_workspaces::get_managed_for_discussion(conn, room)?;
+    Ok(workspace.and_then(|workspace| {
+        let path = workspace.workspace_path.or(workspace.canonical_path)?;
+        Some((path, workspace.branch))
+    }))
+}
+
+/// KT-2118 — the notice (French, English) of a dead dispatch escalated with
+/// processes left: which ones, in which lane, and how to find and stop them.
+/// `retry` as in `stall_notice`.
+pub fn watchdog_stall_notice(
+    job_id: &str,
+    survivors: &[u32],
+    lane: Option<(String, String)>,
+    retry: bool,
+) -> (String, String) {
+    let (fr_end, en_end) = stall_notice_end(retry);
+    let (fr_lane, en_lane) = match lane {
+        Some((path, branch)) => (
+            format!(" dans le worktree `{path}` (branche `{branch}`)"),
+            format!(" in worktree `{path}` (branch `{branch}`)"),
+        ),
+        None => Default::default(),
+    };
+    let (fr_left, en_left) = match survivors {
+        [] => (
+            "Kronn n'a pas pu tous les relever.".to_string(),
+            "Kronn could not list them all.".to_string(),
+        ),
+        pids => {
+            let pids = pids.iter().map(|pid| format!("`{pid}`"));
+            let pids = pids.collect::<Vec<_>>().join(", ");
+            (
+                format!("Encore en vie après SIGKILL : {pids}."),
+                format!("Still alive after SIGKILL: {pids}."),
+            )
+        }
+    };
+    let tag = format!("{}={job_id}", crate::core::dispatch_reaper::DISPATCH_ENV);
+    (
+        format!(
+            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de flux, mais après {WATCHDOG_STOP_PASSES} arrêts Kronn ne peut pas vérifier que les processus lancés par son worker{fr_lane} sont arrêtés. {fr_left} Ils portent `{tag}` dans leur environnement : `ps ewwax | grep {job_id}` les liste. Kronn ne relancera pas ce dispatch. Arrêtez ces processus, au besoin avec d'autres droits{fr_end}"
+        ),
+        format!(
+            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no stream left, but after {WATCHDOG_STOP_PASSES} stops Kronn cannot verify that the processes its worker started{en_lane} are gone. {en_left} They carry `{tag}` in their environment: `ps ewwax | grep {job_id}` lists them. Kronn will not retry this dispatch. Stop those processes, with other rights if need be{en_end}"
+        ),
+    )
 }
 
 /// Recovery decision for an integration-saga origin, read from the real Git
@@ -3346,12 +3736,43 @@ pub async fn wake_recovered_worker(db: &Database, exec_id: &str) -> Result<Strin
     .await
 }
 
+/// Why a review turn is proposed to an execution's principal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReviewWake {
+    /// A restart, or a released decision card: the room is told the review resumes.
+    Resume,
+    /// KT-2507 — a worker delivered: its review request is the room's notice.
+    Delivery,
+}
+
 pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<String> {
+    wake_principal_for_review(db, exec_id, ReviewWake::Resume).await
+}
+
+/// KT-2507 — a delivery whose review request is addressed to the room's own
+/// agent queues its review turn, under the rules of a resume: one per attempt,
+/// one waiting per room. A pinned CLI principal, a delegation step and a review
+/// a decision card holds keep their own wake.
+pub async fn wake_principal_after_delivery(db: &Database, exec_id: &str) -> Result<String> {
+    wake_principal_for_review(db, exec_id, ReviewWake::Delivery).await
+}
+
+async fn wake_principal_for_review(
+    db: &Database,
+    exec_id: &str,
+    wake: ReviewWake,
+) -> Result<String> {
     let id = exec_id.to_string();
     db.with_conn(move |conn| {
         let tx = conn.unchecked_transaction()?;
         let execution = crate::db::orchestration::get_task_execution(&tx, &id)?
             .context("execution vanished before principal wake")?;
+        // Reviewed or moved on since the delivery: nothing to propose.
+        if wake == ReviewWake::Delivery && execution.status != TaskExecutionStatus::AwaitingReview
+        {
+            tx.commit()?;
+            return Ok("no review is due".into());
+        }
         // A delegation step reviews on its own resume; an agent turn here would
         // be the paid orchestrator KT-909 removes, deciding in its place.
         if crate::workflows::delegate_subtasks_step::is_delegation_discussion(
@@ -3409,6 +3830,8 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
             tx.commit()?;
             return Ok("the card's answer wakes the agent that asked it".into());
         }
+        // One review turn per attempt, whichever wake queued it (KT-2507): the key
+        // keeps its first name, so a turn queued before an upgrade still counts.
         let dedupe = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
         // KT-2115 — the attempt's review turn already completed: never run again, nor
         // announced again.
@@ -3428,11 +3851,13 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
         // Any other busy room is no reason to skip: with several executions
         // awaiting review, each one needs its own notice and its own queued turn.
         let message_id = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
-            [&message_id],
-            |row| row.get(0),
-        )?;
+        // A delivery's own review request is already the notice.
+        let exists: bool = wake == ReviewWake::Delivery
+            || tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
+                [&message_id],
+                |row| row.get(0),
+            )?;
         if !exists {
             let message = orchestrator_message(
                 message_id,
@@ -5703,19 +6128,8 @@ async fn integrate_approved(
             return send_back_hook_refusal(db, exec_id, hook, output).await;
         }
         worktree::CandidateOutcome::Conflict { files } => {
-            send_back(
-                db,
-                exec_id,
-                &ReworkReport::conflict(conflict_reason(
-                    "merge conflict",
-                    &files,
-                    build.detail.as_deref(),
-                )),
-            )
-            .await?;
-            return Ok(IntegrationOutcome::SentBack {
-                reason: format!("conflict in {}", files.join(", ")),
-            });
+            let reason = conflict_reason("merge conflict", &files, build.detail.as_deref());
+            return send_merge_conflict(db, exec_id, reason).await;
         }
     };
     note_citations_settled(db, exec_id, &merge_sha, build.settled.as_ref()).await;
@@ -5898,6 +6312,9 @@ async fn validate_and_apply(
                 );
                 return hold_integration(db, exec_id, generic, reason, &fix).await;
             }
+            if let Some((reason, fix)) = task_completion_hold(db, exec_id).await? {
+                return hold_integration(db, exec_id, generic, reason, &fix).await;
+            }
             match worktree::fast_forward_target_to(
                 repo,
                 target_branch,
@@ -5973,8 +6390,7 @@ async fn validate_and_apply(
                     &files,
                     build.detail.as_deref(),
                 );
-                send_back(db, exec_id, &ReworkReport::conflict(reason.clone())).await?;
-                return Ok(IntegrationOutcome::SentBack { reason });
+                return send_merge_conflict(db, exec_id, reason).await;
             }
         };
         note_citations_settled(db, exec_id, &merge_sha, build.settled.as_ref()).await;
@@ -5986,6 +6402,18 @@ async fn validate_and_apply(
             backup_ref,
         };
     }
+}
+
+/// KT-1515 — the hold reason and fix of a task the Integrated checkpoint would not
+/// complete (status, unverified DoD), read right before the target moves.
+async fn task_completion_hold(
+    db: &Database,
+    exec_id: &str,
+) -> Result<Option<(String, String)>, ProvisionError> {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| crate::db::orchestration::task_completion_refusal(conn, &id))
+        .await
+        .map_err(|error| ProvisionError::Internal(error.to_string()))
 }
 
 /// Drop a stale candidate and pin the integration on `target_sha` (→ `Integrating`).
@@ -6476,8 +6904,7 @@ where
                         &files,
                         build.detail.as_deref(),
                     );
-                    send_back(db, exec_id, &ReworkReport::conflict(reason.clone())).await?;
-                    return Ok(IntegrationOutcome::SentBack { reason });
+                    return send_merge_conflict(db, exec_id, reason).await;
                 }
             };
             note_citations_settled(db, exec_id, &merge_sha, build.settled.as_ref()).await;
@@ -6708,6 +7135,11 @@ pub async fn finish_recovered_apply(
             .await
             .map_err(|error| internal(error.to_string()))?;
             return Ok(IntegrationOutcome::Refused { reason });
+        }
+        if let Some((reason, fix)) = task_completion_hold(db, &execution.id).await? {
+            return Err(ProvisionError::CheckpointRefused(format!(
+                "{reason}. {fix} Then resume the execution again (`task_exec_resume`)."
+            )));
         }
         claim_recovered_apply(db, &execution.id, "guarded_apply_recheck_complete").await?;
         match worktree::fast_forward_target_to(repo, target_branch, target_sha, merge_sha) {
@@ -8903,9 +9335,11 @@ pub async fn checkpoint(
     exec_id: &str,
     step: CheckpointStep,
 ) -> Result<(), ProvisionError> {
-    use crate::db::orchestration::{commit_integration_checkpoint, IntegrationStep};
+    use crate::db::orchestration::{
+        commit_integration_checkpoint, IntegrationCheckpointOutcome, IntegrationStep,
+    };
     let id = exec_id.to_string();
-    let outcome = db
+    let (outcome, refusal) = db
         .with_conn(move |conn| {
             let step = match &step {
                 CheckpointStep::Anchored(sha) => {
@@ -8924,13 +9358,40 @@ pub async fn checkpoint(
                     }
                 }
             };
-            commit_integration_checkpoint(conn, &id, step, &backend_actor())
+            let outcome = commit_integration_checkpoint(conn, &id, step, &backend_actor())?;
+            if outcome != IntegrationCheckpointOutcome::TaskNotCompletable {
+                return Ok((outcome, None));
+            }
+            // KT-1515 — read after the rollback; the target already moved, so the
+            // room is told the cause and the fix as for a hold.
+            let (cause, fix) = crate::db::orchestration::task_completion_refusal(conn, &id)?
+                .unwrap_or_else(|| {
+                    (
+                        "the task could not be completed".to_string(),
+                        "Vérifiez le statut et la DoD de la tâche.".to_string(),
+                    )
+                });
+            let announced = crate::db::orchestration::announce_landed_refusal(
+                conn,
+                &id,
+                &cause,
+                &fix,
+                &backend_actor(),
+            );
+            if let Err(error) = announced {
+                tracing::warn!(execution_id = %id, %error, "landed refusal not announced");
+            }
+            Ok((outcome, Some((cause, fix))))
         })
         .await
         .map_err(|e| ProvisionError::Internal(e.to_string()))?;
-    match outcome {
-        crate::db::orchestration::IntegrationCheckpointOutcome::Committed { .. } => Ok(()),
-        other => Err(ProvisionError::Internal(format!(
+    match (outcome, refusal) {
+        (IntegrationCheckpointOutcome::Committed { .. }, _) => Ok(()),
+        (_, Some((cause, fix))) => Err(ProvisionError::CheckpointRefused(format!(
+            "the integration cannot complete its task: {cause}. {fix} Then resume the \
+             execution (`task_exec_resume`)."
+        ))),
+        (other, None) => Err(ProvisionError::Internal(format!(
             "integration checkpoint refused: {other:?}"
         ))),
     }
@@ -9342,7 +9803,17 @@ async fn send_back(
     exec_id: &str,
     report: &ReworkReport,
 ) -> Result<(), ProvisionError> {
-    send_back_from(db, exec_id, report, None).await
+    send_back_from(db, exec_id, report, None, false)
+        .await
+        .map(|_| ())
+}
+
+async fn send_merge_conflict(
+    db: &Database,
+    exec_id: &str,
+    reason: String,
+) -> Result<IntegrationOutcome, ProvisionError> {
+    send_back_from(db, exec_id, &ReworkReport::conflict(reason), None, true).await
 }
 
 /// [`send_back`], moving the row only while it is still in `from_status`
@@ -9352,7 +9823,8 @@ async fn send_back_from(
     exec_id: &str,
     report: &ReworkReport,
     from_status: Option<TaskExecutionStatus>,
-) -> Result<(), ProvisionError> {
+    merge_conflict: bool,
+) -> Result<IntegrationOutcome, ProvisionError> {
     let internal = |e: String| ProvisionError::Internal(e);
     let (execution, task, target_branch, head_sha) = {
         let id = exec_id.to_string();
@@ -9391,6 +9863,9 @@ async fn send_back_from(
     let reference = task.summary.reference.as_str();
     let title = task.summary.title.as_str();
     let lang = room_lang(db, &execution.parent_discussion_id).await;
+    let needs_git_worker = merge_conflict
+        && execution.worker_cli_session_id.is_none()
+        && !worker_can_run_shell(execution.worker_agent_type.as_deref());
     let worker_message = build_integration_rework_message(
         &execution.id,
         next_attempt,
@@ -9456,6 +9931,7 @@ async fn send_back_from(
                 &crate::db::orchestration::IntegrationRework {
                     exec_id: &execution.id,
                     from_attempt: execution.attempt_no,
+                    needs_git_worker,
                     from_status,
                     reason: &reason,
                     head_sha: head_sha.as_deref(),
@@ -9472,7 +9948,16 @@ async fn send_back_from(
         .await
         .map_err(|e| internal(e.to_string()))?;
     match outcome {
-        crate::db::orchestration::IntegrationReworkOutcome::Reworked => Ok(()),
+        crate::db::orchestration::IntegrationReworkOutcome::Reworked if needs_git_worker => {
+            Ok(IntegrationOutcome::Refused {
+                reason: report.reason.clone(),
+            })
+        }
+        crate::db::orchestration::IntegrationReworkOutcome::Reworked => {
+            Ok(IntegrationOutcome::SentBack {
+                reason: report.reason.clone(),
+            })
+        }
         crate::db::orchestration::IntegrationReworkOutcome::ExecutionRaced => {
             Err(ProvisionError::CheckpointRefused(
                 "the execution moved while the integration sent it back".into(),
@@ -9530,6 +10015,7 @@ pub async fn send_back_timed_out_validation(
         &exec.id,
         &report,
         Some(TaskExecutionStatus::Interrupted),
+        false,
     )
     .await?;
     let id = exec.id.clone();
@@ -10513,7 +10999,7 @@ pub fn validation_metadata_command(
         index += 1;
     }
     let mut metadata = match launch.confinement() {
-        Some(confinement) => confinement.command(&probe, route),
+        Some(confinement) => confinement.command(&probe, route)?,
         None => {
             let mut command = crate::core::cmd::async_cmd(&probe.program, route);
             command.args(&probe.args).current_dir(&probe.cwd);
@@ -11592,6 +12078,15 @@ pub async fn deliver_authorized_worker_manifest(
             tracing::warn!("could not journal the delivery refusal: {error}");
         }
     }
+    // KT-2507 — the review request is posted: the principal that reviews is woken.
+    if let DeliverOutcome::Delivered { execution, .. } = &outcome {
+        match wake_principal_after_delivery(db, &execution.id).await {
+            Ok(woken) => tracing::debug!(execution_id = %execution.id, "{woken}"),
+            Err(error) => {
+                tracing::warn!(execution_id = %execution.id, %error, "no review turn was queued for the delivery");
+            }
+        }
+    }
     Ok(outcome)
 }
 
@@ -12441,17 +12936,28 @@ async fn fetch_upstream_mirror(
 ) -> Result<(std::path::PathBuf, Vec<String>), String> {
     let url = source
         .repo_url
-        .clone()
+        .as_deref()
+        .map(|url| url.trim().to_string())
         .ok_or_else(|| "the project has no repo_url".to_string())?;
-    let data_dir = crate::core::config::config_dir().map_err(|error| error.to_string())?;
+    let data_dir = crate::core::config::config_dir()
+        .map_err(|error| crate::core::redact::redacted_log_line(&error.to_string()))?;
     let mirror = crate::core::upstream_mirror::mirror_dir(&data_dir, &source.project_id, &url);
     let branches = source.target_branch.iter().cloned().collect::<Vec<_>>();
-    let dir = mirror.clone();
+    let (dir, remote) = (mirror.clone(), url.clone());
     let tips = tokio::task::spawn_blocking(move || {
         crate::core::upstream_mirror::refresh(&dir, &url, &branches)
     })
     .await
-    .map_err(|error| error.to_string())??;
+    // A panic's message may quote anything the fetch held: only its kind is said.
+    .map_err(|error| {
+        let ended = if error.is_panic() {
+            "panicked"
+        } else {
+            "was cancelled"
+        };
+        format!("the fetch {ended}")
+    })?
+    .map_err(|error| crate::core::redact::mask_remote_error(&[&remote], &error))?;
     Ok((mirror, tips))
 }
 
@@ -14188,8 +14694,8 @@ fn begin_provisioning(
     // KT-2352 — the authoritative boundary: the principal room's own project,
     // or one it holds a code grant on, whatever the caller; a replay or a
     // resume too, since the grant may be gone since the first attempt.
+    let parent = crate::db::discussions::get_discussion(conn, parent_discussion_id)?;
     {
-        let parent = crate::db::discussions::get_discussion(conn, parent_discussion_id)?;
         // A campaign started without a project (a room without one) keeps the
         // launches it had: the human named each task's project there.
         let projectless_campaign = match campaign {
@@ -14315,6 +14821,22 @@ fn begin_provisioning(
     if let Some(campaign) = campaign {
         launch.worker_model = campaign.selection.model.clone();
         launch.worker_profile_id = campaign.selection.profile_id.clone();
+    }
+    if launch.worker_model.is_none()
+        && worker.kind == MessageTargetKind::DiscussionAgent
+        && worker.agent_type == AgentType::Ollama
+        && worker.tier.is_none()
+    {
+        // KT-2427: a fresh installation can still have a historical tier
+        // seed for a model the host never pulled. Keep the local model the
+        // room explicitly selected, only for this same Ollama endpoint.
+        // A campaign whose selection names no model too (KT-2508).
+        launch.worker_model = parent
+            .filter(|room| {
+                room.agent == worker.agent_type && room.connection_id == worker.connection_id
+            })
+            .and_then(|room| room.model)
+            .filter(|model| !model.trim().is_empty());
     }
     launch.idempotency_key = idempotency_key.map(|s| s.to_string());
     let execution = if explicit_resume {
@@ -17400,6 +17922,7 @@ pub fn orchestrator_message(id: String, content: String) -> DiscussionMessage {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     }
 }
@@ -17460,6 +17983,7 @@ pub fn build_control_offer_message(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     }
 }
@@ -17481,6 +18005,10 @@ pub struct CreateCampaignRequest {
     #[serde(default)]
     pub target_workspace_id: Option<String>,
     pub target_branch: String,
+    /// The launch dialog creates and immediately starts a campaign. Other
+    /// callers can still declare a future target before it is ready.
+    #[serde(default)]
+    pub require_launchable_target: bool,
     #[serde(default)]
     pub integration_strategy: crate::models::IntegrationStrategy,
     /// KT-1345 — integer or `"unlimited"`; absent = Settings > Workers.
@@ -17540,7 +18068,7 @@ pub fn worker_static_refusal(worker: &MessageTarget) -> Option<crate::models::Ca
     if matches!(
         worker.kind,
         MessageTargetKind::DiscussionAgent | MessageTargetKind::Agent
-    ) && matches!(worker.agent_type, AgentType::Vibe | AgentType::Custom)
+    ) && worker.agent_type == AgentType::Vibe
     {
         return Some(preparation_reason(
             "worker_capability",
@@ -18079,6 +18607,23 @@ pub async fn create_campaign(
                 .any(|run| run.project_id == project_id)
             {
                 bail!("campaign_exists: the room already runs a live campaign in this project");
+            }
+            // Refuse an unusable branch before the campaign locks its target
+            // or announces its rules. Launch repeats the check against live Git.
+            if let (true, Some(id)) = (request.require_launchable_target, project_id.as_deref()) {
+                let project = crate::db::projects::get_project(&tx, id)?
+                    .context("campaign project not found")?;
+                let repo = scanner::resolve_host_path(&project.path);
+                if let Err(reason) = resolve_launch_target(
+                    &tx,
+                    &discussion_id,
+                    id,
+                    &repo,
+                    &project_managed_roots(&project),
+                    Some(&target_branch),
+                )? {
+                    bail!(reason);
+                }
             }
             let announcement = crate::core::contribution::room_announcement(
                 &target_branch,
@@ -19070,6 +19615,9 @@ pub fn execution_observability(
     let audit_events = events
         .into_iter()
         .map(|event| crate::models::TaskExecutionAuditEvent {
+            worker_stop: (event.action == WORKER_PROCESSES_STOPPED_ACTION)
+                .then(|| serde_json::from_value(event.changes.clone()).ok())
+                .flatten(),
             id: event.id,
             action: event.action,
             from_status: event.from_status,
@@ -21187,9 +21735,10 @@ pub enum TaskWorkerScopeIntent {
 #[derive(Deserialize)]
 pub struct TaskWorkerCatalogueRequest {
     /// The discussion whose catalogue is read. No caller identity: reading it
-    /// is not a delegation, and an agent Kronn launched in a plain discussion
-    /// has no room session to prove anyway.
+    /// has no caller identity requirement, even outside a principal room.
     pub parent_discussion_id: String,
+    /// Optional worker project, checked against this room's current grants.
+    pub project_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -22080,11 +22629,8 @@ fn build_task_worker_catalogue(
         });
     }
 
-    // External connections are workers too, and they were in none of the two
-    // loops above: `Custom` has no local binary, so detection never produces it
-    // and every surface derived from detection ignored it. A principal could
-    // therefore not delegate to a configured OpenRouter at all, and its media
-    // models were invisible even though `/api/media/generate` serves them.
+    // Named HTTP connections have no local binary. Keep their models and
+    // media discoverable independently of task delivery and connectivity.
     let now = chrono::Utc::now();
     for connection in connections {
         if connection
@@ -22094,7 +22640,7 @@ fn build_task_worker_catalogue(
         {
             continue;
         }
-        let mut worker = crate::models::MessageTarget::agent(AgentType::Custom);
+        let mut worker = crate::models::MessageTarget::discussion_agent(AgentType::Custom);
         worker.connection_id = Some(connection.id.clone());
         worker.tier = Some(crate::models::ModelTier::Default);
 
@@ -22170,8 +22716,9 @@ fn build_task_worker_catalogue(
                 reasons.push(fixed_worker_reason("connectivity_unverified"));
             }
         }
-        // Listed whatever the network says, so its id and media slots stay
-        // discoverable; only `available` depends on the probe.
+        if let Some(reason) = worker_static_refusal(&worker) {
+            reasons.push(reason);
+        }
         workers.push(crate::models::TaskWorkerCatalogueEntry {
             worker,
             label: connection.display_name.clone(),
@@ -22489,19 +23036,33 @@ pub async fn task_worker_catalogue_for_discussion(
 pub async fn target_aware_task_worker_catalogue_for_discussion(
     state: &AppState,
     parent_discussion_id: &str,
+    project_id: Option<&str>,
 ) -> Result<crate::models::TaskWorkerCatalogue> {
-    let mut catalogue = task_worker_catalogue_for_discussion(state, parent_discussion_id).await?;
     let parent = parent_discussion_id.to_string();
+    let target = project_id.map(str::to_owned);
     let project = state
         .db
         .with_read_conn(move |conn| {
-            crate::db::discussions::get_discussion(conn, &parent)?
-                .and_then(|discussion| discussion.project_id)
-                .map(|project_id| crate::db::projects::get_project(conn, &project_id))
+            let room = crate::db::discussions::get_discussion(conn, &parent)?
+                .context("worker catalogue discussion not found")?;
+            if let Some(id) = target.as_deref() {
+                if !crate::db::discussion_scope::room_runs_workers_on(
+                    conn,
+                    &parent,
+                    room.project_id.as_deref(),
+                    id,
+                )? {
+                    anyhow::bail!("worker project outside this discussion's code access");
+                }
+            }
+            target
+                .or(room.project_id)
+                .map(|id| crate::db::projects::get_project(conn, &id))
                 .transpose()
                 .map(Option::flatten)
         })
         .await?;
+    let mut catalogue = task_worker_catalogue_for_discussion(state, parent_discussion_id).await?;
     if let Some(project) = project.as_ref() {
         apply_project_worker_refusals(&mut catalogue, project);
     }
@@ -22598,7 +23159,13 @@ pub async fn task_worker_catalogue(
             ),
         ));
     }
-    match target_aware_task_worker_catalogue_for_discussion(&state, &parent).await {
+    match target_aware_task_worker_catalogue_for_discussion(
+        &state,
+        &parent,
+        request.project_id.as_deref(),
+    )
+    .await
+    {
         Ok(catalogue) => Json(ApiResponse::ok(catalogue)),
         Err(error) => Json(ApiResponse::err(error.to_string())),
     }
@@ -23049,17 +23616,31 @@ pub fn compact_next_action(
                 && crate::db::orchestration::is_undelivered_worker_reason(&recovery.recovery_reason)
         })
     {
+        // KT-2118 — what its stalled dispatch left holds any relaunch until stopped.
+        let processes_left = detail.recovery.as_ref().is_some_and(|recovery| {
+            recovery
+                .recovery_reason
+                .starts_with(crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON)
+        });
         // KT-2115 item 29 — the same bound as the room notice: a worker that
         // ended twice in a row without delivering is not resumed again.
         if detail.undelivered_ends_in_a_row >= 2 {
             return Some(CompactNextAction {
                 tool: Some("task_exec_reassign"),
-                reason: "the worker ended without delivering twice in a row since its last delivery or reassignment: do not resume it again; reassign with a reason saying what blocked it, or cancel",
+                reason: if processes_left {
+                    "its stalled dispatch left processes Kronn could not stop (listed in the room notice): stop them first, as they hold any relaunch; the worker ended without delivering twice in a row, so do not resume it again: reassign with a reason saying what blocked it, or cancel"
+                } else {
+                    "the worker ended without delivering twice in a row since its last delivery or reassignment: do not resume it again; reassign with a reason saying what blocked it, or cancel"
+                },
             });
         }
         return Some(CompactNextAction {
             tool: Some("task_exec_resume"),
-            reason: "the worker ended without delivering: resume it once (its worktree is kept), or reassign / cancel",
+            reason: if processes_left {
+                "its stalled dispatch left processes Kronn could not stop (listed in the room notice): stop them first, as they hold any relaunch; then resume it once (its worktree is kept), or reassign / cancel"
+            } else {
+                "the worker ended without delivering: resume it once (its worktree is kept), or reassign / cancel"
+            },
         });
     }
     let applying_hold = execution.blocked_from_status == Some(Applying);
@@ -25405,6 +25986,144 @@ pub mod tests {
     use std::process::Command;
     use std::sync::Arc;
 
+    // KT-2118 — a dispatch escalated with processes left names them, its lane,
+    // and how to find them, in both languages.
+    #[test]
+    fn a_stall_with_processes_left_names_them_and_their_lane() {
+        let lane = Some(("/w/kt-1".to_string(), "kronn/kt-1".to_string()));
+        let (fr, en) = watchdog_stall_notice("j-1", &[4242, 4243], lane, true);
+        for (notice, alive) in [
+            (&fr, "en vie après SIGKILL : "),
+            (&en, "alive after SIGKILL: "),
+        ] {
+            for expected in [
+                "`j-1`",
+                &format!("{alive}`4242`, `4243`."),
+                "`/w/kt-1`",
+                "`kronn/kt-1`",
+                "`KRONN_TASK_DISPATCH_ID=j-1`",
+                "`ps ewwax | grep j-1`",
+            ] {
+                assert!(notice.contains(expected), "{expected} missing: {notice}");
+            }
+        }
+        let (fr, en) = watchdog_stall_notice("j-1", &[], None, true);
+        assert!(
+            fr.contains("son worker sont arrêtés. Kronn n'a pas pu tous les relever."),
+            "{fr}"
+        );
+        assert!(
+            en.contains("its worker started are gone. Kronn could not list them all."),
+            "{en}"
+        );
+    }
+
+    // KT-2118 — past two undelivered ends the principal is told not to resume
+    // the execution: the stall notice above that line no longer asks for a retry.
+    #[test]
+    fn a_parked_notice_never_asks_for_the_retry_it_forbids() {
+        let lane = Some(("/w/kt-1".to_string(), "kronn/kt-1".to_string()));
+        let left: &[u32] = &[4242];
+        for (stall, fr_end, en_end) in [
+            (None, "Vérifiez le provider.", "Check the provider."),
+            (
+                Some((left, lane)),
+                "au besoin avec d'autres droits.",
+                "with other rights if need be.",
+            ),
+        ] {
+            for (lang, end, retry, resume, forbid) in [
+                (
+                    RoomLang::Fr,
+                    fr_end,
+                    "relancez ou réaffectez explicitement",
+                    "Reprenez-la (`task_exec_resume`)",
+                    "ne la reprenez plus",
+                ),
+                (
+                    RoomLang::En,
+                    en_end,
+                    "explicitly retry or reassign",
+                    "Resume it (`task_exec_resume`)",
+                    "do not resume it again",
+                ),
+            ] {
+                let once = parked_stall_notice(lang, "j-1", stall.clone(), "e-1", "t-1", 1);
+                assert!(
+                    once.contains(retry) && once.contains(resume) && !once.contains(forbid),
+                    "{once}"
+                );
+                let twice = parked_stall_notice(lang, "j-1", stall.clone(), "e-1", "t-1", 2);
+                assert!(
+                    twice.contains(forbid) && twice.contains(end) && !twice.contains(retry),
+                    "{twice}"
+                );
+            }
+        }
+    }
+
+    // KT-2118 — a notice whose rollback fails while the escalation's
+    // transaction is still open fails the escalation: the outer COMMIT would
+    // otherwise keep the half-written notice.
+    #[test]
+    fn a_notice_that_cannot_be_rolled_back_fails_the_escalation() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE notices (body TEXT); BEGIN")
+            .unwrap();
+        // A notice that fails is rolled back alone; the escalation goes on.
+        post_watchdog_notice(&conn, "j-1", |conn| {
+            conn.execute("INSERT INTO notices VALUES ('rolled back')", [])?;
+            anyhow::bail!("injected notice failure")
+        })
+        .unwrap();
+        // Its savepoint gone, the half-written notice cannot be rolled back.
+        let failed = post_watchdog_notice(&conn, "j-1", |conn| {
+            conn.execute("INSERT INTO notices VALUES ('half')", [])?;
+            conn.execute_batch("RELEASE watchdog_notice")?;
+            anyhow::bail!("injected notice failure")
+        });
+        assert!(failed.is_err(), "the escalation must not commit it");
+        assert!(!conn.is_autocommit());
+        let rolled_back: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM notices WHERE body = 'rolled back'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rolled_back, 0);
+    }
+
+    // KT-2280 — the delivery identity check logs the mirror's error: it never
+    // quotes the remote's credentials nor a refused url.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_failed_upstream_fetch_quotes_no_remote_credential() {
+        let _data_dir = crate::core::config::TestDataDir::new();
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        let mut failed = Vec::new();
+        for (url, kept) in [
+            (
+                format!("git://kronn:{SECRET}@127.0.0.1:1/r.git"),
+                "unable to look up",
+            ),
+            (format!("ext::my-helper {SECRET}"), "refusing remote url"),
+            (format!(" ext::my-helper {SECRET}"), "refusing remote url"),
+            (format!("EXT::my-helper {SECRET}"), "refusing remote url"),
+        ] {
+            let source = UpstreamSource {
+                project_id: "p1".into(),
+                repo_url: Some(url.clone()),
+                target_branch: None,
+            };
+            let error = fetch_upstream_mirror(&source).await.unwrap_err();
+            if !error.contains(kept) || error.contains(SECRET) {
+                failed.push(format!("{url}: {error}"));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
     /// KT-2115 — a worker on a custom HTTP provider is not briefed as a CLI.
     #[test]
     fn an_http_worker_has_no_shell_whatever_its_provider() {
@@ -26480,7 +27199,7 @@ pub mod tests {
             &[],
         );
         let entry = connection_entry(&fresh);
-        assert!(entry.reachable && entry.available, "{entry:#?}");
+        assert!(entry.reachable && !entry.available, "{entry:#?}");
         let connectivity = entry.connectivity.as_ref().unwrap();
         assert_eq!(
             connectivity.state,
@@ -26492,7 +27211,10 @@ pub mod tests {
         let unknown = catalogue_observing(&[media_connection(None, None)], &[], &[]);
         let entry = connection_entry(&unknown);
         assert!(!entry.reachable && !entry.available, "{entry:#?}");
-        assert_eq!(reason_codes(entry), vec!["connectivity_unverified"]);
+        assert_eq!(
+            reason_codes(entry),
+            vec!["connectivity_unverified", "worker_capability"]
+        );
         assert_eq!(
             entry.connectivity.as_ref().unwrap().state,
             crate::models::WorkerConnectivityState::Unverified
@@ -26543,7 +27265,7 @@ pub mod tests {
         let catalogue = catalogue_observing(&[up, down], &observations, &[]);
 
         let up = connection_entry(&catalogue);
-        assert!(up.reachable && up.available, "{up:#?}");
+        assert!(up.reachable && !up.available, "{up:#?}");
         let down = catalogue
             .workers
             .iter()
@@ -26571,10 +27293,8 @@ pub mod tests {
     }
 
     #[test]
-    fn an_external_connection_is_a_worker_of_the_catalogue() {
-        // Regression: `Custom` has no local binary, so detection produced
-        // nothing for it and a configured OpenRouter was absent from the
-        // catalogue entirely — impossible to delegate to.
+    fn a_reachable_connection_keeps_its_models_without_claiming_task_delivery() {
+        // A successful network probe cannot provide the task delivery contract.
         let catalogue = catalogue_observing(
             &[media_connection(None, None)],
             &observed(
@@ -26589,8 +27309,14 @@ pub mod tests {
             .find(|entry| entry.worker.agent_type == AgentType::Custom)
             .expect("the connection must be a worker");
         assert_eq!(entry.label, "OpenRouter");
+        assert_eq!(entry.worker.kind, MessageTargetKind::DiscussionAgent);
         assert_eq!(entry.worker.connection_id.as_deref(), Some("conn-or"));
-        assert!(entry.available, "a connection with a text model is usable");
+        assert!(entry.reachable && !entry.available, "{entry:#?}");
+        assert_eq!(reason_codes(entry), vec!["worker_capability"]);
+        assert!(catalogue
+            .workers
+            .iter()
+            .all(|row| !row.available || worker_static_refusal(&row.worker).is_none()));
         assert_eq!(
             entry
                 .tiers
@@ -26634,6 +27360,7 @@ pub mod tests {
                 State(state.clone()),
                 Json(TaskWorkerCatalogueRequest {
                     parent_discussion_id: discussion.into(),
+                    project_id: None,
                 }),
             )
         };
@@ -26664,6 +27391,17 @@ pub mod tests {
                 .and_then(|c| c.unreachable_reason.as_deref()),
             Some("refused")
         );
+
+        let Json(denied) = task_worker_catalogue(
+            State(state.clone()),
+            Json(TaskWorkerCatalogueRequest {
+                parent_discussion_id: "disc-plain".into(),
+                project_id: Some("not-granted".into()),
+            }),
+        )
+        .await;
+        assert!(denied.data.is_none());
+        assert!(denied.error.unwrap().contains("outside this discussion"));
 
         let Json(missing) = read("disc-gone").await;
         let error = missing.error.unwrap();

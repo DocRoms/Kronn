@@ -52,7 +52,7 @@ test('exports a selection and imports it again through the Plugins UI', async ({
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.kronn-plugins\.json$/);
   const bundlePath = await download.path();
-  expect(bundlePath).toBeTruthy();
+  if (!bundlePath) throw new Error('The plugin bundle download has no local path');
 
   await request.delete(`/api/mcps/configs/${sourceConfigId}`);
   createdConfigIds.delete(sourceConfigId);
@@ -61,7 +61,7 @@ test('exports a selection and imports it again through the Plugins UI', async ({
   await openPluginMenuEntry(page, 'Importer des plugins');
 
   const importDialog = page.getByRole('dialog', { name: 'Importer des plugins' });
-  await importDialog.locator('input[type="file"]').setInputFiles(bundlePath!);
+  await importDialog.locator('input[type="file"]').setInputFiles(bundlePath);
   // The label shows in the bundle summary and again in the per-plugin review
   // (0.14.3); the review is the one the import decision is made on.
   await expect(importDialog.getByTestId('mcp-import-review').getByText(label)).toBeVisible();
@@ -83,13 +83,11 @@ test('exports a selection and imports it again through the Plugins UI', async ({
   await expect(importDialog.getByText(/1 configuration créée/)).toBeVisible();
   expect(createdConfigIds.size).toBe(1);
 
-  // The import scope is the shared plugin scope editor (KT-831): "All
-  // projects" is a pressed toggle button there, and the documented import
-  // default.
-  await expect(importDialog.getByRole('button', {
-    name: 'Tous les projets',
-    exact: true,
-  })).toHaveAttribute('aria-pressed', 'true');
+  // Newly imported plugins stay unassigned until the operator chooses a scope.
+  const allProjects = importDialog.getByRole('button', { name: 'Tous les projets', exact: true });
+  await expect(allProjects).toHaveAttribute('aria-pressed', 'false');
+  await allProjects.click();
+  await expect(allProjects).toHaveAttribute('aria-pressed', 'true');
   await importDialog.getByRole('button', {
     name: /Appliquer la portée et terminer/,
   }).click();
