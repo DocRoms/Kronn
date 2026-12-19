@@ -875,6 +875,8 @@
 
 .wf-step-result-btn {
   display: flex;
+  /* KT-2328 — an item that does not fit moves to the next line whole. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--kr-sp-3);
   font-size: var(--kr-fs-sm);
@@ -1542,6 +1544,17 @@
     max-width: 190px;
     margin-left: 8px;
   }
+}
+
+/* KT-2325 — the token field lines up with the pickers, whose hint makes them taller. */
+.wf-agent-settings-fields {
+  align-items: flex-start;
+}
+
+/* KT-2325 — at half of half the row the effort picker cut « Por defecto »:
+   the two pickers take two thirds of the Agent step's settings row. */
+.wf-agent-settings-pickers {
+  flex: 2;
 }
 
 @media (max-width: 640px) {
@@ -4620,6 +4633,17 @@
   background: rgba(var(--kr-accent-rgb), 0.1);
   border: 1px solid rgba(var(--kr-accent-rgb), 0.3);
   border-radius: 10px;
+  /* KT-2328 — a badge never breaks inside itself, nor spills out of its row. */
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* KT-2328 — a detail too long for the row ends with an ellipsis. */
+.wf-step-kind-badge > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wf-step-kind-badge[data-kind='api'] {

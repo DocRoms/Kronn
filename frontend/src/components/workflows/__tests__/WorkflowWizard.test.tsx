@@ -1758,6 +1758,16 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
     const pickers = within(row).getByRole('combobox', { name: 'wiz.model' }).closest('.model-catalog-picker-fields') as HTMLElement;
     expect(pickers).not.toBeNull();
     expect(within(pickers).getByRole('combobox', { name: 'wiz.reasoningEffort' })).toBeInTheDocument();
+    expect(pickers.closest('.wf-agent-settings-pickers')).not.toBeNull();
+  });
+
+  // At 1440 px in es a 120 px select cut « exponencial » to « exponenc… ».
+  it('sizes the retry backoff select by its longest option', () => {
+    toSteps();
+    fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
+    const backoff = screen.getAllByLabelText('wiz.retry').find(el => el.tagName === 'SELECT') as HTMLSelectElement;
+    expect(backoff).toBeDefined();
+    expect(backoff.style.width).toBe('');
   });
 
   it('adds, edits and removes an on_result condition', () => {

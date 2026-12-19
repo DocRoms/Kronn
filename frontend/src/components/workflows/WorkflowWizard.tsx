@@ -4744,7 +4744,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         )}
                         <label className="wf-label">{t('wiz.agentSettings')}</label>
                         <div className="flex-row gap-3 wf-agent-settings-fields">
-                          <div className="flex-1">
+                          <div className="wf-agent-settings-pickers">
                             <ModelCatalogPicker
                               agent={step.agent}
                               connectionId={step.agent_settings?.connection_id}
@@ -5015,7 +5015,6 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           />
                           <select
                             className="wf-select"
-                            style={{ width: 120 }}
                             value={step.retry?.backoff ?? 'exponential'}
                             onChange={e => {
                               if (step.retry) {

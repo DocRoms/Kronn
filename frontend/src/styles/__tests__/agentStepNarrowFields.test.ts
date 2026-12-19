@@ -43,6 +43,18 @@ describe('the Agent step fields at 400 px', () => {
     const text = cssText(join(__dirname, '..', '..', 'pages', 'WorkflowsPage.css'));
     const narrow = maxWidthBlock(text, 640);
     expect(narrow).toMatch(/\.wf-agent-settings-fields,\s*\.wf-agent-settings-fields \.model-catalog-picker-fields\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*stretch;/);
-    expect(text.replace(narrow, ''), 'nothing changes at desktop width').not.toContain('wf-agent-settings-fields');
+    expect(text.replace(narrow, ''), 'a row at desktop width').not.toMatch(/\.wf-agent-settings-fields[^{]*\{[^}]*flex-direction:\s*column/);
+  });
+
+  // At 1440 px the effort picker, half of half the row, cut « Por defecto » to
+  // « Por defect »: the two pickers take two thirds of the row, the tokens one.
+  it('gives the model and effort pickers two thirds of the settings row', () => {
+    expect(ruleOf('.wf-agent-settings-pickers')).toMatch(/flex:\s*2;/);
+  });
+
+  // The pickers' hint and reload button made their column taller, and the row
+  // centred the token field 28 px below the « Modèle » label.
+  it('lines the token field up with the pickers at desktop width', () => {
+    expect(ruleOf('.wf-agent-settings-fields')).toMatch(/align-items:\s*flex-start;/);
   });
 });
