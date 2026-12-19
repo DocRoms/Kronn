@@ -484,11 +484,11 @@ const HTTP_AGENTS: [AgentType; 4] = [
 
 /// KT-2451 — the HTTP agents whose turns in the room surely run without Kronn's
 /// file tools, decided as a turn decides it (`runner::gate_http_tools`). An
-/// agent is held only when every route it can take is tool-less: the room's
-/// agent by the room's mode, model and connection, another by the default mode
-/// an addressed turn carries, and either through each registered connection
-/// that serves it. Unknown keeps the tools: marking an agent tool-less hides
-/// what it edits at Accès complet, so a read error holds none.
+/// agent is held only when every route it can take is tool-less at every mode
+/// (an addressed turn carries any): the bare route, each registered connection
+/// that serves it, and for the room's agent its exact model on the room's
+/// connection. Unknown keeps the tools: marking an agent tool-less hides what it
+/// edits at Accès complet, so a read error holds none.
 pub fn agents_without_file_tools(
     conn: &Connection,
     discussion_id: &str,
@@ -559,34 +559,34 @@ fn without_tools(
         crate::http_transport::http_tools_verdict(agent, setting, catalogue)
             != crate::http_transport::HttpToolsVerdict::Attach
     };
+    let every_mode = |agent: &AgentType, connection: Option<&ExternalApiConnection>| {
+        [ModelTier::Economy, ModelTier::Default, ModelTier::Reasoning]
+            .into_iter()
+            .all(|tier| tool_less(agent, connection, tier, None))
+    };
     Ok(HTTP_AGENTS
         .iter()
         .filter(|agent| {
-            let own_turn = own.as_ref() == Some(*agent);
-            // The route of a turn that names no connection.
-            let room_route = if own_turn {
-                match room_connection.as_deref() {
-                    // Its connection is gone: the room's turn does not start.
-                    Some(id) => match connections.iter().find(|each| each.id == id) {
-                        None => true,
-                        Some(connection) if serves(connection, agent) => {
-                            tool_less(agent, Some(connection), room_tier, model.clone())
-                        }
-                        Some(_) => tool_less(agent, None, room_tier, model.clone()),
-                    },
-                    None => tool_less(agent, None, room_tier, model.clone()),
+            // The room's own turn on its exact model; a connection gone starts nothing.
+            let exact_turn = || match room_connection.as_deref() {
+                Some(id) => {
+                    connections
+                        .iter()
+                        .find(|each| each.id == id)
+                        .is_none_or(|connection| {
+                            let connection = Some(connection).filter(|each| serves(each, agent));
+                            tool_less(agent, connection, room_tier, model.clone())
+                        })
                 }
-            } else {
-                tool_less(agent, None, ModelTier::Default, None)
+                None => tool_less(agent, None, room_tier, model.clone()),
             };
-            room_route
+            (own.as_ref() != Some(*agent) || model.is_none() || exact_turn())
+                // A custom agent always names its connection.
+                && (**agent == AgentType::Custom || every_mode(agent, None))
                 && connections
                     .iter()
                     .filter(|connection| serves(connection, agent))
-                    .filter(|connection| {
-                        !own_turn || room_connection.as_deref() != Some(connection.id.as_str())
-                    })
-                    .all(|connection| tool_less(agent, Some(connection), ModelTier::Default, None))
+                    .all(|connection| every_mode(agent, Some(connection)))
         })
         .cloned()
         .collect())
@@ -632,7 +632,8 @@ fn code_edit(
     .into()
 }
 
-/// A level that cannot be read launches at Standard with no profile.
+/// A level that cannot be read: a turn that reads it is refused (KT-2451); the
+/// panel shows Standard meanwhile.
 fn unread_code_edit(agent: &AgentType) -> CodeEdit {
     edit_access_with(
         agent,

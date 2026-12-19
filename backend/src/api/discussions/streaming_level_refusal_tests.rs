@@ -1,7 +1,7 @@
 //! KT-2451 — a Claude Code room turn that reads its access level starts only at
 //! a level someone decided: an unread level, or a project folder over Kronn's
 //! data, refuses the turn before any process, and the room says why.
-use crate::models::{MessageRole, TrustLevel, TrustScope};
+use crate::models::{AgentType, MessageRole, TrustLevel, TrustScope};
 use axum::response::IntoResponse;
 use std::path::Path;
 use std::sync::Arc;
@@ -28,10 +28,17 @@ impl Drop for Restore {
     }
 }
 
-/// One Claude Code turn at Standard in a room of `project`, through the streaming
-/// route, against a stand-in `claude` that logs its argv. `unread` drops the
-/// per-agent level rows once the level is set.
-async fn claude_turn(project: &Path, unread: bool, language: &str) -> Turn {
+/// One turn of `agent` at Standard through the streaming route, against a
+/// stand-in `claude` that logs its argv: in a room of `project`, or in a
+/// project-less one working in `workspace` (its own folder when `None`).
+/// `unread` drops the per-agent level rows once the level is set.
+async fn room_turn(
+    agent: &str,
+    project: Option<&Path>,
+    workspace: Option<&Path>,
+    unread: bool,
+    language: &str,
+) -> Turn {
     let bin = tempfile::tempdir().unwrap();
     let log = bin.path().join("argv.log");
     let script = bin.path().join("claude");
@@ -64,17 +71,21 @@ async fn claude_turn(project: &Path, unread: bool, language: &str) -> Turn {
         Path::new(crate::BACKEND_DIR).join("../templates"),
     );
     let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
-    let (project, language) = (project.to_string_lossy().into_owned(), language.to_owned());
+    let (agent, language) = (agent.to_owned(), language.to_owned());
+    let project = project.map(|path| path.to_string_lossy().into_owned());
+    let workspace = workspace.map(|path| path.to_string_lossy().into_owned());
     db.with_conn(move |conn| {
+        if let Some(project) = &project {
+            conn.execute(
+                "INSERT INTO projects (id, name, path, created_at, updated_at)
+                 VALUES ('p-level', 'Project', ?1, datetime('now'), datetime('now'))",
+                [project],
+            )?;
+        }
         conn.execute(
-            "INSERT INTO projects (id, name, path, created_at, updated_at)
-             VALUES ('p-level', 'Project', ?1, datetime('now'), datetime('now'))",
-            [&project],
-        )?;
-        conn.execute(
-            "INSERT INTO discussions (id, project_id, title, agent, language, created_at, updated_at, awaiting_agent, next_message_seq)
-             VALUES (?1, 'p-level', 'Room', 'ClaudeCode', ?2, datetime('now'), datetime('now'), 1, 2)",
-            [ROOM, &language],
+            "INSERT INTO discussions (id, project_id, title, agent, language, workspace_path, created_at, updated_at, awaiting_agent, next_message_seq)
+             VALUES (?1, ?2, 'Room', ?3, ?4, ?5, datetime('now'), datetime('now'), 1, 2)",
+            rusqlite::params![ROOM, project.as_ref().map(|_| "p-level"), agent, language, workspace],
         )?;
         conn.execute(
             "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order)
@@ -154,7 +165,8 @@ fn assert_refused(turn: &Turn, words: &str) {
 async fn a_room_turn_whose_level_cannot_be_read_starts_nothing_and_says_why() {
     let _home = crate::agents::runner::ScratchHome::enter();
     let project = tempfile::tempdir().unwrap();
-    let turn = claude_turn(&project.path().canonicalize().unwrap(), true, "en").await;
+    let project = project.path().canonicalize().unwrap();
+    let turn = room_turn("ClaudeCode", Some(&project), None, true, "en").await;
     assert_refused(&turn, "could not read this room's access level");
 }
 
@@ -166,7 +178,7 @@ async fn a_room_turn_in_a_project_over_kronns_data_starts_nothing_and_says_why()
     let data = crate::core::config::config_dir().unwrap();
     std::fs::create_dir_all(&data).unwrap();
     let data = data.canonicalize().unwrap();
-    let turn = claude_turn(&data, false, "fr").await;
+    let turn = room_turn("ClaudeCode", Some(&data), None, false, "fr").await;
     assert_refused(&turn, "chevauche le dossier de données de Kronn");
     assert!(
         !turn.system[0].contains(&*data.to_string_lossy()),
@@ -181,7 +193,8 @@ async fn a_room_turn_in_a_project_over_kronns_data_starts_nothing_and_says_why()
 async fn a_standard_room_turn_still_starts() {
     let _home = crate::agents::runner::ScratchHome::enter();
     let project = tempfile::tempdir().unwrap();
-    let turn = claude_turn(&project.path().canonicalize().unwrap(), false, "en").await;
+    let project = project.path().canonicalize().unwrap();
+    let turn = room_turn("ClaudeCode", Some(&project), None, false, "en").await;
     assert!(
         !turn.argv.is_empty(),
         "{:?} {:?}",
@@ -194,4 +207,35 @@ async fn a_standard_room_turn_still_starts() {
         turn.outcome
     );
     assert!(turn.system.is_empty(), "{:?}", turn.system);
+}
+
+// One rule: an unread level never launches, with or without a project.
+#[tokio::test]
+#[serial_test::serial] // HOME is process-wide
+#[serial_test::serial(acp_adapter_env_toggle, kronn_templates_env)]
+async fn a_project_less_turn_whose_level_cannot_be_read_starts_nothing() {
+    let _home = crate::agents::runner::ScratchHome::enter();
+    let turn = room_turn("ClaudeCode", None, None, true, "en").await;
+    assert_refused(&turn, "could not read this room's access level");
+}
+
+// A project-less room's own folder is not a project folder: under Kronn's data,
+// a native agent's turn still reads its level.
+#[tokio::test]
+#[serial_test::serial] // HOME is process-wide
+#[serial_test::serial(acp_adapter_env_toggle, kronn_templates_env)]
+async fn a_project_less_native_turn_is_not_refused_for_its_folder() {
+    let _home = crate::agents::runner::ScratchHome::enter();
+    let _on = crate::core::config::test_native_enabled::set(&AgentType::OpenCode, true);
+    let folder = crate::core::config::config_dir().unwrap();
+    let folder = folder.join("level-room");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let turn = room_turn("OpenCode", None, Some(&folder), false, "en").await;
+    // Its level read: Standard, below the Full access it needs.
+    assert!(
+        matches!(&turn.system[..], [card] if card.contains("Full access")),
+        "{:?}",
+        turn.system
+    );
 }

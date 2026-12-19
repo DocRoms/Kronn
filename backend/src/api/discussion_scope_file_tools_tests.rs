@@ -243,9 +243,13 @@ async fn a_room_that_cannot_be_read_keeps_every_http_agents_tools() {
     assert_eq!(access_of(&scope(&state).await, AgentType::Ollama), before);
 }
 
+/// A connection gone is tool-less for its route only: here the bare one is too.
 #[tokio::test]
 async fn a_deleted_connection_holds_only_the_agent_it_served() {
-    let state = room("default", |_| {}).await;
+    let state = room("default", |config| {
+        config.agents.lite_llm.tools_enabled = Some(false)
+    })
+    .await;
     run(
         &state,
         "PRAGMA foreign_keys=OFF; \
@@ -335,35 +339,40 @@ async fn a_requester_outside_the_room_learns_it_cannot_edit() {
     );
 }
 
+/// Held only when every route is tool-less at every mode: an addressed turn
+/// takes the bare route or any connection, at any mode.
 #[tokio::test]
 #[serial_test::serial(tool_support)]
-async fn another_http_agent_of_the_room_is_judged_on_the_model_its_turn_runs() {
+async fn an_http_agent_is_held_only_when_every_route_at_every_mode_is_tool_less() {
     crate::core::model_catalog::set_tool_support_for_test(&[
         (AgentType::Ollama, "big-tools", true),
         (AgentType::Ollama, "small-plain", false),
     ]);
-    let tiers = |config: &mut AppConfig| {
-        config.agents.model_tiers.ollama.reasoning = Some("big-tools".into());
-        config.agents.model_tiers.ollama.default = Some("small-plain".into());
-    };
-    // The room runs at Reasoning; a turn addressed to Ollama carries the default mode.
-    let state = room("reasoning", tiers).await;
-    let participant = ollama_edit(&scope(&state).await);
-    // Ollama as the room's own agent runs at the room's mode.
-    state
-        .db
-        .with_conn(|conn| {
-            conn.execute(
-                "UPDATE discussions SET agent = 'Ollama', participants_json = '[\"ClaudeCode\"]' \
-                 WHERE id = 'room'",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let own = ollama_edit(&scope(&state).await);
+    let state = room("default", |config| {
+        let tiers = &mut config.agents.model_tiers.ollama;
+        for tier in [&mut tiers.economy, &mut tiers.default, &mut tiers.reasoning] {
+            *tier = Some("small-plain".into());
+        }
+    })
+    .await;
+    let every_mode_plain = ollama_edit(&scope(&state).await);
+    let mut config = state.config.write().await;
+    config.agents.model_tiers.ollama.reasoning = Some("big-tools".into());
+    drop(config);
+    let reasoning_tooled = ollama_edit(&scope(&state).await);
+    // The room's LiteLLM on a tool-less connection: `@litellm` takes the bare route.
+    run(
+        &state,
+        "INSERT INTO external_api_connections \
+         (id, display_name, mention_alias, endpoint, credential_slug, origin_preset, tools_enabled) \
+         VALUES ('plain', 'Plain', 'plain', 'http://127.0.0.1:1', 'slug-plain', 'litellm', 0); \
+         UPDATE discussions SET agent = 'LiteLlm', connection_id = 'plain' WHERE id = 'room';",
+    )
+    .await;
+    let own_on_plain = access_of(&scope(&state).await, AgentType::LiteLlm).0;
     crate::core::model_catalog::set_tool_support_for_test(&[]);
-    assert_eq!(participant, CodeEdit::NoFileTools);
-    assert_eq!(own, CodeEdit::Opened);
+    assert_eq!(
+        (every_mode_plain, reasoning_tooled, own_on_plain),
+        (CodeEdit::NoFileTools, CodeEdit::Opened, CodeEdit::Opened)
+    );
 }

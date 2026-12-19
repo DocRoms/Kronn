@@ -4641,9 +4641,11 @@ pub(super) async fn make_agent_stream_inner(
         let work_dir = runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path)
             .ok()
             .and_then(|dir| dir.canonicalize().ok());
-        let own_overlaps = work_dir
-            .as_deref()
-            .is_none_or(crate::agents::read_only_repos::overlaps_protected_dir);
+        // A project-less room's own folder is not a project folder.
+        let own_overlaps = disc.project_id.is_some()
+            && work_dir
+                .as_deref()
+                .is_none_or(crate::agents::read_only_repos::overlaps_protected_dir);
         // A work dir that does not resolve opens nothing: the runner refuses it.
         if own_overlaps && work_dir.is_some() {
             level_refusal = Some(super::start_refusal::LevelRefusal::OverKronnData);
@@ -4671,6 +4673,57 @@ pub(super) async fn make_agent_stream_inner(
                 }
             }
         }
+    }
+    let own_access = access_level.as_ref().map(|level| {
+        let own = crate::core::access::ProjectInput {
+            project_id: disc.project_id.clone(),
+            kind: crate::core::access::ProjectKind::Own,
+            checkout: crate::models::discussion_scope::CheckoutState::Openable,
+            overlaps_kronn_data: false,
+        };
+        crate::core::access_launch::discussion_access(
+            &agent_type,
+            level.clone(),
+            native_enabled,
+            &[own],
+        )
+    });
+    let own_confinement = own_access.as_ref().map(|access| access.confinement);
+    let mut scope_access = own_access;
+    // A project-less room has no checkout to confine, but its level still decides
+    // whether the switch lifts it; a project room's work dir that does not resolve
+    // never is lifted.
+    let mut levelless_full = None;
+    if own_confinement.is_none()
+        && !tool_free_judge
+        && cli_task_worker_context.is_none()
+        && matches!(
+            agent_type,
+            crate::models::AgentType::ClaudeCode | crate::models::AgentType::Codex
+        )
+    {
+        levelless_full = Some(if disc.project_id.is_some() {
+            false
+        } else {
+            let (did, agent) = (discussion_id.clone(), agent_type.clone());
+            match state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::core::access_launch::room_level(conn, &did, &agent, full_access)
+                })
+                .await
+            {
+                Ok(level) => level.0 == crate::models::TrustLevel::Full,
+                Err(error) => {
+                    level_refusal = Some(super::start_refusal::LevelRefusal::Unread);
+                    tracing::warn!(
+                        discussion_id,
+                        "Unable to read the access level; the turn is refused: {error}"
+                    );
+                    false
+                }
+            }
+        });
     }
     // KT-2451 — no launch at a level nobody decided: the room reads why.
     if let Some(refusal) = level_refusal {
@@ -4704,53 +4757,6 @@ pub(super) async fn make_agent_stream_inner(
             )
         }));
         return Sse::new(prepend_initial_event(stream, initial_event.take()));
-    }
-    let own_access = access_level.as_ref().map(|level| {
-        let own = crate::core::access::ProjectInput {
-            project_id: disc.project_id.clone(),
-            kind: crate::core::access::ProjectKind::Own,
-            checkout: crate::models::discussion_scope::CheckoutState::Openable,
-            overlaps_kronn_data: false,
-        };
-        crate::core::access_launch::discussion_access(
-            &agent_type,
-            level.clone(),
-            native_enabled,
-            &[own],
-        )
-    });
-    let own_confinement = own_access.as_ref().map(|access| access.confinement);
-    let mut scope_access = own_access;
-    // A project-less room has no checkout to confine, but its level still decides
-    // whether the switch lifts it; a work dir over Kronn's data never is lifted.
-    let mut levelless_full = None;
-    if own_confinement.is_none()
-        && !tool_free_judge
-        && cli_task_worker_context.is_none()
-        && matches!(
-            agent_type,
-            crate::models::AgentType::ClaudeCode | crate::models::AgentType::Codex
-        )
-    {
-        levelless_full = Some(if disc.project_id.is_some() {
-            false
-        } else {
-            let (did, agent) = (discussion_id.clone(), agent_type.clone());
-            state
-                .db
-                .with_read_conn(move |conn| {
-                    crate::core::access_launch::room_level(conn, &did, &agent, full_access)
-                })
-                .await
-                .map(|level| level.0 == crate::models::TrustLevel::Full)
-                .unwrap_or_else(|error| {
-                    tracing::warn!(
-                        discussion_id,
-                        "Unable to read the access level; the launch is held at Standard: {error}"
-                    );
-                    false
-                })
-        });
     }
     // No decision: a native agent's switch is only its enable, never Accès complet.
     let full_access = match (own_confinement, levelless_full) {
