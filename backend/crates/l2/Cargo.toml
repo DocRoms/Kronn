@@ -79,6 +79,7 @@ ts-rs = { workspace = true }
 utoipa = { workspace = true }
 utoipa-swagger-ui = { workspace = true }
 html5ever = { workspace = true }
+unicode-normalization = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }

@@ -70,8 +70,8 @@ fn the_kronn_url_comes_from_the_runtime_not_from_a_literal() {
     assert_eq!(kronn_url(None, 23140), "http://127.0.0.1:23140");
     assert_eq!(kronn_url(Some(""), 4001), "http://127.0.0.1:4001");
     assert_eq!(
-        kronn_url(Some(" http://kronn.internal:8080/ "), 3140),
-        "http://kronn.internal:8080"
+        kronn_url(Some(" http://kronn.example.test:8080/ "), 3140),
+        "http://kronn.example.test:8080"
     );
 }
 
@@ -392,6 +392,43 @@ fn python3_resolves_only_as_an_executable_file_of_the_path() {
     let plain = tempfile::tempdir().unwrap();
     executable(plain.path(), "python3", 0o644);
     assert!(!resolves_on_path("python3", Some(plain.path().as_os_str())));
+}
+
+/// KT-2333 — a relative PATH entry names a folder of Kronn's working
+/// directory, not one the owner put on PATH: it is skipped.
+#[test]
+#[cfg(unix)] // the tool is made executable through chmod mode bits
+fn a_relative_path_entry_never_resolves_a_program() {
+    let dir = tempfile::tempdir().unwrap();
+    executable(dir.path(), "kronn-kt2333-tool", 0o755);
+    let cwd = std::env::current_dir().unwrap();
+    let mut relative = std::path::PathBuf::new();
+    for _ in cwd.components().skip(1) {
+        relative.push("..");
+    }
+    relative.push(dir.path().strip_prefix("/").unwrap());
+    assert!(relative.is_relative() && cwd.join(&relative).join("kronn-kt2333-tool").exists());
+    let path = std::env::join_paths([relative.as_path()]).unwrap();
+    assert!(!resolves_on_path(
+        "kronn-kt2333-tool",
+        Some(path.as_os_str())
+    ));
+    assert!(resolves_on_path(
+        "kronn-kt2333-tool",
+        Some(dir.path().as_os_str())
+    ));
+}
+
+/// KT-2333 — on Windows only the executable extensions run: a bare file named
+/// like the program is no install.
+#[test]
+fn windows_names_carry_an_executable_extension() {
+    assert_eq!(
+        program_file_names("uvx", true),
+        ["uvx.exe", "uvx.cmd", "uvx.bat", "uvx.com"]
+    );
+    assert_eq!(program_file_names("node.EXE", true), ["node.EXE"]);
+    assert_eq!(program_file_names("uvx", false), ["uvx"]);
 }
 
 #[test]

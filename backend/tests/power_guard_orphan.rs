@@ -111,12 +111,32 @@ fn is_caffeinate(args: &str) -> bool {
         .is_some_and(|prog| prog.rsplit('/').next() == Some("caffeinate"))
 }
 
-/// Exact `-w <pid>` match, so caffeinates of parallel tests never count.
-fn waits_on(args: &str, pid: u32) -> bool {
-    let tokens: Vec<_> = args.split_whitespace().collect();
-    tokens
-        .windows(2)
-        .any(|w| w[0] == "-w" && w[1] == pid.to_string())
+/// Check the exact parent argument on the very child just found. A denied
+/// ps invocation can yield empty output even while the child is alive.
+fn waits_on(child: i32, parent: u32) -> bool {
+    let pattern =
+        format!(r"(^|/)caffeinate[[:space:]]+-i[[:space:]]+-w[[:space:]]+{parent}([[:space:]]|$)");
+    let out = Command::new("pgrep")
+        .args(["-f", "-P", &parent.to_string(), &pattern])
+        .output()
+        .expect("pgrep for the lease holder's child");
+    assert!(
+        matches!(out.status.code(), Some(0 | 1)),
+        "failed to inspect the lease holder's child: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .any(|line| line.trim().parse::<i32>() == Ok(child))
+}
+
+fn pid_is_gone(pid: i32) -> bool {
+    // SAFETY: signal zero only checks the child pid. Permission errors
+    // are not evidence that the process exited.
+    unsafe {
+        libc::kill(pid, 0) == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
 }
 
 fn poll<T>(limit: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
@@ -247,8 +267,8 @@ fn caffeinate_dies_with_its_lease_holder(end: End) {
         caffeinate_children(helper_pid).first().copied()
     })
     .expect("the lease holder never started caffeinate");
-    let caf_args = args_of(caf_pid).unwrap_or_default();
     owned.caffeinate = Some(caf_pid);
+    let tied_to_parent = waits_on(caf_pid, helper_pid);
 
     let lsof = Command::new("lsof")
         .args(["-a", "-p", &caf_pid.to_string(), "-Fn"])
@@ -275,16 +295,16 @@ fn caffeinate_dies_with_its_lease_holder(end: End) {
     }
 
     let gone = poll(Duration::from_secs(30), || {
-        (!args_of(caf_pid).is_some_and(|a| is_caffeinate(&a))).then_some(())
+        pid_is_gone(caf_pid).then_some(())
     });
     assert!(
         gone.is_some(),
-        "caffeinate {caf_pid} ({caf_args}) survived its parent {helper_pid} ({end:?})"
+        "caffeinate {caf_pid} survived its parent {helper_pid} ({end:?})"
     );
     owned.caffeinate = None;
     assert!(
-        waits_on(&caf_args, helper_pid),
-        "caffeinate was not tied to its parent: {caf_args}"
+        tied_to_parent,
+        "caffeinate {caf_pid} was not tied to its parent {helper_pid}"
     );
 }
 

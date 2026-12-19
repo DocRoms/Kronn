@@ -24,6 +24,22 @@ fn write(root: &Path, rel: &str, content: &str) {
     std::fs::write(path, content).unwrap();
 }
 
+/// A folder that is no checkout, wherever the temp folder is.
+///
+/// git looks for a repository in every parent folder, and a lane's temp folder lies
+/// inside the project's own checkout (`target/<lane>/.kronn-tmp`), where a plain temp
+/// folder is a sub-folder of that checkout. So the folder is put inside a repository on
+/// purpose, and a `.git` that names no repository makes it no checkout on any host.
+fn no_checkout_folder() -> (TempDir, PathBuf) {
+    let scratch = TempDir::new().unwrap();
+    sh_git(scratch.path(), &["init", "-q", "-b", "main"]);
+    let dir = scratch.path().join("no-checkout");
+    std::fs::create_dir(&dir).unwrap();
+    let gone = scratch.path().join("gone");
+    std::fs::write(dir.join(".git"), format!("gitdir: {}\n", gone.display())).unwrap();
+    (scratch, dir)
+}
+
 fn template_docs() -> PathBuf {
     Path::new(crate::BACKEND_DIR).join("../templates/docs")
 }
@@ -218,15 +234,28 @@ fn a_remote_merge_starts_from_the_fetched_default_branch() {
     assert!(!root.join("documentation/terms.md").exists());
 }
 
+// KT-2280 — a failed fetch of the remote quotes none of its credentials.
+#[test]
+fn a_failed_remote_fetch_quotes_no_remote_credential() {
+    const SECRET: &str = "Fake5Kt2280Token6Value";
+    let repo = documented_git_repo();
+    let url = format!("git://kronn:{SECRET}@127.0.0.1:1/r.git");
+    sh_git(repo.path(), &["remote", "add", "origin", &url]);
+    let error = remote_default_ref(repo.path()).unwrap_err();
+    assert!(
+        error.contains("unable to look up") && !error.contains(SECRET),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_non_git_project_gets_a_plan_but_no_worktree() {
-    let tmp = TempDir::new().unwrap();
-    write(tmp.path(), "docs/setup.md", "## Installation\n\nnpm i\n");
-    let view = preview_plan(tmp.path(), &template_docs()).unwrap();
+    let (_scratch, dir) = no_checkout_folder();
+    write(&dir, "docs/setup.md", "## Installation\n\nnpm i\n");
+    let view = preview_plan(&dir, &template_docs()).unwrap();
     assert!(view.files.iter().any(|f| f.path == "docs/AGENTS.md"));
-    let err =
-        run_merge_in_worktree(tmp.path(), "x", MergeBase::Local, &template_docs()).unwrap_err();
-    assert!(err.contains("not a git repository"));
+    let err = run_merge_in_worktree(&dir, "x", MergeBase::Local, &template_docs()).unwrap_err();
+    assert!(err.contains("not a git repository"), "{err}");
 }
 
 /// Everything a read must leave alone: refs, worktrees, status and the index bytes.
@@ -255,9 +284,9 @@ fn merge_state_without_a_merge_reports_nothing_in_progress() {
     let view = preview_plan(root, &template_docs()).unwrap();
     assert_eq!(view.merge, state);
 
-    let plain = TempDir::new().unwrap();
-    write(plain.path(), "docs/setup.md", "## Installation\n\nnpm i\n");
-    let state = merge_state(plain.path());
+    let (_scratch, plain) = no_checkout_folder();
+    write(&plain, "docs/setup.md", "## Installation\n\nnpm i\n");
+    let state = merge_state(&plain);
     assert!(!state.worktree_exists && !state.branch_exists);
     assert_eq!(state.checkout_branch, None);
 }

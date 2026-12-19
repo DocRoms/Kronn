@@ -27,10 +27,12 @@ pub mod api {
     pub use kronn_audit::api::ai_docs;
     pub use kronn_federation::api::{contacts, federation, ws};
     pub use kronn_l1::api::*;
+    pub use kronn_lanes::api::agent_workspace_tools;
     pub mod activity;
     pub mod agent_api;
     pub mod agent_jobs;
     pub mod assistant_conversations;
+    pub mod contact_grants;
     pub mod delivery_publication;
     pub mod disc_git;
     pub mod disc_introspection;
@@ -72,6 +74,7 @@ pub mod core {
     pub mod backup_files;
     pub mod connection_fallback;
     pub mod db_reclaim;
+    pub mod endpoint_reachability;
     pub mod inline_code;
     pub mod project_profile;
     pub mod run_notify;

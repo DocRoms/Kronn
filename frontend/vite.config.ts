@@ -1,6 +1,7 @@
 /// <reference types="vitest" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { nativeBuildPlugin } from './vite-native-build.ts';
 import { framePolicyPlugin } from './vite-frame-policy.ts';
 import { Agent as HttpAgent } from 'node:http';
 import { Agent as HttpsAgent } from 'node:https';
@@ -13,9 +14,10 @@ const backendAgent = new URL(backendTarget).protocol === 'https:'
   : new HttpAgent({ keepAlive: true });
 
 export default defineConfig({
-  // A task worker's node_modules is a read-only link: its lane gives a writable cache.
-  ...(process.env.VITE_CACHE_DIR ? { cacheDir: process.env.VITE_CACHE_DIR } : {}),
-  plugins: [react(), framePolicyPlugin(backendTarget)],
+  // Linked node_modules can span multiple checkouts. Sharing Vite's deps there
+  // lets a second optimizer invalidate the live server's lazy imports (504).
+  cacheDir: process.env.VITE_CACHE_DIR || '.vite',
+  plugins: [react(), framePolicyPlugin(backendTarget), nativeBuildPlugin()],
   worker: {
     format: 'es',
   },

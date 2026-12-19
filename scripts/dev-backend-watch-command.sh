@@ -22,11 +22,17 @@ failure_file="${KRONN_DEV_BACKEND_FAILURE_FILE:-}"
 supervisor_pid="${KRONN_DEV_BACKEND_SUPERVISOR_PID:-}"
 
 set +e
+dev_backend_build_phase building
 "$SCRIPT_DIR/dev-backend-build-guard.sh"
 status=$?
 if [[ "$status" == "0" ]]; then
     cargo build
     status=$?
+    if dev_backend_exit_is_failure "$status"; then
+        dev_backend_build_phase failed
+    fi
+else
+    dev_backend_build_phase blocked
 fi
 set -e
 

@@ -34,13 +34,20 @@ async fn default_docs_dir_is_normalized_saved_and_refused_when_unsafe() {
         Some("handbook")
     );
 
-    for bad in ["../outside", "/etc", "C:\\docs", ".git/x"] {
+    // KT-2335 — each refusal names its kind and the folder, for the interface.
+    for (bad, code) in [
+        ("../outside", "docs_dir_parent"),
+        ("/etc", "docs_dir_absolute"),
+        ("C:\\docs", "docs_dir_absolute"),
+        (".git/x", "docs_dir_in_git"),
+    ] {
         let (status, body) = docs_dir_reply(
             save_default_docs_dir(State(state.clone()), Json(Some(bad.into()))).await,
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
-        assert_eq!(body["error_code"], "validation");
+        assert_eq!(body["error_code"], code);
+        assert_eq!(body["error_params"]["folder"], bad);
         assert!(!body["error"].as_str().unwrap().is_empty());
         assert_eq!(
             state.config.read().await.scan.default_docs_dir.as_deref(),

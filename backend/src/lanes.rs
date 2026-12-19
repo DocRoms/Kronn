@@ -18,8 +18,12 @@
 )]
 
 pub use kronn_l1::{
-    acp, agents, api, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
+    acp, agents, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
 };
+pub mod api {
+    pub use kronn_l1::api::*;
+    pub mod agent_workspace_tools;
+}
 pub mod core {
     pub use kronn_l1::core::*;
     pub mod integration_seed;

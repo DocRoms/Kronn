@@ -33,19 +33,34 @@ pub const DEFAULT_TARGET_BRANCH: &str = "main";
 /// The interpreter every step of the shipped workflows runs.
 pub const PYTHON_PROGRAM: &str = "python3";
 
+/// The extensions a Windows spawn runs: a bare extensionless file never counts.
+const WINDOWS_EXECUTABLE_EXTENSIONS: [&str; 4] = [".exe", ".cmd", ".bat", ".com"];
+
+/// The file names `program` may have on disk.
+fn program_file_names(program: &str, windows: bool) -> Vec<String> {
+    if !windows {
+        return vec![program.to_string()];
+    }
+    let lower = program.to_ascii_lowercase();
+    if WINDOWS_EXECUTABLE_EXTENSIONS
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        return vec![program.to_string()];
+    }
+    WINDOWS_EXECUTABLE_EXTENSIONS
+        .iter()
+        .map(|ext| format!("{program}{ext}"))
+        .collect()
+}
+
 /// Whether `program` resolves in the directories of `path` (a `PATH` value),
 /// the way a spawn would find it: an executable file there, with the usual
-/// executable extensions on Windows.
+/// executable extensions on Windows. Empty and relative entries are skipped:
+/// they would resolve against Kronn's working directory (KT-2333).
 pub fn resolves_on_path(program: &str, path: Option<&std::ffi::OsStr>) -> bool {
     let Some(path) = path else { return false };
-    let names: Vec<String> = if cfg!(windows) {
-        ["", ".exe", ".cmd", ".bat"]
-            .iter()
-            .map(|ext| format!("{program}{ext}"))
-            .collect()
-    } else {
-        vec![program.to_string()]
-    };
+    let names = program_file_names(program, cfg!(windows));
     let executable = |file: &std::path::Path| {
         let Ok(meta) = std::fs::metadata(file) else {
             return false;
@@ -60,7 +75,9 @@ pub fn resolves_on_path(program: &str, path: Option<&std::ffi::OsStr>) -> bool {
             meta.is_file()
         }
     };
-    std::env::split_paths(path).any(|dir| names.iter().any(|name| executable(&dir.join(name))))
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .any(|dir| names.iter().any(|name| executable(&dir.join(name))))
 }
 
 /// `Some(message)` when `python3` does not resolve in `path`: what the shipped

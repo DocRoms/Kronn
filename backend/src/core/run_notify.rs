@@ -101,6 +101,33 @@ pub async fn notify_terminal(
         return;
     };
     let body = build_payload(workflow_name, status, run_id, started_rfc3339);
+    post(&url, body, run_id).await;
+}
+
+/// KT-2339 — the one message of a schedule Kronn paused: the cause and the fix.
+pub fn build_paused_payload(workflow_name: &str, cause: &str, fix: &str) -> String {
+    let text = format!(
+        "⏸️ Kronn — workflow “{workflow_name}” paused: its scheduled runs cannot succeed.\n\
+         • cause: {cause}\n• fix: {fix}"
+    );
+    serde_json::json!({ "text": text }).to_string()
+}
+
+/// Sends [`build_paused_payload`] when a URL is configured.
+pub async fn notify_paused(state: &AppState, workflow_name: &str, cause: &str, fix: &str) {
+    let cfg_url = { state.config.read().await.server.failure_notify_url.clone() };
+    let Some(url) = resolve_url(cfg_url) else {
+        return;
+    };
+    post(
+        &url,
+        build_paused_payload(workflow_name, cause, fix),
+        workflow_name,
+    )
+    .await;
+}
+
+async fn post(url: &str, body: String, run_id: &str) {
     // Bounded client: reqwest's default has NO request timeout, so a hanging
     // webhook endpoint would pin this task forever and accumulate across
     // failed runs — the opposite of "best-effort" (Copilot review, PR #114).
@@ -113,18 +140,14 @@ pub async fn notify_terminal(
         return;
     };
     let send = client
-        .post(&url)
+        .post(url)
         .header("content-type", "application/json")
         .body(body)
         .send()
         .await;
     match send {
         Ok(r) if r.status().is_success() => {
-            tracing::info!(
-                "Failure notification sent for run {} ({:?})",
-                run_id,
-                status
-            )
+            tracing::info!("Failure notification sent for {run_id}")
         }
         Ok(r) => tracing::warn!(
             "Failure notification returned {} for run {}",

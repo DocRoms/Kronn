@@ -174,29 +174,6 @@ pub fn bearer_credential(headers: &axum::http::HeaderMap) -> Option<&str> {
         .filter(|credential| !credential.is_empty())
 }
 
-/// Check if an IP address is local (localhost or Docker internal network).
-/// Docker bridge uses 172.16-31.x.x; the host accesses the gateway from
-/// an IP like 172.18.0.1. Peers connect from Tailscale (100.x), LAN (192.168.x),
-/// or public IPs — those are NOT local.
-///
-/// Strings only — HTTP source IPs always arrive as numeric strings
-/// (axum's `SocketAddr::ip()` already resolves hostnames upstream).
-/// We previously matched "localhost" defensively, but that opened a
-/// tiny attack surface where a misconfigured nginx could forge
-/// `X-Real-IP: localhost` to bypass auth. Numeric-only is safer.
-pub fn is_local_ip(ip: &str) -> bool {
-    if ip == "127.0.0.1" || ip == "::1" {
-        return true;
-    }
-    // Docker bridge: 172.16.0.0/12
-    if let Some(rest) = ip.strip_prefix("172.") {
-        if let Some(second) = rest.split('.').next().and_then(|s| s.parse::<u8>().ok()) {
-            return (16..=31).contains(&second);
-        }
-    }
-    false
-}
-
 /// The part of a request URI that may be logged: the path, never the query.
 pub fn logged_uri(uri: &axum::http::Uri) -> &str {
     uri.path()

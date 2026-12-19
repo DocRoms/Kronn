@@ -39,4 +39,5 @@ walkdir = { workspace = true }
 kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
 kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
 tempfile = { workspace = true }
+tracing-subscriber = { workspace = true }
 uuid = { workspace = true }

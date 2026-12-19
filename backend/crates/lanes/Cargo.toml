@@ -21,12 +21,18 @@ kronn-l0 = { path = "../l0", default-features = false }
 kronn-l1 = { path = "../l1", default-features = false }
 anyhow = { workspace = true }
 fs2 = { workspace = true }
+futures = { workspace = true }
 inventory = { workspace = true }
 libc = { workspace = true }
+# `span-locations`: the Rust syntax check reports a parse error's line.
+proc-macro2 = { workspace = true }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
 sha2 = { workspace = true }
+syn = { workspace = true }
+tokio = { workspace = true }
 tokio-util = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
@@ -36,4 +42,6 @@ uuid = { workspace = true }
 [dev-dependencies]
 kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
 kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+serial_test = { workspace = true }
 tempfile = { workspace = true }
+wiremock = { workspace = true }

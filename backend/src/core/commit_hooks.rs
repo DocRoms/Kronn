@@ -258,7 +258,10 @@ fn run_confined(hook: &Path, lane: &LaneGit) -> Result<(), String> {
         priority: crate::core::background_priority::Priority::Normal,
         clean_env: false,
     };
-    let outcome = ProcessProbeRunner.run(&confinement.wrap(&probe));
+    let wrapped = confinement
+        .wrap(&probe)
+        .map_err(|reason| format!("not run: {reason}"))?;
+    let outcome = ProcessProbeRunner.run(&wrapped);
     if outcome.success {
         Ok(())
     } else {

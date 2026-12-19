@@ -24,9 +24,30 @@ function protectSnoozed(now: number): boolean {
   }
 }
 
+// One evolving notice. A new phase gets its own unread state.
+export function reportNativeBuild(phase: string) {
+  const active = phase === 'building' || phase === 'restarting';
+  const known = active || phase === 'failed' || phase === 'blocked' || phase === 'ready';
+  setNotices('native', known ? [{
+    id: phase, kind: 'native_build', category: 'kronn', args: [phase],
+    dismiss: active ? undefined : () => {},
+  }] : []);
+}
+
 export function useSystemNotices(resetError: string | null, dismissResetError: () => void): void {
   const { t } = useT();
   useAuthFailureNotices();
+
+  useEffect(() => {
+    const hot = import.meta.hot;
+    if (!hot?.off) return;
+    hot.on('kronn:build', reportNativeBuild);
+    hot.send('kronn:build:get');
+    return () => {
+      hot.off('kronn:build', reportNativeBuild);
+      setNotices('native', []);
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;

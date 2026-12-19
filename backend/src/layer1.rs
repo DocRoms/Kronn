@@ -29,7 +29,6 @@ pub mod agents {
 }
 pub mod api {
     pub use kronn_l0::api::*;
-    pub mod agent_workspace_tools;
     pub mod comfyui;
     pub mod discover;
     pub mod discussion_important;
@@ -60,7 +59,9 @@ pub mod core {
     pub mod model_catalog;
     pub mod native_files;
     pub mod net_expose;
+    pub mod ollama_registry;
     pub mod operator_secret;
+    pub mod peer_links;
     pub mod profiles;
     pub mod prompt_limit;
     pub mod quick_exec;
@@ -135,10 +136,6 @@ mod uptests {
     mod agents__wsl__tests;
     #[cfg(test)]
     mod core__checksums__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod core__child_env__child_env_test;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod core__docs_write_filter__upstream_test;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__resource_changes__tests;
 }

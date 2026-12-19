@@ -1212,7 +1212,7 @@ fn servers_with_their_own_tools_do_not_shadow() {
 fn merged_reports_keep_the_worst_state_and_every_reason() {
     let flagged = prose("a\u{200B}b");
     let blocked = prose(&tags("x"));
-    let partial = ScanReport::unscanned("the server did not answer tools/list");
+    let partial = ScanReport::unscanned(ScanIncompleteReason::new(ScanReasonCode::ToolsNotRead));
     assert_eq!(
         merge_reports(flagged.clone(), blocked).state,
         ScanState::Blocked
@@ -1220,11 +1220,34 @@ fn merged_reports_keep_the_worst_state_and_every_reason() {
     let merged = merge_reports(flagged, partial.clone());
     assert_eq!(merged.state, ScanState::Flagged);
     assert!(!merged.complete);
+    assert_eq!(merged.incomplete_codes, partial.incomplete_codes);
     let nothing = merge_reports(prose("plain"), partial);
     assert_eq!(nothing.state, ScanState::Unscanned);
     assert_eq!(
         merge_reports(prose("plain"), prose("text")).state,
         ScanState::NoSignal
+    );
+}
+
+/// KT-2340 — a report stored before the codes keeps its sentence as the
+/// detail of a generic code.
+#[test]
+fn a_report_stored_before_the_codes_merges_its_text_as_the_detail() {
+    let mut stored = ScanReport::unscanned(ScanIncompleteReason::new(ScanReasonCode::ToolsNotRead));
+    stored.incomplete_reasons = vec!["the server did not answer tools/list".into()];
+    stored.incomplete_codes.clear();
+    let merged = merge_reports(prose("plain"), stored);
+    assert_eq!(
+        merged.incomplete_reasons,
+        ["the server did not answer tools/list"]
+    );
+    assert_eq!(
+        merged.incomplete_codes[0].code,
+        ScanReasonCode::NotScannedCompletely
+    );
+    assert_eq!(
+        merged.incomplete_codes[0].params["detail"],
+        "the server did not answer tools/list"
     );
 }
 
@@ -1271,19 +1294,26 @@ fn the_scanner_source_names_no_network_or_process_api() {
 
 #[test]
 fn incomplete_reasons_are_stored_as_visible_text() {
+    let binary = |name: &str| ScanIncompleteReason::new(ScanReasonCode::BinaryFile).at(name);
     let mut scan = Scan::new();
-    scan.incomplete("notes\u{202E}txt.dat: a binary file, not scanned");
-    scan.incomplete("notes\u{202E}txt.dat: a binary file, not scanned");
+    scan.incomplete(binary("notes\u{202E}txt.dat"));
+    scan.incomplete(binary("notes\u{202E}txt.dat"));
     let report = scan.finish();
     assert_eq!(
         report.incomplete_reasons,
         ["notes\\u{202E}txt.dat: a binary file, not scanned"]
     );
+    assert_eq!(
+        report.incomplete_codes[0].params["location"],
+        "notes\\u{202E}txt.dat"
+    );
     let mut scan = Scan::new();
     for index in 0..40 {
-        scan.incomplete(format!("reason {index}"));
+        scan.incomplete(binary(&format!("file {index}")));
     }
-    assert_eq!(scan.finish().incomplete_reasons.len(), 16);
+    let report = scan.finish();
+    assert_eq!(report.incomplete_reasons.len(), 16);
+    assert_eq!(report.incomplete_codes.len(), 16);
 }
 
 // ── Payloads never carry a secret ───────────────────────────────────────────
@@ -2099,4 +2129,21 @@ fn ordinary_words_are_not_joined_into_base64() {
         assert!(!has(&prose(text), rule::BASE64), "{text}");
         clean(&prose(text));
     }
+}
+
+/// KT-2340 — a reason the scan gives comes with a code and the values its
+/// sentence names: the interface words it, the English stays for agents.
+#[test]
+fn an_incomplete_reason_carries_a_code_and_its_values() {
+    let mut scan = Scan::new();
+    scan.bytes("big.txt", &vec![b'a'; MAX_INPUT_BYTES + 1], Kind::Prose);
+    let report = scan.finish();
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["incomplete_codes"][0]["code"], "input_truncated");
+    assert_eq!(json["incomplete_codes"][0]["params"]["location"], "big.txt");
+    assert_eq!(
+        json["incomplete_codes"][0]["params"]["max"],
+        MAX_INPUT_BYTES.to_string()
+    );
+    assert!(report.incomplete_reasons[0].contains("only the beginning was scanned"));
 }

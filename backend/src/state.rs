@@ -1,6 +1,9 @@
 //! Process-wide application state shared by every HTTP handler and background
 //! task, kept apart from the router so lower crates can name it.
 
+mod recent_run_outputs;
+use recent_run_outputs::RecentRunOutputs;
+
 use crate::db::Database;
 use crate::models::AppConfig;
 use std::collections::{HashMap, HashSet};
@@ -278,6 +281,8 @@ pub struct AppState {
     pub audit_tracker: Arc<Mutex<AuditTracker>>,
     /// Broadcast channel for WebSocket messages (presence, heartbeat, chat, batch progress).
     pub ws_broadcast: Arc<tokio::sync::broadcast::Sender<crate::models::WsMessage>>,
+    /// KT-2369 — the contacts linked right now by an authenticated socket.
+    pub peer_links: Arc<crate::core::peer_links::PeerLinks>,
     /// Registry of in-flight cancellable tasks keyed by a string id — used by
     /// the "⏹ Arrêter" UI to abort a running agent discussion or workflow
     /// run. Keys are a durable agent-dispatch id, a `disc_id` for legacy
@@ -310,6 +315,8 @@ pub struct AppState {
     /// the bounded source scan is reused between overview visits.
     pub git_language_cache:
         Arc<tokio::sync::Mutex<HashMap<String, crate::models::CachedProjectLanguages>>>,
+    /// Short-lived results for HTTP callers polling a no-op workflow.
+    pub recent_run_outputs: Arc<RecentRunOutputs>,
     pub agent_dispatch_notify: Arc<tokio::sync::Notify>,
     /// Handle to the kronn-docs Python sidecar (PDF/DOCX/XLSX/… gen).
     /// Always allocated — whether the sidecar is actually running is
@@ -331,6 +338,10 @@ pub struct AppState {
     pub workflow_step_rooms: Arc<crate::workflows::step_room::WorkflowStepRooms>,
     /// KT-1777 — task workers parked for a network outage and their endpoints.
     pub network_outage: Arc<crate::core::network_outage::OutageMemory>,
+    /// KT-2323 — agents a test declares installed, so a launch refusal does not
+    /// depend on the CLIs of the machine running it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub installed_for_tests: Arc<Mutex<Vec<crate::models::AgentType>>>,
 }
 
 impl AppState {
@@ -368,6 +379,7 @@ impl AppState {
             agent_semaphore: Arc::new(Semaphore::new(max_agents)),
             audit_tracker: Arc::new(Mutex::new(AuditTracker::default())),
             ws_broadcast: ws_broadcast.clone(),
+            peer_links: Arc::default(),
             cancel_registry: Arc::new(Mutex::new(HashMap::new())),
             agent_runtime_registry: Arc::new(Mutex::new(HashSet::new())),
             live_runs: live_runs.clone(),
@@ -375,6 +387,7 @@ impl AppState {
             oauth2_cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             dependency_update_cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             git_language_cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            recent_run_outputs: Arc::default(),
             agent_dispatch_notify: Arc::new(tokio::sync::Notify::new()),
             docs_sidecar: Arc::new(crate::core::docs_sidecar::DocsSidecar::new()),
             ollama_base_url_override: None,
@@ -384,6 +397,16 @@ impl AppState {
                 crate::workflows::step_room::WorkflowStepRooms::publishing(ws_broadcast, live_runs),
             ),
             network_outage: Arc::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            installed_for_tests: Arc::default(),
+        }
+    }
+
+    /// Treats `agents` as installed for this state, whatever the host has.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn declare_installed(&self, agents: &[crate::models::AgentType]) {
+        if let Ok(mut installed) = self.installed_for_tests.lock() {
+            installed.extend_from_slice(agents);
         }
     }
 

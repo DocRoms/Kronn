@@ -151,6 +151,18 @@ pub async fn set(
     let normalized = match requested {
         None => None,
         Some(dir) => {
+            // KT-2335 — a typed folder's refusal carries its code for the interface.
+            if let Some(problem) = docs_location::input_problem(&dir) {
+                let reason = docs_location::normalize_relative(&dir).unwrap_err();
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(
+                        ApiResponse::<ProjectDocsLocation>::err_coded(problem.code(), reason)
+                            .with_error_params(problem.params(&dir)),
+                    ),
+                )
+                    .into_response();
+            }
             let path = project.path.clone();
             let checked = tokio::task::spawn_blocking(move || {
                 let root = crate::core::scanner::resolve_host_path(&path);
@@ -207,9 +219,12 @@ mod tests {
         assert_eq!(v.source, DocsDirSource::ProjectOverride);
         assert_eq!(v.refused, None);
 
+        // KT-2335: a `docs/` that does not exist is the default, not a detection.
         let v = view(&path, None, None);
         assert_eq!(v.effective_dir.as_deref(), Some("docs"));
-        assert_eq!(v.source, DocsDirSource::Detected);
+        assert_eq!(v.source, DocsDirSource::Default);
+        std::fs::create_dir_all(t.path().join("docs")).unwrap();
+        assert_eq!(view(&path, None, None).source, DocsDirSource::Detected);
 
         #[cfg(unix)]
         {

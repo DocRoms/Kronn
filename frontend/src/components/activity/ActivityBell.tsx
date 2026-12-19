@@ -117,11 +117,14 @@ export function ActivityBell({ onOpenLink, locationKey, onActionSettled, handler
     : inProgress > 0
       ? t('activity.bell.labelRunning', inProgress)
       : t('activity.bell.label');
-  const label = outage
+  const baseLabel = outage
     ? t('notif.bell.labelOutage')
     : unread > 0
       ? `${activityLabel} — ${tp('notif.bell.labelUnread', unread)}`
       : activityLabel;
+
+  const build = notifications.notices.find(notice => notice.kind === 'native_build')?.args?.[0];
+  const label = build ? `${baseLabel} — ${t(`notif.build.${build}.title`)}` : baseLabel;
 
   const closePanel = () => {
     autoOpened.current = null;
@@ -149,6 +152,7 @@ export function ActivityBell({ onOpenLink, locationKey, onActionSettled, handler
         data-alert={outage ? 'outage' : undefined}
         data-unread={!outage && unread > 0 ? 'true' : undefined}
         aria-label={label}
+        title={build ? t(`notif.build.${build}.title`) : undefined}
         aria-haspopup={keptOpen ? undefined : 'dialog'}
         aria-expanded={open}
         aria-controls={open ? 'activity-panel' : undefined}
