@@ -1,6 +1,6 @@
 //! KT-2451 — a launch whose inputs settle it is refused, never left retryable:
 //! no later try, npx or deferral meets anything else.
-#![cfg(unix)] // the room policies and the path rules are macOS and Linux ones
+#![cfg(unix)] // #!/bin/sh stand-in agents made executable through std::os::unix
 
 use std::path::{Path, PathBuf};
 

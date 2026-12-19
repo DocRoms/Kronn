@@ -1,7 +1,7 @@
 //! Real shells under the room profile: what a Codex room hides of the disk, a
 //! link inside a hidden lane, and the own `.git` sealed whole (moved from the
 //! library's vault guard tests, public API only).
-#![cfg(any(target_os = "macos", target_os = "linux"))] // the real sandboxes
+#![cfg(unix)] // real shells under sandbox-exec and bwrap
 
 use std::path::{Path, PathBuf};
 

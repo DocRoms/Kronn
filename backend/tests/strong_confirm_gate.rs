@@ -4128,7 +4128,7 @@ async fn every_route_placing_a_project_refuses_the_data_dir_before_writing() {
 /// The data directory written another way is refused like its plain path: `~`
 /// as an agent's shell expands it, and a `..` after a link as the file system
 /// climbs it, from the link's target.
-#[cfg(unix)]
+#[cfg(unix)] // creates symlinks through std::os::unix
 #[tokio::test]
 async fn the_data_dir_written_another_way_is_refused_too() {
     if crate::own_process::delegated(

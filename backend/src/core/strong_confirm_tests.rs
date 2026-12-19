@@ -228,7 +228,7 @@ fn the_data_dir_overlap_covers_inside_equal_and_containing() {
 /// The overlap reads a path as the file system does: a `..` after a link climbs
 /// from its target, a dangling link leads to its target, a relative path starts
 /// from the working directory.
-#[cfg(unix)]
+#[cfg(unix)] // creates symlinks through std::os::unix
 #[test]
 fn the_data_dir_overlap_reads_a_path_as_the_file_system_does() {
     let scratch = tempfile::tempdir().unwrap();

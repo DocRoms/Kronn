@@ -10995,7 +10995,7 @@ for line in sys.stdin:
     /// argument) is the turn's reply in its own words, never framed as a crash:
     /// once on the live stream, a warning in the log, and stored as streamed,
     /// though its words match an error hint (the program's folder).
-    #[cfg(unix)] // spawns `sh`
+    #[cfg(unix)] // copies /bin/sh as the adapter, a program Windows lacks
     #[tokio::test]
     #[serial_test::serial(acp_adapter_env_toggle)]
     async fn a_refusal_at_claudes_adapter_spawn_is_shown_in_its_own_words() {
@@ -11468,6 +11468,6 @@ mod briefing_completion_tests;
 #[path = "streaming_access_record_tests.rs"]
 mod access_record_tests;
 
-#[cfg(all(test, feature = "full-tests", unix))]
+#[cfg(all(test, feature = "full-tests", unix))] // a #!/bin/sh stand-in agent, chmod +x
 #[path = "streaming_level_refusal_tests.rs"]
 mod level_refusal_tests;

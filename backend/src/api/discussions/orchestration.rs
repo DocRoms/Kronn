@@ -3359,6 +3359,6 @@ fn recent_context(raw: &str) -> String {
     fallback
 }
 
-#[cfg(all(test, feature = "full-tests", unix))]
+#[cfg(all(test, feature = "full-tests", unix))] // a #!/bin/sh stand-in agent, chmod +x
 #[path = "orchestration_level_refusal_tests.rs"]
 mod level_refusal_tests;
