@@ -304,8 +304,8 @@ like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3685-3690#is_http_chat_agent]
 [src: file: backend/src/agents/runner.rs:10702-10723#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15343-15356#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:15681-15686#Ollama]
+[src: file: backend/src/agents/runner.rs:15347-15360#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:15685-15690#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -342,7 +342,7 @@ launch (`crud.rs` stamps `discussions.model` from the QP).
 
 ## "Stable output", NOT bit-exact determinism
 
-`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9388-9448#build_ollama_chat_body] sends
+`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9392-9452#build_ollama_chat_body] sends
 `temperature:0, top_k:1, seed:42` as INTERNAL constants (no per-step knob).
 On Apple Metal the float reduction order isn't guaranteed, so two logits within
 epsilon can flip the argmax (more so under Q4 quant) → output is *greedy-stable*,
@@ -385,7 +385,7 @@ do not teach the next turn. No extra inference is needed.
 The answer gets the remaining space, up to 32,768 tokens by default. A step
 or shadow can set its own `max_tokens`. The estimate varies in accuracy by
 model and language. Ollama reports the measured input as `prompt_eval_count`.
-[src: file: backend/src/agents/runner.rs:8311-8356#fit_ollama_num_ctx_for]
+[src: file: backend/src/agents/runner.rs:8315-8360#fit_ollama_num_ctx_for]
 Kronn reuses the parsed model profile and a numerical input-cost ratio in
 `ollama-cache/` under its data directory. The cache file name hashes the
 endpoint, model tag and installed digest. It contains no prompts, responses
@@ -494,7 +494,7 @@ gets depends on who runs the model, not only on the machine:
 
 | Rule | Window | Where |
 |---|---|---|
-| Memory band for 64 GiB, weights and cache cost not known | 65,536 | `ram_derived_ceiling` [src: file: backend/src/agents/runner.rs:7632-7657#ram_derived_ceiling] |
+| Memory band for 64 GiB, weights and cache cost not known | 65,536 | `ram_derived_ceiling` [src: file: backend/src/agents/runner.rs:7636-7661#ram_derived_ceiling] |
 | Trained window (262,144 in the test fixtures), held to the band | 65,536, origin `machine_ceiling` | `resolve_ctx_cap_within` [src: file: backend/src/agents/runner.rs:7785-7825#resolve_ctx_cap_within] |
 | Same window, weights and attention shape known (KT-943) | 262,144, the whole window, origin `model_window` | `ceiling_for_model` [src: file: backend/src/agents/ollama_memory.rs:274-319#ceiling_for_model] |
 | Discussion principal (`ToolRunMode::General`) | the ceiling above — 262,144 once the model's shape is known, else 65,536 — requested up front because tools are declared | `worker_effective_ctx_cap` [src: file: backend/src/agents/runner.rs:237-247#worker_effective_ctx_cap] |
@@ -513,7 +513,7 @@ the model has been loaded at two different windows, the cache cost measured on
 the server replaces the computed one in the formula of KT-943 (and, off Apple
 Silicon, the 70 %-of-memory rule: what is left of 70 % of memory after the
 weights, over that cost)
-[src: file: backend/src/agents/runner.rs:7947-7967#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:7970-7986#RAM_SHARE_FOR_MODEL].
+[src: file: backend/src/agents/runner.rs:7951-7971#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:7974-7990#RAM_SHARE_FOR_MODEL].
 
 So the 32K ceiling is a worker's and not a discussion's, and a discussion on this
 Mac is at the ceiling resolved above — the model's whole 262,144 when its
@@ -685,8 +685,8 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 `Continue` may keep invalid raw output. Prompt-based output is not a guarantee
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
-`[src: file: backend/src/agents/runner.rs:10485-10519#rejects_structured_output]`
-`[src: file: backend/src/agents/runner.rs:11225-11263#format_fallback_notice]`
+`[src: file: backend/src/agents/runner.rs:10489-10523#rejects_structured_output]`
+`[src: file: backend/src/agents/runner.rs:11229-11267#format_fallback_notice]`
 `[src: file: backend/src/workflows/steps.rs:1301-1324#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)
@@ -855,7 +855,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack
    prompt-prefix reuse (ollama/ollama#17829), which is not what a suggestion
    should steer a user to.
-   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8263-8267#mlx_prefix_cache_reused]
+   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8267-8271#mlx_prefix_cache_reused]
 
 When it is, the `-mlx` builds are listed first with an "Optimized for Mac" mark,
 then the portable list. Everywhere else the list is exactly the portable one.
