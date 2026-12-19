@@ -4158,6 +4158,16 @@ async fn the_data_dir_written_another_way_is_refused_too() {
     let link = work.path().join("into");
     std::os::unix::fs::symlink(&inside, &link).unwrap();
     let climbed = link.join("..").to_string_lossy().into_owned();
+    // Relative to the project, not to Kronn's working directory.
+    assert_eq!(outer.parent(), work.path().parent());
+    let from_project = std::path::Path::new("../..")
+        .join(outer.file_name().unwrap())
+        .join("kronn-data");
+    let from_project = from_project.to_string_lossy().into_owned();
+    // `~name` is no home folder to Kronn, and an agent may read `~/…` from the
+    // project: both are read from it too.
+    let tilde = format!("~m/../{from_project}");
+    let homed = format!("~/../{from_project}");
     let before = (paths_under(&outer, &data), paths_under(&inside, &data));
     let mut unrefused = Vec::new();
 
@@ -4175,7 +4185,7 @@ async fn the_data_dir_written_another_way_is_refused_too() {
         let (_, answer) = harness.send(req("POST", &remap, body)).await;
         refused_here(&mut unrefused, &format!("remap-path {path}"), &answer);
     }
-    for path in ["~", "~/kronn-data", climbed.as_str()] {
+    for path in ["~", "~/kronn-data", &climbed, &from_project, &tilde, &homed] {
         let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": path}]);
         let (_, answer) = harness
             .send(req(
@@ -4196,9 +4206,15 @@ async fn the_data_dir_written_another_way_is_refused_too() {
     if !(linked.is_null() || *linked == json!([])) {
         unrefused.push(format!("linked: {linked}"));
     }
-    for path in ["~/kronn-data", climbed.as_str()] {
+    for path in ["~/kronn-data", &climbed, &from_project, &tilde, &homed] {
         let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": path}]);
-        for (field, value) in [("path", json!(path)), ("linked_repos", linked)] {
+        let fields = [("path", json!(path)), ("linked_repos", linked)];
+        let fields = if [&from_project, &tilde, &homed].contains(&&path.to_string()) {
+            &fields[1..]
+        } else {
+            &fields[..]
+        };
+        for (field, value) in fields.iter().cloned() {
             let mut imported = project["data"].clone();
             imported["id"] = json!("imported");
             imported[field] = value;
@@ -4218,6 +4234,17 @@ async fn the_data_dir_written_another_way_is_refused_too() {
                 &json!({ "error": error }),
             );
         }
+    }
+    // Docker: a host-home alias maps the data folder's own path elsewhere.
+    let mount = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(mount.path().join("kronn-data")).unwrap();
+    kronn::core::child_env::set_var("KRONN_HOST_HOME", &outer);
+    kronn::core::scanner::test_host_home_mount::set(Some(mount.path()));
+    let mapped_away = kronn::api::projects::data_dir_refusal(&data);
+    kronn::core::scanner::test_host_home_mount::set(None);
+    kronn::core::child_env::remove_var("KRONN_HOST_HOME");
+    if mapped_away.is_none() {
+        unrefused.push("the data folder's own path, mapped by an alias".into());
     }
     let after = (paths_under(&outer, &data), paths_under(&inside, &data));
     if before != after {

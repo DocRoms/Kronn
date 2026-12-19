@@ -29,12 +29,21 @@ pub fn data_dir_refusal(path: impl AsRef<std::path::Path>) -> Option<String> {
         );
     };
     let raw = path.as_ref().to_string_lossy();
-    let mut opened = vec![scanner::resolve_host_path_deep(&raw)];
-    let home_relative = raw
-        .strip_prefix('~')
-        .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']));
-    if let (Some(rest), Some(dirs)) = (home_relative, directories::BaseDirs::new()) {
-        opened.push(dirs.home_dir().join(rest.trim_start_matches(['/', '\\'])));
+    // Mapped and as written: a route may open either.
+    let mut opened = vec![
+        scanner::resolve_host_path_deep(&raw),
+        path.as_ref().to_path_buf(),
+    ];
+    if let Some(rest) = home_relative(&raw) {
+        let Some(dirs) = directories::BaseDirs::new() else {
+            return Some(
+                "Kronn cannot tell where the home folder is, so it places no project at a path starting with `~`."
+                    .into(),
+            );
+        };
+        let expanded = dirs.home_dir().join(rest.trim_start_matches(['/', '\\']));
+        opened.push(scanner::resolve_host_path_deep(&expanded.to_string_lossy()));
+        opened.push(expanded);
     }
     let overlaps = opened
         .iter()
@@ -44,6 +53,24 @@ pub fn data_dir_refusal(path: impl AsRef<std::path::Path>) -> Option<String> {
             "A project may not be inside, or contain, the Kronn data directory ({}): it holds the vault.",
             data_dir.display()
         )
+    })
+}
+
+/// The rest of a path a shell expands from the home folder: `~`, `~/…`, `~\…`.
+fn home_relative(raw: &str) -> Option<&str> {
+    raw.strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+}
+
+/// [`data_dir_refusal`] for a linked repository's location. Kronn reads a
+/// relative one from its working directory or the home folder, an agent may read
+/// it from the project, `~` included: each is checked.
+pub fn linked_location_refusal(location: &str, project_path: Option<&str>) -> Option<String> {
+    data_dir_refusal(location).or_else(|| {
+        let relative = std::path::Path::new(location).is_relative();
+        project_path
+            .filter(|_| relative)
+            .and_then(|base| data_dir_refusal(std::path::Path::new(base).join(location)))
     })
 }
 
@@ -1037,6 +1064,22 @@ pub async fn set_linked_repos(
     // surfaces these as the canonical set.
     const ALLOWED_KINDS: &[&str] = &["api", "iac", "design", "shared-lib", "docs", "other"];
 
+    let project_path = match state
+        .db
+        .with_conn({
+            let pid = id.clone();
+            move |conn| crate::db::projects::get_project(conn, &pid)
+        })
+        .await
+    {
+        Ok(project) => project.map(|project| project.path),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {e}"),
+            ))
+        }
+    };
     for (idx, repo) in payload.iter().enumerate() {
         if repo.name.trim().is_empty() {
             return Json(ApiResponse::err(format!(
@@ -1058,7 +1101,7 @@ pub async fn set_linked_repos(
         // A missing local path cannot be read by agents here; `try_exists` keeps
         // permission errors out of this check.
         if let Some(location) = repo.local_location() {
-            if let Some(refusal) = data_dir_refusal(location) {
+            if let Some(refusal) = linked_location_refusal(location, project_path.as_deref()) {
                 let message = format!("Linked repository `{}`: {refusal}", repo.name.trim());
                 return Json(ApiResponse::err_coded(ApiErrorCode::Validation, message));
             }

@@ -337,7 +337,15 @@ fn resolved_following(path: &Path, links: u8) -> PathBuf {
     let mut head = absolute.as_path();
     loop {
         if let Ok(real) = head.canonicalize() {
-            return folded(real, tail.into_iter().rev());
+            let climbs = tail.contains(&Component::ParentDir);
+            let path = folded(real, tail.into_iter().rev());
+            // A `..` in the missing tail can land back on existing folders and
+            // links (Windows folds `missing\..` before it looks): resolve those.
+            return if climbs && links > 0 {
+                resolved_following(&path, links - 1)
+            } else {
+                path
+            };
         }
         if let (Some(target), Some(parent), true) =
             (std::fs::read_link(head).ok(), head.parent(), links > 0)

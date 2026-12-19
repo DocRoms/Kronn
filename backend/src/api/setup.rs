@@ -3015,14 +3015,19 @@ pub async fn do_import_db(
         let linked = project
             .linked_repos
             .iter()
-            .filter_map(|repo| repo.local_location());
-        for location in std::iter::once(project.path.as_str()).chain(linked) {
-            if let Some(refusal) = crate::api::projects::data_dir_refusal(location) {
-                return Err(format!(
-                    "Import aborted, nothing was changed: project `{}`: {refusal}",
-                    project.name
-                ));
-            }
+            .filter_map(|repo| repo.local_location())
+            .map(|location| {
+                crate::api::projects::linked_location_refusal(location, Some(&project.path))
+            });
+        let refusal = std::iter::once(crate::api::projects::data_dir_refusal(&project.path))
+            .chain(linked)
+            .flatten()
+            .next();
+        if let Some(refusal) = refusal {
+            return Err(format!(
+                "Import aborted, nothing was changed: project `{}`: {refusal}",
+                project.name
+            ));
         }
         if !std::path::Path::new(&project.path).exists() {
             invalid_paths.push(project.path.clone());

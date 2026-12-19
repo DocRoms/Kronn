@@ -250,6 +250,10 @@ fn the_data_dir_overlap_reads_a_path_as_the_file_system_does() {
     let relative = up.join(data.strip_prefix("/").unwrap());
     assert!(overlaps_data_dir(&relative, &data), "a relative path");
     assert!(!overlaps_data_dir(&root.join("other/missing/.."), &data));
+    assert!(
+        overlaps_data_dir(&root.join("other/missing/../into"), &data),
+        "a link reached through a missing folder's `..`"
+    );
 }
 
 /// Every `(method, pattern)` the production router registers under `/api/`,
