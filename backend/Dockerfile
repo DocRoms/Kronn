@@ -74,8 +74,21 @@ RUN if getent group ${APP_GID} >/dev/null 2>&1; then \
     fi \
     && useradd -u ${APP_UID} -g kronn -m kronn
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates git curl gnupg nodejs npm python3 python3-pip python3-venv \
+# Git from trixie-backports (trixie ships 2.47): git 2.48+ reads the relative `gitdir`
+# back-reference Kronn writes, so a worktree made here stays usable from the host (KT-2449).
+# Only git and git-man are pinned there; apt takes from it what they need and trixie
+# cannot give: git's GnuTLS libcurl, ngtcp2, and nghttp3 (which curl loads too). curl and
+# its OpenSSL libcurl stay on trixie, with its security updates. The build fails below
+# git 2.48.
+RUN printf '%s\n' \
+      'Types: deb' \
+      'URIs: http://deb.debian.org/debian' \
+      'Suites: trixie-backports' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      > /etc/apt/sources.list.d/debian-backports.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl gnupg nodejs npm python3 python3-pip python3-venv \
     make gh openssh-client unzip \
     # `setpriv` (util-linux) drops root to the host user in entrypoint.sh.
     util-linux \
@@ -85,6 +98,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # gives WeasyPrint a default font so PDFs aren't glyphless.
     libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
     libgdk-pixbuf-2.0-0 libcairo2 libffi8 fonts-dejavu-core libfontconfig1 \
+    && apt-get install -y --no-install-recommends \
+      git/trixie-backports git-man/trixie-backports \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' git)" ge 1:2.48 \
     && rm -rf /var/lib/apt/lists/* \
     # Fail the build, not every container start, if the privilege drop is absent.
     && setpriv --version

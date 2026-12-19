@@ -81,6 +81,14 @@ fn fingerprint(tasks: &[RoomAwaitingMerge]) -> String {
         .collect()
 }
 
+/// The number a request's address ends with (`…/pull/7`, `…/-/merge_requests/12`).
+fn request_number(url: &str) -> Option<u32> {
+    let (_, tail) = url
+        .rsplit_once("/pull/")
+        .or_else(|| url.rsplit_once("/merge_requests/"))?;
+    tail.split(['/', '?', '#']).next()?.parse().ok()
+}
+
 /// What one group gives on the card, read from its repository.
 fn describe(group: &Group) -> PublicationRepository {
     let mut described = PublicationRepository {
@@ -100,6 +108,8 @@ fn describe(group: &Group) -> PublicationRepository {
             .iter()
             .filter_map(|task| task.published_url.clone())
             .find(|url| url.starts_with("https://")),
+        request_number: None,
+        published: false,
         tasks: group
             .tasks
             .iter()
@@ -156,6 +166,17 @@ fn describe(group: &Group) -> PublicationRepository {
     }
     .into();
     described.pushed = local_tip.is_some() && local_tip == remote_tip;
+    described.request_number = described.request_url.as_deref().and_then(request_number);
+    // A push with the project's token leaves origin's tracking ref behind: a
+    // request counts at the tip it was recorded at, whatever that ref says.
+    described.published = local_tip.is_some()
+        && if described.provider == "other" {
+            described.pushed
+        } else {
+            group.tasks.iter().any(|task| {
+                task.published_url.is_some() && task.published_sha.as_ref() == local_tip.as_ref()
+            })
+        };
     // The branch must stand where one of the room's integrations left it:
     // a commit added since then is not what the workers delivered. A branch
     // another room's workers also integrate into reads as moved here: what
@@ -182,6 +203,10 @@ fn describe(group: &Group) -> PublicationRepository {
         Some("nothing_ahead".into())
     } else if !integrated {
         Some("branch_moved".into())
+    } else if git_text(repo, &["remote", "get-url", "--push", "origin"])
+        .is_none_or(|url| url.is_empty())
+    {
+        Some("no_origin".into())
     } else {
         None
     });
@@ -327,7 +352,8 @@ fn result_of(
 }
 
 /// Push the commit the human read to its branch and open the branch's
-/// request. Blocking (git, forge CLI). Every text it returns is scrubbed.
+/// request. Blocking (git, forge CLI). A failure is a code each screen words
+/// in its language; the tool's own text, scrubbed, goes to the log only.
 fn publish_one(
     group: &Group,
     described: &PublicationRepository,
@@ -353,17 +379,21 @@ fn publish_one(
                 .unwrap_or_else(|| "unplaced".into()),
         );
     };
-    let scrub = |text: &str| crate::api::git_ops::scrub_command_text(text, github_env);
+    let failed = |code: &str, text: &str| {
+        let detail = crate::api::git_ops::scrub_command_text(text, github_env);
+        tracing::warn!(
+            project = %group.project_name,
+            branch = %group.branch,
+            code,
+            %detail,
+            "publication failed"
+        );
+        result("failed", None, code.to_string())
+    };
     match crate::api::git_ops::run_git_push_branch_at(repo, github_env, &group.branch, Some(tip)) {
         Ok(push) if push.success => {}
-        Ok(push) => {
-            return result(
-                "failed",
-                None,
-                format!("push refused: {}", scrub(&push.message)),
-            )
-        }
-        Err(error) => return result("failed", None, format!("push failed: {}", scrub(&error))),
+        Ok(push) => return failed("push_refused", &push.message),
+        Err(error) => return failed("push_failed", &error),
     }
     match crate::api::git_ops::run_create_pr_for_branch(
         repo,
@@ -384,7 +414,86 @@ fn publish_one(
         Ok(crate::api::git_ops::ForgeRequest::Unsupported { .. }) => {
             result("pushed_only", None, "unsupported_forge".into())
         }
-        Err(error) => result("failed", None, format!("branch pushed; {}", scrub(&error))),
+        Err(failure) => failed(failure.code(), failure.detail()),
+    }
+}
+
+/// Why a repository failed, as the room reads it (the card words the same codes).
+fn failure_reason(lang: RoomLang, code: &str) -> &'static str {
+    match code {
+        "push_refused" => lang.pick(
+            "échec : le dépôt distant a refusé la branche, rien n'a été poussé",
+            "failed: the remote turned the branch down, nothing was pushed",
+        ),
+        "push_failed" => lang.pick(
+            "échec : la branche n'a pas pu être poussée",
+            "failed: the branch could not be pushed",
+        ),
+        "forge_cli_missing" => lang.pick(
+            "branche poussée, mais gh (GitHub) ou glab (GitLab) n'est pas installé : aucune PR ouverte",
+            "branch pushed, but gh (GitHub) or glab (GitLab) is not installed: no PR opened",
+        ),
+        "forge_refused" => lang.pick(
+            "branche poussée, mais la forge a refusé la PR : vérifiez la connexion du compte et ses droits sur le dépôt",
+            "branch pushed, but the forge refused the PR: check the account's connection and its permissions on the repository",
+        ),
+        "forge_failed" => lang.pick(
+            "branche poussée, mais la PR n'a pas pu être ouverte",
+            "branch pushed, but the PR could not be opened",
+        ),
+        _ => lang.pick(
+            "échec : la publication s'est interrompue",
+            "failed: the publication stopped",
+        ),
+    }
+}
+
+/// Why a repository was not published, as the room reads it (the card words
+/// the same codes).
+fn refusal_reason(lang: RoomLang, code: &str) -> &'static str {
+    match code {
+        "unplaced" => lang.pick(
+            "le dépôt où le worker a travaillé est introuvable",
+            "the repository the worker worked in cannot be found",
+        ),
+        "project_missing" => lang.pick("ce projet n'existe plus", "this project no longer exists"),
+        "worker_live" => lang.pick(
+            "un worker de cette discussion travaille encore dans ce dépôt",
+            "a worker of this discussion is still working in this repository",
+        ),
+        "branch_missing" => lang.pick(
+            "la branche n'existe plus dans ce dépôt",
+            "the branch no longer exists in this repository",
+        ),
+        "no_default_branch" => lang.pick(
+            "aucune branche par défaut n'est trouvée dans ce dépôt",
+            "no default branch is found in this repository",
+        ),
+        "default_branch" => lang.pick(
+            "c'est la branche par défaut du dépôt",
+            "this is the repository's default branch",
+        ),
+        "nothing_ahead" => lang.pick(
+            "rien de neuf par rapport à la branche par défaut",
+            "nothing new compared with the default branch",
+        ),
+        "branch_moved" => lang.pick(
+            "la branche contient des commits qu'aucun worker de cette discussion n'a livrés",
+            "the branch holds commits no worker of this discussion delivered",
+        ),
+        "no_origin" => lang.pick(
+            "aucune destination Git « origin » pour ce dépôt",
+            "this repository has no Git push destination named “origin”",
+        ),
+        "not_listed" => lang.pick(
+            "ce dépôt ne figure plus dans la publication, rechargez la carte",
+            "this repository is no longer in the publication, reload the card",
+        ),
+        "tip_changed" => lang.pick(
+            "la branche a changé depuis la lecture de la carte, rechargez-la",
+            "the branch changed since the card was read, reload it",
+        ),
+        _ => lang.pick("rien n'a été poussé", "nothing was pushed"),
     }
 }
 
@@ -392,28 +501,43 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
     let detail = result.detail.as_str();
     let what = match (result.outcome.as_str(), lang) {
         ("opened", RoomLang::Fr) => format!("PR ouverte vers `{detail}`"),
-        ("opened", RoomLang::En) => format!("request opened into `{detail}`"),
+        ("opened", RoomLang::En) => format!("PR opened against `{detail}`"),
         ("already_open", RoomLang::Fr) => format!("PR déjà ouverte vers `{detail}`"),
-        ("already_open", RoomLang::En) => format!("request already open into `{detail}`"),
+        ("already_open", RoomLang::En) => format!("PR already open against `{detail}`"),
         ("pushed_only", RoomLang::Fr) => {
-            "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur elle".into()
+            "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur cette forge"
+                .into()
         }
         ("pushed_only", RoomLang::En) => {
-            "branch pushed; the forge is neither GitHub nor GitLab, open the request there".into()
+            "branch pushed; the forge is neither GitHub nor GitLab, open the PR there".into()
         }
-        ("refused", RoomLang::Fr) => format!("non publiée (`{detail}`)"),
-        ("refused", RoomLang::En) => format!("not published (`{detail}`)"),
-        (_, RoomLang::Fr) => format!("échec : {detail}"),
-        (_, RoomLang::En) => format!("failed: {detail}"),
+        ("refused", _) => format!(
+            "{} ({})",
+            lang.pick("non publiée", "not published"),
+            refusal_reason(lang, detail)
+        ),
+        _ => failure_reason(lang, detail).to_string(),
     };
     let link = result
         .request_url
         .as_deref()
         .map(|url| format!(" — {url}"))
         .unwrap_or_default();
-    format!(
-        "- **{}** `{}` : {what}{link}",
-        result.project_name, result.branch
+    // A space before the colon is French typography only.
+    let colon = lang.pick(" :", ":");
+    let name = match result.project_name.as_str() {
+        "" => lang.pick("dépôt introuvable", "repository not found"),
+        name => name,
+    };
+    format!("- **{name}** `{}`{colon} {what}{link}", result.branch)
+}
+
+/// The line above the card, as agents read it: « PR », as the card itself
+/// says. The screen shows it in the reader's language (KT-2505).
+fn card_heading(lang: RoomLang) -> &'static str {
+    lang.pick(
+        "Prêt à publier : une PR par dépôt",
+        "Ready to publish: one PR per repository",
     )
 }
 
@@ -544,7 +668,7 @@ async fn run_publication(
             continue;
         };
         if repository.tip.as_deref() != Some(target.tip.as_str()) {
-            results.push(result_of(group, "refused", None, "branch_moved".into()));
+            results.push(result_of(group, "refused", None, "tip_changed".into()));
             continue;
         }
         let github_env =
@@ -563,19 +687,17 @@ async fn run_publication(
                 room_title.clone(),
             );
             let draft = request.draft;
-            tokio::task::spawn_blocking(move || {
+            crate::core::child_env::spawn_blocking(move || {
                 publish_one(&group, &repository, &title, draft, &github_env)
             })
             .await
         };
         let published = match published {
             Ok(published) => published,
-            Err(error) => result_of(
-                group,
-                "failed",
-                None,
-                format!("publication stopped: {error}"),
-            ),
+            Err(error) => {
+                tracing::warn!(%error, branch = %group.branch, "publication stopped");
+                result_of(group, "failed", None, "stopped".into())
+            }
         };
         if let Some(url) = published.request_url.clone() {
             let tasks: Vec<String> = group
@@ -590,7 +712,7 @@ async fn run_publication(
                 "PR"
             }
             .to_string();
-            let branch = group.branch.clone();
+            let (branch, sha) = (group.branch.clone(), target.tip.clone());
             let recorded = state
                 .db
                 .with_conn(move |conn| {
@@ -603,7 +725,7 @@ async fn run_publication(
                     };
                     for task in &tasks {
                         crate::db::planning::record_published_request(
-                            conn, task, &label, &url, &branch, &actor,
+                            conn, task, &label, &url, &branch, &sha, &actor,
                         )?;
                     }
                     Ok(())
@@ -664,10 +786,7 @@ pub fn post_publish_card(conn: &rusqlite::Connection, discussion_id: &str) -> an
     let lang = RoomLang::from_code(&room.language);
     let content = format!(
         "**{}**\n\n```kronn-publish\n{}\n```",
-        lang.pick(
-            "Prêt à publier : une PR par dépôt",
-            "Ready to publish: one request per repository"
-        ),
+        card_heading(lang),
         serde_json::json!({"version": 1, "discussion_id": discussion_id})
     );
     crate::db::discussions::insert_message(

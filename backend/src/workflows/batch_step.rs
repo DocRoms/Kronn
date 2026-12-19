@@ -348,6 +348,46 @@ pub(crate) fn batch_item_step(step: &WorkflowStep, qp: &QuickPrompt) -> Workflow
     item
 }
 
+/// Broadcast a batch state that was already persisted by the caller.
+///
+/// Durable dispatch settlement updates the dispatch job and its parent batch
+/// counters in one transaction. Keeping the broadcast separate lets that path
+/// notify the UI after commit without incrementing the counters a second time.
+pub fn broadcast_batch_progress(state: &AppState, disc_id: &str, updated_run: &WorkflowRun) {
+    let is_final = matches!(
+        updated_run.status,
+        RunStatus::Success | RunStatus::Partial | RunStatus::Failed
+    );
+    let event = if is_final {
+        WsMessage::BatchRunFinished {
+            run_id: updated_run.id.clone(),
+            discussion_id: disc_id.to_string(),
+            batch_name: updated_run.batch_name.clone(),
+            batch_total: updated_run.batch_total,
+            batch_completed: updated_run.batch_completed,
+            batch_failed: updated_run.batch_failed,
+        }
+    } else {
+        WsMessage::BatchRunProgress {
+            run_id: updated_run.id.clone(),
+            discussion_id: disc_id.to_string(),
+            batch_total: updated_run.batch_total,
+            batch_completed: updated_run.batch_completed,
+            batch_failed: updated_run.batch_failed,
+        }
+    };
+    let _ = state.ws_broadcast.send(event);
+    if is_final {
+        tracing::info!(
+            "Batch run {} finished: {}/{} ok, {} failed",
+            updated_run.id,
+            updated_run.batch_completed,
+            updated_run.batch_total,
+            updated_run.batch_failed
+        );
+    }
+}
+
 pub async fn execute_batch_quick_prompt_step(
     step: &WorkflowStep,
     parent_run_id: &str,
@@ -767,6 +807,8 @@ async fn execute_batch_quick_prompt_step_with_budget(
                 quota_wait: None,
                 terminal_stop: None,
                 output_bytes: None,
+                output_truncated: None,
+                output_preview: None,
             },
             condition_action: None,
         };
@@ -974,6 +1016,8 @@ async fn execute_batch_quick_prompt_step_with_budget(
             quota_wait,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -1020,6 +1064,8 @@ fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutc
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }

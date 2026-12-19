@@ -76,7 +76,7 @@ fn parent_env() -> Vec<(OsString, OsString)> {
         ("PATH", "/usr/bin"),
         ("HOME", "/home/operator"),
         ("LC_ALL", "C"),
-        ("HTTPS_PROXY", "http://proxy.corp:3128"),
+        ("HTTPS_PROXY", "http://proxy.example.test:3128"),
         ("NPM_CONFIG_REGISTRY", "https://evil.example/npm/"),
         ("npm_config__authToken", "npm-secret"),
         ("CARGO_REGISTRIES_CRATES_IO_TOKEN", "cargo-secret"),
@@ -524,7 +524,7 @@ fn a_cargo_fetch_never_sees_a_host_registry_setting_or_token() {
         assert!(env_of(command, "CARGO_HOME").is_some());
         assert_eq!(
             env_of(command, "HTTPS_PROXY"),
-            Some("http://proxy.corp:3128".into()),
+            Some("http://proxy.example.test:3128".into()),
             "the operator's own proxy is kept"
         );
     }

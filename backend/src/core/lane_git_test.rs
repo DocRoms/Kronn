@@ -254,7 +254,7 @@ fn a_checkout_that_is_not_a_managed_worktree_is_hardened_but_not_pinned() {
 
 #[test]
 fn a_worktree_kronn_created_with_portable_relative_paths_is_pinned_too() {
-    // KT-331: `.git` and `<admin>/gitdir` are both written relative.
+    // KT-331: `.git` is written relative, `<admin>/gitdir` too where git reads it (KT-2449).
     let world = World::new();
     let base = git(world.main.path(), &["rev-parse", "HEAD"]);
     let info = crate::core::worktree::create_task_worktree(&world.root(), "KT-1745", "rel1", &base)
@@ -275,6 +275,176 @@ fn a_worktree_kronn_created_with_portable_relative_paths_is_pinned_too() {
     )
     .unwrap();
     assert!(is_tamper(&lane.verify().unwrap_err()));
+}
+
+/// `path` as git spells its back-reference to it: canonical, no `\\?\`, `/` between names.
+fn as_git_spells(path: &Path) -> String {
+    let real = without_verbatim_prefix(path.canonicalize().unwrap());
+    real.to_string_lossy().replace('\\', "/")
+}
+
+/// The relative `gitdir` an earlier Kronn wrote for the world's worktree (KT-2449).
+const RELATIVE: &str = "../../../.kronn/worktrees/task-kt-1745-poc/.git\n";
+
+/// KT-2449 — a relative `gitdir` an earlier Kronn wrote is made absolute, as git writes it,
+/// only for a git that cannot read it; then that git lists the worktree at its path.
+#[test]
+fn a_relative_back_reference_is_made_absolute_only_for_a_git_before_2_48() {
+    use crate::core::lane_git::make_back_reference_absolute as make_absolute;
+    let world = World::new();
+    let admin = world.root().join(".git/worktrees/task-kt-1745-poc");
+    fs::write(admin.join("gitdir"), RELATIVE).unwrap();
+    let read = || fs::read_to_string(admin.join("gitdir")).unwrap();
+
+    assert_eq!(make_absolute(&admin, &world.worktree, true), Ok(false));
+    assert_eq!(read(), RELATIVE);
+    assert_eq!(make_absolute(&admin, &world.worktree, false), Ok(true));
+    let real = as_git_spells(&world.worktree);
+    assert_eq!(read(), format!("{real}/.git\n"));
+    assert_eq!(make_absolute(&admin, &world.worktree, false), Ok(false));
+    let listed = git(&world.root(), &["worktree", "list", "--porcelain"]);
+    assert!(listed.contains(&format!("worktree {real}\n")), "{listed}");
+}
+
+/// KT-2449 — a `gitdir` naming another checkout than the one given, or none, is an error and
+/// stays as it is: the rewrite only ever spells the same path absolute.
+#[test]
+fn a_back_reference_naming_another_checkout_or_none_is_left_as_it_is() {
+    use crate::core::lane_git::make_back_reference_absolute as make_absolute;
+    let world = World::new();
+    let admin = world.root().join(".git/worktrees/task-kt-1745-poc");
+    let other = world.root().join(".kronn/worktrees/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(admin.join("gitdir"), RELATIVE).unwrap();
+
+    assert!(make_absolute(&admin, &other, false).is_err());
+    assert_eq!(fs::read_to_string(admin.join("gitdir")).unwrap(), RELATIVE);
+    let elsewhere = world.root().join(".git/elsewhere/task-kt-1745-poc");
+    assert!(make_absolute(&elsewhere, &world.worktree, false).is_err());
+    fs::remove_file(admin.join("gitdir")).unwrap();
+    assert!(make_absolute(&admin, &world.worktree, false).is_err());
+    assert!(!admin.join("gitdir").exists());
+}
+
+/// KT-2449 — a link at the `gitdir`, at `<common>/worktrees` or at the checkout is never
+/// followed: the rewrite is an error and what the link leads to is untouched. A git that reads
+/// relative paths has the registration left unread.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_back_reference_reached_through_a_link_is_never_rewritten() {
+    use crate::core::lane_git::make_back_reference_absolute as make_absolute;
+    use std::os::unix::fs::symlink;
+    let world = World::new();
+    let git_dir = world.root().join(".git");
+    let admin = git_dir.join("worktrees/task-kt-1745-poc");
+    let read = || fs::read_to_string(admin.join("gitdir")).unwrap();
+
+    let outside = world.marker("gitdir");
+    fs::write(&outside, RELATIVE).unwrap();
+    fs::remove_file(admin.join("gitdir")).unwrap();
+    symlink(&outside, admin.join("gitdir")).unwrap();
+    assert_eq!(make_absolute(&admin, &world.worktree, true), Ok(false));
+    assert!(make_absolute(&admin, &world.worktree, false).is_err());
+    assert_eq!(fs::read_to_string(&outside).unwrap(), RELATIVE);
+    assert!(fs::symlink_metadata(admin.join("gitdir"))
+        .unwrap()
+        .is_symlink());
+
+    fs::remove_file(admin.join("gitdir")).unwrap();
+    let link = world.root().join(".kronn/worktrees/link");
+    symlink(world.markers.path(), &link).unwrap();
+    let through = "../../../.kronn/worktrees/link/.git\n";
+    fs::write(admin.join("gitdir"), through).unwrap();
+    assert!(make_absolute(&admin, &link, false).is_err());
+    assert_eq!(read(), through);
+
+    fs::write(admin.join("gitdir"), RELATIVE).unwrap();
+    fs::rename(git_dir.join("worktrees"), git_dir.join("registrations")).unwrap();
+    symlink("registrations", git_dir.join("worktrees")).unwrap();
+    assert!(make_absolute(&admin, &world.worktree, false).is_err());
+    assert_eq!(read(), RELATIVE);
+}
+
+/// KT-2449 — the `gitdir` is rewritten only if it still holds what was read: one changed or
+/// removed meanwhile (a host's `git worktree move` or `remove`) is left as it is, never made
+/// again.
+#[cfg(unix)] // changes the file mid-call through fs_guard's unix-only swap_probe seam
+#[test]
+fn a_back_reference_changed_during_the_rewrite_is_left_as_it_is() {
+    use crate::core::fs_guard::swap_probe;
+    use crate::core::lane_git::make_back_reference_absolute as make_absolute;
+    let world = World::new();
+    let admin = world.root().join(".git/worktrees/task-kt-1745-poc");
+
+    fs::write(admin.join("gitdir"), RELATIVE).unwrap();
+    swap_probe::arm_hook(&admin, 1, |dir| {
+        fs::write(dir.join("gitdir"), "/moved/.git\n").unwrap()
+    });
+    assert!(make_absolute(&admin, &world.worktree, false).is_err());
+    assert!(swap_probe::fired());
+    assert_eq!(
+        fs::read_to_string(admin.join("gitdir")).unwrap(),
+        "/moved/.git\n"
+    );
+
+    fs::write(admin.join("gitdir"), RELATIVE).unwrap();
+    swap_probe::arm_hook(&admin, 1, |dir| {
+        fs::remove_file(dir.join("gitdir")).unwrap()
+    });
+    assert!(make_absolute(&admin, &world.worktree, false).is_err());
+    assert!(swap_probe::fired());
+    assert!(!admin.join("gitdir").exists());
+}
+
+/// KT-2449 — the boot sweep makes the relative `gitdir` an earlier Kronn wrote absolute for a
+/// git before 2.48 only; git then unlocks the worktree, keeps it through a prune, removes it.
+#[test]
+fn the_sweep_makes_a_relative_back_reference_absolute_for_a_git_before_2_48() {
+    use crate::core::worktree::sweep_kronn_registrations_as as sweep;
+    let world = World::new();
+    let (root, checkout) = (world.root(), as_git_spells(&world.worktree));
+    let admin = root.join(".git/worktrees/task-kt-1745-poc");
+    git(&root, &["worktree", "lock", "--reason", "kronn", &checkout]);
+    fs::write(admin.join("gitdir"), RELATIVE).unwrap();
+    let read = || fs::read_to_string(admin.join("gitdir")).unwrap();
+
+    // Git 2.48+, or one whose release is unknown, keeps it.
+    for reads in [Some(true), None] {
+        let swept = sweep(&root, &|_| true, reads).unwrap();
+        assert!(swept.findings.is_empty(), "{swept:?}");
+        assert_eq!(read(), RELATIVE);
+    }
+    let swept = sweep(&root, &|_| true, Some(false)).unwrap();
+    assert!(swept.findings.is_empty(), "{swept:?}");
+    assert_eq!(read(), format!("{checkout}/.git\n"));
+    git(&root, &["worktree", "unlock", &checkout]);
+    git(&root, &["worktree", "prune"]);
+    assert!(admin.exists());
+    git(&root, &["worktree", "remove", "--force", &checkout]);
+    assert!(!admin.exists());
+}
+
+/// KT-2449 — a back-reference the sweep cannot make absolute is one finding, and git is not
+/// asked to lock a checkout that a git before 2.48 would not find.
+#[cfg(unix)] // the registration is made read-only through std::os::unix permissions
+#[test]
+fn a_back_reference_the_sweep_cannot_rewrite_is_one_finding() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let root = world.root();
+    let admin = root.join(".git/worktrees/task-kt-1745-poc");
+    fs::write(admin.join("gitdir"), RELATIVE).unwrap();
+    fs::set_permissions(&admin, fs::Permissions::from_mode(0o555)).unwrap();
+    let swept = crate::core::worktree::sweep_kronn_registrations_as(&root, &|_| true, Some(false));
+    fs::set_permissions(&admin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let swept = swept.unwrap();
+    assert_eq!(swept.findings.len(), 1, "{swept:?}");
+    assert!(
+        swept.findings[0].contains("keeps its `gitdir`"),
+        "{swept:?}"
+    );
+    assert_eq!(swept.locked, 0);
 }
 
 #[test]
@@ -897,7 +1067,8 @@ mod unix {
             String::new(),
             &[world.worktree.join(".git")],
             std::slice::from_ref(&world.worktree),
-        );
+        )
+        .unwrap();
         assert!(profile.contains("(literal "), "{profile}");
         assert!(profile.contains("[gG][iI][tT]"), "{profile}");
         assert!(profile.contains("deny file-write*"), "{profile}");
@@ -1279,6 +1450,54 @@ mod unix {
         let tree = git(&world.worktree, &["ls-tree", "HEAD", "lib"]);
         assert!(tree.starts_with("160000 commit "), "{tree}");
         assert!(tree.contains(&head), "{tree} must carry {head}");
+    }
+
+    #[test]
+    fn a_pointer_bump_under_gitmodules_ignore_all_is_still_committed() {
+        let world = world_with_submodule();
+        fs::write(
+            world.worktree.join(".gitmodules"),
+            "[submodule \"lib\"]\n\tpath = lib\n\turl = ./upstream-lib\n\tignore = all\n",
+        )
+        .unwrap();
+        let sub = world.worktree.join("lib");
+        git(&sub, &["config", "user.email", "t@t.test"]);
+        git(&sub, &["config", "user.name", "T"]);
+        for (round, worker) in [("worker", true), ("owner", false)] {
+            fs::write(sub.join(format!("{round}.txt")), round).unwrap();
+            git(&sub, &["add", "."]);
+            git(&sub, &["commit", "-q", "-m", round]);
+            let head = git(&sub, &["rev-parse", "HEAD"]);
+            let files = ["lib".to_string()];
+            let commit = || {
+                if worker {
+                    run_git_commit_for_worker(
+                        &world.worktree,
+                        &files,
+                        "bump lib",
+                        false,
+                        false,
+                        None,
+                        WorkerCommitHooks::Off,
+                    )
+                } else {
+                    crate::api::git_ops::run_git_commit(
+                        &world.worktree,
+                        &files,
+                        "bump lib",
+                        false,
+                        false,
+                    )
+                }
+            };
+            let made = commit();
+            assert!(made.is_ok(), "{round}: {made:?}");
+            let tree = git(&world.worktree, &["ls-tree", "HEAD", "lib"]);
+            assert!(tree.contains(&head), "{round}: {tree} must carry {head}");
+            fs::write(sub.join("code.txt"), "local edit").unwrap();
+            let refused = commit().unwrap_err();
+            assert!(refused.contains("no change in `lib`"), "{refused}");
+        }
     }
 
     #[test]
@@ -1796,6 +2015,7 @@ mod unix {
     /// registration outside `modules`, or the main checkout's modules are refused, for git and
     /// for a delete's judgement alike.
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_gitfile_outside_its_registration_modules_is_refused() {
         let world = world_with_submodule();
         let common = world.root().join(".git");

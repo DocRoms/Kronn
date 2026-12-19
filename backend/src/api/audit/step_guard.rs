@@ -1979,9 +1979,8 @@ mod tests {
         let survivor = AgentsMayStillRun {
             run_id: "r1".into(),
             report: ReapReport {
-                signalled: 0,
                 survivors: vec![4242, 4243],
-                unverified: false,
+                ..Default::default()
             },
         }
         .message();

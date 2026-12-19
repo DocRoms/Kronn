@@ -106,7 +106,7 @@ pub fn real_agents_forbidden() -> bool {
 
 /// Opt-in that lets an integration test start the machine's own OS sandbox
 /// launcher (`sandbox-exec`, `bwrap`): `1`, set by the one who runs those tests
-/// on purpose (CI does). Read only where [`real_sandbox_refusal`] applies.
+/// on purpose (CI does). It also requires it: [`skip_without_real_sandbox`].
 pub const REAL_SANDBOX_ENV: &str = "KRONN_TEST_REAL_SANDBOX";
 
 /// Why the OS sandbox launcher of the machine must not be started, when this is
@@ -123,7 +123,7 @@ pub fn real_sandbox_refusal() -> Option<String> {
     if crate::core::test_mode::on() || !real_agents_forbidden() {
         return None;
     }
-    let opted_in = crate::core::child_env::var(REAL_SANDBOX_ENV).is_ok_and(|value| value == "1");
+    let opted_in = real_sandbox_opted_in();
     (!opted_in).then(|| {
         format!("an integration test does not start the OS sandbox of the machine ({REAL_SANDBOX_ENV}=1 opts in)")
     })
@@ -226,8 +226,8 @@ pub mod real_agent_guard {
     /// The allowance for the calling test, when it is a `live_vault_probe_*`
     /// and [`LIVE_PROBE_GATE`] is `1`; `None` for every other caller. It is
     /// process-wide (the agent is started from tasks and blocking threads the
-    /// probe does not name), so the probes run under `#[serial]` and the gate
-    /// is only ever set for a run narrowed to them.
+    /// probe does not name), so each probe runs alone in a process of its own
+    /// and the gate is only ever set for a run narrowed to them.
     #[cfg(any(test, feature = "test-support"))]
     pub fn allow_live_probe() -> Option<LiveProbeAllowance> {
         let gate = crate::core::child_env::var(LIVE_PROBE_GATE).ok();
@@ -440,6 +440,43 @@ pub fn project_git_cmd() -> std::process::Command {
         "core.fsmonitor=false",
     ]);
     cmd
+}
+
+/// The `(major, minor)` of the git [`git_cmd`] runs (KT-2449). `None`: no answer.
+fn git_release() -> Option<(u32, u32)> {
+    static RELEASE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+    kept_release(&RELEASE, || {
+        let out = git_cmd().arg("--version").output().ok()?;
+        release_of(out.status.success(), &String::from_utf8_lossy(&out.stdout))
+    })
+}
+
+/// The release in `kept`, else the one `ask` gives, kept only once known: a `git --version`
+/// that failed (a spawn error) is asked again instead of standing for the process's life.
+fn kept_release(
+    kept: &std::sync::OnceLock<(u32, u32)>,
+    ask: impl FnOnce() -> Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    if let Some(release) = kept.get() {
+        return Some(*release);
+    }
+    let release = ask()?;
+    Some(*kept.get_or_init(|| release))
+}
+
+/// `(major, minor)` of a successful `git --version`, from its first line
+/// (`git version 2.45.1.windows.1`).
+fn release_of(success: bool, output: &str) -> Option<(u32, u32)> {
+    let line = output.lines().next().filter(|_| success)?.trim();
+    let mut parts = line.strip_prefix("git version ")?.split(['.', ' ']);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// Whether the git Kronn runs reads a worktree registration's relative `gitdir`: from 2.48 on
+/// (KT-2449). An older one takes it for a missing checkout and cannot lock, unlock or remove it.
+/// `None`: the release is unknown, and Kronn leaves the `gitdir` as it is.
+pub fn reads_relative_worktree_links() -> Option<bool> {
+    git_release().map(|release| release >= (2, 48))
 }
 
 /// [`project_git_cmd`] for a checkout an agent may have reconfigured (an audit
@@ -791,6 +828,42 @@ pub fn own_process_group(cmd: &mut std::process::Command) {
     let _ = cmd;
 }
 
+/// SIGKILL to the process group `pgid`, by kill(2) and never through a `kill`
+/// program: procps-ng 4.0 reads `kill -9 -10313` as `kill(-1)`, every process
+/// the backend may signal (KT-2378). Group 0, group 1 and the backend's own
+/// group are refused and logged.
+#[cfg(unix)]
+pub fn kill_group(pgid: u32) {
+    // SAFETY: getpgrp(2) only reads this process's group.
+    let own = unsafe { libc::getpgrp() };
+    let Some(group) = group_to_kill(pgid, own) else {
+        tracing::warn!("Refused to kill process group {pgid}: not a child's own group");
+        return;
+    };
+    // SAFETY: a plain signal to a group checked above.
+    unsafe {
+        libc::kill(-group, libc::SIGKILL);
+    }
+}
+
+/// The group [`kill_group`] may signal: never 0 (the caller's own group),
+/// 1 (every process) nor `own`.
+#[cfg(unix)]
+fn group_to_kill(pgid: u32, own: libc::pid_t) -> Option<libc::pid_t> {
+    libc::pid_t::try_from(pgid)
+        .ok()
+        .filter(|group| *group > 1 && *group != own)
+}
+
+/// `taskkill /T /F` on `pid`: Windows stops a process with every process it
+/// started, as [`kill_group`] does on unix.
+#[cfg(any(windows, test))]
+pub fn taskkill_tree(pid: u32) -> std::process::Command {
+    let mut stop = sync_tool_cmd("taskkill");
+    stop.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    stop
+}
+
 /// Kills the process group `child` leads (see [`own_process_group`]) and reaps it.
 pub fn kill_process_group(child: &mut std::process::Child) {
     #[cfg(unix)]
@@ -945,6 +1018,23 @@ fn rebuild_for_tool(mut command: std::process::Command) -> std::process::Command
     command
 }
 
+/// Whether [`REAL_SANDBOX_ENV`] is `1`.
+pub fn real_sandbox_opted_in() -> bool {
+    crate::core::child_env::var(REAL_SANDBOX_ENV).is_ok_and(|value| value == "1")
+}
+
+/// A test that needs the host's OS sandbox, or a program it runs under it, and
+/// lacks it: skipped, or failed under [`REAL_SANDBOX_ENV`] so that CI never
+/// takes a skip for a proof (KT-2274).
+#[cfg(any(test, feature = "test-support"))]
+#[track_caller]
+pub fn skip_without_real_sandbox(missing: &str) {
+    if real_sandbox_opted_in() {
+        panic!("{REAL_SANDBOX_ENV}=1 requires the host's OS sandbox, but {missing}");
+    }
+    eprintln!("skipped: {missing}");
+}
+
 /// Test support: a committed repository and a program that leaves a marker
 /// when anything runs it, as a filter, hook or monitor an agent declares would.
 #[cfg(any(test, feature = "test-support"))]
@@ -1008,6 +1098,28 @@ pub mod hostile_git {
         (program.to_str().unwrap().to_string(), marker)
     }
 
+    /// Whether the git Kronn runs is `release` or later; an older one skips the test that
+    /// needs it, saying why (KT-2449). A release `git --version` does not give fails the test.
+    pub fn at_least(release: (u32, u32), needs: &str) -> bool {
+        found_at_least(super::git_release(), release, needs)
+    }
+
+    pub(super) fn found_at_least(
+        found: Option<(u32, u32)>,
+        release: (u32, u32),
+        needs: &str,
+    ) -> bool {
+        let (major, minor) = release;
+        let Some(found) = found else {
+            panic!("`git --version` gave no release: {needs} needs git {major}.{minor}");
+        };
+        let new_enough = found >= release;
+        if !new_enough {
+            eprintln!("skipped: {needs} needs git {major}.{minor} or later, found {found:?}");
+        }
+        new_enough
+    }
+
     /// Appends raw bytes to the repository's own configuration.
     pub fn append_config(dir: &Path, bytes: &[u8]) {
         use std::io::Write;
@@ -1023,6 +1135,78 @@ pub mod hostile_git {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// KT-2449 — the release is read from each form `git --version` takes, its first line only,
+    /// and never from a failed run.
+    #[test]
+    fn the_git_release_is_read_from_each_version_line() {
+        for (line, release) in [
+            ("git version 2.47.3\n", Some((2, 47))),
+            ("git version 2.43.0\n", Some((2, 43))),
+            ("git version 2.53.0\n", Some((2, 53))),
+            ("git version 2.48.0.rc0\n", Some((2, 48))),
+            ("git version 2.54.0 (Apple Git-157)", Some((2, 54))),
+            ("git version 2.39.5 (Apple Git-154)\n", Some((2, 39))),
+            ("git version 2.45.1.windows.1", Some((2, 45))),
+            ("git version 2.48.1.vfs.0.0", Some((2, 48))),
+            ("git version 3.0", Some((3, 0))),
+            ("git version 3.0\nextra", Some((3, 0))),
+            ("warning: x\ngit version 2.48.0", None),
+            ("version 2.48.0", None),
+            ("git version two", None),
+            ("", None),
+        ] {
+            assert_eq!(release_of(true, line), release, "{line}");
+        }
+        assert_eq!(release_of(false, "git version 2.48.0\n"), None);
+    }
+
+    /// KT-2449 — a `git --version` that failed is asked again; a known release is kept.
+    #[test]
+    fn an_unknown_git_release_is_asked_again_and_a_known_one_kept() {
+        let kept = std::sync::OnceLock::new();
+        assert_eq!(kept_release(&kept, || None), None);
+        assert_eq!(kept_release(&kept, || Some((2, 53))), Some((2, 53)));
+        assert_eq!(kept_release(&kept, || unreachable!("kept")), Some((2, 53)));
+    }
+
+    /// KT-2449 — a test gated on a git release fails when `git --version` gives none, instead
+    /// of passing without running; an older git skips it.
+    #[test]
+    fn a_git_release_gate_fails_on_an_unknown_release() {
+        use hostile_git::found_at_least;
+        assert!(found_at_least(Some((2, 53)), (2, 45), "reftable"));
+        assert!(!found_at_least(Some((2, 43)), (2, 45), "reftable"));
+        let unknown = std::panic::catch_unwind(|| found_at_least(None, (2, 45), "reftable"));
+        assert!(unknown.is_err());
+    }
+
+    /// KT-2378 — a group kill never reaches group 0 (the backend's own group),
+    /// group 1 (every process) nor the backend's own group by its number.
+    #[cfg(unix)] // process groups are POSIX
+    #[test]
+    fn a_group_kill_refuses_every_group_but_a_childs_own() {
+        let own = 4_242;
+        for refused in [0, 1, 4_242, u32::MAX] {
+            assert_eq!(group_to_kill(refused, own), None, "{refused}");
+        }
+        assert_eq!(group_to_kill(4_243, own), Some(4_243));
+    }
+
+    /// KT-2396 — Windows stops an agent with its whole tree, through the
+    /// program Windows has, never a `kill` it lacks.
+    #[test]
+    fn the_windows_stop_ends_the_whole_tree_with_taskkill() {
+        let stop = taskkill_tree(4_242);
+        let program = std::path::Path::new(stop.get_program())
+            .file_stem()
+            .unwrap();
+        assert!(program.eq_ignore_ascii_case("taskkill"), "{program:?}");
+        assert_eq!(
+            stop.get_args().collect::<Vec<_>>(),
+            ["/PID", "4242", "/T", "/F"]
+        );
+    }
 
     /// KT-1595 round 12: a driver whose name is not UTF-8 is turned off by its
     /// exact bytes; a lossy name would turn off another driver and let it run.
@@ -1684,6 +1868,9 @@ mod tests {
             // take_process_environment_where: the live reads and writes;
             // the test fixtures of the spawn sites (`probe`)
             ("backend/src/core/child_env.rs", 7),
+            // test support only: a test re-run alone in a copy of its binary
+            // (in_own_process_with), and the fixture writer (write_executable)
+            ("backend/src/core/test_mode.rs", 2),
             // test builds only: fixtures
             ("backend/src/lib.rs", 1),
             ("backend/src/layer0.rs", 1),

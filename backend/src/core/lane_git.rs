@@ -506,8 +506,10 @@ fn registration_gitdirs(common_dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, St
 
 /// The refusal of two registrations naming the worktree `named`, with the step that repairs
 /// it (KT-2084): the registration the worktree's own `.git` names is the one in use, the
-/// other is restored for its own worktree when Kronn finds it, else it is the folder to
-/// delete. `named` is looked at only inside the owner's checkout `owner`, through no link.
+/// other is restored for its own worktree when Kronn finds exactly one (KT-2100). Otherwise
+/// the message says why Kronn could not tell, and never to delete a registration without
+/// first checking that no worktree uses it. `named` is looked at only inside the owner's
+/// checkout `owner`, through no link.
 fn same_worktree(owner: &Path, first: &Path, second: &Path, named: &Path) -> String {
     let refusal = format!(
         "the registrations {} and {} both name the worktree {}: git would prune one of them, so \
@@ -521,46 +523,252 @@ fn same_worktree(owner: &Path, first: &Path, second: &Path, named: &Path) -> Str
     let looked_at = plainly_spelled(named)
         && resolve_inside(owner, named).is_some_and(|(real, present)| present && real == named);
     let in_use = |admin: &Path| looked_at && pointer_problem(named, admin).is_none();
+    // Never a plain « delete »: a registration may belong to a worktree Kronn did not find.
+    let delete_only_after = |what: &str| {
+        format!(
+            "Delete {what} only after checking that no worktree's `.git` file names it: \
+             deleting a registration a worktree uses breaks that worktree."
+        )
+    };
     let (kept, stale) = match (in_use(first), in_use(second)) {
         (true, false) => (first, second),
         (false, true) => (second, first),
         _ => {
             return format!(
-                "{refusal} To repair: the `gitdir:` line of {} names the registration to keep; \
-                 delete the other folder. {never}",
-                named.join(".git").display()
+                "{refusal} To repair: the `gitdir:` line of {} names the registration to keep. \
+                 {} {never}",
+                named.join(".git").display(),
+                delete_only_after("the other folder")
             )
         }
     };
+    let stale_shown = stale.display().to_string();
     // The worktree the stale registration belongs to, when it is a checkout of Kronn's that
     // still names it: that record is one line, which the owner writes back by hand.
-    let its_worktree = stale
-        .file_name()
-        .map(|id| owner.join(".kronn").join("worktrees").join(id))
-        .filter(|lane| lane != named)
-        .filter(|lane| {
-            resolve_inside(owner, lane).is_some_and(|(real, present)| present && &real == lane)
-                && pointer_problem(lane, stale).is_none()
-        });
-    match its_worktree {
+    match checkout_naming(owner, stale, named) {
         // No git command: one that repairs a record also rewrites what other records name.
-        Some(lane) => format!(
-            "{refusal} {} is the one {} uses; {} belongs to {}. To repair by hand, replace the \
-             content of the file{}with this single line:{}{never}",
+        Owner::Found(lane) => format!(
+            "{refusal} {} is the one {} uses; {} belongs to {}, the one checkout of \
+             .kronn/worktrees whose `.git` file names it. First check that no worktree outside \
+             .kronn/worktrees (another clone's, a test run's in .kronn/test-runs, or one nested \
+             in a checkout, `<checkout>/.kronn/pr-N`) has a `.git` file naming {}: Kronn does not \
+             look there. Then, to repair by hand, replace the content of the file{}with this \
+             single line:{}{never}",
             kept.display(),
             named.display(),
-            stale.display(),
+            stale_shown,
             lane.display(),
+            stale_shown,
             path_as_data(&stale.join("gitdir")),
             path_as_data(&lane.join(".git"))
         ),
-        None => format!(
-            "{refusal} {} is the one {} uses. To repair, delete the folder {}. {never}",
+        Owner::Ambiguous(lanes) => format!(
+            "{refusal} {} is the one {} uses. {} is named by the `.git` file of several \
+             checkouts, so Kronn cannot tell which one it belongs to:{}{} {never}",
             kept.display(),
             named.display(),
-            stale.display()
+            stale_shown,
+            lanes
+                .iter()
+                .map(|lane| path_as_data(lane).trim_end_matches('\n').to_string())
+                .collect::<String>()
+                + "\n",
+            delete_only_after(&format!("the folder {stale_shown}"))
+        ),
+        Owner::Unknown(why) => format!(
+            "{refusal} {} is the one {} uses. Kronn could not tell which worktree uses {}: \
+             {why}. {} {never}",
+            kept.display(),
+            named.display(),
+            stale_shown,
+            delete_only_after(&format!("the folder {stale_shown}"))
         ),
     }
+}
+
+/// Most checkouts of `<owner>/.kronn/worktrees` looked at for the one a registration is.
+pub const MAX_CHECKOUTS_LOOKED_AT: usize = 512;
+
+/// The worktree a registration belongs to, as far as Kronn can tell.
+#[derive(Debug, PartialEq)]
+enum Owner {
+    /// The one checkout of a complete look at `.kronn/worktrees` whose `.git` names it.
+    Found(PathBuf),
+    /// Several checkouts name it: none is named the owner.
+    Ambiguous(Vec<PathBuf>),
+    /// None was found, and why that does not prove there is none.
+    Unknown(String),
+}
+
+/// Where else a worktree using a registration may be, which Kronn never looks at.
+const LOOKED_AT_ONLY: &str = "Kronn looks only at the checkouts directly in .kronn/worktrees, \
+     never at a test run's (.kronn/test-runs), at one nested in a checkout \
+     (`<checkout>/.kronn/pr-N`), at another clone's or at a worktree made elsewhere, nor at a \
+     checkout reached through a link";
+
+/// Most checkouts a reason names one by one.
+const NAMED_IN_A_REASON: usize = 3;
+
+/// The checkout of `<owner>/.kronn/worktrees`, other than `named`, whose `.git` names the
+/// registration `admin`, plainly and through no link (KT-2100): git gave a lane made before
+/// Kronn checked ids another id (`<name>1`) when its name was taken, so a registration's id
+/// need not be its folder's, and every checkout there is looked at. A checkout another
+/// registration already names is not a candidate: a worker can write its own lane's `.git` to
+/// name any registration. `Found` only when every checkout was looked at and exactly one
+/// candidate names it; any checkout Kronn could not look at makes it `Unknown`, with why.
+fn checkout_naming(owner: &Path, admin: &Path, named: &Path) -> Owner {
+    let root = owner.join(".kronn").join("worktrees");
+    let listed = match crate::core::fs_guard::guarded_list(owner, &root) {
+        Ok(listed) => listed.unwrap_or_default(),
+        Err(error) => {
+            return Owner::Unknown(format!(
+                "the checkouts of{}could not be listed ({}), and {LOOKED_AT_ONLY}",
+                path_as_data(&root),
+                text_as_data(&error.to_string())
+            ))
+        }
+    };
+    if listed.len() > MAX_CHECKOUTS_LOOKED_AT {
+        return Owner::Unknown(format!(
+            "{}holds more than {MAX_CHECKOUTS_LOOKED_AT} checkouts, more than Kronn looks at, \
+             and {LOOKED_AT_ONLY}",
+            path_as_data(&root)
+        ));
+    }
+    let records = match other_records(owner, admin) {
+        Ok(records) => records,
+        Err(why) => return Owner::Unknown(format!("{why}, and {LOOKED_AT_ONLY}")),
+    };
+    let has_own_record = |lane: &Path| {
+        records.iter().any(|(record, content)| {
+            gitdir_names(record, content, lane) || gitdir_resolves_to(owner, record, content, lane)
+        })
+    };
+    let (mut naming, mut owned, mut unread) = (Vec::new(), Vec::new(), Vec::new());
+    for name in listed {
+        let lane = root.join(name);
+        if lane == named {
+            continue;
+        }
+        // Each reason: what is wrong, then the checkout on a line of its own, as data.
+        let mut skip =
+            |why: String| unread.push(format!("{}:{}", text_as_data(&why), path_as_data(&lane)));
+        match std::fs::symlink_metadata(&lane) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                skip("a link".to_string());
+                continue;
+            }
+            // A file is no checkout.
+            Ok(meta) if !meta.is_dir() => continue,
+            Ok(_) => {}
+            Err(error) => {
+                skip(format!("a checkout that cannot be read ({error})"));
+                continue;
+            }
+        }
+        if !resolve_inside(owner, &lane).is_some_and(|(real, present)| present && real == lane) {
+            skip("a checkout reached through a link".to_string());
+            continue;
+        }
+        if std::fs::symlink_metadata(lane.join(".git"))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            skip("a checkout with no `.git`".to_string());
+            continue;
+        }
+        match pointer_names(&lane, admin) {
+            Ok(false) => {}
+            Ok(true) if has_own_record(&lane) => owned.push(lane),
+            Ok(true) => naming.push(lane),
+            Err(why) => skip(why),
+        }
+    }
+    if !unread.is_empty() {
+        let more = unread.len().saturating_sub(NAMED_IN_A_REASON);
+        unread.truncate(NAMED_IN_A_REASON);
+        let more = if more > 0 {
+            format!("and {more} more; ")
+        } else {
+            String::new()
+        };
+        return Owner::Unknown(format!(
+            "Kronn could not look at every checkout of{}{}{more}and {LOOKED_AT_ONLY}",
+            path_as_data(&root),
+            unread.concat()
+        ));
+    }
+    match <[PathBuf; 1]>::try_from(naming) {
+        Ok([lane]) => Owner::Found(lane),
+        Err(naming) if !naming.is_empty() => Owner::Ambiguous(naming),
+        Err(_) if !owned.is_empty() => Owner::Unknown(format!(
+            "the `.git` of each of these checkouts names it, but another registration names \
+             that checkout, so none is taken for the owner:{}and {LOOKED_AT_ONLY}",
+            owned
+                .iter()
+                .map(|lane| path_as_data(lane).trim_end_matches('\n').to_string())
+                .collect::<String>()
+                + "\n"
+        )),
+        Err(_) => Owner::Unknown(format!(
+            "no checkout of{}names it, and {LOOKED_AT_ONLY}",
+            path_as_data(&root)
+        )),
+    }
+}
+
+/// The `gitdir` files of the registrations of `<common>/worktrees` other than `admin`, read
+/// as [`registrations_naming`] reads them. `Err` when the registrations cannot be listed, are
+/// more than Kronn reads, or one has no `gitdir` Kronn can read: which checkout it is cannot
+/// then be told, nor whether a candidate already has a registration of its own.
+fn other_records(owner: &Path, admin: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
+    let Some(registrations) = admin.parent() else {
+        return Err(format!("{}has no parent folder", path_as_data(admin)));
+    };
+    let common_dir = registrations.parent().unwrap_or(owner);
+    let names = crate::core::fs_guard::guarded_list(common_dir, registrations)
+        .map_err(|error| {
+            format!(
+                "the registrations of{}could not be listed ({})",
+                path_as_data(common_dir),
+                text_as_data(&error.to_string())
+            )
+        })?
+        .unwrap_or_default();
+    if names.len() > MAX_REGISTRATIONS {
+        return Err(format!(
+            "{}holds more than {MAX_REGISTRATIONS} registrations, more than Kronn reads",
+            path_as_data(registrations)
+        ));
+    }
+    let mut records = Vec::new();
+    for name in names {
+        let record = registrations.join(name);
+        if record == admin {
+            continue;
+        }
+        match crate::core::fs_guard::guarded_read_head(
+            registrations,
+            &record.join("gitdir"),
+            GITDIR_READ_CAP,
+        ) {
+            Ok(Some(content)) => records.push((record, content)),
+            // Which checkout it is cannot be read: it may be the one a candidate has.
+            Ok(None) => {
+                return Err(format!(
+                    "the registration{}has no `gitdir` file",
+                    path_as_data(&record)
+                ))
+            }
+            Err(error) => {
+                return Err(format!(
+                    "the registration{}could not be read ({})",
+                    path_as_data(&record),
+                    text_as_data(&error.to_string())
+                ))
+            }
+        }
+    }
+    Ok(records)
 }
 
 /// `path` in single quotes for a command a message prints, only when it is plainly spelled
@@ -575,15 +783,20 @@ pub fn quoted_for_command(path: &Path) -> Option<String> {
 /// `path` on a line of its own in a message, as data: its control characters are escaped,
 /// so no part of it reads as another line or as a command.
 pub fn path_as_data(path: &Path) -> String {
+    format!("\n    {}\n", text_as_data(&path.to_string_lossy()))
+}
+
+/// `text` with its control characters escaped: within a line of a message, it reads as data.
+pub fn text_as_data(text: &str) -> String {
     let mut shown = String::new();
-    for c in path.to_string_lossy().chars() {
+    for c in text.chars() {
         if c.is_control() {
             shown.extend(c.escape_default());
         } else {
             shown.push(c);
         }
     }
-    format!("\n    {shown}\n")
+    shown
 }
 
 /// The path a registration's `gitdir` names as git compares two of them when it prunes
@@ -744,6 +957,66 @@ pub fn registration_gitdir(root: &Path, admin: &Path) -> Option<String> {
         Some(path) => path.to_string(),
         None => text,
     })
+}
+
+/// KT-2449 — the relative `gitdir` of the registration `admin` (`<common>/worktrees/<id>`)
+/// rewritten as git writes it, absolute, unless `reads_relative`: git before 2.48 finds no
+/// worktree at a relative one. Only a `gitdir` spelling `<checkout>/.git` from `admin`, `checkout`
+/// reached through no link, is rewritten, to that same path. It is read and written below
+/// `<common>` through no link, and only if it still holds what was read. `Ok(true)`: rewritten;
+/// `Ok(false)`: nothing to do; `Err`: the `gitdir` is left as it is.
+pub fn make_back_reference_absolute(
+    admin: &Path,
+    checkout: &Path,
+    reads_relative: bool,
+) -> Result<bool, String> {
+    if reads_relative {
+        return Ok(false);
+    }
+    let kept = |why: String| {
+        format!(
+            "{} keeps its `gitdir`, which git before 2.48 may not read: {why}",
+            admin.display()
+        )
+    };
+    let common = admin
+        .parent()
+        .filter(|parent| parent.file_name() == Some(std::ffi::OsStr::new("worktrees")))
+        .and_then(Path::parent)
+        .filter(|_| admin.file_name().is_some())
+        .ok_or_else(|| kept("not a registration of a git directory".into()))?;
+    let gitdir = admin.join("gitdir");
+    let observed = crate::core::fs_guard::guarded_read_head(common, &gitdir, GITDIR_READ_CAP + 1)
+        .map_err(|error| kept(format!("it cannot be read ({error})")))?
+        .ok_or_else(|| kept("it is missing".into()))?;
+    let text = std::str::from_utf8(&observed).unwrap_or_default();
+    if Path::new(text.strip_suffix('\n').unwrap_or(text)).is_absolute() {
+        return Ok(false);
+    }
+    if observed.len() as u64 > GITDIR_READ_CAP || !gitdir_names(admin, &observed, checkout) {
+        return Err(kept(format!("it does not name {}", path_as_data(checkout))));
+    }
+    let checkout = without_verbatim_prefix(checkout.to_path_buf());
+    if checkout.canonicalize().map(without_verbatim_prefix).ok() != Some(checkout.clone()) {
+        let through = format!("{} is reached through a link", path_as_data(&checkout));
+        return Err(kept(through));
+    }
+    let dot_git = as_git_writes(&checkout.join(".git"))
+        .ok_or_else(|| kept(format!("{} is not UTF-8", path_as_data(&checkout))))?;
+    crate::core::fs_guard::guarded_replace_if_unchanged_keeping_mode(
+        common,
+        &gitdir,
+        &format!("{dot_git}\n"),
+        &observed,
+    )
+    .map(|()| true)
+    .map_err(kept)
+}
+
+/// `path` as git writes it in a `gitdir` file, `/` between names; `None` when it is not UTF-8:
+/// a lossy spelling would name another place (KT-2449).
+fn as_git_writes(path: &Path) -> Option<String> {
+    Some(path.to_str()?.replace('\\', "/"))
 }
 
 /// Whether the `gitdir` file `content` of the registration `admin` names `<work_dir>/.git` as
@@ -1369,6 +1642,63 @@ pub fn pointer_problem(work_dir: &Path, git_dir: &Path) -> Option<String> {
         .and_then(|path| path.to_str().map(|path| same_spelling(path, git_dir)))
         .unwrap_or(false);
     (!names_it).then(|| format!("points at `{target}`"))
+}
+
+/// Whether the `.git` pointer of `work_dir` names the git directory `git_dir`, read as
+/// [`pointer_problem`] reads it (KT-2100). A path spelled otherwise names it when it is the
+/// same directory on disk, links followed: git follows them (a symlinked parent, `/tmp` for
+/// `/private/tmp` on macOS). `Ok(false)`: `work_dir` has no `.git`, or a single `gitdir:` line
+/// in a form Kronn reads naming another directory. `Err` says why Kronn cannot tell (a link,
+/// a `.git` too large or not one `gitdir:` line, a form Kronn does not read, a path that
+/// cannot be resolved).
+pub fn pointer_names(work_dir: &Path, git_dir: &Path) -> Result<bool, String> {
+    let dot_git = work_dir.join(".git");
+    match std::fs::symlink_metadata(&dot_git) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("its `.git` cannot be read ({error})")),
+        Ok(_) => {}
+    }
+    let text = read_capped_text(work_dir, &dot_git, POINTER_READ_CAP)
+        .map_err(|why| format!("its `.git` {why}"))?;
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let target = lines
+        .next()
+        .and_then(|line| line.strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|_| lines.next().is_none())
+        .ok_or_else(|| "its `.git` is not a single `gitdir:` line".to_string())?;
+    let named = pointer_target(work_dir, target)
+        .and_then(|path| path.to_str().map(str::to_string))
+        .ok_or_else(|| format!("its `.git` names `{target}`, a form Kronn does not read"))?;
+    if same_spelling(&named, git_dir) {
+        return Ok(true);
+    }
+    same_directory(Path::new(&named), git_dir)
+        .map_err(|why| format!("its `.git` names `{target}`, and {why}"))
+}
+
+/// Whether `a` and `b` are one directory on disk, links followed (KT-2100). `Err` when
+/// either cannot be resolved: nothing then proves they differ.
+fn same_directory(a: &Path, b: &Path) -> Result<bool, String> {
+    let resolved = |path: &Path| {
+        std::fs::metadata(path)
+            .map_err(|error| format!("{} cannot be resolved ({error})", path.display()))
+    };
+    let (meta_a, meta_b) = (resolved(a)?, resolved(b)?);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(meta_a.dev() == meta_b.dev() && meta_a.ino() == meta_b.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta_a, meta_b);
+        let canonical = |path: &Path| {
+            path.canonicalize()
+                .map_err(|error| format!("{} cannot be resolved ({error})", path.display()))
+        };
+        Ok(canonical(a)? == canonical(b)?)
+    }
 }
 
 /// The id of the registration the `.git` pointer of the worktree `work_dir` names: the last
@@ -2792,6 +3122,18 @@ mod refusal_log_tests {
     use super::*;
     use crate::core::cmd::hostile_git::{git as fixture_git, managed_worktree, repo};
 
+    /// KT-2449 — a back-reference is never spelled lossily: a path that is not UTF-8 is not
+    /// written at all.
+    #[cfg(unix)] // builds a non-UTF-8 name through std::os::unix's OsStrExt
+    #[test]
+    fn a_back_reference_to_a_path_that_is_not_utf8_is_never_spelled() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = Path::new(std::ffi::OsStr::from_bytes(b"/repo/\xff/wt/.git"));
+        assert_eq!(as_git_writes(raw), None);
+        let plain = as_git_writes(Path::new("/repo/wt/.git"));
+        assert_eq!(plain.as_deref(), Some("/repo/wt/.git"));
+    }
+
     /// KT-2278: a scan asks once per file, so a refusal warns once per path and reason;
     /// another reason, or another path, warns at once.
     #[test]
@@ -3313,6 +3655,7 @@ mod refusal_log_tests {
     /// KT-2278 rounds 11-12: `start`, the registry readers and the Snapshot act on the walk's
     /// own resolution, never a second one: a resolver that answers otherwise than the disk.
     #[test]
+    #[serial_test::parallel]
     fn the_walk_s_resolution_is_the_one_start_and_the_readers_use() {
         let main = repo();
         let lane = managed_worktree(main.path());

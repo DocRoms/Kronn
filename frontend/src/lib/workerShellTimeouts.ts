@@ -11,7 +11,7 @@ export const MAX_BASH_TIMEOUT_MIN = 240;
 /** Out-of-the-box defaults, mirrored from `DEFAULT_BASH_DEFAULT_TIMEOUT_MIN` and
  *  `DEFAULT_BASH_MAX_TIMEOUT_MIN`. */
 export const DEFAULT_BASH_DEFAULT_TIMEOUT_MIN = 15;
-export const DEFAULT_BASH_MAX_TIMEOUT_MIN = 60;
+export const DEFAULT_BASH_MAX_TIMEOUT_MIN = 20;
 
 /** Whether a command allowed `maxMin` minutes can finish inside a generation
  *  limited to `generationMin` minutes. */

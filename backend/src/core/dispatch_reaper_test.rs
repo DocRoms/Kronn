@@ -449,6 +449,7 @@ fn a_run_is_reaped_under_its_current_and_its_former_tag() {
             signalled: 1,
             survivors: vec![42],
             unverified: tag == legacy_audit_run_tag("run-1"),
+            ..Default::default()
         }
     };
     let report = reap_audit_run("run-1", &reap);
@@ -516,19 +517,64 @@ fn a_hidden_process_blinds_the_reap_only_when_it_may_be_the_runs() {
     ];
     let targets = run_processes(&rows, backend);
     assert_eq!(pids(&targets), vec![10, 14]);
-    assert_eq!(hidden_kin(&rows, &targets, backend, false), 3);
+    // 11 and 13 descend from the run; 31 is the backend's, outside the run.
+    assert_eq!(hidden_kin(&rows, &targets, backend, false), (2, 1));
     let table = ProcessTable {
         rows: rows.to_vec(),
         unreadable: 1,
         restricted: false,
     };
-    assert_eq!(table.unverifiable(&targets, backend), 4);
+    assert_eq!(table.unverifiable(&targets, backend), (3, 1));
 
     let strangers = [row(5, 1, 5, false), hidden(6, 5, 5), hidden(7, 1, 7)];
-    assert_eq!(hidden_kin(&strangers, &[], backend, false), 0);
+    assert_eq!(hidden_kin(&strangers, &[], backend, false), (0, 0));
+    // KT-2118 — a hidden daemon of the run re-parented to init once its agent
+    // is killed is told from a user's own (7) by nothing: it is not counted.
+    let orphaned = [row(backend, 1, backend, false), hidden(15, 1, backend)];
+    assert_eq!(hidden_kin(&orphaned, &[], backend, false), (0, 0));
     // A restricted `/proc` hides the backend's own environment: none is ruled out.
-    assert_eq!(hidden_kin(&strangers, &[], backend, true), 2);
+    assert_eq!(hidden_kin(&strangers, &[], backend, true), (2, 0));
     // A parent chain that loops (pids reused mid-scan) ends.
     let looped = [hidden(40, 41, 40), row(41, 40, 41, false)];
-    assert_eq!(hidden_kin(&looped, &[], backend, false), 0);
+    assert_eq!(hidden_kin(&looped, &[], backend, false), (0, 0));
+}
+
+/// KT-2118 — a reap left unverified only by hidden children of the backend
+/// outside the run says so; any cause tied to the run, in any round, does not.
+#[test]
+fn only_hidden_backend_children_outside_the_run_are_said_apart() {
+    let mut report = ReapReport::default();
+    report.note_unverifiable(0, 0);
+    assert_eq!(report, ReapReport::default());
+    report.note_unverifiable(0, 2);
+    assert!(report.unverified && report.unverified_beside_run);
+    report.note_unverifiable(1, 0);
+    assert!(report.unverified && !report.unverified_beside_run);
+    report.note_unverifiable(0, 1);
+    assert!(
+        !report.unverified_beside_run,
+        "a run cause is never forgotten"
+    );
+
+    let beside = ReapReport {
+        unverified: true,
+        unverified_beside_run: true,
+        ..Default::default()
+    };
+    let blind = ReapReport {
+        unverified: true,
+        ..Default::default()
+    };
+    assert!(
+        beside
+            .clone()
+            .merged(ReapReport::default())
+            .unverified_beside_run
+    );
+    assert!(
+        ReapReport::default()
+            .merged(beside.clone())
+            .unverified_beside_run
+    );
+    assert!(!beside.merged(blind).unverified_beside_run);
 }

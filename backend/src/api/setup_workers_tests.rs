@@ -94,6 +94,15 @@ async fn workers_config_round_trips_an_integer_unlimited_and_refuses_invalid() {
             "{label}: a refused value leaves the saved one"
         );
     }
+
+    // KT-2335 — a refused commit identity names its kind for the interface.
+    let mut half = workers(8, false);
+    half.commit.name = Some("Bot".into());
+    let (status, body) =
+        workers_reply(save_workers_config(State(state.clone()), Json(half)).await).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error_code"], "commit_identity_incomplete");
+    assert!(state.config.read().await.workers.commit.is_default());
 }
 
 /// A config.toml written before KT-1345 has no `[workers]`: it loads with the
@@ -317,7 +326,7 @@ fn the_heavy_output_threshold_defaults_and_is_bounded() {
     }
 }
 
-/// KT-1718 — a Claude task worker's shell limits: 15 minutes by default and 60 at
+/// KT-1718 — a Claude task worker's shell limits: 15 minutes by default and 20 at
 /// most (Claude Code's own cap is 10), an older `[workers]` table keeps them, the
 /// Settings form cannot persist a default above the maximum or a maximum above
 /// the largest generation limit, and a hand-edited value is clamped at spawn.
@@ -325,11 +334,13 @@ fn the_heavy_output_threshold_defaults_and_is_bounded() {
 fn the_bash_timeouts_default_are_bounded_and_clamped_at_spawn() {
     let defaults = WorkersConfig::default();
     assert_eq!(defaults.bash_default_timeout_min, 15);
-    assert_eq!(defaults.bash_max_timeout_min, 60);
-    assert_eq!(defaults.effective_bash_timeouts_ms(), (900_000, 3_600_000));
+    assert_eq!(defaults.bash_max_timeout_min, 20);
+    assert_eq!(defaults.effective_bash_timeouts_ms(), (900_000, 1_200_000));
+    // KT-2335 — a fresh install's command cap ends before its generation limit.
+    assert!(defaults.bash_max_timeout_min < crate::models::DEFAULT_AGENT_GLOBAL_TIMEOUT_MIN);
     let partial: WorkersConfig = toml::from_str("review_rounds_unlimited = true").unwrap();
     assert_eq!(partial.bash_default_timeout_min, 15);
-    assert_eq!(partial.bash_max_timeout_min, 60);
+    assert_eq!(partial.bash_max_timeout_min, 20);
     for (default, max, valid) in [
         (15, 60, true),
         (1, 1, true),

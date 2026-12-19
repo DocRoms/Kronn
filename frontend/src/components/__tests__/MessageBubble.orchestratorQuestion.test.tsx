@@ -105,7 +105,7 @@ describe('orchestrator decision cards (KT-1433)', () => {
     }
     const hint = await screen.findByTestId('disc-question-trust-hint');
     expect(card).toContainElement(hint);
-    expect(hint).toHaveTextContent(/Niveaux de confiance/);
+    expect(hint).toHaveTextContent(/Réglages › Sécurité › Accès par défaut/);
     const link = screen.getByTestId('disc-question-trust-link');
     expect(link.getAttribute('href')).toBe('/config/security#settings-trust');
   });

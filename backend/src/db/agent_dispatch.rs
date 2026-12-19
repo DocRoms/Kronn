@@ -1556,6 +1556,25 @@ pub fn apply_watchdog_stall(conn: &Connection, id: &str) -> Result<WatchdogTrans
     })
 }
 
+/// KT-2118 — a dead dispatch whose processes Kronn cannot prove gone is
+/// escalated, never requeued beside them.
+pub fn escalate_watchdog_stall(conn: &Connection, id: &str) -> Result<WatchdogTransition> {
+    let now = Utc::now().to_rfc3339();
+    let escalated = conn.execute(
+        "UPDATE agent_dispatch_jobs
+         SET status = 'Failed', completed_at = ?2, updated_at = ?2,
+             last_error = 'watchdog_stall_processes_left',
+             failure_kind = 'dispatch_stalled'
+         WHERE id = ?1 AND status = 'Running' AND failure_kind IS NULL",
+        params![id, now],
+    )?;
+    Ok(if escalated > 0 {
+        WatchdogTransition::Escalated
+    } else {
+        WatchdogTransition::Unchanged
+    })
+}
+
 fn set_terminal(
     conn: &Connection,
     id: &str,
@@ -3432,6 +3451,7 @@ mod tests {
             reply_to_message_id: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
         }
     }
@@ -3450,6 +3470,7 @@ mod tests {
                     job_id: &job_id,
                     agent_override: None,
                     dedupe_key: None,
+                    connection_id: None,
                 }],
                 None,
             )

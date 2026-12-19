@@ -7,6 +7,7 @@
 // its leading control, meta and actions to this one (`SidePanelHeaderSlot`).
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode, RefObject } from 'react';
+import { useWidePanel } from '../lib/widePanel';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { BREAKPOINTS } from '../styles/designTokens';
 import { Drawer } from './ui/Drawer';
@@ -109,6 +110,11 @@ export function SidePanelShell({
     [leadingTarget, metaTarget, actionsTarget],
   );
 
+  // A normal drawer can leave as little room as a widened one on a tablet.
+  // Fold the collection to its rail until it fits again or the reader reopens it.
+  const [crowded, setCrowded] = useState(false);
+  useWidePanel(autoId, !modal && crowded);
+
   // Beside the page the panel takes its own column: the app shell pads its end
   // edge by this width, so nothing of the page lies under it (modal: nothing).
   useLayoutEffect(() => {
@@ -118,12 +124,16 @@ export function SidePanelShell({
     const owner = {};
     const measure = () => {
       dockedWidthOwner = owner;
-      root.style.setProperty(DOCKED_WIDTH_VAR, `${node.getBoundingClientRect().width}px`);
+      const width = node.getBoundingClientRect().width;
+      root.style.setProperty(DOCKED_WIDTH_VAR, `${width}px`);
+      setCrowded(width > 0 && window.innerWidth - width < BREAKPOINTS.sm);
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     observer?.observe(node);
+    window.addEventListener('resize', measure);
     return () => {
+      window.removeEventListener('resize', measure);
       observer?.disconnect();
       if (dockedWidthOwner !== owner) return;
       dockedWidthOwner = null;
