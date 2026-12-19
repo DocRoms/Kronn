@@ -131,6 +131,21 @@ describe.each(LOCALES)('the room access panel in %s (KT-2451)', locale => {
     expect(plan.textContent).toContain(words.everyProject);
   });
 
+  // KT-2542 — « accordé par human » showed the stored English actor.
+  it('names who granted and revoked as the interface does, a pseudo as written', async () => {
+    api.scope.mockResolvedValue(scope({ grants: [
+      grant({ id: 'g-human', granted_by: 'human' }),
+      grant({ id: 'g-level', project_id: 'p3', project_name: 'infra', granted_by: 'trust level full' }),
+      grant({ id: 'g-old', project_id: 'p4', project_name: 'docs', granted_by: 'romu', revoked_by: 'human', revoked_at: '2026-10-16T11:00:00Z' }),
+    ] }));
+    renderSection();
+    const human = await screen.findByTestId('disc-scope-grant-g-human');
+    expect(human.textContent).toContain(t('disc.humanAuthor'));
+    expect(screen.getByTestId('disc-scope-grant-g-level').textContent).toContain(t('trust.level.full'));
+    expect(document.body.textContent).not.toContain('trust level');
+    if (locale === 'fr') expect(document.body.textContent).not.toMatch(/\bhuman\b/);
+  });
+
   it('names no Lecture line when every agent only reads it', async () => {
     api.scope.mockResolvedValue(scope({
       grants: [grant({ id: 'g-read', access: 'read' })],

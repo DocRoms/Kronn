@@ -3150,6 +3150,7 @@ const es: TranslationDict = {
   'disc.scopeNote.requestedCode': 'Permiso de escritura solicitado',
   'disc.scopeNote.waiting': 'a la espera de una persona',
   'disc.scopeNote.quoted': '«{0}»',
+  'disc.scopeNote.anyLevel': 'un nivel de acceso',
   'disc.scopeGranted': 'Acceso concedido',
   'disc.scopeDeclined': 'Solicitud rechazada',
   'disc.scopeRevoked': 'Acceso revocado',

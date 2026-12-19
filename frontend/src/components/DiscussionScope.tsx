@@ -9,6 +9,7 @@ import { discussions as discussionsApi } from '../lib/api';
 import { userError } from '../lib/userError';
 import { useT } from '../lib/I18nContext';
 import { formatResourceDate } from '../lib/formatResourceDate';
+import { scopeActorName } from '../lib/scopeNote';
 import { AGENT_LABELS } from '../lib/constants';
 import { ACCESS_LEVEL_ANCHOR, settingsSectionPath } from '../lib/routes';
 import { ACCESS_LEVEL_CHANGED, accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
@@ -239,7 +240,7 @@ function GrantLine({
         <StatusBadge tone={grant.access === 'read' ? 'neutral' : 'warning'}>{accessLabel(t, grant.access)}</StatusBadge>
       </span>
       <span className="disc-scope-meta">
-        {t('disc.scopeGrantedBy', grant.granted_by, formatResourceDate(grant.granted_at, locale))}
+        {t('disc.scopeGrantedBy', scopeActorName(t, grant.granted_by), formatResourceDate(grant.granted_at, locale))}
       </span>
       <Button
         variant="ghost"
@@ -317,7 +318,7 @@ function Journal({ revoked, projects, t }: { revoked: DiscussionProjectGrant[]; 
           <li key={grant.id}>
             {grantLabel(t, projects, grant)}
             {' · '}{accessLabel(t, grant.access)}{' · '}
-            {t('disc.scopeRevokedBy', grant.revoked_by ?? '?', grant.revoked_at ? formatResourceDate(grant.revoked_at, locale) : '?')}
+            {t('disc.scopeRevokedBy', grant.revoked_by ? scopeActorName(t, grant.revoked_by) : '?', grant.revoked_at ? formatResourceDate(grant.revoked_at, locale) : '?')}
           </li>
         ))}
       </ul>

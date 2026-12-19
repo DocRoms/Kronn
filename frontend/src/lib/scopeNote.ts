@@ -57,6 +57,14 @@ function actorOf(text: string): ScopeActor | null {
   return level ? { kind: 'level', level: level[1] } : { kind: 'name', name: text };
 }
 
+/** Who granted or revoked, as the interface names it; a person's pseudo stays as written. */
+export function scopeActorName(t: (key: string) => string, text: string): string {
+  const actor = actorOf(text);
+  if (actor?.kind === 'human') return t('disc.humanAuthor');
+  if (actor?.kind !== 'level') return text;
+  return actor.level ? t(`trust.level.${actor.level}`) : t('disc.scopeNote.anyLevel');
+}
+
 function targetOf(text: string): ScopeTarget | null {
   if (text === 'every project') return { kind: 'all' };
   if (text === 'the general resources (seen by every project)') return { kind: 'general' };

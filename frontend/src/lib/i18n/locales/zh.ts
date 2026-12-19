@@ -3134,6 +3134,7 @@ const zh: TranslationDict = {
   "disc.scopeNote.requestedCode": "已请求写入权限",
   "disc.scopeNote.waiting": "等待人工处理",
   "disc.scopeNote.quoted": "“{0}”",
+  "disc.scopeNote.anyLevel": "访问级别",
   "disc.scopeGranted": "已授予访问权限",
   "disc.scopeDeclined": "请求已拒绝",
   "disc.scopeRevoked": "访问权限已撤销",
