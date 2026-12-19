@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::cmd::skip_without_real_sandbox;
 use crate::core::task_worker_sandbox::Mechanism;
 use serial_test::serial;
 use std::path::Path;
@@ -17,7 +18,7 @@ fn probe(program: &str, args: &[&str], cwd: &Path) -> ProbeCommand {
 
 #[test]
 fn the_seatbelt_profile_allows_by_default_and_closes_only_the_data_dir() {
-    let profile = seatbelt_profile(&[PathBuf::from("/data/kronn")]);
+    let profile = seatbelt_profile(&[PathBuf::from("/data/kronn")]).unwrap();
     assert!(profile.starts_with("(version 1)\n(allow default)\n"));
     assert!(profile.contains("(deny file-read* file-write*\n  (subpath \"/data/kronn\")\n)"));
     // The deny comes after the allow: the last matching rule wins.
@@ -31,7 +32,7 @@ fn the_seatbelt_profile_allows_by_default_and_closes_only_the_data_dir() {
 
 #[test]
 fn the_profile_escapes_the_path() {
-    let profile = seatbelt_profile(&[PathBuf::from("/d/\"x\"")]);
+    let profile = seatbelt_profile(&[PathBuf::from("/d/\"x\"")]).unwrap();
     assert!(profile.contains("\"/d/\\\"x\\\"\""));
 }
 
@@ -50,8 +51,11 @@ fn bubblewrap_hides_the_resolved_data_dir_when_it_is_given_through_a_symlink() {
     let resolved = real_path(&real).to_string_lossy().into_owned();
 
     for given in [vec![link.clone()], vec![link.clone(), real.clone()]] {
-        assert_eq!(bubblewrap_mount_points(&given), vec![resolved.clone()]);
-        let args = bubblewrap_args(&given);
+        assert_eq!(
+            bubblewrap_mount_points(&given).unwrap(),
+            vec![resolved.clone()]
+        );
+        let args = bubblewrap_args(&given).unwrap();
         let mounts: Vec<&String> = args
             .iter()
             .enumerate()
@@ -62,7 +66,8 @@ fn bubblewrap_hides_the_resolved_data_dir_when_it_is_given_through_a_symlink() {
     }
 
     // The worker sandbox's own `hiding` goes through the same resolution.
-    let worker_args = crate::core::task_worker_sandbox::bubblewrap_args_hiding(&[], None, &[link]);
+    let worker_args =
+        crate::core::task_worker_sandbox::bubblewrap_args_hiding(&[], None, &[link]).unwrap();
     let at = worker_args.iter().position(|a| *a == resolved).unwrap();
     assert_eq!(worker_args[at - 1], "--tmpfs", "{worker_args:?}");
     assert_eq!(worker_args.iter().filter(|a| **a == resolved).count(), 1);
@@ -98,14 +103,18 @@ fn the_worker_sandbox_hides_the_data_dir_inside_the_options_before_the_command()
             Some(Path::new("/var/run/docker.sock")),
         ),
     ] {
-        let hiding = bubblewrap_args_hiding(&writable, socket, &hidden);
+        let hiding = bubblewrap_args_hiding(&writable, socket, &hidden).unwrap();
         let found = mounts(&hiding);
         assert_eq!(found.len(), 1, "{hiding:?}");
         // Taking the two mount tokens out gives back the list without hiding,
         // byte for byte: no option was split.
         let mut rest = hiding.clone();
         rest.drain(found[0]..found[0] + 2);
-        assert_eq!(rest, bubblewrap_args_with(&writable, socket), "{hiding:?}");
+        assert_eq!(
+            rest,
+            bubblewrap_args_with(&writable, socket).unwrap(),
+            "{hiding:?}"
+        );
         // On top of every bind, before the namespace flags and the sentinel.
         assert!(hiding
             .iter()
@@ -131,7 +140,7 @@ fn the_worker_sandbox_hides_the_data_dir_inside_the_options_before_the_command()
         &["--", "--tmpfs", "--unshare-net"],
         Path::new("/work"),
     );
-    let confined = confine(Mechanism::Bubblewrap, &policy, &command);
+    let confined = confine(Mechanism::Bubblewrap, &policy, &command).unwrap();
     let sentinel = confined.args.iter().position(|a| a == "--").unwrap();
     assert_eq!(
         &confined.args[sentinel + 1..],
@@ -144,7 +153,8 @@ fn the_worker_sandbox_hides_the_data_dir_inside_the_options_before_the_command()
 #[test]
 fn bubblewrap_replaces_the_data_dir_by_an_empty_tmpfs_and_keeps_the_host_network() {
     let dir = tempfile::tempdir().unwrap();
-    let args = bubblewrap_args(&[dir.path().to_path_buf(), PathBuf::from("/does/not/exist")]);
+    let args =
+        bubblewrap_args(&[dir.path().to_path_buf(), PathBuf::from("/does/not/exist")]).unwrap();
     let at = |needle: &str| args.iter().position(|a| a == needle);
     let tmpfs = at("--tmpfs").expect("a tmpfs hides the data dir");
     assert_eq!(args[tmpfs + 1], real_path(dir.path()).to_string_lossy());
@@ -174,14 +184,16 @@ fn bubblewrap_replaces_the_data_dir_by_an_empty_tmpfs_and_keeps_the_host_network
 #[test]
 fn a_wrapped_command_is_the_launcher_then_the_profile_then_the_program() {
     let confinement = LevelConfinement::with(Mechanism::Seatbelt, vec![PathBuf::from("/d")]);
-    let (program, args) = confinement.wrap("gh", &["pr".into(), "list".into()]);
+    let (program, args) = confinement
+        .wrap("gh", &["pr".into(), "list".into()])
+        .unwrap();
     assert_eq!(program, "/usr/bin/sandbox-exec");
     assert_eq!(args[0], "-p");
-    assert_eq!(args[1], seatbelt_profile(&[PathBuf::from("/d")]));
+    assert_eq!(args[1], seatbelt_profile(&[PathBuf::from("/d")]).unwrap());
     assert_eq!(&args[2..], ["gh", "pr", "list"]);
 
     let confinement = LevelConfinement::with(Mechanism::Bubblewrap, vec![]);
-    let (program, args) = confinement.wrap("gh", &["pr".into()]);
+    let (program, args) = confinement.wrap("gh", &["pr".into()]).unwrap();
     assert_eq!(program, "bwrap");
     assert_eq!(&args[args.len() - 3..], ["--", "gh", "pr"]);
 }
@@ -338,13 +350,14 @@ fn a_docker_volume_written_with_a_tilde_a_variable_or_a_relative_link_is_caught(
 // ── the real sandbox ────────────────────────────────────────────────────────
 // Applied for real where the host allows it (macOS locally, Linux in CI); a
 // host that cannot apply a sandbox, or that is inside another one (macOS
-// refuses a nested Seatbelt), skips with a line on stderr.
+// refuses a nested Seatbelt), skips with a line on stderr, and fails instead
+// under KRONN_TEST_REAL_SANDBOX=1 (KT-2274).
 
 fn real_confinement(protected: Vec<PathBuf>) -> Option<LevelConfinement> {
     match Mechanism::usable_on_host() {
         Ok(mechanism) => Some(LevelConfinement::with(mechanism, protected)),
         Err(reason) => {
-            eprintln!("skipped: no sandbox can be applied here ({reason})");
+            skip_without_real_sandbox(&format!("no sandbox can be applied here ({reason})"));
             None
         }
     }
@@ -355,21 +368,62 @@ const CLONE: &str = "import ctypes, sys; libc = ctypes.CDLL(None, use_errno=True
                      sys.exit(libc.clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) != 0)";
 
 async fn succeeds(confinement: Option<&LevelConfinement>, program: &str, args: &[&str]) -> bool {
+    run(confinement, program, args).await.0
+}
+
+/// Printed inside the sandbox before the command: its absence means the
+/// launcher failed to start or set up, which is never a denial (KT-2274).
+const STARTED: &str = "kronn-sandbox-started\n";
+
+/// Whether `program args` succeeded, and its stdout. Under a confinement, a
+/// launcher that never reached the command fails the test with its stderr.
+pub(crate) async fn run(
+    confinement: Option<&LevelConfinement>,
+    program: &str,
+    args: &[&str],
+) -> (bool, String) {
     let cwd = std::env::temp_dir();
-    let probe = probe(program, args, &cwd);
-    let mut command = match confinement {
-        Some(confinement) => confinement.command(&probe, ChildRoute::QuickExec),
-        None => {
-            let mut command = crate::core::cmd::async_cmd(program, ChildRoute::QuickExec);
-            command.args(&probe.args).current_dir(&cwd);
-            command
-        }
+    let Some(confinement) = confinement else {
+        let mut command = crate::core::cmd::async_cmd(program, ChildRoute::QuickExec);
+        command
+            .args(args)
+            .current_dir(&cwd)
+            .stdin(std::process::Stdio::null());
+        return match command.output().await {
+            Ok(out) => (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+            ),
+            Err(_) => (false, String::new()),
+        };
     };
-    command
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .stdin(std::process::Stdio::null());
-    command.status().await.map(|s| s.success()).unwrap_or(false)
+    let script = format!("printf '{}'; exec \"$@\"", STARTED.replace('\n', "\\n"));
+    let mut wrapped = vec!["-c", &script, "sh", program];
+    wrapped.extend_from_slice(args);
+    let probe = probe("sh", &wrapped, &cwd);
+    let mut command = confinement.command(&probe, ChildRoute::QuickExec).unwrap();
+    command.stdin(std::process::Stdio::null());
+    let out = command
+        .output()
+        .await
+        .unwrap_or_else(|error| panic!("the sandbox launcher did not start: {error}"));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    match stdout.strip_prefix(STARTED) {
+        Some(rest) => (out.status.success(), rest.to_string()),
+        None => panic!(
+            "the sandbox never started `{program}` ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    }
+}
+
+/// A file outside any protected directory, for the controls inside a sandbox.
+fn harmless_file() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = real_path(dir.path()).join("README");
+    std::fs::write(&file, "hello").unwrap();
+    (dir, file)
 }
 
 /// A data dir shaped like Kronn's, with the files a command must not read.
@@ -398,6 +452,11 @@ async fn a_level_approved_line_cannot_read_the_encryption_key_or_the_database() 
     else {
         return;
     };
+    let (_dir, harmless) = harmless_file();
+    assert!(
+        succeeds(Some(&confinement), "cat", &[&harmless.to_string_lossy()]).await,
+        "control: a file outside the data dir is read inside the sandbox"
+    );
     for name in [
         "encryption_key",
         "kronn.db",
@@ -428,9 +487,9 @@ async fn a_level_approved_line_cannot_read_the_encryption_key_or_the_database() 
 #[serial]
 async fn a_level_approved_line_cannot_walk_around_the_tmpfs_through_proc() {
     let data = fake_data_dir();
-    if !matches!(Mechanism::usable_on_host(), Ok(Mechanism::Bubblewrap)) {
-        eprintln!("skipped: no bubblewrap can be applied here");
-        return;
+    if let Err(reason) = Mechanism::usable_on_host() {
+        let missing = format!("no bubblewrap can be applied here ({reason})");
+        return skip_without_real_sandbox(&missing);
     }
     let confinement = LevelConfinement::with(
         Mechanism::Bubblewrap,
@@ -444,6 +503,13 @@ async fn a_level_approved_line_cannot_walk_around_the_tmpfs_through_proc() {
     assert!(
         succeeds(None, "cat", &[&through_proc]).await,
         "control: the key is readable through /proc without the sandbox"
+    );
+    // Control: the sandbox's own /proc walks to a file outside the data dir.
+    let (_dir, harmless) = harmless_file();
+    let own_proc = format!("/proc/self/root{}", harmless.display());
+    assert!(
+        succeeds(Some(&confinement), "cat", &[&own_proc]).await,
+        "control: {own_proc} is read inside the sandbox"
     );
     assert!(
         !succeeds(Some(&confinement), "cat", &[&through_proc]).await,
@@ -459,15 +525,33 @@ async fn a_level_approved_line_cannot_write_into_the_data_dir() {
     else {
         return;
     };
+    let elsewhere = tempfile::tempdir().unwrap();
+    let written = real_path(elsewhere.path()).join("written");
+    let control = format!("echo x > '{}'", written.display());
+    assert!(
+        succeeds(Some(&confinement), "bash", &["-c", &control]).await,
+        "control: a file outside the data dir is written inside the sandbox"
+    );
+    assert!(
+        written.exists(),
+        "control: the write outside reached the disk"
+    );
+    // Seatbelt denies the write; bwrap lets it land in its tmpfs, which dies
+    // with the command: either way the real data dir is untouched.
+    let kept_out = |wrote: bool| !wrote || confinement.mechanism() == Mechanism::Bubblewrap;
     let target = data.path().join("planted");
     let script = format!("echo x > '{}'", target.display());
-    assert!(!succeeds(Some(&confinement), "bash", &["-c", &script]).await);
+    assert!(kept_out(
+        succeeds(Some(&confinement), "bash", &["-c", &script]).await
+    ));
     assert!(!target.exists(), "the sandbox let a command plant a file");
     let overwrite = format!(
         "echo x > '{}'",
         data.path().join("encryption_key").display()
     );
-    assert!(!succeeds(Some(&confinement), "bash", &["-c", &overwrite]).await);
+    assert!(kept_out(
+        succeeds(Some(&confinement), "bash", &["-c", &overwrite]).await
+    ));
     assert_eq!(
         std::fs::read_to_string(data.path().join("encryption_key")).unwrap(),
         "secret"
@@ -523,48 +607,60 @@ async fn the_sandbox_leaves_the_rest_of_the_machine_to_the_command() {
 }
 
 #[test]
-#[serial]
 fn a_host_without_a_sandbox_reports_the_protection_unavailable_and_runs_unconfined() {
-    set_protect_vault(true);
-    set_test_unavailable(Some("`bwrap` is not installed"));
-    match vault_protection() {
-        VaultProtection::Unavailable(reason) => assert!(reason.contains("bwrap"), "{reason}"),
-        other => panic!("{other:?}"),
-    }
-    let missing = vault_protection().missing().unwrap();
-    assert!(
-        missing.contains("Kronn vault protection is unavailable on this machine"),
-        "{missing}"
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "a_host_without_a_sandbox_reports_the_protection_unavailable_and_runs_unconfined",
+        || {
+            set_protect_vault(true);
+            set_test_unavailable(Some("`bwrap` is not installed"));
+            match vault_protection() {
+                VaultProtection::Unavailable(reason) => {
+                    assert!(reason.contains("bwrap"), "{reason}")
+                }
+                other => panic!("{other:?}"),
+            }
+            let missing = vault_protection().missing().unwrap();
+            assert!(
+                missing.contains("Kronn vault protection is unavailable on this machine"),
+                "{missing}"
+            );
+            assert!(
+                missing.contains("no sandbox-exec or bubblewrap"),
+                "{missing}"
+            );
+            // The level is not refused: the command simply has no sandbox to run under.
+            assert!(confinement().is_none());
+            set_test_unavailable(None);
+            assert!(vault_protection().is_active());
+            assert!(confinement().is_some());
+        },
     );
-    assert!(
-        missing.contains("no sandbox-exec or bubblewrap"),
-        "{missing}"
-    );
-    // The level is not refused: the command simply has no sandbox to run under.
-    assert!(confinement().is_none());
-    set_test_unavailable(None);
-    assert!(vault_protection().is_active());
-    assert!(confinement().is_some());
 }
 
 #[test]
-#[serial]
 fn the_setting_turns_the_protection_off_and_it_is_on_by_default() {
-    set_test_unavailable(None);
-    assert!(protect_vault_setting(), "on by default");
-    assert!(vault_protection().is_active());
-    set_protect_vault(false);
-    assert_eq!(vault_protection(), VaultProtection::Disabled);
-    assert!(
-        confinement().is_none(),
-        "off: level-granted commands run unconfined, as the owner chose"
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "the_setting_turns_the_protection_off_and_it_is_on_by_default",
+        || {
+            set_test_unavailable(None);
+            assert!(protect_vault_setting(), "on by default");
+            assert!(vault_protection().is_active());
+            set_protect_vault(false);
+            assert_eq!(vault_protection(), VaultProtection::Disabled);
+            assert!(
+                confinement().is_none(),
+                "off: level-granted commands run unconfined, as the owner chose"
+            );
+            assert!(vault_protection()
+                .missing()
+                .unwrap()
+                .contains("protect_vault_from_agents"));
+            set_protect_vault(true);
+            assert!(confinement().is_some());
+        },
     );
-    assert!(vault_protection()
-        .missing()
-        .unwrap()
-        .contains("protect_vault_from_agents"));
-    set_protect_vault(true);
-    assert!(confinement().is_some());
 }
 
 #[test]
@@ -605,7 +701,7 @@ fn runtime_host() -> (tempfile::TempDir, RuntimeHost) {
     std::fs::write(home.join("sockets/real.sock"), "").unwrap();
     std::os::unix::fs::symlink(home.join("sockets/real.sock"), home.join("linked.sock")).unwrap();
     let host = RuntimeHost {
-        docker_host: Some(format!("unix://{}", home.join("linked.sock").display())),
+        docker_host: Some(format!("unix://{}", home.join("linked.sock").display()).into()),
         container_host: Some("tcp://127.0.0.1:8888".into()),
         docker_config: Some(config),
         tmp_dir: Some(PathBuf::from("/tmpdir")),
@@ -676,7 +772,7 @@ fn the_seatbelt_rules_deny_the_connect_the_file_and_a_rename_above_each_channel(
         dirs: vec![PathBuf::from("/h/.lima")],
         ..Default::default()
     };
-    let rules = seatbelt_runtime_rules(&runtimes);
+    let rules = seatbelt_runtime_rules(&runtimes).unwrap();
     assert_eq!(
         rules,
         "(deny network-outbound\n  \
@@ -687,11 +783,14 @@ fn the_seatbelt_rules_deny_the_connect_the_file_and_a_rename_above_each_channel(
          (deny file-write-unlink file-clone\n  (literal \"/h\")\n  (literal \"/h/.orb\")\n  \
          (literal \"/h/.orb/run\")\n)\n"
     );
-    assert_eq!(seatbelt_runtime_rules(&RuntimeChannels::default()), "");
+    assert_eq!(
+        seatbelt_runtime_rules(&RuntimeChannels::default()).unwrap(),
+        ""
+    );
 
     // After the data directory's deny: the last matching rule wins.
-    let profile = seatbelt_profile_closing(&[PathBuf::from("/data")], &runtimes);
-    assert!(profile.starts_with(&seatbelt_profile(&[PathBuf::from("/data")])));
+    let profile = seatbelt_profile_closing(&[PathBuf::from("/data")], &runtimes).unwrap();
+    assert!(profile.starts_with(&seatbelt_profile(&[PathBuf::from("/data")]).unwrap()));
     assert!(profile.ends_with(&rules));
 }
 
@@ -718,7 +817,7 @@ fn bubblewrap_masks_each_existing_socket_and_runtime_dir_resolved() {
     let socket_text = socket.to_string_lossy().into_owned();
     let lima_text = lima.to_string_lossy().into_owned();
     assert_eq!(
-        bubblewrap_runtime_args(&runtimes),
+        bubblewrap_runtime_args(&runtimes).unwrap(),
         [
             "--tmpfs",
             lima_text.as_str(),
@@ -730,13 +829,13 @@ fn bubblewrap_masks_each_existing_socket_and_runtime_dir_resolved() {
 
     // After the data directory's tmpfs, before the namespace flags.
     let data = tempfile::tempdir().unwrap();
-    let args = bubblewrap_args_closing(&[data.path().to_path_buf()], &runtimes);
+    let args = bubblewrap_args_closing(&[data.path().to_path_buf()], &runtimes).unwrap();
     let at = |needle: &str| args.iter().position(|a| a == needle).unwrap();
     let data_text = real_path(data.path()).to_string_lossy().into_owned();
     assert!(at(&data_text) < at(&lima_text));
     assert!(at(&socket_text) < at("--share-net"));
     assert_eq!(args.last().map(String::as_str), Some("--"));
-    let plain = bubblewrap_args(&[data.path().to_path_buf()]);
+    let plain = bubblewrap_args(&[data.path().to_path_buf()]).unwrap();
     assert!(!plain.contains(&socket_text) && !plain.contains(&lima_text));
 }
 
@@ -750,10 +849,13 @@ fn an_agent_launch_keeps_its_wrap_and_what_a_level_grants_closes_the_runtimes() 
     let args = ["pr".to_string()];
     for mechanism in [Mechanism::Seatbelt, Mechanism::Bubblewrap] {
         let agent = LevelConfinement::with(mechanism, vec![PathBuf::from("/d")]);
-        let (_, wrapped) = agent.wrap("gh", &args);
+        let (_, wrapped) = agent.wrap("gh", &args).unwrap();
         let unchanged = match mechanism {
-            Mechanism::Seatbelt => vec!["-p".to_string(), seatbelt_profile(&[PathBuf::from("/d")])],
-            Mechanism::Bubblewrap => bubblewrap_args(&[PathBuf::from("/d")]),
+            Mechanism::Seatbelt => vec![
+                "-p".to_string(),
+                seatbelt_profile(&[PathBuf::from("/d")]).unwrap(),
+            ],
+            Mechanism::Bubblewrap => bubblewrap_args(&[PathBuf::from("/d")]).unwrap(),
         };
         assert_eq!(wrapped[..unchanged.len()], unchanged[..]);
         assert_eq!(&wrapped[unchanged.len()..], ["gh", "pr"]);
@@ -774,12 +876,14 @@ fn an_agent_launch_keeps_its_wrap_and_what_a_level_grants_closes_the_runtimes() 
     assert_eq!(level.protected(), agent.protected());
     let (_, wrapped) = LevelConfinement::with(Mechanism::Seatbelt, vec![])
         .closing_runtimes(runtime_channels())
-        .wrap("gh", &args);
+        .wrap("gh", &args)
+        .unwrap();
     assert!(wrapped[1].contains("(remote unix-socket (path-literal \"/var/run/docker.sock\"))"));
 }
 
 /// KT-2295 review — `unix:` in any case, Podman's `unix:/path`, normalized;
-/// never a relative path, a NUL or line break, `/`, or an existing directory.
+/// never a relative path, a NUL, `/`, or an existing directory. A line break is
+/// kept (KT-2273): the writers refuse or mask it, never leave the socket open.
 #[test]
 fn a_unix_endpoint_names_an_absolute_socket_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
@@ -796,6 +900,7 @@ fn a_unix_endpoint_names_an_absolute_socket_and_nothing_else() {
         some("/run/user/1000/podman/podman.sock")
     );
     assert_eq!(socket("Unix:/a/missing/../b.sock"), some("/a/b.sock"));
+    assert_eq!(socket("unix:///a\nb.sock"), some("/a\nb.sock"));
     for refused in [
         "unix://rel/docker.sock",
         "unix:rel.sock",
@@ -803,7 +908,6 @@ fn a_unix_endpoint_names_an_absolute_socket_and_nothing_else() {
         "unix:///",
         "unix:///../..",
         "unix:///a\0b.sock",
-        "unix:///a\nb.sock",
         "tcp://localhost:2375",
         "ssh://core@127.0.0.1:22/run/podman.sock",
         "npipe:////./pipe/docker_engine",
@@ -884,7 +988,7 @@ fn the_runtime_channels_keep_defaults_and_overrides_and_every_listed_runtime() {
         ),
     );
     let host = RuntimeHost {
-        docker_host: Some(format!("unix://{}", home.display())),
+        docker_host: Some(format!("unix://{}", home.display()).into()),
         docker_config: Some(root.join("moved-docker")),
         xdg_config_home: Some(root.join("xdg-config")),
         xdg_data_home: Some(root.join("xdg-data")),
@@ -1179,16 +1283,16 @@ fn a_runtime_config_that_is_not_a_small_plain_file_closes_its_whole_folder() {
     std::fs::write(&ok, r#"{"Endpoints":{"docker":{"Host":"tcp://h:2375"}}}"#).unwrap();
     assert!(!channels_of(&home).dirs.contains(&home.join(".docker")));
 
-    // A machine named with a line break names no key: it would break the profile.
+    // KT-2273 — a machine named with a line break names its key as it is: the
+    // Seatbelt writer refuses the launch rather than leave the key open.
     let (_base, home) = fresh();
     let odd = home.join(".config/containers/podman/machine/qemu/a\nb.json");
     std::fs::create_dir_all(odd.parent().unwrap()).unwrap();
     std::fs::write(&odd, "{}").unwrap();
     let channels = channels_of(&home);
-    assert!(channels
-        .all()
-        .iter()
-        .all(|path| !path.to_string_lossy().contains('\n')));
+    let key = home.join(".ssh/a\nb");
+    assert!(channels.files.contains(&key), "{channels:?}");
+    assert!(seatbelt_runtime_rules(&channels).is_err());
     assert!(!channels.dirs.contains(&home.join(".ssh")), "{channels:?}");
 
     // Podman's machine configs: the same, with its keys' folder closed too.
@@ -1210,7 +1314,7 @@ fn the_docker_contexts_are_read_only_to_what_a_level_grants() {
     };
     // No socket listed: no empty network deny, which would close everything.
     assert_eq!(
-        seatbelt_runtime_rules(&runtimes),
+        seatbelt_runtime_rules(&runtimes).unwrap(),
         "(deny file-write*\n  (subpath \"/h/.docker/contexts\")\n)\n\
          (deny file-write-unlink file-clone\n  (literal \"/h\")\n  (literal \"/h/.docker\")\n)\n"
     );
@@ -1223,7 +1327,8 @@ fn the_docker_contexts_are_read_only_to_what_a_level_grants() {
         dirs: vec![docker.clone()],
         read_only: vec![contexts.clone(), real_path(base.path()).join("missing")],
         ..Default::default()
-    });
+    })
+    .unwrap();
     let (contexts, docker) = (contexts.to_string_lossy(), docker.to_string_lossy());
     assert_eq!(
         args,
@@ -1269,8 +1374,7 @@ async fn a_level_approved_line_cannot_connect_to_a_runtime_socket() {
     let target = |path: &Path| path.to_string_lossy().into_owned();
     let (sock, linked) = (target(&run.join("d.sock")), target(&link));
     if !succeeds(None, "python3", &["-I", "-c", connect, &sock]).await {
-        eprintln!("skipped: no python3 to connect with");
-        return;
+        return skip_without_real_sandbox("no python3 to connect with");
     }
     assert!(succeeds(None, "python3", &["-I", "-c", connect, &linked]).await);
     let Some(vault) = real_confinement(Vec::new()) else {
@@ -1417,8 +1521,7 @@ async fn a_level_approved_line_cannot_connect_to_a_runtime_socket() {
 #[serial]
 async fn a_benign_command_runs_under_this_host_s_level_sandbox() {
     if let Err(reason) = Mechanism::usable_on_host() {
-        eprintln!("skipped: no sandbox can be applied here ({reason})");
-        return;
+        return skip_without_real_sandbox(&format!("no sandbox can be applied here ({reason})"));
     }
     set_test_unavailable(None);
     set_protect_vault(true);
@@ -1428,6 +1531,119 @@ async fn a_benign_command_runs_under_this_host_s_level_sandbox() {
                   && d=\"${TMPDIR:-/tmp}/kt2295-smoke-$$\" && mkdir -p \"$d/sub\" && rm -r \"$d\" \
                   && ls / > /dev/null";
     assert!(succeeds(Some(&level), "bash", &["-c", script]).await);
+}
+
+/// Answers each connection on `path` the way a Docker daemon answers `/_ping`.
+#[cfg(unix)] // a unix socket server
+fn serve_ping(path: &Path) {
+    use std::io::{Read, Write};
+    let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let (mut request, mut chunk) = (Vec::new(), [0u8; 512]);
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(read) if read > 0 => request.extend_from_slice(&chunk[..read]),
+                    _ => break,
+                }
+            }
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
+        }
+    });
+}
+
+/// Whether `GET /_ping` through the Unix socket `socket` answers `OK`.
+#[cfg(unix)] // unix sockets
+async fn pings(confinement: Option<&LevelConfinement>, socket: &Path) -> bool {
+    let socket = socket.to_string_lossy();
+    let args = [
+        "-sS",
+        "--fail",
+        "--noproxy",
+        "*",
+        "--max-time",
+        "10",
+        "--unix-socket",
+        &socket,
+        "http://localhost/_ping",
+    ];
+    let (ok, body) = run(confinement, "curl", &args).await;
+    ok && body.trim() == "OK"
+}
+
+/// KT-2295 — the ticket's channel: `curl --unix-socket` pings a Docker daemon
+/// outside, never under this host's `level_confinement()`, where an unrelated
+/// socket still answers. A stand-in daemon named by `DOCKER_HOST` everywhere,
+/// and the host's live `/var/run/docker.sock` when it answers (GitHub's runners).
+/// In a process of its own whose live `DOCKER_HOST` names the stand-in: the
+/// host's own value would shadow a withheld one.
+#[cfg(unix)] // unix sockets under sandbox-exec or bwrap
+#[test]
+fn a_level_approved_line_cannot_ping_the_docker_daemon() {
+    let base = tempfile::tempdir().unwrap();
+    let host = format!(
+        "unix://{}",
+        real_path(base.path()).join("docker.sock").display()
+    );
+    crate::core::test_mode::in_own_process_with(
+        module_path!(),
+        "a_level_approved_line_cannot_ping_the_docker_daemon",
+        &[("DOCKER_HOST", std::ffi::OsStr::new(&host))],
+        || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("the test's runtime")
+                .block_on(no_level_line_pings_the_docker_daemon())
+        },
+    );
+}
+
+#[cfg(unix)] // unix sockets
+async fn no_level_line_pings_the_docker_daemon() {
+    if let Err(reason) = Mechanism::usable_on_host() {
+        return skip_without_real_sandbox(&format!("no sandbox can be applied here ({reason})"));
+    }
+    if !succeeds(None, "curl", &["--version"]).await {
+        return skip_without_real_sandbox("no curl to ping the daemon with");
+    }
+    set_test_unavailable(None);
+    set_protect_vault(true);
+    let host = crate::core::child_env::var("DOCKER_HOST").expect("the stand-in's DOCKER_HOST");
+    let stand_in = PathBuf::from(host.strip_prefix("unix://").expect("a unix socket"));
+    let free = stand_in.with_file_name("free.sock");
+    serve_ping(&free);
+    serve_ping(&stand_in);
+    let level = level_confinement().expect("a sandbox on this host");
+    let mut daemons = vec![stand_in];
+    let live = PathBuf::from("/var/run/docker.sock");
+    if pings(None, &live).await {
+        daemons.push(live);
+    }
+    for socket in daemons {
+        assert!(
+            level.runtimes().files.contains(&socket),
+            "the level does not close {}: {:?}",
+            socket.display(),
+            level.runtimes()
+        );
+        assert!(
+            pings(None, &socket).await,
+            "control: {} answers outside the sandbox",
+            socket.display()
+        );
+        assert!(
+            pings(Some(&level), &free).await,
+            "control: an unrelated socket answers inside the sandbox"
+        );
+        assert!(
+            !pings(Some(&level), &socket).await,
+            "{} answered inside the sandbox",
+            socket.display()
+        );
+    }
 }
 
 /// The real sandbox: the docker contexts are read, never written.
@@ -1469,7 +1685,7 @@ fn the_folders_above_a_hidden_one_get_an_unlink_deny_once_each_and_never_the_roo
         ancestors_of(&hidden),
         ["/h", "/h/a", "/h/b"].map(PathBuf::from).to_vec()
     );
-    let rules = seatbelt_hide_rules(&hidden);
+    let rules = seatbelt_hide_rules(&hidden).unwrap();
     assert!(
         rules.ends_with(
             "(deny file-write-unlink file-clone\n  (literal \"/h\")\n  (literal \"/h/a\")\n  (literal \"/h/b\")\n)\n"
@@ -1500,16 +1716,18 @@ fn every_seatbelt_profile_that_hides_a_folder_denies_an_unlink_above_it() {
         Mechanism::Seatbelt,
         &policy,
         &probe("true", &[], layout.path()),
-    );
+    )
+    .unwrap();
     for (name, profile) in [
-        ("agent launch", seatbelt_profile(&hidden)),
+        ("agent launch", seatbelt_profile(&hidden).unwrap()),
         (
             "codex",
             crate::core::vault_guard::codex_seatbelt_profile(
                 crate::core::vault_guard::CodexMode::WorkspaceWrite,
                 &crate::core::vault_guard::LaunchRoots::default(),
                 &hidden,
-            ),
+            )
+            .unwrap(),
         ),
         ("lane", lane.args[1].clone()),
     ] {
@@ -1638,7 +1856,8 @@ async fn a_hidden_folder_cannot_be_reached_by_renaming_a_folder_above_it() {
             &roots,
             "bash".to_string(),
             vec!["-c".to_string(), line],
-        );
+        )
+        .unwrap();
         async move {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             succeeds(None, &launcher, &args).await
@@ -1713,4 +1932,74 @@ async fn a_hidden_folder_cannot_be_reached_by_renaming_a_folder_above_it() {
         succeeds(Some(&vault), "bash", &["-c", &in_tmp]).await,
         "{in_tmp}"
     );
+}
+
+// KT-2273 (landing review 2) — a variable naming a runtime channel is read as
+// bytes: a value that is not UTF-8, or one holding a line break, reaches the
+// writers, which refuse the launch, instead of being dropped with its channel.
+#[cfg(unix)] // builds values that are not UTF-8 through std::os::unix::ffi
+#[test]
+fn a_runtime_variable_the_sandbox_cannot_spell_refuses_the_launch() {
+    use std::os::unix::ffi::OsStrExt;
+    let cases: [(&str, &[u8], &[u8]); 5] = [
+        (
+            "DOCKER_CONFIG",
+            b"/opt/donn\xe9es/.docker",
+            b"/opt/donn\xe9es/.docker/contexts",
+        ),
+        (
+            "KUBECONFIG",
+            b"/srv/donn\xe9es/kube.yaml",
+            b"/srv/donn\xe9es/kube.yaml",
+        ),
+        (
+            "DOCKER_HOST",
+            b"unix:///srv/donn\xe9es/docker.sock",
+            b"/srv/donn\xe9es/docker.sock",
+        ),
+        ("XDG_RUNTIME_DIR", b"/run/a\nb", b"/run/a\nb/docker.sock"),
+        ("USER", b"a\nb", b"/tmp/.vbox-a\nb-ipc"),
+    ];
+    for (name, value, named) in cases {
+        let host = RuntimeHost::of_variables(|asked| {
+            (asked == name).then(|| std::ffi::OsStr::from_bytes(value).to_owned())
+        });
+        let channels = runtime_channels_of(&host);
+        let named = Path::new(std::ffi::OsStr::from_bytes(named));
+        assert!(
+            channels
+                .files
+                .iter()
+                .chain(&channels.dirs)
+                .chain(&channels.read_only)
+                .any(|path| path == named),
+            "{name}: {channels:?}"
+        );
+        assert!(seatbelt_runtime_rules(&channels).is_err(), "{name}");
+        assert!(
+            LevelConfinement::with(Mechanism::Seatbelt, vec![PathBuf::from("/data")])
+                .closing_runtimes(channels)
+                .wrap("gh", &[])
+                .is_err(),
+            "{name}"
+        );
+    }
+}
+
+// KT-2273 (landing review 2) — a backup directory that is not UTF-8 is protected,
+// so the writers refuse it, never skipped.
+#[cfg(unix)] // builds a value that is not UTF-8 through std::os::unix::ffi
+#[test]
+fn a_backup_dir_that_is_not_utf8_is_kept_for_the_writers_to_refuse() {
+    use std::os::unix::ffi::OsStrExt;
+    let odd = std::ffi::OsStr::from_bytes(b"/srv/sauvegard\xe9es").to_owned();
+    let dir = backup_dir_of(Some(odd.clone())).expect("kept");
+    assert_eq!(dir, PathBuf::from(&odd));
+    assert!(
+        LevelConfinement::with(Mechanism::Seatbelt, protected_from(vec![dir]))
+            .wrap("gh", &[])
+            .is_err()
+    );
+    assert_eq!(backup_dir_of(Some(" ".into())), None);
+    assert_eq!(backup_dir_of(None), None);
 }

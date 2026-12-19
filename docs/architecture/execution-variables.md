@@ -17,13 +17,15 @@ trusted runtime context fails its preflight instead of inventing a value.
 In a Quick Prompt template, write a project environment variable as
 `{{env.NAME}}`. This is the recommended form and is resolved only at dispatch.
 Existing templates written as `<env.NAME>` remain supported for compatibility.
-The editor lists only the names available to the selected project and inserts
-the recommended form; it never receives or displays their values.
+Open **Environment** beside the prompt to search names for the selected
+project. Names load on demand. Picking one inserts the reference at the
+caret and returns focus to the editor. The picker receives names only.
 
 [src: file: backend/src/models/quick.rs:308-315#declarations_with_template_environment_variables]
-[src: file: backend/src/api/quick_prompts.rs:1183-1195#declarations_with_template_environment_variables]
-[src: file: backend/src/api/mcps.rs:253-274#project_environment_names]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:159-163#insertEnvironmentVariable]
+[src: file: backend/src/api/quick_prompts.rs:1210-1222#declarations_with_template_environment_variables]
+[src: file: backend/src/api/mcps.rs:1201-1222#project_environment_names]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:46-63#EnvironmentNames]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:265-267#EnvironmentNames]
 
 ## Launch contract
 
@@ -65,7 +67,7 @@ the human left empty or no binding filled, launches like a manual trigger
 without the key. A present empty value from any other source (a step output,
 a trigger field) still does not fall back.
 [src: file: backend/src/workflows/template.rs:91-112#set_launch_variables]
-[src: file: backend/src/workflows/runner.rs:2241#set_launch_variables]
+[src: file: backend/src/workflows/runner.rs:2228#set_launch_variables]
 
 [src: file: backend/src/core/execution_variables.rs:54-188#resolve]
 [src: file: backend/src/api/execution_variables.rs:23-101#preview]
@@ -85,7 +87,7 @@ durable discussion/run and project scope. Reveals are audited without storing
 the returned value.
 
 [src: file: backend/src/db/execution_variable_snapshots.rs:151-222#insert_execution_context_message] [src: file: backend/src/db/execution_variable_snapshots.rs:33-41#has_live_owner]
-[src: file: frontend/src/components/MessageBubble.tsx:661-693#revealExecutionVariable]
+[src: file: frontend/src/components/MessageBubble.tsx:715-747#revealExecutionVariable]
 
 ## Retention
 
@@ -110,5 +112,5 @@ value-free errors.
 
 [src: file: backend/src/core/execution_variables.rs:326-1013#tests]
 [src: file: backend/src/db/execution_variable_snapshots.rs:319-597#tests]
-[src: file: backend/tests/api_tests.rs:12872-13082#execution_context_http_routes_keep_values_masked_reveal_on_demand_and_audit_extension]
+[src: file: backend/tests/api_tests.rs:13242-13452#execution_context_http_routes_keep_values_masked_reveal_on_demand_and_audit_extension]
 [src: file: frontend/src/components/workflows/__tests__/ProvidedVariablesPreview.test.tsx:71-120#ProvidedVariablesPreview]

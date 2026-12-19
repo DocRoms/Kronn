@@ -343,7 +343,7 @@ dev:
 # ─── Utilities ───────────────────────────────────────────────────────────────
 
 ## Install the repository's git hooks. pre-push refuses a push that would publish a
-## private identifier or an environment host: a pushed branch is public at once.
+## private identifier or a private network host: a pushed branch is public at once.
 hooks:
 	git config core.hooksPath scripts/git-hooks
 	@echo "$(GREEN)▸ git hooks installed (scripts/git-hooks)$(RESET)"

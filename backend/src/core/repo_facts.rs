@@ -571,23 +571,35 @@ mod tests {
 
     #[test]
     fn a_git_repository_is_listed_and_a_plain_folder_is_not() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(tracked_paths(tmp.path()), None);
-        let git = |args: &[&str]| {
+        // git looks for a repository in every parent folder, and a lane's temp folder
+        // lies inside the project's own checkout (`target/<lane>/.kronn-tmp`), where a
+        // plain temp folder is a sub-folder of that checkout. So the folder is put inside
+        // a repository on purpose, and a `.git` that names no repository makes it plain,
+        // wherever the temp folder is.
+        let scratch = tempfile::tempdir().unwrap();
+        let git_in = |dir: &Path, args: &[&str]| {
             let status = crate::core::cmd::git_cmd()
                 .arg("-C")
-                .arg(tmp.path())
+                .arg(dir)
                 .args(args)
                 .status()
                 .unwrap();
             assert!(status.success(), "{args:?}");
         };
-        git(&["init", "-q"]);
-        write(tmp.path(), "tests/AThingTest.php", "<?php");
-        write(tmp.path(), "untracked.txt", "x");
-        git(&["add", "tests/AThingTest.php"]);
+        git_in(scratch.path(), &["init", "-q"]);
+        let dir = scratch.path().join("plain");
+        std::fs::create_dir(&dir).unwrap();
+        let pointer = dir.join(".git");
+        let gone = scratch.path().join("gone");
+        std::fs::write(&pointer, format!("gitdir: {}\n", gone.display())).unwrap();
+        assert_eq!(tracked_paths(&dir), None);
+        std::fs::remove_file(&pointer).unwrap();
+        git_in(&dir, &["init", "-q"]);
+        write(&dir, "tests/AThingTest.php", "<?php");
+        write(&dir, "untracked.txt", "x");
+        git_in(&dir, &["add", "tests/AThingTest.php"]);
         assert_eq!(
-            tracked_paths(tmp.path()),
+            tracked_paths(&dir),
             Some(vec!["tests/AThingTest.php".to_string()])
         );
     }

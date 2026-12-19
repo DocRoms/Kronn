@@ -4,6 +4,7 @@
 // step, an assistant and the composer's @ menu.
 import type { ResolvedCatalogTier } from './modelCatalogSelection';
 import { serverReasonText } from './serverReason';
+import type { ModelCatalogView } from '../types/generated';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -19,10 +20,30 @@ export interface AgentAvailability {
   label: string;
   /** The detail, in the badge's title (a refusal, a notice). */
   title?: string;
+  /** KT-2327 — the system's own text behind a plain `title` (an OS error), for a tooltip only. */
+  raw?: string;
 }
 
 export const availabilityBlocks = (availability?: AgentAvailability | null) =>
   availability?.state === 'unavailable' || availability?.state === 'disabled';
+
+/** KT-2327 — the agent's CLI cannot start: one binary runs all its modes, so none
+ *  can run, even one judged without a model. The OS text goes to `raw`. */
+export function cliMissingState(
+  view: ModelCatalogView | null | undefined, agent: string, t: Translate,
+): AgentAvailability | null {
+  if (!view) return null;
+  const refused = view.tier_verdicts?.find(verdict => !verdict.launchable && verdict.reason === 'cli_missing');
+  const lastRefresh = !view.live_refresh_ok && view.last_error_reason === 'cli_missing';
+  if (!refused && !lastRefresh) return null;
+  const raw = (refused ? refused.detail : view.last_error_detail) ?? '';
+  return {
+    state: 'unavailable',
+    label: t('modelCatalog.unavailable'),
+    title: t('serverReason.agentCliMissing', agent),
+    ...(raw ? { raw } : {}),
+  };
+}
 
 /** What the catalogue says about one tier of one agent, as an availability. */
 export function tierAvailability(resolution: ResolvedCatalogTier | null | undefined, t: Translate): AgentAvailability | null {

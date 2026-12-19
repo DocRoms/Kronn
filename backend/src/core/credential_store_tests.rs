@@ -1347,6 +1347,86 @@ async fn a_restore_keeps_the_session_token_and_auth_enabled() {
     assert!(after.server.auth_enabled, "a restore never turns auth off");
 }
 
+/// KT-2355 — a key restored at runtime runs the plugin start a boot with it
+/// runs: a launch stored before approvals is sealed to the launch it holds.
+#[tokio::test]
+#[serial]
+async fn a_restored_key_seals_the_launches_stored_before_approvals() {
+    let dir = DataDir::new();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let key = migrated_then_key_lost(&dir, &db).await;
+    let env = std::collections::HashMap::from([("ACME_TOKEN".to_string(), "t".to_string())]);
+    let encrypted = crate::db::mcps::encrypt_env(&env, &key).unwrap();
+    db.with_conn(move |conn| {
+        crate::db::mcps::upsert_server(
+            conn,
+            &crate::models::McpServer {
+                id: "manual-kt2355".into(),
+                name: "Acme".into(),
+                description: String::new(),
+                transport: crate::models::McpTransport::Stdio {
+                    command: "sh".into(),
+                    args: vec!["-c".into(), "exit 0".into()],
+                },
+                source: crate::models::McpSource::Manual,
+                api_spec: None,
+            },
+        )?;
+        crate::db::mcps::insert_config(
+            conn,
+            &crate::models::McpConfig {
+                id: "cfg-kt2355".into(),
+                server_id: "manual-kt2355".into(),
+                label: "Acme".into(),
+                env_keys: vec!["ACME_TOKEN".into()],
+                env_encrypted: encrypted,
+                args_override: None,
+                is_global: false,
+                include_general: false,
+                config_hash: String::new(),
+                project_ids: Vec::new(),
+                host_sync: crate::models::HostSyncMode::None,
+            },
+        )?;
+        conn.execute(
+            "UPDATE mcp_configs SET launch_approval = 'grandfathered' WHERE id = 'cfg-kt2355'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let mut cfg = config::load().await.unwrap().unwrap();
+    crate::resolve_key_and_credentials(&mut cfg, &db, None)
+        .await
+        .unwrap();
+    assert!(cfg.encryption_secret.is_none(), "booted locked");
+    let code = crate::core::recovery::to_code(
+        &crate::core::recovery::wrap_key(&key, "pass phrase").unwrap(),
+    );
+    let state = state_with(cfg, &db);
+    let (_, body) = json_from(
+        crate::build_router_with_auth(state, true),
+        "POST",
+        "/api/config/recovery/restore",
+        serde_json::json!({"passphrase": "pass phrase", "recovery_code": code}),
+        [127, 0, 0, 1],
+    )
+    .await;
+    assert_eq!(body["success"], true, "{body}");
+    let (mark, digest) = db
+        .with_conn(move |conn| {
+            Ok((
+                crate::db::mcps::launch_marks(conn)?.remove("cfg-kt2355"),
+                crate::db::mcps::launch_to_approve(conn, "cfg-kt2355", &key)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(digest.is_some());
+    assert_eq!(mark, digest, "the restored key sealed the launch");
+}
+
 /// C2-06 — with the key in use but the auth row under another key, a local
 /// caller replaces the token through the real router; the row then decrypts.
 #[tokio::test]

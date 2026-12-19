@@ -37,6 +37,9 @@ import {
   applyToCustomForm,
   buildSystemPrompt,
   buildContextBlock,
+  descriptionWasMasked,
+  maskedProposalFields,
+  MASKED_DESCRIPTION_HEADER,
 } from '../customApiAiHelperUtils';
 import { CustomApiAiHelper } from '../CustomApiAiHelper';
 import type { AgentType } from '../../types/generated';
@@ -117,6 +120,73 @@ describe('applyToCustomForm', () => {
   it('rejects non-array fields', () => {
     const result = applyToCustomForm({ fields: 'not-an-array' });
     expect(result.fields).toBeUndefined();
+  });
+
+  it('leaves out a proposed field holding the mask and applies the others (KT-2343)', () => {
+    const proposal = {
+      name: 'Svc API',
+      description: 'Use token=*** on staging; docs https://docs.example.com/api***',
+      docs_url: 'https://petstore.swagger.io/?url=https://petstore.swagger.io/v2/swagger.json',
+      default_headers: [{ name: 'X-Tenant', value: '***REDACTED***' }],
+      endpoints: [{ path: '/users', method: 'GET', description: 'List users' }],
+    };
+    expect(maskedProposalFields(proposal)).toEqual(['description', 'default_headers']);
+    expect(applyToCustomForm(proposal)).toEqual({
+      name: 'Svc API',
+      docs_url: 'https://petstore.swagger.io/?url=https://petstore.swagger.io/v2/swagger.json',
+      endpoints: [{ path: '/users', method: 'GET', description: 'List users' }],
+    });
+  });
+
+  // The Claude reviewer's round-8 shapes (rev-integ7): a model that drops the
+  // marker, escapes it or writes another placeholder.
+  const reviewerShapes: Array<[string, Record<string, unknown>, string[], string[]]> = [
+    ['marker in description', { description: 'Use token=*** on staging; docs https://docs.example.com/api***' }, ['description'], ['description']],
+    ['server marker', { description: 'Use token=***REDACTED*** on staging' }, ['description'], ['description']],
+    ['model dropped the marker', { description: 'Use a token on staging; docs https://docs.example.com/api', docs_url: 'https://docs.example.com/api' }, [], ['description']],
+    ['legit markdown ***', { description: 'Sales API. ***Read-only*** scope.' }, ['description'], ['description']],
+    ['four stars', { description: 'pin ****' }, ['description'], ['description']],
+    ['escaped stars', { description: 'Use token=\\*\\*\\* on staging' }, ['description'], ['description']],
+    ['bracket marker', { description: 'Use token=[REDACTED] on staging' }, ['description'], ['description']],
+    ['lower-case bracket marker', { description: 'Use token=[redacted] on staging' }, ['description'], ['description']],
+    ['dots marker', { description: 'Use token=•••••• on staging' }, ['description'], ['description']],
+    ['one endpoint masked', { endpoints: [{ path: '/users', method: 'GET', description: 'list' }, { path: '/keys?k=***', method: 'GET', description: 'keys' }] }, ['endpoints'], ['endpoints']],
+    ['one header masked, others new', { default_headers: [{ name: 'Accept', value: 'application/json' }, { name: 'X-Api-Key', value: '***' }, { name: 'X-Tenant', value: 'acme' }] }, ['default_headers'], ['default_headers']],
+    ['a header written as another placeholder', { default_headers: [{ name: 'X-Api-Key', value: '[REDACTED]' }] }, ['default_headers'], ['default_headers']],
+    ['field value masked', { fields: [{ label: 'API key', value: '***' }, { label: 'Region', value: 'eu' }] }, ['fields'], ['fields']],
+    ['name and base url fine, description masked', { name: 'Svc', base_url: 'https://api.example.com/v1?api-version=2024-01-01', description: 'token=***' }, ['description'], ['description']],
+    ['name only', { name: 'Svc' }, [], []],
+  ];
+
+  it.each(reviewerShapes)('leaves out what a masked read cannot restore: %s (KT-2343)', (_label, proposal, plain, maskedDescription) => {
+    expect(maskedProposalFields(proposal)).toEqual(plain);
+    expect(maskedProposalFields(proposal, true)).toEqual(maskedDescription);
+    const applied = applyToCustomForm(proposal, true);
+    for (const key of maskedDescription) expect(applied).not.toHaveProperty(key);
+    if ('name' in proposal) expect(applied.name).toBe(proposal.name);
+    if ('base_url' in proposal) expect(applied.base_url).toBe(proposal.base_url);
+  });
+
+  it('applies the other fields when the description is left out (KT-2343)', () => {
+    const proposal = {
+      name: 'Svc API',
+      description: 'Use a token on staging',
+      docs_url: 'https://petstore.swagger.io/?url=https://petstore.swagger.io/v2/swagger.json',
+      endpoints: [{ path: '/users', method: 'GET', description: 'List users' }],
+    };
+    expect(applyToCustomForm(proposal, true)).toEqual({
+      name: 'Svc API',
+      docs_url: 'https://petstore.swagger.io/?url=https://petstore.swagger.io/v2/swagger.json',
+      endpoints: [{ path: '/users', method: 'GET', description: 'List users' }],
+    });
+    // Not masked: the description the model proposes is applied.
+    expect(applyToCustomForm(proposal).description).toBe('Use a token on staging');
+  });
+
+  it('reads the masked header the server writes at the top of a sent message (KT-2343)', () => {
+    expect(descriptionWasMasked(`${MASKED_DESCRIPTION_HEADER}\n    Docs at https://docs.example.com/api\n\n=== FORM ===`)).toBe(true);
+    expect(descriptionWasMasked('=== DESCRIPTION ===\n    REST API\n\n=== FORM ===')).toBe(false);
+    expect(descriptionWasMasked(`=== FORM ===\n${MASKED_DESCRIPTION_HEADER}\n`)).toBe(false);
   });
 
   it('returns empty object on empty input', () => {
@@ -259,6 +329,19 @@ describe('buildSystemPrompt', () => {
 });
 
 describe('buildContextBlock', () => {
+  it('leaves the description out: it travels apart (KT-2343)', () => {
+    const block = buildContextBlock(
+      {
+        name: 'Svc', base_url: 'https://x.test', description: 'Docs https://docs.example.com/api?api_key=kt2343key',
+        docs_url: '', fields: [], endpoints: [], default_headers: [],
+      },
+      t,
+    );
+    expect(block).not.toContain('description');
+    expect(block).not.toContain('kt2343key');
+    expect(block).toContain('- name        : Svc');
+  });
+
   it('emits "(empty)" placeholders for blank fields', () => {
     const block = buildContextBlock(
       { name: '', base_url: '', description: '', docs_url: '', fields: [], endpoints: [], default_headers: [] },

@@ -74,7 +74,7 @@ export const DESIGN_TOKEN_GROUPS: readonly DesignTokenGroup[] = [
     title: 'designSystem.scale.breakpoint',
     preview: 'width',
     match: /^--kr-bp-/,
-    tokens: tokens(['--kr-bp-sm', '--kr-bp-md', '--kr-bp-lg']),
+    tokens: tokens(['--kr-bp-compact', '--kr-bp-sm', '--kr-bp-md', '--kr-bp-lg']),
   },
   {
     scale: 'duration',
@@ -149,6 +149,9 @@ export const BREAKPOINTS = { sm: 640, md: 768, lg: 900 } as const;
 /** The widths of a Dialog and a Drawer in px (`--kr-overlay-w-*`, checked by
  *  the test), for the gallery's captions. */
 export const OVERLAY_WIDTHS = { sm: 480, md: 640, lg: 960 } as const;
+
+/** Container-only thresholds. A narrow header can sit in a wide window. */
+export const CONTAINER_BREAKPOINTS = { compact: 260 } as const;
 
 /** The root size the rem text scale is written against. */
 export const ROOT_FONT_PX = 16;

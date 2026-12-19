@@ -160,6 +160,22 @@ describe('ShadowStatusButton', () => {
     rerender(<ShadowStatusButton steps={[step({ shadows: [shadow('x')], shadow_merge: { enabled: true, shadows: ['x'] } })]} projects={projects} onOpen={onOpen} t={fmt} />);
     expect(entry).toHaveTextContent('wf.shadow.entryShadows.one(1) · wf.shadow.entrySteps.one(1) · wf.shadow.entryMerge');
   });
+
+  it('is absent from a workflow with no step that may carry a shadow (KT-2325)', () => {
+    const show = (steps: WorkflowStep[]) => render(<ShadowStatusButton steps={steps} projects={[]} onOpen={vi.fn()} t={t} />);
+    show([step({ step_type: { type: 'CollectApiData' } })]);
+    expect(screen.queryByTestId('wf-shadow-entry')).toBeNull();
+    cleanup();
+    // An Agent step acting outside Kronn carries none either.
+    show([step({ step_type: { type: 'Agent' }, external_effect: true })]);
+    expect(screen.queryByTestId('wf-shadow-entry')).toBeNull();
+    cleanup();
+    show([]);
+    expect(screen.queryByTestId('wf-shadow-entry')).toBeNull();
+    cleanup();
+    show([step({ step_type: { type: 'CollectApiData' } }), step({ name: 'b', step_type: { type: 'Agent' } })]);
+    expect(screen.getByTestId('wf-shadow-entry')).toHaveTextContent('wf.shadow.entryOff');
+  });
 });
 
 describe('StepShadowsEditor (KT-1459)', () => {

@@ -328,6 +328,8 @@ pub async fn execute_notify_step_with_policy(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -401,6 +403,8 @@ fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutc
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }

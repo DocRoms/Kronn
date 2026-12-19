@@ -59,6 +59,24 @@ export function PlanningProposalReview({
 
   useEffect(() => setCurrent(proposal), [proposal]);
 
+  // S9 — the task a created one goes under, by its reference and title, read once each.
+  const [parents, setParents] = useState<Record<string, { reference: string; title: string }>>({});
+  const parentKey = [...new Set(current.items
+    .filter(item => item.action === 'create' && item.payload.parent_id)
+    .map(item => item.payload.parent_id as string))].join('\n');
+  useEffect(() => {
+    if (!parentKey) return;
+    let active = true;
+    for (const ref of parentKey.split('\n')) {
+      planning.get(ref)
+        .then(task => {
+          if (active) setParents(previous => ({ ...previous, [ref]: { reference: task.reference, title: task.title } }));
+        })
+        .catch(() => { /* the reference alone is shown */ });
+    }
+    return () => { active = false; };
+  }, [parentKey]);
+
   const decide = async (
     item: PlanningProposalItem,
     decision: ProposalDecision,
@@ -118,6 +136,16 @@ export function PlanningProposalReview({
               <strong>
                 {itemTitle(item, t('planning.proposalItemFallback', index + 1), t)}
               </strong>
+              {item.action === 'create' && item.payload.parent_id && (() => {
+                const parent = parents[item.payload.parent_id];
+                return (
+                  <small className="planning-review-parent" data-testid="proposal-parent">
+                    {parent
+                      ? t('planning.proposalParent', parent.reference, parent.title)
+                      : t('planning.proposalParentRef', item.payload.parent_id)}
+                  </small>
+                );
+              })()}
               {item.payload.description && <small>{item.payload.description}</small>}
               {item.rejected_reason && (
                 <small>{t('planning.proposalRejectedReason', item.rejected_reason)}</small>

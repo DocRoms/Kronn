@@ -182,6 +182,76 @@ describe('HostDiscoverySection', () => {
     });
   });
 
+  it('previews the exact scope (KT-2333): a project-local entry goes to its one project and into no CLI file', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    hostDiscoveryMock.mockResolvedValue([
+      mkEntry({ name: 'gh-local', scope: { kind: 'ClaudeLocal', value: { project_path: '/repo-a' } } }),
+    ]);
+    render(<HostDiscoverySection t={t} />);
+    await waitFor(() => expect(screen.getByText('gh-local')).toBeInTheDocument());
+    fireEvent.click(screen.getByText(/Importer/));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Il n’est écrit dans aucun fichier de CLI locale : l’entrée d’origine reste dans son fichier');
+    expect(dialog).toHaveTextContent('Dans Kronn uniquement');
+    expect(screen.getByTestId('host-adopt-projects'))
+      .toHaveTextContent('le seul projet Kronn situé à /repo-a, s’il y en a exactement un ; sinon aucun');
+    expect(dialog).toHaveTextContent('Généralnon (les discussions sans projet ne l’ont pas)');
+  });
+
+  it('previews the exact scope (KT-2333): a user-level entry goes into no CLI file, no project nor Général', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    hostDiscoveryMock.mockResolvedValue([
+      mkEntry({ name: 'gh-user', scope: { kind: 'ClaudeUser' } }),
+    ]);
+    render(<HostDiscoverySection t={t} />);
+    await waitFor(() => expect(screen.getByText('gh-user')).toBeInTheDocument());
+    fireEvent.click(screen.getByText(/Importer/));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Dans Kronn uniquement');
+    expect(dialog).toHaveTextContent('Il n’est écrit dans aucun fichier de CLI locale');
+    expect(screen.getByTestId('host-adopt-projects')).toHaveTextContent('aucun (à choisir après l’import)');
+    expect(dialog).toHaveTextContent('Généralnon (les discussions sans projet ne l’ont pas)');
+    fireEvent.click(screen.getByText(/Détails techniques/));
+    expect(dialog).toHaveTextContent('host_sync: None');
+  });
+
+  it('says whether an adopted project-local entry found its project (KT-2333)', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    const local = mkEntry({ name: 'gh-local', scope: { kind: 'ClaudeLocal', value: { project_path: '/repo-a' } } });
+    hostDiscoveryMock.mockResolvedValue([local]);
+    adoptHostMock.mockResolvedValueOnce({ label: 'gh-local', project_names: [] });
+    render(<HostDiscoverySection t={t} />);
+    await waitFor(() => expect(screen.getByText('gh-local')).toBeInTheDocument());
+    fireEvent.click(screen.getByText(/Importer/));
+    fireEvent.click(await screen.findByTestId('host-adopt-confirm'));
+    expect(await screen.findByTestId('host-adopt-notice')).toHaveTextContent(
+      '« gh-local » est importé sans projet : aucun projet Kronn unique ne se trouve à /repo-a.',
+    );
+    adoptHostMock.mockResolvedValueOnce({ label: 'gh-local', project_names: ['Website'] });
+    fireEvent.click(screen.getByText(/Importer/));
+    fireEvent.click(await screen.findByTestId('host-adopt-confirm'));
+    await waitFor(() => expect(screen.getByTestId('host-adopt-notice'))
+      .toHaveTextContent('« gh-local » est importé et lié au projet Website.'));
+  });
+
+  it('names the scope of the config an adopt merged into (KT-2333)', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    const local = mkEntry({ name: 'gh-local', scope: { kind: 'ClaudeLocal', value: { project_path: '/repo-a' } } });
+    hostDiscoveryMock.mockResolvedValue([local]);
+    adoptHostMock.mockResolvedValueOnce({
+      id: 'c1', label: 'gh-local', merged_into_existing: 'c1', is_global: true,
+      include_general: false, project_ids: [], project_names: [], host_sync: 'GlobalOnly',
+    });
+    render(<HostDiscoverySection t={t} />);
+    await waitFor(() => expect(screen.getByText('gh-local')).toBeInTheDocument());
+    fireEvent.click(screen.getByText(/Importer/));
+    fireEvent.click(await screen.findByTestId('host-adopt-confirm'));
+    expect(await screen.findByTestId('host-adopt-notice')).toHaveTextContent(
+      '« gh-local » était déjà dans Kronn avec la même commande et les mêmes identifiants : rien n’a été ajouté. '
+        + 'Il est déjà actif dans tous les projets et les fichiers globaux de vos CLI locales.',
+    );
+  });
+
   it('groups ClaudeLocal entries by project_path', async () => {
     hostDiscoveryMock.mockResolvedValue([
       mkEntry({ name: 'linear-a', scope: { kind: 'ClaudeLocal', value: { project_path: '/repo-a' } } }),

@@ -126,7 +126,7 @@ async fn propose_rejects_secret_in_claim() {
         json!({
             // synthetic connection string (matches core::redact, no real vendor
             // prefix → safe for commit / GitHub push protection)
-            "claim": "the db is at postgres://admin:hunter2primarysecret@db.internal:5432/app",
+            "claim": "the db is at postgres://admin:hunter2primarysecret@db.example.test:5432/app",
             "evidence": [{"kind": "user", "ref": "user:2026-05-31"}],
             "kind": "preference"
         }),

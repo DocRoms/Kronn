@@ -94,6 +94,24 @@ describe('Automation route — the last visit', () => {
     expect(openQuickPrompt()).toBeNull();
   });
 
+  // KT-2320 — on a phone an address that names nothing opens the list, whatever was seen last.
+  it('opens the workflows list for a bare address on a phone, not the last visit', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+      matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    localStorage.setItem('kronn:automationNavigation', JSON.stringify({ tab: 'quickPrompts', resourceId: 'qp-1' }));
+    try {
+      await renderDashboard('/workflows');
+      await act(async () => {});
+
+      expect(window.location.pathname).toBe('/workflows');
+      expect(openQuickPrompt()).toBeNull();
+      expect(screen.getByRole('button', { name: 'Fermer la liste' })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('makes choosing the type list from a Quick Prompt a step Back undoes', async () => {
     await renderDashboard('/workflows/qp/qp-1');
     await waitFor(() => expect(openQuickPrompt()).toHaveTextContent('Release notes'));

@@ -56,7 +56,7 @@ describe('QuickExecForm', () => {
   });
 
   it('shows the save refusal in place so its fix stays readable', async () => {
-    const refusal = 'Quick Exec « Ticket » : le script inline de `python3` interpole `{{ticket}}`';
+    const refusal = 'Action rapide CLI « Ticket » : le script inline de `python3` interpole `{{ticket}}`';
     const onSave = vi.fn().mockRejectedValue(new Error(refusal));
     render(
       <QuickExecForm
@@ -186,7 +186,7 @@ describe('QuickExecForm', () => {
   it('reloads the line after a changed-meanwhile refusal', async () => {
     const onStale = vi.fn();
     const onSave = vi.fn().mockRejectedValue(new ApiRequestError(
-      "La Quick Exec a changé pendant l'enregistrement (une activation, un retrait ou une autre modification)",
+      "L'action rapide CLI a changé pendant l'enregistrement (une activation, un retrait ou une autre modification)",
       'changed_meanwhile',
     ));
     const props = {
@@ -213,7 +213,7 @@ describe('QuickExecForm', () => {
   // read: the form does not reload on a message that merely looks like one.
   it('reloads only on the changed-meanwhile code, not on the message', async () => {
     const onStale = vi.fn();
-    const onSave = vi.fn().mockRejectedValue(new Error("La Quick Exec a changé pendant l'enregistrement"));
+    const onSave = vi.fn().mockRejectedValue(new Error("L'action rapide CLI a changé pendant l'enregistrement"));
     render(
       <QuickExecForm
         editExec={agentLine}

@@ -851,12 +851,15 @@ mod tests {
         let api = Endpoint::new("api.openai.com", 443, true);
         assert_eq!(route_for(&api, &env_of(&[])), Route::Direct);
         assert_eq!(
-            route_for(&api, &env_of(&[("HTTPS_PROXY", "http://proxy.corp:3128")])),
-            Route::HttpProxy("proxy.corp".into(), 3128)
+            route_for(
+                &api,
+                &env_of(&[("HTTPS_PROXY", "http://proxy.example.test:3128")])
+            ),
+            Route::HttpProxy("proxy.example.test".into(), 3128)
         );
         assert_eq!(
-            route_for(&api, &env_of(&[("all_proxy", "proxy.corp:8080")])),
-            Route::HttpProxy("proxy.corp".into(), 8080)
+            route_for(&api, &env_of(&[("all_proxy", "proxy.example.test:8080")])),
+            Route::HttpProxy("proxy.example.test".into(), 8080)
         );
         assert_eq!(
             route_for(&api, &env_of(&[("HTTPS_PROXY", "http://[fd00::1]:3128")])),
@@ -866,13 +869,16 @@ mod tests {
             route_for(
                 &api,
                 &env_of(&[
-                    ("HTTPS_PROXY", "http://proxy.corp:3128"),
+                    ("HTTPS_PROXY", "http://proxy.example.test:3128"),
                     ("NO_PROXY", "localhost,.openai.com")
                 ])
             ),
             Route::Direct
         );
-        for refused in ["socks5://proxy.corp:1080", "http://user:pw@proxy.corp:3128"] {
+        for refused in [
+            "socks5://proxy.example.test:1080",
+            "http://user:pw@proxy.example.test:3128",
+        ] {
             assert_eq!(
                 route_for(&api, &env_of(&[("ALL_PROXY", refused)])),
                 Route::Unprobeable
@@ -881,25 +887,31 @@ mod tests {
         // HTTP_PROXY is not the route of a TLS endpoint, HTTPS_PROXY not that of
         // a plain one; a plain endpoint behind a proxy cannot be proved.
         assert_eq!(
-            route_for(&api, &env_of(&[("HTTP_PROXY", "http://proxy.corp:3128")])),
+            route_for(
+                &api,
+                &env_of(&[("HTTP_PROXY", "http://proxy.example.test:3128")])
+            ),
             Route::Direct
         );
         let plain = Endpoint::new("gpu-box", 11434, false);
         assert_eq!(
             route_for(
                 &plain,
-                &env_of(&[("HTTPS_PROXY", "http://proxy.corp:3128")])
+                &env_of(&[("HTTPS_PROXY", "http://proxy.example.test:3128")])
             ),
             Route::Direct
         );
         assert_eq!(
-            route_for(&plain, &env_of(&[("HTTP_PROXY", "http://proxy.corp:3128")])),
+            route_for(
+                &plain,
+                &env_of(&[("HTTP_PROXY", "http://proxy.example.test:3128")])
+            ),
             Route::Unprobeable
         );
         assert_eq!(
             route_for(
                 &Endpoint::new("127.0.0.1", 443, true),
-                &env_of(&[("HTTPS_PROXY", "http://proxy.corp:3128")])
+                &env_of(&[("HTTPS_PROXY", "http://proxy.example.test:3128")])
             ),
             Route::Direct
         );
@@ -934,9 +946,12 @@ mod tests {
         assert_eq!(
             endpoint_for_agent(
                 "ClaudeCode",
-                &env_of(&[("ANTHROPIC_BASE_URL", "http://gateway.corp:8080/anthropic")])
+                &env_of(&[(
+                    "ANTHROPIC_BASE_URL",
+                    "http://gateway.example.test:8080/anthropic"
+                )])
             ),
-            Some(Endpoint::new("gateway.corp", 8080, false))
+            Some(Endpoint::new("gateway.example.test", 8080, false))
         );
         assert_eq!(
             endpoint_for_agent("ClaudeCode", &env_of(&[("CLAUDE_CODE_USE_BEDROCK", "1")])),

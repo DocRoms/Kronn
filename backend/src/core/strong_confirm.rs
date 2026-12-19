@@ -62,7 +62,6 @@ pub const ALWAYS: &[(&str, &str)] = &[
     // Where Kronn listens, which GitHub identity a project uses.
     ("POST", "/api/config/server"),
     ("PUT", "/api/projects/{id}/github"),
-    ("POST", "/api/agents/install"),
     // A human credential is revoked for good (the admin secret is its own gate
     // for who may; the code is the owner's, for whether now).
     ("POST", "/api/human-credentials/revoke"),
@@ -71,12 +70,11 @@ pub const ALWAYS: &[(&str, &str)] = &[
     ("POST", "/api/human-credentials/enrol"),
     ("POST", "/api/human-credentials/admin/rotate"),
     // Instance operations (owner decision, 28/10): wipe it, replace it with an
-    // import, re-encrypt an import, open the host to a project's validations,
-    // remove an agent CLI, or bring in a page that can carry code.
+    // import, re-encrypt an import, remove an agent CLI, or bring in a page that
+    // can carry code.
     ("POST", "/api/setup/reset"),
     ("POST", "/api/config/import"),
     ("POST", "/api/config/recovery/reencrypt"),
-    ("PUT", "/api/projects/{id}/validations-access"),
     ("POST", "/api/agents/uninstall"),
     ("POST", "/api/pages/import"),
     // The gitignored paths copied into a project's task worktrees (KT-1438): a
@@ -124,7 +122,10 @@ pub const SENSITIVE_DELETES: &[&str] = &[
 
 /// Routes where the handler decides, because only part of the calls matter:
 /// a bundle export with values, a base URL or endpoint that changes, a Quick
-/// Exec saved with the human approval.
+/// Exec saved with the human approval, a widening of a project's validations
+/// or of a plugin's reach.
+/// An agent install asks on every call, but only once its prerequisite is
+/// found. A bridge-token request on any of them is still proven by the gate.
 pub const CONDITIONAL: &[(&str, &str)] = &[
     ("POST", "/api/mcps/bundles/export"),
     ("PUT", "/api/mcps/custom/{server_id}"),
@@ -143,6 +144,42 @@ pub const CONDITIONAL: &[(&str, &str)] = &[
     // A holder renewing its own grant asks nothing; an administering rotation
     // hands back another grant's secret, which is a mint (KT-1534).
     ("POST", "/api/human-credentials/rotate"),
+    // Opening the host to a project's validations asks; a strict lowering, which
+    // the handler proves against the stored value, does not (KT-2332).
+    ("PUT", "/api/projects/{id}/validations-access"),
+    // Installing an agent CLI always asks, after its prerequisite is checked, so
+    // no code is spent on an install that cannot run (KT-2332).
+    ("POST", "/api/agents/install"),
+    // A plugin's credential reaching more projects, discussions or CLI files
+    // asks; a save the handler proves narrower or unchanged does not (KT-2342).
+    // So does a launch only a human may approve, changed (KT-2355).
+    ("PATCH", "/api/mcps/configs/{id}"),
+    // Linking a plugin to a project its stored links lack asks (KT-2342).
+    ("PATCH", "/api/mcps/configs/{id}/projects"),
+    // Letting more agents, or more paths, through a credentialed API asks (KT-2342).
+    ("PUT", "/api/mcps/servers/{server_id}/access-policy"),
+    // A new project linked to existing plugins asks; one with none does not (KT-2342).
+    ("POST", "/api/projects/bootstrap"),
+    // KT-2355: a launch only a human may approve asks wherever it is written,
+    // and the proven write approves it: an import whose consent applies
+    // arguments, a creation or a host adoption off the catalogue's own launch,
+    // and the approval of a launch nobody approved yet.
+    ("POST", "/api/mcps/bundles/import"),
+    ("POST", "/api/mcps/configs"),
+    ("POST", "/api/mcps/host-discovery/adopt"),
+    ("POST", "/api/mcps/configs/{id}/approve-launch"),
+    // KT-2369 (owner decision D19) — each grant of access to another Kronn: a
+    // pairing code handed out, a contact added, a discussion shared, rooms given
+    // back to a contact paired again. The handler checks the request first and
+    // asks for the code before it writes, so a refused grant spends none
+    // (KT-2342's pattern); a bridge token is refused on them, code or not
+    // (`bridge_token::CONTACT_GRANT_ROUTES`). Taking access back and the peer's
+    // own half of a pairing stay open.
+    ("POST", "/api/contacts/pairing-offer"),
+    ("POST", "/api/contacts"),
+    ("POST", "/api/discussions/{id}/share"),
+    ("POST", "/api/contacts/{id}/give-back"),
+    ("POST", "/api/contacts/{id}/chat"),
 ];
 
 /// Routes that stay open on purpose, though `is_destructive` lists them:
@@ -285,33 +322,61 @@ pub fn consume(token: &str, target: &str, now: u64) -> bool {
     }
 }
 
-/// A path as the file system would resolve it, without needing it to exist:
-/// symlinks of the deepest existing ancestor are resolved, `.` and `..` folded.
+/// A path as the file system would resolve it, without needing it to exist. A
+/// relative path starts from the working directory; the file system resolves
+/// the deepest existing ancestor as written, so a `..` after a symlink climbs
+/// from its target; a dangling symlink is followed to its target; only the
+/// missing tail is folded.
 fn resolved(path: &Path) -> PathBuf {
-    let mut absolute = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                absolute.pop();
-            }
-            Component::CurDir => {}
-            other => absolute.push(other.as_os_str()),
-        }
-    }
+    resolved_following(path, 40)
+}
+
+fn resolved_following(path: &Path, links: u8) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut tail = Vec::new();
-    let mut head = absolute.clone();
+    let mut head = absolute.as_path();
     loop {
         if let Ok(real) = head.canonicalize() {
-            return tail.iter().rev().fold(real, |acc, part| acc.join(part));
+            let climbs = tail.contains(&Component::ParentDir);
+            let path = folded(real, tail.into_iter().rev());
+            // A `..` in the missing tail can land back on existing folders and
+            // links (Windows folds `missing\..` before it looks): resolve those.
+            return if climbs && links > 0 {
+                resolved_following(&path, links - 1)
+            } else {
+                path
+            };
         }
-        match (head.file_name().map(|n| n.to_owned()), head.parent()) {
-            (Some(name), Some(parent)) => {
-                tail.push(name);
-                head = parent.to_path_buf();
+        if let (Some(target), Some(parent), true) =
+            (std::fs::read_link(head).ok(), head.parent(), links > 0)
+        {
+            let next = tail
+                .into_iter()
+                .rev()
+                .fold(parent.join(target), |acc, part| acc.join(part));
+            return resolved_following(&next, links - 1);
+        }
+        match (head.components().next_back(), head.parent()) {
+            (Some(last), Some(parent)) => {
+                tail.push(last);
+                head = parent;
             }
-            _ => return absolute,
+            _ => return folded(PathBuf::new(), absolute.components()),
         }
     }
+}
+
+fn folded<'a>(mut path: PathBuf, parts: impl Iterator<Item = Component<'a>>) -> PathBuf {
+    for part in parts {
+        match part {
+            Component::ParentDir => {
+                path.pop();
+            }
+            Component::CurDir => {}
+            other => path.push(other.as_os_str()),
+        }
+    }
+    path
 }
 
 /// Whether `path` is the data directory, inside it, or contains it. A project

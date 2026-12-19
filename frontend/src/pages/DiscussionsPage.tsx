@@ -1,8 +1,10 @@
 import { Fragment, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useDeferredValue } from 'react';
+import type { MediaRetry } from '../lib/mediaRunResult';
 import { workflowExecLines } from '../lib/agentExecLines';
 import { projectPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import './DiscussionsPage.css';
+import { useTurnLogs } from '../hooks/useTurnLogs';
 import { MessageBubble } from '../components/MessageBubble';
 import { MessageCompactContext, MessageFoldContext } from '../components/messageKinds';
 import {
@@ -39,7 +41,7 @@ import { ChatInput } from '../components/ChatInput';
 import { discussions as discussionsApi, discussionActions as discussionActionsApi, projects as projectsApi, skills as skillsApi, profiles as profilesApi, directives as directivesApi, contacts as contactsApi, workflows as workflowsApi, quickPrompts as quickPromptsApi, planning as planningApi, orchestration as orchestrationApi, externalApi as externalApiConnections, comfyui as comfyuiApi, runsApi, publicationCredentials } from '../lib/api';
 import type { ExternalApiConnectionView } from '../lib/api';
 import { agentLevel, someAgentFull } from '../lib/accessRows';
-import { supportsAccessLevel } from '../lib/agentFullAccess';
+import { requiresFullAccessToRun, supportsAccessLevel } from '../lib/agentFullAccess';
 import { useRoomAccess } from '../hooks/useRoomAccess';
 import { GitPanel } from '../components/GitPanel';
 import { TerminalPanel } from '../components/TerminalPanel';
@@ -58,15 +60,21 @@ import { DiscussionAccessPendingBadge } from '../components/DiscussionScope';
 import { ChatHeader } from '../components/ChatHeader';
 import { DiscussionSidebar } from '../components/DiscussionSidebar';
 import { CollectionSidebarRail } from '../components/CollectionShell';
+import { NewRoomAccessGate } from '../components/AccessLevel';
 import { NewDiscussionForm } from '../components/NewDiscussionForm';
 import type { NewDiscConfig } from '../components/NewDiscussionForm';
 import { AgentQuestionForm } from '../components/AgentQuestionForm';
+import { useCustomApiHelperIds } from '../components/assistantConversation';
 import { parseAgentQuestions } from '../lib/agent-question-parse';
-import { localizedRefusal, refusalMessage, userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, refusalMessage, userError } from '../lib/userError';
+import { contactAddress, type ListedContact } from '../lib/contactTransport';
+import { isStrongDeclined } from '../lib/strongConfirm';
+import { contactNames, isContactInvite, readableAgentName } from '../lib/sharedDiscussions';
+import { launchRefusal } from '../lib/agentLaunch';
 import { archiveDiscussionWithUndo } from '../lib/archiveDiscussion';
 import { getDeployedVersion, setDeployedVersion } from '../lib/qp-improver-banner';
 import { sanitizeQpImproverPayload } from '../lib/qp-improver-sanitize';
-import type { Project, AgentDetection, AgentReadiness, Discussion, DiscussionDetail, DiscussionMessage, MessageChannel, AgentType, AgentsConfig, Skill, AgentProfile, Directive, McpConfigDisplay, McpIncompatibility, Contact, WsMessage, ContextFile, BatchRunSummary, DiscussionPlan, ProposalListResponse, MessageSearchHit, MessageTarget, ParticipantView, DiscussionAction, SharedRun, QuickPrompt } from '../types/generated';
+import type { Project, AgentDetection, AgentReadiness, Discussion, DiscussionDetail, DiscussionMessage, MessageChannel, AgentType, AgentsConfig, Skill, AgentProfile, Directive, McpConfigDisplay, McpIncompatibility, Contact, FormerRooms, WsMessage, ContextFile, BatchRunSummary, DiscussionPlan, ProposalListResponse, MessageSearchHit, MessageTarget, ParticipantView, DiscussionAction, SharedRun, QuickPrompt } from '../types/generated';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useStableCallback } from '../hooks/useStableCallback';
 import { useQpChain } from '../hooks/useQpChain';
@@ -84,8 +92,11 @@ import { triggerDownload } from '../lib/downloadBlob';
 import { buildBatchTriageRows, buildContinuationDraft, type BatchTriageRow } from '../lib/batchTriage';
 import { useT } from '../lib/I18nContext';
 import { useSustainedFlag } from '../hooks/useSustainedFlag';
+import { useKeepBottomOnGrowth } from '../hooks/useKeepBottomOnGrowth';
+import { useJumpArrowsResting } from '../hooks/useJumpArrowsResting';
 import type { AgentIdentityModel } from '../components/ui/agentIdentityKinds';
 import { discussionAgentModel } from '../lib/agentModelResolution';
+import { useInContainer } from '../lib/hostContext';
 import { AGENT_LABELS, isAgentRestricted as isAgentRestrictedUtil, getProjectGroup, isUsable, isRoomAgentDisabled, isBriefingDisc, isBootstrapDisc, isValidationDisc, isHiddenPath } from '../lib/constants';
 import type { ToastFn } from '../hooks/useToast';
 import {
@@ -106,6 +117,7 @@ import {
 import { EmptyState } from '../components/ui/EmptyState';
 import { useConfirm } from '../components/ui/useConfirm';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { useCollectionSidebarOpen } from '../hooks/usePersistentSidebarOpen';
 import {
   composerMentions,
   messagesInConversationOrder,
@@ -130,6 +142,15 @@ type LoadedDiscussion = Discussion
     | 'message_targets'
     | 'partial_response'
     | 'default_targets'
+    | 'peer_messages'
+    | 'relayed_by'
+    | 'undelivered'
+    | 'not_stored'
+    | 'unknown_refusal'
+    | 'received_from'
+    | 'unknown_origin'
+    | 'share_pending'
+    | 'host_unknown'
   >>;
 
 type InterruptedStreamState = {
@@ -145,6 +166,8 @@ type InterruptedStreamState = {
 const MEDIA_JOBS_RELIST_DEBOUNCE_MS = 250;
 // How long a WebSocket reconnect lasts before the banner says so (#220).
 const REALTIME_BANNER_DELAY_MS = 3000;
+// How far above its bottom the thread still counts as « at the bottom ».
+const THREAD_AT_BOTTOM_PX = 80;
 
 function newClientMessageId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -295,6 +318,7 @@ function getTtsWorker(): Worker {
 
 const EMPTY_ACTIONS: DiscussionAction[] = [];
 const EMPTY_TARGETS: MessageTarget[] = [];
+const EMPTY_NAMES: readonly string[] = [];
 
 
 /** Briefing, bootstrap and validation rooms drive their own flow with their own calls to action. */
@@ -368,7 +392,6 @@ export function DiscussionsPage({
   const compactMessageActions = useIsMobile(BREAKPOINTS.sm);
 
   // ─── Internal state ──────────────────────────────────────────────────────
-  const [sidebarOpen, setSidebarOpen] = useState(true); // always start open; mobile auto-closes on select
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('kronn:sidebarCollapsed') === 'true'; } catch { return false; }
   });
@@ -376,6 +399,10 @@ export function DiscussionsPage({
   // KT-1895 — the deletes started from the list ask through a ConfirmDialog.
   const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
   const [activeDiscussionId, setActiveDiscussionId] = useState<string | null>(initialActiveDiscussionId ?? null);
+  // KT-2343 — the description header is localized in these conversations only.
+  const customApiHelperIds = useCustomApiHelperIds();
+  // The mobile drawer; the desktop list folds through `sidebarCollapsed`.
+  const [sidebarOpen, setSidebarOpen] = useCollectionSidebarOpen(isMobile, activeDiscussionId);
   // KT-1902 — the messages unfolded in the open thread; opening another
   // discussion (or reloading) starts folded again.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -390,6 +417,11 @@ export function DiscussionsPage({
   // async callback, so it fires long after this has run.
   useLayoutEffect(() => { activeDiscussionIdRef.current = activeDiscussionId; }, [activeDiscussionId]);
   const [showNewDiscussion, setShowNewDiscussion] = useState(false);
+  const [newRoomAccess, setNewRoomAccess] = useState<{
+    id: string;
+    level: NonNullable<NewDiscConfig['accessLevel']>;
+    start: () => Promise<void>;
+  } | null>(null);
   const [showGitPanel, setShowGitPanel] = useState(false);
   const [showTerminalPanel, setShowTerminalPanel] = useState(false);
   const [initialGitWorkspaceId, setInitialGitWorkspaceId] = useState<string | undefined>();
@@ -692,12 +724,13 @@ export function DiscussionsPage({
       // Contacts permanently open for exactly the large workspaces this
       // redesign targets. Apply the new default once, then respect every
       // subsequent user toggle.
+      // KT-2372 — a fresh install has no preference yet: Contacts stays open.
       if (!safeGetItem('kronn:discSidebarSectionsV2')) {
-        groups.add('__contacts__');
+        if (saved) groups.add('__contacts__');
         safeSetItem('kronn:discSidebarSectionsV2', '1');
       }
       return groups;
-    } catch { return new Set(['__contacts__']); }
+    } catch { return new Set<string>(); }
   });
   const [openBatchRuns, setOpenBatchRuns] = useState<Set<string>>(() => new Set());
   // KT-2209 — batches whose delete was refused while a child's work ran.
@@ -783,42 +816,53 @@ export function DiscussionsPage({
   // transcript render the live placeholder right after that exact bubble,
   // instead of a generic strip disconnected from where the launch happened.
   const [mediaJobsByMessage, setMediaJobsByMessage] = useState<Record<string, SharedRun>>({});
-  const mediaJobsLoadSequenceRef = useRef<Record<string, number>>({});
+  // KT-2201 — one relist in flight per discussion, a request of its own: one shared with a
+  // read sent before the last event drew the job as it was. An event during the relist asks
+  // for one more once it settles, and the superseded answer is dropped.
+  const mediaJobsLoadRef = useRef<Record<string, { controller: AbortController; again: boolean }>>({});
   const loadMediaJobs = useCallback((discId: string) => {
-    const sequence = (mediaJobsLoadSequenceRef.current[discId] ?? 0) + 1;
-    mediaJobsLoadSequenceRef.current[discId] = sequence;
-    // Runs are paged instead of capped: a durable transcript cannot silently
-    // turn its 201st-oldest media anchor back into a generic user message.
-    const listAll = async () => {
-      const runs: SharedRun[] = [];
-      const pageSize = 200;
-      for (let offset = 0; ; offset += pageSize) {
-        const page = await runsApi.list({
-          discussionId: discId,
-          kind: 'media',
-          limit: pageSize,
-          offset,
-        });
-        runs.push(...page);
-        if (page.length < pageSize) return runs;
-      }
-    };
-    void listAll()
-      .then(runs => {
-        if (
-          activeDiscussionIdRef.current !== discId
-          || mediaJobsLoadSequenceRef.current[discId] !== sequence
-        ) return;
-        const map: Record<string, SharedRun> = {};
-        for (const run of runs) {
-          const messageId = (run.result as { message_id?: string } | null)?.message_id;
-          // The API is newest-first. Keep the first run deterministically if a
-          // legacy database contains several jobs on one anchor.
-          if (messageId && !map[messageId]) map[messageId] = run;
+    const loads = mediaJobsLoadRef.current;
+    const relist = () => {
+      const load = { controller: new AbortController(), again: false };
+      loads[discId] = load;
+      // Runs are paged instead of capped: a durable transcript cannot silently
+      // turn its 201st-oldest media anchor back into a generic user message.
+      const listAll = async () => {
+        const runs: SharedRun[] = [];
+        const pageSize = 200;
+        for (let offset = 0; ; offset += pageSize) {
+          const page = await runsApi.list({
+            discussionId: discId,
+            kind: 'media',
+            limit: pageSize,
+            offset,
+          }, load.controller.signal);
+          runs.push(...page);
+          if (page.length < pageSize) return runs;
         }
-        setMediaJobsByMessage(map);
-      })
-      .catch(() => { /* each card self-hydrates via its own runId subscription */ });
+      };
+      void listAll()
+        .then(runs => {
+          if (activeDiscussionIdRef.current !== discId || loads[discId] !== load || load.again) return;
+          const map: Record<string, SharedRun> = {};
+          for (const run of runs) {
+            const messageId = (run.result as { message_id?: string } | null)?.message_id;
+            // The API is newest-first. Keep the first run deterministically if a
+            // legacy database contains several jobs on one anchor.
+            if (messageId && !map[messageId]) map[messageId] = run;
+          }
+          setMediaJobsByMessage(map);
+        })
+        .catch(() => { /* each card self-hydrates via its own runId subscription */ })
+        .finally(() => {
+          if (loads[discId] !== load) return;
+          delete loads[discId];
+          if (load.again) relist();
+        });
+    };
+    const inFlight = loads[discId];
+    if (inFlight) inFlight.again = true;
+    else relist();
   }, []);
   const openMediaAsset = useCallback((assetId: string) => {
     setShowGitPanel(false);
@@ -830,7 +874,7 @@ export function DiscussionsPage({
     setAssetOpenRequest(current => ({ assetId, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
   // KT-1214 — a failed generation reopens the Creator with what was asked.
-  const [mediaRetryRequest, setMediaRetryRequest] = useState<{ prompt: string; modality: 'image' | 'video'; nonce: number } | null>(null);
+  const [mediaRetryRequest, setMediaRetryRequest] = useState<(MediaRetry & { nonce: number }) | null>(null);
   // Dropped when the panel closes, so reopening it does not replay the
   // retried prompt.
   const [retryPanelOpen, setRetryPanelOpen] = useState(showAssetsPanel);
@@ -838,14 +882,14 @@ export function DiscussionsPage({
     setRetryPanelOpen(showAssetsPanel);
     if (!showAssetsPanel) setMediaRetryRequest(null);
   }
-  const retryMediaGeneration = useCallback((prompt: string, modality: 'image' | 'video') => {
+  const retryMediaGeneration = useCallback((retry: MediaRetry) => {
     setShowGitPanel(false);
     setShowTerminalPanel(false);
     setShowPlanPanel(false);
     setShowSettingsPanel(false);
     setShowAccessPanel(false);
     setShowAssetsPanel(true);
-    setMediaRetryRequest(current => ({ prompt, modality, nonce: (current?.nonce ?? 0) + 1 }));
+    setMediaRetryRequest(current => ({ ...retry, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
   const mediaJobsRelistTimer = useRef<{ id: number; discId: string } | null>(null);
   const scheduleMediaJobsRelist = useCallback((discId: string) => {
@@ -860,10 +904,26 @@ export function DiscussionsPage({
     }, MEDIA_JOBS_RELIST_DEBOUNCE_MS);
     mediaJobsRelistTimer.current = { id, discId };
   }, [loadMediaJobs]);
-  useEffect(() => () => {
-    if (mediaJobsRelistTimer.current) window.clearTimeout(mediaJobsRelistTimer.current.id);
+  useEffect(() => {
+    const loads = mediaJobsLoadRef.current;
+    return () => {
+      if (mediaJobsRelistTimer.current) window.clearTimeout(mediaJobsRelistTimer.current.id);
+      for (const load of Object.values(loads)) load.controller.abort();
+    };
   }, []);
-  const [contactsList, setContactsList] = useState<Contact[]>([]);
+  const [contactsList, setContactsList] = useState<ListedContact[]>([]);
+  // KT-2370 — a deleted contact's discussions, waiting for this side to give
+  // them back to the contact paired again under its invite code.
+  const [formerRooms, setFormerRooms] = useState<FormerRooms[]>([]);
+  // Back-to-back frames start reads that may answer out of order: the last one started wins.
+  const formerRoomsRead = useRef(0);
+  const refetchFormerRooms = useCallback(() => {
+    const read = ++formerRoomsRead.current;
+    return contactsApi.formerRooms().then(offers => {
+      if (read === formerRoomsRead.current) setFormerRooms(offers);
+      return offers;
+    }).catch(() => [] as FormerRooms[]);
+  }, []);
   const [contactsOnline, setContactsOnline] = useState<Record<string, boolean>>({});
   // message_ids whose federated attachment is announced but not yet
   // fetched/linked (F15+) → render a "downloading…" placeholder on the bubble
@@ -1022,14 +1082,15 @@ export function DiscussionsPage({
   const [ttsPlayingMsgId, setTtsPlayingMsgId] = useState<string | null>(null);
   const [sendingElapsed, setSendingElapsed] = useState(0);
   const sendingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const [agentLogs, setAgentLogs] = useState<string[]>([]);
-  const [showLogs, setShowLogs] = useState(false);
+  const { logs: agentLogs, open: showLogs, beginLogs, clearLogs, toggleLogs } = useTurnLogs(activeDiscussionId);
   const [stoppingDispatchIds, setStoppingDispatchIds] = useState<Set<string>>(() => new Set());
-  const onAgentLog = useCallback((log: string) => setAgentLogs(prev => [...prev.slice(-50), log]), []);
-  const resetAgentLogs = useCallback(() => { setAgentLogs([]); setShowLogs(false); }, []);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const optimisticMessageIdsRef = useRef<Set<string>>(new Set());
+  // KT-2386 — a send lost before its receipt may still have been saved. Its
+  // draft keeps the id, and the backend answers a resend under it as a
+  // duplicate: the same message is never posted twice.
+  const unconfirmedSendRef = useRef<Record<string, { send: string; id: string }>>({});
   // KT-2084 — the server cancels the agents of a discussion it deletes: the error of
   // a stream it closes waits for the delete's outcome, and is dropped once deleted.
   const deletingDiscussionsRef = useRef(new DeletingDiscussions());
@@ -1046,6 +1107,8 @@ export function DiscussionsPage({
   // an arrow when the user actually *can* go further in that direction —
   // the buttons stay out of the way on short discussions.
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
+  // KT-2504 — off the bottom they rest once the reader stops scrolling.
+  const [jumpArrowsResting, noteJumpArrowsScroll] = useJumpArrowsResting();
 
   // Persist sidebar collapse state to localStorage
   useEffect(() => {
@@ -1157,7 +1220,7 @@ export function DiscussionsPage({
     ));
 
     return Object.fromEntries(allDiscussions.map(discussion => {
-      if (discussion.agent !== 'Custom') return [discussion.id, discussion.agent];
+      if (discussion.agent !== 'Custom') return [discussion.id, readableAgentName(discussion.agent)];
       const detailed = detailedById.get(discussion.id);
       const durable = detailed
         ? externalConnectionForDiscussion(detailed, customConnections)
@@ -1360,7 +1423,7 @@ export function DiscussionsPage({
     setBatchReview(null);
     setSidebarOpen(false);
     toast(t('disc.batchReviewDraftReady'), 'success');
-  }, [toast, t]);
+  }, [setSidebarOpen, toast, t]);
 
   const [composerNativeMode, setComposerNativeMode] = useState<{
     discussionId: string;
@@ -1379,6 +1442,36 @@ export function DiscussionsPage({
       && composerNativeMode.disabled === true;
     return isRoomAgentDisabled(activeDiscussion.agent, agents, nativeModeDisabled);
   }, [activeDiscussion, agents, composerNativeMode]);
+  // KT-2402 — the room answers by no agent: the header's mode once it read
+  // it, the list's until then.
+  const activeNoAgent = useMemo(() => {
+    if (!activeDiscussion) return false;
+    if (composerNativeMode?.discussionId === activeDiscussion.id && composerNativeMode.disabled !== null) {
+      return composerNativeMode.disabled;
+    }
+    const listed = allDiscussions.find(discussion => discussion.id === activeDiscussion.id);
+    return (listed as (Discussion & { no_agent?: boolean }) | undefined)?.no_agent === true;
+  }, [activeDiscussion, allDiscussions, composerNativeMode]);
+
+  // KT-2371 — the contacts a message written in this shared discussion goes to.
+  const activeSharedWith = activeDiscussion?.shared_with;
+  // A withdrawn copy keeps its host and transcript, with no active member.
+  const shareWithdrawn = Boolean(activeDiscussion?.received_from && !activeDiscussion.host_unknown && !activeSharedWith?.length);
+  // KT-2371 — a received room whose host still has us as an accepted contact
+  // refuses our messages because it took the room back: say so, not « re-pair ».
+  const activeUndeliveredHint = useMemo(() => {
+    const hostId = activeDiscussion?.received_from;
+    if (!hostId) return null;
+    const host = contactsList.find(c => c.id === hostId);
+    return host?.status === 'accepted' ? t('disc.notDeliveredHintHost', host.pseudo) : null;
+  }, [activeDiscussion?.received_from, contactsList, t]);
+  const activeSharedTo = useMemo(() => {
+    const names = (activeSharedWith ?? []).flatMap(id => {
+      const contact = contactsList.find(c => c.id === id);
+      return contact ? [contact.pseudo] : [];
+    });
+    return names.length > 0 ? names : EMPTY_NAMES;
+  }, [activeSharedWith, contactsList]);
 
   const activeDiscussionMessages = activeDiscussion?.messages;
   const loadedActiveDiscussionId = activeDiscussion?.id;
@@ -1526,8 +1619,12 @@ export function DiscussionsPage({
 
   // ─── Agent access helpers (shared from constants.ts) ─────────────────────
   // KT-2103 — held back at this room's level, as the access line reads it.
+  const inContainer = useInContainer();
   const isAgentRestricted = useCallback((agentType: AgentType): boolean =>
-    isAgentRestrictedUtil(agentAccess ?? undefined, agentType, roomAccess), [agentAccess, roomAccess]);
+    isAgentRestrictedUtil(agentAccess ?? undefined, agentType, roomAccess, inContainer), [agentAccess, roomAccess, inContainer]);
+  const codexUnconfinedInContainer = inContainer && isAgentRestrictedUtil(agentAccess ?? undefined, 'Codex', roomAccess);
+  const requiresEnable = useCallback((agentType: AgentType): boolean =>
+    requiresFullAccessToRun(agentAccess, agentType), [agentAccess]);
 
   const roomAgentAccess = useCallback((agentType: AgentType) =>
     (supportsAccessLevel(agentType) ? agentLevel(roomAccess, agentType) : null), [roomAccess]);
@@ -1556,6 +1653,7 @@ export function DiscussionsPage({
     refetchProfiles();
     directivesApi.list().then(setAvailableDirectives).catch(() => {});
     contactsApi.list().then(setContactsList).catch(() => {});
+    void refetchFormerRooms();
     externalApiConnections.list().then(setExternalConnections).catch(() => {});
     // Re-read when the ComfyUI card saves a change, and when the tab comes
     // back, so a model chosen elsewhere is offered without a reload.
@@ -1572,7 +1670,7 @@ export function DiscussionsPage({
       window.removeEventListener('kronn:comfyui-changed', refetchLocalMediaSource);
       window.removeEventListener('focus', refetchLocalMediaSource);
     };
-  }, [refetchBatchSummaries]);
+  }, [refetchBatchSummaries, refetchFormerRooms]);
 
   // KT-1108 — frames missed while the page was closed or the socket down.
   const loadRunProgress = useCallback((discId: string) => {
@@ -1623,7 +1721,31 @@ export function DiscussionsPage({
       const contact = contactsList.find(c => c.invite_code === msg.from_invite_code);
       if (contact) {
         setContactsOnline(prev => ({ ...prev, [contact.id]: msg.online }));
+        // KT-2370 — a give-back is offered once this side has reached the
+        // contact at its own address: its card shows the offer then.
+        if (msg.online) void refetchFormerRooms();
       }
+    }
+    // KT-2369 — a contact refused the link: the list shows it to re-pair, and says so.
+    // KT-2370 — or someone used the pairing code this side handed out.
+    if (msg.type === 'contact_changed') {
+      contactsApi.list().then(setContactsList).catch(() => {});
+      if (msg.change === 'needs_repair') {
+        void refetchFormerRooms();
+        setContactsOnline(prev => ({ ...prev, [msg.contact_id]: false }));
+        toast(t('contacts.peerRefused', msg.pseudo), 'warning');
+      } else if (msg.change === 'paired') {
+        toast(t('contacts.pairedWith', msg.pseudo), 'success');
+        // KT-2370 — whoever redeemed the code is not asked anything here: an
+        // invite code is public, so the offer waits on the contact's card.
+        void refetchFormerRooms();
+      } else {
+        void refetchFormerRooms();
+      }
+    }
+    // KT-2369 — a message did not reach a member: its bubble says so.
+    if (msg.type === 'message_not_delivered' && activeDiscussionId === msg.discussion_id) {
+      reloadDiscussion(msg.discussion_id);
     }
     // Remote peer sent a message in a shared discussion → reload it
     if (msg.type === 'chat_message' || msg.type === 'message_revised') {
@@ -1667,10 +1789,20 @@ export function DiscussionsPage({
     if (msg.type === 'context_files_changed' && activeDiscussionId === msg.discussion_id) {
       loadContextFiles(msg.discussion_id);
     }
+    // Refresh the open copy on withdrawal and on a subsequent re-share.
+    if (msg.type === 'share_withdrawn' || msg.type === 'discussion_invite') {
+      if (activeDiscussionId && activeDiscussion?.shared_id === msg.shared_discussion_id) {
+        reloadDiscussion(activeDiscussionId);
+      }
+    }
     // Remote peer shared a discussion with us → refresh list
     if (msg.type === 'discussion_invite') {
       refetchDiscussions();
-      toast(t('contacts.sharedByPeer', msg.from_pseudo, msg.title), 'info');
+      // KT-2371 — this side's own share comes back on the bus too: only a
+      // contact's invite is news.
+      if (isContactInvite(contactsList, msg.from_invite_code)) {
+        toast(t('contacts.sharedByPeer', msg.from_pseudo, msg.title), 'info');
+      }
     }
     // Batch workflow run finished — show a toast + refresh the disc list so
     // the sidebar group pill updates from "⏳ 7/12" to "✓ 12/12".
@@ -1785,10 +1917,12 @@ export function DiscussionsPage({
   }, [
     abortControllers,
     activeDiscussionId,
+    activeDiscussion?.shared_id,
     contactsList,
     loadContextFiles,
     loadRunProgress,
     refetchBatchSummaries,
+    refetchFormerRooms,
     refetchDiscussions,
     reloadDiscussion,
     scheduleMediaJobsRelist,
@@ -1835,9 +1969,10 @@ export function DiscussionsPage({
 
   // Baseline presence poll (every 30s) — edge events handle instant transitions
   // in between; this guarantees the dots converge to the truth even if an event
-  // was missed. The initial fetch comes from the WS onConnect above (fires on
-  // first connect), so we don't also ping synchronously here.
+  // was missed. KT-2372 — and at once when the contact list arrives: the socket
+  // usually connects before it loads, so its own refresh saw no contact.
   useEffect(() => {
+    void refreshContactsPresence();
     const id = setInterval(refreshContactsPresence, 30000);
     return () => clearInterval(id);
   }, [refreshContactsPresence]);
@@ -1943,18 +2078,22 @@ export function DiscussionsPage({
   const stickToBottomRef = useRef(stickToBottom);
   useEffect(() => { stickToBottomRef.current = stickToBottom; }, [stickToBottom]);
   // Update stickToBottom whenever the user scrolls inside the messages
-  // container. Threshold = 80px from bottom counts as "still at bottom".
+  // container. Threshold = THREAD_AT_BOTTOM_PX from bottom counts as "still at bottom".
   const handleMessagesScroll = useCallback(() => {
     const el = messagesContainerRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distanceFromBottom < 80;
+    const atBottom = distanceFromBottom < THREAD_AT_BOTTOM_PX;
     setStickToBottom(atBottom);
     if (atBottom) setHasNewWhileScrolledUp(false);
     // Show the "jump to top" arrow once the user has scrolled past the
     // first viewport. 80 px hysteresis at the top to avoid flicker.
     setScrolledFromTop(el.scrollTop > 80);
-  }, []);
+    noteJumpArrowsScroll(distanceFromBottom);
+  }, [noteJumpArrowsScroll]);
+  // KT-2504 — the last message growing (details unfolded, an image loaded)
+  // keeps a thread that sat at the bottom at its exact bottom.
+  useKeepBottomOnGrowth(messagesContainerRef, loadedActiveDiscussionId, THREAD_AT_BOTTOM_PX);
   // Jump to the real last message in ONE click. A single `scrollIntoView`
   // aims at the height measured when it fires; on a long discussion the list
   // is still growing under it (lazy markdown, mermaid, media, plan blocks), so
@@ -2148,6 +2287,7 @@ export function DiscussionsPage({
         };
       });
     }
+    clearLogs(discId);
     cleanupStreamBase(discId);
     refetchDiscussions();
     refetchProjects(); // Refresh project audit_status for CTA updates
@@ -2163,7 +2303,7 @@ export function DiscussionsPage({
       return rest;
     });
     delete receivedStreamTextRef.current[discId];
-  }, [cleanupStreamBase, latestStreamText, refetchDiscussions, refetchProjects, reloadDiscussion]);
+  }, [clearLogs, cleanupStreamBase, latestStreamText, refetchDiscussions, refetchProjects, reloadDiscussion]);
 
   // Called by ChatHeader after any inline API update (title, skills, profiles, etc.)
   const handleDiscussionUpdated = useCallback(() => {
@@ -2208,10 +2348,11 @@ export function DiscussionsPage({
     if (!disc) return;
     setCollapsedDiscGroups(prev => {
       const next = new Set(prev);
-      let changed = false;
+      let changed = next.delete('__projects__');
       // Uncollapse the project group
       if (disc.project_id) {
         if (next.has(disc.project_id)) { next.delete(disc.project_id); changed = true; }
+        if (!disc.workflow_run_id && next.delete(`conversations::${disc.project_id}`)) changed = true;
         // Uncollapse the org group
         const proj = projects.find(p => p.id === disc.project_id);
         if (proj) {
@@ -2264,7 +2405,7 @@ export function DiscussionsPage({
         () => cleanupStream(discId),
         (error) => onStreamError(discId, () => { console.error('Agent error:', error); const e = userError(error); if (e.includes('checked out') || e.includes('worktree')) { setWorktreeError(e); } else { toast(e, 'error'); } cleanupStream(discId); }),
         controller.signal,
-        onAgentLog,
+        beginLogs(discId),
       );
     }, 500);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2285,7 +2426,7 @@ export function DiscussionsPage({
   // The chip click navigates here with the batch as an arrival intent, which
   // the route hands down as `focusBatchId`.
   // We expand the matching project + batch group, then scroll to it. The
-  // sidebar render uses `data-batch-key` on the wrapper so we can target it.
+  // shared collection uses the same section id for rendering and navigation.
   useEffect(() => {
     if (!focusBatchId || allDiscussions.length === 0) return;
     const childDisc = allDiscussions.find(d => d.workflow_run_id === focusBatchId);
@@ -2295,15 +2436,8 @@ export function DiscussionsPage({
       onFocusBatchConsumed?.();
       return;
     }
-    const projectKey = childDisc.project_id ?? null;
+    ensureDiscussionVisible(childDisc.id);
     const batchKey = `batch::${focusBatchId}`;
-    const quickPromptId = batchSummaries.find(summary => summary.run_id === focusBatchId)?.quick_prompt_id;
-    setCollapsedDiscGroups(prev => {
-      const next = new Set(prev);
-      if (projectKey != null) next.delete(projectKey);
-      if (quickPromptId) next.delete(`qp-batches::${quickPromptId}`);
-      return next;
-    });
     setOpenBatchRuns(prev => {
       const next = new Set(prev);
       next.add(focusBatchId);
@@ -2320,10 +2454,9 @@ export function DiscussionsPage({
     }
     // Defer the scroll one tick so the just-uncollapsed nodes have time to render.
     requestAnimationFrame(() => {
-      const el = document.querySelector(`[data-batch-key="${batchKey}"]`);
-      if (el && 'scrollIntoView' in el) {
-        (el as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      const el = Array.from(document.querySelectorAll<HTMLElement>('[data-section-id^="batch::"]'))
+        .find(section => section.dataset.sectionId === batchKey);
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
     });
     onFocusBatchConsumed?.();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2416,8 +2549,9 @@ export function DiscussionsPage({
       });
     } catch (e) {
       // KT-2209 — a refused creation (an Isolated worktree that cannot be
-      // made, a path in its reason) is shown whole.
-      toast(refusalMessage(e), 'error');
+      // made, a path in its reason) is shown whole; KT-2323 — one refused for
+      // its agents in the interface's language.
+      toast(launchRefusal(t, e, agents) ?? refusalMessage(e), 'error');
       return;
     }
     setShowNewDiscussion(false);
@@ -2457,8 +2591,15 @@ export function DiscussionsPage({
       }
     }
 
-    const discId = disc.id;
+    const start = () => launchNewDiscussion(disc.id, config);
+    if (config.accessLevel) {
+      setNewRoomAccess({ id: disc.id, level: config.accessLevel, start });
+      return;
+    }
+    await start();
+  };
 
+  const launchNewDiscussion = async (discId: string, config: NewDiscConfig) => {
     // 0.8.6 phase 2 — disc-first refactor. When the user explicitly
     // chose NOT to launch an agent, the disc is created empty and
     // becomes a waiting room for invited peers ([+ Inviter] in the
@@ -2478,14 +2619,13 @@ export function DiscussionsPage({
     if (firstTarget) {
       setStreamingTargetMap(prev => ({ ...prev, [discId]: firstTarget }));
     }
-    resetAgentLogs();
     await discussionsApi.runAgent(
       discId,
       (text) => appendRememberedStreamChunk(discId, text),
       () => cleanupStream(discId),
       (error) => onStreamError(discId, () => { console.error('Agent error:', error); const e = userError(error); if (e.includes('checked out') || e.includes('worktree')) { setWorktreeError(e); } else { toast(e, 'error'); } cleanupStream(discId); }),
       controller.signal,
-      onAgentLog,
+      beginLogs(discId),
       undefined,
       () => {
         // `/run` materializes one durable dispatch per initial target before
@@ -2526,6 +2666,10 @@ export function DiscussionsPage({
     channel: MessageChannel = 'main',
   ) => {
     if (!activeDiscussionId || !msg.trim()) return;
+    if (shareWithdrawn && channel !== 'note') {
+      toast(t('disc.shareWithdrawn'), 'warning');
+      return;
+    }
     const discId = activeDiscussionId;
 
     if (channel === 'note') {
@@ -2661,14 +2805,19 @@ export function DiscussionsPage({
       return;
     }
     stopTts();
-    const clientMessageId = newClientMessageId();
+    const send = JSON.stringify([msg, targets, targetAll, replyTargetId ?? null]);
+    const unconfirmed = unconfirmedSendRef.current[discId];
+    delete unconfirmedSendRef.current[discId];
+    const clientMessageId = unconfirmed?.send === send ? unconfirmed.id : newClientMessageId();
+    // A reload may already show the message the lost send saved.
+    const alreadyShown = !!loadedDiscussions[discId]?.messages.some(m => m.id === clientMessageId);
     optimisticMessageIdsRef.current.add(clientMessageId);
     if (replyTargetId) saveReplyDraft(discId, replyTargetId, clientMessageId);
 
     // Optimistically add user message to loadedDiscussions so it appears immediately
     setLoadedDiscussions(prev => {
       const disc = prev[discId];
-      if (!disc) return prev;
+      if (!disc || alreadyShown) return prev;
       return {
         ...prev,
         [discId]: {
@@ -2715,7 +2864,6 @@ export function DiscussionsPage({
       });
     }
 
-    resetAgentLogs();
     // The optimistic User row above carries the durable id (clientMessageId).
     // It is confirmed only by the `accepted` receipt; an error BEFORE that
     // receipt (partial_pending, invalid id) means the backend never persisted
@@ -2731,6 +2879,7 @@ export function DiscussionsPage({
       publishMessageSendSettled(discId, msg, settlement);
     };
     const revertOptimisticUserRow = () => {
+      if (alreadyShown) return;
       setLoadedDiscussions(prev => {
         const disc = prev[discId];
         if (!disc) return prev;
@@ -2755,6 +2904,7 @@ export function DiscussionsPage({
     const handleHeldSendError = (error: string) => {
       console.error('Agent error:', error);
       if (!acceptedReceipt) {
+        unconfirmedSendRef.current[discId] = { send, id: clientMessageId };
         optimisticMessageIdsRef.current.delete(clientMessageId);
         revertOptimisticUserRow();
         if (replyTargetId) {
@@ -2857,7 +3007,7 @@ export function DiscussionsPage({
           // consume the draft. This is a protocol failure, equivalent to a
           // pre-persistence refusal from the composer's perspective.
           if (!acceptedReceipt) {
-            handleSendError('Message stream closed before persistence receipt');
+            handleSendError(t('stream.sendLost'));
             return;
           }
           cleanupStream(discId);
@@ -2867,7 +3017,7 @@ export function DiscussionsPage({
         () => {
           setSendingMap(prev => ({ ...prev, [discId]: true }));
         },
-        onAgentLog,
+        beginLogs(discId),
         () => {
           acceptedReceipt = true;
           optimisticMessageIdsRef.current.delete(clientMessageId);
@@ -3156,11 +3306,22 @@ export function DiscussionsPage({
   // discussion (or switching to it) must show pending/failed jobs exactly as
   // they were, without waiting for a live event.
   useEffect(() => {
-    if (activeDiscussionId) {
-      loadMediaJobs(activeDiscussionId);
-    } else {
+    if (!activeDiscussionId) {
       setMediaJobsByMessage({});
+      return undefined;
     }
+    const discId = activeDiscussionId;
+    const loads = mediaJobsLoadRef.current;
+    loadMediaJobs(discId);
+    // KT-2201 — leaving a discussion drops its relists, pending or in flight: their answer would be discarded.
+    return () => {
+      if (mediaJobsRelistTimer.current?.discId === discId) {
+        window.clearTimeout(mediaJobsRelistTimer.current.id);
+        mediaJobsRelistTimer.current = null;
+      }
+      loads[discId]?.controller.abort();
+      delete loads[discId];
+    };
   }, [activeDiscussionId, loadMediaJobs]);
 
   const handleUploadFiles = useCallback(async (files: File[]) => {
@@ -3279,7 +3440,6 @@ export function DiscussionsPage({
     registerAbortController(abortControllers, discId, controller);
     setSendingMap(prev => ({ ...prev, [discId]: true }));
     setStreamingMap(prev => ({ ...prev, [discId]: '' }));
-    resetAgentLogs();
     try {
       await discussionsApi.reviseMessageStream(
         discId,
@@ -3312,7 +3472,7 @@ export function DiscussionsPage({
         }),
         controller.signal,
         undefined,
-        onAgentLog,
+        beginLogs(discId),
         (receipt) => {
           retryRevisionKeyRef.current = null;
           if ((receipt.dropped_targets ?? 0) > 0) {
@@ -3429,7 +3589,7 @@ export function DiscussionsPage({
     setActiveDiscussionId(discId);
     markDiscussionSeen(discId, msgCount);
     if (isMobile) setSidebarOpen(false);
-  }, [closeBatchCompare, isMobile, markDiscussionSeen]);
+  }, [closeBatchCompare, isMobile, markDiscussionSeen, setSidebarOpen]);
   const handleDiscArchive = useCallback(async (discId: string) => {
     const wasActive = activeDiscussionIdRef.current === discId;
     await archiveDiscussionWithUndo(discId, {
@@ -3601,9 +3761,49 @@ export function DiscussionsPage({
     ? { discussion: discussionInTestMode, busy: testModeBusy, onExit: () => { void handleExitTestMode(discussionInTestMode.id); } }
     : null;
 
+  // KT-2370 — give a contact paired again the discussions its deleted
+  // predecessor was a member of: listed, confirmed, then shared (the code is
+  // asked like any share). Declining leaves them offered in the contact list.
+  const offerGiveBack = useCallback(async (contactId: string, pseudo: string, offers: FormerRooms[]) => {
+    const rooms = offers.find(offer => offer.contact_id === contactId)?.rooms ?? [];
+    if (rooms.length === 0) return;
+    // The address the rooms go to: the one this side dialled and proved.
+    const address = contactAddress(contactsList.find(contact => contact.id === contactId)?.kronn_url ?? '');
+    const confirmed = await askConfirm({
+      title: t('contacts.giveBackTitle', pseudo),
+      message: tp('contacts.giveBackMessage', rooms.length, pseudo, address),
+      body: (
+        <ul className="disc-giveback-list" data-testid="contact-giveback-rooms">
+          {rooms.map(room => <li key={room.discussion_id}>{room.title}</li>)}
+        </ul>
+      ),
+      tone: 'primary',
+      confirmLabel: t('contacts.giveBackConfirm'),
+      cancelLabel: t('contacts.giveBackLater'),
+    });
+    if (!confirmed) return;
+    try {
+      await contactsApi.giveBack(contactId);
+      toast(tp('contacts.givenBack', rooms.length, pseudo), 'success');
+      refetchDiscussions();
+      if (activeDiscussionId) void reloadDiscussion(activeDiscussionId);
+    } catch (error) {
+      toast(isStrongDeclined(error)
+        ? t('contacts.giveBackCancelled', pseudo)
+        : isLocalizedRefusal(error)
+          ? localizedRefusal(error, t, tp, locale)
+          : t('contacts.giveBackFailed', userError(error)), isStrongDeclined(error) ? 'info' : 'error');
+    } finally {
+      void refetchFormerRooms();
+    }
+  }, [askConfirm, t, tp, locale, toast, contactsList, refetchDiscussions, activeDiscussionId, reloadDiscussion, refetchFormerRooms]);
+
   const handleContactAdd = useCallback(async (code: string) => {
     const result = await contactsApi.add(code);
-    setContactsList(prev => [...prev, result.contact]);
+    // KT-2370 — a re-pair keeps the contact's row: replace it, never add a second one.
+    setContactsList(prev => (prev.some(c => c.id === result.contact.id)
+      ? prev.map(c => (c.id === result.contact.id ? result.contact : c))
+      : [...prev, result.contact]));
     if (result.warning) {
       const warningKey = `contacts.warn.${result.warning}`;
       const msg = t(warningKey);
@@ -3611,47 +3811,30 @@ export function DiscussionsPage({
     } else {
       toast(t('contacts.added'), 'success');
     }
-  }, [toast, t]);
+    // A contact deleted earlier under this invite code: offer it its rooms back.
+    const offers = await refetchFormerRooms();
+    void offerGiveBack(result.contact.id, result.contact.pseudo, offers);
+  }, [toast, t, refetchFormerRooms, offerGiveBack]);
 
-  // Unified "join by code": paste a kr-join token → the backend resolves it
-  // local OR cross-instance (asks our contacts, mirrors the disc back over WS),
-  // then we refresh the list and open the (possibly just-mirrored) disc. The
-  // single await covers the ~0.5–8 s remote resolution; the sidebar shows a
-  // "resolving…" state meanwhile. Throws on failure so the sidebar surfaces the
-  // backend message (expired / not found).
-  // Click a contact → open (or create) a 1:1 human↔human shared discussion with
-  // them. Reuses an existing shared disc with that contact if one exists, else
-  // creates one + shares it (mirrors on the peer). (The "no agent reply"
-  // guarantee for instances that DO have an agent installed is F9 backend —
-  // here, posting only triggers a local agent where one is installed.)
+  // KT-2410 — the server identifies the one-to-one chat on either side.
+  // A contact can also belong to ordinary shared discussions.
   const handleStartChatWithContact = useCallback(async (contact: Contact) => {
-    const existing = allDiscussions.find(d => !d.archived && d.shared_with?.includes(contact.id));
-    if (existing) {
-      setActiveDiscussionId(existing.id);
-      if (isMobile) setSidebarOpen(false);
-      return;
-    }
     try {
-      const disc = await discussionsApi.create({
-        project_id: null,
-        title: `Chat — ${contact.pseudo}`,
-        agent: 'ClaudeCode',
-        language: configLanguage ?? 'fr',
-        initial_prompt: '',
-        // F9 (WSL backend 6ddf25b): mark the disc human-only so send_message
-        // never spawns the local runner — a true human↔human chat even on an
-        // instance that has an agent installed.
-        no_agent: true,
-      });
-      await discussionsApi.share(disc.id, [contact.id]);
+      const discussionId = await contactsApi.startChat(contact.id);
       await refetchDiscussions();
-      setActiveDiscussionId(disc.id);
+      setActiveDiscussionId(discussionId);
       if (isMobile) setSidebarOpen(false);
-      toast(t('contacts.chatStarted', contact.pseudo), 'success');
-    } catch {
-      toast(t('contacts.chatStartError'), 'error');
+      if (!allDiscussions.some(d => d.id === discussionId)) {
+        toast(t('contacts.chatStarted', contact.pseudo), 'success');
+      }
+    } catch (error) {
+      if (isStrongDeclined(error)) {
+        toast(t('contacts.chatCancelled', contact.pseudo), 'info');
+      } else {
+        toast(isLocalizedRefusal(error) ? localizedRefusal(error, t, tp, locale) : t('contacts.chatStartError'), 'error');
+      }
     }
-  }, [allDiscussions, refetchDiscussions, isMobile, configLanguage, toast, t]);
+  }, [allDiscussions, refetchDiscussions, isMobile, setSidebarOpen, toast, t, tp, locale]);
 
   const handleJoinByCode = useCallback(async (code: string) => {
     const res = await discussionsApi.peerJoin(code);
@@ -3662,7 +3845,7 @@ export function DiscussionsPage({
     // stays on the contact list and sees nothing happen).
     if (isMobile) setSidebarOpen(false);
     toast(t('contacts.joinSuccess', res.disc_title), 'success');
-  }, [refetchDiscussions, toast, t, isMobile]);
+  }, [refetchDiscussions, setSidebarOpen, toast, t, isMobile]);
 
   const handleContactDelete = useCallback(async (id: string) => {
     // Pre-fix the X button on a contact pill in the sidebar fired
@@ -3677,8 +3860,9 @@ export function DiscussionsPage({
     if (!confirmed) return;
     await contactsApi.delete(id);
     setContactsList(prev => prev.filter(x => x.id !== id));
+    void refetchFormerRooms();
     toast(t('contacts.deleted'), 'success');
-  }, [askConfirm, toast, t]);
+  }, [askConfirm, toast, t, refetchFormerRooms]);
 
   const handleEditMessage = async () => {
     if (!activeDiscussionId || !activeDiscussion || !editingMsgId || !editingText.trim()) return;
@@ -3721,7 +3905,6 @@ export function DiscussionsPage({
     });
     setSendingMap(prev => ({ ...prev, [discId]: true }));
     setStreamingMap(prev => ({ ...prev, [discId]: '' }));
-    resetAgentLogs();
     try {
       await discussionsApi.reviseMessageStream(
         discId,
@@ -3749,7 +3932,7 @@ export function DiscussionsPage({
         }),
         controller.signal,
         undefined,
-        onAgentLog,
+        beginLogs(discId),
         () => {
           editingRevisionKeyRef.current = null;
           setEditingMsgId(null);
@@ -3910,17 +4093,7 @@ export function DiscussionsPage({
           isBootstrapDisc(activeDiscussion.title)
         );
 
-        // 0.8.6 phase 4 — group consecutive `[kronn-internal: …]`
-        // / `[agent-native: …]` System messages into ONE collapsible
-        // banner above the next non-tool message. Pre-fix, a QP
-        // that fired 8 tool calls produced 8 separate bubbles
-        // between the user prompt and the agent reply ; with this
-        // fold the user sees a single "🔧 Outils appelés (8)"
-        // line, click to expand. Q1 answer 2026-05-22.
-        //
-        // The algorithm itself lives in `groupMessagesWithToolFold`
-        // (pure fn, unit-tested in discussionMessageGrouping.test.ts) ;
-        // here we just map render items to React elements.
+        // Keep calls with their answer. Unattributed records retain their own disclosure.
         // KT-1330 — then fold runs of orchestration posts behind one marker
         // each. A message the user must act on, or that a search / deep link
         // points at, is never folded away.
@@ -3987,7 +4160,7 @@ export function DiscussionsPage({
                     logs={agentLogs}
                     waitingUpstream={durablePartial?.dispatch?.progress_phase === 'upstream_wait'}
                     showLogs={showLogs}
-                    onToggleLogs={() => setShowLogs(value => !value)}
+                    onToggleLogs={toggleLogs}
                     recovering={streamLost || durablePartial?.dispatch?.last_error === 'backend_restarted'}
                     recoveryLabel={
                       durablePartial?.dispatch?.last_error === 'backend_restarted'
@@ -4086,7 +4259,7 @@ export function DiscussionsPage({
               </Fragment>
             );
           }
-          const pending = renderPendingAfter([msg.id]);
+          const pending = renderPendingAfter([msg.id, ...(item.tools?.map(tool => tool.id) ?? [])]);
           if (supersededCards.has(msg.id)) {
             // KT-1695 — one activation card per Quick Exec: the latest stays.
             return <Fragment key={msg.id}>{separator}{pending}</Fragment>;
@@ -4115,9 +4288,19 @@ export function DiscussionsPage({
               {separator}
               <MessageBubble
                 msg={msg}
+                toolMessages={item.tools}
+                toolSearchTarget={globalSearchTarget?.messageId}
                 workflowStep={activeDiscussion.workflow_step_authors?.[msg.id]}
                 targets={activeDiscussion.message_targets?.[msg.id] ?? EMPTY_TARGETS}
                 inertMentions={inertMentionsFor(inertMentionsByMessage, msg.id)}
+                fromPeer={activeDiscussion.peer_messages?.[msg.id] ?? null}
+                relayedBy={activeDiscussion.relayed_by?.[msg.id] ?? null}
+                originUnknown={activeDiscussion.unknown_origin?.includes(msg.id) ?? false}
+                undeliveredTo={activeDiscussion.undelivered?.[msg.id] ?? EMPTY_NAMES}
+                notStoredBy={activeDiscussion.not_stored?.[msg.id] ?? EMPTY_NAMES}
+                unknownRefusalBy={activeDiscussion.unknown_refusal?.[msg.id] ?? EMPTY_NAMES}
+                sharedTo={activeSharedTo}
+                undeliveredHint={activeUndeliveredHint}
                 defaultTargets={activeDiscussion.default_targets ?? EMPTY_TARGETS}
                 idx={idx}
                 attachments={attachmentsByMessageId[msg.id] ?? EMPTY_ATTACHMENTS}
@@ -4155,6 +4338,7 @@ export function DiscussionsPage({
                 onExpandSummary={handleMsgExpandSummary}
                 onNavigate={stableNavigate}
                 discussionId={activeDiscussion.id}
+                customApiHelper={customApiHelperIds.has(activeDiscussion.id)}
                 projectId={activeDiscussion.project_id ?? null}
                 chainableQPs={chainableQPs}
                 onLaunchQp={stableLaunchQp}
@@ -4176,15 +4360,15 @@ export function DiscussionsPage({
             </Fragment>
           );
         });
-  }, [activeAgentModel, activeContextFiles, activeDiscussion, activeExternalConnection, agentLogs, attachmentsByMessageId, inertMentionsByMessage,
-    chainableQPs, copiedMsgId, deferredStreamingText, deletingMessageIds, discussionActionsByMessageId,
+  }, [activeAgentModel, activeContextFiles, activeDiscussion, activeExternalConnection, activeSharedTo, activeUndeliveredHint, agentLogs, attachmentsByMessageId, inertMentionsByMessage,
+    chainableQPs, copiedMsgId, customApiHelperIds, deferredStreamingText, deletingMessageIds, discussionActionsByMessageId,
     durablePartial, editingMsgId, editingText, expandedSummaryMsgId, externalConnectionAliases,
     globalSearchTarget, handleDiscussionActionChanged, handleMsgCopy, handleMsgDelete, handleMsgEditCancel,
     handleMsgEditStart, handleMsgExpandSummary, handleMsgReply, handleMsgTts, handleReplyNavigate,
     handleRetryAgentDispatch, hasFullAccess, fullAccessMigrated, locale, mediaJobsByMessage,
     stableNavigate, openMediaAsset, retryMediaGeneration, orchState, pendingFileMsgIds,
     pendingReplySlots, recoveryAgentLabel, replyIds, resilientStreamingText, sending, sendingElapsed, streamLost,
-    showLogs, stableEditMessage, stableLaunchQp, stableOpenActionDiscussion, stableRetry,
+    showLogs, toggleLogs, stableEditMessage, stableLaunchQp, stableOpenActionDiscussion, stableRetry,
     t, transcriptIndex, ttsPlayingMsgId, ttsState, visibleStreamingReply,
     showOrchestrationMessages, expandedOrchestrationRuns, toggleOrchestrationRun, settledNotices]);
 
@@ -4271,6 +4455,8 @@ export function DiscussionsPage({
           onClose={() => setSidebarOpen(false)}
           onContactAdd={handleContactAdd}
           onContactRepair={(id) => contactsApi.pairingCode(id)}
+          formerRooms={formerRooms}
+          onGiveBack={(contact) => { void offerGiveBack(contact.id, contact.pseudo, formerRooms); }}
           onJoinByCode={handleJoinByCode}
           onStartChat={handleStartChatWithContact}
           onContactDelete={handleContactDelete}
@@ -4416,6 +4602,21 @@ export function DiscussionsPage({
             }}
             onCancel={() => { setTestModeBlocker(null); setTestModePendingDiscId(null); }}
             t={t}
+          />
+        )}
+        {newRoomAccess && (
+          <NewRoomAccessGate
+            key={newRoomAccess.id}
+            id={newRoomAccess.id}
+            level={newRoomAccess.level}
+            onReady={() => {
+              setNewRoomAccess(null);
+              void newRoomAccess.start().catch(error => toast(userError(error), 'error'));
+            }}
+            onStop={reason => {
+              setNewRoomAccess(null);
+              toast([t('disc.accessNotApplied'), reason].filter(Boolean).join(' '), 'error');
+            }}
           />
         )}
         {/* New discussion form */}
@@ -5201,9 +5402,10 @@ export function DiscussionsPage({
 
               <div ref={chatEndRef} />
 
-              {/* The floating jumps ride a zero-height sticky anchor at the end of
-                  the thread: pinned to the thread's own bottom edge, they never
-                  overlap the composer, whatever its height. */}
+              {/* The floating jumps ride a sticky anchor at the end of the
+                  thread: pinned to the thread's own bottom edge, they never
+                  overlap the composer, whatever its height; as tall as the
+                  arrows, it keeps their room below the last message. */}
               <div className="disc-scroll-jump-anchor">
                 {/* Floating "↓ New messages" pill — appears when the user is
                     scrolled up while new content (a new message OR streaming
@@ -5230,7 +5432,11 @@ export function DiscussionsPage({
                  *  "quand on est au début ou à la fin, on doit scroller à
                  *  mort pour aller à l'autre bout, pas moyen d'avoir une
                  *  petite flèche pour y aller direct". */}
-                <div className="disc-scroll-jump-stack" aria-hidden={!scrolledFromTop && stickToBottom}>
+                <div
+                  className="disc-scroll-jump-stack"
+                  aria-hidden={!scrolledFromTop && stickToBottom}
+                  data-resting={jumpArrowsResting}
+                >
                   {scrolledFromTop && (
                     <button
                       type="button"
@@ -5293,6 +5499,9 @@ export function DiscussionsPage({
               );
             })()}
 
+            {shareWithdrawn && (
+              <Notice tone="warning" className="disc-cta-notice">{t('disc.shareWithdrawn')}</Notice>
+            )}
             {/* Input — unified composer.
                 `key={activeDiscussion.id}` forces a fresh mount whenever the
                 user switches discussions. Without this, React re-uses the
@@ -5306,7 +5515,7 @@ export function DiscussionsPage({
               discussion={activeDiscussion}
               agents={agents}
               sending={sending}
-              disabled={activeAgentDisabled}
+              disabled={activeAgentDisabled || shareWithdrawn}
               ttsEnabled={ttsEnabled}
               ttsState={ttsState}
               worktreeError={worktreeError}
@@ -5331,6 +5540,8 @@ export function DiscussionsPage({
               onWorktreeErrorDismiss={() => setWorktreeError(null)}
               onWorktreeRetry={handleWorktreeRetry}
               isAgentRestricted={isAgentRestricted}
+              requiresEnable={requiresEnable}
+              codexUnconfinedInContainer={codexUnconfinedInContainer}
               contextFiles={pendingContextFiles}
               onUploadFiles={handleUploadFiles}
               onDeleteContextFile={handleDeleteContextFile}
@@ -5445,15 +5656,34 @@ export function DiscussionsPage({
                       mcpConfigs={mcpConfigs}
                       mcpIncompatibilities={mcpIncompatibilities}
                       contacts={contactsList}
+                      contactsOnline={contactsOnline}
                       onRequestTestMode={() => { void handleRequestTestMode(activeDiscussion.id); }}
                       onDiscussionUpdated={handleDiscussionUpdated}
                       onShare={async (contactIds) => {
+                        // KT-2371 — the toast names who it was shared with.
+                        const names = contactNames(contactsList, contactIds);
                         try {
                           await discussionsApi.share(activeDiscussion.id, contactIds);
-                          toast(t('contacts.added'), 'success');
+                          toast(t('disc.sharedWithContact', names), 'success');
                           reloadDiscussion(activeDiscussion.id);
-                        } catch {
-                          toast(t('contacts.addError'), 'error');
+                          refetchDiscussions();
+                        } catch (error) {
+                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', userError(error)), 'error');
+                        }
+                      }}
+                      // KT-2371 — only a room's host takes a member's access back.
+                      received={Boolean(activeDiscussion.received_from)}
+                      hostUnknown={activeDiscussion.host_unknown === true}
+                      sharePending={activeDiscussion.share_pending ?? EMPTY_NAMES}
+                      noAgent={activeNoAgent}
+                      onUnshare={activeDiscussion.received_from ? undefined : async (contactId, name) => {
+                        try {
+                          await discussionsApi.unshare(activeDiscussion.id, contactId);
+                          toast(t('disc.unshared', name), 'success');
+                          reloadDiscussion(activeDiscussion.id);
+                          refetchDiscussions();
+                        } catch (error) {
+                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', userError(error)), 'error');
                         }
                       }}
                       toast={toast}
@@ -5519,8 +5749,9 @@ export function DiscussionsPage({
                         void runsApi.get(jobId).then(run => {
                           if (activeDiscussionIdRef.current !== launchedDiscussionId) return;
                           const messageId = (run.result as { message_id?: string } | null)?.message_id;
+                          // Only places the bubble: a relist already in may be newer than this read.
                           if (messageId) {
-                            setMediaJobsByMessage(current => ({ ...current, [messageId]: run }));
+                            setMediaJobsByMessage(current => (current[messageId] ? current : { ...current, [messageId]: run }));
                           }
                         }).catch(() => { /* the scheduled relist remains authoritative */ });
                         reloadDiscussion(activeDiscussion.id);

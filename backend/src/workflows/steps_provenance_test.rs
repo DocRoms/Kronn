@@ -556,7 +556,8 @@ fn step_cache_totals_sum_reporting_attempts_and_stay_unknown_otherwise() {
 
 /// A reviewer runs with its own agent's access: an OpenCode reviewer whose
 /// full-access setting is off is refused, though its LiteLLM author ran with
-/// full access, and OpenCode is never started; with the setting on it runs.
+/// full access, and OpenCode is never started; with the setting on, below
+/// Accès complet (no level read here), it is refused too (KT-2451).
 #[cfg(unix)]
 // puts a python3-shebang fake opencode on PATH (test_support::write_fake_opencode), which Windows cannot exec
 #[tokio::test]
@@ -644,27 +645,79 @@ async fn a_native_reviewer_never_inherits_its_author_s_full_access() {
         .await
         .result;
         let attempts = &result.agent_provenance.as_ref().unwrap().attempts;
-        if saved {
-            let review = &attempts[1];
-            assert_eq!(review.role, WorkflowAgentAttemptRole::Review);
-            assert_eq!(review.agent, AgentType::OpenCode);
-            assert!(review.succeeded);
+        // Refused before the author spends a turn (KT-1150).
+        assert_eq!(result.status, RunStatus::Failed);
+        let why = if saved {
+            "native_full_level_required"
         } else {
-            // Refused before the author spends a turn (KT-1150).
-            assert_eq!(result.status, RunStatus::Failed);
-            assert!(
-                result.output.starts_with("native_full_access_required:"),
-                "{}",
-                result.output
-            );
-            assert!(attempts.is_empty(), "never launched: {attempts:?}");
-        }
-        assert_eq!(
-            out.path().join("config.json").exists(),
-            saved,
-            "OpenCode is started only with its own setting on (saved {saved})"
+            "native_not_enabled"
+        };
+        assert!(
+            result.output.starts_with("native_full_access_required:")
+                && result.output.contains(why),
+            "{}",
+            result.output
         );
+        assert!(attempts.is_empty(), "never launched: {attempts:?}");
+        assert!(!out.path().join("config.json").exists(), "saved {saved}");
     }
+}
+
+/// KT-2451 (Claude 6) — a native author given repositories to keep read-only is
+/// refused at Accès complet too, before any turn, with that reason rather than
+/// a level it already has.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_native_step_reading_only_is_refused_at_full_access_with_its_reason() {
+    let _on = crate::core::config::test_native_enabled::set(&AgentType::GeminiCli, true);
+    let dir = tempfile::tempdir().unwrap();
+    let read = tempfile::tempdir().unwrap();
+    let project = dir.path().to_string_lossy().into_owned();
+    let mut step = step();
+    step.agent = AgentType::GeminiCli;
+    step.agent_settings = None;
+    step.read_only_repos = vec![read.path().to_string_lossy().into_owned()];
+    let tokens = TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: vec![],
+        disabled_overrides: vec![],
+    };
+    let capture = crate::acp::test_native_spawn::capture();
+    let result = execute_step(
+        &step,
+        &project,
+        None,
+        &project,
+        &tokens,
+        true,
+        &TemplateContext::new(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("test-run"),
+    )
+    .await
+    .result;
+    let spawns = crate::acp::test_native_spawn::spawns();
+    drop(capture);
+    assert_eq!(result.status, RunStatus::Failed);
+    assert!(
+        result.output.starts_with("native_full_access_required:")
+            && result.output.contains("native_read_only_unsupported")
+            && result
+                .output
+                .contains("Gemini CLI cannot keep a project read-only"),
+        "{}",
+        result.output
+    );
+    assert!(spawns.is_empty(), "never started: {spawns:?}");
 }
 
 /// KT-2289 — a reply stopped at its output budget keeps what it generated and

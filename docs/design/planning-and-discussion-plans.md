@@ -7,8 +7,8 @@ human-gated proposal cards and delta-only prompt notifications are implemented.
 `[src: file: backend/src/db/sql/081_planning_tasks.sql:1-99#planning_tasks]`
 `[src: file: backend/src/api/planning.rs:425-633#get_discussion_plan]` `[src: file: backend/src/api/planning.rs:680-727#decide_proposal_item]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:326-650#plan_get]`
-`[src: file: frontend/src/pages/PlanningPage.tsx:149-174#withDiscussion]`
-`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:786-998#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:4371-4402#planning_change_count]`
+`[src: file: frontend/src/pages/PlanningPage.tsx:152-178#withDiscussion]`
+`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:786-998#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:4443-4474#planning_change_count]`
 
 This document is the implementation brief for a future Planning workspace and
 the smaller discussion-plan panel that exposes the same task data inside a
@@ -126,9 +126,9 @@ The selected view is saved per discussion in session storage. A small spinner
 on in-progress rows reflects Planning status only, not a worker heartbeat; it
 stops animating when reduced motion is requested. Background plan refreshes
 update membership and indicators without resetting the selected view.
-`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:907-937#plan-view-switch]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:246-255#current]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:443-476#filteredAllRelations]`
-`[src: file: frontend/src/lib/orch-panel-state.ts:47-69#readPlanOrchestrationState]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:140-145#writePlanOrchestrationState]`
-`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:593-597#renderProgress]` `[src: file: frontend/src/components/DiscussionPlanPanel.css:161-178#plan-task-progress]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:169-180#applyPlan]`
+`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:949-979#plan-view-switch]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:255-264#current]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:478-511#filteredAllRelations]`
+`[src: file: frontend/src/lib/orch-panel-state.ts:47-69#readPlanOrchestrationState]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:148-154#writePlanOrchestrationState]`
+`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:628-632#renderProgress]` `[src: file: frontend/src/components/DiscussionPlanPanel.css:161-178#plan-task-progress]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:178-189#applyPlan]`
 
 Agents may instead emit structured proposals that the UI renders as existing
 action-like cards. Initial actions are:
@@ -182,7 +182,7 @@ Planning state changes, agents also receive a compact change notification and
 then pull only the required details. This prevents unrelated agents from paying
 for unused task content while ensuring “create the discussion plan” works on a
 new room. `[src: file: backend/src/api/disc_prompts.rs:491-538#planning_notice]`
-`[src: file: backend/src/api/discussions/streaming.rs:4371-4402#planning_change_count]`
+`[src: file: backend/src/api/discussions/streaming.rs:4443-4474#planning_change_count]`
 
 The intended read surface is:
 
@@ -195,7 +195,7 @@ Writes are separate tools with narrow schemas. Lists are compact by default and
 full content is returned only for an explicitly requested task.
 `task_update_dod(task_id, dod_id, completed)` is the preferred narrow write for
 checkbox progress. Delta timestamps are compared numerically as RFC3339
-instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3098-3146#task_changes]` Agents are
+instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3262-3310#task_changes]` Agents are
 taught this contract in the same prompt/instruction layer that advertises the
 discussion-history tools `disc_meta`, `disc_get_message` and `disc_summarize`:
 the delayed history notice also lists the Planning reads and says how to write (a direct `task_create`, or a `kronn-plan-action` proposal). `[src: file: backend/src/api/disc_prompts.rs:569-599#introspection_notice]`
@@ -207,7 +207,7 @@ tag out and an update built from a row would otherwise take the task off its
 board. The answer names what it kept in `kept_board_tags`, and both
 `task_update` receipts (MCP and native) add a note saying the task leaves the
 board when it is done, or when a human removes the tag. The 50-tag cap counts
-the kept tags. `[src: file: backend/src/db/planning.rs:528#keep_board_tags]`
+the kept tags. `[src: file: backend/src/db/planning.rs:549-555#keep_board_tags]`
 
 Runtime parity is capability-based:
 
@@ -221,8 +221,8 @@ Runtime parity is capability-based:
 - Vibe runs without MCP to avoid its stdio hang. It therefore emits a durable
   `kronn-plan-action` proposal for human validation instead of pretending that
   a direct task write succeeded.
-  `[src: file: backend/src/api/agent_tools.rs:2240-2457#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2488-2528#task_create]` `[src: file: backend/src/api/agent_tools.rs:4227-4234#actor]`
-  `[src: file: backend/src/api/agent_tools.rs:5300-5327#unwrap_api_compact_task]`
+  `[src: file: backend/src/api/agent_tools.rs:2324-2578#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2618-2675#task_create]` `[src: file: backend/src/api/agent_tools.rs:4570-4577#actor]`
+  `[src: file: backend/src/api/agent_tools.rs:5664-5691#unwrap_api_compact_task]`
   `[src: file: backend/src/api/disc_prompts.rs:278-287#agent_has_native_planning]`
 
 The first release is local-only. Actor/audit metadata must still distinguish
@@ -267,8 +267,8 @@ assignees. The role is optional (`owner` | `reviewer`).
 6. **Project workspace — implemented** — project cards expose their linked
    tasks, quick creation/completion and direct navigation to each task's global
    Planning detail without duplicating task state.
-   `[src: file: frontend/src/components/ProjectCard.tsx:2514-2547#ProjectTasksPanel]` `[src: file: frontend/src/components/ProjectTasksPanel.tsx:88-121#createTask]`
-   `[src: file: frontend/src/components/ProjectTasksPanel.tsx:167-176#onOpenPlanning]` `[src: file: frontend/src/routes/ProjectsRoute.tsx:51-58#toPlanningTask]`
+   `[src: file: frontend/src/components/ProjectCard.tsx:2546-2579#ProjectTasksPanel]` `[src: file: frontend/src/components/ProjectTasksPanel.tsx:88-121#createTask]`
+   `[src: file: frontend/src/components/ProjectTasksPanel.tsx:167-176#onOpenPlanning]` `[src: file: frontend/src/routes/ProjectsRoute.tsx:70-77#toPlanningTask]`
 7. **Deferred delegation** — task-to-discussion briefing and agent launch only
    after the task workflow is proven manually.
 

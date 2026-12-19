@@ -13,6 +13,7 @@ import './RepositoryResourceSheets.css';
 import './SkillSheet.css';
 import { SkillVariablesBadge } from './SkillVariablesBadge';
 import { Switch } from './ui/Switch';
+import { skillIcon } from '../lib/skillIcon';
 
 type TextView = 'rendered' | 'source';
 
@@ -90,7 +91,7 @@ export function SkillCard({ skill, pinned, onTogglePinned, projectCount, reposit
           onClick={onOpen}
           aria-label={t('automation.openResource', skill.name)}
         >
-          <span className="qp-card-icon" aria-hidden="true">{skill.icon}</span>
+          <span className="qp-card-icon" aria-hidden="true">{skillIcon(skill.icon)}</span>
           <span className="qp-card-name">{skill.name}</span>
         </button>
         <div className="qp-card-head-controls">
@@ -174,7 +175,7 @@ export function SkillSheet({ skill, projects, usedBy, repository, contentStatus,
       <header className="qp-card collection-detail-header skill-sheet-header" data-detail="true">
         <div className="qp-card-header">
           <div className="qp-card-identity">
-            <span className="qp-card-icon" aria-hidden="true">{skill.icon}</span>
+            <span className="qp-card-icon" aria-hidden="true">{skillIcon(skill.icon)}</span>
             <h2 className="qp-card-name">{skill.name}</h2>
           </div>
           <div className="qp-card-head-controls">

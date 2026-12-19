@@ -164,6 +164,23 @@ describe('App', () => {
     await waitFor(() => expect(screen.getByTestId('setup-wizard')).toBeDefined());
   });
 
+  // KT-2331 — a reload mid-wizard: a saved config and scan path do not end setup.
+  it('keeps the wizard until its last step, whatever the wizard already saved', async () => {
+    vi.mocked(setupApi.getStatus).mockResolvedValue({
+      is_first_run: false,
+      current_step: 'Detection',
+      agents_detected: [],
+      scan_paths_set: true,
+      scan_paths_explored: ['/work'], config_set_aside: null,
+      repos_detected: [],
+      default_scan_path: '/home',
+    });
+
+    renderApp();
+    await waitFor(() => expect(screen.getByTestId('setup-wizard')).toBeDefined());
+    expect(screen.queryByTestId('dashboard')).toBeNull();
+  });
+
   it('shows a failed reset with the backend message (C3-14)', async () => {
     (setupApi.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
       is_first_run: false,

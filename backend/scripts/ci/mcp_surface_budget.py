@@ -201,7 +201,11 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # (84_206 -> 84_181), not raised.
 # KT-2387: `task_exec_prepare` and `task_exec_launch` take `create_from`, paid
 # for inside their own declarations: ceiling lowered by 4 B (84_181 -> 84_177).
-CATALOGUE_MAX_BYTES = 84_177
+# The compact catalogue saved 28 B. KT-2429 adds the link rule and saves 2 B more.
+# KT-2441: compact Artifact guidance keeps the retry rule and saves 94 B.
+# KT-2540: `page_add_dataset` says how the HTML reads a dataset, paid for by the
+# page tools' redundant argument wording: ceiling lowered by 1 B (83_911 -> 83_910).
+CATALOGUE_MAX_BYTES = 83_910
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is
@@ -210,7 +214,7 @@ CATALOGUE_MAX_BYTES = 84_177
 # Also corrected: this used to add raw `description` bytes to a separately
 # serialised schema, which counted neither the JSON envelope nor the escaping. It
 # now measures the whole declaration exactly as sent.
-DECLARATION_MAX_BYTES = 2_732
+DECLARATION_MAX_BYTES = 2_717
 
 # Tools allowed above DECLARATION_MAX_BYTES, with the reason. An entry here is a
 # debt acknowledged in writing, not an exemption to forget: shrink the tool and

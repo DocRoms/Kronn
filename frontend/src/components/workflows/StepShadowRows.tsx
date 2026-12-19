@@ -25,7 +25,7 @@ import { MAX_SHADOWS, stepCanCarryShadows } from './shadowEditorModel';
 import { agentModelLabel, shadowDifferences, shadowLabelMisleads, withShadowAgent, stepLoadLabel, stepMainAgent, type LoadNames } from './shadowRowModel';
 import { AgentSwitchPicker, TransportBadge, type AgentSwitchTarget, type ExactModelSelection, type MainAgent } from '../AgentSwitchPicker';
 import './StepShadowRows.css';
-import type { ModelTiersConfig, StepShadow, WorkflowStep } from '../../types/generated';
+import type { AgentType, ModelTiersConfig, StepShadow, WorkflowStep } from '../../types/generated';
 import { usePlural } from '../settings/usePlural';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
@@ -37,6 +37,8 @@ interface Props {
   choices?: readonly AgentSwitchTarget[];
   /** The agent families' configured models: they name the default model of an agent. */
   modelTiers?: ModelTiersConfig | null;
+  /** KT-2327 — agents not enabled yet, badged in the pickers as in the step's own. */
+  needsFullAccess?: (agent: AgentType) => boolean;
   /** Applies an edit; without it the rows only show. */
   onEdit?: (edit: ShadowEdit) => void;
   /** Quick Prompt and skill names: with them each row says the prompt and skills it runs. */
@@ -103,9 +105,10 @@ function MergeHelp({ merged, next, timeoutSecs, t, testId }: { merged: string; n
 }
 
 /** KT-1885 — the shared agent picker in its « exact model » mode: agent + model id, « = principal », main model greyed. */
-function ExactModelPicker({ choices, modelTiers, disabled, ariaLabel, ...selection }: ExactModelSelection & {
+function ExactModelPicker({ choices, modelTiers, needsFullAccess, disabled, ariaLabel, ...selection }: ExactModelSelection & {
   choices?: readonly AgentSwitchTarget[];
   modelTiers?: ModelTiersConfig | null;
+  needsFullAccess?: (agent: AgentType) => boolean;
   disabled?: boolean;
   ariaLabel: string;
 }) {
@@ -115,6 +118,7 @@ function ExactModelPicker({ choices, modelTiers, disabled, ariaLabel, ...selecti
       availableAgents={[]}
       availableTargets={choices?.length ? [...choices] : undefined}
       modelTiers={modelTiers}
+      needsFullAccess={needsFullAccess}
       disabled={disabled}
       title={ariaLabel}
       ariaLabel={ariaLabel}
@@ -147,7 +151,7 @@ function Toggle({ kind, on, label, title, disabled, onClick, testId }: {
 }
 
 export function StepShadowRows({
-  step, nextStepName, choices, modelTiers, names, onEdit, addWhenEmpty = false, mainPicker, onOpenSettings, focusAdd = false, onFocused, t, testId = 'wf-shadow-rows',
+  step, nextStepName, choices, modelTiers, needsFullAccess, names, onEdit, addWhenEmpty = false, mainPicker, onOpenSettings, focusAdd = false, onFocused, t, testId = 'wf-shadow-rows',
 }: Props) {
   const tp = usePlural(t);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -208,6 +212,7 @@ export function StepShadowRows({
                 choices={choices}
                 main={main}
                 modelTiers={modelTiers}
+                needsFullAccess={needsFullAccess}
                 disabled={!editable}
                 ariaLabel={t('wf.shadow.rows.pickerLabel', name)}
                 testId={`${rowId}-agent`}
@@ -274,6 +279,7 @@ export function StepShadowRows({
           choices={choices}
           main={main}
           modelTiers={modelTiers}
+          needsFullAccess={needsFullAccess}
           ariaLabel={t('wf.shadow.rows.addLabel')}
           testId={`${testId}-add`}
           className="wf-shadow-add"
@@ -315,6 +321,7 @@ export function StepShadowRows({
               choices={choices}
               main={main}
               modelTiers={modelTiers}
+              needsFullAccess={needsFullAccess}
               disabled={!editable}
               ariaLabel={t('wf.shadow.rows.condenseLabel')}
               testId={`${testId}-condense`}

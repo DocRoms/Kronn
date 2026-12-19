@@ -10,6 +10,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { redactSecrets } from './bug-report';
+import { UI_LOCALES, t } from './i18n';
 
 /** What an entry is about, for the panel's filter chips. */
 export type NotificationCategory = 'discussions' | 'automations' | 'kronn';
@@ -49,6 +50,7 @@ export type NoticeKind =
   | 'credentials_unavailable'
   | 'config_set_aside'
   | 'token_refused'
+  | 'native_build'
   | 'update_available'
   | 'reset_error';
 
@@ -324,7 +326,12 @@ export function serverErrorDetails(entry: ServerErrorEntry): string {
  *  toasts collapse into one short "see in the bell". 4xx are not: they stay
  *  next to the action. */
 export function isServerFailureMessage(message: string): boolean {
-  return /\(HTTP 5\d\d\)|^HTTP 5\d\d\b|Impossible de contacter le serveur|Failed to fetch|NetworkError/.test(message);
+  if (/\(HTTP 5\d\d\)|^HTTP 5\d\d\b|Failed to fetch|NetworkError/.test(message)) return true;
+  // userError words the unreachable server in the interface's language.
+  return UI_LOCALES.some(({ code }) => {
+    const text = t(code, 'userError.network');
+    return text !== 'userError.network' && message.includes(text);
+  });
 }
 
 /** For tests. */

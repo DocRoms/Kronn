@@ -10,6 +10,7 @@
 //   - Δ% chip is hidden when launches < 3 (noise floor).
 //   - Δ% chip is rendered when both versions have ≥ 3 launches.
 
+import { describeViolations, runAxe } from '../../test/axe';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
@@ -238,6 +239,7 @@ describe('QPHistoryDrawer (0.8.5)', () => {
     await screen.findByTestId('qp-history-drawer');
     fireEvent.click(screen.getByTestId('qp-history-delete-1'));
     const ask = await screen.findByRole('alertdialog', { name: 'Supprimer la version v1 ?' });
+    expect(describeViolations(await runAxe(ask))).toEqual([]);
     const action = within(ask).getByRole('button', { name: 'Supprimer la version 1' });
     expect(action).toHaveAttribute('data-variant', 'danger');
     fireEvent.click(action);

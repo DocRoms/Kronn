@@ -384,6 +384,13 @@ pub async fn peer_join_as(
                     Ok(Some(r)) => r,
                     // No contact hosts it → surface the original local error.
                     Ok(None) => return Json(ApiResponse::err(local_err.to_string())),
+                    // KT-2369 — the host holds the room and has not shared it.
+                    Err(remote_err) if remote_err.to_string() == NOT_SHARED_BY_HOST => {
+                        return Json(ApiResponse::err_coded(
+                            crate::models::ApiErrorCode::RoomNotShared,
+                            NOT_SHARED_BY_HOST,
+                        ))
+                    }
                     Err(remote_err) => {
                         return Json(ApiResponse::err(format!(
                             "join failed locally ({local_err}) and via contacts ({remote_err})"
@@ -950,6 +957,8 @@ async fn try_remote_join(
     let client = crate::core::safe_http::peer_client(Duration::from_secs(6))
         .map_err(|e| anyhow::anyhow!(e))?;
 
+    // A host that holds the room but has not shared it with us says so.
+    let mut not_shared = false;
     for contact in contacts.into_iter().filter(|c| c.status == "accepted") {
         if !state.p2p.enabled() {
             return Ok(None);
@@ -971,11 +980,8 @@ async fn try_remote_join(
         else {
             continue;
         };
-        let body = serde_json::json!({
-            "token": token,
-            "from_invite_code": our_code,
-            "secret": secret,
-        });
+        // KT-2369 — a proof over this claim, never the secret itself.
+        let body = ClaimByTokenRequest::signed(token, &our_code, &secret);
         let claim = async {
             let resp = client.post(url).json(&body).send().await.ok()?;
             resp.json::<serde_json::Value>().await.ok()
@@ -986,19 +992,57 @@ async fn try_remote_join(
             Some(None) => continue, // unreachable peer → try the next contact
             Some(Some(parsed)) => parsed,
         };
-        let data = parsed.get("data");
-        let found = data
-            .and_then(|d| d.get("found"))
-            .and_then(|f| f.as_bool())
-            .unwrap_or(false);
-        if !found {
+        let contact_id = contact.id.clone();
+        let answer_key = state
+            .db
+            .with_conn(move |conn| db::contacts::inbound_secret_hash(conn, &contact_id))
+            .await
+            .ok()
+            .flatten();
+        if parsed.get("error_code").and_then(|e| e.as_str())
+            == Some(crate::models::ApiErrorCode::RoomNotShared.as_str())
+        {
+            // A refusal is an answer too. An older host that sends an
+            // unsigned error has not established that it holds the room.
+            let proof = parsed["error_params"]["proof"].as_str().unwrap_or_default();
+            if crate::core::peer_links::answer_holds(
+                answer_key.as_deref(),
+                CLAIM_ROUTE,
+                &body.nonce,
+                &refusal_digest(),
+                proof,
+            ) {
+                not_shared = true;
+            }
             continue;
         }
-        let Some(shared_id) = data
-            .and_then(|d| d.get("shared_id"))
-            .and_then(|s| s.as_str())
-            .map(|s| s.to_string())
+        // KT-2369 — the answer counts only with the host's proof over it: a
+        // process at the contact's address that does not hold the pairing
+        // cannot pick the discussion this side binds a mirror to.
+        let Some(answer) = parsed
+            .get("data")
+            .cloned()
+            .and_then(|d| serde_json::from_value::<ClaimByTokenResponse>(d).ok())
         else {
+            continue;
+        };
+        if !crate::core::peer_links::answer_holds(
+            answer_key.as_deref(),
+            CLAIM_ROUTE,
+            &body.nonce,
+            &answer.digest(),
+            &answer.proof,
+        ) {
+            tracing::warn!(
+                "claim-by-token: the answer at {}'s address carries no valid proof, ignored",
+                contact.pseudo
+            );
+            continue;
+        }
+        if !answer.found {
+            continue;
+        }
+        let Some(shared_id) = answer.shared_id.clone() else {
             continue;
         };
 
@@ -1008,15 +1052,12 @@ async fn try_remote_join(
         // lag and was a cause of "the shared disc never showed up". The WS
         // invite, when/if it lands, is an idempotent no-op. Then bind our
         // session to the mirror.
-        let title = data
-            .and_then(|d| d.get("title"))
-            .and_then(|t| t.as_str())
-            .unwrap_or("Discussion")
-            .to_string();
+        let title = answer.title.clone().unwrap_or_else(|| "Discussion".into());
         // P2P may have been turned off while the claim was in flight.
         if !state.p2p.enabled() {
             return Ok(None);
         }
+        let settings = crate::db::discussions::MirrorSettings::of(&*state.config.read().await);
         let (sid, ttl, from, host) = (
             shared_id.clone(),
             title,
@@ -1037,7 +1078,7 @@ async fn try_remote_join(
                     anyhow::bail!("the host contact is no longer accepted");
                 }
                 crate::db::discussions::ensure_mirror_with_host(
-                    conn, &sid, &ttl, &from, &host, true,
+                    conn, &sid, &ttl, &from, &host, true, &settings,
                 )
             })
             .await?;
@@ -1063,6 +1104,9 @@ async fn try_remote_join(
             joined.session_pk,
             joined.resume_token,
         )));
+    }
+    if not_shared {
+        anyhow::bail!(NOT_SHARED_BY_HOST);
     }
     Ok(None)
 }
@@ -2445,41 +2489,111 @@ fn invite_handoff(token: &str) -> String {
     )
 }
 
+/// What a contact holding a join token of a room not shared with it reads.
+pub const NOT_SHARED_BY_HOST: &str =
+    "This room is not shared with your Kronn: ask its host to share it with you first";
+
+pub use crate::core::peer_links::{CLAIM_ROUTE, FETCH_FILE_ROUTE};
+
 /// Body of `POST /api/disc/claim-by-token`. A PEER calls this to ask "do you
 /// host the room behind this invite code?". Authenticated by `from_invite_code`
-/// naming one of our contacts AND `secret`, the per-contact secret it was paired
-/// with — the same credential as the WS Presence handshake (so this endpoint is
-/// exempt from the bearer middleware).
-#[derive(Clone, Deserialize, TS)]
+/// naming one of our contacts AND a proof made with the secret it was paired
+/// with over this request (KT-2369): the secret itself never crosses the wire
+/// (so this endpoint is exempt from the bearer middleware).
+#[derive(Clone, Deserialize, Serialize, TS)]
 #[ts(export)]
 pub struct ClaimByTokenRequest {
     pub token: String,
     /// The CALLING peer's own invite code — names a known contact here. It is
-    /// public: it proves nothing without `secret`.
+    /// public: it proves nothing without `proof`.
     pub from_invite_code: String,
-    /// The pairing secret of that contact (KT-1650). Empty/absent is refused.
+    /// When the request was made (ms since the epoch).
     #[serde(default)]
     #[ts(skip)]
-    pub secret: String,
+    pub at_ms: i64,
+    #[serde(default)]
+    #[ts(skip)]
+    pub nonce: String,
+    /// `peer_links::request_proof` over this request. Empty: a Kronn older than
+    /// 0.15.4, which is told to update.
+    #[serde(default)]
+    #[ts(skip)]
+    pub proof: String,
 }
-crate::debug_without_secrets!(ClaimByTokenRequest { from_invite_code; masked: token, secret });
+crate::debug_without_secrets!(ClaimByTokenRequest { from_invite_code, at_ms, nonce; masked: token, proof });
 
-#[derive(Debug, Clone, Serialize, TS)]
+impl ClaimByTokenRequest {
+    /// The claim a peer sends: a proof over this token, never its secret.
+    pub fn signed(token: &str, from_invite_code: &str, secret: &str) -> Self {
+        let (at_ms, nonce, proof) =
+            crate::core::peer_links::sign_request(secret, CLAIM_ROUTE, from_invite_code, token);
+        Self {
+            token: token.to_owned(),
+            from_invite_code: from_invite_code.to_owned(),
+            at_ms,
+            nonce,
+            proof,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ClaimByTokenResponse {
     /// True iff WE host the room behind `token`; then we've shared it back.
     pub found: bool,
     pub shared_id: Option<String>,
     pub title: Option<String>,
+    /// KT-2369 — the host's proof over this answer (`peer_links::response_proof`).
+    #[serde(default)]
+    #[ts(skip)]
+    pub proof: String,
+}
+
+fn refusal_digest() -> String {
+    crate::core::peer_links::answer_digest(&[crate::models::ApiErrorCode::RoomNotShared.as_str()])
+}
+
+impl ClaimByTokenResponse {
+    /// KT-2369 — the digest its proof covers.
+    pub fn digest(&self) -> String {
+        crate::core::peer_links::answer_digest(&[
+            if self.found { "1" } else { "0" },
+            self.shared_id.as_deref().unwrap_or(""),
+            self.title.as_deref().unwrap_or(""),
+        ])
+    }
+
+    fn signed(mut self, key_hash: &str, request_nonce: &str) -> Self {
+        self.proof = crate::core::peer_links::response_proof(
+            key_hash,
+            CLAIM_ROUTE,
+            request_nonce,
+            &self.digest(),
+        );
+        self
+    }
+}
+
+/// KT-2369 — the hash of the secret this side presents to `contact_id`: the
+/// key of its answers to that contact.
+async fn answer_key(state: &AppState, contact_id: &str) -> Option<String> {
+    let cid = contact_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| crate::db::contacts::outbound_secret(conn, &cid))
+        .await
+        .ok()
+        .flatten()
+        .map(|secret| crate::db::contacts::hash_secret(&secret))
 }
 
 /// `POST /api/disc/claim-by-token` — the cross-instance leg of the unified
 /// "join by code". When `disc_join(code)` misses locally, the caller asks each
-/// of its contacts here. If WE host the room, we share it back with the calling
-/// contact (broadcast a `DiscussionInvite` over the WS federation so the caller
-/// mirrors it). This collapses the two former mechanisms (local token-join vs
-/// contact-share) into a single paste-a-code action that works wherever the
-/// room actually lives.
+/// of its contacts here. If WE host the room and it is shared with the calling
+/// contact, we answer with its shared id and announce it again over the WS
+/// federation so the caller mirrors it. A room not shared with the caller is
+/// refused (KT-2369, D19): the share is the person's act, with its code.
 ///
 /// Auth: the caller proves it's a known contact via `from_invite_code` and its
 /// pairing `secret` (same credential as the WS Presence frame). Registered as
@@ -2493,21 +2607,42 @@ pub async fn claim_by_token(
     if from_code.is_empty() {
         return Json(ApiResponse::err("from_invite_code required"));
     }
+    // An older peer is told to update whether P2P is on or off: the answer
+    // says nothing of this side's setting.
+    if req.proof.is_empty() {
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::Validation,
+            crate::api::ws::WS_OUTDATED_REASON,
+        ));
+    }
     // Peers are identified only by their code and secret: off unless P2P is
     // enabled, answered exactly like an unauthenticated peer.
     if !state.p2p.enabled() {
-        return Json(ApiResponse::err(crate::db::contacts::PEER_REFUSED));
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::ContactPeerRefused,
+            crate::db::contacts::PEER_REFUSED,
+        ));
     }
 
-    // 1. Authenticate the caller: a known contact presenting its pairing secret
-    //    (same trust model as the WS Presence handshake — no anonymous claims,
-    //    and the public invite code alone is not a credential).
+    // 1. Authenticate the caller: a known contact proving its pairing secret
+    //    over this request (no anonymous claims, and the public invite code
+    //    alone is not a credential).
+    let presented = req.clone();
     let code_lookup = from_code.clone();
-    let presented = req.secret.clone();
     let caller = match state
         .db
         .with_conn(move |conn| {
-            crate::db::contacts::authenticate_peer(conn, &code_lookup, &presented)
+            crate::core::peer_links::authenticate_peer_request(
+                conn,
+                &crate::core::peer_links::PeerRequest {
+                    route: CLAIM_ROUTE,
+                    from_invite_code: &code_lookup,
+                    subject: &presented.token,
+                    nonce: &presented.nonce,
+                    at_ms: presented.at_ms,
+                    proof: &presented.proof,
+                },
+            )
         })
         .await
     {
@@ -2519,13 +2654,27 @@ pub async fn claim_by_token(
                 caller = %pseudo, status = %status, route = "claim-by-token",
                 "peer auth refused — contact is not accepted or not paired"
             );
-            return Json(ApiResponse::err(crate::db::contacts::PEER_REFUSED));
+            return Json(ApiResponse::err_coded(
+                crate::models::ApiErrorCode::ContactPeerRefused,
+                crate::db::contacts::PEER_REFUSED,
+            ));
         }
         Ok(crate::db::contacts::InviteAuth::Unknown) => {
-            return Json(ApiResponse::err(crate::db::contacts::PEER_REFUSED))
+            return Json(ApiResponse::err_coded(
+                crate::models::ApiErrorCode::ContactPeerRefused,
+                crate::db::contacts::PEER_REFUSED,
+            ))
         }
         Err(e) => return Json(ApiResponse::err(format!("contact lookup error: {e}"))),
     };
+    let Some(key) = answer_key(&state, &caller.id).await else {
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::ContactPeerRefused,
+            crate::db::contacts::PEER_REFUSED,
+        ));
+    };
+    let signed =
+        |answer: ClaimByTokenResponse| Json(ApiResponse::ok(answer.signed(&key, &req.nonce)));
 
     // 2. Resolve the token → a LOCAL disc we host (read-only, no consume).
     let token = req.token.clone();
@@ -2537,53 +2686,80 @@ pub async fn claim_by_token(
         Ok(Some(id)) => id,
         Ok(None) => {
             // We don't host this room — caller will try the next contact.
-            return Json(ApiResponse::ok(ClaimByTokenResponse {
+            return signed(ClaimByTokenResponse {
                 found: false,
                 shared_id: None,
                 title: None,
-            }));
+                proof: String::new(),
+            });
         }
         Err(e) => return Json(ApiResponse::err(format!("token resolve error: {e}"))),
     };
 
-    // 3. Share that disc with the calling contact (idempotent), exactly like the
-    //    `share` handler — set/keep shared_id, append the contact, persist.
+    // 3. KT-2369 (D19) — with an authenticator enrolled here, a claim joins a
+    //    room already shared with the calling contact and never widens a
+    //    share: giving a contact access is the person's `share`, which asks
+    //    for the code (a join token can be minted by an agent's bridge token).
+    //    Without one, nothing that worked before is refused: the join code
+    //    shares the room with the contact that claims it, as in 0.15.3.
+    let may_widen = matches!(crate::api::strong_confirm::is_enrolled().await, Ok(false));
     let cid = caller.id.clone();
     let did = disc_id.clone();
     let gate = state.p2p.clone();
     let shared = state
         .db
         .with_conn(move |conn| {
-            // Held through the write: P2P cannot turn off, nor the caller be
-            // revoked, between this check and the sharing update.
             let on = gate.read();
             if !*on || !crate::db::contacts::contact_id_is_accepted(conn, &cid)? {
                 anyhow::bail!(crate::db::contacts::PEER_REFUSED);
             }
             let disc = crate::db::discussions::get_discussion(conn, &did)?
                 .ok_or_else(|| anyhow::anyhow!("discussion vanished"))?;
-            let shared_id = disc
-                .shared_id
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let mut shared_with = disc.shared_with;
-            if !shared_with.contains(&cid) {
-                shared_with.push(cid.clone());
+            match disc.shared_id {
+                Some(shared_id) if disc.shared_with.contains(&cid) => {
+                    Ok::<_, anyhow::Error>(Some((shared_id, disc.title)))
+                }
+                shared_id
+                    if may_widen
+                        && crate::db::discussions::shared_host(conn, &disc.id)?.is_none() =>
+                {
+                    let shared_id = shared_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                    let mut members = disc.shared_with;
+                    members.push(cid.clone());
+                    crate::db::discussions::update_discussion_sharing(
+                        conn, &disc.id, &shared_id, &members,
+                    )?;
+                    Ok(Some((shared_id, disc.title)))
+                }
+                _ => Ok(None),
             }
-            crate::db::discussions::update_discussion_sharing(
-                conn,
-                &did,
-                &shared_id,
-                &shared_with,
-            )?;
-            Ok::<_, anyhow::Error>((shared_id, disc.title))
         })
         .await;
     let (shared_id, title) = match shared {
-        Ok(t) => t,
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            tracing::warn!(
+                "claim-by-token: {} holds a join token of a room not shared with it",
+                caller.pseudo
+            );
+            let mut refusal = ApiResponse::err_coded(
+                crate::models::ApiErrorCode::RoomNotShared,
+                NOT_SHARED_BY_HOST,
+            );
+            let proof = crate::core::peer_links::response_proof(
+                &key,
+                CLAIM_ROUTE,
+                &req.nonce,
+                &refusal_digest(),
+            );
+            refusal.error_params.insert("proof".into(), proof);
+            return Json(refusal);
+        }
         Err(e) => return Json(ApiResponse::err(format!("share error: {e}"))),
     };
 
-    // 4. Broadcast the invite → ws_client relays it to the caller → mirrors there.
+    // 4. Announce it again → ws_client relays it to the caller → mirrors there
+    //    (a member that was offline when the room was shared gets it now).
     let config = state.config.read().await;
     let from_pseudo = crate::api::contacts::invite_pseudo(&config.server);
     let our_invite_code = crate::api::contacts::build_invite_code(&config.server).await;
@@ -2598,35 +2774,61 @@ pub async fn claim_by_token(
         });
 
     tracing::info!(
-        "claim-by-token: shared disc {} (shared_id {}) back to contact {}",
+        "claim-by-token: disc {} (shared_id {}) joined by its member {}",
         disc_id,
         shared_id,
         caller.pseudo
     );
-    Json(ApiResponse::ok(ClaimByTokenResponse {
+    signed(ClaimByTokenResponse {
         found: true,
         shared_id: Some(shared_id),
         title: Some(title),
-    }))
+        proof: String::new(),
+    })
 }
 
 /// Body of `POST /api/disc/fetch-file` (F8). A peer that received a
 /// `FileAttached` announcement calls this to pull the binary of a context file
-/// it doesn't have. Authenticated by `from_invite_code` naming a contact and its
-/// pairing `secret` (same trust model as `claim-by-token`).
-#[derive(Clone, Deserialize, TS)]
+/// it doesn't have. Authenticated by `from_invite_code` naming a contact and a
+/// proof made with its pairing secret (same trust model as `claim-by-token`).
+#[derive(Clone, Deserialize, Serialize, TS)]
 #[ts(export)]
 pub struct FetchFileRequest {
     pub file_id: String,
     pub from_invite_code: String,
-    /// The pairing secret of that contact (KT-1650). Empty/absent is refused.
     #[serde(default)]
     #[ts(skip)]
-    pub secret: String,
+    pub at_ms: i64,
+    #[serde(default)]
+    #[ts(skip)]
+    pub nonce: String,
+    /// `peer_links::request_proof` over this request (KT-2369).
+    #[serde(default)]
+    #[ts(skip)]
+    pub proof: String,
 }
-crate::debug_without_secrets!(FetchFileRequest { file_id, from_invite_code; masked: secret });
+crate::debug_without_secrets!(FetchFileRequest { file_id, from_invite_code, at_ms, nonce; masked: proof });
 
-#[derive(Debug, Clone, Serialize, TS)]
+impl FetchFileRequest {
+    /// The fetch a peer sends: a proof over this file id, never its secret.
+    pub fn signed(file_id: &str, from_invite_code: &str, secret: &str) -> Self {
+        let (at_ms, nonce, proof) = crate::core::peer_links::sign_request(
+            secret,
+            FETCH_FILE_ROUTE,
+            from_invite_code,
+            file_id,
+        );
+        Self {
+            file_id: file_id.to_owned(),
+            from_invite_code: from_invite_code.to_owned(),
+            at_ms,
+            nonce,
+            proof,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FetchFileResponse {
     pub found: bool,
@@ -2635,6 +2837,43 @@ pub struct FetchFileResponse {
     /// Base64-encoded file bytes (None when not found). Base64 keeps the
     /// transport a simple JSON envelope; the peer decodes + writes to disk.
     pub data_base64: Option<String>,
+    /// KT-2369 — the holder's proof over this answer and the file's bytes.
+    #[serde(default)]
+    #[ts(skip)]
+    pub proof: String,
+}
+
+impl FetchFileResponse {
+    fn not_found() -> Self {
+        Self {
+            found: false,
+            filename: None,
+            mime_type: None,
+            data_base64: None,
+            proof: String::new(),
+        }
+    }
+
+    /// KT-2369 — the digest its proof covers: its fields and the SHA-256 of
+    /// the file's bytes.
+    pub fn digest(&self, bytes: Option<&[u8]>) -> String {
+        crate::core::peer_links::file_answer_digest(
+            self.found,
+            self.filename.as_deref(),
+            self.mime_type.as_deref(),
+            bytes,
+        )
+    }
+
+    fn signed(mut self, key_hash: &str, request_nonce: &str, bytes: Option<&[u8]>) -> Self {
+        self.proof = crate::core::peer_links::response_proof(
+            key_hash,
+            FETCH_FILE_ROUTE,
+            request_nonce,
+            &self.digest(bytes),
+        );
+        self
+    }
 }
 
 /// `POST /api/disc/fetch-file` — the binary-transfer leg of F8 (P2P file/doc
@@ -2650,18 +2889,40 @@ pub async fn fetch_file(
     if from_code.is_empty() {
         return Json(ApiResponse::err("from_invite_code required"));
     }
+    // An older peer is told to update whether P2P is on or off.
+    if req.proof.is_empty() {
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::Validation,
+            crate::api::ws::WS_OUTDATED_REASON,
+        ));
+    }
     // Peers are identified only by their code and secret: off unless P2P is
     // enabled, answered exactly like an unauthenticated peer.
     if !state.p2p.enabled() {
-        return Json(ApiResponse::err(crate::db::contacts::PEER_REFUSED));
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::ContactPeerRefused,
+            crate::db::contacts::PEER_REFUSED,
+        ));
     }
-    // Authenticate the caller (a known contact presenting its pairing secret)
-    // — and KEEP its id: being a contact is not enough to read arbitrary files
+    // Authenticate the caller (a known contact proving its pairing secret) —
+    // and KEEP its id: being a contact is not enough to read arbitrary files
     // (see below).
-    let presented = req.secret.clone();
+    let presented = req.clone();
     let caller = match state
         .db
-        .with_conn(move |conn| crate::db::contacts::authenticate_peer(conn, &from_code, &presented))
+        .with_conn(move |conn| {
+            crate::core::peer_links::authenticate_peer_request(
+                conn,
+                &crate::core::peer_links::PeerRequest {
+                    route: FETCH_FILE_ROUTE,
+                    from_invite_code: &from_code,
+                    subject: &presented.file_id,
+                    nonce: &presented.nonce,
+                    at_ms: presented.at_ms,
+                    proof: &presented.proof,
+                },
+            )
+        })
         .await
     {
         Ok(crate::db::contacts::InviteAuth::Accepted(c)) => c,
@@ -2672,12 +2933,29 @@ pub async fn fetch_file(
                 caller = %pseudo, status = %status, route = "fetch-file",
                 "peer auth refused — contact is not accepted or not paired"
             );
-            return Json(ApiResponse::err(crate::db::contacts::PEER_REFUSED));
+            return Json(ApiResponse::err_coded(
+                crate::models::ApiErrorCode::ContactPeerRefused,
+                crate::db::contacts::PEER_REFUSED,
+            ));
         }
         Ok(crate::db::contacts::InviteAuth::Unknown) => {
-            return Json(ApiResponse::err(crate::db::contacts::PEER_REFUSED))
+            return Json(ApiResponse::err_coded(
+                crate::models::ApiErrorCode::ContactPeerRefused,
+                crate::db::contacts::PEER_REFUSED,
+            ))
         }
         Err(e) => return Json(ApiResponse::err(format!("contact lookup error: {e}"))),
+    };
+    let Some(key) = answer_key(&state, &caller.id).await else {
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::ContactPeerRefused,
+            crate::db::contacts::PEER_REFUSED,
+        ));
+    };
+    let not_found = || {
+        Json(ApiResponse::ok(
+            FetchFileResponse::not_found().signed(&key, &req.nonce, None),
+        ))
     };
 
     let file_id = req.file_id.clone();
@@ -2689,14 +2967,7 @@ pub async fn fetch_file(
         .await
     {
         Ok(Some(cf)) => cf,
-        Ok(None) => {
-            return Json(ApiResponse::ok(FetchFileResponse {
-                found: false,
-                filename: None,
-                mime_type: None,
-                data_base64: None,
-            }))
-        }
+        Ok(None) => return not_found(),
         Err(e) => return Json(ApiResponse::err(format!("file lookup error: {e}"))),
     };
 
@@ -2718,30 +2989,12 @@ pub async fn fetch_file(
             caller = %caller.pseudo, file_id = %cf.id, disc_id = %cf.discussion_id,
             "fetch-file refused — discussion not shared with the caller"
         );
-        return Json(ApiResponse::ok(FetchFileResponse {
-            found: false,
-            filename: None,
-            mime_type: None,
-            data_base64: None,
-        }));
+        return not_found();
     }
 
     let Some(disk_path) = cf.disk_path.clone() else {
         // Text-only context file (no binary on disk) — nothing to transfer.
-        return Json(ApiResponse::ok(FetchFileResponse {
-            found: false,
-            filename: None,
-            mime_type: None,
-            data_base64: None,
-        }));
-    };
-    let not_found = || {
-        Json(ApiResponse::ok(FetchFileResponse {
-            found: false,
-            filename: None,
-            mime_type: None,
-            data_base64: None,
-        }))
+        return not_found();
     };
     let caller_id = caller.id.clone();
     // Revoking the caller, removing it from the discussion or turning P2P
@@ -2760,7 +3013,9 @@ pub async fn fetch_file(
         filename: Some(cf.filename),
         mime_type: Some(cf.mime_type),
         data_base64: Some(base64::engine::general_purpose::STANDARD.encode(&bytes)),
-    };
+        proof: String::new(),
+    }
+    .signed(&key, &req.nonce, Some(&bytes));
     match fetch_release(&state, &caller_id, &cf.discussion_id, response).await {
         Some(response) => Json(ApiResponse::ok(response)),
         None => not_found(),
@@ -3088,6 +3343,7 @@ mod tests {
             filename: Some("doc.pdf".into()),
             mime_type: Some("application/pdf".into()),
             data_base64: Some("Qk9EWQ".into()),
+            proof: String::new(),
         };
         assert!(fetch_release(&state, "c-rel", "d-rel-1", response())
             .await
@@ -3137,11 +3393,7 @@ mod tests {
         let state = make_state_with_disc("d-off-1").await;
         let resp = fetch_file(
             State(state.clone()),
-            Json(FetchFileRequest {
-                file_id: "f-1".into(),
-                from_invite_code: "kr-inv-abc".into(),
-                secret: PEER_SECRET.into(),
-            }),
+            Json(FetchFileRequest::signed("f-1", "kr-inv-abc", PEER_SECRET)),
         )
         .await;
         assert_eq!(
@@ -3195,11 +3447,7 @@ mod tests {
         // Known contact, but the discussion is NOT shared with it → found: false.
         let resp = fetch_file(
             State(state.clone()),
-            Json(FetchFileRequest {
-                file_id: "f-1".into(),
-                from_invite_code: "kr-inv-abc".into(),
-                secret: PEER_SECRET.into(),
-            }),
+            Json(FetchFileRequest::signed("f-1", "kr-inv-abc", PEER_SECRET)),
         )
         .await;
         let body = resp.0.data.expect("ok envelope (no existence oracle)");
@@ -3222,11 +3470,7 @@ mod tests {
             .unwrap();
         let resp = fetch_file(
             State(state.clone()),
-            Json(FetchFileRequest {
-                file_id: "f-1".into(),
-                from_invite_code: "kr-inv-abc".into(),
-                secret: PEER_SECRET.into(),
-            }),
+            Json(FetchFileRequest::signed("f-1", "kr-inv-abc", PEER_SECRET)),
         )
         .await;
         let body = resp.0.data.unwrap();
@@ -3299,11 +3543,7 @@ mod tests {
             // fetch-file: same error string for every refusal.
             let resp = fetch_file(
                 State(state.clone()),
-                Json(FetchFileRequest {
-                    file_id: "f-any".into(),
-                    from_invite_code: code.into(),
-                    secret: secret.into(),
-                }),
+                Json(FetchFileRequest::signed("f-any", code, secret)),
             )
             .await;
             assert_eq!(
@@ -3315,11 +3555,11 @@ mod tests {
             // claim-by-token: same contract.
             let resp = claim_by_token(
                 State(state.clone()),
-                Json(ClaimByTokenRequest {
-                    token: "kr-join-whatever".into(),
-                    from_invite_code: code.into(),
-                    secret: secret.into(),
-                }),
+                Json(ClaimByTokenRequest::signed(
+                    "kr-join-whatever",
+                    code,
+                    secret,
+                )),
             )
             .await;
             assert_eq!(
@@ -3333,11 +3573,11 @@ mod tests {
         // The same accepted contact with its secret is let through.
         let resp = claim_by_token(
             State(state.clone()),
-            Json(ClaimByTokenRequest {
-                token: "kr-join-whatever".into(),
-                from_invite_code: "kr-inv-acc".into(),
-                secret: PEER_SECRET.into(),
-            }),
+            Json(ClaimByTokenRequest::signed(
+                "kr-join-whatever",
+                "kr-inv-acc",
+                PEER_SECRET,
+            )),
         )
         .await;
         assert!(resp.0.success, "{:?}", resp.0.error);

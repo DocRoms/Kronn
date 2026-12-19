@@ -101,21 +101,40 @@ pub fn resolve_home() -> Option<PathBuf> {
 pub struct OwnershipIndex {
     /// `mcp_configs.config_hash → config_id`.
     by_hash: HashMap<String, String>,
+    /// The hash is keyed by the instance secret: without it, markers only.
+    secret: Option<String>,
 }
 
 impl OwnershipIndex {
-    fn from_db(conn: &Connection) -> Result<Self> {
+    pub fn from_db(conn: &Connection, secret: Option<&str>) -> Result<Self> {
         let configs = db::mcps::list_configs(conn)?;
-        let by_hash = configs.into_iter().map(|c| (c.config_hash, c.id)).collect();
-        Ok(Self { by_hash })
+        // A blank hash is an unreadable config's: it owns nothing.
+        let by_hash = configs
+            .into_iter()
+            .filter(|c| !c.config_hash.is_empty())
+            .map(|c| (c.config_hash, c.id))
+            .collect();
+        Ok(Self {
+            by_hash,
+            secret: secret.map(str::to_string),
+        })
     }
 
     /// Resolve ownership: marker wins over hash.
-    fn classify(&self, marker_id: Option<&str>, hash: &str) -> KronnOwnership {
+    fn classify(
+        &self,
+        marker_id: Option<&str>,
+        transport: &McpTransport,
+        env: &HashMap<String, String>,
+    ) -> KronnOwnership {
         if let Some(id) = marker_id {
             return KronnOwnership::ManagedByMarker(id.to_string());
         }
-        if let Some(id) = self.by_hash.get(hash) {
+        let hash = self
+            .secret
+            .as_deref()
+            .map(|secret| compute_hash(transport, env, secret));
+        if let Some(id) = hash.and_then(|hash| self.by_hash.get(&hash)) {
             return KronnOwnership::ManagedByHash(id.clone());
         }
         KronnOwnership::NotManaged
@@ -126,7 +145,7 @@ impl OwnershipIndex {
 
 /// Scan all 4 host config files. Returns an empty vec when the home dir
 /// cannot be resolved — never errors (best-effort discovery).
-pub fn scan_all_host_mcps(conn: &Connection) -> Vec<DiscoveredHostMcp> {
+pub fn scan_all_host_mcps(conn: &Connection, secret: Option<&str>) -> Vec<DiscoveredHostMcp> {
     let home = match resolve_home() {
         Some(h) => h,
         None => {
@@ -134,12 +153,13 @@ pub fn scan_all_host_mcps(conn: &Connection) -> Vec<DiscoveredHostMcp> {
             return Vec::new();
         }
     };
-    let index = match OwnershipIndex::from_db(conn) {
+    let index = match OwnershipIndex::from_db(conn, secret) {
         Ok(idx) => idx,
         Err(e) => {
             tracing::warn!("host_mcp_discovery: failed to build ownership index: {}", e);
             OwnershipIndex {
                 by_hash: HashMap::new(),
+                secret: None,
             }
         }
     };
@@ -338,8 +358,7 @@ fn scan_codex(home: &Path, index: &OwnershipIndex) -> Vec<DiscoveredHostMcp> {
             .map(String::from);
 
         let transport = McpTransport::Stdio { command, args };
-        let hash = compute_hash(&transport, &env_map);
-        let ownership = index.classify(marker_id.as_deref(), &hash);
+        let ownership = index.classify(marker_id.as_deref(), &transport, &env_map);
 
         out.push(DiscoveredHostMcp {
             source_file: path_str.clone(),
@@ -420,8 +439,7 @@ fn build_from_json_entry(
     };
 
     let env_keys: Vec<String> = env_map.keys().cloned().collect();
-    let hash = compute_hash(&transport, &env_map);
-    let ownership = index.classify(marker_id.as_deref(), &hash);
+    let ownership = index.classify(marker_id.as_deref(), &transport, &env_map);
 
     Some(DiscoveredHostMcp {
         source_file: source_file.to_string(),
@@ -439,7 +457,7 @@ fn build_from_json_entry(
 /// equivalent McpConfig — we synthesize an ephemeral McpServer just for
 /// the transport identity. `name`/`description`/`source` are irrelevant
 /// to the hash function.
-fn compute_hash(transport: &McpTransport, env: &HashMap<String, String>) -> String {
+fn compute_hash(transport: &McpTransport, env: &HashMap<String, String>, secret: &str) -> String {
     let phantom = McpServer {
         id: String::new(),
         name: String::new(),
@@ -448,7 +466,7 @@ fn compute_hash(transport: &McpTransport, env: &HashMap<String, String>) -> Stri
         source: McpSource::Detected,
         api_spec: None,
     };
-    db::mcps::compute_config_hash(&phantom, env, None)
+    db::mcps::compute_config_hash(&phantom, env, None, secret)
 }
 
 fn sort_keys(mut v: Vec<String>) -> Vec<String> {
@@ -470,13 +488,17 @@ mod tests {
     fn empty_index() -> OwnershipIndex {
         OwnershipIndex {
             by_hash: HashMap::new(),
+            secret: Some("k".into()),
         }
     }
 
     fn index_with_hash(hash: &str, config_id: &str) -> OwnershipIndex {
         let mut by_hash = HashMap::new();
         by_hash.insert(hash.to_string(), config_id.to_string());
-        OwnershipIndex { by_hash }
+        OwnershipIndex {
+            by_hash,
+            secret: Some("k".into()),
+        }
     }
 
     #[test]
@@ -733,7 +755,7 @@ ATLASSIAN_TOKEN = "x"
             command: "npx".into(),
             args: vec!["-y".into(), "pkg".into()],
         };
-        let hash = compute_hash(&transport, &env);
+        let hash = compute_hash(&transport, &env, "k");
         let idx = index_with_hash(&hash, "uuid-from-hash");
 
         let result = scan_claude(tmp.path(), &idx);
@@ -762,7 +784,7 @@ ATLASSIAN_TOKEN = "x"
             command: "npx".into(),
             args: vec!["-y".into(), "pkg".into()],
         };
-        let hash = compute_hash(&transport, &env);
+        let hash = compute_hash(&transport, &env, "k");
         let idx = index_with_hash(&hash, "uuid-known");
 
         let result = scan_claude(tmp.path(), &idx);

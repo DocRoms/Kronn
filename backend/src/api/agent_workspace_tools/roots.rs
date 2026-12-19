@@ -84,13 +84,49 @@ impl HttpRoots {
 
     /// Settle every file of one commit: they must all be writable in one root.
     /// Returns that root and the paths relative to it.
-    pub fn resolve_commit(&self, files: &[String]) -> Result<(PathBuf, Vec<String>), String> {
+    pub fn resolve_commit(
+        &self,
+        files: &[String],
+        path: Option<&serde_json::Value>,
+    ) -> Result<(PathBuf, Vec<String>), String> {
+        // git_status returns a repository plus relative names. If a caller
+        // selects that repository, never fall back to the primary checkout.
+        let selected = match path {
+            None => None,
+            Some(value) => {
+                let path = value
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or("refused: `path` must name a repository root")?;
+                let resolved = self.resolve(path, true).map_err(|why| why.message())?;
+                if resolved.relative != "." {
+                    return Err("refused: use the repository root from git_status as `path`".into());
+                }
+                Some(resolved.root)
+            }
+        };
         let mut target: Option<(PathBuf, String)> = None;
         let mut relative = Vec::with_capacity(files.len());
         for file in files {
+            if file.trim() != file {
+                return Err(
+                    "refused: name each file exactly without surrounding whitespace".into(),
+                );
+            }
+            let absolute;
+            let name = match &selected {
+                Some(root) => {
+                    absolute = root.join(file);
+                    absolute.to_str().ok_or("refused: invalid commit path")?
+                }
+                None => file.as_str(),
+            };
             let resolved = self
-                .resolve(file.trim(), true)
+                .resolve(name, true)
                 .map_err(|refusal| refusal.message())?;
+            if selected.as_ref().is_some_and(|root| root != &resolved.root) {
+                return Err("refused: `files` and `path` must name the same repository".into());
+            }
             // `git add <folder>` would take what lies below it, which no check saw.
             if resolved.root.join(&resolved.relative).is_dir() {
                 return Err(format!(
@@ -112,6 +148,38 @@ impl HttpRoots {
         }
         let (root, _) = target.ok_or("refused: `files` must name at least one path".to_string())?;
         Ok((root, relative))
+    }
+
+    /// KT-2426: suggest an absolute path for a sibling the room has already
+    /// opened. Never walk the parent or run the rejected call. Recheck the
+    /// suggestion like any other absolute path, including read-only grants.
+    pub fn sibling_retry_path(&self, call: &ToolCall) -> Option<String> {
+        let write = WRITE_TOOLS.contains(&call.name.as_str());
+        if !write && !READ_TOOLS.contains(&call.name.as_str()) {
+            return None;
+        }
+        let own = self.roots.iter().find(|root| root.own)?;
+        let mut parts = Path::new(call.arguments["path"].as_str()?).components();
+        let (Some(Component::ParentDir), Some(Component::Normal(name))) =
+            (parts.next(), parts.next())
+        else {
+            return None;
+        };
+        let sibling = self.roots.iter().find(|root| {
+            !root.own
+                && root.path.file_name() == Some(name)
+                && root.path.parent() == own.path.parent()
+        })?;
+        let mut wanted = sibling.path.clone();
+        for part in parts {
+            let Component::Normal(segment) = part else {
+                return None;
+            };
+            wanted.push(segment);
+        }
+        let path = wanted.to_str()?;
+        let checked = self.resolve(path, write).ok()?;
+        (checked.root == sibling.path).then(|| path.to_owned())
     }
 
     /// Settle `requested` (relative to the own root, or absolute) for a read or,

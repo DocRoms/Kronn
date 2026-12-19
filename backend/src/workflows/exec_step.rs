@@ -150,14 +150,15 @@ fn harden_step_git(
 /// line is the exception (KT-2212): with no sandbox a
 /// level does not approve it, and one it approved earlier is refused before it
 /// gets here (`inline_code::saved_quick_exec_waiting`). Any other step is
-/// unchanged.
+/// unchanged. `Err` when a path the sandbox must carry cannot be spelled
+/// (KT-2273): the sandbox could not close it, so the step does not run.
 pub fn confined_for_level(
     step: &WorkflowStep,
     program: &str,
     args: &[String],
-) -> (String, Vec<String>) {
+) -> Result<(String, Vec<String>), String> {
     if step.exec_approved_by_trust != Some(true) {
-        return (program.to_string(), args.to_vec());
+        return Ok((program.to_string(), args.to_vec()));
     }
     wrapped_for_level(
         program,
@@ -170,10 +171,10 @@ fn wrapped_for_level(
     program: &str,
     args: &[String],
     level: Option<crate::core::trust_sandbox::LevelConfinement>,
-) -> (String, Vec<String>) {
+) -> Result<(String, Vec<String>), String> {
     match level {
         Some(confinement) => confinement.wrap(program, args),
-        None => (program.to_string(), args.to_vec()),
+        None => Ok((program.to_string(), args.to_vec())),
     }
 }
 
@@ -206,7 +207,7 @@ fn quick_exec_line_under(
     level: Option<crate::core::trust_sandbox::LevelConfinement>,
 ) -> Result<(String, Vec<String>), String> {
     match level {
-        Some(confinement) => Ok(confinement.wrap(program, args)),
+        Some(confinement) => confinement.wrap(program, args),
         None => {
             let missing = crate::core::trust_sandbox::vault_protection()
                 .missing()
@@ -248,7 +249,7 @@ async fn launch_for(
     if quick_exec_line {
         quick_exec_line_under(step, program, args, level)
     } else {
-        Ok(wrapped_for_level(program, args, level))
+        wrapped_for_level(program, args, level)
     }
 }
 
@@ -1441,6 +1442,8 @@ async fn execute_exec_step_under(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -1478,6 +1481,8 @@ fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutc
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     }
@@ -3604,7 +3609,10 @@ mod tests {
     /// run checkout runs its steps.
     #[tokio::test]
     async fn an_exec_step_runs_in_a_managed_checkout_of_a_reftable_repository() {
-        use crate::core::cmd::hostile_git::{git, managed_worktree};
+        use crate::core::cmd::hostile_git::{at_least, git, managed_worktree};
+        if !at_least((2, 45), "`git init --ref-format=reftable`") {
+            return;
+        }
         let main = tempfile::tempdir().unwrap();
         git(
             main.path(),

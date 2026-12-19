@@ -245,6 +245,33 @@ describe('DiscussionQuestionCard — « Refuser » with or without a message (KT
     );
   });
 
+  // KT-2323 — an answer kept whose workflow was refused for its agent says so,
+  // in the interface's language rather than the server's English sentence.
+  it('says, in the interface language, that the workflow waiting on the answer was refused', async () => {
+    questionsMock.mockResolvedValue({
+      questions: [declinedWithReason()].map(declined => ({
+        ...declined,
+        resume: {
+          workflow_id: 'resume-workflow',
+          variables: {},
+          state: 'failed',
+          run_id: null,
+          error: 'Workflow not launched, no run was created: step 1 needs Kiro, which is turned off.',
+          error_code: 'agents_unavailable',
+          error_params: {
+            launch: 'workflow', agents: 'Kiro', turned_off: 'Kiro',
+            steps: JSON.stringify([{ step: 'step-1', position: 1, agent: 'Kiro', reviewer: false, turned_off: true }]),
+          },
+        },
+      })),
+      pending_count: 0,
+    });
+    renderCard();
+    expect(await screen.findByTestId('disc-question-resume-failed')).toHaveTextContent(
+      'disc.question.resumeFailed agentLaunch.workflowRefused agentLaunch.stepLine wiz.stepPosition 1 agentLaunch.notEnabled Kiro',
+    );
+  });
+
   // KT-1401 — the last card of an ended step's message: refusing it without a
   // message passed the earlier answers on. The card must not claim that
   // nothing was sent.

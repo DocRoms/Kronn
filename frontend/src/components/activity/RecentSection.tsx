@@ -1,5 +1,5 @@
 import { useState, type Ref } from 'react';
-import { Check, CircleAlert, Copy, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Check, CircleAlert, CircleCheck, Copy, Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
 import { BACKEND_CHECK_NOW_EVENT } from '../../hooks/useBackendMonitor';
 import { formatTimeOfDay, splitOutageDuration } from '../../lib/activity';
@@ -124,7 +124,13 @@ function NoticeRow({ entry, unread, onLinkFollowed }: { entry: NoticeEntry; unre
   let title: string | null = null;
   let body: string;
   let linkText: string | null = null;
+  const building = entry.kind === 'native_build' && (first === 'building' || first === 'restarting');
+  const ready = entry.kind === 'native_build' && first === 'ready';
   switch (entry.kind) {
+    case 'native_build':
+      title = t(`notif.build.${first}.title`);
+      body = t(`notif.build.${first}.body`);
+      break;
     case 'token_refused':
       title = t('authFailure.banner.title');
       body = t('authFailure.banner.body', entry.label ?? '');
@@ -155,13 +161,16 @@ function NoticeRow({ entry, unread, onLinkFollowed }: { entry: NoticeEntry; unre
       className="notif-row"
       data-testid="notif-notice"
       data-kind={entry.kind}
+      data-build={building ? 'active' : ready ? 'ready' : undefined}
       data-category={entry.category}
       data-unread={unread || undefined}
       // The banners these replace were alerts: what stops work is still announced.
       role={isUrgentNotice(entry) ? 'alert' : undefined}
     >
       {unread && <UnreadMark />}
-      <TriangleAlert size={13} aria-hidden="true" className="notif-error-icon" />
+      {building ? <Loader2 size={13} aria-hidden="true" className="spin" />
+        : ready ? <CircleCheck size={13} aria-hidden="true" className="notif-resolved-icon" />
+        : <TriangleAlert size={13} aria-hidden="true" className="notif-error-icon" />}
       <div className="notif-body">
         {title && <span className="notif-title">{title}</span>}
         <span className={title ? 'notif-meta notif-message' : 'notif-title notif-message'}>{body}</span>

@@ -32,6 +32,7 @@ vi.mock('../../lib/api', () => ({
   projects: {
     list: vi.fn().mockResolvedValue([]),
     scan: vi.fn().mockResolvedValue([]),
+    newFolder: vi.fn().mockResolvedValue(null),
     create: vi.fn(),
     delete: vi.fn(),
     installTemplate: vi.fn(),

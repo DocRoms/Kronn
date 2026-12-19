@@ -13,8 +13,9 @@ import type { StatusTone } from '../ui/statusTones';
 import { PluginDetailPanel } from './PluginDetailPanel';
 import { PluginProjectOverview } from './PluginProjectOverview';
 import { PLUGIN_KIND_META } from './pluginKindMeta';
-import { latestPluginTest, visibleToPluginProject, type PluginHealthState } from './pluginHealth';
+import { envKeyLabel, latestPluginTest, visibleToPluginProject, type PluginHealthState } from './pluginHealth';
 import type { McpPageState } from './useMcpPageState';
+import { SMART_SECTIONS_MIN_ITEMS } from '../../lib/constants';
 
 const HEALTH_TONE: Record<PluginHealthState, StatusTone> = { ok: 'success', warning: 'warning', error: 'danger' };
 const SORT_LABEL_KEYS = { name: 'automation.sort.name', kind: 'mcp.sortKind', scope: 'mcp.sortScope' } as const;
@@ -86,6 +87,9 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       </>;
     },
     getStatus: config => {
+      // KT-2355 — a launch to fix or to approve runs nowhere: that is the row's status.
+      if (config.env_invalid != null) return { tone: 'danger', label: t('mcp.envInvalid.short'), hint: t('mcp.envInvalid.title', envKeyLabel(config.env_invalid)), testId: `mcp-env-invalid-badge-${config.id}` };
+      if (config.launch_review) return { tone: 'warning', label: t('mcp.launchApproval.short'), hint: t('mcp.launchApproval.title'), testId: `mcp-launch-unapproved-badge-${config.id}` };
       const health = healthFor(config);
       return { tone: HEALTH_TONE[health], label: t(`mcp.health.${health}`), testId: 'mcp-row-health' };
     },
@@ -101,7 +105,9 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
     // A search or a selection shows every row, whatever was folded.
     const unfolded = selectionMode || mcpSearch.trim() !== '';
     const favorites = selectionMode ? [] : visibleItems.filter(isConfigFavorite);
-    const recent = selectionMode ? [] : visibleItems
+    // As in Projects and Discussions: a recent section only on a large catalogue (KT-2335).
+    const smart = !selectionMode && totalConfigs >= SMART_SECTIONS_MIN_ITEMS;
+    const recent = !smart ? [] : visibleItems
       .filter(config => !isConfigFavorite(config))
       .map(config => ({ config, testedAt: latestPluginTest(config) }))
       .filter((item): item is { config: McpConfigDisplay; testedAt: string } => item.testedAt !== null)

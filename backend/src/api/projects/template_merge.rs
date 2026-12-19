@@ -305,8 +305,16 @@ fn known_remote_default_ref(repo: &Path) -> Option<String> {
 }
 
 fn remote_default_ref(repo: &Path) -> Result<String, String> {
-    git(repo, &["fetch", "--prune", "origin"])
-        .map_err(|e| format!("{e} — check the remote and its credentials, then resume"))?;
+    git(repo, &["fetch", "--prune", "origin"]).map_err(|e| {
+        // Git may print the remote's url, insteadOf applied: masked by its value.
+        let url = git(
+            repo,
+            &["ls-remote", "--get-url", "--end-of-options", "origin"],
+        )
+        .unwrap_or_default();
+        let e = crate::core::redact::mask_remote_error(&[url.trim()], &e);
+        format!("{e} — check the remote and its credentials, then resume")
+    })?;
     known_remote_default_ref(repo)
         .ok_or_else(|| "the remote has no default branch (origin/HEAD, main or master)".into())
 }

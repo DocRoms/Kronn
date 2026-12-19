@@ -26,7 +26,7 @@ agent, regardless of which named connection backs it. It replaces an inline
 ternary that used to live inside `start_ollama_http`, mirroring
 `acp::resolve_acp_route` being the sole ACP route decision point.
 [src: file: backend/src/http_transport.rs:28-41]
-[src: file: backend/src/agents/runner.rs:10538-10541#resolve_chat_codec] (call site)
+[src: file: backend/src/agents/runner.rs:10831-10834#resolve_chat_codec] (call site)
 
 ### Pre-dispatch capability gate
 
@@ -38,7 +38,7 @@ before any request reaches the provider. An entry with no recorded
 capabilities (every CLI-native discovery, or a model never covered by a
 connection test) is neither confirmed nor denied, consistent with the
 existing "unknown is not blocked" policy — only a positive mismatch refuses.
-[src: file: backend/src/core/model_catalog/mod.rs:1188-1214] (capability check in
+[src: file: backend/src/core/model_catalog/mod.rs:1229-1255] (capability check in
 `decide_model`, which `preflight_check` reaches through `preflight_resolve`) [src: file: backend/src/http_transport.rs:43-51]
 (`entry_supports_capability`)
 
@@ -49,7 +49,7 @@ named-connection model Custom connections use (`external_api_connections`,
 KT-339), but keep their own dedicated `AgentType` — so their fixed UI color
 (`AGENT_COLORS.LiteLlm` / `.Nvidia`) and their per-agent-type concurrency
 limit (`agent_concurrency_limits`'s `REMOTE` array) are untouched by this
-work. [src: file: backend/src/agents/runner.rs:3565-3617#agent_concurrency_limits]
+work. [src: file: backend/src/agents/runner.rs:3613-3665#agent_concurrency_limits]
 [src: file: frontend/src/lib/constants.ts:10-24#AGENT_COLORS] Their credential is resolved
 through `credential_slug` → `TokensConfig.active_key_for`, the same
 indirection every named connection already uses.
@@ -105,7 +105,7 @@ the new `OrchestrationParticipant` type (replacing the bare
 `connection_id`, validated the same way and dispatched through the same
 `enqueue_with_connection`/`external_http_runtime` construction discussion
 dispatch already used. [src: file: backend/src/models/compare.rs:128-156]
-[src: file: backend/src/models/discussions.rs:992-1007#OrchestrationParticipant] (`OrchestrationParticipant`)
+[src: file: backend/src/models/discussions.rs:1062-1077#OrchestrationParticipant] (`OrchestrationParticipant`)
 
 ## Consequences
 
@@ -123,17 +123,17 @@ and immediate pre-dispatch checks use its `http:<connection-id>` target and
 effective model. The guard remains caller-owned; centralizing it
 at the runner boundary is a possible follow-up once overlapping runner work is
 integrated. [src: file: backend/src/api/discussions/orchestration.rs:66-132#checked_launch_connection]
-(summary: [src: file: backend/src/api/discussions/orchestration.rs:644-652#checked_launch_connection],
-participant round: [src: file: backend/src/api/discussions/orchestration.rs:759-767#checked_launch_connection],
-synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1008-1016#checked_launch_connection])
+(summary: [src: file: backend/src/api/discussions/orchestration.rs:675-683#checked_launch_connection],
+participant round: [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection],
+synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1073-1081#checked_launch_connection])
 Workflow Agent steps: the connection resolver
-[src: file: backend/src/workflows/steps.rs:1349-1389#resolve_step_connection],
+[src: file: backend/src/workflows/steps.rs:1395-1435#resolve_step_connection],
 the run-start check
 [src: file: backend/src/workflows/runner.rs:1764-1819#resolve_step_connection],
 the check immediately before dispatch
-[src: file: backend/src/workflows/steps.rs:1509-1521#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1555-1567#preflight_workflow_launch]
 and the preflight on the `http:<connection-id>` target and effective model
-[src: file: backend/src/workflows/steps.rs:1509-1562#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1555-1608#preflight_workflow_launch]
 
 ## Sources
 

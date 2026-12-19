@@ -520,13 +520,14 @@ fn under_the_validation_seatbelt_profile_the_probe_reports_a_refused_loopback_co
     };
 
     let Some(open) = probe_under("(version 1)(allow default)") else {
-        eprintln!("skipped: the Seatbelt profile cannot be applied from this process");
-        return;
+        let missing = "the Seatbelt profile cannot be applied from this process";
+        return crate::core::cmd::skip_without_real_sandbox(missing);
     };
     assert!(open.contains("loopback-probe=allowed"), "{open}");
 
     let profile =
-        crate::core::task_worker_sandbox::seatbelt_profile(std::slice::from_ref(&scratch_dir));
+        crate::core::task_worker_sandbox::seatbelt_profile(std::slice::from_ref(&scratch_dir))
+            .unwrap();
     let confined = probe_under(&profile).expect("the open profile applied, so does this one");
     assert!(
         confined.contains("loopback-probe=refused"),

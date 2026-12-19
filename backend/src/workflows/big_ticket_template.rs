@@ -87,6 +87,7 @@ const EXEC_ALLOWLIST: &[&str] = &[
 /// `onLaunchWorkflowFromPreset('feasibility-autopilot', projectId)`
 /// → wizard → POST `/api/workflows`.
 pub fn build_feasibility_workflow(params: FeasibilityWorkflowParams) -> CreateWorkflowRequest {
+    let decomposed = params.decomposed;
     let agent = params.agent.unwrap_or(AgentType::ClaudeCode);
     let ticket_ref = params
         .ticket_ref
@@ -151,7 +152,13 @@ pub fn build_feasibility_workflow(params: FeasibilityWorkflowParams) -> CreateWo
         steps,
         actions: vec![],
         safety: None,
-        workspace_config: None,
+        // KT-2339 — the foreach reads its items file in the run's worktree.
+        workspace_config: decomposed.then(|| crate::models::WorkspaceConfig {
+            hooks: Default::default(),
+            require_isolation: true,
+            main_tree_read_only: false,
+            base_ref: None,
+        }),
         concurrency_limit: None,
         concurrency_key: None,
         guards: Some(WorkflowGuards {
@@ -1080,6 +1087,11 @@ mod tests {
             sw.sub_workflow_foreach_file.as_deref(),
             Some(".kronn/tasks.json")
         );
+        // KT-2339 — the fan-out reads its items file in the run's worktree.
+        assert!(parent
+            .workspace_config
+            .as_ref()
+            .is_some_and(|config| config.require_isolation));
         // Baseline (monolith) has NO foreach — the A/B comparison hinge.
         let mono = build_feasibility_workflow(default_params());
         let sw2 = mono

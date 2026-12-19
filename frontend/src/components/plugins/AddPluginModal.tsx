@@ -1,6 +1,6 @@
 import {
   Puzzle, Plus, Check, X, Key, ExternalLink, Download,
-  Terminal, Eye,
+  Terminal, Eye, AlertTriangle,
 } from 'lucide-react';
 import { useLayoutEffect, useRef, type UIEvent } from 'react';
 import { onActivationKey } from '../../lib/keyboardActivation';
@@ -11,6 +11,8 @@ import { CustomApiForm } from './CustomApiForm';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { PluginScopeEditor } from './PluginScopeEditor';
+import { catalogueDescription, firstFreeLabel } from './mcpPageHelpers';
+import { runtimeInstallHint } from './pluginHealth';
 import type { McpPageState } from './useMcpPageState';
 
 /** Placeholder hints for common MCP env vars — helps non-dev users understand what to enter */
@@ -112,7 +114,9 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
     selectedCategory, setSelectedCategory,
     availableRegistry, customApiVisible, configuredServerIds, configs,
     addMcpEnv, setAddMcpEnv, addMcpGlobal, setAddMcpGlobal, addMcpProjectIds, setAddMcpProjectIds,
+    addMcpIncludeGeneral, setAddMcpIncludeGeneral,
     addMcpHostSync, setAddMcpHostSync,
+    addSupportsHostSync, addScopeChosen, selectedMissingTools,
     addVisibleFields, setAddVisibleFields,
     selectedDef, mcpOverview, projects,
     setPortabilityMode,
@@ -332,14 +336,14 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
                         </div>
                         <div className="flex-1">
                           <div className="mcp-registry-card-name">{t('mcp.custom.importTileTitle')}</div>
-                          <div className="mcp-registry-card-cat">{t('mcp.custom.tileCat')}</div>
+                          <div className="mcp-registry-card-cat">{t('mcp.custom.importTileCat')}</div>
                         </div>
                       </div>
                       <div className="mcp-registry-card-desc">{t('mcp.custom.importTileDesc')}</div>
+                      {/* A bundle holds plugins of any kind: no kind badge. */}
                       <div className="mcp-registry-card-meta">
-                        <RegistryKindBadge kind="api" />
                         <span className="mcp-origin-badge mcp-origin-community">
-                          {t('mcp.custom.tileBadge')}
+                          {t('mcp.custom.importTileBadge')}
                         </span>
                       </div>
                     </div>
@@ -390,7 +394,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
                             className={`mcp-registry-card${alreadyAdded ? ' mcp-registry-card-installed' : ''}`}
                             {...cardActivation(m.id, () => {
                               setAddMcpSelected(m.id);
-                              setAddMcpLabel(alreadyAdded ? `${m.name} (${configs.filter(c => c.server_name === m.name).length + 1})` : m.name);
+                              setAddMcpLabel(firstFreeLabel(m.name, configs.map(c => c.label)));
                               const envInit: Record<string, string> = {};
                               pluginCredentialKeys(m).forEach(k => { envInit[k] = ''; });
                               setAddMcpEnv(envInit);
@@ -418,7 +422,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
                                 </span>
                               )}
                             </div>
-                            <div className="mcp-registry-card-desc">{m.description}</div>
+                            <div className="mcp-registry-card-desc">{catalogueDescription(t, m)}</div>
                             <div className="mcp-registry-card-meta">
                               <RegistryKindBadge kind={pluginKind(m)} />
                               <span className={`mcp-origin-badge ${m.official ? 'mcp-origin-official' : 'mcp-origin-community'}`}>
@@ -550,37 +554,58 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
               })}
             </div>
           ) : null; })()}
-          {/* Single reusable scope editor (KT-831) — proposes projects
-              AND CLI sync at add time, same component as the fiche and
-              bundle import. "Général" isn't offered here: the backend
-              always starts a new config at `include_general: true`,
-              there's nothing to toggle before the fiche (opened right
-              after creation) exists. */}
+          {/* The new config gets exactly this scope (KT-2333). */}
           <div className="mb-6">
             <PluginScopeEditor
               t={t}
               projects={projects}
               isGlobal={addMcpGlobal}
               onToggleGlobal={() => setAddMcpGlobal(!addMcpGlobal)}
+              includeGeneral={addMcpIncludeGeneral}
+              onToggleGeneral={() => setAddMcpIncludeGeneral(!addMcpIncludeGeneral)}
               projectIds={addMcpProjectIds}
               onToggleProject={(projectId, isLinked) => setAddMcpProjectIds(
                 isLinked ? addMcpProjectIds.filter(id => id !== projectId) : [...addMcpProjectIds, projectId],
               )}
-              supportsHostSync={!!selectedDef && pluginKind(selectedDef) !== 'api'}
+              supportsHostSync={addSupportsHostSync}
               hostSync={addMcpHostSync ? 'GlobalOnly' : 'None'}
               onSetHostSync={(mode) => setAddMcpHostSync(mode !== 'None')}
               hostSyncHint={t('mcp.createHostScopeHint')}
               testIdPrefix="mcp-add-scope"
             />
           </div>
+          {selectedMissingTools.length > 0 && (
+            <div className="mcp-runtime-missing mb-5" role="alert" data-testid="mcp-add-runtime-missing">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <span>
+                <strong>{t('mcp.runtimeMissing.title')}</strong>
+                {selectedMissingTools.map(tool => (
+                  <small key={tool}>
+                    {t('mcp.runtimeMissing.tool', tool)} {runtimeInstallHint(t, tool)}
+                  </small>
+                ))}
+                <small>{t('mcp.runtimeMissing.addAnyway')}</small>
+              </span>
+            </div>
+          )}
           {/* Actions */}
-          <div className="flex-row gap-4">
-            <Button variant="primary" icon={<Check />} onClick={handleAddMcpFromRegistry}>
+          <div className="flex-row gap-4 mcp-add-actions">
+            <Button
+              variant="primary"
+              icon={<Check />}
+              onClick={handleAddMcpFromRegistry}
+              disabled={!addScopeChosen}
+              aria-describedby={addScopeChosen ? undefined : 'mcp-add-scope-required'}
+              data-testid="mcp-add-submit"
+            >
               {t('mcp.addBtn')}
             </Button>
             <Button onClick={() => setAddMcpSelected(null)}>
               {t('mcp.back')}
             </Button>
+            {!addScopeChosen && (
+              <span id="mcp-add-scope-required" className="mcp-add-scope-required">{t('mcp.addScopeRequired')}</span>
+            )}
           </div>
         </>
       )}

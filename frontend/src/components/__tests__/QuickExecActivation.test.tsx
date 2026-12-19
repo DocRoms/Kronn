@@ -7,6 +7,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiscussionAction, QuickExec, WorkflowReadiness } from '../../types/generated';
 import { commandLine } from '../../lib/commandLine';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
+import { ApiRequestError } from '../../lib/apiRequestError';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -268,6 +270,20 @@ describe('the room activation card', () => {
   });
 
   const rewritten = ['service', 'delete', '--service', '{{id}}'];
+
+  it('closing the code dialog activates nothing and shows no error (KT-2332)', async () => {
+    mocks.activate.mockRejectedValue(new StrongConfirmDeclined(
+      new ApiRequestError('code required', 'strong_confirmation_required'),
+    ));
+    render(<QuickExecActivationCard card={card} />);
+    fireEvent.click(await screen.findByText('qeActivation.activate'));
+    await waitFor(() => expect(mocks.activate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByText('qeActivation.activate').closest('button')).not.toBeDisabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    // Nothing changed server-side: the line is not read again.
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('fastly purge --key {{surrogate_key}}')).toBeDefined();
+  });
 
   it('reads the line again after a refused activation and shows the new one', async () => {
     render(<QuickExecActivationCard card={card} />);

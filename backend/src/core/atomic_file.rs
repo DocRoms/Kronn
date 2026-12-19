@@ -52,6 +52,27 @@ pub fn atomic_write_bytes(target: &Path, content: &[u8]) -> Result<(), String> {
     commit_atomic_temp(&tmp, target)
 }
 
+/// [`atomic_write`] for a file another program reads: the mode of the regular
+/// file it replaces, or what a plain write gives under the usual umask (0644)
+/// for a new one, a link or anything else, instead of the temp's 0600.
+pub fn atomic_write_shared(target: &Path, content: &str) -> Result<(), String> {
+    let tmp = write_atomic_temp(target, content.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A link lends no mode: the file it points to may be anyone's, and 0666.
+        let mode = std::fs::symlink_metadata(target)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .map_or(0o644, |kept| kept.permissions().mode() & 0o777);
+        if let Err(e) = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Failed to set the mode of {}: {e}", tmp.display()));
+        }
+    }
+    commit_atomic_temp(&tmp, target)
+}
+
 /// Atomically replace a file only if it is still byte-identical to what the
 /// merge parsed (`Some`) or is still absent (`None`). The temp is fully written
 /// first, keeping the compare→rename window as small as the portable filesystem
@@ -135,4 +156,33 @@ pub fn atomic_write_if_unchanged_preserving_permissions(
         ));
     }
     commit_atomic_temp(&tmp, target)
+}
+
+#[cfg(all(test, unix))] // makes a symlink through std::os::unix and reads chmod mode bits
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// KT-2357 — a link is replaced by a file of the default mode: the file it
+    /// pointed to lends it no mode and is left as it was.
+    #[test]
+    fn a_link_is_replaced_by_a_file_of_the_default_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside.toml");
+        std::fs::write(&outside, "# the user's own rules\n").unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let target = dir.path().join("policy.toml");
+        std::os::unix::fs::symlink(&outside, &target).unwrap();
+
+        atomic_write_shared(&target, "# kronn\n").unwrap();
+
+        let replaced = std::fs::symlink_metadata(&target).unwrap();
+        assert!(replaced.is_file(), "the link is replaced by a file");
+        assert_eq!(replaced.permissions().mode() & 0o777, 0o644);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "# kronn\n");
+        assert_eq!(
+            std::fs::read_to_string(&outside).unwrap(),
+            "# the user's own rules\n"
+        );
+    }
 }

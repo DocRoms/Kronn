@@ -50,8 +50,15 @@ impl Drop for DispatchHandoffGuard {
             return;
         };
         let job_id = self.job_id.clone();
+        // KT-2323 — a start that panicked panics again on every free requeue:
+        // the turn ends with its card instead of staying queued for ever.
+        let panicked = std::thread::panicking();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
+                if panicked {
+                    end_turn_after_start_panic(&state, &job_id).await;
+                    return;
+                }
                 let retry_id = job_id.clone();
                 match state
                     .db
@@ -76,6 +83,27 @@ impl Drop for DispatchHandoffGuard {
             });
         }
     }
+}
+
+/// The message a turn whose start panicked ends with.
+const START_PANIC_REASON: &str = "the agent could not be started: Kronn failed while preparing it";
+
+async fn end_turn_after_start_panic(state: &AppState, job_id: &str) {
+    let lookup = job_id.to_string();
+    match state
+        .db
+        .with_read_conn(move |conn| crate::db::agent_dispatch::get(conn, &lookup))
+        .await
+    {
+        Ok(Some(job)) if job.status == crate::db::agent_dispatch::DispatchStatus::Running => {
+            if !end_turn_runtime_unavailable(state, &job, START_PANIC_REASON).await {
+                tracing::error!("Unable to end dispatch {job_id} after its start panicked");
+            }
+        }
+        Ok(_) => {}
+        Err(error) => tracing::error!("Unable to read dispatch {job_id} after a panic: {error}"),
+    }
+    state.agent_dispatch_notify.notify_one();
 }
 
 pub struct DispatchSettlement {
@@ -249,11 +277,12 @@ pub(super) fn interrupt_undelivered_with_notice(
                 ),
                 _ => {
                     // KT-2021 — given up beside a previous session: another
-                    // worker would start beside the same one.
+                    // worker would start beside the same one. KT-2118 — read
+                    // from its failure kind, never from the error's text.
                     let beside_a_previous_session =
-                        crate::db::agent_dispatch::get(transaction, job_id)?
-                            .and_then(|job| job.last_error)
-                            .is_some_and(|error| error.contains(PREVIOUS_WORKER_SESSION_ALIVE));
+                        crate::db::agent_dispatch::get(transaction, job_id)?.is_some_and(|job| {
+                            job.failure_kind.as_deref() == Some(PREVIOUS_WORKER_SESSION_ALIVE)
+                        });
                     // KT-2115 item 29 — "resume once" holds once: a worker that
                     // ends without delivering again is not resumed again.
                     let ends = interrupted.undelivered_in_a_row;
@@ -929,8 +958,51 @@ pub async fn stream_claimed_dispatch_job(
             .await
         }
     };
+    let observe = observe_dispatch_completion(state, job, completion);
     tokio::spawn(async move {
         let _power_lease = power_lease;
+        observe.await;
+    });
+    handoff_guard.disarm();
+    Some(stream)
+}
+
+/// The completion observer of a claimed dispatch: what ends with its stream.
+fn observe_dispatch_completion(
+    state: AppState,
+    job: crate::db::agent_dispatch::AgentDispatchJob,
+    completion: tokio::sync::oneshot::Receiver<AgentExecutionOutcome>,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
+    observe_dispatch_completion_with(
+        state,
+        job,
+        completion,
+        crate::api::orchestration::kill_recorded_worker_group,
+        crate::core::dispatch_reaper::reap_dispatch,
+    )
+}
+
+/// [`observe_dispatch_completion`] with the stop injected. KT-2118 — the
+/// observer is registered under its settling key from its creation until its
+/// settlement is written: the watchdog never requeues a dispatch whose stream
+/// ended while its processes are still being stopped.
+fn observe_dispatch_completion_with<K, R>(
+    state: AppState,
+    job: crate::db::agent_dispatch::AgentDispatchJob,
+    completion: tokio::sync::oneshot::Receiver<AgentExecutionOutcome>,
+    kill: K,
+    reap: R,
+) -> impl std::future::Future<Output = ()> + Send + 'static
+where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Send + 'static,
+{
+    let settling = crate::CancelGuard::insert(
+        &state.cancel_registry,
+        crate::api::orchestration::dispatch_settling_key(&job.id),
+    );
+    async move {
+        let _settling = settling;
         let outcome =
             completion
                 .await
@@ -941,7 +1013,10 @@ pub async fn stream_claimed_dispatch_job(
         state.db.assistant_guard().end_turn(&job.id);
         // KT-1266 — whatever a task worker started (a backend, a Vite) ends
         // with its dispatch, however the dispatch ended.
-        crate::api::orchestration::stop_worker_dispatch_processes(&state.db, &job.id).await;
+        crate::api::orchestration::stop_worker_dispatch_processes_with(
+            &state.db, &job.id, kill, reap,
+        )
+        .await;
         let status_id = job.id.clone();
         let cancelled = state
             .db
@@ -1003,9 +1078,7 @@ pub async fn stream_claimed_dispatch_job(
                 fail_dispatch_job(&state, &job, &format!("reply lookup failed: {error}")).await
             }
         }
-    });
-    handoff_guard.disarm();
-    Some(stream)
+    }
 }
 
 /// The end of a stream whose dispatch was cancelled. Whoever cancelled it
@@ -1563,6 +1636,7 @@ async fn finish_dispatch_turn(
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -2594,13 +2668,16 @@ async fn settle_worker_launch_refusal(
         job.group_id.clone(),
     );
     let fail_error = stop.error(reason);
-    let fail_kind = stop.failure_kind();
     // A fallback worker has links to move on to: the execution is not parked and
     // the principal is not told to reassign it until none of them takes it. A
     // worker that is not one has nowhere to go: it is settled as any failure.
     // KT-2021 — nor has a launch held beside a previous session: the agent is
     // not the cause, and another one would start beside the same session.
     let previous_session = previous_session_of_hold(reason).map(str::to_string);
+    let fail_kind = match previous_session {
+        Some(_) => PREVIOUS_WORKER_SESSION_ALIVE,
+        None => stop.failure_kind(),
+    };
     let hands_over = worker.is_fallback && previous_session.is_none();
     let settled = state
         .db
@@ -3562,6 +3639,102 @@ mod chain_render_tests {
         .expect("handoff guard requeues promptly");
     }
 
+    /// KT-2323 — a start that panics while it holds the claim ends the turn
+    /// with a card, instead of a free requeue that panics again for ever.
+    #[tokio::test]
+    async fn a_panicked_start_ends_the_turn_instead_of_requeuing_it() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            let now = chrono::Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO discussions (id, title, created_at, updated_at)
+                 VALUES ('d-panic', 'Panic', ?1, ?1)",
+                [&now],
+            )?;
+            conn.execute(
+                "INSERT INTO messages
+                 (id, discussion_id, role, content, timestamp, sort_order, received_at)
+                 VALUES ('u-panic', 'd-panic', 'User', 'go', ?1, 1, ?1)",
+                [&now],
+            )?;
+            conn.execute(
+                "UPDATE discussions SET next_message_seq = 2 WHERE id = 'd-panic'",
+                [],
+            )?;
+            crate::db::agent_dispatch::enqueue_for_latest_user(
+                conn,
+                crate::db::agent_dispatch::NewLatestUserDispatch {
+                    id: "j-panic",
+                    discussion_id: "d-panic",
+                    dedupe_key: "message:u-panic",
+                    agent_override: None,
+                    chain_prompt_ids: &[],
+                    batch_item: None,
+                    group_id: None,
+                    group_concurrency_limit: None,
+                },
+            )?;
+            crate::db::agent_dispatch::claim(conn, "j-panic")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let state = crate::AppState::new_defaults(
+            Arc::new(RwLock::new(crate::core::config::default_config())),
+            db,
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+
+        let guarded = state.clone();
+        let start = tokio::spawn(async move {
+            let _guard = DispatchHandoffGuard::new(guarded, "j-panic".into());
+            panic!("the start failed");
+        });
+        assert!(start.await.unwrap_err().is_panic());
+
+        let system_cards = || async {
+            state
+                .db
+                .with_conn(|conn| {
+                    let mut statement = conn.prepare(
+                        "SELECT content FROM messages
+                         WHERE discussion_id = 'd-panic' AND role = 'System'",
+                    )?;
+                    let rows = statement
+                        .query_map([], |row| row.get::<_, String>(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(rows)
+                })
+                .await
+                .unwrap()
+        };
+        // The card is the turn's last write: once it is there, the turn has ended.
+        let cards = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let cards = system_cards().await;
+                if !cards.is_empty() {
+                    break cards;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the panicked start ends with a card");
+        let job = state
+            .db
+            .with_conn(|conn| crate::db::agent_dispatch::get(conn, "j-panic"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            job.status,
+            crate::db::agent_dispatch::DispatchStatus::Failed,
+            "never queued again: {job:?}"
+        );
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(cards[0].contains(super::START_PANIC_REASON), "{cards:?}");
+    }
+
     #[tokio::test]
     async fn dispatch_and_batch_progress_commit_or_rollback_together() {
         let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
@@ -4189,6 +4362,98 @@ mod chain_render_tests {
         );
     }
 
+    /// KT-2118 — the completion observer is registered under its settling key
+    /// from its creation through the stop of its processes, and not after.
+    #[tokio::test]
+    async fn the_completion_observer_is_registered_until_its_settlement_is_written() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let (_execution_id, job) = cancelled_worker_fixture(&db).await;
+        let state = crate::AppState::new_defaults(
+            Arc::new(RwLock::new(crate::core::config::default_config())),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let key = crate::api::orchestration::dispatch_settling_key(&job.id);
+        let registered = || state.cancel_registry.lock().unwrap().contains_key(&key);
+        let seen_by_the_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reap = {
+            let (registry, key) = (state.cancel_registry.clone(), key.clone());
+            let seen = seen_by_the_stop.clone();
+            move |_: &str| {
+                let live = registry.lock().unwrap().contains_key(&key);
+                seen.store(live, std::sync::atomic::Ordering::SeqCst);
+                crate::core::dispatch_reaper::ReapReport::default()
+            }
+        };
+        let (finished, completion) = tokio::sync::oneshot::channel();
+        let observer = super::observe_dispatch_completion_with(
+            state.clone(),
+            job,
+            completion,
+            previous_session_agent_gone,
+            reap,
+        );
+        assert!(registered(), "registered before its stream ends");
+        let _ = finished.send(super::AgentExecutionOutcome::Finished { success: false });
+        observer.await;
+        assert!(
+            seen_by_the_stop.load(std::sync::atomic::Ordering::SeqCst),
+            "still registered while its processes are stopped"
+        );
+        assert!(!registered(), "gone once its settlement is written");
+    }
+
+    /// KT-2118 — « not started beside a previous session » is read from the
+    /// dispatch's failure kind: an error that quotes the hold reason is not one.
+    #[tokio::test]
+    async fn the_previous_session_wording_reads_the_failure_kind_not_the_error() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            let execution_id = working_execution(conn, "j-quoted")?;
+            let quoted = format!(
+                "agent exited 1: {}",
+                super::previous_session_alive_reason("j-x")
+            );
+            let held = "launch_unavailable: unavailable 11 times in a row";
+            for (job, error, kind) in [
+                ("j-quoted", quoted.as_str(), None),
+                ("j-held", held, Some(super::PREVIOUS_WORKER_SESSION_ALIVE)),
+            ] {
+                if job == "j-held" {
+                    resume_on(conn, &execution_id, job)?;
+                }
+                let failed = crate::db::workflows::BatchChildOutcome::Failed;
+                let settled = persist_dispatch_settlement(
+                    conn,
+                    job,
+                    "d-limit-child",
+                    None,
+                    failed,
+                    Some(error),
+                    kind,
+                )?;
+                anyhow::ensure!(settled.changed, "{job} settles");
+                // The worker's own failure counts; a launch never started does not.
+                let ends =
+                    crate::db::orchestration::undelivered_ends_in_a_row(conn, &execution_id)?;
+                assert_eq!(ends, 1, "after {job}");
+            }
+            let notices = parent_notices(conn, "orch-worker-undelivered:")?;
+            assert_eq!(notices.len(), 2, "{notices:?}");
+            assert!(notices[0]
+                .1
+                .contains("Worker échoué sans livraison durable"));
+            assert!(
+                notices[1].1.contains("Worker non démarré"),
+                "{}",
+                notices[1].1
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
     fn backend_actor() -> crate::models::PlanningActor {
         crate::models::PlanningActor {
             kind: crate::models::PlanningActorKind::Backend,
@@ -4699,7 +4964,7 @@ mod chain_render_tests {
                     "{}: dispatch j-limit",
                     super::PREVIOUS_WORKER_SESSION_ALIVE
                 )),
-                None,
+                Some(super::PREVIOUS_WORKER_SESSION_ALIVE),
             )?;
             anyhow::ensure!(settled.changed);
             // Launches refused or unavailable (agent CLI missing, provider down).
@@ -5007,7 +5272,7 @@ mod chain_render_tests {
         crate::core::dispatch_reaper::ReapReport {
             signalled: 1,
             survivors: vec![4242],
-            unverified: false,
+            ..Default::default()
         }
     }
 
@@ -5038,6 +5303,7 @@ mod chain_render_tests {
             "j-ghost-old",
             &execution_id,
             crate::core::dispatch_reaper::instance_id(),
+            "ClaudeCode",
         )?;
         if let Some((pgid, marker)) = agent {
             crate::db::worker_processes::set_agent(conn, "j-ghost-old", pgid, marker.as_deref())?;
@@ -5311,7 +5577,10 @@ mod chain_render_tests {
             );
             let error = ended.last_error.clone().unwrap_or_default();
             assert!(error.contains(&reason), "{error}");
-            assert_eq!(ended.failure_kind.as_deref(), Some("launch_unavailable"));
+            assert_eq!(
+                ended.failure_kind.as_deref(),
+                Some(super::PREVIOUS_WORKER_SESSION_ALIVE)
+            );
             let execution = crate::db::orchestration::get_task_execution(conn, &execution_id)?
                 .expect("execution must remain queryable");
             assert_eq!(
@@ -5434,6 +5703,7 @@ mod chain_render_tests {
                     "j-ghost-worker",
                     &execution_id,
                     crate::core::dispatch_reaper::instance_id(),
+                    "ClaudeCode",
                 )?;
                 // A turn of the parent room the execution now points at.
                 let job = claimed_dispatch_in(
@@ -5511,6 +5781,7 @@ mod chain_render_tests {
                     "j-ghost-own",
                     &execution_id,
                     crate::core::dispatch_reaper::instance_id(),
+                    "ClaudeCode",
                 )?;
                 let job = crate::db::agent_dispatch::get(conn, "j-ghost-own")?
                     .ok_or_else(|| anyhow::anyhow!("the requeued dispatch is on record"))?;
@@ -5655,6 +5926,7 @@ mod chain_render_tests {
                     "j-woken-old",
                     &execution.id,
                     crate::core::dispatch_reaper::instance_id(),
+                    "ClaudeCode",
                 )?;
                 // Its turn ended without a delivery: the execution is parked
                 // for a resume, which waking the worker in its room is.

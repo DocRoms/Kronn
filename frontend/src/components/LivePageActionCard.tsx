@@ -17,6 +17,8 @@ export interface LivePageActionCardProps {
   skin?: Record<string, string> | null;
   onChanged: (action: LivePageAction) => void;
   onOpenDiscussion: (discussionId: string) => void;
+  /** A trusted launch of this row could not be read back (KT-1516). */
+  outcomeUnknown?: boolean;
 }
 
 export function LivePageActionCard({
@@ -28,6 +30,7 @@ export function LivePageActionCard({
   skin,
   onChanged,
   onOpenDiscussion,
+  outcomeUnknown,
 }: LivePageActionCardProps) {
   // The sandbox may send a fresh object for the same selector after a Page
   // script re-renders. A stable, sorted copy avoids restarting card effects
@@ -55,6 +58,7 @@ export function LivePageActionCard({
       onOpenDiscussion={onOpenDiscussion}
       initiallyExpanded
       testIdPrefix="live-page-action"
+      outcomeUnknown={outcomeUnknown}
     />
     </div>
   );

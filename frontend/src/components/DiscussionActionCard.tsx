@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { newTabClickProps } from '../lib/newTabNavigation';
-import { discussionPath } from '../lib/routes';
-import { AlertTriangle, CheckCircle2, ExternalLink, FolderGit2, Loader2, Play, RotateCcw, X } from 'lucide-react';
+import { discussionPath, workflowPath } from '../lib/routes';
+import { openInApp } from '../lib/live-page-navigation';
+import { AlertTriangle, CheckCircle2, ExternalLink, FolderGit2, History, Loader2, Play, RotateCcw, X } from 'lucide-react';
 import { ThreadCard } from './ui/ThreadCard';
 import { discussionActions as discussionActionsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
+import { agentsRefusalText, configRefusalText } from '../lib/agentLaunch';
 import { WorkflowScopeSummary } from './WorkflowScope';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type { DiscussionAction, DiscussionActionValue, LivePageAction, PromptVariable, StepAgentOverride } from '../types/generated';
@@ -14,6 +16,8 @@ import { RunOutcomePanel } from './RunOutcomePanel';
 import { PendingActivationNotice } from './QuickExecActivation';
 import { usePendingActivations } from '../hooks/usePendingActivations';
 import { WorkflowStepAgents, type StepAgentChoices } from './WorkflowStepAgents';
+import { DisabledWorkflowsReview } from './workflows/DisabledWorkflowsReview';
+import { actionDiagnosticCode, actionStateLabel, isLaunchOutcomeUnknown } from '../lib/actionDiagnostic';
 import './DiscussionActionCard.css';
 
 interface Props {
@@ -50,6 +54,8 @@ interface KronnActionCardProps<T extends KronnAction> {
   prefill?: Record<string, string>;
   initiallyExpanded?: boolean;
   testIdPrefix?: string;
+  /** An earlier launch of this card could not be read back (KT-1516). */
+  outcomeUnknown?: boolean;
 }
 
 const ACTIVE_STATES = new Set<DiscussionAction['state']>(['launching', 'running']);
@@ -181,6 +187,7 @@ export function KronnActionCard<T extends KronnAction>({
   prefill,
   initiallyExpanded = false,
   testIdPrefix = 'discussion-action',
+  outcomeUnknown = false,
 }: KronnActionCardProps<T>) {
   const { t, tp } = useT();
   const current = action;
@@ -201,6 +208,7 @@ export function KronnActionCard<T extends KronnAction>({
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [launchUnknown, setLaunchUnknown] = useState(false);
   // KT-1490 — a target that waits for a human's activation says so, with the
   // button, instead of failing when launched.
   const pendingActivation = usePendingActivations(current.kind, current.target_id, current.target_name);
@@ -235,17 +243,25 @@ export function KronnActionCard<T extends KronnAction>({
   const runOnce = useAsyncGuard(async (operation: () => Promise<T>) => {
     setBusy(true);
     setError(null);
+    setLaunchUnknown(false);
     try {
       const next = await operation();
-      // Back on an offer (a relaunch): the form restarts from its suggestions.
+      // KT-2324 — back on an offer (a retry after a failure): what the reader
+      // typed is kept, the other fields restart from their suggestions.
       if (next.state === 'proposed') {
-        touchedRef.current.clear();
-        setValues(initialValues(next, prefill));
-        setStepAgents({});
+        setValues(typed => {
+          const fresh = initialValues(next, prefill);
+          for (const name of Object.keys(fresh)) {
+            if (touchedRef.current.has(name) && name in typed) fresh[name] = typed[name];
+          }
+          return fresh;
+        });
       }
       update(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setLaunchUnknown(isLaunchOutcomeUnknown(cause));
+      setError(isLaunchOutcomeUnknown(cause) ? t('disc.action.outcomeUnknown', current.target_name)
+        : cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }
@@ -283,6 +299,18 @@ export function KronnActionCard<T extends KronnAction>({
   // A folded card mounts nothing that polls: the run is followed once opened.
   const open = proposed || expanded;
   const failed = current.state === 'failed' || current.state === 'preflight_failed';
+  const diagnosticCode = actionDiagnosticCode(current.diagnostic);
+  // KT-1516 — its run may exist: checking the runs comes first, launching stays possible.
+  const runsPath = proposed && current.kind === 'workflow' && (outcomeUnknown || launchUnknown)
+    ? workflowPath(current.target_id) : null;
+  const launchButton = {
+    label: t('disc.action.launch'),
+    icon: <Play />,
+    onClick: launch,
+    disabled: missingRequired || stalePageSource,
+    busy,
+    testId: 'action-card-launch',
+  };
 
   return (
     <ThreadCard
@@ -293,7 +321,7 @@ export function KronnActionCard<T extends KronnAction>({
       icon={<Play />}
       title={`${kindLabel} · ${current.target_name}`}
       state={proposed ? 'pending' : current.state === 'cancelled' ? 'refused' : 'resolved'}
-      stateLabel={t(`disc.action.state.${current.state}`)}
+      stateLabel={actionStateLabel(t, current)}
       stateIcon={ACTIVE_STATES.has(current.state) ? <Loader2 className="spin" />
         : current.state === 'succeeded' ? <CheckCircle2 />
         : failed ? <AlertTriangle />
@@ -336,6 +364,7 @@ export function KronnActionCard<T extends KronnAction>({
           disabled: busy,
           testId: 'action-card-cancel',
         }] : []),
+        ...(runsPath ? [launchButton] : []),
         ...(terminal && resultDiscussionId && !showOutcome ? [{
           label: t('disc.action.openDiscussion'),
           icon: <ExternalLink />,
@@ -343,14 +372,15 @@ export function KronnActionCard<T extends KronnAction>({
           buttonProps: newTabClickProps(discussionPath(resultDiscussionId)),
         }] : []),
       ]}
-      primary={proposed ? {
-        label: t('disc.action.launch'),
-        icon: <Play />,
-        onClick: launch,
-        disabled: missingRequired || stalePageSource,
-        busy,
-        testId: 'action-card-launch',
-      } : terminal && relaunch && current.state !== 'cancelled' ? {
+      primary={runsPath ? {
+        label: t('disc.action.viewRuns'),
+        icon: <History />,
+        onClick: () => openInApp(runsPath),
+        buttonProps: newTabClickProps(runsPath),
+        testId: 'action-card-view-runs',
+      } : proposed ? launchButton
+      // KT-2324 — only a failure is retried: after a success it would add a duplicate.
+      : failed && relaunch ? {
         label: t('disc.action.relaunch'),
         icon: <RotateCcw />,
         onClick: () => void runOnce(() => relaunch(current)),
@@ -472,9 +502,18 @@ export function KronnActionCard<T extends KronnAction>({
         </p>
       )}
       {current.diagnostic && (
-        <p className="discussion-action-card__diagnostic" role="alert">
-          <AlertTriangle size={13} aria-hidden /> {current.diagnostic}
+        <p className="discussion-action-card__diagnostic" role="alert" data-testid="action-card-diagnostic">
+          <AlertTriangle size={13} aria-hidden />{' '}
+          {agentsRefusalText(t, current.diagnostic_code, current.diagnostic_params)
+            ?? configRefusalText(t, current.diagnostic_code, current.diagnostic_params)
+            ?? (diagnosticCode ? t(`disc.action.diagnostic.${diagnosticCode}`) : current.diagnostic)}
         </p>
+      )}
+      {diagnosticCode === 'workflow_disabled' && current.kind === 'workflow' && (
+        <DisabledWorkflowsReview
+          workflowIds={[current.target_id]}
+          banner={count => tp('disc.action.disabledWorkflows', count)}
+        />
       )}
       {error && <p className="discussion-action-card__diagnostic" role="alert">{error}</p>}
     </ThreadCard>

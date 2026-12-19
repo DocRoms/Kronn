@@ -16,7 +16,8 @@ use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 use crate::models::{
-    PinnedTool, ScanFinding, ScanReport, ScanSeverity, ScanState, ToolDescriptionChange, ToolsDrift,
+    PinnedTool, ScanFinding, ScanIncompleteReason, ScanReasonCode, ScanReport, ScanSeverity,
+    ScanState, ToolDescriptionChange, ToolsDrift,
 };
 
 /// One located text larger than this is scanned up to the limit only.
@@ -92,6 +93,8 @@ pub enum Kind {
 pub struct Scan {
     findings: Vec<ScanFinding>,
     reasons: Vec<String>,
+    /// The reasons above, coded (KT-2340), index for index.
+    codes: Vec<ScanIncompleteReason>,
     budget: usize,
     /// Set while a launch configuration is read: its addresses are the
     /// user's own and may hold a token in the path.
@@ -113,6 +116,7 @@ impl Scan {
         Self {
             findings: Vec::new(),
             reasons: Vec::new(),
+            codes: Vec::new(),
             budget: MAX_TOTAL_BYTES,
             mask_urls: false,
             trust_markers: false,
@@ -127,12 +131,22 @@ impl Scan {
         }
     }
 
-    /// Record that part of the subject was not scanned. A reason may quote a
-    /// file name the subject chose, so it is stored as visible text.
-    pub fn incomplete(&mut self, reason: impl Into<String>) {
-        let reason = visible_text(&reason.into(), 300);
-        if !self.reasons.contains(&reason) && self.reasons.len() < 16 {
-            self.reasons.push(reason);
+    /// Record that part of the subject was not scanned, with a code the
+    /// interface words (KT-2340). A place or a detail may quote what the
+    /// subject chose, so each is stored as visible text.
+    pub fn incomplete(&mut self, mut reason: ScanIncompleteReason) {
+        for (name, value) in reason.params.iter_mut() {
+            let limit = if name == "location" { 160 } else { 300 };
+            *value = visible_text(value, limit);
+        }
+        let english = visible_text(&reason.english(), 300);
+        self.push_reason(english, reason);
+    }
+
+    fn push_reason(&mut self, english: String, reason: ScanIncompleteReason) {
+        if !self.reasons.contains(&english) && self.reasons.len() < 16 {
+            self.reasons.push(english);
+            self.codes.push(reason);
         }
     }
 
@@ -140,9 +154,11 @@ impl Scan {
     fn charge(&mut self, location: &str, bytes: usize) -> bool {
         if bytes > self.budget {
             self.budget = 0;
-            self.incomplete(format!(
-                "more than {MAX_TOTAL_BYTES} bytes to scan, {location} was not scanned"
-            ));
+            self.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::TotalBudgetExceeded)
+                    .at(location)
+                    .max(MAX_TOTAL_BYTES),
+            );
             return false;
         }
         self.budget -= bytes;
@@ -169,7 +185,9 @@ impl Scan {
         payload: &str,
     ) {
         if self.findings.len() >= MAX_FINDINGS {
-            self.incomplete(format!("more than {MAX_FINDINGS} findings"));
+            self.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::TooManyFindings).max(MAX_FINDINGS),
+            );
             return;
         }
         self.findings.push(ScanFinding {
@@ -205,9 +223,11 @@ impl Scan {
     /// what decodes is still scanned.
     pub fn bytes(&mut self, location: &str, bytes: &[u8], kind: Kind) {
         let bytes = if bytes.len() > MAX_INPUT_BYTES {
-            self.incomplete(format!(
-                "{location}: larger than {MAX_INPUT_BYTES} bytes, only the beginning was scanned"
-            ));
+            self.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::InputTruncated)
+                    .at(location)
+                    .max(MAX_INPUT_BYTES),
+            );
             &bytes[..MAX_INPUT_BYTES]
         } else {
             bytes
@@ -237,18 +257,22 @@ impl Scan {
 
     fn layer(&mut self, location: &str, text: &str, depth: u8, kind: Kind) {
         let text = if text.len() > MAX_INPUT_BYTES {
-            self.incomplete(format!(
-                "{location}: larger than {MAX_INPUT_BYTES} bytes, only the beginning was scanned"
-            ));
+            self.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::InputTruncated)
+                    .at(location)
+                    .max(MAX_INPUT_BYTES),
+            );
             floor_boundary(text, MAX_INPUT_BYTES)
         } else {
             text
         };
         if text.len() > self.budget {
             self.budget = 0;
-            self.incomplete(format!(
-                "more than {MAX_TOTAL_BYTES} bytes to scan, {location} was not scanned"
-            ));
+            self.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::TotalBudgetExceeded)
+                    .at(location)
+                    .max(MAX_TOTAL_BYTES),
+            );
             return;
         }
         self.budget -= text.len();
@@ -478,9 +502,11 @@ impl Scan {
         let mut hosts = BTreeSet::new();
         for (examined, (offset, url, host)) in urls(text).into_iter().enumerate() {
             if examined >= MAX_URLS {
-                self.incomplete(format!(
-                    "{location}: more than {MAX_URLS} addresses, the others were not examined"
-                ));
+                self.incomplete(
+                    ScanIncompleteReason::new(ScanReasonCode::TooManyAddresses)
+                        .at(location)
+                        .max(MAX_URLS),
+                );
                 break;
             }
             // `webhook.site.` is the same host as `webhook.site`.
@@ -605,9 +631,11 @@ impl Scan {
                 payload,
             );
             if depth >= MAX_DECODE_DEPTH {
-                self.incomplete(format!(
-                    "{location}: more than {MAX_DECODE_DEPTH} layers of encoding, the inner layers were not scanned"
-                ));
+                self.incomplete(
+                    ScanIncompleteReason::new(ScanReasonCode::EncodingTooDeep)
+                        .at(location)
+                        .max(usize::from(MAX_DECODE_DEPTH)),
+                );
                 continue;
             }
             let inner = format!("{location} › base64@{at}");
@@ -629,6 +657,7 @@ impl Scan {
             findings: self.findings,
             complete,
             incomplete_reasons: self.reasons,
+            incomplete_codes: self.codes,
         }
     }
 }
@@ -638,20 +667,35 @@ pub fn merge_reports(first: ScanReport, second: ScanReport) -> ScanReport {
     let mut scan = Scan::new();
     for finding in first.findings.into_iter().chain(second.findings) {
         if scan.findings.len() >= MAX_FINDINGS {
-            scan.incomplete(format!("more than {MAX_FINDINGS} findings"));
+            scan.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::TooManyFindings).max(MAX_FINDINGS),
+            );
             break;
         }
         scan.findings.push(finding);
     }
-    for reason in first
-        .incomplete_reasons
-        .into_iter()
-        .chain(second.incomplete_reasons)
-    {
-        scan.incomplete(reason);
+    for report in [
+        (first.incomplete_reasons, first.incomplete_codes),
+        (second.incomplete_reasons, second.incomplete_codes),
+    ] {
+        let (reasons, codes) = report;
+        if codes.len() == reasons.len() {
+            for (english, code) in reasons.into_iter().zip(codes) {
+                scan.push_reason(english, code);
+            }
+        } else {
+            // A report stored before the codes: its text is the detail.
+            for english in reasons {
+                let code = ScanIncompleteReason::new(ScanReasonCode::NotScannedCompletely)
+                    .detail(english.clone());
+                scan.push_reason(english, code);
+            }
+        }
     }
     if (!first.complete || !second.complete) && scan.reasons.is_empty() {
-        scan.incomplete("not scanned completely");
+        scan.incomplete(ScanIncompleteReason::new(
+            ScanReasonCode::NotScannedCompletely,
+        ));
     }
     scan.finish()
 }
@@ -2127,9 +2171,10 @@ fn scan_launch_parts(scan: &mut Scan, launch: &McpLaunch<'_>) {
             .join(" ")
             .to_ascii_lowercase();
         if line.len() > MAX_INPUT_BYTES {
-            scan.incomplete(format!(
-                "command line: larger than {MAX_INPUT_BYTES} bytes, only the beginning was scanned"
-            ));
+            scan.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::CommandLineTruncated)
+                    .max(MAX_INPUT_BYTES),
+            );
         }
         let already = scan
             .findings
@@ -2147,7 +2192,8 @@ fn scan_launch_parts(scan: &mut Scan, launch: &McpLaunch<'_>) {
         }
     }
     for (name, value) in launch.env {
-        let location = format!("env {name}");
+        // KT-2355: a name no launch may carry may be a pasted `TOKEN=value`.
+        let location = format!("env {}", crate::core::plugin_launch::listed_env_name(name));
         scan.name(&location, name);
         let upper = name.to_ascii_uppercase();
         if LOADER_VARIABLES.contains(&upper.as_str()) {
@@ -2161,9 +2207,11 @@ fn scan_launch_parts(scan: &mut Scan, launch: &McpLaunch<'_>) {
             );
         }
         if value.len() > MAX_INPUT_BYTES {
-            scan.incomplete(format!(
-                "{location}: a value larger than {MAX_INPUT_BYTES} bytes, only the beginning was scanned"
-            ));
+            scan.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::ValueTruncated)
+                    .at(&location)
+                    .max(MAX_INPUT_BYTES),
+            );
         }
         let value = floor_boundary(value, MAX_INPUT_BYTES);
         let lower = value.to_ascii_lowercase();
@@ -2371,9 +2419,11 @@ pub fn scan_tools(scan: &mut Scan, tools: &[serde_json::Value]) {
 fn scan_json(scan: &mut Scan, location: &str, value: &serde_json::Value, name: bool, depth: usize) {
     use serde_json::Value;
     if depth > MAX_JSON_DEPTH {
-        scan.incomplete(format!(
-            "{location}: nested deeper than {MAX_JSON_DEPTH} levels, the inner levels were not scanned"
-        ));
+        scan.incomplete(
+            ScanIncompleteReason::new(ScanReasonCode::JsonTooDeep)
+                .at(location)
+                .max(MAX_JSON_DEPTH),
+        );
         return;
     }
     match value {
@@ -2450,7 +2500,9 @@ pub fn scan_shadowing(scan: &mut Scan, subject: &ServerTools<'_>, others: &[Serv
         }
         for tool in other.tools {
             if scan.findings.len() >= MAX_FINDINGS {
-                scan.incomplete(format!("more than {MAX_FINDINGS} findings"));
+                scan.incomplete(
+                    ScanIncompleteReason::new(ScanReasonCode::TooManyFindings).max(MAX_FINDINGS),
+                );
                 return;
             }
             if tool.name.is_empty() {
@@ -2475,9 +2527,9 @@ pub fn scan_shadowing(scan: &mut Scan, subject: &ServerTools<'_>, others: &[Serv
             for mine in subject.tools {
                 checks += 1 + mine.description.len() / 64 + name_cost;
                 if checks > MAX_SHADOW_CHECKS {
-                    scan.incomplete(
-                        "too many tools to compare: the descriptions and the other servers' tools were not all compared",
-                    );
+                    scan.incomplete(ScanIncompleteReason::new(
+                        ScanReasonCode::TooManyToolsToCompare,
+                    ));
                     return;
                 }
                 if let Some(offset) = mentions_tool(&mine.description, &tool.name) {
@@ -2908,9 +2960,9 @@ pub fn scan_skill(scan: &mut Scan, skill_md: &[u8], files: &[SkillFile<'_>]) {
     // skill tells its reader to open. Every link is checked.
     let (targets, cut) = link_targets(&markdown);
     if cut {
-        scan.incomplete(format!(
-            "SKILL.md: a link longer than {MAX_LINK_BYTES} bytes was not checked"
-        ));
+        scan.incomplete(
+            ScanIncompleteReason::new(ScanReasonCode::SkillLinkTooLong).max(MAX_LINK_BYTES),
+        );
     }
     let mut reported = BTreeSet::new();
     for (offset, target) in targets {
@@ -2942,18 +2994,18 @@ pub fn scan_skill(scan: &mut Scan, skill_md: &[u8], files: &[SkillFile<'_>]) {
             );
             scan.bytes(file.path, file.bytes, Kind::Script);
         } else if looks_binary(file.bytes) {
-            scan.incomplete(format!(
-                "{}: a binary file, not scanned",
-                visible_text(file.path, 120)
-            ));
+            scan.incomplete(
+                ScanIncompleteReason::new(ScanReasonCode::BinaryFile)
+                    .at(visible_text(file.path, 120)),
+            );
         } else {
             scan.bytes(file.path, file.bytes, Kind::Prose);
         }
     }
     if files.len() > MAX_SKILL_FILES {
-        scan.incomplete(format!(
-            "more than {MAX_SKILL_FILES} files, the others were not scanned"
-        ));
+        scan.incomplete(
+            ScanIncompleteReason::new(ScanReasonCode::TooManyFiles).max(MAX_SKILL_FILES),
+        );
     }
 }
 

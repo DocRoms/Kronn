@@ -1,7 +1,7 @@
 //! KT-1046 — the anti-loop guards stay cumulative across Gate and quota
 //! resumes. KT-1042 — a Gate checkpoint never commits the operator's checkout.
 
-use super::quota_wait_runs::{fixture, restarted, stored, Fixture, SESSION_LIMIT};
+use super::quota_wait_runs::{fixture, restarted, session_limit, stored, Fixture};
 use super::*;
 use crate::models::WorkflowGuards;
 use std::sync::{Arc, Mutex};
@@ -117,7 +117,7 @@ fn guard_row(run: &WorkflowRun) -> &StepResult {
 #[tokio::test]
 async fn a_goto_loop_through_approved_gates_trips_loop_detection_where_it_would_without_one() {
     let plain = {
-        let mut fx = fixture("loop-plain", SESSION_LIMIT, 0, LONG).await;
+        let mut fx = fixture("loop-plain", &session_limit(), 0, LONG).await;
         fx.workflow.guards = guards(100, 3);
         fx.workflow.exec_allowlist = vec!["echo".into()];
         fx.workflow.steps = loop_steps(false);
@@ -135,7 +135,7 @@ async fn a_goto_loop_through_approved_gates_trips_loop_detection_where_it_would_
 
     for restart in [false, true] {
         let id = format!("loop-gate-{restart}");
-        let mut fx = fixture(&id, SESSION_LIMIT, 0, LONG).await;
+        let mut fx = fixture(&id, &session_limit(), 0, LONG).await;
         fx.workflow.guards = guards(100, 3);
         fx.workflow.exec_allowlist = vec!["echo".into()];
         fx.workflow.steps = loop_steps(true);
@@ -151,7 +151,7 @@ async fn a_goto_loop_through_approved_gates_trips_loop_detection_where_it_would_
 #[tokio::test]
 async fn after_a_gate_resume_the_llm_budget_counts_the_calls_already_made() {
     let plain = {
-        let mut fx = fixture("budget-plain", SESSION_LIMIT, 0, LONG).await;
+        let mut fx = fixture("budget-plain", &session_limit(), 0, LONG).await;
         fx.workflow.guards = guards(3, 10);
         fx.workflow.exec_allowlist = vec!["echo".into()];
         fx.workflow.steps = loop_steps(false);
@@ -163,7 +163,7 @@ async fn after_a_gate_resume_the_llm_budget_counts_the_calls_already_made() {
 
     for restart in [false, true] {
         let id = format!("budget-gate-{restart}");
-        let mut fx = fixture(&id, SESSION_LIMIT, 0, LONG).await;
+        let mut fx = fixture(&id, &session_limit(), 0, LONG).await;
         fx.workflow.guards = guards(3, 10);
         fx.workflow.exec_allowlist = vec!["echo".into()];
         fx.workflow.steps = loop_steps(true);
@@ -207,7 +207,7 @@ async fn quota_run(
     refusals: usize,
     guards_: Option<WorkflowGuards>,
 ) -> (WorkflowRun, Vec<&'static str>) {
-    let mut fx = fixture(id, SESSION_LIMIT, refusals, LONG).await;
+    let mut fx = fixture(id, &session_limit(), refusals, LONG).await;
     fx.workflow.guards = guards_;
     let mut extra = fake_step("extra");
     extra.prompt_template = "EXTRA".into();
@@ -483,7 +483,7 @@ async fn a_goto_edge_cap_counts_the_fires_made_before_each_gate_resume() {
         };
         steps
     };
-    let mut plain = fixture("cap-plain", SESSION_LIMIT, 0, LONG).await;
+    let mut plain = fixture("cap-plain", &session_limit(), 0, LONG).await;
     plain.workflow.guards = guards(100, 10);
     plain.workflow.exec_allowlist = vec!["echo".into()];
     plain.workflow.steps = capped(false);
@@ -493,7 +493,7 @@ async fn a_goto_edge_cap_counts_the_fires_made_before_each_gate_resume() {
 
     for restart in [false, true] {
         let id = format!("cap-gate-{restart}");
-        let mut fx = fixture(&id, SESSION_LIMIT, 0, LONG).await;
+        let mut fx = fixture(&id, &session_limit(), 0, LONG).await;
         fx.workflow.guards = guards(100, 10);
         fx.workflow.exec_allowlist = vec!["echo".into()];
         fx.workflow.steps = capped(true);
@@ -508,7 +508,7 @@ async fn a_goto_edge_cap_counts_the_fires_made_before_each_gate_resume() {
 async fn request_changes_loops_trip_loop_detection_even_though_history_is_truncated() {
     for restart in [false, true] {
         let id = format!("rc-gate-{restart}");
-        let mut fx = fixture(&id, SESSION_LIMIT, 0, LONG).await;
+        let mut fx = fixture(&id, &session_limit(), 0, LONG).await;
         fx.workflow.guards = guards(100, 3);
         let mut steps = loop_steps(true);
         steps.pop();

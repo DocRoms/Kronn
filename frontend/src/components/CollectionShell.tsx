@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Filter, Loader2, Menu, MoreHorizontal, Plus, X } from 'lucide-react';
 import { CollectionRow, type CollectionRowBinding, type CollectionRowModel } from './CollectionRow';
 import { CollectionSectionView, type CollectionSection } from './CollectionSection';
+import { useRoomBelow } from './ui/anchor';
 import { Button } from './ui/Button';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { EmptyState } from './ui/EmptyState';
@@ -379,8 +380,11 @@ export function CollectionShell<TItem>({
   const [menuOpen, setMenuOpen] = useState(false);
   const filterPanelId = useId();
   const filterPanelRef = useRef<HTMLDivElement>(null);
+  const menuListRef = useRef<HTMLDivElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  useRoomBelow(menuListRef, menuOpen);
+  useRoomBelow(filterPanelRef, filtersOpen);
   const [selectionMode, setSelectionMode] = useState(false);
   /** The action running, while its `onSelect` has not settled. */
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
@@ -798,7 +802,7 @@ export function CollectionShell<TItem>({
           />}
           {(canSelect || menuActions.length > 0) && <div className="collection-shell-title-menu" ref={menuRef}>
             <button ref={menuTriggerRef} type="button" className="collection-shell-icon" onClick={() => setMenuOpen(open => !open)} aria-label={labels.moreActions} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined}><MoreHorizontal size={17} /></button>
-            {menuOpen && <div id={menuId} className="collection-shell-menu" role="menu" aria-label={labels.moreActions} onKeyDown={onMenuKeyDown} onClick={() => closeMenu(false)}>
+            {menuOpen && <div id={menuId} ref={menuListRef} className="collection-shell-menu" role="menu" aria-label={labels.moreActions} onKeyDown={onMenuKeyDown} onClick={() => closeMenu(false)}>
               {menuGroups.map(([group, entries]) => <div key={group} role="group" aria-label={group} className="collection-shell-menu-group">
                 <span className="collection-shell-menu-group-title" aria-hidden="true">{group}</span>
                 {entries.map(renderMenuAction)}
@@ -926,16 +930,18 @@ export function CollectionShell<TItem>({
     </aside>
   );
 
+  // On a phone the closed list is the drawer's opener, never the desktop rail.
+  const mobileOpener = <button type="button" className="collection-shell-open" data-sidebar-only={sidebarOnly || undefined} onClick={openSidebar} aria-label={labels.openCollection} autoFocus={focusRailOnMount}><Menu size={18} /></button>;
   if (sidebarOnly) return sidebarOpen
     ? sidebar
-    : <CollectionSidebarRail label={labels.openCollection} onOpen={openSidebar} focusOnMount={focusRailOnMount} />;
+    : isMobile ? mobileOpener : <CollectionSidebarRail label={labels.openCollection} onOpen={openSidebar} focusOnMount={focusRailOnMount} />;
 
   return <section className="collection-shell" data-mobile={isMobile}>
     {sidebarOpen
       ? sidebar
       : !isMobile && <CollectionSidebarRail label={labels.openCollection} onOpen={openSidebar} focusOnMount={focusRailOnMount} />}
     <div className="collection-shell-detail">
-      {!sidebarOpen && isMobile && <button type="button" className="collection-shell-open" onClick={openSidebar} aria-label={labels.openCollection} autoFocus={focusRailOnMount}><Menu size={18} /></button>}
+      {!sidebarOpen && isMobile && mobileOpener}
       {selectedId == null && !loadState && empty.nothingSelected && <EmptyState
         kind="nothingSelected"
         title={empty.nothingSelected.title}

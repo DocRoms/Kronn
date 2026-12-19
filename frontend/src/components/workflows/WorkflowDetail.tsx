@@ -17,20 +17,22 @@ import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { SafetyWarnings } from './SafetyWarnings';
 import { workflows as workflowsApi, quickPrompts as quickPromptsApi, skills as skillsApi, executionVariables as executionVariablesApi } from '../../lib/api';
 import type { BatchPreview, ExecutionVariableMetadata } from '../../lib/api';
-import { requiresFullAccessToRun } from '../../lib/agentFullAccess';
-import { AGENT_LABELS, isAgentRestricted } from '../../lib/constants';
+import { isNativeAgent, requiresFullAccessToRun } from '../../lib/agentFullAccess';
+import { AGENT_LABELS, codexUnconfinedInContainer, isAgentRestricted } from '../../lib/constants';
+import { useInContainer } from '../../lib/hostContext';
 import { fullAccessRequiredText } from '../../lib/serverReason';
 import { extractLikelyOutput } from '../../lib/extractLikelyOutput';
 import { DecisionModelPicker } from '../DecisionModelPicker';
 import { decideModelChoice, type DecisionModelChoice } from '../../lib/decisionModels';
 import { isFinishedStep } from '../../lib/routedStep';
+import { liveStepName, liveStepResult } from '../../lib/liveStep';
 import type { Workflow, WorkflowRun, StepResult, AgentsConfig, WorkflowStep, QuickPrompt, BatchRunSummary, AgentType, ModelTier, Project, Skill, UnsafeExecStep } from '../../types/generated';
 import {
   Trash2, Play, Loader2, Check, X, ChevronLeft, ChevronRight, ChevronDown,
   Settings, RefreshCw, AlertTriangle, FlaskConical,
   Layers, GitBranch, MessageSquare, Plug, Send,
   Download, Square, Hand, Terminal, Braces, Sparkles, Zap, Search, Compass,
-  Eye, Pencil, FileText, Database, Shuffle, Clock, ShieldCheck, Network,
+  Eye, Pencil, FileText, Database, Shuffle, Clock, Info, Network, CopyPlus,
 } from 'lucide-react';
 import { stepCallsModel } from './stepCallsModel';
 import { filterRuns, foldNoOpRuns, groupRunsByParent, isNoOpRun, RUN_PAGE_SIZE, type RunStatusFilter } from '../../lib/runFilters';
@@ -55,13 +57,19 @@ import { Button } from '../ui/Button';
 import { StatusBadge } from '../ui/StatusBadge';
 import '../../pages/WorkflowsPage.css';
 import { usePlural } from '../settings/usePlural';
+import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
+import { isStrongDeclined } from '../../lib/strongConfirm';
+import { localizedRefusal } from '../../lib/userError';
+import { Notice } from '../ui/Notice';
+import { formatTenthsOfSecond, tenthsOfSecond } from '../../lib/secondsFormat';
 
 
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const [metadata, setMetadata] = useState<ExecutionVariableMetadata | null>(null);
   const [open, setOpen] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [revealError, setRevealError] = useState<{ name: string; reason: string } | null>(null);
   const remaskTimers = useRef<Record<string, number>>({});
 
   useEffect(() => () => Object.values(remaskTimers.current).forEach(window.clearTimeout), []);
@@ -82,7 +90,15 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
       setRevealed(current => { const next = { ...current }; delete next[name]; return next; });
       return;
     }
-    const value = await executionVariablesApi.reveal('workflow', runId, name);
+    let value: string;
+    setRevealError(null);
+    try {
+      value = await executionVariablesApi.reveal('workflow', runId, name);
+    } catch (error) {
+      // A closed code dialog reveals nothing; any other failure is said, the value kept masked.
+      if (!isStrongDeclined(error)) setRevealError({ name, reason: localizedRefusal(error, t, tp, locale) });
+      return;
+    }
     setRevealed(current => ({ ...current, [name]: value }));
     remaskTimers.current[name] = window.setTimeout(() => {
       setRevealed(current => { const next = { ...current }; delete next[name]; return next; });
@@ -103,6 +119,7 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
         </button>
         <p className="text-2xs text-ghost">{item.effective_source_ref}{item.overridden ? ` · ${t('executionVariables.manualOverride')}` : ''}</p>
       </div>)}
+      {revealError && <Notice tone="danger" title={t('executionVariables.revealFailed', revealError.name)}>{revealError.reason}</Notice>}
     </div>}
   </div>;
 }
@@ -280,6 +297,8 @@ export interface WorkflowDetailProps {
   /** 0.7.0 UX pass — export the workflow as a JSON file. The handler
    *  is wired in the parent page (it has the api binding + toast). */
   onExport?: () => void;
+  /** KT-2329 — a disabled copy of this workflow, which the page then opens. */
+  onDuplicate?: () => void;
   /** KT-1898 — the last item of the header's menu; the page confirms it. */
   onDelete?: () => void;
   /** Back to the list, on a narrow screen. */
@@ -310,12 +329,14 @@ export interface WorkflowDetailProps {
  *  the BatchPreview). Each item runs in its own AbortController so the
  *  user can stop one without killing the others. */
 export function BatchItemsList({
-  items, renderedPrompts, quickPromptAgent, projectId, t,
+  items, renderedPrompts, quickPromptAgent, projectId, workflowId, t,
 }: {
   items: string[];
   renderedPrompts: string[];
   quickPromptAgent: string | null;
   projectId: string | null;
+  /** The saved workflow: the dry-run runs at its access level. */
+  workflowId?: string | null;
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
   type ItemDryRun = {
@@ -359,7 +380,7 @@ export function BatchItemsList({
 
     let liveOutput = '';
     await workflowsApi.testStepStream(
-      { step: ephemeralStep, project_id: projectId, mock_previous_output: null, dry_run: true },
+      { step: ephemeralStep, project_id: projectId, workflow_id: workflowId ?? null, mock_previous_output: null, dry_run: true },
       () => {},
       (result) => { liveOutput = result.output; },
       () => {
@@ -455,9 +476,10 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
    *  compact list instead of another level of cards). Bounds recursion. */
   nested?: boolean;
 }) {
-  const { tp } = useT();
+  const { tp, locale } = useT();
   // The workflow's access decides whether Claude Code or Codex runs confined.
   const { view: workflowAccess } = useAccessLevel({ scope: 'workflow', id: workflowId });
+  const inContainer = useInContainer();
   const isBatch = step.step_type?.type === 'BatchQuickPrompt';
   const isApi = step.step_type?.type === 'ApiCall';
   const isNotify = step.step_type?.type === 'Notify';
@@ -663,6 +685,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
       {
         step,
         project_id: projectId ?? null,
+        workflow_id: workflowId,
         mock_previous_output: testMockInput || null,
         dry_run: testDryRun,
       },
@@ -880,10 +903,17 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             <AlertTriangle size={10} />
             {fullAccessRequiredText(t, AGENT_LABELS[step.agent] ?? step.agent)}
           </span>
-        ) : isAgentLike && isAgentRestricted(agentAccess ?? undefined, step.agent, workflowAccess) && (
-          <span className="flex-row gap-1 text-xs text-warning">
+        ) : isAgentLike && isAgentRestricted(agentAccess ?? undefined, step.agent, workflowAccess, inContainer) ? (
+          <span className="flex-row gap-1 text-xs text-warning" data-testid="step-restricted">
             <AlertTriangle size={10} />
-            {t('config.restrictedStep')}
+            {isNativeAgent(step.agent)
+              ? t('access.restricted.nativeRefused', AGENT_LABELS[step.agent] ?? step.agent)
+              : t('config.restrictedStep')}
+          </span>
+        ) : isAgentLike && codexUnconfinedInContainer(inContainer, agentAccess ?? undefined, step.agent, workflowAccess) && (
+          <span className="flex-row gap-1 text-xs text-warning" data-testid="step-codex-container">
+            <AlertTriangle size={10} />
+            {t('access.restricted.codexContainerWorkflow')}
           </span>
         )}
         {/* The Test button is a dry-run mock for Agent / Batch steps —
@@ -1032,7 +1062,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                     <div key={ci} className="flex-row gap-2" style={{ alignItems: 'center', padding: '2px 0' }}>
                       <span className="text-2xs text-ghost" style={{ minWidth: 14 }}>{ci + 1}.</span>
                       <span className="wf-step-kind-badge" data-kind={(cs.step_type?.type ?? 'Agent').toLowerCase()} style={{ fontSize: 10 }}>
-                        {cs.step_type?.type ?? t('wiz.stepTypeAgent')}
+                        {stepTypeLabel(t, cs.step_type?.type)}
                       </span>
                       <span className="text-xs">{cs.name}</span>
                     </div>
@@ -1227,9 +1257,9 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             <div className="wf-test-result mt-2">
               <div className="flex-row gap-3 mb-1">
                 <span className={`wf-test-status wf-test-status-${testResult.status.toLowerCase()}`}>
-                  {testResult.status}
+                  {runStatusLabel(t, testResult.status)}
                 </span>
-                <span className="text-xs text-muted">{t('wf.detail.testTokens', testResult.tokens_used ?? 0, (testResult.duration_ms / 1000).toFixed(1))}</span>
+                <span className="text-xs text-muted">{t('wf.detail.testTokens', testResult.tokens_used ?? 0, tenthsOfSecond(testResult.duration_ms, locale))}</span>
               </div>
               <pre className="wf-test-output">{testResult.output}</pre>
             </div>
@@ -1297,6 +1327,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                     renderedPrompts={batchPreview.sample_rendered_prompts}
                     quickPromptAgent={batchPreview.quick_prompt_agent}
                     projectId={projectId ?? null}
+                    workflowId={workflowId}
                     t={t}
                   />
                 </div>
@@ -1345,7 +1376,7 @@ export function LiveFinishedBanner({
     ? t('wf.runWaiting')
     : isQuota
       ? t('wf.quota.paused')
-      : t('wf.runDone', status ?? '');
+      : t('wf.runDone', runStatusLabel(t, status ?? ''));
   return (
     <div className="wf-live-finished" data-status={dataStatus}>
       {isSuccess
@@ -1706,13 +1737,13 @@ function SubWorkflowOverview({
   );
 }
 
-export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, onQuickExecActivated, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
+export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, onQuickExecActivated, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDuplicate, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
   const { t, tp, locale } = useT();
   const [showRuns, setShowRuns] = useState(true);
   const [isWorkflowIdCopied, setIsWorkflowIdCopied] = useState(false);
   // KT-2185 — the access sits in the side panel, opened from Details or the header chip.
-  const sidePanel = useDetailPanel('workflow', 'access', 'wf-details-btn');
-  const accessOpen = sidePanel.active === 'access';
+  const sidePanel = useDetailPanel('workflow', 'details', 'wf-details-btn');
+  const accessOpen = sidePanel.active === 'details';
   const panelToast: ToastFn = (message, type) => toast?.(message, type === 'warning' ? 'info' : type);
   const workflowIdResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -1858,17 +1889,10 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
     const activeRun = runs.find(r => r.status === 'Running' || r.status === 'WaitingApproval');
     if (!activeRun) return null;
     const completed = activeRun.step_results;
-    // Current step = the next step in the workflow that hasn't been
-    // recorded yet. If the trailing step_result is WaitingApproval, that
-    // gate IS the "current" step. Otherwise, jump to the next.
-    const last = completed[completed.length - 1];
-    let currentStepName: string | null = null;
-    if (last && last.status === 'WaitingApproval') {
-      currentStepName = last.step_name;
-    } else {
-      const nextIdx = completed.length; // # of finished step_results
-      currentStepName = workflow.steps[nextIdx]?.name ?? null;
-    }
+    // KT-2359 — the runner's in-flight row (Running, or a Gate's
+    // WaitingApproval) already names the current step.
+    const currentStepName = liveStepName(completed, workflow.steps);
+    const inFlight = liveStepResult(completed, currentStepName);
     return {
       workflowId: workflow.id,
       runId: activeRun.id,
@@ -1888,14 +1912,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
       // produced a counter that included the gate pause in the next
       // step's elapsed.
       currentStepStartedAt: (() => {
-        // If trailing step_result is WaitingApproval, `last` IS the
-        // current step (the gate) — use its started_at directly.
-        if (last && last.status === 'WaitingApproval' && last.started_at) {
-          return new Date(last.started_at).getTime();
-        }
-        // Otherwise, look up the currently-running step's result.
-        const runningResult = completed.find(s => s.step_name === currentStepName && s.status === 'Running');
-        if (runningResult?.started_at) return new Date(runningResult.started_at).getTime();
+        if (inFlight?.started_at) return new Date(inFlight.started_at).getTime();
         // Legacy fallback: estimate from completed durations. Correct as
         // long as the runner doesn't lag between steps (it usually doesn't).
         const sumCompleted = completed
@@ -1972,7 +1989,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
       case 'Cron': return `Cron: ${workflow.trigger.schedule} (${workflow.trigger.timezone ?? t('wiz.timezoneKronn')})`;
       case 'Watch': {
         const w = workflow.trigger;
-        const source = w.quick_api_id ? `Quick API ${w.quick_api_id.slice(0, 8)}` : `${w.api_plugin_slug ?? '?'} ${w.api_endpoint_path ?? ''}`;
+        const source = w.quick_api_id ? t('wf.triggerWatchQuickApi', w.quick_api_id.slice(0, 8)) : `${w.api_plugin_slug ?? '?'} ${w.api_endpoint_path ?? ''}`;
         return `Watch: ${source} · ${w.interval} (${w.timezone ?? t('wiz.timezoneKronn')})`;
       }
       case 'Tracker': {
@@ -2038,6 +2055,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         menu={{
           triggerTestId: 'wf-detail-menu',
           items: [
+            ...(onDuplicate ? [{ id: 'duplicate', label: t('automation.duplicate'), icon: <CopyPlus />, onSelect: onDuplicate }] : []),
             ...(onExport ? [{ id: 'export', label: t('wf.export'), icon: <Download />, onSelect: onExport }] : []),
             { id: 'refresh', label: t('wf.refresh'), icon: <RefreshCw />, onSelect: onRefresh },
           ],
@@ -2063,6 +2081,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
           onApply={onApplyUnsafeFix}
           onApprove={onApproveUnsafeStep}
           onActivated={onQuickExecActivated}
+          onAttachProject={() => onEdit('project')}
         />
       )}
 
@@ -2193,6 +2212,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                             nextStepName={workflow.steps[i + 1]?.name}
                             choices={agentChoices}
                             modelTiers={agentAccess?.model_tiers}
+                            needsFullAccess={agent => requiresFullAccessToRun(agentAccess, agent)}
                             names={loadNames}
                             mainPicker={hasShadowBlock(step) ? agentPicker(step, i) : undefined}
                             onEdit={onChangeStepShadows ? edit => void onChangeStepShadows(i, edit) : undefined}
@@ -2465,7 +2485,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   {/* Duration for completed */}
                   {completed && completed.duration_ms > 0 && (
                     <span className="text-2xs text-ghost">
-                      {(completed.duration_ms / 1000).toFixed(1)}s
+                      {formatTenthsOfSecond(completed.duration_ms, locale)}
                     </span>
                   )}
 
@@ -2491,7 +2511,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   )}
 
                   {isPending && (
-                    <span className="text-2xs" style={{ color: 'var(--kr-border-medium)' }}>
+                    <span className="text-2xs text-secondary">
                       {t('wf.pending')}
                     </span>
                   )}
@@ -2630,7 +2650,11 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         // "📋 N conversations" chip pointing to the discussions tab.
         const childBatch = batchByParentRunId.get(run.id);
         return (<>
-            <RunStatusCard runId={run.id} model={workflowRunStatusCardModel(run)} />
+            <RunStatusCard
+              runId={run.id}
+              model={workflowRunStatusCardModel(run)}
+              workflowStepCount={workflow.steps.length}
+            />
             <WithStepShadows workflowId={workflow.id} runId={run.id} runStatus={run.status}>{shadowSteps => (<>
             <LoadedRunDetail
               run={run}
@@ -2848,15 +2872,16 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         closeLabel={t('wf.panel.close')}
         returnFocusRef={sidePanel.buttonRef}
         panels={{
-          access: {
-            label: t('access.title'),
-            description: t('access.panel.description'),
-            icon: <ShieldCheck size={18} />,
+          // KT-2327 — « Détails » opens « Détails »; the access is its section.
+          details: {
+            label: t('ui.detail.details'),
+            icon: <Info size={18} />,
             render: () => (
               <AccessPanel
                 subject={{ kind: 'workflow', workflowId: workflow.id, ownProjectId: workflow.project_id ?? null }}
                 projects={projects}
                 toast={panelToast}
+                title={t('access.title')}
               />
             ),
           },

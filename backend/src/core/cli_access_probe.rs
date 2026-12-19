@@ -36,8 +36,9 @@ pub async fn probe(
     cancel: &CancellationToken,
 ) -> CliAccessResult {
     let Some(cwd) = roots.iter().find(|path| path.is_dir()).cloned() else {
+        // The CLI may well be installed: `CliMissing` would name it as absent.
         return CliAccessResult {
-            code: ProbeDiagnosticCode::CliMissing,
+            code: ProbeDiagnosticCode::Other,
             detail: "no declared root is available to run the CLI probe in".into(),
         };
     };

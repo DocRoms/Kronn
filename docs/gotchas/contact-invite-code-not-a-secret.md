@@ -14,8 +14,8 @@ invite tokens (`backend/src/api/disc_invite.rs:9-10`, SHA-256, shown once).
   proxy), built from the instance pseudo and advertised address, with no random
   part. [src: file: backend/src/api/contacts.rs:398] It is handed out by
   `GET /api/contacts/invite-code` [src: file: backend/src/api/contacts.rs:440],
-  pasted between users, and carried in clear in every Presence / federation message
-  (`from_invite_code`).
+  pasted between users, and carried in clear in the handshake hello and in
+  federation messages (`from_invite_code`).
 
 ## Why it is not hashed
 
@@ -27,13 +27,19 @@ invite tokens (`backend/src/api/disc_invite.rs:9-10`, SHA-256, shown once).
 - The clear value is still needed: it is returned to the UI by `list_contacts`,
   re-sent as `from_invite_code` by the outbound client, and used as the host
   identity of file announcements.
-  [src: file: backend/src/core/ws_client.rs:174] [src: file: backend/src/api/federation.rs:601]
+  [src: file: backend/src/core/ws_client.rs:174] [src: file: backend/src/api/federation.rs:617]
 
 ## The fix (KT-1650)
 
 The code now only **names** a contact. What authenticates it is a per-contact
-random secret exchanged at pairing, stored hashed and compared in constant time,
-required on every route that authenticates a peer. Existing contacts re-pair
+random secret exchanged at pairing. The inbound secret is stored as its
+SHA-256, but that hash is the HMAC key of every proof, so it is worth the
+secret itself: whoever reads it from the database can answer as the contact.
+The outbound secret is stored in plaintext. Both live in the data directory,
+which is the boundary to protect. Since 0.15.4 neither crosses the wire after
+the pairing request: every route that authenticates a peer checks a proof
+made with it over fresh nonces (the WebSocket handshake) or over the request
+(`claim-by-token`, `fetch-file`), compared in constant time (KT-2369). Existing contacts re-pair
 (owner decision, no compatibility with older peers). Design, flow and the route
 table: [P2P contact pairing](../architecture/p2p-contact-pairing.md).
 

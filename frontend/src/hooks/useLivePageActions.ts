@@ -13,6 +13,7 @@ import {
   type LivePageActionAnchor,
   type LivePageActionIntent,
 } from '../lib/live-page-sandbox';
+import { isLaunchOutcomeUnknown } from '../lib/actionDiagnostic';
 
 export interface LivePageActiveActionState {
   activation: number;
@@ -30,6 +31,8 @@ export interface LivePageActiveActionState {
   prefill?: Record<string, string>;
   /** Why this click opened a card although the action has a human approval. */
   trustNotice?: LivePageActionTrustRefusal;
+  /** The trusted launch's result could not be read back (KT-1516). */
+  outcomeUnknown?: boolean;
 }
 
 export interface UseLivePageActionsResult {
@@ -247,11 +250,14 @@ export function useLivePageActions(onUnavailable: () => void): UseLivePageAction
       trustedPendingRef.current.add(key);
       const activationAtLaunch = activationRef.current;
       const current = () => pageGenerationRef.current === generation;
-      const openCard = (card: LivePageAction | undefined, trustNotice?: LivePageActionTrustRefusal) => {
+      const openCard = (card: LivePageAction | undefined, trustNotice?: LivePageActionTrustRefusal, outcomeUnknown = false) => {
         // A card the reader opened since is newer than this answer.
         if (activationRef.current !== activationAtLaunch) return;
         activationRef.current += 1;
-        setActiveAction({ ...intent, activation: activationRef.current, card, trustNotice });
+        setActiveAction({
+          ...intent, activation: activationRef.current, card, trustNotice,
+          ...(outcomeUnknown ? { outcomeUnknown } : {}),
+        });
       };
       void pagesApi.launchAction(offer.id, { variables: {}, bindings: intent.bindings, trusted: true })
         .then(launched => {
@@ -261,6 +267,11 @@ export function useLivePageActions(onUnavailable: () => void): UseLivePageAction
         })
         .catch(cause => {
           if (!current()) return;
+          // Its run may exist: the card says so, nothing relaunches it.
+          if (isLaunchOutcomeUnknown(cause)) {
+            openCard(undefined, undefined, true);
+            return;
+          }
           const refusal = trustRefusal(cause);
           // A double gesture on one row is dropped, not turned into a card.
           if (refusal === 'rate_limited') return;

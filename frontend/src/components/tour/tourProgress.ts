@@ -1,3 +1,5 @@
+import { safeGetItem, safeRemoveItem, safeSetItem } from '../../lib/safeStorage';
+
 const TOUR_PROGRESS_STORAGE_KEY = 'kronn:tour-progress:v1';
 const LEGACY_COMPLETED_STORAGE_KEY = 'kronn:tour-completed';
 const LEGACY_STEP_STORAGE_KEY = 'kronn:tour-step';
@@ -10,6 +12,10 @@ interface StoredTourProgress {
   hasStarted: boolean;
   skippedStepIds: string[];
 }
+
+/** The progress is a synced preference: written through the guarded helpers so
+ *  the server mirror schedules its copy at once, not at its next check (KT-2335). */
+const mirroredStorage = { getItem: safeGetItem, setItem: safeSetItem, removeItem: safeRemoveItem };
 
 export interface TourProgress {
   completedStepIds: string[];
@@ -116,7 +122,7 @@ function toPublicProgress(progress: StoredTourProgress, stepIds: string[]): Tour
 
 export function loadTourProgress(
   stepIds: string[],
-  storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage,
+  storage: Pick<Storage, 'getItem' | 'setItem'> = mirroredStorage,
 ): TourProgress {
   let progress: StoredTourProgress | null = null;
 
@@ -151,7 +157,7 @@ export function saveTourProgress(
   currentStepId: string | null,
   hasStarted = true,
   skippedStepIds: string[] = [],
-  storage: Pick<Storage, 'setItem'> = localStorage,
+  storage: Pick<Storage, 'setItem'> = mirroredStorage,
 ): TourProgress {
   const progress = normalizeProgress({
     schemaVersion: 1,
@@ -174,7 +180,7 @@ export function saveTourProgress(
 }
 
 export function clearTourProgress(
-  storage: Pick<Storage, 'removeItem'> = localStorage,
+  storage: Pick<Storage, 'removeItem'> = mirroredStorage,
 ): void {
   try {
     storage.removeItem(TOUR_PROGRESS_STORAGE_KEY);

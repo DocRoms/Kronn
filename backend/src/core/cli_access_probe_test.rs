@@ -144,7 +144,8 @@ async fn probe_reports_cli_missing_when_the_binary_is_not_allowlisted() {
 }
 
 #[tokio::test]
-async fn probe_reports_cli_missing_when_no_root_is_declared() {
+async fn probe_without_a_root_does_not_call_the_cli_missing() {
+    // `git` is installed: the screen would name it as absent (KT-2333).
     let declared = CliAccessProbe {
         binary: "git",
         version_args: &["--version"],
@@ -152,7 +153,7 @@ async fn probe_reports_cli_missing_when_no_root_is_declared() {
         auth_check_args: &["--version"],
     };
     let result = probe(&declared, &[], &CancellationToken::new()).await;
-    assert_eq!(result.code, ProbeDiagnosticCode::CliMissing);
+    assert_eq!(result.code, ProbeDiagnosticCode::Other);
 }
 
 #[tokio::test]

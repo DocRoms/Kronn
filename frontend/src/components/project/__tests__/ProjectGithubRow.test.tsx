@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 import type { GithubScope, ProjectGithubConnection } from '../../../types/generated';
 
@@ -17,7 +17,9 @@ vi.mock('../../../lib/api', () => buildApiMock({
   },
 }));
 
-import { GithubConnectionChip, ProjectGithubRow } from '../ProjectGithubRow';
+import { GithubConnectDialog, GithubConnectionChip, ProjectGithubRow } from '../ProjectGithubRow';
+import { StrongConfirmDeclined } from '../../../lib/strongConfirm';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { GITHUB_NOTICE_DISMISSED_KEY, githubScopeSummary } from '../githubConnection';
 
 const scope = (over: Partial<GithubScope> = {}): GithubScope => ({
@@ -110,6 +112,29 @@ describe('ProjectGithubRow', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
+  it('closing the code dialog connects nothing and shows no error, not even an earlier one (KT-2332)', async () => {
+    getMock.mockResolvedValueOnce(connection({ machine_token_available: false, state: 'not_connected' }));
+    refreshMock.mockResolvedValueOnce(connection({ machine_token_available: false, state: 'not_connected' }));
+    setMock
+      .mockRejectedValueOnce(new Error('The GitHub token contains characters a GitHub token never has'))
+      .mockRejectedValueOnce(new StrongConfirmDeclined(
+        new ApiRequestError('code required', 'strong_confirmation_required'),
+      ));
+    render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    await screen.findByText('github.dialog.noMachineToken');
+    fireEvent.change(screen.getByLabelText('github.dialog.tokenLabel'), { target: { value: 'github_pat_é' } });
+    fireEvent.click(screen.getByRole('button', { name: 'github.dialog.useToken' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('never has');
+    // The second try is declined: the first refusal does not stay as its answer.
+    fireEvent.change(screen.getByLabelText('github.dialog.tokenLabel'), { target: { value: 'github_pat_x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'github.dialog.useToken' }));
+    await waitFor(() => expect(setMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'github.dialog.useToken' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
   it('turning off says running agents keep their token, then turns off', async () => {
     getMock.mockResolvedValueOnce(connected());
     setMock.mockResolvedValueOnce(connection());
@@ -130,6 +155,112 @@ describe('ProjectGithubRow', () => {
     await screen.findByRole('dialog');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // KT-2452 — the row passes `onCancel` inline: its renders must not move the focus.
+  it('keeps the focus in the connect dialog while the row re-renders', async () => {
+    getMock.mockResolvedValueOnce(connection());
+    refreshMock.mockResolvedValueOnce(connection());
+    const view = render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    await act(async () => {});
+    const input = screen.getByLabelText('github.dialog.tokenLabel');
+    act(() => input.focus());
+
+    view.rerender(<ProjectGithubRow projectId="p1" enabled />);
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // KT-2452 (review) — the dialog opens while the scope refreshes, « Utiliser gh » disabled.
+  it('holds the focus on the dialog during the scope refresh, then gives it to « Utiliser gh » unless the user moved', async () => {
+    getMock.mockResolvedValueOnce(connection());
+    let release: (value: ProjectGithubConnection) => void = () => {};
+    const held = () => new Promise<ProjectGithubConnection>(resolve => { release = resolve; });
+    refreshMock.mockImplementationOnce(held).mockImplementationOnce(held);
+    render(<ProjectGithubRow projectId="p1" enabled />);
+    const open = await screen.findByRole('button', { name: 'github.connect' });
+    act(() => open.focus());
+    fireEvent.click(open);
+    const dialog = await screen.findByRole('dialog');
+    expect(screen.getByRole('button', { name: 'github.dialog.useGh' })).toBeDisabled();
+    expect(document.activeElement).toBe(dialog);
+    await act(async () => release(connection()));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'github.dialog.useGh' }));
+
+    // Reopened, the user goes to the token field before the refresh ends: it keeps the focus.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'github.connect' }));
+    const input = await screen.findByLabelText('github.dialog.tokenLabel');
+    act(() => input.focus());
+    await act(async () => release(connection()));
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('holds the focus on the dialog while a connect disables the clicked control', async () => {
+    getMock.mockResolvedValueOnce(connection());
+    refreshMock.mockResolvedValueOnce(connection());
+    let refuse: (error: Error) => void = () => {};
+    setMock.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    const useGh = await screen.findByRole('button', { name: 'github.dialog.useGh' });
+    await waitFor(() => expect(document.activeElement).toBe(useGh));
+    fireEvent.click(useGh);
+    expect(useGh).toBeDisabled();
+    expect(document.activeElement).toBe(screen.getByRole('dialog'));
+
+    await act(async () => refuse(new Error('gh token refused')));
+    expect(document.activeElement).toBe(useGh);
+  });
+
+  it('brings the focus back into the dialog after a refused connect', async () => {
+    getMock.mockResolvedValueOnce(connection());
+    refreshMock.mockResolvedValueOnce(connection());
+    let refuse: (error: Error) => void = () => {};
+    setMock.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    const useGh = await screen.findByRole('button', { name: 'github.dialog.useGh' });
+    await waitFor(() => expect(document.activeElement).toBe(useGh));
+    fireEvent.click(useGh);
+    expect(useGh).toBeDisabled();
+    // A browser drops the focus of a control that turns disabled to the body; happy-dom does not.
+    act(() => document.body.focus());
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => refuse(new Error('gh token refused')));
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).toBe(useGh);
+  });
+
+  it('keeps the focus in the turn-off dialog while the row re-renders', async () => {
+    getMock.mockResolvedValueOnce(connected());
+    const view = render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.turnOff' }));
+    const cancel = screen.getByRole('button', { name: 'github.dialog.cancel' });
+    act(() => cancel.focus());
+
+    view.rerender(<ProjectGithubRow projectId="p1" enabled />);
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
+describe('GithubConnectDialog', () => {
+  it('closes with the latest onCancel after a re-render', () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const props = { connection: connection(), busy: false, error: null, onConnectGhLogin: vi.fn(), onConnectToken: vi.fn() };
+    const view = render(<GithubConnectDialog {...props} onCancel={first} />);
+    view.rerender(<GithubConnectDialog {...props} onCancel={latest} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
   });
 });
 

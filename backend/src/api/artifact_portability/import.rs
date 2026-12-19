@@ -70,6 +70,8 @@ struct ImportPlan {
     preview: ArtifactImportPreview,
     /// Distinct origins the bundle's Pages embed from, sorted.
     embed_origins: Vec<String>,
+    /// KT-2324 — the names chosen for created Artifacts and workflows.
+    names: BTreeMap<(ResourceKind, String), String>,
 }
 
 /// The origins every Page of the bundle embeds from: what its HTML writes,
@@ -403,6 +405,26 @@ fn remap_for(resources: &[PlannedResource]) -> Remap {
         }
     }
     map
+}
+
+/// KT-2344 — a board Kronn ships, its workflow actions pointed at the
+/// workflows an earlier install created (`shipped id → local id`).
+pub fn remap_shipped_workflow_actions(
+    html: &str,
+    workflows: HashMap<String, String>,
+) -> Result<String> {
+    let mut map: Remap = [
+        ResourceKind::Artifact,
+        ResourceKind::Workflow,
+        ResourceKind::QuickPrompt,
+        ResourceKind::QuickApi,
+        ResourceKind::QuickExec,
+    ]
+    .into_iter()
+    .map(|kind| (kind, HashMap::new()))
+    .collect();
+    map.insert(ResourceKind::Workflow, workflows);
+    remap_html(html, &map, None)
 }
 
 fn remap_html(html: &str, map: &Remap, project_id: Option<&str>) -> Result<String> {
@@ -753,6 +775,19 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             bail!("Unknown or duplicate import choice");
         }
     }
+    let mut names = BTreeMap::new();
+    for chosen in &request.names {
+        let name = chosen.name.trim();
+        let key = (chosen.kind, chosen.source_id.clone());
+        if !matches!(chosen.kind, ResourceKind::Artifact | ResourceKind::Workflow)
+            || !known.contains(&key)
+            || name.is_empty()
+            || name.chars().count() > 200
+            || names.insert(key, name.to_owned()).is_some()
+        {
+            bail!("Unknown, duplicate or invalid import name");
+        }
+    }
     let root_key = (resources[0].kind, resources[0].id.clone());
     if choices
         .get(&root_key)
@@ -799,6 +834,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
                     reason: "root".into(),
                     quick_exec: None,
                     quick_api: None,
+                    suggested_name: None,
                 },
                 source,
                 candidate: None,
@@ -884,6 +920,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             reason: reason.into(),
             quick_exec: None,
             quick_api: None,
+            suggested_name: None,
         };
         planned.push(PlannedResource {
             source,
@@ -1075,6 +1112,33 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             _ => {}
         }
     }
+    // KT-2324 — a created Artifact or workflow named like a local one (or an
+    // earlier entry of the file) is offered a free name.
+    let mut taken = BTreeMap::from([
+        (
+            ResourceKind::Artifact,
+            local_names(conn, "SELECT title FROM live_pages")?,
+        ),
+        (
+            ResourceKind::Workflow,
+            local_names(conn, "SELECT name FROM workflows")?,
+        ),
+    ]);
+    for item in &mut planned {
+        let Some(taken) = taken.get_mut(&item.source.kind) else {
+            continue;
+        };
+        if item.entry.disposition != ArtifactImportDisposition::Create {
+            continue;
+        }
+        if taken.contains(&item.entry.name) {
+            let free = distinct_name(&item.entry.name, taken);
+            taken.insert(free.clone());
+            item.entry.suggested_name = Some(free);
+        } else {
+            taken.insert(item.entry.name.clone());
+        }
+    }
     let warnings = execution_requirements(
         conn,
         &planned,
@@ -1124,7 +1188,24 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         connections,
         preview,
         embed_origins,
+        names,
     })
+}
+
+fn local_names(conn: &Connection, sql: &str) -> Result<BTreeSet<String>> {
+    let mut statement = conn.prepare(sql)?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(names)
+}
+
+/// The first `name (n)` no local resource bears, as the UI's `distinctName`.
+fn distinct_name(name: &str, taken: &BTreeSet<String>) -> String {
+    (2..)
+        .map(|index| format!("{name} ({index})"))
+        .find(|candidate| !taken.contains(candidate))
+        .expect("an unbounded range always finds a free name")
 }
 
 pub async fn preview(
@@ -1224,13 +1305,24 @@ fn create_imported_page(
     map: &Remap,
     skills: &SkillRemap<'_>,
     project_id: Option<&str>,
+    title: Option<&str>,
 ) -> Result<LivePage> {
-    let exported: ArtifactBundlePage =
+    let mut exported: ArtifactBundlePage =
         serde_json::from_value(remap_value(&item.source, map, skills, project_id)?)?;
     let now = Utc::now();
     let mut slug = exported.slug;
+    let mut stem = item.source.value["slug"].as_str().unwrap().to_owned();
+    // KT-2324 — a page imported under another title reads it in its address too.
+    if let Some(title) = title {
+        exported.title = title.to_owned();
+        let derived = crate::api::live_pages::slugify(title);
+        let derived = derived[..derived.len().min(87)].trim_end_matches('-');
+        if crate::api::live_pages::valid_slug(derived) {
+            slug = derived.to_owned();
+            stem = derived.to_owned();
+        }
+    }
     while crate::db::live_pages::slug_is_taken(tx, &slug)? {
-        let stem = item.source.value["slug"].as_str().unwrap();
         let stem = &stem[..stem.len().min(87)]; // validated ASCII slug
         slug = format!("{}-{}", stem.trim_end_matches('-'), Uuid::new_v4().simple());
     }
@@ -1376,6 +1468,20 @@ fn commit_plan(
         ids: &skill_ids,
         bindings: &binding_ids,
     };
+    // KT-2324 — the review names the Artifact a workflow came with; the UI
+    // reads this fixed wording and translates it.
+    let disabled_summary = plan
+        .resources
+        .iter()
+        .find(|item| item.source.kind == ResourceKind::Artifact)
+        .map_or_else(
+            || "imported from an artifact".to_owned(),
+            |root| {
+                let key = (root.source.kind, root.source.id.clone());
+                let title = plan.names.get(&key).unwrap_or(&root.entry.name);
+                format!("imported from the artifact « {title} »")
+            },
+        );
     // Create action targets first, so Page action ingestion can resolve all of
     // them. Workflows contain JSON references and remain disabled throughout.
     for item in plan.resources.iter().filter(|item| {
@@ -1440,6 +1546,9 @@ fn commit_plan(
             ResourceKind::Workflow => {
                 let mut workflow: Workflow = serde_json::from_value(value)?;
                 workflow.enabled = false;
+                if let Some(name) = plan.names.get(&(item.source.kind, item.source.id.clone())) {
+                    workflow.name = name.clone();
+                }
                 for step in workflow
                     .steps
                     .iter_mut()
@@ -1469,7 +1578,7 @@ fn commit_plan(
                     &workflow.id,
                     crate::models::AutoDisableReason::Imported,
                     "import",
-                    "imported from an artifact",
+                    &disabled_summary,
                 )?;
             }
             ResourceKind::Artifact => unreachable!("filtered above"),
@@ -1505,8 +1614,15 @@ fn commit_plan(
         {
             continue;
         }
-        let page =
-            create_imported_page(tx, item, &map, &skill_remap, request.project_id.as_deref())?;
+        let title = plan.names.get(&(item.source.kind, item.source.id.clone()));
+        let page = create_imported_page(
+            tx,
+            item,
+            &map,
+            &skill_remap,
+            request.project_id.as_deref(),
+            title.map(String::as_str),
+        )?;
         record_origin(tx, &project_key, item)?;
         if index == 0 {
             root = Some(page);
@@ -1541,6 +1657,7 @@ pub fn import_shipped_in_transaction(
         skill_choices: Vec::new(),
         connection_choices: Vec::new(),
         bundle_origin: None,
+        names: vec![],
     };
     request.choices = parse_resources(&request)?
         .0
@@ -1733,6 +1850,7 @@ mod model_id_guard_tests {
                     skill_choices: vec![],
                     connection_choices: vec![],
                     bundle_origin: None,
+                    names: vec![],
                 }),
             )
             .await;
@@ -1761,6 +1879,7 @@ mod model_id_guard_tests {
             skill_choices: vec![],
             connection_choices: vec![],
             bundle_origin: None,
+            names: vec![],
         };
         parse_resources(&request).expect("a plain id is accepted");
     }

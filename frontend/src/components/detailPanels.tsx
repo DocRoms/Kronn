@@ -9,7 +9,7 @@ import { detailPanelDomId } from './useDetailPanel';
 /** Every detail's panels, in rail order. */
 export const DETAIL_PANELS = {
   discussion: ['settings', 'access', 'plan', 'assets', 'notes', 'git', 'terminal'],
-  workflow: ['access'],
+  workflow: ['details'],
   project: ['properties', 'audits'],
   task: ['activity'],
   artifact: ['sync', 'details'],

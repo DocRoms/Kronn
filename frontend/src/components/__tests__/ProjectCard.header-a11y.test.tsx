@@ -174,6 +174,10 @@ describe('ProjectCard — header accessibility', () => {
     await waitFor(() => expect(within(header).getByTestId('project-doc-state-summary')).toHaveTextContent('docState.summaryAttention 5'));
     expect(header.querySelectorAll(':scope .project-audit-primary')).toHaveLength(1);
     expect(header.querySelectorAll(':scope .doc-state-summary')).toHaveLength(1);
+    const summary = within(header).getByTestId('project-doc-state-summary');
+    expect(summary.previousElementSibling).toHaveClass('ui-status-badge');
+    expect(summary.querySelector('.ui-status-badge')).toHaveAttribute('data-tone', 'warning');
+    expect(summary.nextElementSibling).toHaveClass('project-audit-primary');
     const details = header.querySelector(':scope .project-audit-details') as HTMLDetailsElement;
     expect(details).not.toBeNull();
     expect(details.open).toBe(false);

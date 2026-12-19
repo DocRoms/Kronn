@@ -63,6 +63,30 @@ describe('DiscParticipantsHeader — 0.8.6 phase 2', () => {
     expect(document.body.textContent).toContain('disc.participantsEmpty');
   });
 
+  // KT-2323 — beside « @claude agent principal », « no agent attached » contradicted the header.
+  it('does not say no agent is attached when the main agent answers', async () => {
+    (discussionsApi.participants as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    await act(async () => {
+      render(<DiscParticipantsHeader discId="d-main" t={t} hasMainAgent />);
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('disc.participantsOnlyMain');
+    expect(document.body.textContent).not.toContain('disc.participantsEmpty');
+  });
+
+  // KT-2402 — in a room whose agent is off, the header's first pill says so:
+  // the sentence would only push the rest of the line out of view.
+  it('leaves the empty state out where the line already says no agent answers', async () => {
+    (discussionsApi.participants as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    await act(async () => {
+      render(<DiscParticipantsHeader discId="d-chat" t={t} emptyHint={false} />);
+      await Promise.resolve();
+    });
+    const row = document.querySelector('[data-testid="disc-participants-row"]') as HTMLElement;
+    expect(row.textContent).not.toContain('disc.participantsEmpty');
+    expect(row.querySelector('.disc-participants-empty')).toBeNull();
+  });
+
   it('renders one chip per active participant', async () => {
     (discussionsApi.participants as ReturnType<typeof vi.fn>).mockResolvedValue([
       { id: 1, agent_type: 'ClaudeCode', session_id: 'sess-A', role: 'owner', status: 'active' },

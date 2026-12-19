@@ -71,6 +71,10 @@ fn timestamp(r: &Row<'_>, index: usize) -> rusqlite::Result<Option<DateTime<Utc>
 fn row(r: &Row<'_>) -> rusqlite::Result<SharedRun> {
     let result: Option<String> = r.get(9)?;
     let exec_details: Option<String> = r.get(13)?;
+    let kind = parse_kind(r.get(1)?)?;
+    let status = parse_status(r.get(5)?)?;
+    let ended = matches!(kind, SharedRunKind::Workflow)
+        && !matches!(status, SharedRunStatus::Queued | SharedRunStatus::Running);
     Ok(SharedRun {
         exec_details: exec_details
             .map(|value| serde_json::from_str(&value))
@@ -83,17 +87,17 @@ fn row(r: &Row<'_>) -> rusqlite::Result<SharedRun> {
                 )
             })?,
         id: r.get(0)?,
-        kind: parse_kind(r.get(1)?)?,
+        kind,
         source_id: r.get(2)?,
         project_id: r.get(3)?,
         discussion_id: r.get(4)?,
-        status: parse_status(r.get(5)?)?,
+        status,
         started_at: timestamp(r, 6)?,
         finished_at: timestamp(r, 7)?,
         duration_ms: r.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u64),
         result: result
             .and_then(|v| serde_json::from_str(&v).ok())
-            .map(without_legacy_activity_fields),
+            .map(|result| present_result(result, ended)),
         diagnostic: r.get(10)?,
         created_at: timestamp(r, 11)?.ok_or_else(|| {
             rusqlite::Error::InvalidColumnType(11, "created_at".into(), rusqlite::types::Type::Null)
@@ -106,12 +110,29 @@ fn row(r: &Row<'_>) -> rusqlite::Result<SharedRun> {
 /// A workflow projection stored before 0.14.3 may hold a step's in-flight
 /// activity with the tool's name and target. Every read drops them: an
 /// activity is served as its category and count only.
-fn without_legacy_activity_fields(mut result: serde_json::Value) -> serde_json::Value {
+fn present_result(mut result: serde_json::Value, ended: bool) -> serde_json::Value {
+    // Includes cards saved before retention settled the in-flight step.
+    if ended {
+        if let Some(label) = result.pointer_mut("/progress/current_label") {
+            *label = serde_json::Value::Null;
+        }
+    }
     if let Some(steps) = result
         .get_mut("steps")
         .and_then(|steps| steps.as_array_mut())
     {
         for step in steps {
+            if ended
+                && matches!(
+                    step["status"].as_str(),
+                    Some("Running" | "Pending" | "WaitingApproval" | "WaitingQuota")
+                )
+            {
+                step["status"] = "Interrupted".into();
+            }
+            if let Some(reason) = step.get("terminal_stop").and_then(|v| v.as_str()) {
+                step["terminal_stop"] = crate::core::stored_redaction::redact_once(reason).into();
+            }
             if let Some(activity) = step
                 .get_mut("last_activity")
                 .and_then(|activity| activity.as_object_mut())
@@ -313,27 +334,13 @@ pub fn sync_workflow(conn: &Connection, run: &crate::models::WorkflowRun) -> Res
         .step_results
         .iter()
         .filter(|step| {
-            !matches!(
-                step.status,
-                crate::models::RunStatus::Pending
-                    | crate::models::RunStatus::Running
-                    | crate::models::RunStatus::WaitingApproval
-                    | crate::models::RunStatus::WaitingQuota
-            )
+            step.status.is_terminal() && step.status != crate::models::RunStatus::Interrupted
         })
         .count();
     let current = run
         .step_results
         .iter()
-        .find(|step| {
-            matches!(
-                step.status,
-                crate::models::RunStatus::Pending
-                    | crate::models::RunStatus::Running
-                    | crate::models::RunStatus::WaitingApproval
-                    | crate::models::RunStatus::WaitingQuota
-            )
-        })
+        .find(|step| !run.status.is_terminal() && !step.status.is_terminal())
         .map(|step| step.step_name.clone());
     let shared = SharedRun {
         exec_details: None,

@@ -455,7 +455,7 @@ pub enum HostSyncMode {
 }
 
 /// A configured instance of an MCP server — with label, env secrets, etc.
-/// Multiple projects can share the same config (deduplication by config_hash).
+/// Multiple projects can share the same config.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct McpConfig {
@@ -467,6 +467,10 @@ pub struct McpConfig {
     pub args_override: Option<Vec<String>>,
     pub is_global: bool,
     pub include_general: bool,
+    /// A keyed digest of the env: never serialized, so no backup carries it
+    /// (KT-2333). An import recomputes it.
+    #[serde(skip)]
+    #[ts(skip)]
     pub config_hash: String,
     pub project_ids: Vec<String>,
     /// Migration 036 — opt-in outbound sync to host CLI files.
@@ -528,6 +532,35 @@ pub enum CredentialSource {
     None,
 }
 
+/// KT-2355 — a launch no human approved yet, as its approval shows it: the
+/// command and arguments masked as any argument list is (KT-2343), and each
+/// env key with what of its value the approval may show.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct McpLaunchReview {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<McpLaunchEnvEntry>,
+    /// What an approval names: a launch changed since it was shown is refused.
+    pub digest: String,
+}
+
+/// One env key of a launch to approve. `GET /api/mcps` is readable by agents:
+/// only the value of a key that steers a loader or an interpreter is sent,
+/// each segment masked as an argument is; any other value stays on the server.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct McpLaunchEnvEntry {
+    pub key: String,
+    /// The catalogue declares it: a credential, part of the launch only where
+    /// the CLI files get it (its value is never sent).
+    pub credential: bool,
+    /// The value, masked, for a key that steers the launch; `None` otherwise.
+    pub value: Option<String>,
+    /// A segment of `value` is masked: what is approved holds more than is shown.
+    pub masked: bool,
+}
+
 /// Display-safe version of McpConfig (secrets masked)
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -541,7 +574,6 @@ pub struct McpConfigDisplay {
     pub args_override: Option<Vec<String>>,
     pub is_global: bool,
     pub include_general: bool,
-    pub config_hash: String,
     pub project_ids: Vec<String>,
     pub project_names: Vec<String>,
     /// True when env_keys exist but decryption fails (secrets need re-entry).
@@ -592,6 +624,21 @@ pub struct McpConfigDisplay {
     /// config was never tested.
     #[serde(default)]
     pub last_probes: Vec<McpLastProbe>,
+    /// KT-2355 — set while the config's launch waits for a human's approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub launch_review: Option<McpLaunchReview>,
+    /// KT-2355 — the first env variable no launch may carry (an empty name, or
+    /// one with `=` or a NUL byte, or a NUL in its value): nothing starts or
+    /// approves this config until it is corrected. Set in place of a review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub env_invalid: Option<String>,
+    /// KT-2355 — the env keys whose values are credentials its catalogue entry
+    /// declares (names only), so the code dialog names a credential change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub credential_keys: Option<Vec<String>>,
     /// KT-1524 — set while the provider refuses this connection's credentials
     /// (401/403 auth error, failed token refresh); cleared by the next
     /// successful call.
@@ -733,6 +780,11 @@ pub struct McpProbeCheck {
     /// KT-829 — stable machine-readable classification of `detail`, so the
     /// frontend can translate it instead of showing raw English.
     pub code: ProbeDiagnosticCode,
+    /// With `CliMissing`: the program that could not be started, so the
+    /// screen can name it and say how to install it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_tool: Option<String>,
 }
 
 /// KT-829 — stable diagnostic bucket for a failed (or passing) probe check,
@@ -766,6 +818,10 @@ pub enum ProbeDiagnosticCode {
     CliVersionTooOld,
     /// The CLI binary is present and current, but not logged in.
     CliNotAuthenticated,
+    /// KT-2355 — the launch waits for a human's approval: nothing was started.
+    LaunchUnapproved,
+    /// KT-2355 — an env variable no launch may carry: nothing was started.
+    EnvInvalid,
     /// Anything else — a 5xx, an unclassified failure, or no probe declared.
     #[default]
     Other,
@@ -784,7 +840,23 @@ pub struct McpLastProbe {
     pub summary: String,
     /// RFC3339 timestamp of the probe that produced this result.
     pub tested_at: String,
+    /// Same as `McpProbeCheck::missing_tool`, read back from the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_tool: Option<String>,
 }
+
+/// A catalogue plugin whose programs are not on this machine (`npx`, `uvx`…).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct McpMissingRuntime {
+    pub server_id: String,
+    pub tools: Vec<String>,
+}
+
+/// What a reader is shown in place of a stored secret: an env value, or a
+/// launch argument that holds one (KT-2343). No real argument is written so.
+pub const MASKED_VALUE: &str = "••••••";
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -861,6 +933,10 @@ pub struct CreateMcpConfigRequest {
     pub args_override: Option<Vec<String>>,
     pub is_global: bool,
     pub project_ids: Vec<String>,
+    /// Also active in discussions without a project. Omitted => `false`: a new
+    /// config is never wider than the scope its creator ticked.
+    #[serde(default)]
+    pub include_general: bool,
     /// Explicit creation-time host scope. Omitted by older clients => the
     /// safe existing default (`None`, Kronn-only).
     #[serde(default)]
@@ -874,7 +950,7 @@ pub struct CreateMcpConfigRequest {
     pub custom_spec: Option<CustomApiPayload>,
 }
 
-crate::debug_without_secrets!(CreateMcpConfigRequest { server_id, label, args_override, is_global, project_ids, host_sync, custom_spec; masked: env });
+crate::debug_without_secrets!(CreateMcpConfigRequest { server_id, label, args_override, is_global, project_ids, include_general, host_sync, custom_spec; masked: env });
 
 /// Free-form spec for a user-defined API plugin (the "Custom API" flow).
 /// Captured from the frontend form; the backend turns it into an
@@ -944,9 +1020,13 @@ pub struct UpdateMcpConfigRequest {
     /// changes nothing else (no host sync, no secret needed).
     #[serde(default)]
     pub pinned: Option<bool>,
+    /// The project links, replaced as a whole; omit to leave them. Judged with
+    /// the scope above, so one save asks for one code (KT-2342).
+    #[serde(default)]
+    pub project_ids: Option<Vec<String>>,
 }
 
-crate::debug_without_secrets!(UpdateMcpConfigRequest { label, args_override, is_global, include_general, host_sync, preferred_interface, pinned; masked: env });
+crate::debug_without_secrets!(UpdateMcpConfigRequest { label, args_override, is_global, include_general, host_sync, preferred_interface, pinned, project_ids; masked: env });
 
 #[derive(Debug, Deserialize, TS)]
 #[ts(export)]
@@ -980,6 +1060,32 @@ pub struct McpOverview {
     /// configuration and the `tools/list` answer Kronn pinned. Read-only.
     #[serde(default)]
     pub security: Vec<super::McpSecurityStatus>,
+    /// KT-2333 — names two plugins share in one file, left out of it.
+    #[serde(default)]
+    #[ts(as = "Option<Vec<McpNameClash>>", optional)]
+    pub name_clashes: Vec<McpNameClash>,
+    /// KT-2343 — the plugins whose description this reader is not shown (sent
+    /// empty): a stored config could not be decrypted, so the values the
+    /// description may repeat could not be masked.
+    #[serde(default)]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub withheld_descriptions: Vec<String>,
+}
+
+/// KT-2333 — a name two plugins share in a file: neither is written there,
+/// every other plugin is. Renaming or unlinking one ends it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct McpNameClash {
+    pub label: String,
+    /// The configs named so.
+    pub config_ids: Vec<String>,
+    /// The projects whose files leave it out.
+    pub project_names: Vec<String>,
+    /// Left out of the files of discussions without a project.
+    pub general: bool,
+    /// Left out of a local CLI's own config.
+    pub local_clis: bool,
 }
 
 /// A known incompatibility between an MCP server and a specific agent.
@@ -1037,6 +1143,8 @@ pub struct McpRescanReport {
     pub configs_merged: usize,
     /// Duplicate config rows removed by deduplication.
     pub configs_deleted: usize,
+    /// Labels shared by configs whose credentials differ: kept apart, not merged.
+    pub label_clashes: Vec<String>,
     /// Projects that gained a configuration in this scan (created or merged),
     /// so a preview can name the blast radius a dry run cannot measure in files.
     pub projects_affected: usize,
@@ -1045,6 +1153,10 @@ pub struct McpRescanReport {
     /// so this count cannot be established without side effects.
     #[ts(optional)]
     pub projects_rewritten: Option<usize>,
+    /// `.mcp.json` entries skipped for an env no launch may carry
+    /// (`project/name`): nothing was stored for them (KT-2355).
+    #[serde(default)]
+    pub env_invalid: Vec<String>,
     pub overview: McpOverview,
 }
 

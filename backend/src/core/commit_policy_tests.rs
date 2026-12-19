@@ -581,6 +581,43 @@ fn the_card_identity_is_both_fields_and_a_plausible_address() {
     }
 }
 
+/// KT-2335 — each refusal names its kind, which the API sends as a code the
+/// interface words; the English sentence stays for agents and logs.
+#[test]
+fn a_refused_card_identity_names_its_code() {
+    use crate::models::CommitIdentityProblem;
+    for (name, email, problem, code) in [
+        (
+            "Bot",
+            "",
+            CommitIdentityProblem::Incomplete,
+            "commit_identity_incomplete",
+        ),
+        (
+            "Bo<t",
+            "bot@corp.example",
+            CommitIdentityProblem::NameInvalid,
+            "commit_name_invalid",
+        ),
+        (
+            "Bot",
+            "bot@localhost",
+            CommitIdentityProblem::EmailInvalid,
+            "commit_email_invalid",
+        ),
+    ] {
+        let refused = card(name, email, SignoffSetting::Auto)
+            .normalized()
+            .unwrap_err();
+        assert_eq!(refused, problem, "{name:?} {email:?}");
+        assert_eq!(refused.code().as_str(), code);
+    }
+    assert_eq!(
+        CommitIdentityProblem::EmailInvalid.to_string(),
+        "the commit e-mail is not a valid address"
+    );
+}
+
 // ── Identity from a conditional include (includeIf gitdir/hasconfig/onbranch) ──
 
 /// A directory under which the isolated global git config (the harness's own

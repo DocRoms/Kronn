@@ -1,9 +1,9 @@
 /**
- * UI text check (KT-1879) — the glossary and the French register.
+ * UI text check (KT-1879) — the glossary and the register (fr « vous », zh « 您 »).
  *
  * Reads `src/lib/i18n/glossary.json` (one term per concept and per locale, the
  * synonyms to avoid, the register) and reports every label of the four locale
- * files that uses a synonym, or a « tu » form in French.
+ * files that uses a synonym, a « tu » form in French or « 你 » in Chinese.
  *
  * Existing labels are not rewritten by this check: `terms-baseline.json`
  * records each label that already breaks a rule (hash of its text + the rules
@@ -34,13 +34,14 @@ const DOC_PATH = 'docs/conventions/ui-text.md';
 
 // ── Text preparation ─────────────────────────────────────────────────────
 // Code, templates and URLs are not prose: a `git worktree` command or a
-// {{state.run}} variable is not a word choice.
+// {{state.run}} variable is not a word choice. A URL ends at the first
+// non-ASCII character, so zh prose glued to it (no space) is still checked.
 function stripNonProse(text) {
   return text
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/\{\{[^}]*\}\}/g, ' ')
-    .replace(/https?:\/\/\S+/g, ' ');
+    .replace(/https?:\/\/[!-~]+/g, ' ');
 }
 
 /** FNV-1a, 32 bits: enough to tell whether a label's text changed. */
@@ -63,7 +64,9 @@ function synonymRegex(locale, source) {
 }
 
 // The register rule keeps « veux-tu » in view: only letters and digits join.
-function registerRegex(source) {
+// zh has no word boundaries: « 你 » counts anywhere, « 你的 » and « 你好 » too.
+function registerRegex(locale, source) {
+  if (locale === 'zh') return new RegExp(`(?:${source})`, 'gu');
   return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`, 'giu');
 }
 
@@ -106,6 +109,20 @@ function matchesOutside(re, text, ranges) {
   return false;
 }
 
+// A concept may hold for some labels only: its `keys` lists exact keys and
+// `prefix.*` families. A rule without keys holds for every label.
+function keyMatches(entry, key) {
+  return entry.endsWith('.*') ? key.startsWith(entry.slice(0, -1)) : key === entry;
+}
+
+function holdsFor(rule, key) {
+  if (!rule.keys) return true;
+  return key !== undefined && rule.keys.some(entry => keyMatches(entry, key));
+}
+
+// An exact key, or a family written `prefix.*`: a `*` anywhere else matches nothing.
+const KEY_ENTRY = /^[^\s*]+(?:\.\*)?$/;
+
 // ── Glossary ─────────────────────────────────────────────────────────────
 export function compileGlossary(glossary) {
   const rules = Object.fromEntries(LOCALES.map(locale => [locale, []]));
@@ -118,6 +135,7 @@ export function compileGlossary(glossary) {
           source,
           re: synonymRegex(locale, source),
           allow: concept.allow?.[locale] ?? [],
+          keys: concept.keys,
         });
       }
     }
@@ -128,7 +146,7 @@ export function compileGlossary(glossary) {
         id: `register:${locale}:${source}`,
         cluster: `register:${locale}`,
         source,
-        re: registerRegex(source),
+        re: registerRegex(locale, source),
         allow: register.allow ?? [],
       });
     }
@@ -145,11 +163,13 @@ export function compileGlossary(glossary) {
   return rules;
 }
 
-/** Rule ids broken by one label, in glossary order. */
-export function findViolations(compiled, locale, text) {
+/** Rule ids broken by one label, in glossary order. A rule scoped to some
+ *  keys is checked only when `key` is one of them. */
+export function findViolations(compiled, locale, text, key) {
   const prose = stripNonProse(text);
   const found = [];
   for (const rule of compiled[locale] ?? []) {
+    if (!holdsFor(rule, key)) continue;
     if (matchesOutside(rule.re, prose, allowedRanges(prose, rule.allow))) found.push(rule.id);
   }
   return found;
@@ -172,6 +192,10 @@ export function validateGlossary(glossary) {
     if (!concept.id) errors.push('a concept has no id');
     if (ids.has(concept.id)) errors.push(`concept '${concept.id}' is declared twice`);
     ids.add(concept.id);
+    if (concept.keys !== undefined
+      && (!Array.isArray(concept.keys) || !concept.keys.length || concept.keys.some(k => typeof k !== 'string' || !KEY_ENTRY.test(k)))) {
+      errors.push(`concept '${concept.id}': keys must be a non-empty list of keys or 'prefix.*' families`);
+    }
     for (const locale of LOCALES) {
       if (!concept.terms?.[locale]) errors.push(`concept '${concept.id}': no term for ${locale}`);
       for (const source of concept.synonyms?.[locale] ?? []) {
@@ -184,7 +208,7 @@ export function validateGlossary(glossary) {
     if (!LOCALES.includes(locale)) errors.push(`register: unknown locale ${locale}`);
     if (!register.use) errors.push(`register ${locale}: no 'use'`);
     for (const source of register.forbidden ?? []) {
-      compile(`register ${locale}: '${source}'`, () => registerRegex(source));
+      compile(`register ${locale}: '${source}'`, () => registerRegex(locale, source));
     }
     for (const source of register.imperatives ?? []) {
       compile(`register ${locale}: imperative '${source}'`, () => imperativeRegex(source));
@@ -249,8 +273,8 @@ export function buildBaseline({ dictionaries, glossary, previous, acceptNew = fa
     const entries = {};
     for (const [key, text] of Object.entries(dictionaries[locale] ?? {})) {
       const hash = hashLabel(text);
-      // The register has no baseline: « vous » everywhere is an owner decision.
-      let found = findViolations(compiled, locale, text).filter(id => !isRegisterRule(id));
+      // The register has no baseline: « vous » and « 您 » everywhere are owner decisions.
+      let found = findViolations(compiled, locale, text, key).filter(id => !isRegisterRule(id));
       if (!acceptNew) {
         const before = previous?.labels?.[locale]?.[key];
         found = before && before[0] === hash ? found.filter(id => before.includes(id)) : [];
@@ -271,12 +295,21 @@ export function checkTerms({ dictionaries, glossary, baseline }) {
   const compiled = compileGlossary(glossary);
   const failures = [];
   const resolved = [];
+  // A `keys` entry that names no label switches its concept off without a word.
+  const labels = Object.keys(dictionaries.en ?? {});
+  for (const concept of glossary.concepts ?? []) {
+    for (const entry of concept.keys ?? []) {
+      if (!labels.some(key => keyMatches(entry, key))) {
+        failures.push({ locale: 'en', key: entry, reason: 'unknown-key', violations: [`keys:${concept.id}`] });
+      }
+    }
+  }
   for (const locale of LOCALES) {
     const dict = dictionaries[locale] ?? {};
     const recorded = baseline?.labels?.[locale] ?? {};
     const allowKeys = glossary.register?.[locale]?.allowKeys ?? {};
     for (const [key, text] of Object.entries(dict)) {
-      const found = findViolations(compiled, locale, text)
+      const found = findViolations(compiled, locale, text, key)
         .filter(id => !(isRegisterRule(id) && key in allowKeys));
       if (!found.length) continue;
       const before = recorded[key];
@@ -291,7 +324,7 @@ export function checkTerms({ dictionaries, glossary, baseline }) {
       }
     }
     for (const key of Object.keys(recorded)) {
-      if (!(key in dict) || findViolations(compiled, locale, dict[key]).length === 0) {
+      if (!(key in dict) || findViolations(compiled, locale, dict[key], key).length === 0) {
         resolved.push(`${locale} ${key}`);
       }
     }
@@ -325,11 +358,13 @@ export function serializeBaseline(baseline) {
 export function formatReport({ failures, resolved }) {
   const out = [];
   for (const f of failures) out.push(`${f.locale} '${f.key}' (${f.reason}): ${f.violations.join(', ')}`);
-  if (failures.length) {
+  const unknown = failures.filter(f => f.reason === 'unknown-key').length;
+  if (unknown) out.push('', `${unknown} "keys" entr(y/ies) of ${GLOSSARY_PATH} name no key of en.ts: the concept checks nothing there.`);
+  if (failures.length > unknown) {
     out.push(
       '',
-      `${failures.length} label(s) use a synonym of a term of ${GLOSSARY_PATH} or « tu » in French.`,
-      'Use the glossary term (or « vous »). If the word means something else in this label, add the exact phrase',
+      `${failures.length - unknown} label(s) use a synonym of a term of ${GLOSSARY_PATH}, « tu » in French or « 你 » in Chinese.`,
+      'Use the glossary term (or « vous », « 您 »). If the word means something else in this label, add the exact phrase',
       `to the concept's "allow" list, or the key and its reason to register.<locale>.allowKeys. Rules: ${DOC_PATH}`,
     );
   }
@@ -383,7 +418,7 @@ async function main(argv) {
     return 1;
   }
   if (text) console.warn(text);
-  console.log(`✓ No new synonym or « tu » form (${glossary.concepts.length} concepts, ${LOCALES.length} locales).`);
+  console.log(`✓ No new synonym, « tu » or « 你 » form (${glossary.concepts.length} concepts, ${LOCALES.length} locales).`);
   return 0;
 }
 

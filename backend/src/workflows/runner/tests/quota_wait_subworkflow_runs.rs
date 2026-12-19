@@ -4,7 +4,7 @@
 
 use super::gate_guard_runs::on_big_stack;
 use super::quota_wait_foreach_runs::{descendants, ReviewRefused};
-use super::quota_wait_runs::{restarted, stored, SESSION_LIMIT};
+use super::quota_wait_runs::{restarted, session_limit, stored};
 use super::*;
 use crate::models::{QuotaParkReason, WorkflowGuards};
 use std::sync::{Arc, Mutex};
@@ -195,7 +195,7 @@ async fn tree_of(
 #[test]
 fn a_single_child_refused_for_quota_waits_its_parent_and_resumes_at_its_step() {
     on_big_stack(async {
-        let tree = tree("single-quota", SESSION_LIMIT, 1, 1).await;
+        let tree = tree("single-quota", &session_limit(), 1, 1).await;
 
         // The parent waits with its child: neither failed nor finished.
         let root = stored(&tree.state, &tree.root_id).await;
@@ -222,7 +222,9 @@ fn a_single_child_refused_for_quota_waits_its_parent_and_resumes_at_its_step() {
         assert_eq!(waiting.step_results[0].status, RunStatus::Success);
         assert_eq!(waiting.step_results[1].status, RunStatus::WaitingQuota);
         let child_wait = waiting.step_results[1].quota_wait.clone().unwrap();
-        let wake_at = child_wait.wake_at.expect("9:40pm Europe/Paris is a reset");
+        let wake_at = child_wait
+            .wake_at
+            .expect("the announced reset schedules a wake-up");
         assert_eq!(root_wait.wake_at, Some(wake_at));
         assert_eq!(root_wait.reset_at, child_wait.reset_at);
         assert_ne!(root_wait.id, child_wait.id, "each run has its own wait");
@@ -272,7 +274,7 @@ fn a_single_child_refused_for_quota_waits_its_parent_and_resumes_at_its_step() {
 #[test]
 fn a_refusal_two_sub_workflows_deep_waits_the_whole_chain_and_resumes_only_the_leaf() {
     on_big_stack(async {
-        let tree = tree("single-quota-deep", SESSION_LIMIT, 1, 2).await;
+        let tree = tree("single-quota-deep", &session_limit(), 1, 2).await;
 
         let root = stored(&tree.state, &tree.root_id).await;
         assert_eq!(root.status, RunStatus::WaitingQuota);
@@ -299,6 +301,41 @@ fn a_refusal_two_sub_workflows_deep_waits_the_whole_chain_and_resumes_only_the_l
         assert_eq!(
             tree.prompts(),
             names(&["PREP-T1", "PREP-T2", "REVIEW-T2", "REVIEW-T2", "REVIEW-T3"])
+        );
+    });
+}
+
+/// KT-2517 — a mirrored wait is held by the child's pinned step, not by the
+/// child workflow as saved since.
+#[test]
+fn the_waiting_leaf_of_a_child_is_its_pinned_step_not_the_saved_one() {
+    on_big_stack(async {
+        let tree = tree("single-quota-pinned", &session_limit(), 1, 1).await;
+        let child_id = tree.child_workflow_id.clone();
+        tree.state
+            .db
+            .with_conn(move |conn| {
+                let mut saved = crate::db::workflows::get_workflow(conn, &child_id)?
+                    .expect("the child workflow");
+                saved.steps[1].agent = crate::models::AgentType::Codex;
+                crate::db::workflows::update_workflow(conn, &saved)
+            })
+            .await
+            .unwrap();
+
+        let root = stored(&tree.state, &tree.root_id).await;
+        let leaf = tree
+            .state
+            .db
+            .with_conn(move |conn| crate::workflows::quota_wait::waiting_leaf(conn, root))
+            .await
+            .unwrap();
+        assert_eq!(leaf.run.id, tree.leaf().await.id);
+        assert_eq!(leaf.step.name, "review");
+        assert_eq!(leaf.step.agent, crate::models::AgentType::ClaudeCode);
+        assert_eq!(
+            leaf.workflow.steps[1].agent,
+            crate::models::AgentType::ClaudeCode
         );
     });
 }
@@ -356,7 +393,7 @@ fn a_refusal_without_a_reset_parks_the_chain_until_a_manual_resume() {
 #[test]
 fn a_tree_cancelled_while_a_single_child_waits_is_never_woken() {
     on_big_stack(async {
-        let tree = tree("single-quota-cancel", SESSION_LIMIT, 1, 2).await;
+        let tree = tree("single-quota-cancel", &session_limit(), 1, 2).await;
         let wake_at = wake_of(&stored(&tree.state, &tree.root_id).await);
         let outcome = crate::workflows::cancellation::cancel_run_tree(
             &tree.state,
@@ -394,6 +431,9 @@ fn a_tree_cancelled_while_a_single_child_waits_is_never_woken() {
 #[test]
 fn a_reset_three_hours_after_the_parent_started_still_resumes_the_child() {
     on_big_stack(async {
+        // Active time is a share of this test's own run, however long a loaded
+        // host makes it; the three-hour pause would not fit (KT-2379).
+        let started = std::time::Instant::now();
         let refusal = "HTTP 429 Too Many Requests; retry-after: 10800";
         let tree = tree("single-quota-delay", refusal, 1, 1).await;
         let root = stored(&tree.state, &tree.root_id).await;
@@ -431,7 +471,8 @@ fn a_reset_three_hours_after_the_parent_started_still_resumes_the_child() {
         assert_eq!(resumed.id, waiting.id);
         assert_eq!(resumed.status, RunStatus::Success);
         let root_ms: u64 = done.state[TIMEOUT_ACTIVE_MS_STATE_KEY].parse().unwrap();
-        assert!(root_ms < 60_000, "{root_ms}");
+        let ran_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        assert!(root_ms <= ran_ms, "{root_ms} in {ran_ms}");
         assert_eq!(
             tree.prompts(),
             names(&["PREP-T1", "PREP-T2", "REVIEW-T2", "REVIEW-T2", "REVIEW-T3"])
@@ -444,7 +485,7 @@ fn a_reset_three_hours_after_the_parent_started_still_resumes_the_child() {
 #[test]
 fn a_stale_wait_in_the_record_still_reclaims_the_same_child() {
     on_big_stack(async {
-        let tree = tree("single-quota-stale-wait", SESSION_LIMIT, 1, 1).await;
+        let tree = tree("single-quota-stale-wait", &session_limit(), 1, 1).await;
         let root = stored(&tree.state, &tree.root_id).await;
         let waiting = tree.leaf().await;
         set_record(&tree, Some(&waiting.id), Some("an-older-wait")).await;
@@ -472,7 +513,7 @@ fn a_stale_wait_in_the_record_still_reclaims_the_same_child() {
 #[test]
 fn an_interrupted_recorded_child_is_resumed_not_replaced() {
     on_big_stack(async {
-        let tree = tree("single-quota-interrupted-child", SESSION_LIMIT, 1, 1).await;
+        let tree = tree("single-quota-interrupted-child", &session_limit(), 1, 1).await;
         let root = stored(&tree.state, &tree.root_id).await;
         let waiting = tree.leaf().await;
         let child_id = waiting.id.clone();
@@ -514,7 +555,7 @@ fn an_interrupted_recorded_child_is_resumed_not_replaced() {
 #[test]
 fn a_record_naming_no_child_of_this_parent_starts_a_fresh_one() {
     on_big_stack(async {
-        let tree = tree("single-quota-unknown-child", SESSION_LIMIT, 1, 1).await;
+        let tree = tree("single-quota-unknown-child", &session_limit(), 1, 1).await;
         let root = stored(&tree.state, &tree.root_id).await;
         let waiting = tree.leaf().await;
         set_record(&tree, Some("no-such-run"), Some("whatever")).await;
@@ -568,7 +609,7 @@ fn wait_id_of(run: &WorkflowRun) -> Option<String> {
 #[test]
 fn a_child_refused_again_at_the_reset_is_followed_to_its_new_wait() {
     on_big_stack(async {
-        let tree = tree("single-quota-repark", SESSION_LIMIT, 2, 1).await;
+        let tree = tree("single-quota-repark", &session_limit(), 2, 1).await;
         let first_root = stored(&tree.state, &tree.root_id).await;
         let first = tree.leaf().await;
         let first_wait = wait_id_of(&first).expect("the child's first wait");
@@ -633,7 +674,7 @@ fn a_child_refused_again_at_the_reset_is_followed_to_its_new_wait() {
 #[test]
 fn a_child_cancelled_while_its_parent_waits_ends_the_wait_cleanly() {
     on_big_stack(async {
-        let tree = tree("single-quota-child-cancelled", SESSION_LIMIT, 1, 1).await;
+        let tree = tree("single-quota-child-cancelled", &session_limit(), 1, 1).await;
         let root = stored(&tree.state, &tree.root_id).await;
         let waiting = tree.leaf().await;
         let outcome = crate::workflows::cancellation::cancel_run_tree(
@@ -722,7 +763,7 @@ async fn cancel_tree(state: &crate::AppState, root_id: &str) {
 #[test]
 fn a_cancel_after_the_parents_wake_claim_runs_nothing() {
     on_big_stack(async {
-        let tree = tree("single-quota-cancel-after-claim", SESSION_LIMIT, 1, 1).await;
+        let tree = tree("single-quota-cancel-after-claim", &session_limit(), 1, 1).await;
         let state = restarted(&tree.state);
         let (workflow, mut root) = claim_parent_like_the_wake(&tree, &state).await;
         cancel_tree(&state, &tree.root_id).await;
@@ -750,7 +791,7 @@ fn a_cancel_after_the_parents_wake_claim_runs_nothing() {
 #[test]
 fn a_cancel_between_the_childs_read_and_its_claim_refuses_the_claim() {
     on_big_stack(async {
-        let tree = tree("single-quota-cancel-before-claim", SESSION_LIMIT, 1, 1).await;
+        let tree = tree("single-quota-cancel-before-claim", &session_limit(), 1, 1).await;
         let state = restarted(&tree.state);
         claim_parent_like_the_wake(&tree, &state).await;
         let mut read = tree.leaf().await;
@@ -770,7 +811,13 @@ fn a_cancel_between_the_childs_read_and_its_claim_refuses_the_claim() {
 #[test]
 fn a_cancel_between_the_childs_claim_and_its_resume_runs_no_step() {
     on_big_stack(async {
-        let tree = tree("single-quota-cancel-after-child-claim", SESSION_LIMIT, 1, 1).await;
+        let tree = tree(
+            "single-quota-cancel-after-child-claim",
+            &session_limit(),
+            1,
+            1,
+        )
+        .await;
         let state = restarted(&tree.state);
         claim_parent_like_the_wake(&tree, &state).await;
         let mut child = tree.leaf().await;
@@ -823,16 +870,18 @@ fn a_child_never_resumes_past_its_own_timeout() {
     on_big_stack(async {
         let tree = tree_of(
             "single-quota-child-timeout",
-            SESSION_LIMIT,
+            &session_limit(),
             1,
             1,
-            |leaf| leaf.guards = guards_with_timeout(10),
+            // An hour, so that a loaded host never stops the first pass (KT-2379).
+            |leaf| leaf.guards = guards_with_timeout(3_600),
             |_| {},
         )
         .await;
         let root = stored(&tree.state, &tree.root_id).await;
         let waiting = tree.leaf().await;
-        // 11 s of active time against a 10 s limit; the parent's budget is untouched.
+        // An hour and a second of active time against an hour's limit; the
+        // parent's budget is untouched.
         let child_id = waiting.id.clone();
         tree.state
             .db
@@ -841,7 +890,7 @@ fn a_child_never_resumes_past_its_own_timeout() {
                     .ok_or_else(|| anyhow::anyhow!("child run missing"))?;
                 child
                     .state
-                    .insert(TIMEOUT_ACTIVE_MS_STATE_KEY.into(), "11000".into());
+                    .insert(TIMEOUT_ACTIVE_MS_STATE_KEY.into(), "3601000".into());
                 conn.execute(
                     "UPDATE workflow_runs SET state = ?2 WHERE id = ?1",
                     rusqlite::params![child_id, serde_json::to_string(&child.state)?],
@@ -879,9 +928,10 @@ fn a_child_never_resumes_past_its_own_timeout() {
 #[test]
 fn a_child_with_a_shorter_timeout_than_its_parent_resumes_within_it() {
     on_big_stack(async {
+        let started = std::time::Instant::now();
         let tree = tree_of(
             "single-quota-child-short-timeout",
-            SESSION_LIMIT,
+            &session_limit(),
             1,
             1,
             |leaf| leaf.guards = guards_with_timeout(600),
@@ -899,7 +949,9 @@ fn a_child_with_a_shorter_timeout_than_its_parent_resumes_within_it() {
         let resumed = tree.leaf().await;
         assert_eq!(resumed.status, RunStatus::Success);
         let child_ms: u64 = resumed.state[TIMEOUT_ACTIVE_MS_STATE_KEY].parse().unwrap();
-        assert!(child_ms < 60_000, "{child_ms}");
+        // A share of this test's own run, however loaded the host (KT-2379).
+        let ran_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        assert!(child_ms <= ran_ms, "{child_ms} in {ran_ms}");
     });
 }
 
@@ -911,7 +963,7 @@ fn a_resumed_child_keeps_its_own_trigger_context() {
     on_big_stack(async {
         let tree = tree_of(
             "single-quota-context",
-            SESSION_LIMIT,
+            &session_limit(),
             2,
             1,
             |leaf| {
@@ -993,7 +1045,7 @@ fn a_resumed_child_keeps_its_pinned_variables() {
     on_big_stack(async {
         let tree = tree_of(
             "single-quota-pinned",
-            SESSION_LIMIT,
+            &session_limit(),
             1,
             1,
             |leaf| {

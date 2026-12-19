@@ -58,7 +58,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
   level, editing a Full workflow, gets no approval from it.
-  [src: file: backend/src/api/workflows.rs:2802-2817#approve_exec_steps_by_trust]
+  [src: file: backend/src/api/workflows.rs:3053-3068#approve_exec_steps_by_trust]
 - **Storage**: `trust_settings` (one row per scope, no row = inherit), the journal
   `trust_audit_log` (migrations 278 to 282, 306 and 312), and two marks on the objects a
   level approved: `quick_execs.approved_by_trust` and the step field
@@ -175,8 +175,9 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
 | `host_access` | Full | **no gate yet** |
 | `owner_browser` | Full | `workflows::steps::owner_browser_refusal`, asked by the run preflight (a run below Full is refused before its first step) and again when each step starts. How to use it: [`guides/owner-browser-step.md`](../guides/owner-browser-step.md) |
 
-`enforced: false` on `host_access` is returned to the panel, which says so
-instead of promising an effect that does not exist yet.
+`enforced: false` on `host_access` is returned to the raise confirmation, which
+marks that effect « not enforced yet » instead of promising an effect that does
+not exist yet.
 
 ## What a level grants runs in a sandbox
 
@@ -218,7 +219,7 @@ reaches the route and is refused for want of a code (see below).
   a symlinked alias (a linked `$HOME`, a `KRONN_DATA_DIR` through a link) would
   leave the real directory readable. Landlock was not used: it cannot hide one
   directory and keep the rest.
-  [src: file: backend/src/core/trust_sandbox.rs:97-101#seatbelt_profile]
+  [src: file: backend/src/core/trust_sandbox.rs:103-107#seatbelt_profile]
 - What is confined: an Exec step or a Quick Exec a level approved (the
   `approved_by_trust` mark, `workflows::exec_step::confined_for_level`), a
   validation a level opened to the host (`ValidationReachLaunch::TrustHost`, the
@@ -229,10 +230,16 @@ reaches the route and is refused for want of a code (see below).
   directory or a parent as a volume is refused, `argv_reaches_protected`; every
   source is compared as written **and** with its symlinks resolved, so a worktree
   link to the data directory is caught).
-  [src: file: backend/src/api/orchestration.rs:10135-10158#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:10664-10687#launch_for_reach]
 - A human's approval is not marked and runs as before. A mark survives only on the
   very lines a level approved: an edit of the line, or a request that forges the
   mark, drops it (`mark_line_writers`, `update_as_in`).
+- A human who widens a project's validations (« Docker autorisé », « Accès
+  complet », « Docker for the validations a trust level runs ») gives the
+  authenticator code when one is enrolled, and confirms a dialog when none is; a
+  strict lowering, judged against the stored values in the transaction that
+  writes it, asks nothing (KT-2332, see
+  [strong-confirmation-routes](strong-confirmation-routes.md)).
 
 ### Protect the Kronn vault from agents
 
@@ -258,18 +265,18 @@ does not approve it, and it waits for a human activation as under Standard
 [src: file: backend/src/api/quick_execs.rs:155]. A line a level approved while
 the sandbox was active is refused at run time once it is gone, on every path that
 runs a saved Quick Exec (`/run`, CollectApiData, readiness, background jobs)
-[src: file: backend/src/core/inline_code.rs:395#saved_quick_exec_waiting]; a
+[src: file: backend/src/core/inline_code.rs:405#saved_quick_exec_waiting]; a
 human activation makes it usable again. See
 [agent-secret-boundary.md §4.6b](../design/agent-secret-boundary.md). What changes
 otherwise is what the human is told. `GET /api/trust`
 returns `sandbox` (`available`, `reason`, `protect_vault`, `protected`,
 `missing`). The level control shows "Kronn vault protection is unavailable on this
-machine (no sandbox-exec or bubblewrap)" (or "turned off in the config"), the risk
-panel repeats it, and a raise while the vault is unprotected needs its own
+machine (no sandbox-exec or bubblewrap)" (or "turned off in the config"), the raise
+confirmation repeats it, and a raise while the vault is unprotected needs its own
 acknowledgement: the PUT answers 400 unless `acknowledged_vault_unprotected` is
-true, and the panel adds a checkbox for it. The raise still needs the TOTP proof
-when an authenticator is enrolled.
-[src: file: backend/src/core/trust_sandbox.rs:998-1005#vault_protection]
+true, which the confirmation sends while it names the missing protection. The
+raise still needs the TOTP proof when an authenticator is enrolled.
+[src: file: backend/src/core/trust_sandbox.rs:1028-1035#vault_protection]
 
 ## Raising a level needs a proof an agent cannot produce
 
@@ -296,7 +303,7 @@ agent can raise a level with the confirmation fields alone; enrolling closes it.
 Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
 `with_an_enrolment_the_confirmation_alone_does_not_raise`,
 `the_old_switch_raised_asks_the_strong_confirmation_of_the_trust_routes`.
-[src: file: backend/src/core/trust_proof.rs:518-568#check_inner]
+[src: file: backend/src/core/trust_proof.rs:525-575#check_inner]
 
 - **The code is the proof, whatever the channel.** It is accepted from:
   - the UI (the risk panel's code field, the `proof` body field);
@@ -357,7 +364,10 @@ Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
   does not have to wait: `POST /api/trust/proof/disable` with the admin secret
   cancels a pending enrolment at once (a button in Settings › Authenticator); an agent
   without the secret, or a bridge token, cannot. The admin secret is compared in
-  constant time (`admin_secret_matches`). Each accepted
+  constant time (`admin_secret_matches`). A refusal says which it is: no secret
+  (`admin_secret_missing`) or not the current one (`admin_secret_wrong`), both
+  `403`; Settings › Authenticator words them, and a wrong code, under the action
+  in the interface's language, one at a time, never in a toast (KT-2334). Each accepted
   step is journalled (`enrolment step authorised by the admin secret`); the seed
   and the recovery codes are never sent to a bridge token. The proof state
   (`GET /api/trust/proof`, `TrustOverview.proof`) names where the secret file and
@@ -391,7 +401,7 @@ Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
   `the_first_enrolment_needs_the_admin_secret_and_an_agent_without_it_gets_nothing`,
   `a_pending_enrolment_is_not_replaced_until_it_expires`,
   `the_owner_cancels_a_pending_enrolment_with_the_admin_secret`.
-  [src: file: backend/src/core/trust_proof.rs:418-451#begin_enrolment]
+  [src: file: backend/src/core/trust_proof.rs:425-458#begin_enrolment]
 
 ### Lockout and brute force
 
@@ -429,7 +439,7 @@ Tests: `each_lockout_lasts_twice_as_long_up_to_an_hour`,
 - **No enrolment, the confirmation alone** (decision 7): the PUT raises on
   `acknowledged_risks` without a code; on the bridge channel it answers 403 and
   says where to enrol. **Lowering never needs it** (off the bridge channel): setting a lower
-  level, an explicit Standard (the badge's revoke), and dropping an override that
+  level, an explicit Standard, and dropping an override that
   does not raise the level. Dropping an override that would fall back to a higher
   instance level is refused with a 403: that is a raise, made with a PUT and a code.
   Dropping a room's or a workflow's row below Full is not refused, but it is a
@@ -628,7 +638,7 @@ Tests: `each_lockout_lasts_twice_as_long_up_to_an_hour`,
   a code is required on every write, even a lowering, and no secret is handed
   back. The marker is read before `Origin`, which a script can set. Test:
   `an_agent_marked_request_is_the_agent_channel_on_the_trust_routes`.
-  [src: file: backend/src/api/trust.rs:89-100#AgentMarker]
+  [src: file: backend/src/api/trust.rs:103-114#AgentMarker]
 - The passkey (WebAuthn) factor of the owner's decision B is **not delivered
   yet**: TOTP and recovery codes only.
 
@@ -644,10 +654,10 @@ is removed from the object (a Quick Exec's, a step's, a scope grant is revoked) 
 a `withdrawn` line names it in the journal, shown in Settings › Trust levels.
 [src: file: backend/src/db/trust.rs:1886-1982#withdraw]
 
-- A grant is judged by its **origin**, not by the scope that first gave it. The
-  room badge writes an explicit Standard: a grant the room got from the instance
-  is withdrawn with it, an unrelated room keeps its own, and a room with its own
-  level keeps its grants when the instance is lowered
+- A grant is judged by its **origin**, not by the scope that first gave it.
+  Choosing Standard for a room writes an explicit Standard: a grant the room got
+  from the instance is withdrawn with it, an unrelated room keeps its own, and a
+  room with its own level keeps its grants when the instance is lowered
   (`lowering_a_room_withdraws_the_grants_it_inherited_from_the_instance`,
   `a_room_with_its_own_level_keeps_its_grants_when_the_instance_goes_down`,
   `revoking_a_room_withdraws_what_it_inherited_from_the_instance`).
@@ -757,7 +767,7 @@ fails if one starts to:
   data directory itself, which the sandbox closes to every command a level
   approves (`every_secret_kronn_keeps_is_inside_what_the_sandbox_hides`). Secrets
   are never sent to a model. The credentials of other tools (`~/.aws`, `gh`) are
-  **not** covered: the panel says so;
+  **not** covered: the raise confirmation says so;
 - changing a trust setting without the owner's code: no trust route is on the
   bridge list (`trust_levels_are_human_only`), a bridge token reaches a write only
   with a valid code, a change is a destructive request (`is_destructive`) and a
@@ -767,18 +777,25 @@ fails if one starts to:
 
 ## UI
 
-`TrustLevelControl` (Settings › Trust levels, the room's settings panel, the
-workflow page), `TrustRiskPanel` (any raise above Standard: the effects, what
-stays reachable, what the sandbox closes, the acknowledgement and the code, the
-missing vault protection with its own acknowledgement; with no authenticator set
-up it says so right after its intro, links to the enrolment and offers no
-acknowledgement nor confirm button), `TrustProofSection` (its own card, Settings ›
+`AccessLevelControl` (`components/AccessLevel.tsx`: Settings › Accès par
+défaut, the setup wizard, the workflow wizard, and the « Accès » panel a room or
+a workflow opens from its header chip) sets a scope's level and each agent's
+exception. A write the server measures as a raise opens `AccessRaiseDialog`: what
+the level changes, each effect with its risk and « not enforced yet » when it has
+no gate; then, each folded under its title, what stays reachable, what the OS
+sandbox keeps closed (Kronn's data, the container and VM runtimes) and what no
+level approves (KT-2314); the missing vault protection; and the code when an
+authenticator is enrolled, or a link to enrol one. While the vault is unprotected
+(no sandbox, or the setting off) the dialog shows no closed list and drops the
+never items that rest on the sandbox (Kronn's secrets, the code only the owner
+holds): its warning says the authenticator seed and the container runtimes are
+reachable too. A reset that raises an agent names no level and shows none of
+these lists. `TrustProofSection` (its own card, Settings ›
 Authenticator, `/config#settings-authenticator`, between the recovery phrase and
 the trust levels: enrolment in numbered steps with the admin secret path, recovery
-codes, replace, disable), `TrustBadge` (room header,
-workflow, settings; revoke is an explicit Standard at that scope). Every card
-whose key starts with `kronn-elevation-` (Kronn's or an agent's) renders a line
-naming the global setting with a link to `/config#settings-trust`.
+codes, replace, disable). Every card whose key starts with `kronn-elevation-`
+(Kronn's or an agent's) renders a line naming the global setting with a link to
+`/config#settings-trust`.
 
 ## Limits
 
@@ -813,7 +830,7 @@ naming the global setting with a link to `/config#settings-trust`.
 - With the vault protection unavailable or off, a level-granted command can read
   the data directory. The human-only routes still need the TOTP code, but the
   encryption key and `trust-proof.json` are then readable by that command: the
-  panel says so and the raise asks to acknowledge it.
+  raise confirmation says so and the raise asks to acknowledge it.
 - A code given to an agent is good for one action; the agent (or anyone watching
   the CLI) sees it, which is why it is single use and the 30 s window is short.
 - The Seatbelt profile is compiled with the OS in tests but applied for real only

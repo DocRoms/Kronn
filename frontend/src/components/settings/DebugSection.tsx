@@ -25,6 +25,7 @@ import { SettingsFold } from './SettingsFold';
 import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 /** KT-1923 — the anchor and the fold of the log viewer (`settings-debug-logs` in lib/routes). */
 const DEBUG_LOGS_FOLD_ID = 'settings-debug-logs';
@@ -113,7 +114,7 @@ export function DebugSection({
       });
       return true;
     } catch (error) {
-      toast(t('common.actionFailed', userError(error)), 'error');
+      if (!isStrongDeclined(error)) toast(t('common.actionFailed', userError(error)), 'error');
       return false;
     } finally {
       setWeightSaving(false);
@@ -268,7 +269,7 @@ export function DebugSection({
                   catch (err) {
                     setServerDebugMode(!next);
                     setDebugModeNeedsRestart(prevNeedsRestart);
-                    toast(t('common.actionFailed', userError(err)), 'error');
+                    if (!isStrongDeclined(err)) toast(t('common.actionFailed', userError(err)), 'error');
                   }
                 }}
               />
@@ -305,7 +306,7 @@ export function DebugSection({
                   await configApi.setServerConfig({ discussion_notes_enabled: next });
                 } catch (error) {
                   setDiscussionNotesEnabled(previous);
-                  toast(t('common.actionFailed', userError(error)), 'error');
+                  if (!isStrongDeclined(error)) toast(t('common.actionFailed', userError(error)), 'error');
                 }
               }}
             >

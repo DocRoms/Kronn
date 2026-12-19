@@ -216,3 +216,29 @@ describe('groupMessagesWithToolFold', () => {
     expect((items[1] as { messages: DiscussionMessage[] }).messages).toHaveLength(20);
   });
 });
+
+describe('tool call ownership', () => {
+  const prompt = mkMsg('User', 'question', 'u');
+  const reply = { ...mkMsg('Agent', 'response', 'a'), reply_to_message_id: prompt.id };
+  const second = { ...reply, id: 'b' };
+  const tool = { ...mkMsg('System', '[kronn-internal: list_files()]', 't'), reply_to_message_id: prompt.id };
+  it('puts a legacy tool under the sole reply to its prompt', () => {
+    const items = groupMessagesWithToolFold([prompt, reply, tool]);
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ kind: 'message', msg: reply, tools: [tool] });
+  });
+  it('keeps explicit calls on their own responses across interleaved agents', () => {
+    const a = { ...tool, reply_to_message_id: reply.id };
+    const b = { ...tool, id: 'other', reply_to_message_id: second.id };
+    const items = groupMessagesWithToolFold([prompt, reply, second, b, a]);
+    expect(items).toHaveLength(3);
+    expect(items[1]).toMatchObject({ msg: reply, tools: [a] });
+    expect(items[2]).toMatchObject({ msg: second, tools: [b] });
+  });
+  it('never guesses between agents or merges unrelated prompts and notes', () => {
+    const other = { ...tool, reply_to_message_id: 'absent', id: 'o' };
+    const note = { ...tool, channel: 'note' as const, id: 'note' };
+    const items = groupMessagesWithToolFold([prompt, reply, second, tool, other, note]);
+    expect(items.slice(3)).toEqual([tool, other, note].map(message => ({ kind: 'tool-group', messages: [message] })));
+  });
+});

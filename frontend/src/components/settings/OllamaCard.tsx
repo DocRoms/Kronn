@@ -13,15 +13,18 @@
 // never waits on it, and anything it could not confirm reads as "not checked",
 // never as "up to date".
 
+import { OLLAMA_CONTEXT_FLOOR, OLLAMA_CONTEXT_OVERRIDE_MAX } from '../../lib/constants';
 import { useT } from '../../lib/I18nContext';
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { ollama as ollamaApi, config as configApi, modelCatalogApi, type OllamaPullProgress } from '../../lib/api';
 import { useApi } from '../../hooks/useApi';
+import { Tabs } from '../ui/Tabs';
 import { usePersistentFold } from '../../hooks/usePersistentFold';
 import { catalogModelOptions, catalogTierEntry, modelRuntimeTargetId } from '../../lib/modelCatalogSelection';
 import type { FallbackMode, OllamaHealthResponse, OllamaModel, OllamaRegistryResponse, OllamaUpdateStatus, ModelTiersConfig } from '../../types/generated';
-import { RefreshCw, ExternalLink, Download, AlertTriangle, Loader2, Save, RotateCcw, ChevronRight } from 'lucide-react';
+import { RefreshCw, ExternalLink, Download, AlertTriangle, Loader2, Save, RotateCcw, Circle, Plus } from 'lucide-react';
 import { suggestedModelsFor } from './ollamaModels';
+import { NotInCatalogField } from '../NotInCatalogField';
 import { SearchableSelect } from '../SearchableSelect';
 import { CatalogHint } from './CatalogHint';
 import { Button } from '../ui/Button';
@@ -47,6 +50,8 @@ interface OllamaCardProps {
    *  so the card says "Ollama" once instead of once as a title and again as a
    *  colour chip beside it. */
   title?: ReactNode;
+  color?: string;
+  reveal?: object | null;
 }
 
 interface ContextFeedback {
@@ -59,8 +64,6 @@ interface PullState {
   error?: string;
 }
 
-const CONTEXT_FLOOR = 2_048;
-const CONTEXT_OVERRIDE_MAX = 1_048_576;
 /** The user's own fold of the download block; absent until they touch it. */
 const DOWNLOAD_FOLD_KEY = 'kronn:ollamaDownloadOpen';
 
@@ -146,7 +149,7 @@ function PullProgressRow({ model, state, active, onCancel, t }: {
   );
 }
 
-export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, toolsControl, title }: OllamaCardProps) {
+export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, toolsControl, title, color, reveal }: OllamaCardProps) {
   const { locale } = useT();
   const tp = usePlural(t);
   const [health, setHealth] = useState<OllamaHealthResponse | null>(null);
@@ -170,9 +173,16 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
   const [pulls, setPulls] = useState<Record<string, PullState>>({});
   const [activePulls, setActivePulls] = useState<Set<string>>(() => new Set());
   const pullControllers = useRef(new Map<string, AbortController>());
-  // Open for a first use (nothing installed yet), folded once there is a model:
-  // the block is a way to ADD one, and should not take the card over forever.
+  // Reuse the download preference, but an explicit link to a model takes
+  // precedence for this visit without overwriting the user's preference.
   const [downloadOpen, toggleDownload] = usePersistentFold(DOWNLOAD_FOLD_KEY, models.length === 0);
+  const [lastReveal, setLastReveal] = useState(reveal);
+  const [showSettings, setShowSettings] = useState(Boolean(reveal));
+  if (reveal !== lastReveal) {
+    setLastReveal(reveal);
+    if (reveal) setShowSettings(true);
+  }
+  const showAdd = health?.status === 'online' && downloadOpen && !showSettings;
   // The official library's answer, `null` until it lands. Bumping the tick asks
   // again (after a refresh, after an update changed what is installed).
   const [registry, setRegistry] = useState<OllamaRegistryResponse | null>(null);
@@ -282,7 +292,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
     const parsed = Number(raw);
     if (!reset && (
       raw === '' || !Number.isInteger(parsed)
-      || parsed < CONTEXT_FLOOR || parsed > CONTEXT_OVERRIDE_MAX
+      || parsed < OLLAMA_CONTEXT_FLOOR || parsed > OLLAMA_CONTEXT_OVERRIDE_MAX
     )) {
       setContextFeedback(prev => ({
         ...prev,
@@ -501,41 +511,49 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
     const resolvedId = configuredDefault || resolved?.model_id;
     const resolvedDetail = resolved?.availability === 'unavailable' ? ` — ${t('modelCatalog.unavailable')}` : '';
     const autoLabel = resolvedId ? t('agents.modelAuto', resolvedId) : t('ollama.tierAuto');
+    const options = withSizes(catalogModelOptions(target, tiers?.ollama[tier] ?? '', t, model => modelCostSuffix?.(model) ?? ''));
     pickers[mode] = (
-      <SearchableSelect
-        className="searchable-select--compact"
-        value={tiers?.ollama?.[tier] ?? ''}
-        options={withSizes(catalogModelOptions(target, tiers?.ollama[tier] ?? '', t, model => modelCostSuffix?.(model) ?? ''))}
-        disabled={pickerLocked}
-        onChange={value => void pickTierModel(tier, value || null)}
-        label={t(`disc.tier.${tier}`)}
-        placeholder={tiers?.ollama[tier] ? t('config.searchModel') : autoLabel}
-        emptyLabel={t('modelCatalog.empty')}
-        clearLabel={`${autoLabel}${resolvedDetail}`}
-        dataModelTierAgent="Ollama"
-        dataModelTier={tier}
-      />
+      <NotInCatalogField missing={options.some(option => option.notInCatalog)} t={t}>
+        {describedBy => <SearchableSelect
+          className="searchable-select--compact"
+          value={tiers?.ollama?.[tier] ?? ''}
+          options={options}
+          disabled={pickerLocked}
+          onChange={value => void pickTierModel(tier, value || null)}
+          label={t(`disc.tier.${tier}`)}
+          placeholder={tiers?.ollama[tier] ? t('config.searchModel') : autoLabel}
+          emptyLabel={t('modelCatalog.empty')}
+          clearLabel={`${autoLabel}${resolvedDetail}`}
+          dataModelTierAgent="Ollama"
+          dataModelTier={tier}
+          describedBy={describedBy}
+        />}
+      </NotInCatalogField>
     );
   }
   // KT-1366 — the Decision slot: same picker, decision models only.
+  const decisionOptions = withSizes(catalogModelOptions(target, tiers?.ollama.decision ?? '', t, () => '', 'decision'));
   pickers.decision = (
-    <SearchableSelect
-      className="searchable-select--compact"
-      value={tiers?.ollama?.decision ?? ''}
-      options={withSizes(catalogModelOptions(target, tiers?.ollama.decision ?? '', t, () => '', 'decision'))}
-      disabled={pickerLocked}
-      onChange={value => void pickTierModel('decision', value || null)}
-      label={t('ollama.decisionSlot')}
-      placeholder={t('ollama.decisionNone')}
-      emptyLabel={t('ollama.decisionEmpty')}
-      clearLabel={t('ollama.decisionNone')}
-      dataModelTierAgent="Ollama"
-      dataModelTier="decision"
-    />
+    <NotInCatalogField missing={decisionOptions.some(option => option.notInCatalog)} t={t}>
+      {describedBy => <SearchableSelect
+        className="searchable-select--compact"
+        value={tiers?.ollama?.decision ?? ''}
+        options={decisionOptions}
+        disabled={pickerLocked}
+        onChange={value => void pickTierModel('decision', value || null)}
+        label={t('ollama.decisionSlot')}
+        placeholder={t('ollama.decisionNone')}
+        emptyLabel={t('ollama.decisionEmpty')}
+        clearLabel={t('ollama.decisionNone')}
+        dataModelTierAgent="Ollama"
+        dataModelTier="decision"
+        describedBy={describedBy}
+      />}
+    </NotInCatalogField>
   );
 
-  return (
-    <div className="set-ollama-card">
+  const settings = (
+    <>
       {/* KT-1925 (owner) — title, status badge, ONE action: Refresh. The
           concurrency field is not an action: it sits under the header. */}
       <CardHeader
@@ -572,7 +590,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
        *  "yes, with X model". Promoted to a discrete info box so it
        *  reads as "FYI before you commit" rather than "after-thought
        *  hint". */}
-      <CaniRunHint t={t} />
+      {!showAdd && <CaniRunHint t={t} />}
 
       {toolsControl ? <div className="set-ollama-tools" data-testid="ollama-tools">{toolsControl}</div> : null}
 
@@ -617,105 +635,36 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
               )}
             </div>
           )}
-
-          {/* ── Online: downloads in flight, then the download block ── */}
-          {health.status === 'online' && Object.keys(pulls).length > 0 && (
-            <div className="set-ollama-pulls">
-              {Object.entries(pulls).map(([model, state]) => (
-                <PullProgressRow
-                  key={model}
-                  model={model}
-                  state={state}
-                  active={activePulls.has(model)}
-                  onCancel={cancelPull}
-                  t={t}
-                />
-              ))}
-            </div>
-          )}
-          {health.status === 'online' && (
-            <details className="set-ollama-wizard set-ollama-download" open={downloadOpen}>
-              {/* Driven by state, not by the browser's own toggle: the fold is
-                  remembered, and has to behave the same wherever it runs. */}
-              <summary
-                className="set-ollama-download-summary"
-                onClick={event => { event.preventDefault(); toggleDownload(); }}
-              >
-                <ChevronRight size={12} className="set-accordion-chevron" data-expanded={downloadOpen} aria-hidden="true" />
-                <Download size={14} />
-                <span className="set-ollama-download-title">{t('ollama.pullTitle')}</span>
-                {!downloadOpen && (
-                  <span className="set-ollama-download-meta">
-                    {tp('ollama.pullSummarySuggestions', suggestions.length)}
-                    {updatesAvailable > 0 && ` · ${tp('ollama.pullSummaryUpdates', updatesAvailable)}`}
-                    {activePulls.size > 0 && ` · ${tp('ollama.pullSummaryActive', activePulls.size)}`}
-                  </span>
-                )}
-              </summary>
-              <p className="set-ollama-wizard-desc">{t(models.length === 0 ? 'ollama.pullDesc' : 'ollama.pullMoreDesc')}</p>
+          {health.status === 'online' && models.length > 0 && (
+            <div className="set-ollama-installed">
+              <div className="set-ollama-installed-title">{t('ollama.installedModels')}</div>
               <div className="set-ollama-suggestions">
-                {suggestions.map(m => {
-                  const installed = models.some(model => model.name === m.name);
-                  return (
-                    <div key={m.name} className="set-ollama-suggestion">
-                      <div className="set-ollama-suggestion-head">
-                        <code className="set-ollama-cmd">{m.name}</code>
-                        <span className={`set-ollama-tier set-ollama-tier-${m.tier}`}>
-                          {t(`ollama.tier.${m.tier}`)}
-                        </span>
-                        {m.mlx && (
-                          <span className="set-ollama-tier set-ollama-tier-mlx">{t('ollama.mlxBadge')}</span>
-                        )}
-                        {sizeOf(m.name) && (
-                          <span className="set-ollama-suggestion-desc">{sizeOf(m.name)}</span>
-                        )}
+                {models.map(model => (
+                  <div key={model.name} className="set-ollama-suggestion">
+                    <div className="set-ollama-suggestion-head">
+                      <code className="set-ollama-cmd">{model.name}</code>
+                      <span className="set-ollama-suggestion-desc">{model.size}</span>
+                      <FreshnessBadge status={freshnessOf(model.name)} t={t} />
+                      {/* A model the registry confirmed current has nothing to update;
+                          "not checked" keeps the action, since nothing was confirmed. */}
+                      {(freshnessOf(model.name) !== 'up_to_date' || activePulls.has(model.name)) && (
                         <Button
                           size="sm"
-                          disabled={activePulls.has(m.name) || installed}
-                          onClick={() => startPull(m.name)}
-                          icon={activePulls.has(m.name) ? <Loader2 size={12} className="spin" /> : <Download size={12} />}
+                          disabled={activePulls.has(model.name)}
+                          aria-label={t('ollama.updateFor', model.name)}
+                          onClick={() => startPull(model.name)}
+                          icon={activePulls.has(model.name) ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}
                         >
-                          {installed ? t('ollama.pullInstalled') : t('ollama.pullButton')}
+                          {t('ollama.updateButton')}
                         </Button>
-                      </div>
-                      <span className="set-ollama-suggestion-desc">{t(m.descKey)}</span>
+                      )}
                     </div>
-                  );
-                })}
-              </div>
-              {models.length > 0 && (
-                <div className="set-ollama-installed">
-                  <div className="set-ollama-installed-title">{t('ollama.installedModels')}</div>
-                  <div className="set-ollama-suggestions">
-                    {models.map(model => (
-                      <div key={model.name} className="set-ollama-suggestion">
-                        <div className="set-ollama-suggestion-head">
-                          <code className="set-ollama-cmd">{model.name}</code>
-                          <span className="set-ollama-suggestion-desc">{model.size}</span>
-                          <FreshnessBadge status={freshnessOf(model.name)} t={t} />
-                          {/* A model the registry confirmed current has nothing to update;
-                              "not checked" keeps the action, since nothing was confirmed. */}
-                          {(freshnessOf(model.name) !== 'up_to_date' || activePulls.has(model.name)) && (
-                            <Button
-                              size="sm"
-                              disabled={activePulls.has(model.name)}
-                              aria-label={t('ollama.updateFor', model.name)}
-                              onClick={() => startPull(model.name)}
-                              icon={activePulls.has(model.name) ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}
-                            >
-                              {t('ollama.updateButton')}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
                   </div>
-                  <p className="set-ollama-suggestion-desc">{t('ollama.updateHint')}</p>
-                </div>
-              )}
-            </details>
+                ))}
+              </div>
+              <p className="set-ollama-suggestion-desc">{t('ollama.updateHint')}</p>
+            </div>
           )}
-
           {/* Catalogue choices remain visible offline; installed inventory is
               used only for local context/download controls and size hints. */}
           <div className="set-ollama-models">
@@ -754,8 +703,8 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
                         <input
                           id={`ollama-context-${model.name}`}
                           type="number"
-                          min={CONTEXT_FLOOR}
-                          max={CONTEXT_OVERRIDE_MAX}
+                          min={OLLAMA_CONTEXT_FLOOR}
+                          max={OLLAMA_CONTEXT_OVERRIDE_MAX}
                           step={1024}
                           value={contextDrafts[model.name] ?? ''}
                           placeholder={t('ollama.contextAuto')}
@@ -802,14 +751,94 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
             <div className="set-ollama-pull-hint">
               <span className="text-2xs text-muted">
                 {t('ollama.tierPickerHint')}
-                {' · '}
-                {t('ollama.pullMoreHint')}
               </span>
             </div>
           </div>
 
         </div>
       )}
+    </>
+  );
+
+  return (
+    <div className="set-ollama-card">
+      {Object.keys(pulls).length > 0 && (
+        <div className="set-ollama-pulls">
+          {Object.entries(pulls).map(([model, state]) => (
+            <PullProgressRow
+              key={model}
+              model={model}
+              state={state}
+              active={activePulls.has(model)}
+              onCancel={cancelPull}
+              t={t}
+            />
+          ))}
+        </div>
+      )}
+      <Tabs
+        label={t('config.modeLocalTitle')}
+        className="set-agent-tabs"
+        value={showAdd ? 'add' : 'ollama'}
+        onChange={id => {
+          setShowSettings(false);
+          if ((id === 'add') !== downloadOpen) toggleDownload();
+        }}
+        keepMounted
+        tabs={[
+          {
+            id: 'ollama',
+            label: 'Ollama',
+            icon: <Circle size={10} stroke="none" fill={color} />,
+            badge: updatesAvailable > 0 ? tp('ollama.pullSummaryUpdates', updatesAvailable) : undefined,
+            panel: settings,
+          },
+          ...(health?.status === 'online' ? [{
+            id: 'add',
+            label: t('common.add'),
+            icon: <Plus size={14} />,
+            badge: activePulls.size > 0 ? tp('ollama.pullSummaryActive', activePulls.size) : undefined,
+            panel: (
+              <div className="set-ollama-download">
+                <strong>{t('ollama.pullTitle')}</strong>
+                {showAdd && <CaniRunHint t={t} />}
+                <p className="set-ollama-wizard-desc">{t(models.length === 0 ? 'ollama.pullDesc' : 'ollama.pullMoreDesc')}</p>
+                <div className="set-ollama-suggestions">
+                  {suggestions.map(m => {
+                    const installed = models.some(model => model.name === m.name);
+                    return (
+                      <div key={m.name} className="set-ollama-suggestion">
+                        <div className="set-ollama-suggestion-head">
+                          <code className="set-ollama-cmd">{m.name}</code>
+                          <span className={`set-ollama-tier set-ollama-tier-${m.tier}`}>
+                            {t(`ollama.tier.${m.tier}`)}
+                          </span>
+                          {m.mlx && (
+                            <span className="set-ollama-tier set-ollama-tier-mlx">{t('ollama.mlxBadge')}</span>
+                          )}
+                          {sizeOf(m.name) && (
+                            <span className="set-ollama-suggestion-desc">{sizeOf(m.name)}</span>
+                          )}
+                          <Button
+                            size="sm"
+                            disabled={activePulls.has(m.name) || installed}
+                            onClick={() => startPull(m.name)}
+                            icon={activePulls.has(m.name) ? <Loader2 size={12} className="spin" /> : <Download size={12} />}
+                          >
+                            {installed ? t('ollama.pullInstalled') : t('ollama.pullButton')}
+                          </Button>
+                        </div>
+                        <span className="set-ollama-suggestion-desc">{t(m.descKey)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="set-ollama-pull-hint">{t('ollama.pullMoreHint')}</p>
+              </div>
+            ),
+          }] : []),
+        ]}
+      />
     </div>
   );
 }

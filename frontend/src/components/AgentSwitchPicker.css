@@ -711,8 +711,10 @@
   overflow-wrap: normal;
 }
 
-/* The trigger's « Personnalisé », in place of the mode chip. */
+/* The trigger's « Personnalisé », in place of the mode chip. KT-2325 — it keeps
+   its whole word in a narrow trigger: the agent · model name is cut instead. */
 .kr-agent-switch-custom {
+  flex: none;
   padding: 0 var(--kr-space-1);
   border: 1px solid var(--kr-accent-border);
   border-radius: var(--kr-r-sm);

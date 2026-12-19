@@ -342,7 +342,11 @@ impl ActivitySource for WorkflowApprovalSource {
         let asking: Vec<_> = items
             .into_iter()
             .filter(|item| {
-                (!item.enabled && item.reason == AutoDisableReason::AgentEdit)
+                (!item.enabled
+                    && matches!(
+                        item.reason,
+                        AutoDisableReason::AgentEdit | AutoDisableReason::RepeatedFailure
+                    ))
                     || !item.pending_lines.is_empty()
                     || item.unlisted_approvals > 0
             })
@@ -357,10 +361,16 @@ impl ActivitySource for WorkflowApprovalSource {
             .filter(|item| !covered.contains(&item.id))
             .map(|item| {
                 let count = item.pending_lines.len() as u32 + item.unlisted_approvals;
+                // KT-2339 — a paused schedule shows its cause, not a line count.
+                let paused = !item.enabled && item.reason == AutoDisableReason::RepeatedFailure;
                 let mut row = running_row(
                     self.name(),
                     &item.id,
-                    "workflow_approval",
+                    if paused {
+                        "workflow_paused"
+                    } else {
+                        "workflow_approval"
+                    },
                     ActivityState::Paused,
                     item.name,
                     item.disabled_at,
@@ -368,7 +378,11 @@ impl ActivitySource for WorkflowApprovalSource {
                     Vec::new(),
                 );
                 row.compartment = ActivityCompartment::NeedsDecision;
-                row.detail = Some(count.to_string());
+                row.detail = Some(if paused {
+                    item.summary
+                } else {
+                    count.to_string()
+                });
                 row.project_name = item.project_id.and_then(|id| projects.get(&id).cloned());
                 row
             })

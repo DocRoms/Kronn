@@ -126,10 +126,13 @@ pub struct AuditAgentLauncher {
     /// agents, and Claude and Codex through their adapters. What `start` hands
     /// back is then a lifeline process, not the agent (KT-927).
     acp: bool,
-    /// Whether a CLI agent runs with full access. A native ACP agent needs its
-    /// own full-access setting (an audit is no explicit choice); every other
-    /// agent keeps the audit's established full access.
+    /// Whether a CLI agent may run unconfined: never a native ACP agent (its
+    /// broker reach follows the level), otherwise the level of the audit's
+    /// origin, read again at each step.
     full_access: bool,
+    /// KT-2451 — the launch behind the audit: the agent whose bridge token
+    /// called the route. `None` for a human: the instance's level decides.
+    opener: Option<crate::db::trust::TrustOrigin>,
     /// The named connection the user picked for an HTTP agent (KT-980), with
     /// its resolved endpoint and key. `None` uses the provider's default slot.
     connection: Option<(
@@ -166,14 +169,14 @@ impl AuditAgentLauncher {
             route,
             crate::acp::AcpProductionRoute::NativeAcp | crate::acp::AcpProductionRoute::AdaptedAcp
         );
-        // A native agent's switch is its enable: an audit holds it to the broker's
-        // Standard reach (the launch makes the same choice without a decision).
+        // A native agent's switch is its enable: its reach is the broker's.
         let full_access = route != crate::acp::AcpProductionRoute::NativeAcp;
         Self {
             state: state.clone(),
             http,
             acp,
             full_access,
+            opener: None,
             connection: None,
             provenance: Default::default(),
             run_id: std::sync::OnceLock::new(),
@@ -194,20 +197,34 @@ impl AuditAgentLauncher {
         let _ = self.project_id.set(project_id.to_string());
     }
 
-    /// Launcher for one audit request. A named connection must exist and
-    /// target this agent; an HTTP agent's `Custom` target requires one.
+    /// Launcher for one audit request, held to `opener`'s level (`None`: a
+    /// human, the instance's). A named connection must exist and target this
+    /// agent; an HTTP agent's `Custom` target requires one.
     pub async fn for_request(
         state: &AppState,
         agent: &AgentType,
         connection_id: Option<&str>,
+        opener: Option<&crate::db::trust::TrustOrigin>,
     ) -> Result<Self, String> {
         let mut launcher = Self::new(state, agent).await;
+        launcher.opener = opener.cloned();
+        if launcher.http.is_none() {
+            launcher.full_access = launcher.runs_unconfined(agent).await;
+        }
         // Refused before the audit starts rather than at its first step.
         let enabled = !runner::requires_explicit_full_access(agent)
             || state.config.read().await.agents.native_enabled_for(agent);
         if !enabled {
             let language = state.config.read().await.language.clone();
             return Err(runner::native_full_access_refusal_in(agent, &language));
+        }
+        if launcher
+            .full_level_access(agent)
+            .await
+            .is_some_and(|access| access.confinement != crate::core::access::Confinement::None)
+        {
+            let language = state.config.read().await.language.clone();
+            return Err(runner::native_full_level_refusal_in(agent, &language));
         }
         let Some(id) =
             crate::http_transport::validate_connection_target(state, agent, connection_id).await?
@@ -310,6 +327,61 @@ impl AuditAgentLauncher {
         }
     }
 
+    /// KT-2451 — where an audit's level comes from: the opener's rooms or run,
+    /// and whether the opener names neither (held to Standard, as what it opens
+    /// is). A human's audit has the instance's level.
+    fn origin(&self) -> (crate::db::trust::TrustOrigin, bool) {
+        match &self.opener {
+            Some(opener) => (
+                opener.clone(),
+                opener.discussion_ids.is_empty() && opener.workflow_run_id.is_none(),
+            ),
+            None => (crate::db::trust::TrustOrigin::default(), false),
+        }
+    }
+
+    /// KT-2451 — whether a CLI agent (Claude Code, Codex) runs unconfined: at
+    /// the level of the audit's origin, like a workflow step. A failed read
+    /// confines it.
+    async fn runs_unconfined(&self, agent: &AgentType) -> bool {
+        let (origin, held) = self.origin();
+        if !self.full_access || held {
+            return false;
+        }
+        let switch = self.state.config.read().await.agents.full_access_for(agent);
+        let owned = agent.clone();
+        self.state
+            .db
+            .with_read_conn(move |conn| {
+                crate::core::access_launch::step_runs_unconfined(conn, &origin, &owned, switch)
+            })
+            .await
+            .unwrap_or(false)
+    }
+
+    /// KT-2451 — a native agent starts only at Accès complet: the level of the
+    /// audit's origin decides, read at each step.
+    async fn full_level_access(
+        &self,
+        agent: &AgentType,
+    ) -> Option<crate::core::access::EffectiveAccess> {
+        if !runner::runs_only_at_full_access(agent) {
+            return None;
+        }
+        let (origin, held) = self.origin();
+        let owned = agent.clone();
+        let full = !held
+            && self
+                .state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::core::access_launch::level_for(conn, &origin, &owned, false)
+                })
+                .await
+                .is_ok_and(|level| level.0 == crate::models::TrustLevel::Full);
+        crate::core::access_launch::native_step_access(agent, full)
+    }
+
     /// Spawn the agent of one step. `project_path` is the directory the pipeline
     /// resolved and validates; an HTTP agent's file tools are scoped to it and
     /// cannot leave it. `cancel` is honoured by an HTTP or ACP agent (see
@@ -329,10 +401,14 @@ impl AuditAgentLauncher {
         activity: Option<crate::agents::activity::AgentActivitySink>,
     ) -> Result<AgentProcess, String> {
         let Some(http) = &self.http else {
+            let access = self.full_level_access(agent_type).await;
+            // A level lowered during the run confines the next step.
+            let full_access = self.runs_unconfined(agent_type).await;
             return runner::start_agent_with_config(AgentStartConfig {
                 provenance: Some(self.provenance.clone()),
                 activity,
-                full_access: self.full_access,
+                full_access,
+                access: access.as_ref(),
                 tier,
                 // A CLI agent reaches the project through its own filesystem;
                 // native tools stay absent rather than inherited by omission.

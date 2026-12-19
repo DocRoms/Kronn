@@ -29,7 +29,7 @@ function refreshTarget(target: ModelCatalogView): Promise<ModelCatalogView> {
   return pending;
 }
 
-/** Cached options stay visible while stale CLI catalogues refresh, never per keystroke. */
+/** Cached options stay visible while stale CLI catalogues (and a named local Ollama) refresh, never per keystroke. */
 export function useModelCatalogSnapshot(open: boolean, runtimeTargets?: string[]) {
   const [catalog, setCatalog] = useState<ModelCatalogSnapshot | null>(null);
   const [catalogError, setCatalogError] = useState(false);
@@ -56,9 +56,12 @@ export function useModelCatalogSnapshot(open: boolean, runtimeTargets?: string[]
       setLoading(false);
       const selected: string[] | null = targetKey === '*' ? null : JSON.parse(targetKey);
       for (const target of snapshot.targets) {
+        // KT-2508 — the local Ollama list is cheap to read: a picker naming it refreshes it,
+        // or a seeded default nobody checked reads as installed. Remote catalogues stay out.
+        const localOllama = target.agent_type === 'Ollama' && !!selected?.includes(target.runtime_target_id);
         if ((!target.stale && target.live_refresh_ok)
           || !target.runtime_target_id.startsWith('agent:')
-          || ['Ollama', 'LiteLlm', 'Nvidia', 'Custom'].includes(target.agent_type)
+          || (['Ollama', 'LiteLlm', 'Nvidia', 'Custom'].includes(target.agent_type) && !localOllama)
           || modelRuntimeTargetId(target.agent_type) !== target.runtime_target_id
           || (selected && !selected.includes(target.runtime_target_id))) continue;
         void refreshTarget(target).then(view => {

@@ -17,7 +17,9 @@ import { ApiRequestError } from './lib/apiRequestError';
 import { armBootScreen } from './lib/bootScreen';
 import { legacyHashToPath } from './lib/legacyRoutes';
 import type { AppOutletContext } from './lib/appContext';
+import { InContainerContext } from './lib/hostContext';
 import './App.css';
+import { isStrongDeclined } from './lib/strongConfirm';
 
 const SetupWizard = lazy(() => import('./pages/SetupWizard').then(m => ({ default: m.SetupWizard })));
 
@@ -165,8 +167,9 @@ export function App() {
       setLoading(true);
       setupApi.getStatus().then(applySetupStatus).finally(() => setLoading(false));
     }).catch(e => {
-      // A failed reset opens the bell on it (the backend names what was not done).
-      setResetError(e instanceof Error ? e.message : String(e));
+      // A failed reset opens the bell on it (the backend names what was not done);
+      // a declined code reset nothing and reports nothing.
+      if (!isStrongDeclined(e)) setResetError(e instanceof Error ? e.message : String(e));
       fetchStatus(true);
     });
   }, [applySetupStatus, fetchStatus]);
@@ -207,5 +210,9 @@ export function App() {
   }
 
   // Setup complete → whatever the address names, with the means to start over.
-  return <Outlet context={outletContext} />;
+  return (
+    <InContainerContext.Provider value={inDocker}>
+      <Outlet context={outletContext} />
+    </InContainerContext.Provider>
+  );
 }

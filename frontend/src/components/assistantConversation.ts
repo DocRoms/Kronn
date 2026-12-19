@@ -1,4 +1,5 @@
 // Shared plumbing for the kept configuration-assistant conversations (KT-1111).
+import { useEffect, useState } from 'react';
 import { assistantConversations } from '../lib/api';
 import { parseKronnApply } from '../lib/kronnApply';
 import type {
@@ -12,6 +13,27 @@ export const ASSISTANT_CONVERSATIONS_CHANGED = 'kronn:assistant-conversations-ch
 
 export function notifyAssistantConversationsChanged(): void {
   window.dispatchEvent(new Event(ASSISTANT_CONVERSATIONS_CHANGED));
+}
+
+/** KT-2343 — the discussions that are custom-API helper conversations, kept
+ *  current as conversations are created or removed. */
+export function useCustomApiHelperIds(): ReadonlySet<string> {
+  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    let live = true;
+    const refresh = () => {
+      assistantConversations.list({ kind: 'custom_api' })
+        .then(rows => { if (live) setIds(new Set(rows.map(row => row.discussion_id))); })
+        .catch(e => console.warn('custom API helper conversations fetch failed', e));
+    };
+    refresh();
+    window.addEventListener(ASSISTANT_CONVERSATIONS_CHANGED, refresh);
+    return () => {
+      live = false;
+      window.removeEventListener(ASSISTANT_CONVERSATIONS_CHANGED, refresh);
+    };
+  }, []);
+  return ids;
 }
 
 export interface AssistantChatMessage {

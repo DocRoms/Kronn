@@ -323,6 +323,7 @@ pub fn reconcile_awaiting_agents(conn: &Connection) -> Result<Vec<String>> {
                 reply_to_message_id: None,
                 author_cli_ordinal: None,
                 session_continuity: None,
+                access: None,
                 kind: Default::default(),
             };
             // If the notice can't be persisted, KEEP awaiting_agent=1 so the
@@ -448,6 +449,7 @@ pub fn recover_partial_responses(conn: &Connection) -> Result<Vec<String>> {
             reply_to_message_id: trigger_message_id,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
         };
         let recovery_result = (|| -> Result<()> {
@@ -901,9 +903,226 @@ pub fn insert_discussion(conn: &Connection, disc: &Discussion) -> Result<()> {
     Ok(())
 }
 
+/// KT-2371 — how this side makes its copy of a discussion a contact shared:
+/// in this side's agent language, titled in its interface language, and with no
+/// agent of its own (a peer's message never starts one, KT-1242), so the
+/// operator can always type in it.
+#[derive(Debug, Clone)]
+pub struct MirrorSettings {
+    /// The language agents answer in here (`AppConfig::language`).
+    pub language: String,
+    /// The interface language (`AppConfig::ui_language`), for the title.
+    pub ui_language: String,
+    /// The name this side goes by with its contacts.
+    pub own_pseudo: String,
+}
+
+impl Default for MirrorSettings {
+    fn default() -> Self {
+        Self {
+            language: "en".into(),
+            ui_language: "en".into(),
+            own_pseudo: String::new(),
+        }
+    }
+}
+
+/// The longest title a copy takes from its sharer.
+pub const MIRROR_TITLE_MAX_CHARS: usize = 120;
+
+/// A character that changes how the text around it reads without showing
+/// itself: a control, a bidi embedding, override or isolate, a zero-width
+/// space or joiner, a direction mark.
+pub fn is_spoofing_char(c: char) -> bool {
+    c.is_control()
+        || ('\u{200B}'..='\u{200F}').contains(&c)
+        || ('\u{202A}'..='\u{202E}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c)
+}
+
+/// What a peer sent as a title or a name, fit to show: no control or
+/// invisible direction character, no surrounding blanks, and capped.
+pub fn peer_text(text: &str, max_chars: usize) -> String {
+    let clean: String = text
+        .chars()
+        .map(|c| if is_spoofing_char(c) { ' ' } else { c })
+        .collect();
+    let trimmed = clean.trim();
+    match trimmed.char_indices().nth(max_chars) {
+        Some((cut, _)) => format!("{}…", trimmed[..cut].trim_end()),
+        None => trimmed.to_owned(),
+    }
+}
+
+impl MirrorSettings {
+    pub fn of(config: &crate::models::AppConfig) -> Self {
+        Self {
+            language: config.language.clone(),
+            ui_language: config.ui_language.clone(),
+            // The name this side's invite code carries (`api::contacts::invite_pseudo`).
+            own_pseudo: config
+                .server
+                .pseudo
+                .clone()
+                .unwrap_or_else(|| "anonymous".into()),
+        }
+    }
+
+    /// The copy's title, in the interface language: the sharer's title and who
+    /// shared it. `from_pseudo` is the sharer as this side stored it. A chat
+    /// the sharer opened with this side reads from this side: « Chat — <sharer> »
+    /// (KT-2371). It is known by its `chat-` shared id, since the sharer titles
+    /// it with its own name for us (KT-2369); a 0.15.3 chat, by its title.
+    pub fn title(&self, shared_id: &str, title: &str, from_pseudo: &str) -> String {
+        let title = peer_text(title, MIRROR_TITLE_MAX_CHARS);
+        let from_pseudo = peer_text(from_pseudo, MIRROR_TITLE_MAX_CHARS);
+        let titled_for_us = !self.own_pseudo.is_empty()
+            && CHAT_TITLE_PREFIXES
+                .iter()
+                .any(|prefix| title == format!("{prefix}{}", self.own_pseudo));
+        if shared_id.starts_with("chat-") || titled_for_us {
+            return chat_title(&self.ui_language, &from_pseudo);
+        }
+        match self.ui_language.as_str() {
+            "fr" => format!("{title} (partagée par {from_pseudo})"),
+            "es" => format!("{title} (compartida por {from_pseudo})"),
+            "zh" => format!("{title}（由 {from_pseudo} 共享）"),
+            _ => format!("{title} (shared by {from_pseudo})"),
+        }
+    }
+}
+
+/// The title the interface gives a chat opened with a contact: this prefix and
+/// the contact's name (`DiscussionsPage` « Démarrer un chat »).
+pub const CHAT_TITLE_PREFIX: &str = "Chat — ";
+
+/// The chat title in each interface language (en, fr, es, zh).
+const CHAT_TITLE_PREFIXES: &[&str] = &[
+    CHAT_TITLE_PREFIX,
+    "Conversation — ",
+    "Conversación — ",
+    "聊天 — ",
+];
+
+/// The title of a chat with `pseudo`, in the interface language.
+pub fn chat_title(ui_language: &str, pseudo: &str) -> String {
+    let prefix = match ui_language {
+        "fr" => CHAT_TITLE_PREFIXES[1],
+        "es" => CHAT_TITLE_PREFIXES[2],
+        "zh" => CHAT_TITLE_PREFIXES[3],
+        _ => CHAT_TITLE_PREFIX,
+    };
+    format!("{prefix}{pseudo}")
+}
+
+/// KT-2369 — the author of a message the host of a copy relayed, when this side
+/// does not know it: the host's word, marked as relayed by `host`.
+pub fn relayed_author(ui_language: &str, author: &str, host: &str) -> String {
+    let author = match peer_text(author, crate::db::contacts::MAX_PSEUDO_CHARS) {
+        author if author.is_empty() => "?".to_owned(),
+        author => author,
+    };
+    match ui_language {
+        "es" => format!("{author} (vía {host})"),
+        "zh" => format!("{author}（经 {host} 转发）"),
+        _ => format!("{author} (via {host})"),
+    }
+}
+
+/// KT-2410 — only a chat created by the contact action carries this shared
+/// id on both sides. A room title is editable and is never proof of a chat.
+/// A chat Kronn 0.15.3 made has an ordinary shared id: the upgrade listed it
+/// once in `legacy_contact_chats` (migration 328). One hosted here still has
+/// no agent; a received copy never had that flag. One hosted here comes
+/// first, still titled as a chat (in any interface language) first, then the
+/// oldest: a room a contact shares later, whatever its id or title, never
+/// takes the place of a chat.
+pub fn existing_chat(conn: &Connection, contact_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM discussions
+         WHERE archived = 0
+           AND ((no_agent = 1 AND shared_id GLOB 'chat-*')
+                OR (id IN (SELECT discussion_id FROM legacy_contact_chats)
+                    AND (no_agent = 1 OR shared_host_contact_id IS NOT NULL)))
+           AND (shared_host_contact_id IS NULL OR shared_host_contact_id = ?1)
+           AND json_array_length(shared_with_json) = 1
+           AND json_extract(shared_with_json, '$[0]') = ?1
+         ORDER BY shared_host_contact_id IS NULL DESC,
+                  (shared_host_contact_id IS NULL AND EXISTS (SELECT 1 FROM json_each(?2)
+                      WHERE substr(title, 1, length(value)) = value)) DESC,
+                  created_at, id
+         LIMIT 1",
+            params![contact_id, serde_json::to_string(CHAT_TITLE_PREFIXES)?],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// KT-2371 — a chat with one contact, created already shared with it: the
+/// discussion, its members and its pending share are written together, so a
+/// refusal or a cancel leaves no discussion behind. `(id, shared_id)`.
+pub fn create_shared_chat(
+    conn: &Connection,
+    title: &str,
+    language: &str,
+    contact_id: &str,
+) -> Result<(String, String)> {
+    let tx = conn.unchecked_transaction()?;
+    let now = Utc::now();
+    let id = uuid::Uuid::new_v4().to_string();
+    let shared_id = format!("chat-{}", uuid::Uuid::new_v4());
+    let disc = Discussion {
+        connection_id: None,
+        awaiting_agent: false,
+        agent_running: false,
+        id: id.clone(),
+        project_id: None,
+        title: title.to_owned(),
+        agent: AgentType::ClaudeCode,
+        language: language.to_owned(),
+        participants: vec![],
+        messages: vec![],
+        message_count: 0,
+        non_system_message_count: 0,
+        skill_ids: vec![],
+        profile_ids: vec![],
+        directive_ids: vec![],
+        archived: false,
+        pinned: false,
+        workspace_mode: "Direct".into(),
+        workspace_path: None,
+        worktree_branch: None,
+        tier: ModelTier::Default,
+        model: None,
+        pin_first_message: false,
+        summary_cache: None,
+        summary_up_to_msg_idx: None,
+        summary_strategy: SummaryStrategy::OnDemand,
+        introspection_call_count: 0,
+        shared_id: None,
+        shared_with: vec![],
+        workflow_run_id: None,
+        test_mode_restore_branch: None,
+        test_mode_stash_ref: None,
+        created_at: now,
+        updated_at: now,
+    };
+    insert_discussion(&tx, &disc)?;
+    tx.execute(
+        "UPDATE discussions SET no_agent = 1 WHERE id = ?1",
+        params![id],
+    )?;
+    let members = [contact_id.to_owned()];
+    update_discussion_sharing(&tx, &id, &shared_id, &members)?;
+    update_share_pending(&tx, &id, &members, &[])?;
+    tx.commit()?;
+    Ok((id, shared_id))
+}
+
 /// Ensure a local mirror of a shared discussion exists, returning its LOCAL
 /// disc id (existing or freshly created). Idempotent on `shared_id`. The title
-/// is stored as `"<title> (shared by <from_pseudo>)"` to match the WS-invite
+/// names the sharer (`MirrorSettings::title`), the same on the WS-invite
 /// creation path (`api::ws::handle_discussion_invite`) so both routes converge
 /// on the same local representation.
 ///
@@ -918,6 +1137,7 @@ pub fn ensure_mirror_by_shared_id(
     shared_id: &str,
     title: &str,
     from_pseudo: &str,
+    settings: &MirrorSettings,
 ) -> Result<String> {
     if let Some(existing) = find_discussion_by_shared_id(conn, shared_id)? {
         return Ok(existing);
@@ -929,9 +1149,9 @@ pub fn ensure_mirror_by_shared_id(
         agent_running: false,
         id: uuid::Uuid::new_v4().to_string(),
         project_id: None,
-        title: format!("{title} (shared by {from_pseudo})"),
+        title: settings.title(shared_id, title, from_pseudo),
         agent: AgentType::ClaudeCode,
-        language: "fr".into(),
+        language: settings.language.clone(),
         participants: vec![],
         messages: vec![],
         message_count: 0,
@@ -959,9 +1179,23 @@ pub fn ensure_mirror_by_shared_id(
         created_at: now,
         updated_at: now,
     };
-    match insert_discussion(conn, &disc) {
-        Ok(()) => Ok(disc.id),
+    // The copy is never seen with an agent of its own: the row and its
+    // `no_agent` land together or not at all.
+    conn.execute_batch("SAVEPOINT kronn_mirror_insert")?;
+    let inserted = insert_discussion(conn, &disc).and_then(|()| {
+        conn.execute(
+            "UPDATE discussions SET no_agent = 1 WHERE id = ?1",
+            params![disc.id],
+        )?;
+        Ok(())
+    });
+    match inserted {
+        Ok(()) => {
+            conn.execute_batch("RELEASE kronn_mirror_insert")?;
+            Ok(disc.id)
+        }
         Err(e) => {
+            conn.execute_batch("ROLLBACK TO kronn_mirror_insert; RELEASE kronn_mirror_insert")?;
             // Lost a race with the WS invite (UNIQUE shared_id) — re-resolve.
             if let Some(existing) = find_discussion_by_shared_id(conn, shared_id)? {
                 Ok(existing)
@@ -1311,6 +1545,53 @@ pub enum InsertUserMessageOutcome {
         sort_order: i64,
     },
     PartialPending,
+    MessageIdConflict,
+}
+
+// Compare the durable projection. A retry of a turn that consumed a handoff
+// contains the user's text without the server-generated handoff marker.
+fn existing_user_turn(
+    conn: &Connection,
+    room: &str,
+    msg: &DiscussionMessage,
+) -> Result<Option<InsertUserMessageOutcome>> {
+    let existing = conn.query_row(
+        "SELECT channel, content, reply_to_message_id, sort_order, discussion_id = ?2 AND role = 'User'
+         FROM messages WHERE id = ?1",
+        params![msg.id, room],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, bool>(4)?,
+            ))
+        },
+    ).optional()?;
+    let Some((channel, saved, reply, sort_order, same_owner)) = existing else {
+        return Ok(None);
+    };
+    if !same_owner {
+        anyhow::bail!("message id already belongs to another message");
+    }
+    let text = crate::db::assistant_conversations::mask_for_discussion(conn, room, &msg.content)?;
+    let handoff_matches = channel == "main"
+        && saved
+            .strip_prefix("<!-- KRONN_AGENT_HANDOFF: ")
+            .and_then(|tail| tail.split_once(". Continue from the existing conversation context;"))
+            .and_then(|(names, _)| names.split_once(" -> "))
+            .is_some_and(|(from, to)| saved == content_with_agent_handoff(&text, from, to));
+    Ok(Some(
+        if channel == format_message_channel(msg.channel)
+            && reply == msg.reply_to_message_id
+            && (saved == text || handoff_matches)
+        {
+            InsertUserMessageOutcome::Duplicate { sort_order }
+        } else {
+            InsertUserMessageOutcome::MessageIdConflict
+        },
+    ))
 }
 
 pub fn insert_user_message_with_agent_handoff(
@@ -1331,7 +1612,7 @@ pub fn insert_user_message_with_agent_handoff(
         &targets,
         &[],
         false,
-        true,
+        FirstDispatch::Claim(None),
     )
 }
 
@@ -1344,6 +1625,10 @@ pub struct UserDispatchSpec<'a> {
     /// attempt is idempotent. `None` keeps the historical caller-scoped
     /// `peer:{msg}` scheme, so every non-orchestration caller stays unchanged.
     pub dedupe_key: Option<&'a str>,
+    /// KT-2512 — the connection this dispatch runs on, from the target that
+    /// produced it. A human turn (send, revise) reads it; a peer turn still
+    /// matches its dispatches to its targets in order (KT-2515).
+    pub connection_id: Option<&'a str>,
 }
 
 /// Same acceptance transaction as [`insert_user_message_with_agent_handoff`],
@@ -1367,6 +1652,7 @@ pub fn insert_user_message_with_dispatch(
         job_id: dispatch_job_id,
         agent_override,
         dedupe_key: None,
+        connection_id: None,
     }];
     insert_user_message_with_agent_handoff_inner(
         conn,
@@ -1375,7 +1661,7 @@ pub fn insert_user_message_with_dispatch(
         &targets,
         &dispatches,
         false,
-        true,
+        FirstDispatch::Claim(None),
     )
 }
 
@@ -1397,7 +1683,7 @@ pub fn insert_user_message_with_dispatches(
         targets,
         dispatches,
         native_fallback_candidate,
-        true,
+        FirstDispatch::Claim(None),
     )
 }
 
@@ -1420,7 +1706,7 @@ pub fn insert_user_message_with_pending_dispatches(
         targets,
         dispatches,
         native_fallback_candidate,
-        false,
+        FirstDispatch::Pending,
     )
 }
 
@@ -1510,26 +1796,8 @@ pub fn insert_note_message(
         anyhow::bail!("insert_note_message requires channel=note");
     }
     let transaction = conn.unchecked_transaction()?;
-    let existing = transaction
-        .query_row(
-            "SELECT discussion_id, role, channel, sort_order
-             FROM messages WHERE id = ?1",
-            [&msg.id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
-            },
-        )
-        .optional()?;
-    if let Some((existing_discussion_id, role, channel, sort_order)) = existing {
-        if existing_discussion_id == discussion_id && role == "User" && channel == "note" {
-            return Ok(InsertUserMessageOutcome::Duplicate { sort_order });
-        }
-        anyhow::bail!("message id already belongs to another message");
+    if let Some(result) = existing_user_turn(&transaction, discussion_id, msg)? {
+        return Ok(result);
     }
 
     let sort_order = insert_message(&transaction, discussion_id, msg)?;
@@ -1688,8 +1956,8 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
     let mut jobs = Vec::with_capacity(dispatches.len());
     if !dispatches.is_empty() {
         let empty_chain = Vec::new();
-        let mut claimed_target_positions = vec![false; targets.len()];
-        for dispatch in dispatches {
+        let connections = dispatch_connections(targets, dispatches);
+        for (dispatch, connection_id) in dispatches.iter().zip(connections) {
             // An explicit orchestration key wins; otherwise the historical
             // caller-scoped `peer:` scheme is preserved verbatim.
             let dedupe_key = match dispatch.dedupe_key {
@@ -1699,21 +1967,6 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
                     .map(|agent| format!("peer:{}:{}", msg.id, format_agent_type(agent)))
                     .unwrap_or_else(|| format!("peer:{}", msg.id)),
             };
-            let target_position = targets.iter().enumerate().position(|(index, target)| {
-                if claimed_target_positions[index] {
-                    return false;
-                }
-                match dispatch.agent_override {
-                    Some(agent) => {
-                        target.kind == MessageTargetKind::Agent && &target.agent_type == agent
-                    }
-                    None => target.kind == MessageTargetKind::DiscussionAgent,
-                }
-            });
-            let connection_id = target_position.and_then(|index| {
-                claimed_target_positions[index] = true;
-                targets[index].connection_id.as_deref()
-            });
             // KT-1539 — a burst of live appends wakes the room's agent once:
             // a wake-up already waiting for this responder absorbs this one.
             let job = super::agent_dispatch::enqueue_coalescing_peer_wake(
@@ -1737,6 +1990,52 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
         set_awaiting_agent(tx, discussion_id, true)?;
     }
     Ok((sort_order, jobs))
+}
+
+/// The connection of each peer dispatch, read from the turn's typed targets.
+/// Targets are claimed in order, so two `Custom` targets of one turn keep their
+/// own. A human turn's dispatch carries its connection instead (KT-2515 moves
+/// the peer turn to it).
+fn dispatch_connections<'t>(
+    targets: &'t [MessageTarget],
+    dispatches: &[UserDispatchSpec<'_>],
+) -> Vec<Option<&'t str>> {
+    let mut claimed = vec![false; targets.len()];
+    dispatches
+        .iter()
+        .map(|dispatch| {
+            let position = (0..targets.len()).find(|&index| {
+                let target = &targets[index];
+                !claimed[index]
+                    && match dispatch.agent_override {
+                        Some(agent) => {
+                            target.kind == MessageTargetKind::Agent && &target.agent_type == agent
+                        }
+                        None => target.kind == MessageTargetKind::DiscussionAgent,
+                    }
+            })?;
+            claimed[position] = true;
+            targets[position].connection_id.as_deref()
+        })
+        .collect()
+}
+
+/// KT-2512 — a human turn's dispatch runs on the connection it carries, never
+/// on one matched from the turn's targets. Returns the dedupe key
+/// (`{prefix}[:{agent}[:{connection}]]`), so two connection agents of one turn
+/// keep a job each, and that connection.
+fn human_turn_dispatch<'d>(
+    prefix: &str,
+    dispatch: &UserDispatchSpec<'d>,
+) -> (String, Option<&'d str>) {
+    let key = match (dispatch.agent_override, dispatch.connection_id) {
+        (None, _) => prefix.to_string(),
+        (Some(agent), None) => format!("{prefix}:{}", format_agent_type(agent)),
+        (Some(agent), Some(connection)) => {
+            format!("{prefix}:{}:{connection}", format_agent_type(agent))
+        }
+    };
+    (key, dispatch.connection_id)
 }
 
 fn insert_message_with_targets_dispatches_and_cli_author(
@@ -2229,6 +2528,33 @@ pub fn insert_native_agent_message_with_audit_documents(
     })
 }
 
+enum FirstDispatch<'a> {
+    Pending,
+    Claim(Option<&'a str>),
+}
+
+/// Claim a foreground turn under the same limits as the background scheduler.
+/// If all slots are busy, both the message and its pending job still commit.
+pub fn insert_user_message_with_dispatch_limits(
+    conn: &Connection,
+    discussion_id: &str,
+    msg: &DiscussionMessage,
+    targets: &[MessageTarget],
+    dispatches: &[UserDispatchSpec<'_>],
+    native_fallback_candidate: bool,
+    limits: &str,
+) -> Result<InsertUserMessageOutcome> {
+    insert_user_message_with_agent_handoff_inner(
+        conn,
+        discussion_id,
+        msg,
+        targets,
+        dispatches,
+        native_fallback_candidate,
+        FirstDispatch::Claim(Some(limits)),
+    )
+}
+
 fn insert_user_message_with_agent_handoff_inner(
     conn: &Connection,
     discussion_id: &str,
@@ -2236,28 +2562,12 @@ fn insert_user_message_with_agent_handoff_inner(
     targets: &[MessageTarget],
     dispatches: &[UserDispatchSpec<'_>],
     native_fallback_candidate: bool,
-    claim_first_dispatch: bool,
+    first_dispatch: FirstDispatch<'_>,
 ) -> Result<InsertUserMessageOutcome> {
     let tx = conn.unchecked_transaction()?;
 
-    let existing = tx
-        .query_row(
-            "SELECT discussion_id, role, sort_order FROM messages WHERE id = ?1",
-            [&msg.id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .optional()?;
-    if let Some((existing_discussion_id, role, sort_order)) = existing {
-        if existing_discussion_id == discussion_id && role == "User" {
-            return Ok(InsertUserMessageOutcome::Duplicate { sort_order });
-        }
-        anyhow::bail!("message id already belongs to another message");
+    if let Some(result) = existing_user_turn(&tx, discussion_id, msg)? {
+        return Ok(result);
     }
 
     let handoff = tx
@@ -2305,12 +2615,10 @@ fn insert_user_message_with_agent_handoff_inner(
     )?;
     let dispatch_job = if !dispatches.is_empty() {
         let empty_chain = Vec::new();
+        let prefix = format!("message:{}", stored.id);
         for dispatch in dispatches {
-            let dedupe_key = dispatch
-                .agent_override
-                .map(|agent| format!("message:{}:{}", stored.id, format_agent_type(agent)))
-                .unwrap_or_else(|| format!("message:{}", stored.id));
-            super::agent_dispatch::enqueue(
+            let (dedupe_key, connection_id) = human_turn_dispatch(&prefix, dispatch);
+            super::agent_dispatch::enqueue_with_connection(
                 &tx,
                 super::agent_dispatch::NewAgentDispatchJob {
                     id: dispatch.job_id,
@@ -2324,11 +2632,13 @@ fn insert_user_message_with_agent_handoff_inner(
                     group_id: None,
                     group_concurrency_limit: None,
                 },
+                connection_id,
             )?;
         }
         set_awaiting_agent(&tx, discussion_id, true)?;
-        if claim_first_dispatch {
-            super::agent_dispatch::claim(&tx, dispatches[0].job_id)?.map(Box::new)
+        if let FirstDispatch::Claim(limits) = first_dispatch {
+            super::agent_dispatch::claim_with_limits(&tx, dispatches[0].job_id, limits)?
+                .map(Box::new)
         } else {
             None
         }
@@ -2582,6 +2892,23 @@ fn resolve_message_kind(stored: Option<String>, id: &str) -> crate::models::Mess
     crate::models::MessageKind::resolve(stored.as_deref(), id)
 }
 
+/// KT-2526 — the access record a turn's launch stored, as its badge reads it.
+/// An unreadable one is unknown: the UI then shows the room's level.
+fn parse_message_access(raw: Option<String>) -> Option<MessageAccess> {
+    #[derive(serde::Deserialize)]
+    struct Stored {
+        level: TrustLevel,
+        #[serde(default)]
+        origin: String,
+    }
+    let stored: Stored = serde_json::from_str(&raw?).ok()?;
+    // `EffectiveAccess::record` marks a level the old switch set, as the room view's `migrated`.
+    Some(MessageAccess {
+        level: stored.level,
+        migrated: stored.origin.ends_with("+migrated"),
+    })
+}
+
 /// An unreadable value is unknown, never a reason to drop the message.
 fn parse_session_continuity(raw: Option<String>) -> Option<crate::models::SessionContinuity> {
     raw.and_then(|value| serde_json::from_str(&value).ok())
@@ -2651,6 +2978,7 @@ fn list_all_messages(
                     .unwrap_or(false),
                 author_cli_ordinal: row.get::<_, Option<i64>>(17).unwrap_or(None),
                 session_continuity: parse_session_continuity(row.get(18)?),
+                access: None,
                 kind,
             },
         ))
@@ -2693,7 +3021,7 @@ pub fn list_messages(conn: &Connection, discussion_id: &str) -> Result<Vec<Discu
                         SELECT 1 FROM workflow_step_room_sessions step_session
                          WHERE step_session.session_pk = mca.cli_session_id
                     )) AS author_cli_ordinal,
-                session_continuity, kind
+                session_continuity, kind, access
          FROM messages WHERE discussion_id = ?1
          ORDER BY sort_order, timestamp"
     )?;
@@ -2742,6 +3070,7 @@ pub fn list_messages(conn: &Connection, discussion_id: &str) -> Result<Vec<Discu
                     .unwrap_or(false),
                 author_cli_ordinal: row.get::<_, Option<i64>>(20).unwrap_or(None),
                 session_continuity: parse_session_continuity(row.get(21)?),
+                access: parse_message_access(row.get(23).unwrap_or(None)),
                 kind,
             })
         })?
@@ -2785,6 +3114,7 @@ pub fn list_notes(
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
+                    access: None,
                     kind: Default::default(),
                     id: row.get(1)?,
                     role: parse_role(&role),
@@ -2853,7 +3183,9 @@ pub fn list_shared_sync_points(conn: &Connection) -> Result<Vec<(String, i64)>> 
         Ok((shared_id, max_ts))
     })?;
     let mut out = Vec::new();
-    for r in rows.filter_map(|r| r.ok()) {
+    // A row that cannot be read fails the list: a catch-up never skips one.
+    for r in rows {
+        let r = r?;
         let since =
             r.1.map(parse_dt)
                 .map(|dt| dt.timestamp_millis())
@@ -2935,7 +3267,7 @@ pub fn insert_message(
             || msg.content.contains("kronn-question"))
     {
         conn.execute_batch("SAVEPOINT insert_message_h")?;
-        return match insert_message_inner(conn, discussion_id, msg) {
+        return match insert_message_inner(conn, discussion_id, msg, true) {
             Ok(order) => {
                 conn.execute_batch("RELEASE insert_message_h")?;
                 Ok(order)
@@ -2947,7 +3279,67 @@ pub fn insert_message(
             }
         };
     }
-    insert_message_inner(conn, discussion_id, msg)
+    insert_message_inner(conn, discussion_id, msg, true)
+}
+
+/// KT-2369 — a message a contact's Kronn delivered. Stored as it reads, but
+/// never taken for this side's agent: no proposal, action, question or
+/// ingestion hook comes from it, whatever role it carries.
+pub fn insert_peer_message(
+    conn: &Connection,
+    discussion_id: &str,
+    msg: &DiscussionMessage,
+) -> Result<i64> {
+    insert_message_inner(conn, discussion_id, msg, false)
+}
+
+/// KT-2369 — one message as a reload shows it.
+pub struct StoredMessage {
+    pub role: MessageRole,
+    pub channel: crate::models::MessageChannel,
+    pub content: String,
+    pub agent_type: Option<AgentType>,
+    pub timestamp_ms: i64,
+    pub author_pseudo: Option<String>,
+    pub author_avatar_email: Option<String>,
+    pub reply_to_message_id: Option<String>,
+}
+
+pub fn stored_message(conn: &Connection, message_id: &str) -> Result<Option<StoredMessage>> {
+    Ok(conn
+        .query_row(
+            "SELECT role, channel, content, agent_type, timestamp, author_pseudo,
+                    author_avatar_email, reply_to_message_id
+             FROM messages WHERE id = ?1",
+            params![message_id],
+            |row| {
+                Ok(StoredMessage {
+                    role: parse_role(&row.get::<_, String>(0)?),
+                    channel: parse_message_channel(&row.get::<_, String>(1)?),
+                    content: row.get(2)?,
+                    agent_type: row
+                        .get::<_, Option<String>>(3)?
+                        .and_then(|agent| parse_agent_type(&agent).ok()),
+                    timestamp_ms: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(4)?)
+                        .map(|at| at.timestamp_millis())
+                        .unwrap_or_default(),
+                    author_pseudo: row.get(5)?,
+                    author_avatar_email: row.get(6)?,
+                    reply_to_message_id: row.get(7)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// KT-2369 — whether an id was ever used in this database, live or deleted.
+pub fn message_id_known(conn: &Connection, message_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)
+             OR EXISTS(SELECT 1 FROM message_tombstones WHERE id = ?1)",
+        params![message_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// KT-1656 — what an agent wrote is stored masked: a worker that prints a
@@ -2971,6 +3363,7 @@ fn insert_message_inner(
     conn: &Connection,
     discussion_id: &str,
     msg: &DiscussionMessage,
+    agent_side: bool,
 ) -> Result<i64> {
     let next_order: i64 = conn.query_row(
         "UPDATE discussions
@@ -3038,7 +3431,8 @@ fn insert_message_inner(
     // 0.9.2-H — persist any `kronn-plan-action` proposals this Agent message
     // carries, in THIS transaction, so a proposal exists iff its message does.
     // Idempotent (deterministic IDs + INSERT OR IGNORE); no-op without a fence.
-    if matches!(msg.channel, crate::models::MessageChannel::Main)
+    if agent_side
+        && matches!(msg.channel, crate::models::MessageChannel::Main)
         && matches!(msg.role, crate::models::MessageRole::Agent)
     {
         super::planning_proposals::ingest_message_proposals(
@@ -3055,7 +3449,7 @@ fn insert_message_inner(
 
     // KT-1247 — a message from the worker is activity: it pushes the silent-
     // worker clock of the execution that owns this room.
-    if matches!(msg.role, crate::models::MessageRole::Agent) {
+    if agent_side && matches!(msg.role, crate::models::MessageRole::Agent) {
         let _ = super::execution_activity::note_room_activity(conn, discussion_id);
     }
 
@@ -3312,10 +3706,164 @@ pub fn shared_member(conn: &Connection, shared_id: &str, contact_id: &str) -> Re
     Ok(false)
 }
 
+/// KT-2369 — the origin of a shared discussion's message written before origins
+/// were recorded (migration 322): nobody revises it, and it is not shown as a
+/// contact's.
+pub const UNKNOWN_ORIGIN: &str = "unknown-origin";
+
+/// KT-2369 — record the contact a federated message was delivered by.
+pub fn set_message_origin(conn: &Connection, message_id: &str, contact_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE messages SET origin_contact_id = ?1 WHERE id = ?2",
+        params![contact_id, message_id],
+    )?;
+    Ok(())
+}
+
+/// KT-2369 — the contact that delivered `message_id` of `discussion_id`: None
+/// when the message is not in that discussion, Some(None) when it was written
+/// on this instance.
+pub fn message_origin(
+    conn: &Connection,
+    discussion_id: &str,
+    message_id: &str,
+) -> Result<Option<Option<String>>> {
+    Ok(conn
+        .query_row(
+            "SELECT origin_contact_id FROM messages WHERE id = ?1 AND discussion_id = ?2",
+            params![message_id, discussion_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?)
+}
+
+/// KT-2369 — the messages of `discussion_id` a contact delivered, with their
+/// author's pseudo.
+pub fn list_peer_message_authors(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    // KT-2369 — the name this side stored when it took the message in (a relayed
+    // author is marked so), never the one the frame claimed.
+    let mut stmt = conn.prepare(
+        "SELECT m.id, COALESCE(NULLIF(m.author_pseudo, ''), c.pseudo, '?') FROM messages m
+         LEFT JOIN contacts c ON c.id = m.origin_contact_id
+         WHERE m.discussion_id = ?1 AND m.origin_contact_id IS NOT NULL
+           AND m.origin_contact_id != 'unknown-origin'",
+    )?;
+    let rows = stmt.query_map(params![discussion_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// KT-2369 — the messages of `discussion_id` its host relayed for another
+/// member, with the host's name: stored under a name other than the host's own
+/// (`relayed_author` never gives it).
+pub fn list_relayed_messages(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.id, c.pseudo FROM messages m
+         JOIN discussions d ON d.id = m.discussion_id
+         JOIN contacts c ON c.id = m.origin_contact_id
+         WHERE m.discussion_id = ?1 AND d.shared_host_contact_id = m.origin_contact_id
+           AND COALESCE(m.author_pseudo, '') != c.pseudo",
+    )?;
+    let rows = stmt.query_map(params![discussion_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// KT-2369 — the messages of `discussion_id` older than 0.15.4 in a shared
+/// discussion: who wrote them cannot be told, so none is edited.
+pub fn list_unknown_origin_messages(conn: &Connection, discussion_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM messages WHERE discussion_id = ?1 AND origin_contact_id = ?2")?;
+    let rows = stmt.query_map(params![discussion_id, UNKNOWN_ORIGIN], |row| {
+        row.get::<_, String>(0)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// KT-2369 — note that `message_id` did not reach `contact_id`, and why
+/// (KT-2409); true the first time, and the one time a stated reason replaces
+/// the default `not_member`. Never back, so a contact cannot toggle it.
+pub fn record_undelivered(
+    conn: &Connection,
+    message_id: &str,
+    contact_id: &str,
+    pseudo: &str,
+    reason: crate::models::DeliveryRefusal,
+) -> Result<bool> {
+    let written = conn.execute(
+        "INSERT INTO message_undelivered (message_id, contact_id, pseudo, created_at, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (message_id, contact_id)
+         DO UPDATE SET reason = excluded.reason
+         WHERE reason = 'not_member' AND excluded.reason != 'not_member'",
+        params![
+            message_id,
+            contact_id,
+            pseudo,
+            Utc::now().to_rfc3339(),
+            reason.as_str()
+        ],
+    )?;
+    Ok(written > 0)
+}
+
+/// KT-2409 — among the members each message of `discussion_id` did not reach,
+/// those that gave `reason`.
+pub fn list_refused_for(
+    conn: &Connection,
+    discussion_id: &str,
+    reason: crate::models::DeliveryRefusal,
+) -> Result<std::collections::HashMap<String, Vec<String>>> {
+    let mut stmt = conn.prepare(
+        "SELECT u.message_id, u.pseudo FROM message_undelivered u
+         JOIN messages m ON m.id = u.message_id
+         WHERE m.discussion_id = ?1 AND u.reason = ?2 ORDER BY u.created_at, u.pseudo",
+    )?;
+    let rows = stmt.query_map(params![discussion_id, reason.as_str()], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut refused = std::collections::HashMap::<String, Vec<String>>::new();
+    for row in rows {
+        let (message_id, pseudo) = row?;
+        refused.entry(message_id).or_default().push(pseudo);
+    }
+    Ok(refused)
+}
+
+/// KT-2369 — the members each message of `discussion_id` did not reach.
+pub fn list_undelivered(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<std::collections::HashMap<String, Vec<String>>> {
+    let mut stmt = conn.prepare(
+        "SELECT u.message_id, u.pseudo FROM message_undelivered u
+         JOIN messages m ON m.id = u.message_id
+         WHERE m.discussion_id = ?1 ORDER BY u.created_at, u.pseudo",
+    )?;
+    let rows = stmt.query_map(params![discussion_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut undelivered = std::collections::HashMap::<String, Vec<String>>::new();
+    for row in rows {
+        let (message_id, pseudo) = row?;
+        undelivered.entry(message_id).or_default().push(pseudo);
+    }
+    Ok(undelivered)
+}
+
 /// Create the mirror of a shared discussion with its host as only member.
-/// An existing mirror keeps its members, except a mirror created before
-/// membership was recorded (empty list) when `adopt_unbound` is set: the
-/// operator joined it explicitly through that host.
+/// An existing row is never taken for that host's copy unless it is one:
+/// a row this instance hosts, or a copy received from another contact, is
+/// refused when `adopt_unbound` is set (an explicit join through that host),
+/// and kept as it is otherwise. A copy of that same host that lost its member
+/// list gets it back.
 pub fn ensure_mirror_with_host(
     conn: &Connection,
     shared_id: &str,
@@ -3323,20 +3871,150 @@ pub fn ensure_mirror_with_host(
     from_pseudo: &str,
     host_contact_id: &str,
     adopt_unbound: bool,
+    settings: &MirrorSettings,
 ) -> Result<String> {
-    let existing = find_discussion_by_shared_id(conn, shared_id)?;
-    let disc_id = ensure_mirror_by_shared_id(conn, shared_id, title, from_pseudo)?;
-    let unbound = match &existing {
-        None => true,
-        Some(_) => {
-            adopt_unbound
-                && get_discussion(conn, &disc_id)?.is_some_and(|d| d.shared_with.is_empty())
+    if let Some(disc_id) = find_discussion_by_shared_id(conn, shared_id)? {
+        if adopt_unbound {
+            // KT-2369 — a remote join never widens a share: only a copy of this
+            // very host is bound, and only to it.
+            if shared_host(conn, &disc_id)?.as_deref() != Some(host_contact_id) {
+                anyhow::bail!(NOT_A_COPY_OF_THIS_HOST);
+            }
+            if get_discussion(conn, &disc_id)?.is_some_and(|d| d.shared_with.is_empty()) {
+                update_discussion_sharing(
+                    conn,
+                    &disc_id,
+                    shared_id,
+                    &[host_contact_id.to_owned()],
+                )?;
+            }
         }
-    };
-    if unbound {
-        update_discussion_sharing(conn, &disc_id, shared_id, &[host_contact_id.to_owned()])?;
+        return Ok(disc_id);
     }
+    let disc_id = ensure_mirror_by_shared_id(conn, shared_id, title, from_pseudo, settings)?;
+    update_discussion_sharing(conn, &disc_id, shared_id, &[host_contact_id.to_owned()])?;
+    conn.execute(
+        "UPDATE discussions SET shared_host_contact_id = ?1 WHERE id = ?2",
+        params![host_contact_id, disc_id],
+    )?;
     Ok(disc_id)
+}
+
+/// What a join reads when the discussion it names is hosted here, or is a
+/// copy received from another contact.
+pub const NOT_A_COPY_OF_THIS_HOST: &str =
+    "This discussion is not a copy received from that contact: it is not joined through it";
+
+/// KT-2369 — the host of a copy made before Kronn recorded hosts (migration
+/// 323), when its title did not tell which contact it came from. Such a copy
+/// is neither shared further nor announced.
+pub const HOST_UNKNOWN: &str = "host-unknown";
+
+/// KT-2401 — the members a discussion hosted here was shared with that have
+/// not received it yet.
+pub fn share_pending(conn: &Connection, discussion_id: &str) -> Result<Vec<String>> {
+    let json: Option<String> = conn
+        .query_row(
+            "SELECT share_pending_json FROM discussions WHERE id = ?1",
+            params![discussion_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(json
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
+
+/// KT-2401 — add members a share has not reached yet, and drop those it reached
+/// or that left.
+pub fn update_share_pending(
+    conn: &Connection,
+    discussion_id: &str,
+    add: &[String],
+    remove: &[String],
+) -> Result<()> {
+    let mut pending = share_pending(conn, discussion_id)?;
+    for member in add {
+        if !pending.contains(member) {
+            pending.push(member.clone());
+        }
+    }
+    pending.retain(|member| !remove.contains(member));
+    conn.execute(
+        "UPDATE discussions SET share_pending_json = ?1 WHERE id = ?2",
+        params![serde_json::to_string(&pending)?, discussion_id],
+    )?;
+    for member in add {
+        let dropped = trim_pending_shares(conn, member, MAX_PENDING_SHARES)?;
+        if dropped > 0 {
+            tracing::warn!(
+                dropped,
+                "Oldest pending shares dropped at the per-contact limit"
+            );
+        }
+    }
+    Ok(())
+}
+
+const MAX_PENDING_SHARES: i64 = 100;
+
+/// Drop the oldest entries, or all entries when a contact goes away.
+/// Removing one member preserves the others waiting on the same discussion.
+pub(super) fn trim_pending_shares(conn: &Connection, contact_id: &str, keep: i64) -> Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM discussions
+         WHERE share_pending_json != '[]'
+           AND EXISTS (SELECT 1 FROM json_each(share_pending_json) WHERE value = ?1)
+         ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?2",
+    )?;
+    let ids = stmt
+        .query_map(params![contact_id, keep], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let remove = [contact_id.to_owned()];
+    for id in &ids {
+        update_share_pending(conn, id, &[], &remove)?;
+    }
+    Ok(ids.len())
+}
+
+/// KT-2401 — return only the most recent pending shares, even for an old
+/// database with a backlog above the current limit.
+pub fn pending_shares_for(conn: &Connection, contact_id: &str) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT shared_id, title FROM discussions
+         WHERE shared_id IS NOT NULL AND shared_host_contact_id IS NULL
+           AND share_pending_json != '[]'
+           AND EXISTS (SELECT 1 FROM json_each(share_pending_json) WHERE value = ?1)
+           AND EXISTS (SELECT 1 FROM json_each(shared_with_json) WHERE value = ?1)
+         ORDER BY updated_at DESC, rowid DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![contact_id, MAX_PENDING_SHARES], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    // Keep the newest entries at the cap, then deliver them oldest first.
+    let mut pending = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    pending.reverse();
+    Ok(pending)
+}
+
+/// KT-2401 — the share of `shared_id` reached `contact_id`.
+pub fn share_delivered(conn: &Connection, shared_id: &str, contact_id: &str) -> Result<()> {
+    if let Some(discussion_id) = find_discussion_by_shared_id(conn, shared_id)? {
+        update_share_pending(conn, &discussion_id, &[], &[contact_id.to_owned()])?;
+    }
+    Ok(())
+}
+
+/// KT-2371 — the contact a discussion was received from, if it is a copy.
+pub fn shared_host(conn: &Connection, discussion_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT shared_host_contact_id FROM discussions WHERE id = ?1",
+            params![discussion_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 /// Update shared_id and shared_with for a discussion.
@@ -3616,6 +4294,14 @@ pub fn revise_message_with_dispatch(
     conn: &Connection,
     request: ReviseMessageParams<'_>,
 ) -> std::result::Result<ReviseMessageOutcome, ReviseMessageError> {
+    revise_message_with_dispatch_limits(conn, request, None)
+}
+
+pub fn revise_message_with_dispatch_limits(
+    conn: &Connection,
+    request: ReviseMessageParams<'_>,
+    limits: Option<&str>,
+) -> std::result::Result<ReviseMessageOutcome, ReviseMessageError> {
     let masked = crate::db::assistant_conversations::mask_for_discussion(
         conn,
         request.discussion_id,
@@ -3766,18 +4452,10 @@ pub fn revise_message_with_dispatch(
         .map_err(anyhow::Error::from)?;
     let mut claimed_dispatch = None;
     let dispatch_job_id = if !request.dispatches.is_empty() {
+        let prefix = format!("revision:{}", request.idempotency_key);
         for dispatch in request.dispatches {
-            let dedupe_key = dispatch
-                .agent_override
-                .map(|agent| {
-                    format!(
-                        "revision:{}:{}",
-                        request.idempotency_key,
-                        format_agent_type(agent)
-                    )
-                })
-                .unwrap_or_else(|| format!("revision:{}", request.idempotency_key));
-            crate::db::agent_dispatch::enqueue(
+            let (dedupe_key, connection_id) = human_turn_dispatch(&prefix, dispatch);
+            crate::db::agent_dispatch::enqueue_with_connection(
                 &transaction,
                 crate::db::agent_dispatch::NewAgentDispatchJob {
                     id: dispatch.job_id,
@@ -3791,10 +4469,14 @@ pub fn revise_message_with_dispatch(
                     group_id: None,
                     group_concurrency_limit: None,
                 },
+                connection_id,
             )?;
         }
-        claimed_dispatch =
-            crate::db::agent_dispatch::claim(&transaction, request.dispatches[0].job_id)?;
+        claimed_dispatch = crate::db::agent_dispatch::claim_with_limits(
+            &transaction,
+            request.dispatches[0].job_id,
+            limits,
+        )?;
         let still_awaiting = crate::db::agent_dispatch::has_active_for_discussion(
             &transaction,
             request.discussion_id,
@@ -3881,6 +4563,7 @@ pub fn revise_message_with_dispatch(
 pub fn apply_remote_message_revision(
     conn: &Connection,
     event: &MessageRevisionEvent,
+    from_contact: &str,
 ) -> Result<bool> {
     let legacy_targets = event
         .target_agent
@@ -3888,13 +4571,17 @@ pub fn apply_remote_message_revision(
         .cloned()
         .map(MessageTarget::agent)
         .collect::<Vec<_>>();
-    apply_remote_message_revision_with_targets(conn, event, &legacy_targets)
+    apply_remote_message_revision_with_targets(conn, event, &legacy_targets, from_contact)
 }
 
+/// Apply a revision `from_contact` made of a message it delivered. The replies
+/// it drops after that message are its own only (KT-2369): a reply written
+/// here, or delivered by another member, stays.
 pub fn apply_remote_message_revision_with_targets(
     conn: &Connection,
     event: &MessageRevisionEvent,
     targets: &[MessageTarget],
+    from_contact: &str,
 ) -> Result<bool> {
     let mut masked = event.clone();
     masked.content = crate::db::assistant_conversations::mask_for_discussion(
@@ -3963,19 +4650,20 @@ pub fn apply_remote_message_revision_with_targets(
                 agent_dispatch_job_id, ?3, ?4
          FROM messages
          WHERE discussion_id = ?1 AND sort_order > ?2
-           AND role IN ('Agent', 'System')",
+           AND role IN ('Agent', 'System') AND origin_contact_id = ?5",
             params![
                 event.discussion_id,
                 target_sort_order,
                 event.id,
                 event.revision,
+                from_contact,
             ],
         )?;
         transaction.execute(
             "DELETE FROM messages
          WHERE discussion_id = ?1 AND sort_order > ?2
-           AND role IN ('Agent', 'System')",
-            params![event.discussion_id, target_sort_order],
+           AND role IN ('Agent', 'System') AND origin_contact_id = ?3",
+            params![event.discussion_id, target_sort_order, from_contact],
         )?;
         transaction.execute(
             "UPDATE messages SET content = ?1, timestamp = ?2

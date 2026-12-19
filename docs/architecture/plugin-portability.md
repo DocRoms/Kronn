@@ -110,14 +110,14 @@ the with/without-values flag, but no value, passphrase or payload.
 
 The audit and import ledger are introduced by migration 094.
 
-[src: file: backend/src/api/plugin_portability.rs:262-302#plugin_value_descriptors]
-[src: file: backend/src/api/plugin_portability.rs:345-380#build_preview]
-[src: file: backend/src/api/plugin_portability.rs:405-541#record_event]
-[src: file: backend/src/api/plugin_portability.rs:669-801#current_registry_server]
-[src: file: backend/src/api/plugin_portability.rs:879-1062#import_payload]
+[src: file: backend/src/api/plugin_portability.rs:270-310#plugin_value_descriptors]
+[src: file: backend/src/api/plugin_portability.rs:354-389#build_preview]
+[src: file: backend/src/api/plugin_portability.rs:414-550#record_event]
+[src: file: backend/src/api/plugin_portability.rs:688-820#current_registry_server]
+[src: file: backend/src/api/plugin_portability.rs:948-1190#import_payload]
 [src: file: backend/src/db/sql/094_plugin_bundle_audit.sql:1-24#plugin_bundle_events]
-[src: file: frontend/src/components/PluginPortabilityModal.tsx:72-80#scopeFor]
-[src: file: frontend/src/components/PluginPortabilityModal.tsx:84-87#supportsHostSync]
-[src: file: frontend/src/components/PluginPortabilityModal.tsx:238-260#saveImportScopes]
-[src: file: frontend/src/components/PluginPortabilityModal.tsx:262-299#handleClose]
+[src: file: frontend/src/components/PluginPortabilityModal.tsx:89-97#scopeFor]
+[src: file: frontend/src/components/PluginPortabilityModal.tsx:103-106#supportsHostSync]
+[src: file: frontend/src/components/PluginPortabilityModal.tsx:272-292#saveImportScopes]
+[src: file: frontend/src/components/PluginPortabilityModal.tsx:294-329#handleClose]
 [src: file: frontend/src/components/plugins/PluginScopeEditor.tsx:38-176#PluginScopeEditor]

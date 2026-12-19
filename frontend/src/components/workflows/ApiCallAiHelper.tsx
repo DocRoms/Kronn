@@ -26,6 +26,7 @@ import {
   buildContextBlock,
 } from './apiCallAiHelperUtils';
 import { parseKronnApply } from '../../lib/kronnApply';
+import { launchRefusal } from '../../lib/agentLaunch';
 import { KronnApplyNotice } from '../KronnApplyNotice';
 
 type Translator = (key: string, ...args: (string | number)[]) => string;
@@ -362,7 +363,7 @@ export function ApiCallAiHelper({
     } catch (e) {
       if (session !== sessionRef.current) return;
       console.error('[ApiCallAiHelper] startWithAgent failed:', e);
-      setError(String(e));
+      setError(launchRefusal(t, e) ?? String(e));
     }
   }, [projectId, selectedServer, step, stepKey, lastTestResponse, lastTestError, t, configLanguage, agentLocale, agentT, ownerId, onConversationStarted, beginSession, formSecrets]);
 

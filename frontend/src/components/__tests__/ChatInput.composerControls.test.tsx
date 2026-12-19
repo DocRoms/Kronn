@@ -196,6 +196,43 @@ describe('Mention', () => {
   });
 });
 
+// KT-2451 — a native agent is never run confined: not enabled it says where to
+// enable it, enabled below Accès complet it is refused.
+describe('the debate warning', () => {
+  it('words each held-back agent by why it is held back', async () => {
+    const agent = (agent_type: string) => ({ agent_type, installed: true, runtime_available: false, enabled: true }) as AgentDetection;
+    await mount({
+      agents: ['ClaudeCode', 'Codex', 'OpenCode', 'GeminiCli'].map(agent),
+      isAgentRestricted: type => type !== 'ClaudeCode',
+      requiresEnable: type => type === 'OpenCode',
+    });
+    fireEvent.click(moreItem('disc.more.debate')!);
+    const warning = document.querySelector('.disc-debate-popover .disc-restricted-warn-text')?.textContent ?? '';
+    expect(warning).toContain('serverReason.fullAccessRequired(OpenCode|');
+    expect(warning).toContain('access.restricted.nativeRefused(Gemini CLI)');
+    expect(warning).toContain('access.restricted.debate');
+    expect(warning).not.toContain('Gemini CLI|');
+  });
+
+  it('says Codex under Docker runs unconfined below Accès complet, and nothing at Accès complet', async () => {
+    const agent = (agent_type: string) => ({ agent_type, installed: true, runtime_available: false, enabled: true }) as AgentDetection;
+    await mount({
+      agents: ['ClaudeCode', 'Codex'].map(agent),
+      isAgentRestricted: () => false,
+      codexUnconfinedInContainer: true,
+    });
+    fireEvent.click(moreItem('disc.more.debate')!);
+    const warning = document.querySelector('.disc-debate-popover .disc-restricted-warn-text')?.textContent ?? '';
+    expect(warning).toContain('access.restricted.codexContainer');
+    expect(warning).not.toContain('access.restricted.debate');
+    cleanup();
+
+    await mount({ agents: ['ClaudeCode', 'Codex'].map(agent), isAgentRestricted: () => false });
+    fireEvent.click(moreItem('disc.more.debate')!);
+    expect(document.querySelector('.disc-debate-popover .disc-restricted-warn-text')).toBeNull();
+  });
+});
+
 describe('the composer at 400 px', () => {
   const css = cssText(join(__dirname, '..', '..', 'pages', 'DiscussionsPage.css'));
   // Every 639 px block of the page stylesheet, joined.

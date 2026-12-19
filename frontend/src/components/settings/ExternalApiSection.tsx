@@ -33,6 +33,7 @@ import { MediaReferenceSettings } from './MediaReferenceSettings';
 import {
   AlertTriangle,
   Check,
+  Circle,
   Key,
   Link2,
   Loader2,
@@ -46,6 +47,8 @@ import {
   X,
 } from 'lucide-react';
 import { ToolsSwitch } from './ToolsSwitch';
+import { Tabs } from '../ui/Tabs';
+import { externalAgentColor } from '../../lib/externalAgentIdentity';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { CardHeader } from '../ui/CardHeader';
@@ -54,8 +57,10 @@ import { StatusBadge } from '../ui/StatusBadge';
 import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 import { useT } from '../../lib/I18nContext';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface ExternalApiSectionProps {
+  revealConnection?: { id: string } | null;
   t: (key: string, ...args: (string | number)[]) => string;
   toast: ToastFn;
   modelCostSuffix?: (model: string) => string;
@@ -115,7 +120,7 @@ function emptyForm(): FormState {
   return {
     display_name: '',
     mention_alias: '',
-    endpoint: '',
+    endpoint: PRESET_ENDPOINTS.lite_llm,
     origin_preset: 'lite_llm',
     economy_model: '',
     default_model: '',
@@ -633,13 +638,25 @@ function ConnectionForm({
   );
 }
 
-export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChanged, modelsBlock }: ExternalApiSectionProps) {
+export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix, onModelTiersChanged, modelsBlock }: ExternalApiSectionProps) {
   const { tp } = useT();
   const [connections, setConnections] = useState<ExternalApiConnectionView[] | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const cardCatalog = useModelCatalogSnapshot(true);
   const savingModelRef = useRef(false);
   const [savingModel, setSavingModel] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [lastTarget, setLastTarget] = useState<typeof revealConnection>(null);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  if (revealConnection && revealConnection !== lastTarget) {
+    setLastTarget(revealConnection);
+    setSelected(revealConnection.id);
+  }
+  useEffect(() => {
+    if (revealConnection) sectionRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  }, [revealConnection]);
+  const active = selected && (selected === 'add' || connections?.some(c => c.id === selected))
+    ? selected : connections?.[0]?.id ?? 'add';
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const editedTarget = editingId ? `http:${editingId}` : null;
@@ -813,54 +830,72 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
     void load();
   }, [load]);
 
-  const startAdd = () => {
-    invalidateDraftTest();
-    setEditingId(null);
-    setForm(emptyForm());
-    // Seed the default preset's endpoint so the field is never blank on open.
-    setForm(prev => ({ ...prev, endpoint: PRESET_ENDPOINTS[prev.origin_preset] }));
-    setAdding(true);
+  // The form and its test result belong to one draft. Browsing another tab
+  // keeps both intact. Only starting a different draft can replace them.
+  const canReplaceDraft = () => {
+    const original = connections?.find(c => c.id === editingId);
+    const initial = original ? formFromConnection(original) : emptyForm();
+    if ((Object.keys(initial) as (keyof FormState)[]).every(key => initial[key] === form[key])) return true;
+    return confirm({
+      title: t('config.extApi.discardDraft'), confirmLabel: t('config.extApi.discard'),
+    });
   };
 
-  const startEdit = (c: ExternalApiConnectionView) => {
+  const selectTab = async (id: string) => {
+    if (submitting) return;
+    if (id === 'add' && !adding) {
+      if (editingId && !(await canReplaceDraft())) return;
+      invalidateDraftTest();
+      setEditingId(null);
+      setForm(emptyForm());
+      setAdding(true);
+    }
+    setSelected(id);
+  };
+
+  const startEdit = async (c: ExternalApiConnectionView) => {
+    if (submitting || ((adding || editingId) && !(await canReplaceDraft()))) return;
     invalidateDraftTest();
     invalidateSavedTests();
     setAdding(false);
+    setSelected(c.id);
     setEditingId(c.id);
     setForm(formFromConnection(c));
   };
 
   const cancel = () => {
     invalidateDraftTest();
+    if (active === 'add') setSelected(null);
     setAdding(false);
     setEditingId(null);
+    setForm(emptyForm());
   };
 
   /** Save; when the proxy refuses a tier model, keep it only on confirmation (KT-957). */
   const saveConfirmingRefusals = async (
-    send: (payload: UpsertExternalApiConnection) => Promise<unknown>,
-  ): Promise<boolean> => {
+    send: (payload: UpsertExternalApiConnection) => Promise<ExternalApiConnectionView>,
+  ): Promise<ExternalApiConnectionView | null> => {
     const payload = toPayload(form);
     try {
-      await send(payload);
-      return true;
+      return await send(payload);
     } catch (e) {
       if (!(e instanceof ApiRequestError && e.code === 'unreachable_model')) throw e;
       if (!(await confirm({
         title: t('common.save'), message: t('config.extApi.unreachableConfirm', e.message), confirmLabel: t('common.save'), tone: 'primary',
-      }))) return false;
-      await send({ ...payload, confirm_unreachable_models: true });
-      return true;
+      }))) return null;
+      return send({ ...payload, confirm_unreachable_models: true });
     }
   };
 
   const submitCreate = async () => {
     setSubmitting(true);
     try {
-      if (!(await saveConfirmingRefusals(payload => externalApi.create(payload)))) return;
+      const created = await saveConfirmingRefusals(payload => externalApi.create(payload));
+      if (!created) return;
       onModelTiersChanged?.();
       toast(t('config.saved'), 'success');
       cancel();
+      setSelected(created.id);
       await load();
     } catch (e) {
       toast(t('common.actionFailed', userError(e)), 'error');
@@ -878,6 +913,7 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
       cancel();
       await load();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       toast(t('common.actionFailed', userError(e)), 'error');
     } finally {
       setSubmitting(false);
@@ -891,6 +927,7 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
       await externalApi.remove(c.id);
       await load();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       toast(t('common.actionFailed', userError(e)), 'error');
     }
   };
@@ -915,7 +952,7 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
       onModelTiersChanged?.();
       window.dispatchEvent(new Event('kronn:connections-changed'));
     } catch (error) {
-      toast(t('common.actionFailed', userError(error)), 'error');
+      if (!isStrongDeclined(error)) toast(t('common.actionFailed', userError(error)), 'error');
     } finally {
       savingModelRef.current = false;
       setSavingModel(null);
@@ -1055,8 +1092,136 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
     );
   };
 
+  const renderConnection = (c: ExternalApiConnectionView) => {
+    return editingId === c.id ? (
+      <ConnectionForm
+        key={c.id}
+        t={t}
+        form={form}
+        setForm={updater => setForm(updater)}
+        onSubmit={() => void submitEdit(c.id)}
+        onCancel={cancel}
+        submitting={submitting}
+        testResult={testResult}
+        testing={testing}
+        sweepProgress={sweepProgress}
+        onTest={() => void testConnection()}
+        onConnectionChange={changeConnection}
+        modelCostSuffix={modelCostSuffix}
+        title={c.display_name}
+        storedCredential={c.has_credential}
+        onRevealStored={() => externalApi.reveal(c.id)}
+        savedModels={editedModels}
+      />
+    ) : (
+      <div
+        key={c.id}
+        className="set-ext-api-conn"
+        data-testid="ext-api-connection"
+        data-connection-id={c.id}
+        data-preset={c.origin_preset}
+        role="group"
+        aria-label={c.display_name}
+      >
+        {/* KT-1925 (owner) — title, status, ONE action (Test), the rest in « … ». */}
+        <CardHeader
+          className="set-ext-api-conn-head"
+          level={4}
+          leading={<span className="set-ext-api-conn-icon" aria-hidden="true"><Server size={16} /></span>}
+          title={c.display_name}
+          meta={<span className="set-ext-api-conn-preset">{presetLabel(c.origin_preset)}</span>}
+          status={<>
+            <span
+              className="set-ext-api-conn-cred"
+              data-has-credential={c.has_credential}
+              data-key-required={!c.has_credential && presetRequiresKey(c.origin_preset)}
+              data-testid={`ext-api-cred-${c.id}`}
+            >
+              <StatusBadge
+                tone={c.has_credential ? 'success' : presetRequiresKey(c.origin_preset) ? 'warning' : 'neutral'}
+                icon={c.has_credential ? <Check size={11} /> : <Key size={11} />}
+              >
+                {t(c.has_credential
+                  ? 'config.extApi.keyConfigured'
+                  : presetRequiresKey(c.origin_preset)
+                    ? 'config.extApi.keyRequired'
+                    : 'config.extApi.keyOptionalStatus')}
+              </StatusBadge>
+            </span>
+            {c.tools_enabled === false ? (
+              <span title={t('agents.toolsHint')} data-testid={`ext-api-tools-off-${c.id}`}>
+                <StatusBadge tone="warning" icon={<Wrench size={10} />}>{t('agents.toolsOff')}</StatusBadge>
+              </span>
+            ) : null}
+          </>}
+          description={<span className="set-ext-api-conn-alias">@{c.mention_alias}</span>}
+          actions={<>
+            <IconButton
+              size="sm"
+              variant="neutral"
+              disabled={!endpointForConnection(c) || testingSavedId === c.id}
+              onClick={() => void testSavedConnection(c)}
+              label={t('config.extApi.testConnection')}
+              icon={testingSavedId === c.id ? <Loader2 size={11} className="spin" /> : <PlugZap size={11} />}
+              data-testid={`ext-api-test-saved-${c.id}`}
+            />
+            <Menu
+              label={t('settings.cardActions', c.display_name)}
+              size="sm"
+              triggerTestId={`ext-api-menu-${c.id}`}
+              items={[{ id: 'edit', label: t('config.extApi.editConnection'), icon: <Pencil size={14} />, onSelect: () => startEdit(c), testId: `ext-api-edit-${c.id}` }]}
+              destructiveItem={{ id: 'delete', label: t('common.delete'), icon: <Trash2 size={14} />, onSelect: () => void remove(c), testId: `ext-api-delete-${c.id}` }}
+            />
+          </>}
+        />
+        {renderTiers(c)}
+        {endpointForConnection(c) && (
+          <div className="set-ext-api-conn-endpoint-row">
+            <Link2 size={13} aria-hidden="true" />
+            <span>
+              <small>{t('liteLlm.endpointLabel')}</small>
+              <code className="set-ext-api-conn-endpoint" title={endpointForConnection(c) ?? undefined}>
+                {endpointForConnection(c)}
+              </code>
+            </span>
+          </div>
+        )}
+        {testingSavedId === c.id && c.origin_preset === 'lite_llm' ? (
+          <p className="set-hint" data-testid={`ext-api-saved-progress-${c.id}`} role="status">
+            {sweepProgress?.total
+              ? t('config.extApi.testingProgress', sweepProgress.done, sweepProgress.total)
+              : t('config.extApi.testingAllModels')}
+          </p>
+        ) : null}
+        {savedTests[c.id] ? (
+          <p className="set-hint" data-testid={`ext-api-saved-test-result-${c.id}`} data-status={savedTests[c.id]?.status}>
+            {savedTests[c.id]?.status === 'billing_error' ? t('config.extApi.billingError') : savedTests[c.id]?.hint ?? (
+              savedTests[c.id]?.models.length
+                ? tp('config.extApi.modelsLoaded', savedTests[c.id]?.models.length ?? 0)
+                : t('config.extApi.noModels')
+            )}
+          </p>
+        ) : null}
+        {savedTests[c.id]?.model_checks?.length ? (() => {
+          const sweep = modelSweepCounts(savedTests[c.id]?.model_checks);
+          return (
+            <p className="set-hint" data-testid={`ext-api-saved-model-sweep-${c.id}`} data-refused={sweep.refused}>
+              {t('config.extApi.modelSweep', tp('config.extApi.modelSweep.n0', sweep.called), tp('config.extApi.modelSweep.n1', sweep.answered), tp('config.extApi.modelSweep.n2', sweep.refused))}
+            </p>
+          );
+        })() : null}
+        {savedTests[c.id]?.ok && savedTests[c.id]?.models.length ? (
+          <div className="set-ext-api-conn-models" data-testid={`ext-api-saved-models-${c.id}`}>
+            {savedTests[c.id]?.models.map(model => <code key={model}>{model}</code>)}
+          </div>
+        ) : null}
+
+      </div>
+    );
+  };
+
   return (
-    <div className="set-ext-api-section" data-testid="external-api-section">
+    <div ref={sectionRef} className="set-ext-api-section" data-testid="external-api-section">
       {confirmDialog}
       <div className="set-external-api-heading">
         <span className="set-external-api-heading-icon" aria-hidden="true"><PlugZap size={17} /></span>
@@ -1075,165 +1240,51 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
         </div>
       ) : (
         <div className="set-ext-api-list" data-testid="ext-api-connections">
-          {connections.length === 0 && !adding && (
-            <p className="set-hint set-ext-api-empty" data-testid="ext-api-empty">
-              {t('config.extApi.noConnections')}
-            </p>
-          )}
-
-          {connections.map(c =>
-            editingId === c.id ? (
-              <ConnectionForm
-                key={c.id}
-                t={t}
-                form={form}
-                setForm={updater => setForm(updater)}
-                onSubmit={() => void submitEdit(c.id)}
-                onCancel={cancel}
-                submitting={submitting}
-                testResult={testResult}
-                testing={testing}
-                sweepProgress={sweepProgress}
-                onTest={() => void testConnection()}
-                onConnectionChange={changeConnection}
-                modelCostSuffix={modelCostSuffix}
-                title={c.display_name}
-                storedCredential={c.has_credential}
-                onRevealStored={() => externalApi.reveal(c.id)}
-                savedModels={editedModels}
-              />
-            ) : (
-              <div
-                key={c.id}
-                className="set-ext-api-conn"
-                data-testid="ext-api-connection"
-                data-connection-id={c.id}
-                data-preset={c.origin_preset}
-                role="group"
-                aria-label={c.display_name}
-              >
-                {/* KT-1925 (owner) — title, status, ONE action (Test), the rest in « … ». */}
-                <CardHeader
-                  className="set-ext-api-conn-head"
-                  level={4}
-                  leading={<span className="set-ext-api-conn-icon" aria-hidden="true"><Server size={16} /></span>}
-                  title={c.display_name}
-                  meta={<span className="set-ext-api-conn-preset">{presetLabel(c.origin_preset)}</span>}
-                  status={<>
-                    <span
-                      className="set-ext-api-conn-cred"
-                      data-has-credential={c.has_credential}
-                      data-key-required={!c.has_credential && presetRequiresKey(c.origin_preset)}
-                      data-testid={`ext-api-cred-${c.id}`}
-                    >
-                      <StatusBadge
-                        tone={c.has_credential ? 'success' : presetRequiresKey(c.origin_preset) ? 'warning' : 'neutral'}
-                        icon={c.has_credential ? <Check size={11} /> : <Key size={11} />}
-                      >
-                        {t(c.has_credential
-                          ? 'config.extApi.keyConfigured'
-                          : presetRequiresKey(c.origin_preset)
-                            ? 'config.extApi.keyRequired'
-                            : 'config.extApi.keyOptionalStatus')}
-                      </StatusBadge>
-                    </span>
-                    {c.tools_enabled === false ? (
-                      <span title={t('agents.toolsHint')} data-testid={`ext-api-tools-off-${c.id}`}>
-                        <StatusBadge tone="warning" icon={<Wrench size={10} />}>{t('agents.toolsOff')}</StatusBadge>
-                      </span>
-                    ) : null}
-                  </>}
-                  description={<span className="set-ext-api-conn-alias">@{c.mention_alias}</span>}
-                  actions={<>
-                    <IconButton
-                      size="sm"
-                      variant="neutral"
-                      disabled={!endpointForConnection(c) || testingSavedId === c.id}
-                      onClick={() => void testSavedConnection(c)}
-                      label={t('config.extApi.testConnection')}
-                      icon={testingSavedId === c.id ? <Loader2 size={11} className="spin" /> : <PlugZap size={11} />}
-                      data-testid={`ext-api-test-saved-${c.id}`}
-                    />
-                    <Menu
-                      label={t('settings.cardActions', c.display_name)}
-                      size="sm"
-                      triggerTestId={`ext-api-menu-${c.id}`}
-                      items={[{ id: 'edit', label: t('config.extApi.editConnection'), icon: <Pencil size={14} />, onSelect: () => startEdit(c), testId: `ext-api-edit-${c.id}` }]}
-                      destructiveItem={{ id: 'delete', label: t('common.delete'), icon: <Trash2 size={14} />, onSelect: () => void remove(c), testId: `ext-api-delete-${c.id}` }}
-                    />
-                  </>}
-                />
-                {renderTiers(c)}
-                {endpointForConnection(c) && (
-                  <div className="set-ext-api-conn-endpoint-row">
-                    <Link2 size={13} aria-hidden="true" />
-                    <span>
-                      <small>{t('liteLlm.endpointLabel')}</small>
-                      <code className="set-ext-api-conn-endpoint" title={endpointForConnection(c) ?? undefined}>
-                        {endpointForConnection(c)}
-                      </code>
-                    </span>
-                  </div>
-                )}
-                {testingSavedId === c.id && c.origin_preset === 'lite_llm' ? (
-                  <p className="set-hint" data-testid={`ext-api-saved-progress-${c.id}`} role="status">
-                    {sweepProgress?.total
-                      ? t('config.extApi.testingProgress', sweepProgress.done, sweepProgress.total)
-                      : t('config.extApi.testingAllModels')}
-                  </p>
-                ) : null}
-                {savedTests[c.id] ? (
-                  <p className="set-hint" data-testid={`ext-api-saved-test-result-${c.id}`} data-status={savedTests[c.id]?.status}>
-                    {savedTests[c.id]?.status === 'billing_error' ? t('config.extApi.billingError') : savedTests[c.id]?.hint ?? (
-                      savedTests[c.id]?.models.length
-                        ? tp('config.extApi.modelsLoaded', savedTests[c.id]?.models.length ?? 0)
-                        : t('config.extApi.noModels')
-                    )}
-                  </p>
-                ) : null}
-                {savedTests[c.id]?.model_checks?.length ? (() => {
-                  const sweep = modelSweepCounts(savedTests[c.id]?.model_checks);
-                  return (
-                    <p className="set-hint" data-testid={`ext-api-saved-model-sweep-${c.id}`} data-refused={sweep.refused}>
-                      {t('config.extApi.modelSweep', tp('config.extApi.modelSweep.n0', sweep.called), tp('config.extApi.modelSweep.n1', sweep.answered), tp('config.extApi.modelSweep.n2', sweep.refused))}
-                    </p>
-                  );
-                })() : null}
-                {savedTests[c.id]?.ok && savedTests[c.id]?.models.length ? (
-                  <div className="set-ext-api-conn-models" data-testid={`ext-api-saved-models-${c.id}`}>
-                    {savedTests[c.id]?.models.map(model => <code key={model}>{model}</code>)}
-                  </div>
-                ) : null}
-
-              </div>
-            ),
-          )}
-
-          {adding ? (
-            <ConnectionForm
-              t={t}
-              form={form}
-              setForm={updater => setForm(updater)}
-              onSubmit={() => void submitCreate()}
-              onCancel={cancel}
-              submitting={submitting}
-              testResult={testResult}
-              testing={testing}
-              sweepProgress={sweepProgress}
-              onTest={() => void testConnection()}
-              onConnectionChange={changeConnection}
-              modelCostSuffix={modelCostSuffix}
-              title={t('config.extApi.addConnection')}
-            />
+          {connections.length === 0 && !adding ? (
+            <div className="set-ext-api-empty" data-testid="ext-api-empty">
+              <p>{t('config.extApi.noConnections')}</p>
+              <Button icon={<Plus size={14} />} onClick={() => void selectTab('add')} data-testid="ext-api-add-connection">
+                {t('config.extApi.addConnection')}
+              </Button>
+            </div>
           ) : (
-            <Button
-              className="set-ext-api-add"
-              onClick={startAdd}
-              data-testid="ext-api-add-connection"
-              icon={<Plus size={15} />}
-            >
-              {t('config.extApi.addConnection')}
-            </Button>
+            <Tabs
+              label={t('config.externalApiTitle')}
+              className="set-agent-tabs"
+              value={active}
+              onChange={id => void selectTab(id)}
+              keepMounted
+              tabs={[
+                ...connections.map(c => ({
+                  id: c.id,
+                  label: c.display_name,
+                  icon: <Circle size={10} stroke="none" fill={externalAgentColor(c.mention_alias) ?? 'var(--kr-info)'} />,
+                  panel: renderConnection(c),
+                })),
+                {
+                  id: 'add',
+                  label: <span data-testid="ext-api-add-connection">{t('common.add')}</span>,
+                  icon: <Plus size={14} />,
+                  panel: adding && (
+                    <ConnectionForm
+                      t={t}
+                      form={form}
+                      setForm={updater => setForm(updater)}
+                      onSubmit={() => void submitCreate()}
+                      onCancel={cancel}
+                      submitting={submitting}
+                      testResult={testResult}
+                      testing={testing}
+                      sweepProgress={sweepProgress}
+                      onTest={() => void testConnection()}
+                      onConnectionChange={changeConnection}
+                      modelCostSuffix={modelCostSuffix}
+                      title={t('config.extApi.addConnection')}
+                    />
+                  ),
+                },
+              ]}
+            />
           )}
         </div>
       )}

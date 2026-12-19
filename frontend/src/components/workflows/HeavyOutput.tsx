@@ -3,12 +3,13 @@
 // source weighs, so the heavy one is obvious.
 import { AlertTriangle } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
-import { formatBytes } from '../../lib/live-page-weight';
+import { useFormatBytes } from '../../hooks/useFormatBytes';
 import type { SourceWeight } from '../../lib/heavyOutput';
 
 /** The chip on a step row: the size of an output above the threshold. */
 export function HeavyOutputBadge({ bytes }: { bytes: number }) {
   const { t } = useT();
+  const formatBytes = useFormatBytes();
   const size = formatBytes(bytes);
   return (
     <span
@@ -30,6 +31,7 @@ export function HeavyOutputNotice({ stepName, bytes, sources }: {
   sources: SourceWeight[];
 }) {
   const { t } = useT();
+  const formatBytes = useFormatBytes();
   const ranked = [...sources].sort((a, b) => b.bytes - a.bytes);
   return (
     <div className="wf-heavy-output" data-testid="wf-heavy-output" role="note">
@@ -55,6 +57,7 @@ export function HeavyOutputNotice({ stepName, bytes, sources }: {
 /** What each source of a CollectApiData step weighs, whether or not the step is heavy. */
 export function SourceWeights({ sources }: { sources: SourceWeight[] }) {
   const { t } = useT();
+  const formatBytes = useFormatBytes();
   if (sources.length === 0) return null;
   return (
     <div className="flex-row gap-4 text-xs text-faint" data-testid="wf-source-weights">

@@ -137,6 +137,13 @@ export function navigateAppTab(path: string): void {
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
+/** Open an address of this app. A standalone Page (a wall screen, a mosaic)
+ *  keeps running: the address opens in a new tab. */
+export function openInApp(path: string): void {
+  if (isStandalonePath(window.location.pathname)) window.open(path, '_blank', 'noopener,noreferrer');
+  else navigateAppTab(path);
+}
+
 /**
  * Open the allowed-sites settings for a blocked origin. Inside the app the
  * current tab navigates; a standalone Page (a wall screen, a mosaic) keeps

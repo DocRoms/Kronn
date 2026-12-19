@@ -410,7 +410,9 @@ esac
                                         .to_string_lossy()
                                         .into_owned()
                                 )
-                                .chain(kronn::core::vault_guard::claude_sandbox_deny_read())
+                                .chain(
+                                    kronn::core::vault_guard::claude_sandbox_deny_read().unwrap()
+                                )
                                 .collect::<Vec<_>>()),
                             "linked repo must be unwritable by subprocesses",
                         );

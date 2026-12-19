@@ -4311,7 +4311,7 @@ fn a_long_failure_output_keeps_its_head_and_its_tail() {
 #[test]
 fn a_failure_output_is_redacted_before_it_reaches_the_room() {
     let mut output = String::from(
-        "PDOException: postgres://app:Sup3rS3cretPw@db.internal:5432/kronn refused\n\
+        "PDOException: postgres://app:Sup3rS3cretPw@db.example.test:5432/kronn refused\n\
              Authorization: Bearer abc123def456ghi789jkl\n",
     );
     output.push_str(&"#1 /app/vendor/doctrine/Connection.php\n".repeat(300));
@@ -4684,19 +4684,19 @@ fn host_sandbox_that_applies() -> Option<crate::core::task_worker_sandbox::Mecha
         Mechanism::Bubblewrap => command.args(["--ro-bind", "/", "/", "true"]),
     };
     let applies = command.output().is_ok_and(|output| output.status.success());
-    if !applies {
-        eprintln!("skipped: the OS sandbox cannot be applied from this process");
-    }
     applies.then_some(mechanism)
 }
 
 /// KT-1268 — the validation of a worker's tree runs under the lane's
 /// sandbox: its build script writes inside the lane, cannot write outside
-/// it, cannot reach a loopback service.
+/// it, cannot reach a loopback service. A host that cannot apply the
+/// sandbox skips it, and fails it under `KRONN_TEST_REAL_SANDBOX=1`
+/// (KT-2274).
 #[tokio::test]
 async fn validation_of_a_worker_tree_runs_under_the_lane_sandbox() {
     let Some(mechanism) = host_sandbox_that_applies() else {
-        return;
+        let missing = "the OS sandbox cannot be applied from this process";
+        return crate::core::cmd::skip_without_real_sandbox(missing);
     };
     let repo = tempfile::tempdir().unwrap().keep().canonicalize().unwrap();
     let worktree = repo
@@ -4997,6 +4997,7 @@ async fn observability_is_bounded_correlated_and_redacted() {
 /// The whole saga on a real repo: the child does work, the parent moves on, and
 /// the integration has to reconcile the two without ever rewriting the parent.
 #[tokio::test]
+#[serial_test::parallel]
 async fn integrates_an_approved_execution_by_fast_forward() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -5372,6 +5373,7 @@ async fn a_tag_named_like_the_target_branch_never_stands_for_it() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn refused_integration_on_a_doubly_checked_out_target_is_held_and_announced() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -5485,6 +5487,7 @@ async fn refused_integration_on_a_doubly_checked_out_target_is_held_and_announce
 /// leaves the checkout untouched; the next attempt, once the run is over,
 /// advances the same worktree.
 #[tokio::test]
+#[serial_test::parallel]
 async fn integration_into_a_worktree_a_run_is_using_waits_for_the_run_to_finish() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -5796,6 +5799,7 @@ async fn integrate_around_a_concurrent_landing(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
 async fn an_integration_landing_during_another_ones_validation_makes_it_rebuild() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -5861,6 +5865,7 @@ async fn an_integration_landing_during_another_ones_validation_makes_it_rebuild(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
 async fn a_conflict_with_what_landed_meanwhile_goes_back_to_the_worker() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -5897,6 +5902,7 @@ async fn a_conflict_with_what_landed_meanwhile_goes_back_to_the_worker() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_target_that_keeps_moving_parks_the_integration_then_resumes() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -6123,6 +6129,7 @@ async fn assert_apply_refusal_parks_and_resumes(case: ApplyRefusal) {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn every_refused_apply_parks_blocked_with_a_code_and_resumes() {
     for case in [
         ApplyRefusal::DirtyTarget,
@@ -6133,6 +6140,7 @@ async fn every_refused_apply_parks_blocked_with_a_code_and_resumes() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_refusal_between_anchor_and_apply_is_interrupted_with_a_rebuild_decision() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -6196,6 +6204,7 @@ async fn a_refusal_between_anchor_and_apply_is_interrupted_with_a_rebuild_decisi
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_backup_ref_refusal_holds_the_approval_before_the_anchor() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -6247,6 +6256,7 @@ async fn a_backup_ref_refusal_holds_the_approval_before_the_anchor() {
 /// The live shape of a stuck row: `Applying`, its candidate built on a tip the
 /// target has since left, no process driving it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_orphaned_apply_on_a_moved_target_is_rebuilt_at_boot() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -6417,16 +6427,19 @@ async fn assert_pinned_target_checkout_integration(main_dirty: bool) {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn pinned_target_checkout_does_not_advance_another_clean_branch() {
     assert_pinned_target_checkout_integration(false).await;
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn pinned_target_checkout_ignores_unrelated_project_modifications() {
     assert_pinned_target_checkout_integration(true).await;
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn pinned_target_checkout_resumes_after_boot_and_public_apply_block() {
     for boot in [true, false] {
         let repo = init_repo();
@@ -6654,6 +6667,7 @@ async fn pin_unchecked_out_target(db: &Database, repo: &Path, execution: &TaskEx
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_integrates_by_compare_and_swap_without_touching_a_checkout() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -7053,6 +7067,7 @@ async fn the_sweep_fetches_origin_to_see_a_merge_made_on_the_remote() {
 /// into a feature branch that the default branch now holds; landing on a
 /// feature branch does not.
 #[tokio::test]
+#[serial_test::parallel]
 async fn landing_on_the_default_branch_sweeps_the_awaiting_tasks_a_feature_landing_does_not() {
     for into_default in [true, false] {
         let repo = init_repo();
@@ -7200,6 +7215,7 @@ async fn a_task_awaiting_its_merge_no_longer_blocks_the_next_launch() {
 /// KT-1519: a campaign whose last task is integrated into a feature branch
 /// completes (that task awaits its merge, nothing is left to run).
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_campaign_completes_when_its_tasks_are_integrated_awaiting_their_merge() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -7261,6 +7277,7 @@ async fn a_campaign_completes_when_its_tasks_are_integrated_awaiting_their_merge
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_that_moves_during_validation_is_rebuilt_never_overwritten() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -7311,6 +7328,7 @@ async fn an_unchecked_out_target_that_moves_during_validation_is_rebuilt_never_o
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_resumes_an_armed_apply_after_boot_or_a_block() {
     for boot in [true, false] {
         let repo = init_repo();
@@ -7352,6 +7370,7 @@ async fn an_unchecked_out_target_resumes_an_armed_apply_after_boot_or_a_block() 
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_that_moved_is_rebuilt_on_recovery_not_parked() {
     for boot in [true, false] {
         let repo = init_repo();
@@ -7393,6 +7412,7 @@ async fn an_unchecked_out_target_that_moved_is_rebuilt_on_recovery_not_parked() 
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_that_already_holds_the_candidate_closes_idempotently() {
     for boot in [true, false] {
         let repo = init_repo();
@@ -7559,6 +7579,7 @@ fn every_kept_recovery_decision_is_one_resume_accepts() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn interrupted_apply_already_landed_resumes_to_done_without_replaying_git() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -7607,6 +7628,7 @@ async fn interrupted_apply_already_landed_resumes_to_done_without_replaying_git(
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn stale_run_validations_decision_on_an_applying_interruption_is_rederived() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -7645,6 +7667,7 @@ async fn stale_run_validations_decision_on_an_applying_interruption_is_rederived
 
 // KT-801 — the multi-thread flavour mirrors the production runtime.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
 async fn a_slow_validation_replayed_after_a_restart_does_not_delay_health() {
     use tower::ServiceExt;
     let repo = init_repo();
@@ -7866,6 +7889,7 @@ async fn kt2225_validation_runs(
 /// timeout) while a validation runs: the request future is dropped, yet the
 /// gate's result is recorded, the next gate runs and the row reaches `Done`.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_resume_whose_request_is_dropped_mid_validation_still_runs_the_next_gate() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -7938,6 +7962,7 @@ async fn recovery_view_of(
 /// KT-2225 DoD 1 — `/resume` answers once the resume is accepted, not when its
 /// validations end; the running resume keeps its slot until it does.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_resume_answers_at_once_and_its_integration_goes_on() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -8188,6 +8213,7 @@ async fn a_background_resume_that_fails_after_the_window_is_reported() {
 /// without a restart: the status stops calling it in progress, the sweep (or the
 /// resume itself) interrupts it with its decision, and the resume completes it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_integration_whose_driver_is_gone_becomes_resumable_without_a_restart() {
     for via_sweep in [true, false] {
         let repo = init_repo();
@@ -8323,6 +8349,7 @@ async fn a_worker_interrupted_by_a_restart_is_woken_before_serving() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn dirty_apply_block_resumes_after_the_parent_is_cleaned() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -8653,6 +8680,100 @@ async fn principal_resume_refuses_non_recoverable_execution_state() {
 }
 
 #[tokio::test]
+async fn http_merge_conflict_waits_for_a_git_capable_worker_without_dispatching() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, child) = approved_execution_with_commit(
+        &db,
+        repo.path(),
+        "http-conflict",
+        "README.md",
+        "worker version",
+        vec![],
+    )
+    .await;
+    let id = execution.id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET worker_agent_type='Ollama',
+             worker_target_kind='discussion_agent' WHERE id=?1",
+            [id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    std::fs::write(repo.path().join("README.md"), "parent version").unwrap();
+    assert!(git(repo.path(), &["commit", "-am", "parent conflict"])
+        .status
+        .success());
+    let tip = git_rev(repo.path(), "main");
+    let worker_tip = git_rev(&child, "HEAD");
+    run_integration(&db, &execution.id).await.unwrap();
+    let after = exec_of(&db, &execution.id).await;
+    assert_eq!(after.status, TaskExecutionStatus::ChangesRequested);
+    assert_eq!(after.attempt_no, execution.attempt_no + 1);
+    assert_eq!(after.workspace_id, execution.workspace_id);
+    assert_eq!(after.sub_discussion_id, execution.sub_discussion_id);
+    assert_eq!(git_rev(repo.path(), "main"), tip);
+    assert_eq!(git_rev(&child, "HEAD"), worker_tip);
+    let id = execution.id.clone();
+    let jobs = db
+        .with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM agent_dispatch_jobs WHERE dedupe_key=?1",
+                [format!("orch-rework:{id}:1")],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(jobs, 0);
+    let (room, notice) = message_row(&db, &format!("orch-integration-refused:{}:1", execution.id))
+        .await
+        .unwrap();
+    assert_eq!(room, execution.parent_discussion_id);
+    assert!(
+        notice.contains("README.md") && notice.contains("task_exec_reassign"),
+        "{notice}"
+    );
+    assert!(!notice.contains("task_exec_resume"), "{notice}");
+    // A restart must not revive the worker that could not merge.
+    for _ in 0..2 {
+        let moved = db
+            .with_conn(crate::db::orchestration::reconcile_stale_task_executions)
+            .await
+            .unwrap();
+        assert!(!moved.contains(&execution.id), "{moved:?}");
+        let held = exec_of(&db, &execution.id).await;
+        assert_eq!(held.status, TaskExecutionStatus::ChangesRequested);
+        assert_eq!(held.attempt_no, after.attempt_no);
+    }
+    db.with_conn(move |conn| {
+        let reassign = |selection| {
+            crate::db::orchestration::reassign_execution_worker(
+                conn,
+                &after.id,
+                &selection,
+                "resolve the conflict",
+                &backend_actor(),
+            )
+        };
+        let refusal = reassign(selection_of(&after)).unwrap_err();
+        assert!(
+            refusal.to_string().contains("Git shell access"),
+            "{refusal}"
+        );
+        reassign(claude_selection())?;
+        let moved = crate::db::orchestration::reconcile_stale_task_executions(conn)?;
+        assert!(moved.contains(&after.id));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn integration_conflict_returns_to_worker_without_losing_lineage() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -8789,6 +8910,7 @@ async fn two_lanes_on_overview(db: &Database, repo: &Path, key: &str, gone: bool
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_citation_only_conflict_is_settled_by_the_integration_without_the_worker() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -8907,6 +9029,7 @@ async fn recover_by_rebuilding(
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_recovered_rebuild_settles_and_journals_a_citation_only_conflict() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -9334,6 +9457,7 @@ async fn a_red_validation_after_approval_relaunches_the_native_worker_with_its_o
 /// sent back; Kronn posts its elevation card; a human grant on the
 /// discussion lets the resumed integration re-run the validation and land.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_docker_refusal_is_held_with_an_elevation_card_and_a_grant_lands_the_delivery() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -9588,6 +9712,7 @@ async fn every_send_back_after_approval_notifies_the_principal_that_approved() {
 /// the same validations again and the SAME approved delivery lands, with no new
 /// delivery and without re-running what already passed on that candidate.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_principal_reruns_the_same_validations_without_a_new_delivery() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -9661,6 +9786,7 @@ async fn the_principal_reruns_the_same_validations_without_a_new_delivery() {
 /// DoD-3 — the same request works for a native worker, and stands its
 /// relaunched dispatch down instead of leaving two actors on the worktree.
 #[tokio::test]
+#[serial_test::parallel]
 async fn revalidating_stands_down_the_relaunched_native_worker() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -9725,6 +9851,7 @@ async fn revalidating_stands_down_the_relaunched_native_worker() {
 /// the send-back relaunched before the integration takes the lane: its stream
 /// is signalled and its recorded session is settled.
 #[tokio::test]
+#[serial_test::parallel]
 async fn revalidating_a_sent_back_delivery_ends_the_relaunched_workers_turn() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -9771,6 +9898,7 @@ async fn revalidating_a_sent_back_delivery_ends_the_relaunched_workers_turn() {
                 &dispatch,
                 &exec_id,
                 crate::core::dispatch_reaper::instance_id(),
+                "ClaudeCode",
             )
         })
         .await
@@ -9826,6 +9954,7 @@ async fn revalidating_a_sent_back_delivery_ends_the_relaunched_workers_turn() {
 /// principal's own wake): re-validating ends the worker's turn only, so that
 /// turn of the principal is left alone.
 #[tokio::test]
+#[serial_test::parallel]
 async fn revalidating_never_ends_a_turn_of_the_parent_room() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -18301,6 +18430,12 @@ impl crate::workflows::quota_wait::QuotaProbe for StubQuotaProbe {
     }
 }
 
+/// `RECHECK_REQUESTS` is process-wide: a test that reads it runs alone in a
+/// copy of this binary, out of reach of another test's `request_recheck()` (KT-2395).
+fn alone<F: std::future::Future<Output = ()>>(test: &str, body: impl FnOnce() -> F) {
+    crate::core::test_mode::in_own_process_async(module_path!(), test, body);
+}
+
 fn rechecker_with(
     probe: &std::sync::Arc<StubQuotaProbe>,
 ) -> crate::workflows::quota_wait::QuotaRechecker {
@@ -18329,9 +18464,9 @@ async fn messages_of(db: &Database, discussion_id: &str) -> Vec<crate::models::D
         .unwrap()
 }
 
-#[tokio::test]
-async fn a_quota_escalation_with_no_announced_reset_resumes_on_its_worker_when_the_provider_answers(
-) {
+#[test]
+fn a_quota_escalation_with_no_announced_reset_resumes_on_its_worker_when_the_provider_answers() {
+    alone("a_quota_escalation_with_no_announced_reset_resumes_on_its_worker_when_the_provider_answers", || async {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let was = escalate_claude_without_reset(&db, repo.path(), 1)
@@ -18435,6 +18570,7 @@ async fn a_quota_escalation_with_no_announced_reset_resumes_on_its_worker_when_t
         .executions
         .is_empty());
     assert_eq!(probe.asked().len(), 1);
+    });
 }
 
 #[tokio::test]
@@ -18466,125 +18602,140 @@ async fn the_room_line_of_a_resumed_quota_escalation_speaks_the_rooms_language()
     assert!(line.content.contains("Plus aucune action humaine"));
 }
 
-#[tokio::test]
-async fn a_login_or_key_change_asks_the_provider_about_quota_escalations_at_once() {
-    let repo = init_repo();
-    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let was = escalate_claude_without_reset(&db, repo.path(), 1)
-        .await
-        .remove(0);
-    let state = quota_test_state(&db);
-    let probe = StubQuotaProbe::new(Some(true));
-    let rechecker = rechecker_with(&probe);
-    let t0 = chrono::Utc::now();
-    assert!(rechecker
-        .recheck_pass(&state, t0)
-        .await
-        .executions
-        .is_empty());
-    assert!(probe.asked().is_empty());
+#[test]
+fn a_login_or_key_change_asks_the_provider_about_quota_escalations_at_once() {
+    alone(
+        "a_login_or_key_change_asks_the_provider_about_quota_escalations_at_once",
+        || async {
+            let repo = init_repo();
+            let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+            let was = escalate_claude_without_reset(&db, repo.path(), 1)
+                .await
+                .remove(0);
+            let state = quota_test_state(&db);
+            let probe = StubQuotaProbe::new(Some(true));
+            let rechecker = rechecker_with(&probe);
+            let t0 = chrono::Utc::now();
+            assert!(rechecker
+                .recheck_pass(&state, t0)
+                .await
+                .executions
+                .is_empty());
+            assert!(probe.asked().is_empty());
 
-    crate::workflows::quota_wait::request_recheck();
-    let resumed = rechecker
-        .recheck_pass(&state, t0 + chrono::Duration::minutes(1))
-        .await;
-    assert_eq!(resumed.executions, vec![was.id.clone()]);
-    assert_eq!(probe.asked().len(), 1);
-}
-
-#[tokio::test]
-async fn several_executions_escalated_by_one_outage_all_resume_after_one_successful_probe() {
-    let repo = init_repo();
-    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let before = escalate_claude_without_reset(&db, repo.path(), 3).await;
-    assert!(claude_quota_blocked(&db).await);
-    let state = quota_test_state(&db);
-    let probe = StubQuotaProbe::new(Some(true));
-    let rechecker = rechecker_with(&probe);
-    let t0 = chrono::Utc::now();
-    rechecker.recheck_pass(&state, t0).await;
-    let mut resumed = rechecker
-        .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
-        .await
-        .executions;
-    resumed.sort();
-    let mut expected = before.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
-    expected.sort();
-    assert_eq!(resumed, expected);
-    assert_eq!(
-        probe.asked(),
-        vec![AgentType::ClaudeCode],
-        "one probe for all"
+            crate::workflows::quota_wait::request_recheck();
+            let resumed = rechecker
+                .recheck_pass(&state, t0 + chrono::Duration::minutes(1))
+                .await;
+            assert_eq!(resumed.executions, vec![was.id.clone()]);
+            assert_eq!(probe.asked().len(), 1);
+        },
     );
-    for was in &before {
-        let back = exec_of(&db, &was.id).await;
-        assert_eq!(back.status, TaskExecutionStatus::Working);
-        assert_eq!(back.worker_agent_type.as_deref(), Some("ClaudeCode"));
-        assert_eq!(
-            back.worker_model, was.worker_model,
-            "each keeps its own model, not its sibling's"
-        );
-        assert_ne!(back.dispatch_job_id, was.dispatch_job_id);
-    }
-    assert!(!claude_quota_blocked(&db).await);
 }
 
-#[tokio::test]
-async fn a_provider_still_refusing_or_silent_keeps_every_escalation_without_a_dispatch() {
-    let repo = init_repo();
-    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let before = escalate_claude_without_reset(&db, repo.path(), 2).await;
-    let state = quota_test_state(&db);
-    let t0 = chrono::Utc::now();
-    for verdict in [Some(false), None] {
-        let probe = StubQuotaProbe::new(verdict);
-        let rechecker = rechecker_with(&probe);
-        rechecker.recheck_pass(&state, t0).await;
-        assert!(rechecker
-            .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
-            .await
-            .executions
-            .is_empty());
-        assert!(rechecker
-            .recheck_pass(&state, t0 + chrono::Duration::minutes(30))
-            .await
-            .executions
-            .is_empty());
-        assert_eq!(probe.asked().len(), 1, "{verdict:?}: asked once in 30 min");
-        rechecker
-            .recheck_pass(&state, t0 + chrono::Duration::minutes(42))
-            .await;
-        assert_eq!(
-            probe.asked().len(),
-            2,
-            "{verdict:?}: asked again after 20 min"
-        );
-    }
-    for was in &before {
-        let still = exec_of(&db, &was.id).await;
-        assert_eq!(still.status, TaskExecutionStatus::Escalated);
-        assert_eq!(
-            still.dispatch_job_id, was.dispatch_job_id,
-            "no new dispatch was enqueued"
-        );
-        let child = was.sub_discussion_id.clone().unwrap();
-        let jobs: i64 = db
-            .with_conn(move |conn| {
-                Ok(conn.query_row(
-                    "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE discussion_id = ?1",
-                    [&child],
-                    |row| row.get(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        assert_eq!(jobs, 1, "only the refused dispatch exists");
-    }
-    assert!(claude_quota_blocked(&db).await);
-    assert!(messages_of(&db, &before[0].parent_discussion_id)
-        .await
-        .iter()
-        .all(|message| !message.id.starts_with("provider-quota-resumed:")));
+#[test]
+fn several_executions_escalated_by_one_outage_all_resume_after_one_successful_probe() {
+    alone(
+        "several_executions_escalated_by_one_outage_all_resume_after_one_successful_probe",
+        || async {
+            let repo = init_repo();
+            let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+            let before = escalate_claude_without_reset(&db, repo.path(), 3).await;
+            assert!(claude_quota_blocked(&db).await);
+            let state = quota_test_state(&db);
+            let probe = StubQuotaProbe::new(Some(true));
+            let rechecker = rechecker_with(&probe);
+            let t0 = chrono::Utc::now();
+            rechecker.recheck_pass(&state, t0).await;
+            let mut resumed = rechecker
+                .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
+                .await
+                .executions;
+            resumed.sort();
+            let mut expected = before.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+            expected.sort();
+            assert_eq!(resumed, expected);
+            assert_eq!(
+                probe.asked(),
+                vec![AgentType::ClaudeCode],
+                "one probe for all"
+            );
+            for was in &before {
+                let back = exec_of(&db, &was.id).await;
+                assert_eq!(back.status, TaskExecutionStatus::Working);
+                assert_eq!(back.worker_agent_type.as_deref(), Some("ClaudeCode"));
+                assert_eq!(
+                    back.worker_model, was.worker_model,
+                    "each keeps its own model, not its sibling's"
+                );
+                assert_ne!(back.dispatch_job_id, was.dispatch_job_id);
+            }
+            assert!(!claude_quota_blocked(&db).await);
+        },
+    );
+}
+
+#[test]
+fn a_provider_still_refusing_or_silent_keeps_every_escalation_without_a_dispatch() {
+    alone(
+        "a_provider_still_refusing_or_silent_keeps_every_escalation_without_a_dispatch",
+        || async {
+            let repo = init_repo();
+            let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+            let before = escalate_claude_without_reset(&db, repo.path(), 2).await;
+            let state = quota_test_state(&db);
+            let t0 = chrono::Utc::now();
+            for verdict in [Some(false), None] {
+                let probe = StubQuotaProbe::new(verdict);
+                let rechecker = rechecker_with(&probe);
+                rechecker.recheck_pass(&state, t0).await;
+                assert!(rechecker
+                    .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
+                    .await
+                    .executions
+                    .is_empty());
+                assert!(rechecker
+                    .recheck_pass(&state, t0 + chrono::Duration::minutes(30))
+                    .await
+                    .executions
+                    .is_empty());
+                assert_eq!(probe.asked().len(), 1, "{verdict:?}: asked once in 30 min");
+                rechecker
+                    .recheck_pass(&state, t0 + chrono::Duration::minutes(42))
+                    .await;
+                assert_eq!(
+                    probe.asked().len(),
+                    2,
+                    "{verdict:?}: asked again after 20 min"
+                );
+            }
+            for was in &before {
+                let still = exec_of(&db, &was.id).await;
+                assert_eq!(still.status, TaskExecutionStatus::Escalated);
+                assert_eq!(
+                    still.dispatch_job_id, was.dispatch_job_id,
+                    "no new dispatch was enqueued"
+                );
+                let child = was.sub_discussion_id.clone().unwrap();
+                let jobs: i64 = db
+                    .with_conn(move |conn| {
+                        Ok(conn.query_row(
+                            "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE discussion_id = ?1",
+                            [&child],
+                            |row| row.get(0),
+                        )?)
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(jobs, 1, "only the refused dispatch exists");
+            }
+            assert!(claude_quota_blocked(&db).await);
+            assert!(messages_of(&db, &before[0].parent_discussion_id)
+                .await
+                .iter()
+                .all(|message| !message.id.starts_with("provider-quota-resumed:")));
+        },
+    );
 }
 
 /// How an escalation stops being one the provider re-check may resume.
@@ -18663,47 +18814,54 @@ async fn spoil_the_escalation(
     }
 }
 
-#[tokio::test]
-async fn an_escalation_that_is_not_a_quota_one_or_was_taken_over_is_never_probed_or_resumed() {
-    for how in [
-        Spoiled::AnotherReason,
-        Spoiled::OwnerChangedWorker,
-        Spoiled::RunAwaitsHuman,
-        Spoiled::RunPaused,
-        Spoiled::TaskDone,
-        Spoiled::ResetAnnounced,
-    ] {
-        let repo = init_repo();
-        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-        let state = quota_test_state(&db);
-        let was = escalate_claude_without_reset(&db, repo.path(), 1)
-            .await
-            .remove(0);
-        assert_eq!(
-            db.with_read_conn(crate::db::orchestration::executions_escalated_on_unannounced_quota)
-                .await
-                .unwrap()
-                .len(),
-            1,
-            "the control: it is listed before being spoiled"
-        );
-        spoil_the_escalation(&db, &state, &was, how).await;
-        let before = exec_of(&db, &was.id).await;
+#[test]
+fn an_escalation_that_is_not_a_quota_one_or_was_taken_over_is_never_probed_or_resumed() {
+    alone(
+        "an_escalation_that_is_not_a_quota_one_or_was_taken_over_is_never_probed_or_resumed",
+        || async {
+            for how in [
+                Spoiled::AnotherReason,
+                Spoiled::OwnerChangedWorker,
+                Spoiled::RunAwaitsHuman,
+                Spoiled::RunPaused,
+                Spoiled::TaskDone,
+                Spoiled::ResetAnnounced,
+            ] {
+                let repo = init_repo();
+                let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+                let state = quota_test_state(&db);
+                let was = escalate_claude_without_reset(&db, repo.path(), 1)
+                    .await
+                    .remove(0);
+                assert_eq!(
+                    db.with_read_conn(
+                        crate::db::orchestration::executions_escalated_on_unannounced_quota
+                    )
+                    .await
+                    .unwrap()
+                    .len(),
+                    1,
+                    "the control: it is listed before being spoiled"
+                );
+                spoil_the_escalation(&db, &state, &was, how).await;
+                let before = exec_of(&db, &was.id).await;
 
-        let probe = StubQuotaProbe::new(Some(true));
-        let rechecker = rechecker_with(&probe);
-        let t0 = chrono::Utc::now();
-        rechecker.recheck_pass(&state, t0).await;
-        let resumed = rechecker
-            .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
-            .await;
-        assert!(resumed.executions.is_empty(), "{how:?}");
-        assert!(probe.asked().is_empty(), "{how:?}: no provider is asked");
-        let after = exec_of(&db, &was.id).await;
-        assert_eq!(after.status, before.status, "{how:?}");
-        assert_eq!(after.worker_agent_type, before.worker_agent_type, "{how:?}");
-        assert_eq!(after.dispatch_job_id, before.dispatch_job_id, "{how:?}");
-    }
+                let probe = StubQuotaProbe::new(Some(true));
+                let rechecker = rechecker_with(&probe);
+                let t0 = chrono::Utc::now();
+                rechecker.recheck_pass(&state, t0).await;
+                let resumed = rechecker
+                    .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
+                    .await;
+                assert!(resumed.executions.is_empty(), "{how:?}");
+                assert!(probe.asked().is_empty(), "{how:?}: no provider is asked");
+                let after = exec_of(&db, &was.id).await;
+                assert_eq!(after.status, before.status, "{how:?}");
+                assert_eq!(after.worker_agent_type, before.worker_agent_type, "{how:?}");
+                assert_eq!(after.dispatch_job_id, before.dispatch_job_id, "{how:?}");
+            }
+        },
+    );
 }
 
 #[tokio::test]
@@ -23104,7 +23262,8 @@ async fn worker_delivers_a_manifest_and_requests_review() {
         "obligation carries the targeted identity"
     );
 
-    // The review request is in the PARENT room, targeted at the native principal, ZERO dispatch.
+    // The review request is in the PARENT room, targeted at the native principal, and
+    // queues its review turn (KT-2507).
     let (p, e) = (parent_id.clone(), exec_id.clone());
     let (msg_targets, dispatches) = db
         .with_conn(move |conn| {
@@ -23116,8 +23275,12 @@ async fn worker_delivers_a_manifest_and_requests_review() {
             )?;
             assert_eq!(disc, p, "review request is posted in the parent room");
             let targets = crate::db::discussions::list_message_targets(conn, &mid)?;
-            let d: i64 =
-                conn.query_row("SELECT COUNT(*) FROM agent_dispatch_jobs", [], |r| r.get(0))?;
+            let d: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs \
+                 WHERE discussion_id = ?1 AND trigger_message_id = ?2",
+                [&p, &mid],
+                |r| r.get(0),
+            )?;
             Ok((targets, d))
         })
         .await
@@ -23128,10 +23291,7 @@ async fn worker_delivers_a_manifest_and_requests_review() {
         MessageTargetKind::DiscussionAgent,
         "review request is addressed to the native principal"
     );
-    assert_eq!(
-        dispatches, 0,
-        "no native dispatch — immediate wake is KT-335"
-    );
+    assert_eq!(dispatches, 1, "one review turn for the native principal");
 
     // The obligation is interrogeable (DoD-3): the review is due for the principal room.
     let p = parent_id.clone();
@@ -23685,9 +23845,14 @@ async fn reassign_from_awaiting_review_starts_a_new_attempt_on_the_requested_wor
         "the reassigning CLI now receives the execution's notices"
     );
     assert_eq!(
-        count(&db, "SELECT COUNT(*) FROM agent_dispatch_jobs").await,
+        count(
+            &db,
+            "SELECT COUNT(*) FROM agent_dispatch_jobs \
+             WHERE dedupe_key NOT LIKE 'orch-recovery-review:%'"
+        )
+        .await,
         1,
-        "exactly one dispatch for the replacement worker"
+        "exactly one dispatch for the replacement worker, beside the delivery's review turn"
     );
 }
 
@@ -26069,6 +26234,7 @@ async fn approval_requires_the_delivered_sha_in_the_review_decision() {
 /// KT-544: approving a delivery must leave exactly ONE derived report in
 /// the parent discussion, and a replayed approval must not add a second.
 #[tokio::test]
+#[serial_test::parallel]
 async fn approving_a_delivery_publishes_one_derived_report_in_the_parent() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -26185,6 +26351,7 @@ async fn approving_a_delivery_publishes_one_derived_report_in_the_parent() {
 /// checkpoint immediately. Merely returning Approved strands the execution:
 /// no public MCP action exists to start the protected integration afterward.
 #[tokio::test]
+#[serial_test::parallel]
 async fn approved_review_continues_through_protected_integration() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -26253,6 +26420,7 @@ async fn mark_dod_post_integration_in_db(db: &Database, exec_id: &str, dod_id: &
 /// with the item pending, leaves the task open, lists it as a live check and
 /// closes only when it is ticked with evidence.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_pending_post_integration_dod_integrates_but_keeps_the_task_open() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -26514,6 +26682,7 @@ async fn task_of(db: &Database, exec_id: &str) -> crate::models::PlanningTaskDet
 /// task that holds it: the delivery integrates, the item leaves this task
 /// and an event names the carrier.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unmet_dod_carried_to_an_open_task_integrates_and_is_detached() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -27542,6 +27711,7 @@ fn approve_with_evidence(repo_head: &str, dod_id: &str, evidence: &str) -> Strin
 /// KT-1262 — end to end: the approve that integrates leaves the DoD ticked
 /// with the principal's evidence on the item, and the task done.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_integrating_approve_ticks_the_dod_with_the_principal_evidence() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -27700,6 +27870,7 @@ fn held_validation(control: &Path) -> ValidationSpec {
 /// controlled validation is running, then abort it and prove the detached
 /// job reaches its terminal checkpoint.
 #[tokio::test]
+#[serial_test::parallel]
 async fn aborted_review_transport_does_not_orphan_validating_integration() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -27777,6 +27948,7 @@ async fn aborted_review_transport_does_not_orphan_validating_integration() {
 /// task cross into integration, so neither validation nor application is
 /// duplicated.
 #[tokio::test]
+#[serial_test::parallel]
 async fn concurrent_review_retries_share_one_durable_integration_claim() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -28238,6 +28410,7 @@ async fn lane_target_events(db: &Database, action: &'static str) -> i64 {
 /// KT-1256 — DoD 1: an integrated execution's clean worktree is removed
 /// and its lane target goes with it; the main target stays.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_integrated_executions_lane_target_is_removed_with_its_clean_worktree() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28279,6 +28452,7 @@ async fn an_integrated_executions_lane_target_is_removed_with_its_clean_worktree
 /// KT-1256 — DoD 1, cancellation: `RemoveIfClean` takes the lane target
 /// with the checkout.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_cancelled_executions_lane_target_is_removed_with_its_clean_worktree() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28443,6 +28617,7 @@ async fn cancelled_with_policy(
 /// later by the sweep, which proves the execution finished and unused, with
 /// its diff saved, its branch kept and its lane build dir purged.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_dirty_worktree_survives_the_cancel_and_is_released_by_the_sweep() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28498,6 +28673,7 @@ async fn a_dirty_worktree_survives_the_cancel_and_is_released_by_the_sweep() {
 
 /// KT-1397 — a clean cancel still removes its checkout and lane right away.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_clean_worktree_is_still_removed_at_cancel_time() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28573,6 +28749,7 @@ async fn kept_reasons(db: &Database, exec_id: &str) -> Vec<String> {
 /// KT-1397 — a checkout whose diff cannot be saved is never removed, and
 /// the reason is recorded once, however many sweeps meet it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unsaveable_diff_keeps_the_worktree_and_records_why_once() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28604,6 +28781,7 @@ async fn an_unsaveable_diff_keeps_the_worktree_and_records_why_once() {
 /// sparse file stands for untracked build output `.gitignore` misses) keep
 /// the checkout, write no patch, and record a kept reason once.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_oversized_uncommitted_tree_keeps_the_worktree_and_records_why() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28635,6 +28813,7 @@ async fn an_oversized_uncommitted_tree_keeps_the_worktree_and_records_why() {
 /// KT-1397 — Failed executions reach their terminal state at runtime: the
 /// periodic entry point (the one the disk scheduler calls) releases them.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_periodic_release_takes_a_failed_executions_checkout() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28654,6 +28833,7 @@ async fn the_periodic_release_takes_a_failed_executions_checkout() {
 /// KT-2118 — an integrated checkout the sweep releases later goes the way an
 /// integrated one goes at once: the room's workspace pointer is cleared too.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_releases_an_integrated_checkout_like_the_integration_does() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28751,6 +28931,7 @@ fn dir_name(path: &str) -> String {
 /// KT-1646 — a finished execution releases its worktree when it is clean,
 /// keeping the branch and dropping its lane; the workspace row is retired.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_clean_finished_worktree_is_reclaimed_and_its_branch_kept() {
     for status in ["Done", "Failed", "Cancelled"] {
         let repo = init_repo();
@@ -28791,6 +28972,7 @@ async fn a_clean_finished_worktree_is_reclaimed_and_its_branch_kept() {
 /// KT-1646 — the sweep takes a clean finished checkout without waiting for
 /// the idle window, which only guards the dirty ones.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_releases_a_clean_finished_checkout_without_the_idle_window() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28814,6 +28996,7 @@ async fn the_sweep_releases_a_clean_finished_checkout_without_the_idle_window() 
 /// KT-1646 — a dirty finished worktree is kept untouched and listed by name;
 /// an execution still running is never a candidate.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_dirty_finished_worktree_is_kept_and_listed() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28844,6 +29027,7 @@ async fn a_dirty_finished_worktree_is_kept_and_listed() {
 /// runs while the single database connection is held: a slow disk would
 /// freeze every API request. The checkout is claimed for the whole span.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_removal_holds_no_database_connection_and_keeps_the_claim() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -28884,6 +29068,7 @@ async fn the_removal_holds_no_database_connection_and_keeps_the_claim() {
 /// not take the same checkout, and once released nothing brings it back: a
 /// finished execution stays finished and its retired workspace has no path.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_reassign_racing_a_release_is_refused_and_nothing_is_revived() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -28992,6 +29177,7 @@ async fn a_reassign_racing_a_release_is_refused_and_nothing_is_revived() {
 /// worktree of a finished execution and no longer refuses. Platform-agnostic:
 /// the catalogue measure is injected.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_launch_over_the_worktree_cap_reclaims_a_clean_finished_worktree() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29039,6 +29225,7 @@ async fn a_launch_within_the_worktree_cap_reclaims_nothing() {
 /// finished execution's worktree a human can review and remove (its
 /// directory name, never a path).
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_refused_launch_names_the_finished_worktrees_a_human_can_remove() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29172,6 +29359,7 @@ async fn leave_session(db: &Database, session_pk: i64) {
 /// worker is still attached nothing is touched, and the execution is not
 /// rewritten either way.
 #[tokio::test]
+#[serial_test::parallel]
 async fn closing_a_task_releases_the_clean_worktree_of_its_unfinished_execution() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29219,6 +29407,7 @@ async fn closing_a_task_releases_the_clean_worktree_of_its_unfinished_execution(
 /// reported by name, with the reason recorded once; an archived task counts
 /// as closed, an open one does not.
 #[tokio::test]
+#[serial_test::parallel]
 async fn closing_a_task_keeps_and_reports_a_dirty_worktree() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29254,6 +29443,7 @@ async fn closing_a_task_keeps_and_reports_a_dirty_worktree() {
 /// KT-1676 — a worktree kept by a cancel with `preserve` is released once
 /// its task is closed, as long as it is clean.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_preserved_worktree_is_released_when_its_task_closes() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29303,6 +29493,7 @@ async fn checkout_holding_an_ignored_file(
 /// KT-2084 — closing a task releases its checkout holding an ignored file too: the file is
 /// copied into the execution's evidence first.
 #[tokio::test]
+#[serial_test::parallel]
 async fn closing_a_task_releases_a_checkout_holding_an_ignored_file_with_a_copy() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29324,6 +29515,7 @@ async fn closing_a_task_releases_a_checkout_holding_an_ignored_file_with_a_copy(
 /// KT-2084 — a `RemoveIfClean` cancel takes a checkout whose only extra is an ignored file,
 /// copied into the execution's evidence first.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_remove_if_clean_cancel_copies_an_ignored_file_before_the_release() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29349,6 +29541,7 @@ async fn a_remove_if_clean_cancel_copies_an_ignored_file_before_the_release() {
 /// KT-1676 — the periodic and boot sweeps take the worktrees of tasks that
 /// were closed while no hook ran (a restart, an update from a workflow).
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_releases_the_worktree_of_a_task_closed_by_hand() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29371,6 +29564,7 @@ async fn the_sweep_releases_the_worktree_of_a_task_closed_by_hand() {
 /// KT-2084 — the sweep's line for a closed task's checkout says where its ignored files were
 /// copied.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_line_of_a_closed_task_names_where_its_ignored_files_went() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29490,6 +29684,7 @@ async fn a_registration_naming_another_lane_costs_it_nothing_when_a_checkout_goe
 /// them clean checkouts of finished or closed tasks. The launch reclaims
 /// them and is accepted; the dirty one and the one a running task uses stay.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_launch_at_65_worktrees_reclaims_the_eight_that_are_finished() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29558,6 +29753,7 @@ async fn a_launch_at_65_worktrees_reclaims_the_eight_that_are_finished() {
 /// frees it: a dirty finished checkout, one a running task uses and one
 /// Kronn never created. No path is exposed.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_refusal_names_what_blocks_and_how_to_free_it() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29623,6 +29819,7 @@ async fn a_refusal_names_what_blocks_and_how_to_free_it() {
 /// for the idle window, with a reason recorded once; the same checkout with
 /// no idle window is released.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_recently_written_checkout_keeps_its_worktree_for_the_idle_window() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29664,6 +29861,7 @@ async fn a_recently_written_checkout_keeps_its_worktree_for_the_idle_window() {
 /// KT-1397 — staged-only work is saved by the sweep too: both patches land
 /// in the execution's evidence directory and the event names them.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_saves_staged_only_work_before_releasing() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29692,6 +29890,7 @@ async fn the_sweep_saves_staged_only_work_before_releasing() {
 /// KT-1397 — DoD 1/2: a Cancelled (kept by policy) and a Failed execution
 /// are released by the boot pass; a recent finish waits for its idle time.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_boot_pass_releases_finished_worktrees_and_their_lanes() {
     for status in ["Cancelled", "Failed"] {
         let repo = init_repo();
@@ -29863,6 +30062,7 @@ impl LaneFixture {
 /// KT-1256 — an unmarked `wt-*` is never Kronn's to delete, finished
 /// execution or not: it is reported and left exactly as it was.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unmarked_wt_directory_survives_the_sweep() {
     let fx = lane_fixture().await;
     fx.cancel().await;
@@ -29898,6 +30098,7 @@ async fn a_marked_lane_of_a_live_execution_survives_the_sweep() {
 /// KT-1256 — a finished execution whose dirty worktree is preserved keeps
 /// its lane target with it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_marked_lane_of_a_finished_execution_with_a_kept_dirty_worktree_survives() {
     let fx = lane_fixture().await;
     std::fs::write(
@@ -29981,6 +30182,7 @@ async fn a_marked_lane_whose_execution_is_unknown_survives_the_sweep() {
 /// KT-1256 — the named reclaim re-judges each path: it takes a finished
 /// execution's clean-worktree lane and refuses an unmarked one.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_named_reclaim_takes_only_what_the_sweep_would() {
     let fx = lane_fixture().await;
     fx.cancel().await;
@@ -30059,6 +30261,7 @@ async fn an_unmarked_lane_whose_worktree_is_gone_is_removed_by_lineage() {
 /// KT-1397 — an unmarked lane whose worktree still exists is never taken
 /// on lineage alone, finished execution or not, whatever the scope.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unmarked_lane_with_a_live_worktree_survives_by_lineage() {
     let fx = lane_fixture().await;
     fx.strip_marker();
@@ -30642,6 +30845,7 @@ async fn a_foreign_build_dir_is_purgeable_per_entry_once_quiet_and_nothing_live_
 /// offered, with its `target/`, once quiet. A checkout a row names is never
 /// offered; one with uncommitted work is refused; the branch stays.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_ownerless_worktree_and_its_target_are_purgeable_per_entry_and_an_owned_one_never() {
     use crate::core::disk_usage::{DiskKind, DiskState};
     let fx = lane_fixture().await;
@@ -31398,8 +31602,11 @@ async fn request_changes_keeps_worktree_bumps_round_and_hands_findings_to_the_wo
                 |r| r.get(0),
             )?;
             let targets = crate::db::discussions::list_message_targets(conn, &fid)?;
-            let d: i64 =
-                conn.query_row("SELECT COUNT(*) FROM agent_dispatch_jobs", [], |r| r.get(0))?;
+            let d: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE trigger_message_id = ?1",
+                [&fid],
+                |r| r.get(0),
+            )?;
             Ok((disc, targets, d))
         })
         .await
@@ -34522,6 +34729,7 @@ async fn an_interrupted_execution_with_a_consumed_decision_is_rearmed_and_resume
 /// decision claims the apply already landed (`idempotent_close`); it did not,
 /// and the resume must apply it instead of closing on a claim.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_stranded_integration_decision_is_rederived_from_git_not_reused() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -35056,8 +35264,11 @@ async fn review_loop_reoffers_up_to_the_budget_then_escalates_past_it() {
                 |r| r.get(0),
             )?;
             let targets = crate::db::discussions::list_message_targets(conn, &mid)?;
-            let d: i64 =
-                conn.query_row("SELECT COUNT(*) FROM agent_dispatch_jobs", [], |r| r.get(0))?;
+            let d: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE trigger_message_id = ?1",
+                [&mid],
+                |r| r.get(0),
+            )?;
             Ok((n, changes, kind, disc, targets, d))
         })
         .await
@@ -35084,7 +35295,7 @@ async fn review_loop_reoffers_up_to_the_budget_then_escalates_past_it() {
     assert_eq!(targets[0].kind, MessageTargetKind::DiscussionAgent);
     assert_eq!(
         dispatches, 0,
-        "no native dispatch — immediate wake is KT-335"
+        "the escalation asks a human: it queues no agent turn"
     );
 
     // A further decision is refused (Escalated is not AwaitingReview) — no duplicate (DoD-8).
@@ -35231,6 +35442,7 @@ async fn review_is_idempotent_on_a_second_decision() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn approved_review_retries_integration_after_dirty_parent_is_committed() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -36564,6 +36776,54 @@ async fn the_task_exec_tools_validate_max_review_rounds_and_refuse_unknown_argum
     );
 }
 
+#[tokio::test]
+async fn immediate_campaign_launch_keeps_a_refused_target_editable() {
+    let repo = init_repo();
+    crate::core::worktree::ownership_seam::enforce_for(repo.path());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let (_, parent_id, _) = seed(&db, repo.path()).await;
+    let create = |branch: &str| {
+        let request = serde_json::json!({
+            "discussion_id": parent_id,
+            "target_branch": branch,
+            "require_launchable_target": true,
+        });
+        create_campaign(
+            State(state_for(&db)),
+            Json(serde_json::from_value(request).unwrap()),
+        )
+    };
+    for (branch, reason) in [
+        ("main", "integration_target_owner_checkout"),
+        ("missing", "is not a local branch"),
+    ] {
+        let Json(refused) = create(branch).await;
+        assert!(!refused.success, "unexpected campaign for {branch}");
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains(reason),
+            "{:?}",
+            refused.error
+        );
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM orchestration_runs").await,
+            0
+        );
+    }
+    assert!(git(repo.path(), &["branch", "integration", "main"])
+        .status
+        .success());
+    let Json(accepted) = create("integration").await;
+    assert!(accepted.success, "{:?}", accepted.error);
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM orchestration_runs").await,
+        1
+    );
+}
+
 /// Campaigns: the run takes Settings > Workers unless the dialog sends its own.
 #[tokio::test]
 async fn a_campaign_takes_the_workers_default_unless_the_dialog_sends_its_own() {
@@ -37015,6 +37275,9 @@ mod agent_fallback_runs;
 // KT-2084 — deleting a discussion spares a worker's checkout and unmerged branches.
 #[path = "orchestration/tests/discussion_delete.rs"]
 mod discussion_delete;
+// KT-1515 — an approve integrates the reviewed head, or holds with its cause.
+#[path = "orchestration/tests/approved_integration.rs"]
+mod approved_integration;
 
 /// A parent room `d-parent` whose Codex turn `job-1` is running and launched
 /// `t-1`'s execution (returned), plus every room-agent identity that must NOT
@@ -37477,6 +37740,7 @@ async fn a_room_agent_identity_is_the_principal_only_with_that_agents_own_grant(
 /// makes the caller the principal or the worker only when the grant itself
 /// can hold that role, on every execution route.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_declared_session_holds_a_role_only_with_a_grant_that_can_hold_it() {
     use crate::core::bridge_token::BridgeCaller;
     let repo = init_repo();
@@ -38555,7 +38819,250 @@ async fn warm_skip_a_cold_lane_refuses_a_later_gate_that_needs_a_build() {
     assert!(replaced.changed);
 }
 
+// ── KT-2507 — a delivery wakes the room's own agent to review ───────────────
+
+/// `count` native workers launched from one room whose own agent is the
+/// principal, one task each, all `Working`.
+async fn native_workers_of_one_room(
+    db: &Database,
+    repo: &Path,
+    count: usize,
+) -> (String, Vec<TaskExecution>) {
+    let (first_ref, parent_id, project_id) = seed(db, repo).await;
+    let mut refs = vec![first_ref];
+    for n in 1..count {
+        let (pid, title) = (project_id.clone(), format!("Tâche {n}"));
+        refs.push(
+            db.with_conn(move |conn| Ok(create_todo_task(conn, &pid, &title).summary.reference))
+                .await
+                .unwrap(),
+        );
+    }
+    let mut executions = Vec::new();
+    for (n, task_reference) in refs.into_iter().enumerate() {
+        let execution = provision_single_task_execution(
+            db,
+            ProvisionInput {
+                task_reference,
+                parent_discussion_id: parent_id.clone(),
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some(format!("kt2507-{n}")),
+            },
+        )
+        .await
+        .unwrap();
+        executions.push(execution);
+    }
+    (parent_id, executions)
+}
+
+/// The native worker of `execution` delivers from its own turn.
+async fn native_worker_delivers(db: &Database, execution: &TaskExecution) {
+    let child = execution.sub_discussion_id.clone().unwrap();
+    let dispatch_job_id = execution.dispatch_job_id.clone().unwrap();
+    let lookup = dispatch_job_id.clone();
+    let trigger = db
+        .with_conn(move |conn| {
+            Ok(crate::db::agent_dispatch::get(conn, &lookup)?
+                .context("the worker's dispatch")?
+                .trigger_message_id)
+        })
+        .await
+        .unwrap();
+    let manifest = projected_manifest_for_execution(db, &execution.id).await;
+    let outcome = deliver_native_worker_manifest(
+        db,
+        &execution.id,
+        NativeExecutionCaller {
+            discussion_id: &child,
+            agent_type: &AgentType::ClaudeCode,
+            source_message_id: Some(&trigger),
+            alias: "Claude Code",
+            actor_session_id: Some("kt2507-worker-turn"),
+        },
+        &dispatch_job_id,
+        &manifest,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(outcome, DeliverOutcome::Delivered { .. }),
+        "{outcome:?}"
+    );
+}
+
+fn review_request_id(execution: &TaskExecution) -> String {
+    format!(
+        "orch-review-request:{}:{}",
+        execution.id, execution.attempt_no
+    )
+}
+
+/// Every agent turn of `room`, queued, running or over.
+async fn room_dispatches(
+    db: &Database,
+    room: &str,
+) -> Vec<crate::db::agent_dispatch::AgentDispatchJob> {
+    let room = room.to_string();
+    db.with_conn(move |conn| {
+        let mut statement = conn.prepare(
+            "SELECT id FROM agent_dispatch_jobs WHERE discussion_id = ?1 ORDER BY rowid",
+        )?;
+        let ids = statement
+            .query_map([&room], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ids.iter()
+            .map(|id| crate::db::agent_dispatch::get(conn, id)?.context("a listed dispatch"))
+            .collect()
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-2507 (DoD 1) — the room's own agent is the principal: a delivery queues
+/// exactly one review turn for it, started by the review request.
+#[tokio::test]
+async fn a_delivery_to_the_rooms_own_agent_queues_its_review_turn() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, executions) = native_workers_of_one_room(&db, repo.path(), 1).await;
+    assert!(room_dispatches(&db, &parent).await.is_empty());
+
+    native_worker_delivers(&db, &executions[0]).await;
+
+    let request = review_request_id(&executions[0]);
+    let targets = message_targets(&db, &request).await;
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].kind, MessageTargetKind::DiscussionAgent);
+    let turns = room_dispatches(&db, &parent).await;
+    assert_eq!(turns.len(), 1, "exactly one review turn: {turns:?}");
+    assert_eq!(
+        turns[0].status,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    assert_eq!(turns[0].agent_override, Some(AgentType::ClaudeCode));
+    assert_eq!(turns[0].trigger_message_id, request);
+}
+
+/// KT-2507 (DoD 2) — deliveries that land while the review turn waits fold into
+/// it; a delivery after that turn ran queues the next one.
+#[tokio::test]
+async fn deliveries_while_the_review_turn_waits_share_it_and_a_later_one_queues_another() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, executions) = native_workers_of_one_room(&db, repo.path(), 5).await;
+    native_worker_delivers(&db, &executions[0]).await;
+    let first = room_dispatches(&db, &parent).await;
+    assert_eq!(first.len(), 1, "{first:?}");
+
+    for execution in &executions[1..4] {
+        native_worker_delivers(&db, execution).await;
+    }
+    let turns = room_dispatches(&db, &parent).await;
+    assert_eq!(turns.len(), 1, "three deliveries add no turn: {turns:?}");
+    assert_eq!(turns[0].id, first[0].id);
+    for execution in &executions[..4] {
+        assert!(
+            message_row(&db, &review_request_id(execution))
+                .await
+                .is_some(),
+            "each delivery posts its own request"
+        );
+    }
+
+    let ran = first[0].id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE agent_dispatch_jobs SET status = 'Completed' WHERE id = ?1",
+            [&ran],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    native_worker_delivers(&db, &executions[4]).await;
+
+    let turns = room_dispatches(&db, &parent).await;
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    let next = turns
+        .iter()
+        .find(|turn| turn.id != first[0].id)
+        .expect("a new review turn");
+    assert_eq!(
+        next.status,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    assert_eq!(next.trigger_message_id, review_request_id(&executions[4]));
+}
+
+/// KT-2507 (DoD 3) — a pinned CLI principal is woken through its own session:
+/// the request is aimed at it, and no native turn is queued.
+#[tokio::test]
+async fn a_delivery_to_a_pinned_cli_principal_queues_no_native_turn() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task_ref, parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    seed_cli_session(&db, 102, &parent, "sess-b").await;
+    pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
+    assert_eq!(pinned_principal_session(&db, &exec_id).await, Some(102));
+
+    let manifest = clean_manifest_for_execution(&db, &exec_id).await;
+    let outcome = deliver_worker_manifest(&db, &exec_id, "ClaudeCode", "sess-a", &manifest)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, DeliverOutcome::Delivered { .. }),
+        "{outcome:?}"
+    );
+
+    assert_eq!(
+        message_targets(&db, &format!("orch-review-request:{exec_id}:0")).await,
+        vec![MessageTarget::cli(AgentType::ClaudeCode, 102)]
+    );
+    assert!(
+        room_dispatches(&db, &parent).await.is_empty(),
+        "no native turn"
+    );
+}
+
+/// KT-2507 — a pending decision card about the task holds the review: the
+/// delivery queues no turn and records the hold its answer releases.
+#[tokio::test]
+async fn a_delivery_whose_review_a_pending_card_holds_queues_no_turn() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, executions) = native_workers_of_one_room(&db, repo.path(), 1).await;
+    let task_ref = task_reference_of(&db, &executions[0].id).await;
+    pending_decision_card(&db, &parent, "kt2507-gate", Some(&task_ref)).await;
+
+    native_worker_delivers(&db, &executions[0]).await;
+
+    assert!(room_dispatches(&db, &parent).await.is_empty());
+    assert_eq!(review_wake_holds(&db, &executions[0].id).await.len(), 1);
+}
+
 // ── KT-2022 — the review wake after a restart ───────────────────────────────
+
+/// A delivery awaiting review with no review turn queued, as one made before a
+/// delivery woke the room's agent (KT-2507): a restart or a released card is the
+/// first to propose its review.
+async fn delivered_with_no_review_turn(
+    db: &Database,
+    repo: &Path,
+) -> (String, String, String, String, String) {
+    let delivered = delivered_awaiting_review(db, repo).await;
+    db.with_conn(|conn| {
+        conn.execute(
+            "DELETE FROM agent_dispatch_jobs WHERE dedupe_key LIKE 'orch-recovery-review:%'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    delivered
+}
 
 /// The id of the notice `wake_recovered_principal` posts for `exec_id`.
 async fn recovery_review_notice(db: &Database, exec_id: &str) -> String {
@@ -38683,7 +39190,8 @@ async fn review_wake_holds(db: &Database, exec_id: &str) -> Vec<serde_json::Valu
 async fn a_resumed_review_notifies_the_pinned_cli_principal_and_wakes_no_other_agent() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     assert_eq!(pinned_principal_session(&db, &exec_id).await, Some(102));
 
@@ -38718,7 +39226,8 @@ async fn a_resumed_review_notifies_the_pinned_cli_principal_and_wakes_no_other_a
 async fn a_resumed_review_starts_the_room_agent_when_no_cli_principal_is_pinned() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     assert_eq!(pinned_principal_session(&db, &exec_id).await, None);
 
     let outcome = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -38752,7 +39261,8 @@ async fn a_resumed_review_starts_the_room_agent_when_no_cli_principal_is_pinned(
 async fn a_resumed_review_starts_the_room_agent_when_the_pinned_principal_left() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     assert_eq!(pinned_principal_session(&db, &exec_id).await, Some(102));
     db.with_conn(|conn| {
@@ -38789,7 +39299,8 @@ async fn a_resumed_review_starts_the_room_agent_when_the_pinned_principal_left()
 async fn a_busy_room_agent_does_not_swallow_the_pinned_cli_principals_review_notice() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let room = parent.clone();
     db.with_conn(move |conn| {
@@ -38862,7 +39373,8 @@ async fn make_room_busy(db: &Database, room: &str) {
 async fn a_busy_native_room_still_gets_the_review_notice_and_a_queued_turn() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     make_room_busy(&db, &parent).await;
     assert!(room_has_active_dispatch(&db, &parent).await);
 
@@ -38886,7 +39398,8 @@ async fn a_busy_native_room_still_gets_the_review_notice_and_a_queued_turn() {
 async fn a_room_with_a_queued_review_turn_gets_another_notice_and_no_second_turn() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let room = parent.clone();
     db.with_conn(move |conn| {
         crate::db::agent_dispatch::enqueue_for_latest_user(
@@ -38926,7 +39439,7 @@ async fn a_review_turn_that_already_ran_is_not_reported_as_re_dispatched() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (_parent, _child, exec_id, _head, _path) =
-        delivered_awaiting_review(&db, repo.path()).await;
+        delivered_with_no_review_turn(&db, repo.path()).await;
     assert_eq!(
         wake_recovered_principal(&db, &exec_id).await.unwrap(),
         "principal review obligation re-dispatched"
@@ -38953,7 +39466,8 @@ async fn a_review_turn_that_already_ran_is_not_reported_as_re_dispatched() {
 async fn a_completed_review_turn_is_never_run_or_announced_again() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     wake_recovered_principal(&db, &exec_id).await.unwrap();
     {
         let parent = parent.clone();
@@ -39001,7 +39515,8 @@ async fn answering_a_card_while_the_native_room_is_busy_still_proposes_the_revie
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2115-gate", Some(&task_ref)).await;
     wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39021,7 +39536,8 @@ async fn a_held_review_is_released_when_its_card_disappears_with_its_message() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2115-gate", Some(&task_ref)).await;
     wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39092,7 +39608,8 @@ async fn a_cancel_that_cannot_be_recorded_does_not_signal_the_worker_process() {
 async fn a_review_waiting_on_a_pending_card_is_not_proposed_again() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
 
@@ -39125,7 +39642,7 @@ async fn an_answered_or_declined_card_no_longer_holds_the_review() {
         let repo = init_repo();
         let db = Database::open_in_memory().unwrap();
         let (parent, _child, exec_id, _head, _path) =
-            delivered_awaiting_review(&db, repo.path()).await;
+            delivered_with_no_review_turn(&db, repo.path()).await;
         let task_ref = task_reference_of(&db, &exec_id).await;
         pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
         let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39169,7 +39686,8 @@ async fn an_answered_or_declined_card_no_longer_holds_the_review() {
 async fn a_card_about_another_task_does_not_hold_the_review() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     let other = format!("{task_ref}0");
     pending_decision_card(&db, &parent, "kt2022-other-task", Some(&other)).await;
@@ -39207,9 +39725,11 @@ async fn answer_card(
     key: &str,
 ) -> crate::db::discussion_questions::DiscussionQuestion {
     let id = decision_card_id(&state.db, room, key).await;
-    let (status, axum::Json(response)) = crate::api::discussion_questions::answer(
+    let response = crate::api::discussion_questions::answer(
         axum::extract::State(state.clone()),
         axum::extract::Path((room.to_string(), id)),
+        crate::api::strong_confirm::LocalOrToken(true),
+        crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
                 selected_option_ids: vec!["yes".into()],
@@ -39220,8 +39740,19 @@ async fn answer_card(
         ),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::OK, "{:?}", response.error);
-    let card = response.data.expect("the answered card");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let response: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{:?}",
+        response["error"]
+    );
+    let card: crate::db::discussion_questions::DiscussionQuestion =
+        serde_json::from_value(response["data"].clone()).expect("the answered card");
     assert_eq!(
         card.state,
         crate::db::discussion_questions::DiscussionQuestionState::Answered
@@ -39370,7 +39901,8 @@ async fn answering_the_card_that_held_a_review_notifies_the_reviewing_principal(
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
@@ -39417,7 +39949,8 @@ async fn declining_the_card_that_held_a_review_starts_the_room_agents_review() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
     let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39453,7 +39986,8 @@ async fn closing_the_card_that_held_a_review_without_a_message_releases_it() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2122-gate", Some(&task_ref)).await;
     let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39486,7 +40020,8 @@ async fn a_review_held_by_two_cards_is_released_by_the_last_one() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate-a", Some(&task_ref)).await;
     pending_decision_card(&db, &parent, "kt2022-gate-b", Some(&task_ref)).await;
@@ -39523,7 +40058,8 @@ async fn a_cli_principal_that_asked_the_card_gets_one_notice_and_no_agent_turn()
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     agent_decision_card(&db, &parent, "kt2022-gate", &task_ref, Some(102)).await;
@@ -39555,7 +40091,8 @@ async fn a_room_agent_that_asked_the_card_is_woken_once_by_its_answer() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     agent_decision_card(&db, &parent, "kt2022-gate", &task_ref, None).await;
     let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39584,7 +40121,8 @@ async fn answering_a_card_of_a_review_that_was_never_held_proposes_nothing() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
     assert!(review_wake_holds(&db, &exec_id).await.is_empty());
@@ -39603,7 +40141,8 @@ async fn a_hold_from_before_the_last_transition_releases_nothing() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
     let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39641,7 +40180,8 @@ async fn a_hold_from_before_the_last_transition_releases_nothing() {
 async fn a_boot_retires_a_long_dead_cli_principal_before_proposing_the_review() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     assert_eq!(pinned_principal_session(&db, &exec_id).await, Some(102));
     db.with_conn(|conn| {
@@ -39688,7 +40228,8 @@ async fn a_boot_retires_a_long_dead_cli_principal_before_proposing_the_review() 
 async fn a_boot_proposes_the_review_of_a_delivery_whose_cli_worker_is_long_gone() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let worker = exec_of(&db, &exec_id)
         .await
         .worker_cli_session_id
@@ -39731,7 +40272,8 @@ async fn a_boot_proposes_the_review_of_a_delivery_whose_cli_worker_is_long_gone(
 async fn a_boot_holds_the_review_of_a_cli_principal_waiting_on_its_card() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     agent_decision_card(&db, &parent, "kt2022-gate", &task_ref, Some(102)).await;
@@ -39766,7 +40308,8 @@ async fn a_review_held_by_a_boot_is_released_by_the_answer_to_its_card() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
@@ -39790,7 +40333,8 @@ async fn a_review_held_by_a_boot_is_released_by_the_answer_to_its_card() {
 async fn a_review_notice_to_a_pinned_cli_principal_is_posted_once() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
 
     let first = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39908,12 +40452,12 @@ fn ghost_reap_a_survivor(_tag: &str) -> crate::core::dispatch_reaper::ReapReport
     crate::core::dispatch_reaper::ReapReport {
         signalled: 1,
         survivors: vec![4242],
-        unverified: false,
+        ..Default::default()
     }
 }
 
-/// A recorded worker launch of `exec_id` by `instance`, with its agent group
-/// when one is given.
+/// A recorded CLI worker launch of `exec_id` by `instance`, with its agent
+/// group when one is given.
 async fn ghost_launch(
     db: &Database,
     dispatch: &str,
@@ -39921,13 +40465,28 @@ async fn ghost_launch(
     instance: &str,
     agent: Option<(i64, Option<String>)>,
 ) {
-    let (dispatch, exec_id, instance) = (
+    ghost_launch_as(db, dispatch, exec_id, instance, "ClaudeCode", agent).await;
+}
+
+/// [`ghost_launch`] of a worker launched on `launched`.
+async fn ghost_launch_as(
+    db: &Database,
+    dispatch: &str,
+    exec_id: &str,
+    instance: &str,
+    launched: &str,
+    agent: Option<(i64, Option<String>)>,
+) {
+    let (dispatch, exec_id, instance, launched) = (
         dispatch.to_string(),
         exec_id.to_string(),
         instance.to_string(),
+        launched.to_string(),
     );
     db.with_conn(move |conn| {
-        crate::db::worker_processes::record_launch(conn, &dispatch, &exec_id, &instance)?;
+        crate::db::worker_processes::record_launch(
+            conn, &dispatch, &exec_id, &instance, &launched,
+        )?;
         if let Some((pgid, marker)) = agent {
             crate::db::worker_processes::set_agent(conn, &dispatch, pgid, marker.as_deref())?;
         }
@@ -40142,6 +40701,832 @@ async fn two_overlapping_stops_of_one_dispatch_journal_once() {
     assert_eq!(events.len(), 1, "{events:?}");
 }
 
+/// KT-2118 — a stop whose caller is dropped mid-reap still settles the launch
+/// and journals what it found.
+#[tokio::test]
+async fn a_stop_whose_caller_is_dropped_still_records_what_it_found() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("dropped");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
+    let (entered, reaping) = tokio::sync::oneshot::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new((Some(entered), released));
+    let reap = move |tag: &str| {
+        let mut gate = gate.lock().unwrap();
+        let _ = gate.0.take().map(|entered| entered.send(()));
+        let _ = gate.1.recv_timeout(Duration::from_secs(10));
+        ghost_reap_one_stopped(tag)
+    };
+    let caller = {
+        let (db, dispatch) = (db.share_handle(), dispatch.clone());
+        tokio::spawn(async move {
+            stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, reap).await
+        })
+    };
+    reaping.await.unwrap();
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    release.send(()).unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while ghost_row(&db, &dispatch).await.stopped_at.is_none() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the stop was never recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let events = ghost_events(&db, &exec_id, WORKER_PROCESSES_STOPPED_ACTION).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["signalled"], 1);
+}
+
+/// KT-2118 — a reap left unverified only by hidden children of the backend
+/// outside the run holds a worker only while its own agent may be one of them.
+#[tokio::test]
+async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
+    use crate::core::dispatch_reaper::ReapReport;
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let beside: fn(&str) -> ReapReport = |_| ReapReport {
+        unverified: true,
+        unverified_beside_run: true,
+        ..Default::default()
+    };
+    let blind: fn(&str) -> ReapReport = |_| ReapReport {
+        unverified: true,
+        ..Default::default()
+    };
+    type Kill = fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome;
+    let (gone, kill_fails): (Kill, Kill) = (ghost_agent_gone, |_, _| panic!("the kill fails"));
+    let (http, reassigned) = (Some(AgentType::LiteLlm), Some(AgentType::ClaudeCode));
+    // `room`: an HTTP worker's launch, and its room's agent at the stop.
+    for (label, agent, kill, reap, room, holds) in [
+        ("agent-gone", Some((4242, None)), gone, beside, None, false),
+        ("no-agent-recorded", None, gone, beside, None, true),
+        (
+            "run-unverified",
+            Some((4242, None)),
+            gone,
+            blind,
+            None,
+            true,
+        ),
+        ("http-worker", None, gone, beside, http.clone(), false),
+        ("http-reassigned", None, gone, beside, reassigned, false),
+        (
+            "http-kill-failed",
+            Some((4242, None)),
+            kill_fails,
+            beside,
+            http,
+            true,
+        ),
+    ] {
+        let dispatch = ghost_dispatch(label);
+        let instance = crate::core::dispatch_reaper::instance_id();
+        let launched = if room.is_some() {
+            "LiteLlm"
+        } else {
+            "ClaudeCode"
+        };
+        ghost_launch_as(&db, &dispatch, &exec_id, instance, launched, agent).await;
+        if let Some(room) = room {
+            // An HTTP worker's dispatch, as launched: no override, its room's
+            // agent runs it, until a reassignment rewrites that agent.
+            let dispatch = dispatch.clone();
+            db.with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO discussions (id, title, agent, created_at, updated_at) \
+                     VALUES (?1, 'HTTP worker', 'LiteLlm', datetime('now'), datetime('now'))",
+                    [format!("d-{dispatch}")],
+                )?;
+                conn.execute(
+                    "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+                     VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 1)",
+                    rusqlite::params![format!("m-{dispatch}"), format!("d-{dispatch}")],
+                )?;
+                conn.execute(
+                    "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                         trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                         available_at, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, 1, ?1, '[]', 'Completed', '2026-11-26T00:00:00Z', \
+                         '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                    rusqlite::params![dispatch, format!("d-{dispatch}"), format!("m-{dispatch}")],
+                )?;
+                let tier = crate::models::ModelTier::Default;
+                let room_id = format!("d-{dispatch}");
+                crate::db::discussions::update_task_worker_assignment(
+                    conn, &room_id, &room, &tier, None, None,
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        let stop = stop_worker_dispatch_processes_with(&db, &dispatch, kill, reap).await;
+        assert_eq!(stop.may_still_run(), holds, "{label}: {stop:?}");
+        let row = ghost_row(&db, &dispatch).await;
+        assert_eq!(row.stopped_at.is_none(), holds, "{label}");
+    }
+}
+
+/// KT-2118 — the audit events carry a worker process stop as its typed fields.
+#[tokio::test]
+async fn the_audit_events_carry_a_worker_stop_as_its_typed_fields() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("audit");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
+    stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, ghost_reap_a_survivor)
+        .await;
+    let id = exec_id.clone();
+    let observed = db
+        .with_conn(move |conn| execution_observability(conn, &id))
+        .await
+        .unwrap();
+    let events = serde_json::to_value(&observed.audit_events).unwrap();
+    let events = events.as_array().unwrap();
+    let stops: Vec<_> = events
+        .iter()
+        .filter(|event| event["action"] == WORKER_PROCESSES_STOPPED_ACTION)
+        .collect();
+    assert_eq!(stops.len(), 1, "{events:?}");
+    assert_eq!(
+        stops[0]["worker_stop"],
+        serde_json::json!({
+            "dispatch_job_id": dispatch,
+            "agent": "none",
+            "signalled": 1,
+            "survivors": [4242],
+            "unverified": false,
+        })
+    );
+    assert!(events
+        .iter()
+        .filter(|event| event["action"] != WORKER_PROCESSES_STOPPED_ACTION)
+        .all(|event| event["worker_stop"].is_null()));
+}
+
+/// KT-2118 — the watchdog requeues a dispatch only once proven dead: not while
+/// a completion observer settles it, nor while its processes may still run.
+#[tokio::test]
+async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (_task, parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("watchdog");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
+    {
+        let (dispatch, child, exec) = (dispatch.clone(), child.clone(), exec_id.clone());
+        db.with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+                 VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
+                rusqlite::params![format!("m-{dispatch}"), child],
+            )?;
+            conn.execute(
+                "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                     trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                     available_at, agent_started_at, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', '2026-11-26T00:00:00Z', \
+                     '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                rusqlite::params![dispatch, child, format!("m-{dispatch}")],
+            )?;
+            crate::db::orchestration::attach_execution_dispatch(conn, &exec, &dispatch)?;
+            crate::db::discussions::set_awaiting_agent(conn, &child, true)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let status = || async { dispatch_of(&db, dispatch.clone()).await.status };
+    let running = crate::db::agent_dispatch::DispatchStatus::Running;
+    let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = {
+        let looks = looks.clone();
+        move |tag: &str| {
+            looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ghost_reap_nothing(tag)
+        }
+    };
+
+    let mut passes = std::collections::HashMap::new();
+    // Its completion observer is still settling it: not even stopped.
+    let observer =
+        crate::CancelGuard::insert(&state.cancel_registry, dispatch_settling_key(&dispatch));
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, counted.clone()).await;
+    assert_eq!(
+        (
+            status().await,
+            looks.load(std::sync::atomic::Ordering::SeqCst)
+        ),
+        (running, 0)
+    );
+    drop(observer);
+    // An observer that takes it over while the watchdog stops it.
+    let took_over = Arc::new(std::sync::Mutex::new(None));
+    let taking_over = {
+        let (registry, key, took_over) = (
+            state.cancel_registry.clone(),
+            dispatch_settling_key(&dispatch),
+            took_over.clone(),
+        );
+        move |tag: &str| {
+            *took_over.lock().unwrap() = Some(crate::CancelGuard::insert(&registry, key.clone()));
+            ghost_reap_nothing(tag)
+        }
+    };
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, taking_over).await;
+    assert_eq!(status().await, running);
+    took_over.lock().unwrap().take();
+    // A process that survives: stopped again at the next pass, not requeued.
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
+        .await;
+    assert_eq!(status().await, running);
+    // Nothing is left: requeued once.
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, counted).await;
+    assert_eq!(
+        status().await,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    // Run again and dead, a survivor in every stop: escalated after the bound.
+    {
+        let dispatch = dispatch.clone();
+        db.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE agent_dispatch_jobs SET status = 'Running', \
+                     agent_started_at = '2026-11-26T00:00:00Z' WHERE id = ?1",
+                [dispatch],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    for _ in 1..WATCHDOG_STOP_PASSES {
+        requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
+            .await;
+        assert_eq!(status().await, running);
+    }
+    // The 20th stop's escalation fails (an injected abort): it is retried at
+    // the next pass, not 20 stops later.
+    let abort = "CREATE TRIGGER fail_escalation BEFORE UPDATE OF status ON agent_dispatch_jobs \
+                 WHEN NEW.status = 'Failed' BEGIN SELECT RAISE(ABORT, 'injected'); END";
+    db.with_conn(move |conn| Ok(conn.execute_batch(abort)?))
+        .await
+        .unwrap();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
+        .await;
+    assert_eq!(status().await, running);
+    db.with_conn(|conn| Ok(conn.execute_batch("DROP TRIGGER fail_escalation")?))
+        .await
+        .unwrap();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
+        .await;
+    let escalated = dispatch_of(&db, dispatch.clone()).await;
+    assert_eq!(
+        (escalated.status, escalated.failure_kind.as_deref()),
+        (
+            crate::db::agent_dispatch::DispatchStatus::Failed,
+            Some("dispatch_stalled")
+        )
+    );
+    // The room is told what is left, the survivor of the last stop, and no
+    // longer waits on the dispatch.
+    let (messages, awaiting) = {
+        let child = child.clone();
+        db.with_conn(move |conn| {
+            let awaiting: bool = conn.query_row(
+                "SELECT awaiting_agent FROM discussions WHERE id = ?1",
+                [&child],
+                |row| row.get(0),
+            )?;
+            Ok((
+                crate::db::discussions::list_messages(conn, &child)?,
+                awaiting,
+            ))
+        })
+        .await
+        .unwrap()
+    };
+    assert!(!awaiting);
+    let notice = messages
+        .iter()
+        .find(|message| message.content.contains(&format!("`{dispatch}`")))
+        .expect("the escalation notice");
+    assert!(notice.content.contains("`4242`"), "{}", notice.content);
+    // Its execution is parked for one resume, and its principal is told.
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+    let transitions = ghost_events(&db, &exec_id, "transition").await;
+    assert!(transitions.iter().any(|changes| changes["reason"]
+        == crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON
+        && changes["dispatch_job_id"] == dispatch.as_str()));
+    let id = format!("orch-worker-stalled:{exec_id}:{dispatch}");
+    let (content, targets) = db
+        .with_conn(move |conn| {
+            let content: String = conn.query_row(
+                "SELECT content FROM messages WHERE id = ?1 AND discussion_id = ?2",
+                [&id, &parent],
+                |row| row.get(0),
+            )?;
+            Ok((
+                content,
+                crate::db::discussions::list_message_targets(conn, &id)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(
+        content.contains("`4242`") && content.contains("`Interrupted`"),
+        "{content}"
+    );
+    assert!(
+        content.contains("Arrêtez d'abord les processus ci-dessus")
+            || content.contains("Stop the processes above first"),
+        "{content}"
+    );
+    assert_eq!(targets.len(), 1);
+    // Its next action says to stop them before the resume they would hold.
+    let next = {
+        let exec_id = exec_id.clone();
+        db.with_conn(move |conn| Ok(compact_next_action(&execution_detail(conn, &exec_id)?)))
+            .await
+            .unwrap()
+            .expect("a next action")
+    };
+    assert_eq!(next.tool, Some("task_exec_resume"), "{}", next.reason);
+    assert!(next.reason.contains("stop them first"), "{}", next.reason);
+    let Json(resumed) = resume_execution(State(state.clone()), Path(exec_id.clone())).await;
+    assert!(resumed.success, "resume refused: {:?}", resumed.error);
+}
+
+/// KT-2118 — a watchdog scan that fails keeps the stops counted so far.
+#[tokio::test]
+async fn a_failed_watchdog_scan_keeps_the_stops_counted() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    db.with_conn(|conn| Ok(conn.execute_batch("DROP TABLE agent_dispatch_jobs")?))
+        .await
+        .unwrap();
+    let mut passes = std::collections::HashMap::from([("d-counted".to_string(), 7)]);
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+    assert_eq!(passes.get("d-counted"), Some(&7));
+}
+
+/// KT-2118 — a batch child the watchdog escalates is counted failed: its batch
+/// ends as the normal settlement ends it, and its room stops waiting on it and
+/// drops its retention-0 snapshot. A room with another turn still waits.
+#[tokio::test]
+async fn a_batch_child_the_watchdog_escalates_is_settled_like_a_failed_one() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let now = chrono::Utc::now();
+    let qp = crate::models::QuickPrompt {
+        id: "qp-kt2118".into(),
+        pinned: false,
+        name: "Stalled batch".into(),
+        icon: "q".into(),
+        prompt_template: "Read {{ticket}}".into(),
+        variables: vec![],
+        agent: AgentType::ClaudeCode,
+        connection_id: None,
+        project_id: None,
+        skill_ids: vec![],
+        profile_ids: vec![],
+        directive_ids: vec![],
+        tier: crate::models::ModelTier::Default,
+        agent_settings: None,
+        description: String::new(),
+        created_at: now,
+        updated_at: now,
+    };
+    let (run_id, delivered, stalled) = db
+        .with_conn(move |conn| {
+            crate::db::quick_prompts::insert_quick_prompt(conn, &qp)?;
+            let item = |title: &str| crate::db::workflows::BatchItemInput {
+                title: title.into(),
+                prompt: format!("Read {title}"),
+                agent_override: None,
+            };
+            let batch = crate::db::workflows::create_batch_run(
+                conn,
+                crate::db::workflows::CreateBatchRunInput {
+                    quick_prompt: &qp,
+                    items: vec![item("a"), item("b"), item("c")],
+                    batch_name: Some("stalled".into()),
+                    project_id: None,
+                    parent_run_id: None,
+                    author_pseudo: None,
+                    author_avatar_email: None,
+                    language: "en".into(),
+                    workspace_mode: "Direct".into(),
+                    chain_prompt_ids: Vec::new(),
+                    base_branch: None,
+                    chain_batch_items: Vec::new(),
+                    group_concurrency_limit: None,
+                },
+            )?;
+            let [a, b, c] = <[String; 3]>::try_from(batch.discussion_ids).unwrap();
+            // Two children delivered; the third ran, was requeued once and died again.
+            for room in [&a, &b] {
+                conn.execute(
+                    "UPDATE agent_dispatch_jobs SET status = 'Completed' WHERE discussion_id = ?1",
+                    [room],
+                )?;
+                crate::db::workflows::increment_batch_progress_with_outcome(
+                    conn,
+                    &batch.run_id,
+                    crate::db::workflows::BatchChildOutcome::Success,
+                )?;
+            }
+            let stalled = "UPDATE agent_dispatch_jobs SET status = 'Running', \
+                 watchdog_redispatches = 1, agent_started_at = '2026-11-26T00:00:00Z' \
+                 WHERE id = ?1";
+            conn.execute(
+                stalled,
+                [
+                    crate::db::agent_dispatch::find_active_for_discussion(conn, &c)?
+                        .unwrap()
+                        .id,
+                ],
+            )?;
+            // A later turn of room b also stalled, while another one waits.
+            let trigger: String = conn.query_row(
+                "SELECT trigger_message_id FROM agent_dispatch_jobs WHERE discussion_id = ?1",
+                [&b],
+                |row| row.get(0),
+            )?;
+            for (id, status) in [
+                ("d-kt2118-b-stalled", "Running"),
+                ("d-kt2118-b-next", "Pending"),
+            ] {
+                conn.execute(
+                    "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                         trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                         available_at, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, 0, ?1, '[]', ?4, '2026-11-26T00:00:00Z', \
+                         '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                    rusqlite::params![id, b, trigger, status],
+                )?;
+            }
+            conn.execute(stalled, ["d-kt2118-b-stalled"])?;
+            crate::db::discussions::set_awaiting_agent(conn, &b, true)?;
+            let values = std::collections::HashMap::from([("token".to_string(), "s".to_string())]);
+            for room in [&b, &c] {
+                crate::db::execution_variable_snapshots::insert(
+                    conn,
+                    crate::db::execution_variable_snapshots::NewSnapshot {
+                        run_kind: "quick_prompt_batch_item",
+                        run_id: room,
+                        project_id: None,
+                        environment_ref: "default",
+                        resolved_at: chrono::Utc::now(),
+                        retention_days: 0,
+                        expires_at: None,
+                        values: &values,
+                        provenance: &[],
+                    },
+                    &[7; 32],
+                )?;
+            }
+            Ok((batch.run_id, b, c))
+        })
+        .await
+        .unwrap();
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let mut events = state.ws_broadcast.subscribe();
+
+    let mut passes = std::collections::HashMap::new();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+
+    // What a `BatchQuickPrompt` step waits on.
+    let mut finished = None;
+    while let Ok(event) = events.try_recv() {
+        if let crate::models::WsMessage::BatchRunFinished {
+            run_id: finished_run,
+            batch_total,
+            batch_completed,
+            batch_failed,
+            ..
+        } = event
+        {
+            if finished_run == run_id {
+                finished = Some((batch_total, batch_completed, batch_failed));
+            }
+        }
+    }
+    let settled = db
+        .with_conn(move |conn| {
+            let run = crate::db::workflows::get_run(conn, &run_id)?.unwrap();
+            let awaiting = |room: &str| -> anyhow::Result<bool> {
+                Ok(conn.query_row(
+                    "SELECT awaiting_agent FROM discussions WHERE id = ?1",
+                    [room],
+                    |row| row.get(0),
+                )?)
+            };
+            let purged = |room: &str| -> anyhow::Result<bool> {
+                Ok(crate::db::execution_variable_snapshots::metadata(
+                    conn,
+                    "quick_prompt_batch_item",
+                    room,
+                )?
+                .unwrap()
+                .purged)
+            };
+            Ok((
+                (run.status, run.batch_completed, run.batch_failed),
+                (awaiting(&stalled)?, purged(&stalled)?),
+                (awaiting(&delivered)?, purged(&delivered)?),
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (settled, finished),
+        (
+            (
+                (crate::models::RunStatus::Partial, 2, 1),
+                (false, true),
+                (true, false),
+            ),
+            Some((3, 2, 1)),
+        )
+    );
+}
+
+/// KT-2118 — a CLI worker whose dispatch the watchdog requeued once, and which
+/// ran and died again: (execution, dispatch).
+async fn stalled_after_its_requeue(db: &Database, repo: &Path, label: &str) -> (String, String) {
+    let (_task, _parent, child, exec_id) = attached_cli_worker(db, repo).await;
+    let dispatch = ghost_dispatch(label);
+    ghost_launch(
+        db,
+        &dispatch,
+        &exec_id,
+        crate::core::dispatch_reaper::instance_id(),
+        None,
+    )
+    .await;
+    let (job, exec) = (dispatch.clone(), exec_id.clone());
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+             VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
+            rusqlite::params![format!("m-{job}"), child],
+        )?;
+        conn.execute(
+            "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                 trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                 watchdog_redispatches, available_at, agent_started_at, created_at, \
+                 updated_at) \
+             VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', 1, '2026-11-26T00:00:00Z', \
+                 '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+            rusqlite::params![job, child, format!("m-{job}")],
+        )?;
+        crate::db::orchestration::attach_execution_dispatch(conn, &exec, &job)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    (exec_id, dispatch)
+}
+
+/// KT-2118 — the stall notices posted: (in the worker's room, to the principal).
+async fn stall_notices(db: &Database) -> (i64, i64) {
+    db.with_conn(|conn| {
+        let count = |pattern: &str| -> rusqlite::Result<i64> {
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE id LIKE ?1",
+                [pattern],
+                |row| row.get(0),
+            )
+        };
+        Ok((
+            count("agent-dispatch-watchdog:%")?,
+            count("orch-worker-stalled:%")?,
+        ))
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-2118 — the principal's stall notice, and the next action of its execution.
+async fn stall_notice_and_next_action(db: &Database, exec_id: &str) -> (String, CompactNextAction) {
+    let exec_id = exec_id.to_string();
+    db.with_conn(move |conn| {
+        let notice: String = conn.query_row(
+            "SELECT content FROM messages WHERE id LIKE 'orch-worker-stalled:%'",
+            [],
+            |row| row.get(0),
+        )?;
+        let next = compact_next_action(&execution_detail(conn, &exec_id)?);
+        Ok((notice, next.expect("a next action")))
+    })
+    .await
+    .unwrap()
+}
+
+fn says_stop_first(notice: &str) -> bool {
+    notice.contains("Arrêtez d'abord les processus ci-dessus")
+        || notice.contains("Stop the processes above first")
+}
+
+/// KT-2118 — an escalation whose notices cannot be posted is still settled:
+/// a notice is never the reason the watchdog retries forever.
+#[tokio::test]
+async fn an_escalation_whose_notices_cannot_be_posted_is_still_settled() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (exec_id, dispatch) = stalled_after_its_requeue(&db, repo.path(), "mute").await;
+    db.with_conn(|conn| {
+        Ok(conn.execute_batch(
+            "CREATE TRIGGER mute_notices BEFORE INSERT ON messages \
+             WHEN NEW.id LIKE 'agent-dispatch-watchdog:%' OR NEW.id LIKE 'orch-worker-stalled:%' \
+             BEGIN SELECT RAISE(ABORT, 'injected'); END",
+        )?)
+    })
+    .await
+    .unwrap();
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let mut passes = std::collections::HashMap::new();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+
+    assert_eq!(
+        (
+            dispatch_of(&db, dispatch.clone()).await.status,
+            exec_of(&db, &exec_id).await.status,
+            stall_notices(&db).await
+        ),
+        (
+            crate::db::agent_dispatch::DispatchStatus::Failed,
+            TaskExecutionStatus::Interrupted,
+            (0, 0)
+        )
+    );
+}
+
+/// KT-2118 — a notice error that ends the whole transaction (a full disk) fails
+/// the escalation: no notice is committed alone, and the next pass settles it
+/// all. With no process left, nothing tells to stop processes.
+#[tokio::test]
+async fn a_notice_error_that_ends_the_transaction_posts_nothing_alone() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (exec_id, dispatch) = stalled_after_its_requeue(&db, repo.path(), "full").await;
+    db.with_conn(|conn| {
+        Ok(conn.execute_batch(
+            "CREATE TRIGGER end_transaction BEFORE INSERT ON messages \
+             WHEN NEW.id LIKE 'agent-dispatch-watchdog:%' \
+             BEGIN SELECT RAISE(ROLLBACK, 'injected'); END",
+        )?)
+    })
+    .await
+    .unwrap();
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let mut passes = std::collections::HashMap::new();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+    assert_eq!(
+        (
+            dispatch_of(&db, dispatch.clone()).await.status,
+            exec_of(&db, &exec_id).await.status,
+            stall_notices(&db).await
+        ),
+        (
+            crate::db::agent_dispatch::DispatchStatus::Running,
+            TaskExecutionStatus::Working,
+            (0, 0)
+        )
+    );
+
+    db.with_conn(|conn| Ok(conn.execute_batch("DROP TRIGGER end_transaction")?))
+        .await
+        .unwrap();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+    let reason = ghost_events(&db, &exec_id, "transition")
+        .await
+        .into_iter()
+        .find(|changes| changes["dispatch_job_id"] == dispatch.as_str())
+        .map(|changes| changes["reason"].clone());
+    let (notice, next) = stall_notice_and_next_action(&db, &exec_id).await;
+    assert_eq!(
+        (
+            dispatch_of(&db, dispatch.clone()).await.status,
+            exec_of(&db, &exec_id).await.status,
+            stall_notices(&db).await,
+            reason,
+            next.reason.contains("stop them first"),
+            says_stop_first(&notice),
+        ),
+        (
+            crate::db::agent_dispatch::DispatchStatus::Failed,
+            TaskExecutionStatus::Interrupted,
+            (1, 1),
+            Some(serde_json::json!(
+                crate::db::orchestration::WORKER_STALLED_REASON
+            )),
+            false,
+            false,
+        ),
+        "{notice}"
+    );
+}
+
+/// KT-2118 — after two undelivered ends in a row, the principal's stall notice
+/// says to reassign, as the next action does, processes left or not.
+#[tokio::test]
+async fn a_stall_after_two_undelivered_ends_tells_the_principal_to_reassign() {
+    for processes_left in [false, true] {
+        let repo = init_repo();
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let (exec_id, dispatch) = stalled_after_its_requeue(&db, repo.path(), "ends").await;
+        let exec = exec_id.clone();
+        db.with_conn(move |conn| {
+            for end in 1..=2 {
+                conn.execute(
+                    "INSERT INTO task_execution_events (id, task_execution_id, action, \
+                         from_status, to_status, actor_kind, changes_json, created_at) \
+                     VALUES (?1, ?2, 'transition', 'Working', 'Interrupted', 'system', ?3, \
+                         '2026-11-26T00:00:00Z')",
+                    rusqlite::params![
+                        format!("ev-end-{end}-{exec}"),
+                        exec,
+                        serde_json::json!({
+                            "reason": "worker_failed_without_delivery",
+                            "dispatch_job_id": format!("d-end-{end}"),
+                        })
+                        .to_string()
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let state = AppState::new_defaults(
+            Arc::new(RwLock::new(crate::core::config::default_config())),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let mut passes = std::collections::HashMap::new();
+        if processes_left {
+            passes.insert(dispatch.clone(), WATCHDOG_STOP_PASSES - 1);
+            requeue_dead_dispatches_with(
+                &state,
+                &mut passes,
+                ghost_agent_gone,
+                ghost_reap_a_survivor,
+            )
+            .await;
+        } else {
+            requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing)
+                .await;
+        }
+        let (notice, next) = stall_notice_and_next_action(&db, &exec_id).await;
+        assert_eq!(
+            (
+                next.tool,
+                notice.contains("`task_exec_reassign`"),
+                notice.contains("`task_exec_resume`"),
+                says_stop_first(&notice),
+            ),
+            (Some("task_exec_reassign"), true, false, processes_left),
+            "{notice}"
+        );
+    }
+}
+
 /// KT-2021 — the agent a previous backend left for a dispatch is killed by the
 /// boot, its launch settled and the stop journaled on its execution.
 #[cfg(unix)] // kills a `sleep` process group through libc
@@ -40301,6 +41686,7 @@ fn the_backends_own_group_is_never_a_worker_session() {
 /// worker may still run, the reason is recorded once, and the next pass
 /// removes it once nothing is left.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_checkout_stays_while_a_worker_session_may_still_run() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -40412,6 +41798,7 @@ async fn approving_a_delivery_ends_a_worker_turn_still_running() {
                 &dispatch,
                 &exec_id,
                 crate::core::dispatch_reaper::instance_id(),
+                "ClaudeCode",
             )?;
             Ok(())
         })
@@ -40799,6 +42186,7 @@ async fn a_native_worker_never_reviews_its_own_delivery_even_when_the_run_allows
 /// worker's turn that still runs, then integrates: the call site of the native
 /// tool, not only the function it calls.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_principal_approving_through_its_tool_ends_the_workers_turn_then_integrates() {
     use crate::agents::tools::ToolCall;
     let repo = init_repo();
@@ -40910,7 +42298,10 @@ async fn a_launch_held_beside_a_previous_session_is_not_handed_to_the_next_link(
         "the bound ends the retries: {:?}",
         ended.last_error
     );
-    assert_eq!(ended.failure_kind.as_deref(), Some("launch_unavailable"));
+    assert_eq!(
+        ended.failure_kind.as_deref(),
+        Some(crate::api::discussions::runtime::PREVIOUS_WORKER_SESSION_ALIVE)
+    );
     let after = exec_of(&db, &was.id).await;
     assert_eq!(
         after.worker_agent_type.as_deref(),
@@ -41316,6 +42707,7 @@ async fn a_worker_process_surviving_its_stop_holds_the_integration() {
 /// KT-2118 item 15 — once the stop finds nothing left (the survivor gone, or never there),
 /// the integration runs as before and the session is settled.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_approved_integration_with_no_surviving_process_integrates() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -41529,6 +42921,7 @@ async fn pending_worker_dispatch(db: &Database, exec_id: &str, dispatch: &str) {
             &dispatch,
             &exec_id,
             crate::core::dispatch_reaper::instance_id(),
+            "ClaudeCode",
         )?;
         Ok(())
     })
@@ -41657,6 +43050,7 @@ async fn a_pending_worker_dispatch_refuses_a_recovered_apply() {
 /// a surviving worker process refuses it and the target does not move; once nothing
 /// survives the resume integrates.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_surviving_worker_process_holds_a_recovered_apply() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -42052,6 +43446,7 @@ async fn kt2239_the_hold_speaks_the_language_of_an_english_room() {
 /// `Interrupted` with its gated decision, nothing is deferred or applied, and
 /// no validation runs. The principal's resume still lands it afterwards.
 #[tokio::test]
+#[serial_test::parallel]
 async fn kt2239_a_restart_neither_reruns_nor_escalates_a_timed_out_gate() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -42119,6 +43514,7 @@ async fn kt2239_a_restart_neither_reruns_nor_escalates_a_timed_out_gate() {
 /// same candidate: the gate that passed is not replayed, the one cut by its
 /// limit runs again, and the same candidate lands with no new delivery.
 #[tokio::test]
+#[serial_test::parallel]
 async fn kt2239_resume_reruns_the_timed_out_gate_on_the_same_candidate() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -42187,6 +43583,7 @@ async fn kt2239_resume_reruns_the_timed_out_gate_on_the_same_candidate() {
 /// refs as they are and rebuilds the candidate once, instead of rerunning the
 /// long gate on the stale candidate first.
 #[tokio::test]
+#[serial_test::parallel]
 async fn kt2239_a_resume_after_the_target_moved_rebuilds_instead_of_rerunning_the_stale_candidate()
 {
     let repo = init_repo();
@@ -42492,6 +43889,7 @@ async fn kt2239_approve_with(db: &Database, exec_id: &str, evidence: &str) -> St
 /// of the earlier approve (0): the approve verified every item, so the
 /// integration is not refused, and the landed delivery's report is published.
 #[tokio::test]
+#[serial_test::parallel]
 async fn kt2239_a_revalidation_reads_the_dod_evidence_of_the_approved_attempt() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -43835,8 +45233,15 @@ async fn kronn_creates_the_integration_branch_only_where_the_room_runs_workers()
             assert!(create(branch, from).await.is_err(), "{branch} from {from}");
         }
     }
-    // The write itself never follows a symbolic ref.
-    assert!(crate::core::worktree::create_integration_branch(repo, "alias", &main).is_err());
+    // The write itself never follows a symbolic ref, nor replaces a dangling one: Kronn
+    // refuses it, also for git before 2.52 (KT-2449).
+    for symbolic in ["alias", "linked"] {
+        let refused = crate::core::worktree::create_integration_branch(repo, symbolic, &main);
+        assert!(
+            refused.unwrap_err().contains("is a symbolic ref"),
+            "{symbolic}"
+        );
+    }
     assert_eq!(refs(), before, "a refused name writes no ref");
     assert!(!repo.join(".git/refs/tags/v7").exists());
     std::fs::remove_file(repo.join(".git/refs/heads/feat2")).unwrap();
@@ -43945,6 +45350,7 @@ async fn grant_room(
             access,
             crate::models::discussion_scope::ScopeGrantSource::Link,
             "human",
+            &[],
         )?
         .id)
     })
@@ -44461,6 +45867,7 @@ async fn a_room_without_a_project_runs_no_project_s_worker() {
                 ScopeAccess::Code,
                 ScopeGrantSource::Link,
                 "human",
+                &[],
             )
         })
         .await;
@@ -44544,10 +45951,26 @@ async fn the_publish_card_waits_for_the_rooms_last_worker_and_is_posted_once_per
     assert_eq!(cards().await, 2, "a new integrated commit asks again");
 }
 
-#[tokio::test]
-async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
+/// A room whose finished worker integrated its one task into `docs/kt` of
+/// `proj-b`, one commit ahead of `main`; its bare origin lacks the branch.
+struct PublishableRoom {
+    db: std::sync::Arc<Database>,
+    repo: tempfile::TempDir,
+    origin: tempfile::TempDir,
+    _other: tempfile::TempDir,
+    task: String,
+    tip: String,
+}
+
+async fn publishable_room() -> PublishableRoom {
     use crate::models::discussion_scope::ScopeAccess;
     let (repo_a, repo_b) = (init_repo(), init_repo());
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["init", "--bare", "-q", "-b", "main"]);
+    git(
+        repo_b.path(),
+        &["remote", "add", "origin", origin.path().to_str().unwrap()],
+    );
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
     grant_room(&db, "proj-b", ScopeAccess::Code).await;
@@ -44572,23 +45995,41 @@ async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
     );
     git(repo_b.path(), &["checkout", "-q", "main"]);
     let tip = git_rev(repo_b.path(), "docs/kt");
-    let integrated = tip.clone();
+    integrate_at(&db, &task, &tip).await;
+    PublishableRoom {
+        db,
+        repo: repo_b,
+        origin,
+        _other: repo_a,
+        task,
+        tip,
+    }
+}
+
+/// The room's task, integrated into `docs/kt` at `sha` by its finished worker.
+async fn integrate_at(db: &Database, task: &str, sha: &str) {
+    let (task, sha) = (task.to_owned(), sha.to_owned());
     db.with_conn(move |conn| {
         let id = crate::db::planning::lookup_task_id(conn, &task)?.expect("task");
         conn.execute(
             "UPDATE planning_tasks SET status = 'in_progress',
                 awaiting_merge_branch = 'docs/kt', awaiting_merge_sha = ?2 WHERE id = ?1",
-            rusqlite::params![id, integrated],
+            rusqlite::params![id, sha],
         )?;
         conn.execute(
             "UPDATE task_executions SET status = 'Done', integrated_sha = ?2 WHERE task_id = ?1",
-            rusqlite::params![id, integrated],
+            rusqlite::params![id, sha],
         )?;
         Ok(())
     })
     .await
     .unwrap();
+}
 
+#[tokio::test]
+async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
+    let room = publishable_room().await;
+    let (db, tip) = (room.db.clone(), room.tip.clone());
     let state = state_for(&db);
     let publication = crate::api::publication::get_publication(
         axum::extract::State(state.clone()),
@@ -44639,7 +46080,7 @@ async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
         .collect();
     assert_eq!(
         outcomes,
-        vec![("refused", "branch_moved"), ("refused", "not_listed")]
+        vec![("refused", "tip_changed"), ("refused", "not_listed")]
     );
     let posted: i64 = db
         .with_read_conn(|conn| {
@@ -44652,4 +46093,431 @@ async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
         .await
         .unwrap();
     assert_eq!(posted, 1);
+}
+
+/// KT-2353 — a reload reads what was published from the GET alone: on a forge
+/// without PRs the branch on origin, else the PR recorded at the tip. A branch
+/// that moved since is offered again, its PR still shown.
+#[tokio::test]
+async fn a_reloaded_publication_shows_what_was_already_published() {
+    let room = publishable_room().await;
+    let state = state_for(&room.db);
+    let reload = || {
+        let state = state.clone();
+        async move {
+            let publication = crate::api::publication::get_publication(
+                axum::extract::State(state),
+                axum::extract::Path("room-a".to_string()),
+            )
+            .await
+            .0
+            .data
+            .expect("publication");
+            let [repository] = <[_; 1]>::try_from(publication.repositories).expect("one");
+            repository
+        }
+    };
+    assert!(!reload().await.published);
+
+    let results = crate::api::publication::publish(
+        axum::extract::State(state.clone()),
+        axum::extract::Path("room-a".to_string()),
+        axum::Json(crate::models::PublishRequest {
+            repositories: vec![crate::models::PublishTarget {
+                project_id: "proj-b".into(),
+                branch: "docs/kt".into(),
+                tip: room.tip.clone(),
+            }],
+            draft: false,
+        }),
+    )
+    .await
+    .0
+    .data
+    .expect("results");
+    assert_eq!(results[0].outcome, "pushed_only");
+    let pushed = reload().await;
+    assert!(pushed.pushed && pushed.published, "{pushed:?}");
+
+    // Seen as GitHub, the branch on origin is not enough: its PR is left.
+    let github = "https://github.com/o/docs-sdk.git";
+    let rewrite = format!("url.{}.pushInsteadOf", room.origin.path().display());
+    git(room.repo.path(), &["remote", "set-url", "origin", github]);
+    git(room.repo.path(), &["config", &rewrite, github]);
+    let unopened = reload().await;
+    assert_eq!(
+        (unopened.provider.as_str(), unopened.published),
+        ("github", false)
+    );
+
+    // The PR the POST records once the forge opened it.
+    let url = "https://github.com/o/docs-sdk/pull/7";
+    let (task, tip) = (room.task.clone(), room.tip.clone());
+    room.db
+        .with_conn(move |conn| {
+            let id = crate::db::planning::lookup_task_id(conn, &task)?.expect("task");
+            crate::db::planning::record_published_request(
+                conn,
+                &id,
+                "PR",
+                url,
+                "docs/kt",
+                &tip,
+                &test_actor(),
+            )
+        })
+        .await
+        .unwrap();
+    let opened = reload().await;
+    assert_eq!(
+        (
+            opened.request_url.as_deref(),
+            opened.request_number,
+            opened.published
+        ),
+        (Some(url), Some(7), true)
+    );
+
+    // A new integration moves the branch.
+    git(room.repo.path(), &["checkout", "-q", "docs/kt"]);
+    std::fs::write(room.repo.path().join("API.md"), "the endpoint, revised\n").unwrap();
+    git(
+        room.repo.path(),
+        &["commit", "-q", "-am", "revise the endpoint"],
+    );
+    git(room.repo.path(), &["checkout", "-q", "main"]);
+    integrate_at(&room.db, &room.task, &git_rev(room.repo.path(), "docs/kt")).await;
+    let moved = reload().await;
+    assert_eq!(
+        (moved.request_url.as_deref(), moved.published, moved.problem),
+        (Some(url), false, None)
+    );
+}
+
+/// KT-2353 — the POST records the PR the forge opened at the tip it pushed,
+/// and a reload reads it published. A `gh` stand-in answers on the POST's own
+/// blocking thread; the origin's host never resolves.
+#[cfg(unix)] // stands in a #!/bin/sh script for the gh CLI, made executable through unix mode bits
+#[test]
+fn the_post_records_the_pr_at_the_tip_it_pushed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let room = runtime.block_on(publishable_room());
+    let state = runtime.block_on(async { state_for(&room.db) });
+    let github = "https://github.com.invalid/o/docs-sdk.git";
+    let rewrite = format!("url.{}.pushInsteadOf", room.origin.path().display());
+    git(room.repo.path(), &["remote", "set-url", "origin", github]);
+    git(room.repo.path(), &["config", &rewrite, github]);
+    let url = "https://github.com.invalid/o/docs-sdk/pull/7";
+    let bin = tempfile::tempdir().unwrap();
+    let gh = format!("echo {url}");
+    let path = crate::core::child_env::probe::path_with_git(bin.path(), &[("gh", gh.as_str())]);
+    let home = room.repo.path().display().to_string();
+    let request = crate::models::PublishRequest {
+        repositories: vec![crate::models::PublishTarget {
+            project_id: "proj-b".into(),
+            branch: "docs/kt".into(),
+            tip: room.tip.clone(),
+        }],
+        draft: false,
+    };
+    let results = crate::core::child_env::with_parent_env(
+        &[("PATH", path.as_str()), ("HOME", home.as_str())],
+        || {
+            runtime.block_on(crate::api::publication::publish(
+                axum::extract::State(state.clone()),
+                axum::extract::Path("room-a".to_string()),
+                axum::Json(request),
+            ))
+        },
+    )
+    .0
+    .data
+    .expect("results");
+    assert_eq!(
+        (
+            results[0].outcome.as_str(),
+            results[0].request_url.as_deref()
+        ),
+        ("opened", Some(url))
+    );
+
+    let recorded = runtime
+        .block_on(room.db.with_read_conn(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT json_extract(changes_json, '$.sha') FROM planning_task_events
+                  WHERE action = 'request_published'",
+            )?;
+            let tips = statement
+                .query_map([], |row| row.get::<_, Option<String>>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(tips)
+        }))
+        .unwrap();
+    assert_eq!(recorded, vec![Some(room.tip.clone())]);
+    let reloaded = runtime
+        .block_on(crate::api::publication::get_publication(
+            axum::extract::State(state),
+            axum::extract::Path("room-a".to_string()),
+        ))
+        .0
+        .data
+        .expect("publication");
+    let [repository] = reloaded.repositories.as_slice() else {
+        panic!("one repository: {:?}", reloaded.repositories);
+    };
+    assert!(
+        repository.published && repository.request_number == Some(7),
+        "{repository:?}"
+    );
+}
+
+/// KT-2427: the installed model pinned to the room must reach the child
+/// before dispatch. A tier or a different worker has its own selection.
+#[tokio::test]
+async fn untiered_ollama_room_worker_keeps_the_local_model_only_for_the_same_target() {
+    let local = MessageTarget::discussion_agent(AgentType::Ollama);
+    for (worker, expected) in [
+        (local.clone(), Some("local-installed")),
+        (local.with_tier(crate::models::ModelTier::Economy), None),
+        (native_worker(), None),
+    ] {
+        let repo = init_repo();
+        let db = Database::open_in_memory().unwrap();
+        let (task_reference, parent_discussion_id, _) = seed(&db, repo.path()).await;
+        let id = parent_discussion_id.clone();
+        db.with_conn(move |conn| {
+            crate::db::discussions::set_disc_no_agent(conn, &id, false)?;
+            conn.execute(
+                "UPDATE discussions SET agent='Ollama', model='local-installed' WHERE id=?1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let exec = provision_single_task_execution(
+            &db,
+            ProvisionInput {
+                task_reference,
+                parent_discussion_id,
+                worker,
+                base_rev: Some("main".into()),
+                idempotency_key: Some("local-model".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(exec.worker_model.as_deref(), expected);
+        let id = exec.sub_discussion_id.unwrap();
+        let child = db
+            .with_conn(move |conn| crate::db::discussions::get_discussion(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(child.model.as_deref(), expected);
+    }
+}
+
+/// KT-2508: a campaign whose selection names no model starts its Ollama
+/// worker on the room's installed model, as KT-2427 does without a campaign.
+/// A model the selection names, or a tier, still decides.
+#[tokio::test]
+async fn campaign_ollama_worker_without_a_model_runs_the_rooms_model() {
+    let local = MessageTarget::discussion_agent(AgentType::Ollama);
+    for (worker, model, expected) in [
+        (local.clone(), None, Some("local-installed")),
+        (local.clone(), Some("chosen-model"), Some("chosen-model")),
+        (local.with_tier(ModelTier::Economy), None, None),
+    ] {
+        let repo = init_repo();
+        let db = Database::open_in_memory().unwrap();
+        let (task_reference, parent_id, project_id) = seed(&db, repo.path()).await;
+        let (reference, room) = (task_reference.clone(), parent_id.clone());
+        let run_id = db
+            .with_conn(move |conn| {
+                crate::db::discussions::set_disc_no_agent(conn, &room, false)?;
+                conn.execute(
+                    "UPDATE discussions SET agent='Ollama', model='local-installed' WHERE id=?1",
+                    [&room],
+                )?;
+                crate::db::planning::link_discussion(
+                    conn,
+                    &reference,
+                    &crate::models::LinkPlanningDiscussionRequest {
+                        discussion_id: room.clone(),
+                        placement: Default::default(),
+                        is_primary: true,
+                        position: None,
+                        actor: test_actor(),
+                    },
+                )?;
+                let mut input = crate::models::OrchestrationRunInput::single_task(room);
+                input.kind = crate::models::OrchestrationRunKind::Campaign;
+                input.project_id = Some(project_id);
+                input.target_branch = Some("main".into());
+                input.default_worker = Some(crate::models::CampaignWorkerSelection {
+                    target: worker,
+                    model: model.map(str::to_string),
+                    profile_id: None,
+                });
+                Ok(crate::db::orchestration::create_orchestration_run(conn, &input)?.id)
+            })
+            .await
+            .unwrap();
+        let (exec, _) = provision_campaign_task_execution(
+            &db,
+            CampaignProvisionInput {
+                orchestration_run_id: run_id,
+                task_reference,
+                worker_override: None,
+                idempotency_key: Some("campaign-local-model".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(exec.worker_model.as_deref(), expected);
+        let id = exec.sub_discussion_id.unwrap();
+        let child = db
+            .with_conn(move |conn| crate::db::discussions::get_discussion(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(child.model.as_deref(), expected);
+        assert_eq!(child.agent, AgentType::Ollama);
+    }
+}
+
+// A worker can outlive the parent turn. Full access opens the other project
+// even without a grant row for the trust write to withdraw.
+#[tokio::test]
+#[serial_test::parallel]
+async fn lowering_room_access_rechecks_live_workers_against_the_saved_project_grant() {
+    check_workers_after_lowering(false).await;
+}
+
+#[tokio::test]
+#[serial_test::parallel]
+async fn lowering_instance_access_rechecks_workers_even_after_the_parent_turn_has_ended() {
+    check_workers_after_lowering(true).await;
+}
+
+async fn check_workers_after_lowering(instance: bool) {
+    use crate::models::{discussion_scope::ScopeAccess, TrustLevel};
+
+    for (saved, expected) in [
+        (None, TaskExecutionStatus::Cancelled),
+        (Some(ScopeAccess::Plan), TaskExecutionStatus::Cancelled),
+        (Some(ScopeAccess::Code), TaskExecutionStatus::Working),
+    ] {
+        let (repo_a, repo_b) = (init_repo(), init_repo());
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+        if let Some(grant) = saved {
+            grant_room(&db, "proj-b", grant).await;
+        }
+        let state = state_for(&db);
+        put_orchestration_test_access(&state, instance, TrustLevel::Full).await;
+        let execution = provision_single_task_execution(
+            &db,
+            ProvisionInput {
+                task_reference: task,
+                parent_discussion_id: "room-a".into(),
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some("lower-access".into()),
+            },
+        )
+        .await
+        .expect("Full opens B even without an explicit code grant");
+        assert_eq!(
+            exec_of(&db, &execution.id).await.status,
+            TaskExecutionStatus::Working
+        );
+        put_orchestration_test_access(&state, instance, TrustLevel::Standard).await;
+        assert_eq!(
+            exec_of(&db, &execution.id).await.status,
+            expected,
+            "saved grant {saved:?}"
+        );
+    }
+}
+
+// No worker exists while a campaign is between tasks. Keep the primary
+// campaign, and the second one only as long as a room override covers it.
+#[tokio::test]
+#[serial_test::parallel]
+async fn lowering_instance_access_rechecks_idle_campaigns_and_respects_the_room_override() {
+    use crate::models::TrustLevel;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    let state = state_for(&db);
+    put_orchestration_test_access(&state, true, TrustLevel::Full).await;
+    put_orchestration_test_access(&state, false, TrustLevel::Full).await;
+    for project in ["proj-a", "proj-b"] {
+        let request = serde_json::json!({
+            "discussion_id": "room-a",
+            "project_id": project,
+            "target_branch": "main",
+            "max_concurrent_executions": 1,
+        });
+        let Json(reply) = create_campaign(
+            State(state.clone()),
+            Json(serde_json::from_value(request).unwrap()),
+        )
+        .await;
+        assert!(reply.success, "{:?}", reply.error);
+    }
+    let live = || {
+        db.with_conn(|conn| {
+            let active = |project| {
+                crate::db::orchestration::active_campaign_for_project(conn, "room-a", project)
+            };
+            Ok((active("proj-a")?.is_some(), active("proj-b")?.is_some()))
+        })
+    };
+    put_orchestration_test_access(&state, true, TrustLevel::Standard).await;
+    assert_eq!(live().await.unwrap(), (true, true));
+    let (status, _) = crate::api::trust::delete_room(
+        State(state),
+        crate::api::trust::Confirm::default(),
+        axum::extract::Path("room-a".into()),
+        axum::body::Bytes::new(),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(live().await.unwrap(), (true, false));
+}
+
+async fn put_orchestration_test_access(
+    state: &AppState,
+    instance: bool,
+    level: crate::models::TrustLevel,
+) {
+    let request = Json(
+        serde_json::from_value(serde_json::json!({
+            "level": level,
+            "acknowledged_risks": true,
+            "acknowledged_vault_unprotected": true,
+        }))
+        .unwrap(),
+    );
+    let confirm = crate::api::trust::Confirm::default();
+    let state = State(state.clone());
+    let (status, Json(reply)) = if instance {
+        crate::api::trust::put_instance(state, confirm, request).await
+    } else {
+        crate::api::trust::put_room(
+            state,
+            confirm,
+            axum::extract::Path("room-a".into()),
+            request,
+        )
+        .await
+    };
+    assert_eq!(status, axum::http::StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(reply.data.unwrap().effective.level, level);
 }

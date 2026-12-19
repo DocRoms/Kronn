@@ -354,6 +354,7 @@ fn kronn_worktrees(repo: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_failed_run_keeps_a_worktree_holding_uncommitted_work() {
     let (run, repo) = run_stopped_by_a_deleted_child("pin-keep", Leftover::Dirty).await;
     let kept: Vec<_> = kronn_worktrees(repo.path())
@@ -373,6 +374,7 @@ async fn a_failed_run_keeps_a_worktree_holding_uncommitted_work() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_failed_run_still_removes_a_clean_worktree() {
     let (run, repo) = run_stopped_by_a_deleted_child("pin-clean", Leftover::Clean).await;
     assert!(
@@ -384,6 +386,7 @@ async fn a_failed_run_still_removes_a_clean_worktree() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_failed_run_keeps_a_dirty_nested_worktree() {
     let (run, repo) = run_stopped_by_a_deleted_child("pin-nested", Leftover::DirtyNested).await;
     assert!(holds_leftover(repo.path(), Leftover::DirtyNested));
@@ -392,6 +395,7 @@ async fn a_failed_run_keeps_a_dirty_nested_worktree() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_failed_run_still_removes_a_clean_nested_worktree() {
     let (_run, repo) =
         run_stopped_by_a_deleted_child("pin-nested-clean", Leftover::CleanNested).await;
@@ -463,6 +467,7 @@ async fn cancelled_run(id: &str, leftover: Leftover) -> (WorkflowRun, tempfile::
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_cancelled_run_keeps_a_worktree_holding_uncommitted_work() {
     let (run, repo) = cancelled_run("cancel-keep", Leftover::Dirty).await;
     assert!(holds_leftover(repo.path(), Leftover::Dirty));
@@ -471,6 +476,7 @@ async fn a_cancelled_run_keeps_a_worktree_holding_uncommitted_work() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_cancelled_run_keeps_a_dirty_nested_worktree() {
     let (run, repo) = cancelled_run("cancel-nested", Leftover::DirtyNested).await;
     assert!(holds_leftover(repo.path(), Leftover::DirtyNested));

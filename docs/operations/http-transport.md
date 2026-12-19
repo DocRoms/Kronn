@@ -38,18 +38,18 @@ counters through `AgentProcess`, which Full and partial audits consume. Each
 provider response contributes once, even when a stream repeats cumulative usage
 frames. Unreported usage stays unknown. Sums cover reported values only; they
 are not an independent billing reconciliation.
-[src: file: backend/src/agents/runner.rs:9982-9993#cached_prompt_tokens]
-[src: file: backend/src/agents/runner.rs:2128-2135#reported_usage_counters] [src: file: backend/src/agents/runner.rs:11302-11332#task_usage]
+[src: file: backend/src/agents/runner.rs:10313-10324#cached_prompt_tokens]
+[src: file: backend/src/agents/runner.rs:2128-2135#reported_usage_counters] [src: file: backend/src/agents/runner.rs:11671-11693#task_usage]
 A cost the provider reports itself (OpenRouter's `usage.cost`, requested with
 `usage.include` on OpenRouter only; Claude Code's `total_cost_usd`) is summed
 per response as integer micro-USD and exposed by `reported_cost_usd_micros`;
 `None` means unknown, never zero (KT-997). If any response of the run reported
 no cost, the sum is partial and the run's cost is `None` as well.
 [src: file: backend/src/agents/chat_codec.rs:162#cost_usd_micros]
-[src: file: backend/src/agents/runner.rs:9275-9281#request_provider_cost]
-[src: file: backend/src/agents/runner.rs:2123-2128#cost_incomplete]
-[src: file: backend/src/api/audit/full.rs:2261#reported_cost_usd_micros]
-[src: file: backend/src/api/audit/drift.rs:1318#reported_cost_usd_micros]
+[src: file: backend/src/agents/runner.rs:9561-9567#request_provider_cost]
+[src: file: backend/src/agents/runner.rs:2125-2130#cost_incomplete]
+[src: file: backend/src/api/audit/full.rs:2263#reported_cost_usd_micros]
+[src: file: backend/src/api/audit/drift.rs:1320#reported_cost_usd_micros]
 
 Audit executors have a separate bounded policy: 64 calls per file mutation tool
 (`write_file`, `edit_file`, `edit_lines`, `insert_after_line`), 48 for
@@ -71,9 +71,9 @@ spent 1 500 000 cumulative input tokens (`KRONN_HTTP_AUDIT_STEP_INPUT_BUDGET`;
 the estimated prompt counts when the provider reports no usage). Tool results
 are not clamped on this wire, and discussion round caps still follow the
 advertised window (KT-998).
-[src: file: backend/src/agents/runner.rs:9283-9285#HOSTED_STEP_CTX_BUDGET]
-[src: file: backend/src/agents/runner.rs:9287-9289#HOSTED_AUDIT_STEP_INPUT_BUDGET]
-[src: file: backend/src/agents/runner.rs:13587-13602#audit_budget_spent]
+[src: file: backend/src/agents/runner.rs:9573-9575#HOSTED_STEP_CTX_BUDGET]
+[src: file: backend/src/agents/runner.rs:9578-9580#HOSTED_AUDIT_STEP_INPUT_BUDGET]
+[src: file: backend/src/agents/runner.rs:13946-13961#audit_budget_spent]
 
 Full audits check changed documents against the final documentary gate during
 each step. Comma-bundled file references (including a repeated `file:` prefix)
@@ -114,7 +114,7 @@ Partial files remain in place. This failure does not automatically retry the
 request after tool execution or replay that effect (KT-955).
 [src: file: backend/src/agents/http_diagnostics.rs:36-50#failure_summary]
 [src: file: backend/src/api/audit/validation.rs:194-234#with_http_diagnostics]
-[src: file: backend/src/agents/runner.rs:10031-10035#HTTP_PROVIDER_MAX_ATTEMPTS]
+[src: file: backend/src/agents/runner.rs:10359-10363#HTTP_PROVIDER_MAX_ATTEMPTS]
 
 The final gate also invalidates the relevant step rows so Resume names earlier
 documents that failed after their agent returned success. Recovery rechecks the
@@ -169,9 +169,16 @@ under an unrelated agent.
 
 ## Surfaces with connection-aware targets
 
-- **Discussions** — New Discussion, mid-thread `@mention` (already worked —
-  the backend resolves aliases server-side regardless of frontend
-  autocomplete), and the ChatHeader picker (now `availableTargets`-aware).
+- **Discussions** — New Discussion, mid-thread `@mention` (the backend
+  resolves aliases server-side regardless of frontend autocomplete), and the
+  ChatHeader picker (now `availableTargets`-aware). A human turn's punctual
+  target or `@mention` of a connection agent queues its dispatch on that
+  connection, on a send and on an edit alike, so it runs in a room led by
+  another agent too. Each dispatch carries the connection of the target that
+  produced it, never one matched from the turn's targets by position, so two
+  connections addressed together each keep theirs. The principal's dispatch
+  carries none and reads the room's sticky connection at launch (KT-2512).
+  [src: file: backend/src/db/discussions.rs:2025-2037#human_turn_dispatch]
 - **Quick Prompts** — connection picker already existed (KT-339/486).
 - **Compare** — the AI judge and prompt-improver launch now accept an
   optional `connection_id`, validated against the chosen `agent` the same
@@ -206,7 +213,7 @@ without a `room_id` is offered exactly the workflow catalogue it had before,
 because every tool declaration costs a small model context. The model-facing
 behaviour is the same as for a joined CLI; see
 [kronn-internal.md](mcp-servers/kronn-internal.md) for the full contract.
-`[src: file: backend/src/api/agent_tools.rs:1803-1805#catalogue]`
+`[src: file: backend/src/api/agent_tools.rs:1809-1811#catalogue]`
 `[src: file: backend/src/api/agent_room_tools.rs:19-65#declarations]`
 
 ## Known limitations
@@ -219,13 +226,13 @@ behaviour is the same as for a joined CLI; see
   immediately before each launch. A future
   centralized guard can make this invariant structural once the agent runner
   is available for that refactor.
-  [src: file: backend/src/core/model_catalog/mod.rs:1516-1523#preflight_resolve]
+  [src: file: backend/src/core/model_catalog/mod.rs:1573-1580#preflight_resolve]
   [src: file: backend/src/api/discussions/orchestration.rs:66-132#checked_launch_connection]
-  [src: file: backend/src/api/discussions/orchestration.rs:759-767#checked_launch_connection]
-  [src: file: backend/src/api/discussions/orchestration.rs:644-652#checked_launch_connection]
-  [src: file: backend/src/api/discussions/orchestration.rs:1008-1016#checked_launch_connection]
-  [src: file: backend/src/workflows/steps.rs:1369-1409#resolve_step_connection]
-  [src: file: backend/src/workflows/steps.rs:1510-1563#preflight_workflow_launch]
+  [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection]
+  [src: file: backend/src/api/discussions/orchestration.rs:675-683#checked_launch_connection]
+  [src: file: backend/src/api/discussions/orchestration.rs:1073-1081#checked_launch_connection]
+  [src: file: backend/src/workflows/steps.rs:1399-1439#resolve_step_connection]
+  [src: file: backend/src/workflows/steps.rs:1556-1609#preflight_workflow_launch]
 - **Mid-thread `@mention` autocomplete doesn't suggest connection aliases.**
   The composer's autocomplete only lists built-in agents; typing a
   connection's exact alias (e.g. `@groq`) still dispatches correctly — the
@@ -267,8 +274,8 @@ behaviour is the same as for a joined CLI; see
   [src: file: backend/src/api/external_api_connections.rs:691-695#ChatProbe]
   [src: file: backend/src/api/external_api_connections.rs:754-774#failure_response]
   [src: file: backend/src/api/external_api_connections.rs:868-879#assemble_tier_report]
-  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:406-407#billing_error]
-  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:1187#billing_error]
+  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:411-412#billing_error]
+  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:1198#billing_error]
   Xiaomi MiMo returns HTTP 402 (`insufficient_balance`) when generation lacks
   credit, even when the key can load `/v1/models`. Previously the generic
   fallback could hide this behind a later HTTP 400 from a TTS model.
@@ -287,7 +294,7 @@ Ollama `/api/show` and LiteLLM `/model/info` may confirm vision for the exact
 model. A missing declaration never causes an image to be sent speculatively.
 [src: file: backend/src/agents/vision.rs:520-551#attach_to_chat_body]
 [src: file: backend/src/agents/vision.rs:145-169#ollama_show_vision]
-[src: file: backend/src/api/discussions/streaming.rs:3355-3396#http_context_images]
+[src: file: backend/src/api/discussions/streaming.rs:3403-3444#http_context_images]
 
 Every withheld image is named in the model's context with an explicit instruction
 not to describe its contents, and a way for the user to supply the information.
@@ -306,15 +313,15 @@ is the value for `media_generate`'s `reference_asset_ids`. `media_generate` also
 accepts the exact filename of exactly one image of the same discussion, and an
 unknown reference is refused with the list of this discussion's usable images.
 A refused generation is reported to the runner as a failed tool call.
-[src: file: backend/src/api/media.rs:2336-2352#unknown_reference_error]
+[src: file: backend/src/api/media.rs:2353-2369#unknown_reference_error]
 
 `read_file` accepts only file paths registered to the current discussion, even
 without a project. This exception grants no directory listing or writing rights;
 `.kronn/context-files` remains read-only inside a project too. Symlink
 attachments are refused. Unrelated files outside the workspace keep the existing
 refusal. Images are never returned as lossy text by `read_file`.
-[src: file: backend/src/api/agent_tools.rs:3697-3729#read_attached_file]
-[src: file: backend/src/api/agent_workspace_tools.rs:1728-1772#read_attachment_payload]
+[src: file: backend/src/api/agent_tools.rs:3895-3927#read_attached_file]
+[src: file: backend/src/api/agent_workspace_tools.rs:1892-1936#read_attachment_payload]
 
 CLI agents retain the existing attachment prompt: an image's path and an
 instruction to inspect it with their own image/file tools before describing it.

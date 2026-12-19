@@ -6,6 +6,13 @@
 //! boundary lines drift from the file's indentation. Neither is a compiler:
 //! both only refuse a change that makes a readable file worse.
 
+/// Stable structural-refusal marker consumed by the bounded worker loop. It is
+/// not merely prose: seeing it moves a local worker directly into its single
+/// strict correction attempt instead of granting more repository exploration.
+/// Here and not in `agent_workspace_tools`, a higher crate: `agents::runner`
+/// reads it.
+pub const RUST_SYNTAX_REFUSAL_PREFIX: &str = "Rust syntax validation refused";
+
 /// Stable marker consumed by the bounded worker loop, like the Rust one.
 pub const STRUCTURE_REFUSAL_PREFIX: &str = "Structure validation refused";
 

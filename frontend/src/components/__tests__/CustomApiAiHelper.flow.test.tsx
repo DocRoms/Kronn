@@ -51,6 +51,7 @@ vi.mock('../../lib/api', () => ({
 
 import { CustomApiAiHelper } from '../CustomApiAiHelper';
 import type { CustomApiAiHelperProps } from '../CustomApiAiHelper';
+import { MASKED_DESCRIPTION_HEADER } from '../customApiAiHelperUtils';
 import type { AgentType } from '../../types/generated';
 import { __setLocaleLoadersForTests, loadLocale } from '../../lib/i18n';
 import realApplyMessage from '../../lib/__tests__/fixtures/kronn-apply-4b62875d.txt?raw';
@@ -213,6 +214,88 @@ describe('CustomApiAiHelper — send message', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /mcp.custom.helper.applied/ })).toBeTruthy(),
     );
+  });
+
+  it('Apply leaves a masked description as it was and says so (KT-2343)', async () => {
+    streamMock.mockImplementation((_id, _req, onChunk, onDone) => {
+      onChunk('KRONN:APPLY\n```json\n{ "name": "Svc API", "description": "Use token=*** on staging" }\n```');
+      onDone();
+      return Promise.resolve();
+    });
+    const { onApply } = await openChat();
+    const textarea = screen.getByPlaceholderText(/mcp.custom.helper.inputPlaceholder/) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'help' } });
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+    });
+    const applyBtn = await screen.findByRole('button', { name: /mcp.custom.helper.apply$/ });
+    expect(screen.queryByText(/mcp.custom.helper.maskedNotApplied/)).toBeNull();
+    // Marked on the card before the click.
+    expect(screen.getAllByText('mcp.custom.helper.willNotApply')).toHaveLength(1);
+    fireEvent.click(applyBtn);
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply.mock.calls[0][0]).toEqual({ name: 'Svc API' });
+    expect(await screen.findByText('mcp.custom.helper.maskedNotApplied(description)')).toBeTruthy();
+  });
+
+  it('sends the description apart, as typed, and never in the text block (KT-2343)', async () => {
+    const description = 'Docs https://docs.example.com/api?api_key=kt2343flowkey0123';
+    await openChat({ formSnapshot: { ...baseSnapshot, description } });
+    const textarea = screen.getByPlaceholderText(/mcp.custom.helper.inputPlaceholder/) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'why 401?' } });
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+    });
+    await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(1));
+    const req = streamMock.mock.calls[0][1];
+    expect(req.assistant_description).toBe(description);
+    expect(req.content).not.toContain('kt2343flowkey0123');
+    expect(req.content).not.toContain('docs.example.com/api');
+    expect(req.content).toContain('why 401?');
+  });
+
+  const proposal = 'KRONN:APPLY\n```json\n{ "name": "Svc API", "description": "Use a token on staging", '
+    + '"docs_url": "https://docs.example.com/api" }\n```';
+
+  async function sendWithReceipt(descriptionMasked: boolean) {
+    streamMock.mockImplementation((_id, _req, onChunk, onDone, _onError, _signal, _onStart, _onLog, onAccepted) => {
+      onAccepted?.({ message_id: 'u-1', sort_order: 1, duplicate: false, description_masked: descriptionMasked });
+      onChunk('Here is the spec.\n');
+      onChunk(proposal);
+      onDone();
+      return Promise.resolve();
+    });
+    const utils = await openChat({ formSnapshot: { ...baseSnapshot, description: 'Use token=abc on staging' } });
+    const textarea = screen.getByPlaceholderText(/mcp.custom.helper.inputPlaceholder/) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'fill it' } });
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+    });
+    await screen.findByRole('button', { name: /mcp.custom.helper.apply$/ });
+    return utils;
+  }
+
+  it('a description placed masked: said before the answer, marked on the card, kept out of Apply (KT-2343)', async () => {
+    const { onApply } = await sendWithReceipt(true);
+    const notice = screen.getByText('mcp.custom.helper.descriptionMasked');
+    const card = screen.getByText(/mcp.custom.helper.suggestion/);
+    expect(notice.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const descriptionItem = screen.getByText('description').closest('li') as HTMLElement;
+    expect(within(descriptionItem).getByText('mcp.custom.helper.willNotApply')).toBeTruthy();
+    expect(screen.getAllByText('mcp.custom.helper.willNotApply')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /mcp.custom.helper.apply$/ }));
+    expect(onApply).toHaveBeenCalledWith({ name: 'Svc API', docs_url: 'https://docs.example.com/api' });
+    expect(await screen.findByText('mcp.custom.helper.descriptionMaskedNotApplied')).toBeTruthy();
+  });
+
+  it('a description placed whole: the proposed description is applied (KT-2343)', async () => {
+    const { onApply } = await sendWithReceipt(false);
+    expect(screen.queryByText('mcp.custom.helper.descriptionMasked')).toBeNull();
+    expect(screen.queryByText('mcp.custom.helper.willNotApply')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /mcp.custom.helper.apply$/ }));
+    expect(onApply).toHaveBeenCalledWith({
+      name: 'Svc API', description: 'Use a token on staging', docs_url: 'https://docs.example.com/api',
+    });
   });
 
   it('turns the real marker-in-its-own-fence reply (4b62875d) into an Apply card that fills the form', async () => {
@@ -472,6 +555,37 @@ describe('CustomApiAiHelper — kept conversation (KT-1111)', () => {
     expect(dialog).not.toContain('ctx block');
     expect(getMock).toHaveBeenCalledWith('disc-old');
     expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('a resumed conversation whose description was placed masked keeps it out of Apply (KT-2343)', async () => {
+    listMock.mockResolvedValue([{
+      discussion_id: 'disc-old', kind: 'custom_api', target_id: null, target_step: null, plugin_id: null,
+      target_label: 'MyAPI', last_proposal_signature: null, last_applied_signature: null, last_applied_at: null,
+      created_at: '2026-10-08T10:00:00Z', title: 'helper', agent: 'Codex', archived: false, message_count: 3,
+      updated_at: '2026-10-08T10:05:00Z',
+    }]);
+    getMock.mockResolvedValue({
+      id: 'disc-old',
+      messages: [
+        { id: 'm0', role: 'User', channel: 'main', content: 'system prompt' },
+        {
+          id: 'm1', role: 'User', channel: 'main',
+          content: `${MASKED_DESCRIPTION_HEADER}\n    Use token=***REDACTED*** on staging\n\nctx block\n\nmcp.custom.helper.sys.userQuestion\nfill it`,
+        },
+        { id: 'm2', role: 'Agent', channel: 'main', content: 'KRONN:APPLY\n```json\n{ "name": "Svc API", "description": "Use a token on staging" }\n```' },
+      ],
+    });
+    const { onApply } = renderHelper();
+    fireEvent.click(await screen.findByRole('button', { name: /aiHelper.conversations.title\(1\)/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /aiHelper.conversations.resume/ }));
+    });
+    await screen.findByRole('button', { name: /mcp.custom.helper.apply$/ });
+    expect(screen.getByText('mcp.custom.helper.descriptionMasked')).toBeTruthy();
+    expect(screen.getByRole('dialog').textContent).not.toContain('DESCRIPTION');
+    expect(screen.getAllByText('mcp.custom.helper.willNotApply')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /mcp.custom.helper.apply$/ }));
+    expect(onApply).toHaveBeenCalledWith({ name: 'Svc API' });
   });
 
   // KT-1885 review — the picker shows what a reopened conversation runs on.

@@ -10,6 +10,7 @@ import type { AgentType } from '../../types/generated';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Switch } from '../ui/Switch';
 import './AccessSettings.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 export function NativeEnableSwitch({
   agent, agentName, enabled, onChanged, onError,
@@ -29,7 +30,7 @@ export function NativeEnableSwitch({
       // on carries the dialog's confirmation, which the server requires.
       await configApi.setAgentAccess({ agent, full_access: next, acknowledged_risks: next });
     } catch (error) {
-      onError(t('common.actionFailed', userError(error)));
+      if (!isStrongDeclined(error)) onError(t('common.actionFailed', userError(error)));
     }
     onChanged();
   });

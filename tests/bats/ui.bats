@@ -838,6 +838,7 @@ EOF
 
     run env \
         PATH="$fake_bin:$PATH" \
+        KRONN_DEV_BACKEND_FAILURE_FILE="$BATS_TEST_TMPDIR/startup" \
         KRONN_DEV_BACKEND_DIR="$fake_backend_dir" \
         KRONN_DEV_BACKEND_BINARY="$fake_backend" \
         KRONN_DEV_BACKEND_HEALTH_URL="http://test.invalid/health" \
@@ -860,11 +861,12 @@ EOF
             }
             trap cleanup_fixture EXIT
             for _ in $(seq 1 400); do
-                [[ -s "$2" ]] && break
+                [[ -s "$2" && -s "$KRONN_DEV_BACKEND_FAILURE_FILE.build" ]] && break
                 sleep 0.025
             done
             [[ -s "$2" ]]
             [[ ! -e "$3" ]]
+            grep -qx building "$KRONN_DEV_BACKEND_FAILURE_FILE.build"
             kill -0 "$supervisor"
             printf "continue\n" >&4
             for _ in $(seq 1 400); do
@@ -872,6 +874,11 @@ EOF
                 sleep 0.025
             done
             [[ -e "$3" ]]
+            for _ in $(seq 1 80); do
+                [[ ! -e "$KRONN_DEV_BACKEND_FAILURE_FILE.build" ]] && break
+                sleep 0.025
+            done
+            [[ ! -e "$KRONN_DEV_BACKEND_FAILURE_FILE.build" ]]
         ' _ "$PROJECT_ROOT/scripts/dev-backend-supervisor.sh" "$starts" "$cargo_done" "$cargo_release"
 
     assert_success
@@ -910,6 +917,7 @@ EOF
 
     run env \
         PATH="$fake_bin:$PATH" \
+        KRONN_DEV_BACKEND_FAILURE_FILE="$BATS_TEST_TMPDIR/startup" \
         KRONN_DEV_BACKEND_DIR="$fake_backend_dir" \
         KRONN_DEV_BACKEND_BINARY="$fake_backend" \
         KRONN_DEV_BACKEND_TARGET_DIR="$BATS_TEST_TMPDIR/target with spaces" \
@@ -933,6 +941,8 @@ EOF
             grep -q "keeping the last successful backend online" "$2"
             [[ -s "$3" ]]
             [[ ! -e "$4" ]]
+            [[ ! -e "$KRONN_DEV_BACKEND_FAILURE_FILE" ]]
+            grep -qx blocked "$KRONN_DEV_BACKEND_FAILURE_FILE.build"
             kill -0 "$supervisor"
         ' _ "$PROJECT_ROOT/scripts/dev-backend-supervisor.sh" "$BATS_TEST_TMPDIR/supervisor.log" "$starts" "$cargo_marker"
 
@@ -1087,4 +1097,30 @@ EOF
     run pick_opener 0 0 0
     assert_success
     assert_output ""
+}
+
+@test "wait_for_process_http_ready: a rebuilt backend gets its own startup window" {
+    local phase_file="$BATS_TEST_TMPDIR/startup.build"
+    printf 'building\n' >"$phase_file"
+    calls=0
+    curl() {
+        calls=$((calls + 1))
+        if (( calls == 2 )); then printf 'restarting\n' >"$phase_file"; fi
+        (( calls == 5 ))
+    }
+    kill() { return 0; }
+    sleep() { :; }
+    run wait_for_process_http_ready "http://localhost:3140/api/health" 123 3 0 "$phase_file"
+    assert_success
+}
+
+@test "wait_for_process_http_ready: restarting cannot keep a stuck backend alive forever" {
+    local phase_file="$BATS_TEST_TMPDIR/startup.build"
+    printf 'restarting\n' >"$phase_file"
+    curl() { echo probe; return 7; }
+    kill() { return 0; }
+    sleep() { :; }
+    run wait_for_process_http_ready "http://localhost:3140/api/health" 123 3 0 "$phase_file"
+    assert_failure 1
+    [[ "$output" == $'probe\nprobe\nprobe\nprobe' ]]
 }

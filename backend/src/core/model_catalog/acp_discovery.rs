@@ -19,12 +19,60 @@ use crate::models::AgentType;
 
 use super::DiscoveryOutcome;
 
+/// KT-2451 — a fresh empty folder a native runtime is started in when no launch
+/// asks for it (discovery, a readiness probe): no project's plugins, tools or
+/// config load there. Under Kronn's cache, not a temp root a confined agent
+/// writes (a runtime looks for its config in the folders above too). Removed
+/// when dropped.
+pub struct NeutralDir(std::path::PathBuf);
+
+impl NeutralDir {
+    pub fn create() -> std::io::Result<Self> {
+        let base = if crate::core::test_mode::on() {
+            std::env::temp_dir().join(format!("kronn-test-cache-{}", std::process::id()))
+        } else {
+            directories::ProjectDirs::from("com", "kronn", "kronn")
+                .map(|dirs| dirs.cache_dir().to_path_buf())
+                .ok_or_else(|| std::io::Error::other("no cache directory on this host"))?
+        };
+        std::fs::create_dir_all(&base)?;
+        // One name per probe, even concurrent ones; a folder already there (left
+        // by an earlier process of the same id) is someone else's: the next name.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        loop {
+            let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = base.join(format!("neutral-{}-{seq}", std::process::id()));
+            match builder.create(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for NeutralDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// What the runtime offers from a neutral directory: its user-level
 /// configuration and credentials, and nothing a project adds on top.
 pub async fn discover(agent_type: &AgentType) -> DiscoveryOutcome {
-    // Discovery sends no prompt and writes no project data; the existing OS
-    // temporary directory is sufficient and avoids a runtime-only dependency.
-    discover_in(agent_type, &std::env::temp_dir()).await
+    match NeutralDir::create() {
+        Ok(neutral) => discover_in(agent_type, neutral.path()).await,
+        Err(error) => DiscoveryOutcome::ProviderError(format!(
+            "no neutral directory to start {agent_type:?} in: {error}"
+        )),
+    }
 }
 
 /// What the runtime offers for a session opened in `dir`. OpenCode loads its
@@ -198,6 +246,35 @@ mod tests {
     use super::*;
     use crate::acp::AcpConfigValue;
 
+    /// KT-2451 — probes started together each get their own folder, private to
+    /// the user.
+    #[test]
+    fn neutral_dirs_created_at_once_are_distinct_and_private() {
+        let start = Arc::new(std::sync::Barrier::new(16));
+        let dirs: Vec<NeutralDir> = (0..16)
+            .map(|_| {
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    NeutralDir::create()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|probe| probe.join().unwrap().unwrap())
+            .collect();
+        let mut paths: Vec<&Path> = dirs.iter().map(NeutralDir::path).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), 16);
+        #[cfg(unix)]
+        for dir in &paths {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
+        }
+    }
+
     fn value(id: &str, name: &str) -> AcpConfigValue {
         AcpConfigValue {
             id: id.into(),
@@ -306,6 +383,28 @@ mod tests {
                 !spawns[0].full_access,
                 "{agent:?}: model discovery was started with full reach"
             );
+        }
+    }
+
+    /// KT-2451 (Claude 7) — the neutral discovery starts a native runtime in a
+    /// fresh empty folder, removed after: never the shared temp directory, where
+    /// any project or agent may leave a config the runtime would load.
+    #[tokio::test]
+    async fn the_neutral_discovery_starts_in_a_fresh_empty_folder() {
+        for agent in [AgentType::OpenCode, AgentType::GeminiCli] {
+            let _enabled = crate::core::config::test_native_enabled::set(&agent, true);
+            let capture = crate::acp::test_native_spawn::capture();
+            let outcome = discover(&agent).await;
+            let spawns = crate::acp::test_native_spawn::spawns();
+            drop(capture);
+            assert!(
+                matches!(outcome, DiscoveryOutcome::ProviderError(_)),
+                "{agent:?}: the capture stops the spawn"
+            );
+            assert_eq!(spawns.len(), 1, "{agent:?}");
+            let cwd = std::path::Path::new(&spawns[0].cwd);
+            assert_ne!(cwd, std::env::temp_dir(), "{agent:?}");
+            assert!(!cwd.exists(), "{agent:?}: {cwd:?} left behind");
         }
     }
 

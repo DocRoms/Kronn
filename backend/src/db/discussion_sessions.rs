@@ -197,6 +197,7 @@ pub fn cli_trigger_stem(agent_type: &str) -> Option<&'static str> {
     Some(match agent_type {
         "ClaudeCode" => "claude",
         "Codex" => "codex",
+        "OpenCode" => "opencode",
         "Vibe" => "vibe",
         "GeminiCli" => "gemini",
         "Kiro" => "kiro",
@@ -2228,6 +2229,23 @@ mod tests {
     use super::*;
     use crate::db::migrations;
 
+    #[test]
+    fn opencode_cli_alias_only_wakes_the_named_joined_session() {
+        let sessions = [
+            cli_session("OpenCode", 1, 21),
+            cli_session("OpenCode", 2, 22),
+        ];
+        assert_eq!(
+            cli_session_alias("OpenCode", Some(1)).as_deref(),
+            Some("@opencode-cli")
+        );
+        assert_eq!(
+            resolve_cli_session_mentions("@opencode-cli-2 relis", &sessions),
+            vec![22]
+        );
+        assert!(resolve_cli_session_mentions("@opencode relis", &sessions).is_empty());
+    }
+
     fn cli_session(agent_type: &str, ordinal: i64, pk: i64) -> JoinedCliSession {
         JoinedCliSession {
             agent_type: agent_type.into(),
@@ -2455,6 +2473,7 @@ mod tests {
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -2762,6 +2781,7 @@ mod tests {
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,

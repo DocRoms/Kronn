@@ -39,12 +39,8 @@ import { useConfirm } from '../components/ui/useConfirm';
 import { STT_MODELS, getSttModelId, setSttModelId } from '../lib/stt-models';
 import { TTS_VOICES, getTtsVoiceId, setTtsVoiceId } from '../lib/tts-models';
 import { setAuthToken, type NetworkExposure } from '../lib/api';
-import { ApiRequestError } from '../lib/apiRequestError';
-import { isStrongRequired } from '../lib/strongConfirm';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
-/** The owner closed the authenticator dialog: nothing failed, so nothing is announced. */
-const cancelledConfirmation = (error: unknown) =>
-  error instanceof ApiRequestError && isStrongRequired(error.code);
 import { useTheme, type ThemeMode } from '../lib/ThemeContext';
 import { useLayoutDensity } from '../lib/layoutDensity';
 import { AgentsSection } from '../components/settings/AgentsSection';
@@ -238,6 +234,8 @@ export function SettingsPage({
   // console.warn-only, so a failed save/delete looked like a success (the
   // silent-error UX audit, 2026-07). Log for diagnostics + visible toast.
   const toastActionFailed = useCallback((err: unknown) => {
+    // A declined code is a choice, not a failure (KT-2332).
+    if (isStrongDeclined(err)) return;
     console.warn('Settings action failed:', err);
     toast(t('common.actionFailed', userError(err)), 'error');
   }, [toast, t]);
@@ -449,7 +447,7 @@ export function SettingsPage({
     try {
       adoptToken(await configApi.regenerateAuthToken());
       toast(t('config.authRegenerated'), 'success');
-    } catch (error) { if (!cancelledConfirmation(error)) toast(t('config.authRegenError'), 'error'); }
+    } catch (error) { if (!isStrongDeclined(error)) toast(t('config.authRegenError'), 'error'); }
   };
 
   // Internal API calls
@@ -525,7 +523,7 @@ export function SettingsPage({
           <div className="flex-row gap-4 set-section-header-lg" data-tour-id="settings-agents">
             <Cpu size={14} className="text-accent" />
             <span className="font-semibold text-lg">{t('config.agents')}</span>
-            <span className="set-accordion-count">{agents.length}</span>
+            <span className="set-accordion-count">{tp('config.agentReadyCount', agents.filter(isUsable).length)}</span>
           </div>
           <p className="set-hint">{t('config.agentsHint')}</p>
           <div className="set-agent-runtime-settings mb-8">
@@ -1224,7 +1222,7 @@ export function SettingsPage({
 
     // P2 — recovery passphrase for the MCP-secrets encryption key.
     'settings-recovery': <RecoverySection toast={toast} t={t} />,
-    'settings-authenticator': <TrustProofSection toast={toast} />,
+    'settings-authenticator': <TrustProofSection />,
     'settings-trust': <TrustSection toast={toast} />,
 
     'settings-server': (
@@ -1277,7 +1275,7 @@ export function SettingsPage({
                     setAuthVisible(true);
                     void navigator.clipboard?.writeText(newToken).catch(() => undefined);
                     toast(t('config.authActivated'), 'success');
-                  } catch (error) { if (!cancelledConfirmation(error)) toast(t('config.authRegenError'), 'error'); }
+                  } catch (error) { if (!isStrongDeclined(error)) toast(t('config.authRegenError'), 'error'); }
                 }} data-testid="settings-auth-create">
                   {t('config.authActivate')}
                 </Button>
@@ -1306,7 +1304,7 @@ export function SettingsPage({
                 try {
                   await configApi.setServerConfig({ domain: serverDomain });
                   toast(t('config.domainSaved'), 'success');
-                } catch { toast(t('config.domainError'), 'error'); }
+                } catch (error) { if (!isStrongDeclined(error)) toast(t('config.domainError'), 'error'); }
               }} />
             </div>
             <div className="set-hint-xs">
@@ -1533,8 +1531,8 @@ export function SettingsPage({
                       toast(tp('config.importPathWarning', result.invalid_paths.length), 'info');
                     }
                     toast(t('config.importSuccess'), 'success');
-                  } catch {
-                    toast(t('config.importError'), 'error');
+                  } catch (err) {
+                    if (!isStrongDeclined(err)) toast(t('config.importError'), 'error');
                   }
                 };
                 input.click();
@@ -1554,9 +1552,12 @@ export function SettingsPage({
             <Settings2 size={14} className="text-accent" />
             <span className="font-semibold text-lg">{t('config.general')}</span>
           </div>
-          <p className="text-muted text-md mb-8 set-general-config-path">
-            {t('config.configFile')} : <code className="set-code">~/.config/kronn/config.toml</code>
-          </p>
+          {/* KT-2335 — the file the backend reads: the platform's data directory or KRONN_DATA_DIR. */}
+          {dbInfo?.config_path && (
+            <p className="text-muted text-md mb-8 set-general-config-path">
+              {t('config.configFile')} <code className="set-code">{dbInfo.config_path}</code>
+            </p>
+          )}
           <div className="set-inner-divider" style={{ paddingTop: 16 }}>
             <Button icon={<HelpCircle size={12} />} onClick={() => {
               clearTourProgress();

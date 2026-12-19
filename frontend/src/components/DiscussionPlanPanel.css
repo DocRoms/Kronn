@@ -861,7 +861,7 @@
 .orch-action-error,
 .orch-launch-error { padding: 8px; border: 1px solid rgba(var(--kr-error-rgb), .35); border-radius: var(--kr-radius-sm); background: rgba(var(--kr-error-rgb), .08); color: var(--kr-error); font-size: var(--kr-fs-xs); }
 .orch-action-error,
-.orch-launch-error { display: grid; gap: 3px; }
+.orch-launch-error { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .orch-inline-action { display: grid; gap: 8px; margin: 8px 0; padding: 10px; }
 .orch-inline-action label { display: grid; gap: 4px; color: var(--kr-text-muted); font-size: var(--kr-fs-2xs); }
 .orch-inline-action textarea { min-height: 72px; resize: vertical; }
@@ -898,7 +898,8 @@
  * acceptance testing. Scoped rather than per-element classes: a field added
  * later inherits the app's look instead of silently regressing to defaults. */
 .orch-launch-dialog input:not([type="checkbox"]),
-.orch-launch-dialog select {
+.orch-launch-dialog select,
+.orch-launch-dialog textarea {
   width: 100%;
   padding: var(--kr-sp-5) var(--kr-sp-7);
   font-size: var(--kr-fs-sm);
@@ -911,10 +912,13 @@
   transition: border-color 0.15s;
 }
 .orch-launch-dialog input:not([type="checkbox"]):focus,
-.orch-launch-dialog select:focus { border-color: var(--kr-accent-border-light); }
-.orch-launch-dialog input::placeholder { color: var(--kr-text-dim); }
+.orch-launch-dialog select:focus,
+.orch-launch-dialog textarea:focus { border-color: var(--kr-accent-border-light); }
+.orch-launch-dialog input::placeholder,
+.orch-launch-dialog textarea::placeholder { color: var(--kr-text-dim); }
 .orch-launch-dialog input:disabled,
-.orch-launch-dialog select:disabled { opacity: 0.55; cursor: not-allowed; }
+.orch-launch-dialog select:disabled,
+.orch-launch-dialog textarea:disabled { opacity: 0.55; cursor: not-allowed; }
 /* Native dropdown panels default to black-on-white, illegible on the dark
  * theme — same fix the shared `.input` already carries. */
 .orch-launch-dialog select option {
@@ -928,6 +932,10 @@
 .orch-launch-dialog header span,
 .orch-policy-note { color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
 .orch-launch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.orch-worker-route,
+.orch-inline-action > .orch-worker-route { display: grid; gap: 6px; justify-content: stretch; min-width: 0; font-size: var(--kr-fs-xs); }
+.orch-worker-route select, .orch-worker-route label { min-width: 0; max-width: 100%; }
+.orch-worker-route button { justify-self: start; }
 .orch-launch-grid label,
 .orch-launch-auto { display: grid; gap: 4px; color: var(--kr-text-secondary); font-size: var(--kr-fs-xs); }
 .orch-launch-validations { grid-column: 1 / -1; }
@@ -937,6 +945,8 @@
 .orch-launch-fallbacks legend { color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
 .orch-launch-fallbacks label,
 .orch-launch-auto { display: flex; align-items: center; gap: 5px; }
+/* KT-2328 — an allowed agent reads like the dialog's other choices, not in the body's size. */
+.orch-launch-fallbacks label { color: var(--kr-text-secondary); font-size: var(--kr-fs-xs); }
 
 @media (max-width: 680px) {
   .orch-launch-backdrop { align-items: end; padding: 0; }

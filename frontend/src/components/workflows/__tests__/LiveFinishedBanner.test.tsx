@@ -21,7 +21,7 @@ describe('LiveFinishedBanner — colour mapping', () => {
     const banner = container.querySelector('.wf-live-finished');
     expect(banner).not.toBeNull();
     expect(banner!.getAttribute('data-status')).toBe('success');
-    expect(screen.getByText(/wf\.runDone:Success/)).toBeInTheDocument();
+    expect(screen.getByText(/wf\.runDone:run\.status\.success/)).toBeInTheDocument();
     expect(screen.getByText(/wf\.stepsExecuted\.other:3/)).toBeInTheDocument();
   });
 
@@ -43,7 +43,7 @@ describe('LiveFinishedBanner — colour mapping', () => {
       <LiveFinishedBanner status="Failed" stepsExecuted={1} t={t} />
     );
     expect(container.querySelector('.wf-live-finished')!.getAttribute('data-status')).toBe('failed');
-    expect(screen.getByText(/wf\.runDone:Failed/)).toBeInTheDocument();
+    expect(screen.getByText(/wf\.runDone:run\.status\.failed/)).toBeInTheDocument();
   });
 
   it('paints Partial runs amber without pretending they fully succeeded', () => {
@@ -51,7 +51,7 @@ describe('LiveFinishedBanner — colour mapping', () => {
       <LiveFinishedBanner status="Partial" stepsExecuted={4} t={t} />
     );
     expect(container.querySelector('.wf-live-finished')).toHaveAttribute('data-status', 'waiting');
-    expect(screen.getByText(/wf\.runDone:Partial/)).toBeInTheDocument();
+    expect(screen.getByText(/wf\.runDone:run\.status\.partial/)).toBeInTheDocument();
   });
 
   it('paints red for Cancelled and StoppedByGuard (default failed bucket)', () => {

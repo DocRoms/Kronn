@@ -4,6 +4,7 @@ import { executionVariables } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import type { PromptVariable } from '../../types/generated';
 import { PromptVariableInput } from './PromptVariableInput';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface Props {
   variables: PromptVariable[];
@@ -100,7 +101,7 @@ export function ProvidedVariablesPreview({
       setRevealed(current => ({ ...current, [name]: value }));
       revealTimers.current[name] = setTimeout(() => remask(name), 30_000);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (!isStrongDeclined(cause)) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setRevealing(null);
     }

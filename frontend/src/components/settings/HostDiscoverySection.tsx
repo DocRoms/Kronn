@@ -13,11 +13,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { mcps as mcpsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
+import { localizedRefusal } from '../../lib/userError';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import type { DiscoveredHostMcp, HostScope, KronnOwnership } from '../../types/generated';
 import { CheckCircle2, Cpu, Eye, RefreshCw, AlertTriangle, FileText, Plus, X } from 'lucide-react';
+import { mergedScopeSentence } from '../plugins/mcpPageHelpers';
+import { shownEnvKey } from '../plugins/pluginHealth';
 import '../../pages/SettingsPage.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -107,29 +111,47 @@ export function HostDiscoverySection({ t }: HostDiscoverySectionProps) {
   const [adoptTarget, setAdoptTarget] = useState<DiscoveredHostMcp | null>(null);
   const [adopting, setAdopting] = useState(false);
   const [adoptError, setAdoptError] = useState<string | null>(null);
+  const [adoptNotice, setAdoptNotice] = useState<{ text: string; matched: boolean } | null>(null);
 
   const adopt = useCallback(async () => {
     if (!adoptTarget) return;
     setAdopting(true);
     setAdoptError(null);
+    setAdoptNotice(null);
     try {
-      await mcpsApi.adoptHost({
+      const adopted = await mcpsApi.adoptHost({
         source_file: adoptTarget.source_file,
         scope: adoptTarget.scope,
         name: adoptTarget.name,
       });
       setAdoptTarget(null);
+      // Says where it landed: an identical config keeps its own scope, and a
+      // project-local entry finds its project only when exactly one Kronn
+      // project is at that path (KT-2333).
+      const scope = adoptTarget.scope;
+      if (adopted.merged_into_existing) {
+        setAdoptNotice({
+          text: `${t('hostDiscovery.adopt.doneMerged', adopted.label)} ${mergedScopeSentence(t, tp, adopted)}`,
+          matched: true,
+        });
+      } else if (scope.kind !== 'ClaudeLocal') {
+        setAdoptNotice({ text: t('hostDiscovery.adopt.done', adopted.label), matched: true });
+      } else if (adopted.project_names.length === 1) {
+        setAdoptNotice({ text: t('hostDiscovery.adopt.doneLinked', adopted.label, adopted.project_names[0]), matched: true });
+      } else {
+        setAdoptNotice({ text: t('hostDiscovery.adopt.doneUnmatched', adopted.label, scope.value.project_path), matched: false });
+      }
       // Re-scan so the freshly-adopted entry now shows the "Géré par Kronn"
       // badge instead of the "Hors Kronn" + adopt button.
       const data = await mcpsApi.hostDiscovery();
       setEntries(data);
       setLoadedAt(new Date());
     } catch (e: unknown) {
-      setAdoptError(e instanceof Error ? e.message : String(e));
+      if (!isStrongDeclined(e)) setAdoptError(localizedRefusal(e, t));
     } finally {
       setAdopting(false);
     }
-  }, [adoptTarget]);
+  }, [adoptTarget, t, tp]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -207,6 +229,20 @@ export function HostDiscoverySection({ t }: HostDiscoverySectionProps) {
         </div>
       )}
 
+      {adoptNotice && (
+        <div
+          role="status"
+          data-testid="host-adopt-notice"
+          className={adoptNotice.matched ? 'alert' : 'alert alert-warning'}
+          style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'flex-start' }}
+        >
+          {adoptNotice.matched
+            ? <CheckCircle2 size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+            : <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />}
+          <span>{adoptNotice.text}</span>
+        </div>
+      )}
+
       {!error && loadedAt && (
         <div className="text-muted" style={{ fontSize: '0.85em', marginTop: 8 }}>
           {tp('hostDiscovery.count', totalCount)}
@@ -250,7 +286,7 @@ export function HostDiscoverySection({ t }: HostDiscoverySectionProps) {
                     {entry.env_keys.length === 0 ? (
                       <span className="text-muted">—</span>
                     ) : (
-                      <span title={entry.env_keys.join(', ')}>
+                      <span title={entry.env_keys.map(shownEnvKey).join(', ')}>
                         <Eye size={11} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
                         {tp('hostDiscovery.envKeys', entry.env_keys.length)}
                       </span>
@@ -309,6 +345,9 @@ interface AdoptModalProps {
  */
 function AdoptModal({ t, entry, onConfirm, onCancel, loading, error }: AdoptModalProps) {
   const [showTech, setShowTech] = useState(false);
+  // The scope the backend gives it: in no CLI file, at most the one project of
+  // a project-local entry (KT-2333).
+  const localPath = entry.scope.kind === 'ClaudeLocal' ? entry.scope.value.project_path : null;
 
   return (
     <div
@@ -347,7 +386,7 @@ function AdoptModal({ t, entry, onConfirm, onCancel, loading, error }: AdoptModa
         {/* Visual preview of the future config */}
         <div style={{ marginBottom: 12 }}>
           <strong style={{ fontSize: '0.9em' }}>{t('hostDiscovery.adopt.preview')}</strong>
-          <table style={{ width: '100%', fontSize: '0.85em', marginTop: 6, borderCollapse: 'collapse' }}>
+          <table style={{ width: '100%', fontSize: '0.85em', marginTop: 6, borderCollapse: 'collapse', overflowWrap: 'anywhere' }}>
             <tbody>
               <tr>
                 <td style={{ padding: 4, color: 'var(--kr-text-muted)', width: 110 }}>{t('hostDiscovery.adopt.source')}</td>
@@ -361,7 +400,7 @@ function AdoptModal({ t, entry, onConfirm, onCancel, loading, error }: AdoptModa
                 <tr>
                   <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.adopt.variables')}</td>
                   <td style={{ padding: 4 }}>
-                    {entry.env_keys.join(', ')}
+                    {entry.env_keys.map(shownEnvKey).join(', ')}
                     <span className="text-muted" style={{ marginLeft: 6, fontSize: '0.85em' }}>
                       {t('hostDiscovery.adopt.valuesCopied')}
                     </span>
@@ -370,11 +409,19 @@ function AdoptModal({ t, entry, onConfirm, onCancel, loading, error }: AdoptModa
               )}
               <tr>
                 <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.adopt.cliScope')}</td>
-                <td style={{ padding: 4 }}>{t('hostDiscovery.adopt.cliScopeValue')}</td>
+                <td style={{ padding: 4 }}>{t('hostDiscovery.adopt.cliScopeKronnOnly')}</td>
               </tr>
               <tr>
                 <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.adopt.linkedProjects')}</td>
-                <td style={{ padding: 4 }}><span className="text-muted">{t('hostDiscovery.adopt.noProject')}</span></td>
+                <td style={{ padding: 4 }} data-testid="host-adopt-projects">
+                  {localPath === null
+                    ? <span className="text-muted">{t('hostDiscovery.adopt.noProject')}</span>
+                    : t('hostDiscovery.adopt.localProject', localPath)}
+                </td>
+              </tr>
+              <tr>
+                <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>{t('mcp.general')}</td>
+                <td style={{ padding: 4 }}>{t('hostDiscovery.adopt.generalOff')}</td>
               </tr>
             </tbody>
           </table>
@@ -393,16 +440,17 @@ function AdoptModal({ t, entry, onConfirm, onCancel, loading, error }: AdoptModa
         </button>
         {showTech && (
           <pre style={{
-            background: 'var(--kr-code-bg, rgba(0,0,0,0.04))',
-            color: 'var(--kr-text-primary)',
+            background: 'var(--kr-bg-code)',
+            color: 'var(--kr-text-on-dark)',
             padding: 10, borderRadius: 4, fontSize: '0.78em',
             margin: '0 0 12px 0', overflow: 'auto',
           }}>{`McpConfig {
   source: ${entry.managed_by_kronn.type === 'NotManaged' ? 'HostImported' : 'Registry'},
-  host_sync: GlobalOnly,
+  host_sync: None,
   is_global: false,
-  project_ids: [],
-  env_keys: [${entry.env_keys.map(k => `"${k}"`).join(', ')}],
+  include_general: false,
+  project_ids: [${localPath === null ? '' : `/* ${localPath} */`}],
+  env_keys: [${entry.env_keys.map(k => `"${shownEnvKey(k)}"`).join(', ')}],
 }`}</pre>
         )}
 
@@ -415,7 +463,7 @@ function AdoptModal({ t, entry, onConfirm, onCancel, loading, error }: AdoptModa
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <Button onClick={onCancel} disabled={loading}>{t('hostDiscovery.adopt.cancel')}</Button>
-          <Button variant="primary" onClick={onConfirm} disabled={loading}>
+          <Button variant="primary" onClick={onConfirm} disabled={loading} data-testid="host-adopt-confirm">
             {loading ? t('hostDiscovery.adopt.importing') : t('hostDiscovery.import')}
           </Button>
         </div>

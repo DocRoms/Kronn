@@ -26,6 +26,43 @@ beforeEach(() => {
 });
 
 describe('text attachments in the shared carousel', () => {
+  it('opens Markdown rendered, keeps the exact source and limits tab arrows to the current file', async () => {
+    const text = '# Report\n\n**Done**\n\n| Result |\n| --- |\n| OK |\n\n![chart](https://example.org/a.png)\n\n<script>alert(1)</script>\n';
+    preview.mockResolvedValue({ text, truncated: true });
+    const first = file('report', { filename: 'report.MD', mime_type: 'text/plain' });
+    const next = file('next', { filename: 'next.markdown', mime_type: 'application/octet-stream' });
+    render(<MessageAttachments files={[first, next]} discussionId="disc" t={t} />);
+    fireEvent.click(screen.getByRole('button', { name: 'disc.attachmentText:report.MD' }));
+    const dialog = await screen.findByRole('dialog');
+    const view = within(dialog);
+    expect(await view.findByRole('heading', { name: 'Report' })).toBeVisible();
+    expect(view.getByRole('table')).toHaveTextContent('OK');
+    expect(dialog.querySelector('img, script')).toBeNull();
+    const rendered = view.getByRole('tab', { name: 'markdown.preview', selected: true });
+    const raw = view.getByRole('tab', { name: 'markdown.raw' });
+    fireEvent.keyDown(rendered, { key: 'ArrowRight' });
+    expect(dialog).toHaveAttribute('data-asset-id', 'report');
+    expect(raw).toHaveFocus();
+    expect(view.getByRole('tabpanel', { name: 'markdown.raw' }).textContent).toBe(text);
+    expect(view.getByRole('note')).toBeVisible();
+    fireEvent.click(rendered);
+    expect(view.getByRole('heading')).toBeVisible();
+    fireEvent.click(raw);
+    expect(preview).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(dialog).toHaveAttribute('data-asset-id', 'next');
+    expect(await view.findByRole('tab', { name: 'markdown.preview', selected: true })).toBeVisible();
+    expect(preview).toHaveBeenCalledTimes(2);
+  });
+
+  it('recognises Markdown by MIME type when the file has no extension', async () => {
+    preview.mockResolvedValue({ text: '## Notes', truncated: false });
+    const notes = file('notes', { filename: 'notes', mime_type: 'text/markdown; charset=UTF-8' });
+    render(<MessageAttachments files={[notes]} discussionId="disc" t={t} />);
+    fireEvent.click(screen.getByRole('button', { name: 'disc.attachmentText:notes' }));
+    expect(await screen.findByRole('heading', { name: 'Notes' })).toBeVisible();
+  });
+
   it('loads only on opening, renders markup as text, and downloads the original', async () => {
     const text = '<script>alert("x")</script><img src=x onerror=alert(1)>';
     preview.mockResolvedValue({ text, truncated: true });
@@ -37,6 +74,7 @@ describe('text attachments in the shared carousel', () => {
     expect(dialog.querySelector('script, img, iframe')).toBeNull();
     expect(within(dialog).getByRole('note')).toHaveTextContent('disc.attachmentTextTruncated');
     expect(within(dialog).queryByRole('link')).toBeNull();
+    expect(within(dialog).queryByRole('tablist')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'disc.assets.downloadFor:json.json' }));
     await waitFor(() => expect(download).toHaveBeenCalledWith('json.json', expect.any(Blob)));
     expect(blob).toHaveBeenCalledWith('disc', 'json');

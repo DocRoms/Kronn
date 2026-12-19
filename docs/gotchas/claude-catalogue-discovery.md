@@ -5,7 +5,7 @@ starts the installed CLI in stream-JSON mode and sends one SDK `initialize`
 control request. It reads the response's `models`, the same catalogue exposed
 by `supportedModels()` / `initializationResult().models`. It sends no user
 prompt, model selection, permission approval or inference request.
-[src: file: backend/src/core/model_catalog/mod.rs:420-431#discover_inner]
+[src: file: backend/src/core/model_catalog/mod.rs:433-444#discover_inner]
 [src: file: backend/src/core/model_catalog/claude_discovery.rs:97-115#discovery_args]
 [src: file: backend/src/core/model_catalog/claude_discovery.rs:221-277#initialize]
 [src: url: https://code.claude.com/docs/en/agent-sdk/typescript]
@@ -41,7 +41,7 @@ changing the CLI account; no account, token or credential is copied into the
 catalogue. CLI aliases can change their resolution; the special `default`
 choice is labelled accordingly and is never automatically assigned to a tier.
 The same warning is shown in the Settings catalogue table, not just in pickers.
-[src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
+[src: file: frontend/src/lib/modelCatalogSelection.ts:140-203#catalogModelOptions]
 [src: file: backend/src/db/model_catalog.rs:597-742#reconcile_listing]
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:457-459#cliDefault]
 
@@ -55,9 +55,9 @@ ten-minute retry TTL. HTTP and Ollama are excluded from this automatic CLI
 refresh; their existing explicit boundaries remain unchanged.
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:6-30#refreshTarget]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
-[src: file: backend/src/core/model_catalog/mod.rs:1142-1184#refresh_if_stale]
+[src: file: backend/src/core/model_catalog/mod.rs:1199-1241#refresh_if_stale]
 [src: file: backend/src/core/model_catalog/mod.rs:37-41#LIVE_CATALOG_TTL]
-[src: file: backend/src/db/mod.rs:335-347#lock_catalog_refresh]
+[src: file: backend/src/db/mod.rs:339-351#lock_catalog_refresh]
 
 Failures retain the last good catalogue and its timestamp with an explicit
 error. A successful empty catalogue marks previous live entries unavailable;
@@ -65,7 +65,7 @@ their return restores availability. Manual/migrated aliases and existing
 tiers are not removed merely because the CLI lists a different spelling.
 Refresh does not choose a replacement or write configuration.
 [src: file: backend/src/db/model_catalog.rs:597-742#reconcile_listing]
-[src: file: backend/src/db/model_catalog.rs:744-773#record_refresh_failure]
+[src: file: backend/src/db/model_catalog.rs:751-780#record_refresh_failure]
 
 Retaining a catalogue and allowing a launch are distinct decisions. Claude
 preflight tolerates a discovery `Timeout`/`ProviderError` only when the exact
@@ -73,7 +73,7 @@ selected model is still `Available`. It keeps cached provenance and the error
 visible and leaves authentication to the execution boundary. `AuthRequired`,
 `CliMissing`, absent identities and positively unavailable models remain blocked
 when accompanied by a blocking refresh error. Other runtimes are unchanged.
-[src: file: backend/src/core/model_catalog/mod.rs:1254-1290#retained_claude_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1311-1347#retained_claude_model]
 
 Regression coverage includes the initialization-only protocol, malformed and
 oversized responses, stderr EOF, namespace separation, missing effort levels,
@@ -81,10 +81,10 @@ concurrent refreshes, failure cooldown, disappearance/reappearance, late UI
 results and explicit Fable selection. Tests use isolated database/protocol
 fixtures and mocked UI APIs; they do not assert an authorized billable call.
 [src: file: backend/src/core/model_catalog/claude_discovery.rs:272-427#tests]
-[src: file: backend/src/core/model_catalog/mod.rs:1781-1819#overlapping_forced_refreshes_share_one_attempt_but_an_explicit_later_recheck_runs]
-[src: file: backend/src/core/model_catalog/mod.rs:1821-1951#claude_refresh_preserves_manual_tiers_http_namespace_and_last_good_on_failure]
-[src: file: backend/src/db/model_catalog.rs:1323-1349#disappearance_downgrades_to_cached_never_deletes]
-[src: file: backend/src/db/model_catalog.rs:1388-1411#mark_unavailable_then_reappear_reactivates]
+[src: file: backend/src/core/model_catalog/mod.rs:1930-1968#overlapping_forced_refreshes_share_one_attempt_but_an_explicit_later_recheck_runs]
+[src: file: backend/src/core/model_catalog/mod.rs:1970-2100#claude_refresh_preserves_manual_tiers_http_namespace_and_last_good_on_failure]
+[src: file: backend/src/db/model_catalog.rs:1329-1355#disappearance_downgrades_to_cached_never_deletes]
+[src: file: backend/src/db/model_catalog.rs:1394-1417#mark_unavailable_then_reappear_reactivates]
 [src: file: frontend/src/hooks/__tests__/useModelCatalogSnapshot.test.tsx:25-107#refreshes]
 [src: file: frontend/src/components/settings/__tests__/AgentsSection.catalog.test.tsx:77-100#Fable]
 

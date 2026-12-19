@@ -73,7 +73,7 @@ const directives: Directive[] = [
 
 function renderPanel(
   disc: Discussion = makeDiscussion(),
-  options: { contacts?: any[]; onShare?: (ids: string[]) => void } = {},
+  options: { contacts?: any[]; onShare?: (ids: string[]) => void; noAgent?: boolean } = {},
 ) {
   return render(
     <DiscussionSettingsPanel
@@ -89,6 +89,7 @@ function renderPanel(
       onDiscussionUpdated={noop}
       onShare={options.onShare ?? noop}
       toast={vi.fn()}
+      noAgent={options.noAgent}
     />
   );
 }
@@ -106,6 +107,21 @@ describe('DiscussionSettingsPanel — fallback override placement (KT-1693)', ()
     expect(overview.nextElementSibling).toBe(fallback);
     const sections = [...container.querySelectorAll('.disc-settings-body > section')];
     expect(sections.indexOf(fallback)).toBe(sections.indexOf(overview) + 1);
+  });
+});
+
+// KT-2402 — a received shared discussion has no agent: its settings say so.
+describe('DiscussionSettingsPanel — a room with no agent (KT-2402)', () => {
+  it('says the room has no agent and names none', () => {
+    const { container } = renderPanel(makeDiscussion(), { noAgent: true });
+    expect(container.querySelector('.disc-settings-agent')).toHaveTextContent('disc.settings.noAgent');
+    expect(container).not.toHaveTextContent('Claude Code');
+    expect(screen.queryByTestId('disc-fallback-section')).toBeNull();
+  });
+
+  it('names the agent of a room that has one', () => {
+    const { container } = renderPanel(makeDiscussion());
+    expect(container.querySelector('.disc-settings-agent')).toHaveTextContent('Claude Code');
   });
 });
 
@@ -158,7 +174,7 @@ describe('DiscussionSettingsPanel — collapsed context sections', () => {
   it('shares from the settings panel without rendering a header popover', () => {
     const onShare = vi.fn();
     renderPanel(makeDiscussion(), {
-      contacts: [{ id: 'contact-1', pseudo: 'Alice' }],
+      contacts: [{ id: 'contact-1', pseudo: 'Alice', status: 'accepted' }],
       onShare,
     });
 

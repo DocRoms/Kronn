@@ -249,6 +249,8 @@ async fn fixture_with_db() -> (Router, tempfile::TempDir, Arc<kronn::db::Databas
         db,
         DEFAULT_MAX_CONCURRENT_AGENTS,
     );
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[kronn::models::AgentType::ClaudeCode]);
     (build_router_with_auth(state, true), repos, db_handle)
 }
 
@@ -4878,6 +4880,7 @@ async fn a_room_s_agent_reads_its_scope_journal_across_a_handoff() {
                 ScopeAccess::Code,
                 ScopeGrantSource::Link,
                 "romu",
+                &[],
             )
         })
         .await
@@ -6778,6 +6781,7 @@ async fn grant_room_a(
             access,
             kronn::models::discussion_scope::ScopeGrantSource::Link,
             "romu",
+            &[],
         )
     })
     .await
@@ -6945,4 +6949,254 @@ async fn a_worker_on_a_granted_project_is_bound_by_its_own_room() {
         refused_by_the_bridge(status, &response) || status == 401,
         "{status} {response}"
     );
+}
+
+/// KT-2424 — exercise the actual stdio tool, bridge gate, API broker and
+/// response filter. Only the provider is simulated.
+async fn qa_mcp_call(addr: SocketAddr, token: &str, qa: &str) -> Value {
+    use kronn::core::cmd::{async_cmd, ChildRoute};
+    use tokio::io::AsyncWriteExt;
+    let mut child = async_cmd("python3", ChildRoute::Tool)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/scripts/disc-introspection-mcp.py"
+        ))
+        .env_clear()
+        .env(
+            "PATH",
+            kronn::core::child_env::var_os("PATH").unwrap_or_default(),
+        )
+        .env("KRONN_BACKEND_URL", format!("http://{addr}"))
+        .env("KRONN_BRIDGE_TOKEN", token)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qa_run","arguments":{"qa_id":qa,"vars":{}}}});
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{msg}\n").as_bytes())
+        .await
+        .unwrap();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(output.status.success());
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn kt2424_global_qa_returns_its_one_run_through_mcp() {
+    use kronn::models::{TrustLevel, TrustScope};
+    use kronn::workflows::api_call_executor::SecurityPolicy;
+    use wiremock::{
+        matchers::{header, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+    let provider = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/me"))
+        .and(header("Authorization", "Bearer kt1490"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"decision":"READY"})))
+        .mount(&provider)
+        .await;
+    let (_, _repos, db) = fixture_with_db().await;
+    let secret = super::agent_marker_quick_exec::seed_notes_api(&db, provider.uri()).await;
+    let mut config = kronn::core::config::default_config();
+    config.server.auth_enabled = true;
+    config.server.auth_token = Some("test-operator".into());
+    config.encryption_secret = Some(secret);
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(config)),
+        db.clone(),
+        DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let app = build_router_with_auth(state, true).layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            kronn::api::quick_apis::QA_TEST_POLICY
+                .scope(
+                    SecurityPolicy::allow_loopback_for_tests(),
+                    next.run(request),
+                )
+                .await
+        },
+    ));
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            socket,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap()
+    });
+    use kronn::core::{bridge_admit, bridge_token};
+    use kronn::models::AgentType;
+    // The fallback is a fresh launch for the same room, with Codex's
+    // identity. Never borrow the original launch's grants or run ids.
+    let mut calls = 0;
+    for (level, room, target, agent, expected) in [
+        (
+            TrustLevel::Full,
+            "room-a",
+            None,
+            AgentType::Codex,
+            Some("p1"),
+        ),
+        (
+            TrustLevel::Standard,
+            "room-a",
+            None,
+            AgentType::ClaudeCode,
+            Some("p1"),
+        ),
+        (
+            TrustLevel::Standard,
+            "room-a",
+            Some("p1"),
+            AgentType::Codex,
+            Some("p1"),
+        ),
+        (
+            TrustLevel::Full,
+            "room-a",
+            Some("p2"),
+            AgentType::Codex,
+            Some("p2"),
+        ),
+        (
+            TrustLevel::Standard,
+            "room-a",
+            Some("p2"),
+            AgentType::ClaudeCode,
+            None,
+        ),
+        (TrustLevel::Standard, "room-g", None, AgentType::Codex, None),
+    ] {
+        db.with_conn(move |conn| {
+            kronn::db::trust::set_level(conn, TrustScope::Room, Some(room), level, "test")?;
+            conn.execute(
+                "UPDATE quick_apis SET project_id=?1 WHERE id='qa-notes'",
+                [target],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let guard = mint(BridgeScope {
+            discussion_ids: vec![room.into()],
+            room_grant_discussions: vec![room.into()],
+            agent: Some(kronn::core::api_access::AgentIdentity {
+                agent_type: agent,
+                model: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        let reply = qa_mcp_call(addr, guard.value(), "qa-notes").await;
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(!text.contains("kt1490") && !text.contains("cfg-notes"));
+        let refused = target == Some("p2") && expected.is_none();
+        if !refused {
+            calls += 1;
+        }
+        let count = provider.received_requests().await.unwrap().len();
+        let runs = db
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT count(*) FROM shared_runs WHERE source_id='qa-notes'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        eprintln!("KT-2424 {room} target {target:?} calls={count} runs={runs} reply={text}");
+        assert_eq!((count, runs), (calls, calls as i64));
+        if refused {
+            assert!(text.contains("refused before execution"), "{text}");
+            continue;
+        }
+        let data: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(data["success"], true, "{data}");
+        assert!(text.contains("READY"));
+        let id = data["run_id"].as_str().unwrap().to_owned();
+        let run = db
+            .with_conn(move |conn| kronn::db::shared_runs::get(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.project_id.as_deref(), expected);
+        assert_eq!(run.discussion_id.as_deref(), Some(room));
+        if room == "room-g" {
+            // Even Full in another room cannot take this General receipt.
+            let foreign = bridge_for("room-b");
+            db.with_conn(|conn| {
+                kronn::db::trust::set_level(
+                    conn,
+                    TrustScope::Room,
+                    Some("room-b"),
+                    TrustLevel::Full,
+                    "test",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let admitted = bridge_admit::admit(
+                &db,
+                bridge_token::lookup(foreign.value()).unwrap(),
+                bridge_token::route_for("POST", "/api/quick-apis/{id}/run").unwrap(),
+                vec![("id".into(), "qa-notes".into())],
+                None,
+                Some(json!({})),
+            )
+            .await
+            .unwrap();
+            let mut receipt = json!({"success":true,"data":data});
+            let denial = bridge_admit::scope_json(&db, &admitted, &mut receipt)
+                .await
+                .unwrap_err();
+            assert!(
+                denial.message.contains("after dispatch")
+                    && denial.message.contains("Do not retry")
+            );
+            assert!(!denial.message.contains("READY"));
+        }
+    }
+    server.abort();
+}
+
+/// Artifact discovery must work before page_create, with and without a project filter.
+#[tokio::test]
+async fn page_list_only_returns_artifacts_in_the_room_scope() {
+    let (app, _repos, db) = fixture_with_db().await;
+    // The shared fixture seeds only page identifiers. Listing reads their revisions.
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO live_page_revisions (id, page_id, revision, html, created_at)
+             SELECT 'rev-' || id, id, 1, '<p></p>', created_at FROM live_pages;
+             UPDATE live_pages SET current_revision_id = 'rev-' || id;",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let guard = bridge_for("room-a");
+    let token = Some(guard.value());
+    for path in ["/api/pages", "/api/pages?project_id=p1"] {
+        let (status, response) = call(&app, "GET", path, token, None).await;
+        assert_eq!(status, 200, "{path}: {response}");
+        assert_eq!(response["success"], true, "{path}: {response}");
+        let pages = response["data"].as_array().unwrap();
+        assert_eq!(pages.len(), 1, "{path}: {response}");
+        assert_eq!(pages[0]["id"], "page-a", "{path}: {response}");
+    }
+    let (status, _) = call(&app, "GET", "/api/pages?project_id=p2", token, None).await;
+    assert_eq!(status, 403);
 }

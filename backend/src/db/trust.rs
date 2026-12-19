@@ -2610,6 +2610,28 @@ pub fn audit_entries(conn: &Connection, limit: usize) -> Result<Vec<TrustAuditEn
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// [`set_level`] for a test written inside a production module: only test
+/// builds have it, so the scan keeping level writers on the human routes holds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_level_for_tests(
+    conn: &Connection,
+    scope: TrustScope,
+    scope_id: Option<&str>,
+    level: TrustLevel,
+    set_by: &str,
+) -> Result<Vec<Withdrawn>> {
+    set_level(conn, scope, scope_id, level, set_by)
+}
+
+/// [`migrate_agent_switches`] for a test written inside a production module.
+#[cfg(any(test, feature = "test-support"))]
+pub fn migrate_agent_switches_for_tests(
+    conn: &Connection,
+    switches: &[(String, bool)],
+) -> Result<usize> {
+    migrate_agent_switches(conn, switches)
+}
+
 #[cfg(test)]
 #[path = "trust_tests.rs"]
 mod trust_tests;

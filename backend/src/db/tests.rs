@@ -3,6 +3,9 @@ use crate::models::*;
 use chrono::{TimeZone, Utc};
 use rusqlite::Connection;
 
+/// A valid instance key: config hashes are keyed by its bytes.
+const HASH_KEY: &str = "0101010101010101010101010101010101010101010101010101010101010101";
+
 /// Create an in-memory database with all migrations applied
 fn test_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
@@ -297,6 +300,7 @@ fn sample_message(id: &str, role: MessageRole) -> DiscussionMessage {
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
         model: None,
         lint_report: None,
@@ -765,6 +769,7 @@ fn ensure_mirror_by_shared_id_is_idempotent_and_formats_title() {
         "shared-abc",
         "Topic",
         "PeerAlpha",
+        &crate::db::discussions::MirrorSettings::default(),
     )
     .unwrap();
     // Second call with the same shared_id returns the SAME local disc — no dup
@@ -774,6 +779,7 @@ fn ensure_mirror_by_shared_id_is_idempotent_and_formats_title() {
         "shared-abc",
         "Topic",
         "PeerAlpha",
+        &crate::db::discussions::MirrorSettings::default(),
     )
     .unwrap();
     assert_eq!(id1, id2, "idempotent on shared_id");
@@ -903,8 +909,14 @@ fn shared_id_unique_index_rejects_duplicate_and_ensure_mirror_absorbs_it() {
         "two discs with the same shared_id must violate the UNIQUE index"
     );
     // ensure_mirror_by_shared_id never trips it: it returns the existing disc.
-    let id = crate::db::discussions::ensure_mirror_by_shared_id(&conn, "dup-shared", "T", "Peer")
-        .unwrap();
+    let id = crate::db::discussions::ensure_mirror_by_shared_id(
+        &conn,
+        "dup-shared",
+        "T",
+        "Peer",
+        &crate::db::discussions::MirrorSettings::default(),
+    )
+    .unwrap();
     assert_eq!(
         id, "d1",
         "ensure_mirror returns the existing local disc, no duplicate"
@@ -1273,7 +1285,13 @@ fn sync_registry_refreshes_api_spec_on_existing_rows_only() {
         },
     ];
 
-    let updated = crate::db::mcps::sync_registry_servers_to_db(&conn, &registry).unwrap();
+    let updated = crate::db::mcps::sync_registry_servers_to_db(
+        &conn,
+        &registry,
+        Some(&crate::core::crypto::generate_secret()),
+        true,
+    )
+    .unwrap();
     assert_eq!(updated, 1, "only the existing row gets refreshed");
 
     let after = crate::db::mcps::list_servers(&conn).unwrap();
@@ -1420,8 +1438,8 @@ fn mcp_config_hash_deterministic() {
     let mut env = std::collections::HashMap::new();
     env.insert("K".into(), "V".into());
 
-    let h1 = crate::db::mcps::compute_config_hash(&server, &env, None);
-    let h2 = crate::db::mcps::compute_config_hash(&server, &env, None);
+    let h1 = crate::db::mcps::compute_config_hash(&server, &env, None, HASH_KEY);
+    let h2 = crate::db::mcps::compute_config_hash(&server, &env, None, HASH_KEY);
     assert_eq!(h1, h2);
 }
 
@@ -1443,8 +1461,8 @@ fn mcp_config_hash_differs_on_env() {
     let mut env2 = std::collections::HashMap::new();
     env2.insert("K".into(), "V2".into());
 
-    let h1 = crate::db::mcps::compute_config_hash(&server, &env1, None);
-    let h2 = crate::db::mcps::compute_config_hash(&server, &env2, None);
+    let h1 = crate::db::mcps::compute_config_hash(&server, &env1, None, HASH_KEY);
+    let h2 = crate::db::mcps::compute_config_hash(&server, &env2, None, HASH_KEY);
     assert_ne!(h1, h2);
 }
 
@@ -1818,8 +1836,8 @@ fn mcp_config_hash_changes_on_env_update() {
     let mut env_new = std::collections::HashMap::new();
     env_new.insert("TOKEN".into(), "new-value".into());
 
-    let hash_old = crate::db::mcps::compute_config_hash(&server, &env_old, None);
-    let hash_new = crate::db::mcps::compute_config_hash(&server, &env_new, None);
+    let hash_old = crate::db::mcps::compute_config_hash(&server, &env_old, None, HASH_KEY);
+    let hash_new = crate::db::mcps::compute_config_hash(&server, &env_new, None, HASH_KEY);
 
     assert_ne!(
         hash_old, hash_new,
@@ -1842,9 +1860,13 @@ fn mcp_config_hash_changes_on_args_override() {
     };
     let env = std::collections::HashMap::new();
 
-    let hash_default = crate::db::mcps::compute_config_hash(&server, &env, None);
-    let hash_override =
-        crate::db::mcps::compute_config_hash(&server, &env, Some(&vec!["--custom-flag".into()]));
+    let hash_default = crate::db::mcps::compute_config_hash(&server, &env, None, HASH_KEY);
+    let hash_override = crate::db::mcps::compute_config_hash(
+        &server,
+        &env,
+        Some(&vec!["--custom-flag".into()]),
+        HASH_KEY,
+    );
 
     assert_ne!(
         hash_default, hash_override,
@@ -2080,6 +2102,8 @@ fn result_with_output(name: &str, bytes: usize) -> StepResult {
         step_name: name.into(),
         status: RunStatus::Success,
         output_bytes: Some(output.len() as u64),
+        output_truncated: None,
+        output_preview: None,
         output,
         tokens_used: Some(0),
         duration_ms: 0,
@@ -3173,6 +3197,8 @@ fn listings_drop_step_outputs_but_keep_the_steps_themselves() {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         StepResult {
             step_name: "deploy".into(),
@@ -3198,6 +3224,8 @@ fn listings_drop_step_outputs_but_keep_the_steps_themselves() {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
     ];
     crate::db::workflows::insert_run(&conn, &run).unwrap();
@@ -3351,6 +3379,8 @@ fn workflow_runs_update() {
         quota_wait: None,
         terminal_stop: None,
         output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
     }];
     crate::db::workflows::update_run(&conn, &run).unwrap();
 
@@ -6608,6 +6638,7 @@ fn quick_prompt_metrics_aggregates_first_agent_reply_per_version() {
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -6633,6 +6664,7 @@ fn quick_prompt_metrics_aggregates_first_agent_reply_per_version() {
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -6918,6 +6950,7 @@ fn quick_prompt_metrics_ignores_non_first_agent_replies() {
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
         model: None,
         lint_report: None,

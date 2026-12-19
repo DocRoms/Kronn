@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Loader2, UserCog } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { userError } from '../lib/userError';
+import { settingsSectionPath } from '../lib/serverReason';
 import type { ProjectWorkspace } from '../types/generated';
 
 interface Props {
@@ -76,7 +77,7 @@ export function ProjectUserConfigSetting({ projectId, t }: Props) {
         data-testid="project-user-config-select"
         aria-label={t('projects.userConfig.title')}
       >
-        <option value="inherit">{t('projects.userConfig.inherit')}</option>
+        <option value="inherit">{t('projects.userConfig.inherit', settingsSectionPath(t, 'settings-workers'))}</option>
         <option value="read">{t('projects.userConfig.read')}</option>
         <option value="ignore">{t('projects.userConfig.ignore')}</option>
       </select>

@@ -318,9 +318,90 @@ const TRACE_ARGS_MAX: usize = 120;
 // persisted in discussion/workflow diagnostics.
 const TRACE_ERROR_MAX: usize = 180;
 
+// A commit error may quote paths, the message or arbitrary hook output. Keep
+// only a stable reason for the UI, never the text or a model-supplied value.
+fn commit_failure_reason(error: &str) -> Option<String> {
+    if let Some(code) = error
+        .strip_prefix("git commit failed with exit code ")
+        .and_then(|code| code.parse::<u8>().ok())
+    {
+        return Some(format!("commit_exit_{code}"));
+    }
+    let reason = match error {
+        e if e.starts_with("HookRefused (") => "commit_hook",
+        e if e.starts_with("refused: `")
+            && e.contains(" is neither a regular file nor a tracked file that was deleted.") =>
+        {
+            "commit_missing"
+        }
+        e if e.starts_with("refused: nothing to commit in ") => "commit_unchanged",
+        e if e.starts_with("refused: one commit is one repository;")
+            || e.starts_with("refused: `files` and `path`") =>
+        {
+            "commit_repositories"
+        }
+        e if e.starts_with("refused: a ") && e.contains(" is in progress ") => "commit_busy",
+        "No files could be staged" => "commit_stage",
+        "missing required field `message`"
+        | "refused: commit message cannot be empty"
+        | "refused: commit message cannot exceed 500 characters" => "commit_message",
+        e if e.starts_with("git_commit is available only")
+            || e.starts_with("git_commit requires a typed") =>
+        {
+            "commit_access"
+        }
+        e if e.starts_with("refused: `path`")
+            || e.starts_with("refused: use the repository root")
+            || (e.starts_with("refused: `")
+                && e.contains(" is outside this discussion's workspace")) =>
+        {
+            "commit_root"
+        }
+        "missing array field `files`" | "every `files` entry must be a string" => "commit_files",
+        e if e.starts_with("refused: `files`")
+            || e.starts_with("refused: at most 100 ")
+            || e.starts_with("refused: commit paths")
+            || (e.starts_with("refused: `")
+                && e.ends_with(" is a folder; name each file to commit")) =>
+        {
+            "commit_files"
+        }
+        e if e.starts_with("git commit failed:")
+            || e == "git commit was stopped by a signal"
+            || e.starts_with("Failed to run git commit:") =>
+        {
+            "commit_git_failed"
+        }
+        _ => return None,
+    };
+    Some(reason.to_owned())
+}
+
 fn trace_status(outcome: &ToolOutcome, safe: bool) -> String {
     if outcome.ok {
         return "ok".into();
+    }
+    // These flags originate in the runner. Its free-form note may include
+    // arguments, so only retain the flag, including for non-workspace tools.
+    for flag in [
+        "tool_circuit_open",
+        "repeated_call_refused",
+        "round_ceiling_reached",
+        "budget_exhausted",
+    ] {
+        if outcome.content.get(flag).and_then(Value::as_bool) == Some(true) {
+            return format!("error: {flag}");
+        }
+    }
+    if outcome.call.name == "git_commit" {
+        if let Some(reason) = outcome
+            .content
+            .get("error")
+            .and_then(Value::as_str)
+            .and_then(commit_failure_reason)
+        {
+            return format!("error: {reason}");
+        }
     }
     if !safe {
         return "error".into();
@@ -369,6 +450,9 @@ pub fn trace_line(outcome: &ToolOutcome) -> String {
     );
     let status = trace_status(outcome, safe);
     if !safe {
+        if outcome.call.name != "api_call" {
+            return format!("[kronn-internal: {}() → {}]", outcome.call.name, status);
+        }
         let route = ["api_plugin_slug", "endpoint_path", "method"]
             .iter()
             .filter_map(|key| {
@@ -400,6 +484,64 @@ pub fn trace_line(outcome: &ToolOutcome) -> String {
         "[kronn-internal: {}({}) → {}]",
         outcome.call.name, args, status
     )
+}
+
+/// Per process. Only the discussion reads these redacted requests. Never
+/// put them in stderr: workflow diagnostics share that capture. The index
+/// is assigned under the same lock as the append, even for refused calls
+/// with identical summaries and no execution receipt or unique provider id.
+#[derive(Clone, Default)]
+pub struct HttpToolInputs {
+    commits: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<usize, String>>>,
+}
+
+impl HttpToolInputs {
+    pub fn push(&self, lines: &mut Vec<String>, outcome: &ToolOutcome) {
+        if outcome.call.name == "git_commit" {
+            let args = &outcome.call.arguments;
+            let mut input = json!({});
+            for key in ["path", "message"] {
+                if let Some(text) = args[key].as_str() {
+                    input[key] = Value::String(crate::agents::tool_trace::safe_excerpt(text, 512));
+                }
+            }
+            if let Some(files) = args["files"].as_array() {
+                let mut names = Vec::new();
+                let mut size = 0;
+                for file in files.iter().take(100) {
+                    let Some(name) = file.as_str() else { break };
+                    let name = crate::agents::tool_trace::safe_excerpt(name, 512);
+                    size += name.len();
+                    if size > 4096 {
+                        break;
+                    }
+                    names.push(name);
+                }
+                if names.len() < files.len() {
+                    names.push("…".to_string());
+                }
+                input["files"] = json!(names);
+            }
+            if input != json!({}) {
+                if let Ok(mut map) = self.commits.lock() {
+                    // Do not let a commit message impersonate the result delimiter.
+                    map.insert(lines.len(), input.to_string().replace(") → ", "\\u0029 → "));
+                }
+            }
+        }
+        lines.push(trace_line(outcome));
+    }
+
+    pub fn discussion_line(&self, index: usize, line: &str) -> String {
+        if let Some(result) = line.strip_prefix("[kronn-internal: git_commit() → ") {
+            if let Ok(map) = self.commits.lock() {
+                if let Some(input) = map.get(&index) {
+                    return format!("[kronn-internal: git_commit({input}) → {result}");
+                }
+            }
+        }
+        line.to_owned()
+    }
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -610,6 +752,107 @@ mod tests {
         assert!(trace.ends_with("…]"));
         assert!(!trace.contains('\n'));
         assert!(!trace.contains(&"x".repeat(181)));
+    }
+
+    #[test]
+    fn trace_explains_failed_commits_and_loop_refusals_without_payloads() {
+        let cases = [
+            (
+                json!({"error":"refused: nothing to commit in /private; no change in `secret`"}),
+                "commit_unchanged",
+            ),
+            (
+                json!({"error":"refused: one commit is one repository; secret"}),
+                "commit_repositories",
+            ),
+            (
+                json!({"error":"git commit failed with exit code 1"}),
+                "commit_exit_1",
+            ),
+            (
+                json!({"error":"git commit failed: secret hook output"}),
+                "commit_git_failed",
+            ),
+            (
+                json!({"error":"missing required field `message`"}),
+                "commit_message",
+            ),
+            (
+                json!({"tool_circuit_open":true,"note":"secret"}),
+                "tool_circuit_open",
+            ),
+            (
+                json!({"repeated_call_refused":true,"note":"secret"}),
+                "repeated_call_refused",
+            ),
+        ];
+        for (content, reason) in cases {
+            let outcome = ToolOutcome {
+                call: ToolCall {
+                    id: "c".into(),
+                    name: "git_commit".into(),
+                    arguments: json!({"files":["secret"],"message":"secret","endpoint_path":"secret"}),
+                },
+                content,
+                ok: false,
+            };
+            assert_eq!(
+                trace_line(&outcome),
+                format!("[kronn-internal: git_commit() → error: {reason}]")
+            );
+        }
+    }
+
+    #[test]
+    fn trace_keeps_commit_refusals_separate_from_private_hook_output() {
+        for (error, expected) in [
+            ("HookRefused (pre-commit): secret", "error: commit_hook"),
+            ("refused: `secret` in repo is neither a regular file nor a tracked file that was deleted. For another repository, pass the absolute path in `files`.", "error: commit_missing"),
+            ("git commit failed with exit code 1 secret", "error"),
+            ("secret", "error"),
+        ] {
+            let outcome = ToolOutcome {
+                call: ToolCall {
+                    id: "c".into(),
+                    name: "git_commit".into(),
+                    arguments: json!({}),
+                },
+                content: json!({"error":error}),
+                ok: false,
+            };
+            assert_eq!(trace_line(&outcome), format!("[kronn-internal: git_commit() → {expected}]"));
+        }
+    }
+
+    #[test]
+    fn commit_request_is_bound_to_its_room_row_and_absent_from_diagnostics() {
+        let inputs = HttpToolInputs::default();
+        let mut lines = vec!["other event".to_owned()];
+        for project in ["api", "sdk"] {
+            inputs.push(&mut lines, &ToolOutcome {
+                call: ToolCall {
+                    id: "reused-id".into(),
+                    name: "git_commit".into(),
+                    arguments: json!({"path":format!("/repo/{project}"),"files":["src/a (copy).rs"],"message":"fix ) → docs password=fixture-private-value","extra":"never copied"}),
+                },
+                content: json!({"tool_circuit_open":true,"note":"private result"}),
+                ok: false,
+            });
+        }
+        assert_eq!(lines[1], lines[2]);
+        assert!(!lines.join("").contains("/repo"));
+        assert!(!lines.join("").contains("docs"));
+        for (index, project) in [(1, "api"), (2, "sdk")] {
+            let row = inputs.discussion_line(index, &lines[index]);
+            assert!(row.contains(&format!("/repo/{project}")), "{row}");
+            assert!(row.contains("src/a (copy).rs"));
+            assert!(row.contains("fix ") && row.contains("docs"));
+            assert!(row.ends_with(") → error: tool_circuit_open]"));
+            assert_eq!(row.matches(") → ").count(), 1);
+            assert!(!row.contains("private") && !row.contains("never copied"));
+        }
+        assert_eq!(inputs.discussion_line(1, "other event"), "other event");
+        assert_eq!(inputs.discussion_line(3, &lines[1]), lines[1]);
     }
 
     #[test]

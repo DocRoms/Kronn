@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
+import { FileMarkdown } from './FileMarkdown';
+import { Tabs } from './ui/Tabs';
+import { isMarkdownAttachment } from '../lib/mediaKind';
 import type { ContextFile } from '../types/generated';
 import { discussions } from '../lib/api';
 import { triggerDownload } from '../lib/downloadBlob';
@@ -40,22 +43,44 @@ export function TextAttachmentPreview({ file, t }: {
     }
   };
 
+  const downloadButton = (
+    <button type="button" className="disc-text-preview-download" onClick={() => void download()}
+      disabled={downloading} aria-label={t('disc.assets.downloadFor', file.filename)}>
+      {downloading ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
+      {t('disc.assets.download')}
+    </button>
+  );
+  const markdown = !!preview?.text && isMarkdownAttachment(file);
+  let content;
+  if (failed) {
+    content = <p role="alert">{t('disc.attachmentTextFailed')}</p>;
+  } else if (!preview) {
+    content = <p role="status"><Loader2 size={20} className="spin" /> {t('disc.attachmentTextLoading')}</p>;
+  } else if (!preview.text) {
+    content = <p>{t('disc.attachmentTextEmpty')}</p>;
+  } else if (markdown) {
+    content = (
+      <Tabs
+        size="sm"
+        label={t('markdown.previewTitle')}
+        className="disc-text-preview-tabs"
+        actions={downloadButton}
+        tabs={[
+          { id: 'preview', label: t('markdown.preview'), panel: <FileMarkdown text={preview.text} /> },
+          { id: 'raw', label: t('markdown.raw'), panel: <pre className="disc-text-preview-content">{preview.text}</pre> },
+        ]}
+      />
+    );
+  } else {
+    content = <pre className="disc-text-preview-content" tabIndex={0}>{preview.text}</pre>;
+  }
+
   return (
     <section className="disc-text-preview" aria-label={t('disc.attachmentText', file.filename)}>
-      <div className="disc-text-preview-toolbar">
-        {preview?.truncated && <span role="note">{t('disc.attachmentTextTruncated')}</span>}
-        <button type="button" className="disc-text-preview-download" onClick={() => void download()}
-          disabled={downloading} aria-label={t('disc.assets.downloadFor', file.filename)}>
-          {downloading ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
-          {t('disc.assets.download')}
-        </button>
-      </div>
+      {preview?.truncated && <span role="note">{t('disc.attachmentTextTruncated')}</span>}
+      {!markdown && downloadButton}
       {downloadFailed && <p role="alert">{t('disc.assets.downloadFailed')}</p>}
-      {failed ? <p role="alert">{t('disc.attachmentTextFailed')}</p>
-        : preview ? preview.text.length
-          ? <pre className="disc-text-preview-content" tabIndex={0}>{preview.text}</pre>
-          : <p>{t('disc.attachmentTextEmpty')}</p>
-        : <p role="status"><Loader2 size={20} className="spin" /> {t('disc.attachmentTextLoading')}</p>}
+      {content}
     </section>
   );
 }

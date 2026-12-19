@@ -198,7 +198,7 @@ fn only_a_loopback_server_can_use_the_local_model_store_and_gpu() {
         assert!(server_is_local(base), "{base}");
     }
     for base in [
-        "http://ollama.lan:11434",
+        "http://ollama.example.test:11434",
         "http://192.168.1.2:11434",
         "http://localhost.example",
         "not a URL",
@@ -216,7 +216,7 @@ async fn a_remote_model_does_not_inherit_this_macs_gpu_budget() {
     }}));
     let decided = ollama_machine_ceiling(
         &apple(64 * GIB, Some(KvCacheType::F16)),
-        "http://ollama.lan:11434",
+        "http://ollama.example.test:11434",
         "remote-dense",
         Some(&profile),
         Some(40_000_000_000),

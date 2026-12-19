@@ -18,6 +18,8 @@ vi.mock('../../lib/I18nContext', () => ({
   }),
 }));
 
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
 import { DiscussionQuestionCard } from '../DiscussionQuestionCard';
 import { ThreadNotices } from '../ThreadNotices';
 import { refreshDiscussionQuestions, resetDiscussionQuestions } from '../../lib/discussionQuestions';
@@ -60,6 +62,31 @@ const renderCard = (fenceIndex: number | undefined = 0, messageId = 'm-1') => re
 );
 
 describe('DiscussionQuestionCard', () => {
+  it.each([
+    ['disc-mcp-allow', 'allow-mcp-discussion'],
+    ['disc-mcp-deny', 'deny'],
+  ])('sends one scoped MCP decision from %s with no extra form', async (button, decision) => {
+    const card = question({
+      key: 'kronn-mcp-example',
+      question: 'Allow Playwright · browser_navigate?',
+      options: [{ id: 'allow-mcp-discussion', label: 'Allow for this discussion' }, { id: 'deny', label: 'Decline' }],
+      recommended_option_ids: [],
+      task_ref: null,
+    });
+    questionsMock.mockResolvedValue({ questions: [card], pending_count: 1 });
+    answerMock.mockResolvedValue(card);
+    renderCard();
+    const action = await screen.findByTestId(button);
+    expect(screen.queryByTestId('disc-question-text')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    fireEvent.click(action);
+    fireEvent.click(action);
+    await waitFor(() => expect(answerMock).toHaveBeenCalledTimes(1));
+    expect(answerMock).toHaveBeenCalledWith('d-1', 'q-1', expect.objectContaining({
+      selected_option_ids: [decision], text: null,
+    }));
+  });
+
   it('warns when the workflow step that asked has already finished', async () => {
     questionsMock.mockResolvedValue({
       questions: [question({
@@ -458,6 +485,32 @@ describe('DiscussionQuestionCard', () => {
     const [, , firstBody] = answerMock.mock.calls[0];
     const [, , retryBody] = answerMock.mock.calls[1];
     expect(retryBody.idempotency_key).toBe(firstBody.idempotency_key);
+  });
+
+  it('shows no error and keeps the choice when the code dialog is closed (KT-2332)', async () => {
+    answerMock.mockRejectedValue(new StrongConfirmDeclined(
+      new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+    ));
+    renderCard();
+    await screen.findByTestId('disc-question-q-1');
+    fireEvent.click(screen.getByTestId('disc-question-option-a'));
+    fireEvent.click(screen.getByTestId('disc-question-send'));
+    await waitFor(() => expect(answerMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('disc-question-send')).not.toBeDisabled());
+    expect(screen.queryByTestId('disc-question-error')).toBeNull();
+    expect(screen.getByTestId('disc-question-option-a')).toBeChecked();
+  });
+
+  it('words a coded refusal in the interface language (KT-2332)', async () => {
+    const error = 'opening Docker is answered from the machine Kronn runs on, or with the API token';
+    answerMock.mockRejectedValue(new ApiRequestError(error, 'local_or_token_required', {
+      success: false, data: null, error, error_code: 'local_or_token_required',
+    }));
+    renderCard();
+    await screen.findByTestId('disc-question-q-1');
+    fireEvent.click(screen.getByTestId('disc-question-option-a'));
+    fireEvent.click(screen.getByTestId('disc-question-send'));
+    expect(await screen.findByTestId('disc-question-error')).toHaveTextContent('refusal.localOrTokenRequired');
   });
 
   it('renews the key once the answer itself changes', async () => {

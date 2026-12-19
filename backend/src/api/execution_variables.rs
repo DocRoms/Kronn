@@ -5,7 +5,10 @@ use axum::{
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{models::ApiResponse, AppState};
+use crate::{
+    models::{ApiErrorCode, ApiResponse},
+    AppState,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct PreviewRequest {
@@ -133,7 +136,10 @@ pub async fn reveal(
     let (secret, actor) = {
         let config = state.config.read().await;
         let Some(secret) = config.encryption_secret.clone() else {
-            return Json(ApiResponse::err("Snapshot key unavailable"));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SnapshotKeyUnavailable,
+                "Snapshot key unavailable",
+            ));
         };
         (
             secret,
@@ -146,7 +152,12 @@ pub async fn reveal(
     };
     let key = match crate::core::crypto::parse_secret(&secret) {
         Ok(key) => key,
-        Err(_) => return Json(ApiResponse::err("Snapshot key unavailable")),
+        Err(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SnapshotKeyUnavailable,
+                "Snapshot key unavailable",
+            ))
+        }
     };
     let variable = request.variable;
     match state
@@ -173,8 +184,17 @@ pub async fn reveal(
         .await
     {
         Ok(Some(value)) => Json(ApiResponse::ok(value)),
-        Ok(None) => Json(ApiResponse::err("Variable unavailable or expired")),
-        Err(error) => Json(ApiResponse::err(format!("Reveal failed: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::VariableUnavailable,
+            "Variable unavailable or expired",
+        )),
+        Err(error) => Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::VariableRevealFailed,
+                format!("Reveal failed: {error}"),
+            )
+            .with_error_params([("detail".to_string(), error.to_string())].into()),
+        ),
     }
 }
 

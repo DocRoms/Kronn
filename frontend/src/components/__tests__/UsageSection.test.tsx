@@ -16,7 +16,7 @@ import type { UsageReport, UsageRow } from '../../types/generated';
 
 const { getUsage } = vi.hoisted(() => ({ getUsage: vi.fn() }));
 vi.mock('../../lib/api', () => ({
-  usage: { get: getUsage },
+  usage: { http: vi.fn().mockResolvedValue([]), get: getUsage },
   rtk: { version: vi.fn().mockRejectedValue(new Error('not under test')) },
   // I18nProvider reads the backend UI locale once on mount.
   config: { getUiLanguage: vi.fn().mockResolvedValue('en') },
@@ -93,6 +93,7 @@ describe('UsageSection pagination', () => {
     await act(async () => {
       render(<I18nProvider><UsageSection /></I18nProvider>);
     });
+    fireEvent.change(screen.getByTestId('usage-bucket'), { target: { value: 'all' } });
     await openDetails();
 
     const firstCell = () => screen.getByTestId('usage-table').querySelector('tbody tr td')!.textContent;

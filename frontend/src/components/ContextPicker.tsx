@@ -12,11 +12,13 @@ import { missingSkillLabel, skillPickerModel } from '../lib/discussionSkills';
 import { offeredToProject, skillBaseId, skillPinnedVersion, type AutomationSkillEntry } from '../lib/automationSkills';
 import type { AgentProfile, Directive, Project, ProjectUsedSkill, Skill } from '../types/generated';
 import { ProfileTooltip } from './ProfileTooltip';
+import { directiveNameOf, directiveText, profileText } from '../lib/builtinInstructions';
 import SkillVersionPins from './SkillVersionPins';
 import { SkillVariablesBadge } from './SkillVariablesBadge';
 import { useSkillScanStates } from '../hooks/useSkillScanStates';
 import { SkillScanMark } from './security/SkillScanMark';
 import './ContextPicker.css';
+import { skillIcon } from '../lib/skillIcon';
 
 export type ContextKind = 'skills' | 'profiles' | 'directives';
 
@@ -173,7 +175,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
         kind: 'skills' as const,
         id,
         label: skill?.name ?? missingSkillLabel(base),
-        icon: skill?.icon ?? '',
+        icon: skill ? skillIcon(skill.icon) : '',
         version: skillPinnedVersion(id),
         unavailable: !known ? null : !skill ? t('disc.skillUnavailable') : !offered ? t('skills.otherProject') : null,
       };
@@ -182,7 +184,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
       const profile = profiles?.catalog.find(candidate => candidate.id === id);
       return {
         kind: 'profiles' as const, id,
-        label: profile ? (profile.persona_name || profile.name) : id,
+        label: profile ? (profile.persona_name || profileText(profile, t).name) : id,
         icon: profile?.avatar ?? '', version: null,
         unavailable: !profile && (profiles?.catalog.length ?? 0) > 0 ? t('contextPicker.unavailable') : null,
       };
@@ -191,7 +193,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
       const directive = directives?.catalog.find(candidate => candidate.id === id);
       return {
         kind: 'directives' as const, id,
-        label: directive?.name ?? id,
+        label: directive ? directiveText(directive, t).name : id,
         icon: directive?.icon ?? '', version: null,
         unavailable: !directive && (directives?.catalog.length ?? 0) > 0 ? t('contextPicker.unavailable') : null,
       };
@@ -224,7 +226,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
         title={[entry.skill.description || entry.skill.name, origin].filter(Boolean).join(' — ')}
       >
         {active && <Check size={9} aria-hidden="true" />}
-        {entry.skill.icon} {entry.skill.name}
+        {skillIcon(entry.skill.icon)} {entry.skill.name}
         <SkillVariablesBadge skill={entry.skill} />
         {origin && <small className="skill-picker-origin">{origin}</small>}
         {security}
@@ -232,8 +234,14 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
     );
   };
 
-  const profileOptions = (profiles?.catalog ?? []).filter(profile => matches(query, profile.name, profile.persona_name, profile.role));
-  const directiveOptions = (directives?.catalog ?? []).filter(directive => matches(query, directive.name, directive.description, directive.id));
+  const profileOptions = (profiles?.catalog ?? []).filter(profile => {
+    const shown = profileText(profile, t);
+    return matches(query, shown.name, shown.role, profile.name, profile.persona_name, profile.role);
+  });
+  const directiveOptions = (directives?.catalog ?? []).filter(directive => {
+    const shown = directiveText(directive, t);
+    return matches(query, shown.name, shown.description, directive.name, directive.description, directive.id);
+  });
   const skillOptionsCount = skillModel.used.length + skillModel.ticked.length + skillModel.availableCount;
   const nothingShown = searching
     && (!skills || skillOptionsCount === 0)
@@ -342,7 +350,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
                     onClick={() => profiles.onChange(toggled(profiles.selectedIds, profile.id))}
                     style={active && profile.color ? { borderColor: profile.color, color: profile.color } : undefined}
                   >
-                    {active && <Check size={9} aria-hidden="true" />} {profile.avatar} {profile.persona_name || profile.name}
+                    {active && <Check size={9} aria-hidden="true" />} {profile.avatar} {profile.persona_name || profileText(profile, t).name}
                   </button>
                 </ProfileTooltip>
               );
@@ -358,6 +366,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
             {directiveOptions.map(directive => {
               const active = directives.selectedIds.includes(directive.id);
               const conflicts = (directive.conflicts ?? []).filter(id => directives.selectedIds.includes(id));
+              const shown = directiveText(directive, t);
               return (
                 <button
                   key={directive.id}
@@ -370,10 +379,10 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
                   aria-pressed={active}
                   onClick={() => directives.onChange(toggled(directives.selectedIds, directive.id))}
                   title={conflicts.length > 0 && !active
-                    ? `${t('directives.conflictWarning')} ${conflicts.join(', ')}`
-                    : directive.description || directive.name}
+                    ? `${t('directives.conflictWarning')} ${conflicts.map(id => directiveNameOf(id, directives.catalog, t)).join(', ')}`
+                    : shown.description || shown.name}
                 >
-                  {active && <Check size={9} aria-hidden="true" />} {directive.icon} {directive.name}
+                  {active && <Check size={9} aria-hidden="true" />} {directive.icon} {shown.name}
                 </button>
               );
             })}

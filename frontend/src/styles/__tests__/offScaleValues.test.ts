@@ -62,6 +62,12 @@ describe('off-scale values in a stylesheet', () => {
     expect(dropFallbacks('var(--a, rgb(var(--b, 1 2 3))) 0 var(--c)')).toBe('var(--a) 0 var(--c)');
   });
 
+  it('reserves the compact header threshold for containers', () => {
+    expect(kinds('@container (width < 260px) { .badge { display: none; } }')).toEqual([]);
+    expect(kinds('@container (width < 261px) { .badge { display: none; } }')).toEqual([['breakpoint', 1]]);
+    expect(kinds('@media (width < 260px) { .badge { display: none; } }')).toEqual([['breakpoint', 1]]);
+  });
+
   it('holds the breakpoints equal to BREAKPOINTS', () => {
     expect(BREAKPOINT_PX).toEqual(Object.values(BREAKPOINTS));
   });

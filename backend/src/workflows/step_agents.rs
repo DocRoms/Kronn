@@ -178,11 +178,27 @@ pub fn step_can_launch(
     usable: &[AgentType],
     agents_config: &AgentsConfig,
 ) -> bool {
-    let runs_on_its_connection = step.agent == AgentType::Custom
-        || (crate::db::external_api_connections::legacy_credential_for_agent(&step.agent)
-            .is_some()
-            && super::steps::step_connection_id(step).is_some());
-    runs_on_its_connection || agent_can_launch(&step.agent, usable, agents_config)
+    target_can_launch(
+        &step.agent,
+        super::steps::step_connection_id(step),
+        usable,
+        agents_config,
+    )
+}
+
+/// [`step_can_launch`] for `agent` on `connection_id` (a Quick Prompt's or a
+/// discussion's): the same rule, outside a workflow (KT-2323).
+pub fn target_can_launch(
+    agent: &AgentType,
+    connection_id: Option<&str>,
+    usable: &[AgentType],
+    agents_config: &AgentsConfig,
+) -> bool {
+    let on_connection = connection_id.is_some_and(|id| !id.trim().is_empty());
+    let runs_on_its_connection = *agent == AgentType::Custom
+        || (crate::db::external_api_connections::legacy_credential_for_agent(agent).is_some()
+            && on_connection);
+    runs_on_its_connection || agent_can_launch(agent, usable, agents_config)
 }
 
 /// Refuses a chosen agent that is not installed and enabled.

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import type { UserConfig } from 'vite';
 import viteConfig from './vite.config';
 
@@ -10,5 +11,24 @@ describe('Vite development proxy', () => {
 
     const agent = proxy.agent as { options?: { keepAlive?: boolean } };
     expect(agent.options?.keepAlive).toBe(true);
+  });
+});
+
+describe('Vite dependency cache', () => {
+  it('keeps optimized modules in each checkout even when node_modules is shared', async () => {
+    try {
+      vi.stubEnv('VITE_CACHE_DIR', undefined);
+      vi.resetModules();
+      const config = (await import('./vite.config')).default as UserConfig;
+      expect(config.cacheDir).toBe('.vite');
+
+      vi.stubEnv('VITE_CACHE_DIR', resolve('lane', 'vite-cache'));
+      vi.resetModules();
+      const lane = (await import('./vite.config')).default as UserConfig;
+      expect(lane.cacheDir).toBe(resolve('lane', 'vite-cache'));
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });

@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { receiveRunFrame, resetLiveRuns } from '../../lib/agentRunProgress';
 import { I18nProvider } from '../../lib/I18nContext';
 import { cssText } from '../../test/cssBlocks';
 
@@ -265,6 +266,60 @@ describe('KT-1902 — a long message folds', () => {
     editing.unmount();
     const card = renderBubble(message({ content: '```kronn-question\n{}\n```' }));
     expect(folded(card.container)).toBe(false);
+  });
+
+  it('keeps the live details and logs below streamed text while it grows', () => {
+    receiveRunFrame({
+      type: 'agent_run_progress', discussion_id: 'disc-1', trigger_message_id: 'u-1',
+      dispatch_id: null, agent_type: 'ClaudeCode', run_id: 'run-1', seq: 1, started_at: new Date().toISOString(),
+      progress: {
+        phase: 'tool', phase_ms: 100, elapsed_ms: 300, timeline: [], mcp_servers: null,
+        activity: [], tool_calls: 1, silent_ms: 0, idle_limit_ms: null, stopped: null,
+      },
+    });
+    const reply = (text: string) => (
+      <I18nProvider>
+        <StreamingAgentReplyMessage
+          replyId="r-1" discussionId="disc-1" replyIds={NO_REPLY_IDS} agent="ClaudeCode" triggerMessageId="u-1"
+          elapsed={3} text={text} logs={['log line']} showLogs onToggleLogs={() => {}}
+          recovering={false} recoveryLabel={null}
+          waitingUpstream={false} model={{ kind: 'providerDefault' }}
+        />
+      </I18nProvider>
+    );
+    const view = render(reply('First words'));
+    try {
+      const toggle = screen.getByTestId('agent-working-details-toggle');
+      expect(screen.getByText('First words').compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      fireEvent.click(toggle);
+      view.rerender(reply('More words'));
+      const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+      expect(panel).toBeVisible();
+      expect(panel).toContainElement(screen.getByText('log line'));
+      expect(screen.getByText('More words').compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } finally {
+      view.unmount();
+      resetLiveRuns();
+    }
+  });
+
+  it('uses the same details button when logs are the only available activity', () => {
+    const onToggleLogs = vi.fn();
+    render(
+      <I18nProvider>
+        <StreamingAgentReplyMessage
+          replyId="r-2" discussionId="disc-2" replyIds={NO_REPLY_IDS} agent="ClaudeCode" triggerMessageId="u-2"
+          elapsed={3} text="Still running" logs={['log line']} showLogs onToggleLogs={onToggleLogs}
+          recovering={false} recoveryLabel={null}
+          waitingUpstream={false} model={{ kind: 'providerDefault' }}
+        />
+      </I18nProvider>,
+    );
+    const toggle = screen.getByRole('button', { name: /Détails/ });
+    expect(toggle).toHaveClass('agent-working-details-toggle');
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toContainElement(screen.getByText('log line'));
+    fireEvent.click(toggle);
+    expect(onToggleLogs).toHaveBeenCalledOnce();
   });
 
   it('a streaming reply never folds while it streams', () => {

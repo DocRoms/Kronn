@@ -1,224 +1,194 @@
-// 0.8.6 phase 4 — Collapsible tool-call banner(s).
-//
-// Groups every consecutive `[kronn-internal: ...]` / `[agent-native: ...]`
-// System message between two non-tool messages and renders 1-2 sub-banners
-// above the next agent reply. Each banner collapses independently ; both
-// collapsed by default.
-//
-// Why TWO sub-banners (kronn vs native) :
-//   - Kronn-MCP tools (qa_run, api_call, ...) carry the user's intent —
-//     the Kronn primitives the agent invoked.
-//   - Native tools (Read, Bash, Edit, ...) describe what the agent did
-//     LOCALLY (file system, shell).
-//   The user (2026-05-22 feedback) wants to scan "what Kronn did" without
-//   noise from "what the agent did under the hood", but ALSO needs the
-//   native trace for post-stream debug since the live tool log
-//   disappears when the stream ends.
-//
-// Before (every tool call = its own bubble) :
-//   🔧 api_call({...long json...})        15:37
-//   🔧 qa_list                             15:37
-//   🔧 Read                                15:37
-//   🔧 Bash                                15:37
-//   Agent: <reply>
-//
-// After (this component) :
-//   ┌──────────────────────────────────────────────────────────┐
-//   │ 🔧 Outils Kronn (3) — qa_run ×2, api_call ×1     ~3s ▾  │
-//   └──────────────────────────────────────────────────────────┘
-//   ┌──────────────────────────────────────────────────────────┐
-//   │ ⚙ Outils agent-natifs (8) — Read ×3, Bash ×3, Edit ×2  │
-//   └──────────────────────────────────────────────────────────┘
-//   Agent: <reply>
-
-import { useState } from 'react';
-import { Cog, Wrench } from 'lucide-react';
-import { ThreadCard } from './ui/ThreadCard';
+import { useId, useState } from 'react';
+import { Clock } from 'lucide-react';
+import { Button } from './ui/Button';
+import { Select } from './ui/Select';
+import { formatStepDuration } from '../lib/agentRunProgress';
+import { ActivityToggle } from './ActivityToggle';
+import { StatusBadge } from './ui/StatusBadge';
 import type { DiscussionMessage } from '../types/generated';
-import {
-  parseKronnToolMessage,
-  groupToolCallsByName,
-  formatDurationCompact,
-  type KronnToolCall,
-  type ToolCallSource,
-} from '../lib/kronnToolParser';
+import { parseKronnToolMessage, groupToolCallsByName } from '../lib/kronnToolParser';
+import type { KronnToolCall } from '../lib/kronnToolParser';
+import './ToolCallsGroup.css';
 
 interface ToolCallsGroupProps {
-  /** Consecutive tool System messages, in chronological order. Caller is
-   *  responsible for the grouping — we just render. */
   messages: DiscussionMessage[];
-  /** KT-65 — lets a global message hit target the folded group that owns the
-   *  matching System message instead of landing near an invisible row. */
   targetMessageId?: string;
   t: (key: string, ...args: (string | number)[]) => string;
 }
 
+const states = {
+  completed: ['neutral', 'disc.toolCallCompleted'],
+  failed: ['danger', 'run.status.failed'],
+  cancelled: ['neutral', 'run.status.cancelled'],
+  in_progress: ['info', 'run.status.running'],
+  unknown: ['neutral', 'disc.toolStateUnknown'],
+} as const;
+
+// Reuse the bounded, redacted excerpt. A partial JSON record remains readable.
+function describe(call: KronnToolCall) {
+  const match = /^status=(completed|failed|cancelled|in_progress|unknown);\s*/.exec(call.args ?? '');
+  // HTTP agents emit an explicit ok/error result instead of a status prefix.
+  const result = call.source === 'kronn-internal' ? call.result : null;
+  const state = match ? match[1] as keyof typeof states
+    : result === 'ok' ? 'completed'
+    : /^error(?::|$)/i.test(result ?? '') ? 'failed' : 'unknown';
+  let input = (call.args ?? '').slice(match?.[0].length ?? 0);
+  if (input === '{}' || input === 'arguments not reported') input = '';
+  if (input.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(input);
+      if (typeof parsed.command === 'string' && Object.keys(parsed).length === 1) input = parsed.command;
+    } catch { /* The transcript may contain only an excerpt. */ }
+  }
+  return { state, input, ...toolName(call) };
+}
+
+function toolName(call: KronnToolCall) {
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(call.name);
+  const source = mcp?.[1] ?? (call.source === 'kronn-internal' ? 'Kronn' : null);
+  return { source, name: mcp?.[2] ?? call.name };
+}
+
 export function ToolCallsGroup({ messages, targetMessageId, t }: ToolCallsGroupProps) {
-  // Parse + filter — defensive against messages that look like tool traces
-  // but don't match the canonical regex (incomplete writes, future format
-  // changes).
-  const allCalls: KronnToolCall[] = messages
-    .map(m => parseKronnToolMessage(m.content))
-    .filter((c): c is KronnToolCall => c !== null);
-  const isSearchTarget = Boolean(
-    targetMessageId && messages.some(message => message.id === targetMessageId),
-  );
-
-  if (allCalls.length === 0) return null;
-
-  // Group calls by source so each sub-banner only renders its own.
-  // Timestamps are paired with calls so per-source duration stays accurate.
-  const kronnPairs: Array<{ call: KronnToolCall; ts: string }> = [];
-  const nativePairs: Array<{ call: KronnToolCall; ts: string }> = [];
-  messages.forEach((m) => {
-    const call = parseKronnToolMessage(m.content);
-    if (!call) return;
-    const target = call.source === 'kronn-internal' ? kronnPairs : nativePairs;
-    target.push({ call, ts: m.timestamp });
+  const listId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const calls = messages.flatMap(message => {
+    const call = parseKronnToolMessage(message.content);
+    return call ? [{ message, call }] : [];
   });
-
+  if (!calls.length) return null;
+  const target = targetMessageId && calls.some(({ message }) => message.id === targetMessageId);
   return (
-    <div
-      className="disc-tool-calls-group"
-      data-testid="tool-calls-group"
-      data-message-id={isSearchTarget ? targetMessageId : undefined}
-      data-search-current={isSearchTarget || undefined}
-    >
-      {kronnPairs.length > 0 && (
-        <ToolCallsSubBanner
-          source="kronn-internal"
-          pairs={kronnPairs}
-          t={t}
-          testIdSuffix="kronn"
-        />
-      )}
-      {nativePairs.length > 0 && (
-        <ToolCallsSubBanner
-          source="agent-native"
-          pairs={nativePairs}
-          t={t}
-          testIdSuffix="native"
-        />
+    <div className="disc-tool-calls-group" data-testid="tool-calls-group"
+      data-message-id={target ? targetMessageId : undefined} data-search-current={target || undefined}>
+      <ActivityToggle controls={listId} open={expanded} onToggle={() => setExpanded(value => !value)}>
+        {t('common.details')} ({calls.length})
+      </ActivityToggle>
+      {expanded && (
+        <ToolHistory key={targetMessageId} id={listId} calls={calls} targetMessageId={targetMessageId} t={t} />
       )}
     </div>
   );
 }
 
-// ─── Sub-banner ────────────────────────────────────────────────────
-
-interface ToolCallsSubBannerProps {
-  source: ToolCallSource;
-  pairs: Array<{ call: KronnToolCall; ts: string }>;
-  t: (key: string, ...args: (string | number)[]) => string;
-  testIdSuffix: string;
+interface ToolHistoryProps extends Pick<ToolCallsGroupProps, 't' | 'targetMessageId'> {
+  id: string;
+  calls: { message: DiscussionMessage; call: KronnToolCall }[];
 }
 
-function ToolCallsSubBanner({ source, pairs, t, testIdSuffix }: ToolCallsSubBannerProps) {
-  // Default collapsed (Q3 answer 2026-05-22). Each sub-banner gets its
-  // own state so the user can expand Kronn calls while keeping the
-  // native trace collapsed (or vice versa).
-  const [expanded, setExpanded] = useState(false);
-
-  const calls = pairs.map(p => p.call);
-  const grouped = groupToolCallsByName(calls);
-  const total = calls.length;
-
-  // Per-source time span — first to last timestamp WITHIN that source's
-  // calls. Native and Kronn spans can differ when the agent interleaves
-  // (Read → qa_run → Edit → api_call) ; each banner reports its own.
-  let durationLabel: string | null = null;
-  if (pairs.length >= 2) {
-    const firstTs = new Date(pairs[0].ts).getTime();
-    const lastTs = new Date(pairs[pairs.length - 1].ts).getTime();
-    const span = lastTs - firstTs;
-    if (span > 0) durationLabel = formatDurationCompact(span);
-  }
-
-  const summary = grouped
-    .map(g => g.count > 1 ? `${g.name} ×${g.count}` : g.name)
-    .join(', ');
-
-  // Source-specific label + icon. Token-economy framing kept ONLY on
-  // the Kronn banner — agent-native tools DO cost tokens (Bash output
-  // gets fed back to the LLM), so it would be a lie there.
-  const isKronn = source === 'kronn-internal';
-  const titleKey = isKronn ? 'disc.toolCallsTitle' : 'disc.toolCallsNativeTitle';
-
+function ToolHistory({ id, calls, targetMessageId, t }: ToolHistoryProps) {
+  const [tool, setTool] = useState('');
+  const [status, setStatus] = useState('');
+  const rows = calls.map(({ message, call }) => ({ message, call, ...describe(call) }));
+  const byName = new Map(rows.map(row => [row.call.name, row]));
+  const counts = groupToolCallsByName(calls.map(({ call }) => call));
+  const tools = counts.map(({ name: value, count }) => {
+    const { name, source } = byName.get(value) ?? { name: value, source: null };
+    return { value, label: `${name}${source ? ` · ${source}` : ''} (${count})` };
+  });
+  const statuses = (Object.keys(states) as (keyof typeof states)[]).flatMap(value => {
+    const count = rows.filter(row => row.state === value).length;
+    return count ? [{ value, label: `${t(states[value][1])} (${count})` }] : [];
+  });
+  const visible = rows.filter(({ call, state }) => (!tool || call.name === tool) && (!status || state === status));
   return (
-    <ThreadCard
-      kind="tool-calls"
-      className="disc-tool-calls-subbanner"
-      testId={`tool-calls-subbanner-${testIdSuffix}`}
-      detail={source}
-      icon={isKronn ? <Wrench /> : <Cog />}
-      title={t(titleKey, total)}
-      foldable
-      summary={durationLabel ? `${summary} · ~${durationLabel}` : summary}
-      expanded={expanded}
-      onExpandedChange={setExpanded}
-    >
-      {expanded && (
-        <ul
-          className="disc-tool-calls-list"
-          data-testid={`tool-calls-list-${testIdSuffix}`}
-          style={{
-            listStyle: 'none',
-            margin: 0,
-            padding: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-          }}
-        >
-          {calls.map((call, idx) => (
-            <li
-              key={idx}
-              className="disc-tool-calls-item"
-              style={{
-                fontSize: 11,
-                color: 'var(--kr-text-secondary)',
-                fontFamily: 'var(--kr-font-mono, monospace)',
-                wordBreak: 'break-word',
-              }}
-            >
-              <span style={{ color: 'var(--kr-text-ghost)' }}>•</span>{' '}
-              <span className="font-semibold">{call.name}</span>
-              {call.args && (
-                <span style={{ color: 'var(--kr-text-ghost)' }}>({call.args})</span>
-              )}
-              {call.result && (
-                <details
-                  style={{
-                    marginTop: 2,
-                    marginLeft: 12,
-                    fontSize: 10,
-                  }}
-                >
-                  <summary style={{ color: 'var(--kr-text-ghost)', cursor: 'pointer' }}>
-                    {t('disc.kronnToolResult')}
-                  </summary>
-                  <pre
-                    style={{
-                      margin: '4px 0 0 0',
-                      padding: 4,
-                      background: 'var(--kr-bg-code-panel)',
-                      // Pin against the always-dark code-panel bg
-                      // (feedback_bg_code_panel_pin_text memory) — without
-                      // this, light theme renders dark text on dark bg.
-                      color: '#e8eaed',
-                      borderRadius: 4,
-                      overflow: 'auto',
-                      maxHeight: 200,
-                    }}
-                  >
-                    {call.result}
-                  </pre>
-                </details>
-              )}
-            </li>
-          ))}
-        </ul>
+    <div className="disc-tool-history" id={id}>
+      <div className="disc-tool-filters">
+        <Select size="sm" aria-label={t('disc.toolFilter')} placeholder={t('disc.allTools')}
+          value={tool} onChange={setTool} options={tools} />
+        <Select size="sm" aria-label={t('disc.toolStateFilter')} placeholder={t('disc.allToolStates')}
+          value={status} onChange={setStatus} options={statuses} />
+        {(tool || status) && (
+          <div className="disc-tool-filter-result">
+            <span role="status">{visible.length} / {calls.length}</span>
+            <Button size="sm" variant="ghost" onClick={() => { setTool(''); setStatus(''); }}>
+              {t('collection.clearFilters')}
+            </Button>
+          </div>
+        )}
+      </div>
+      {visible.length === 0 ? <p className="disc-tool-empty">{t('disc.noToolMatches')}</p> : (
+        <ol key={JSON.stringify([tool, status])}>
+          {visible.map(({ message, call, source, name, input, state }) => {
+            const duration = message.duration_ms;
+            const response = responseText(call, state, t);
+            return (
+              <li key={message.id} data-current={message.id === targetMessageId || undefined}>
+                <div className="disc-tool-heading">
+                  {source && <span>{source}</span>}
+                  <code>{name}</code>
+                  {duration != null && Number.isFinite(duration) && duration >= 0 && (
+                    <time dateTime={`PT${duration / 1000}S`} title={t('disc.toolDuration')}>
+                      <Clock size={12} aria-hidden="true" />
+                      {duration < 1000 ? `${duration} ms` : formatStepDuration(duration)}
+                    </time>
+                  )}
+                  <StatusBadge size="sm" tone={states[state][0]}>{t(states[state][1])}</StatusBadge>
+                </div>
+                {name === 'git_commit' ? (
+                  <div className="disc-tool-request">
+                    {input ? <>
+                      {t('disc.toolRequested')}
+                      <pre>{commitRequest(input)}</pre>
+                    </> : t('disc.toolInputUnavailable')}
+                  </div>
+                ) : input && <pre>{input}</pre>}
+                {response && (
+                  <details>
+                    <summary>{t('disc.kronnToolResult')}</summary>
+                    <pre>{response}</pre>
+                  </details>
+                )}
+              </li>
+            );
+          })}
+        </ol>
       )}
-    </ThreadCard>
+    </div>
   );
+}
+
+// HTTP tool failures carry an allowlisted reason or a bounded workspace
+// diagnostic. Never infer the cause from a neighbouring call or agent reply.
+const failureReasons = new Map([
+  ['commit_hook', 'disc.toolCommitHook'],
+  ['commit_missing', 'disc.toolCommitMissing'],
+  ['commit_unchanged', 'disc.toolCommitUnchanged'],
+  ['commit_repositories', 'disc.toolCommitRepositories'],
+  ['commit_busy', 'disc.toolCommitBusy'],
+  ['commit_stage', 'disc.toolCommitStage'],
+  ['commit_message', 'disc.toolCommitMessage'],
+  ['commit_access', 'disc.toolCommitAccess'],
+  ['commit_root', 'disc.toolCommitRoot'],
+  ['commit_files', 'disc.toolCommitFiles'],
+  ['commit_git_failed', 'disc.toolCommitGitFailed'],
+  ['tool_circuit_open', 'disc.toolCircuitOpen'],
+  ['repeated_call_refused', 'disc.toolRepeatRefused'],
+  ['round_ceiling_reached', 'disc.toolRoundLimit'],
+  ['budget_exhausted', 'disc.toolBudgetLimit'],
+]);
+
+function responseText(call: KronnToolCall, state: keyof typeof states, t: ToolCallsGroupProps['t']) {
+  if (state !== 'failed') return call.result;
+  const raw = call.result?.trim();
+  if (!raw || /^error\s*:?$/i.test(raw)) return t('disc.toolFailureUnknown');
+  if (call.source !== 'kronn-internal' || !/^error:/i.test(raw)) return raw;
+  const reason = raw.slice(6).trim();
+  if (call.name === 'git_commit') {
+    const exit = /^commit_exit_(\d{1,3})$/.exec(reason);
+    if (exit) return t('disc.toolCommitExit', exit[1]);
+  }
+  const key = failureReasons.get(reason);
+  return key ? t(key) : reason;
+}
+
+// The agent requested a tool. Git may never have started, so a reconstructed
+// shell command would misrepresent a refusal or a replay.
+function commitRequest(input: string) {
+  try {
+    return `git_commit(${JSON.stringify(JSON.parse(input), null, 2)})`;
+  } catch {
+    // Older CLI traces can be truncated. Do not complete missing arguments.
+    return input;
+  }
 }

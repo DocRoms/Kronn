@@ -9,7 +9,7 @@
 // source-filterable list. One click on any row routes the unified
 // payload back to the wizard which knows how to apply each source.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, Sparkles, Search, X } from 'lucide-react';
 import type {
   UnifiedQuickStart,
@@ -207,6 +207,13 @@ function reasonLabel(reason: string, t: WorkflowQuickStartPickerProps['t']): str
   return plugin ? t('wiz.quickstart.reason.requiresPlugin', plugin[1]) : reason;
 }
 
+/** KT-2325 — a `name` in a description is a step's name: shown as code, never with its backticks. */
+function withInlineCode(text: string): ReactNode {
+  const parts = text.split('`');
+  if (parts.length < 3 || parts.length % 2 === 0) return text;
+  return parts.map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part));
+}
+
 interface QuickStartRowProps {
   entry: UnifiedQuickStart;
   onApply: (entry: UnifiedQuickStart) => void;
@@ -246,7 +253,7 @@ function QuickStartRow({ entry, onApply, t }: QuickStartRowProps) {
         </div>
       </div>
 
-      <p className="wf-quickstart-row-desc">{entry.description}</p>
+      <p className="wf-quickstart-row-desc">{withInlineCode(entry.description)}</p>
 
       {entry.reason && (
         <p className="wf-quickstart-row-reason">{entry.reason}</p>

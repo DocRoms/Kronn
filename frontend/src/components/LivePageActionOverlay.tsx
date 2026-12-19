@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import type { LivePageAction } from '../types/generated';
 import type { LivePageActiveActionState } from '../hooks/useLivePageActions';
 import { resolveActionSkin, skinThemeFor, type ActionSkin } from '../lib/live-page-action-skin';
+import { actionStateLabel } from '../lib/actionDiagnostic';
 import { useT } from '../lib/I18nContext';
 import { LivePageActionCard } from './LivePageActionCard';
 import './LivePageActionOverlay.css';
@@ -76,6 +77,8 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
   if (!active || !action) return null;
   const inSlot = active.anchor.slot === true;
   const previous = active.previous;
+  // Until the reader acts on the card: then it shows that launch instead.
+  const outcomeUnknown = Boolean(active.outcomeUnknown) && !active.card;
   return (
     <div
       ref={cardRef}
@@ -107,12 +110,17 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
           onClick={() => onChanged(previous, activation)}
           data-testid="page-action-overlay-previous"
         >
-          {t('pages.action.previousLaunch', t(`disc.action.state.${previous.state}`))}
+          {t('pages.action.previousLaunch', actionStateLabel(t, previous))}
         </button>
       )}
       {active.trustNotice && (
         <p className="live-page-action-overlay__trust-notice" role="status" data-testid="page-action-trust-notice">
           {t('pages.trust.cardNotice', t(`pages.trust.reason.${active.trustNotice}`))}
+        </p>
+      )}
+      {outcomeUnknown && (
+        <p className="live-page-action-overlay__trust-notice" role="alert" data-testid="page-action-outcome-unknown">
+          {t('disc.action.outcomeUnknown', action.target_name)}
         </p>
       )}
       {/* One card per click. Keyed on the activation alone, so the card
@@ -127,6 +135,7 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
         skin={skinVars}
         onChanged={handleChanged}
         onOpenDiscussion={onOpenDiscussion}
+        outcomeUnknown={outcomeUnknown}
       />
     </div>
   );

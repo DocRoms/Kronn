@@ -2505,7 +2505,7 @@ mod tests {
             (r#""token": "secret://pw.with.dots""#, "with.dots"),
             ("--password secret://lower_case_pw", "lower_case_pw"),
             ("password=secret://lower_case_pw", "lower_case_pw"),
-            ("url: secret://DB_URL:hunter2@db.internal", "hunter2"),
+            ("url: secret://DB_URL:hunter2@db.example.test", "hunter2"),
             ("secret://API_KEY!hunter2", "hunter2"),
             ("password=secret://NEEDED secret://OTHER!x-typed", "x-typed"),
             ("note: secret://NEEDED.hunter2-typed", "hunter2-typed"),

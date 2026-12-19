@@ -9,9 +9,10 @@ import { ExternalLink, Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-re
 import { RunStatusCard } from './RunStatusCard';
 import { Message } from './Message';
 import { useT } from '../lib/I18nContext';
-import { mediaRunDetails } from '../lib/mediaRunResult';
+import { useAsyncGuard } from '../hooks/useAsyncGuard';
+import { mediaRunDetails, type MediaRetry } from '../lib/mediaRunResult';
 import { sharedRunStatusCardModel } from '../lib/runStatusCardModel';
-import { discussions as discussionsApi } from '../lib/api';
+import { discussions as discussionsApi, media } from '../lib/api';
 import type { SharedRun } from '../types/generated';
 
 const FAILED_STATUSES = new Set<SharedRun['status']>(['failed', 'timeout', 'preflight_failed']);
@@ -30,7 +31,7 @@ export function InlineMediaJob({
   run: SharedRun;
   onOpenAsset: (assetId: string) => void;
   /** KT-1214 — reopen the Creator with this prompt and modality. */
-  onRetry?: (prompt: string, modality: 'image' | 'video') => void;
+  onRetry?: (retry: MediaRetry) => void;
 }) {
   const { t } = useT();
   const details = mediaRunDetails(run.result);
@@ -40,6 +41,30 @@ export function InlineMediaJob({
     ? { assetIds: details.referenceAssetIds, mode: details.referenceMode }
     : null;
   const model = sharedRunStatusCardModel(run, 'live');
+  const [loadingRetry, setLoadingRetry] = useState(false);
+  const [retryError, setRetryError] = useState(false);
+  const prepareRetry = useAsyncGuard(async (button: HTMLButtonElement) => {
+    if (!onRetry || !modality) return;
+    setLoadingRetry(true);
+    setRetryError(false);
+    try {
+      // Read the original request, including for failures saved before this UI.
+      const job = await media.job(run.id);
+      if (!button.isConnected || button.dataset.job !== run.id) return;
+      if (job.discussion_id !== discussionId || job.modality !== modality) {
+        setRetryError(true);
+        return;
+      }
+      onRetry({
+        prompt, modality, slotKey: `${run.source_id}:${modality}`, model: job.model,
+        requested: job.requested, reference: source ?? undefined,
+      });
+    } catch {
+      setRetryError(true);
+    } finally {
+      setLoadingRetry(false);
+    }
+  });
   // The produced file, shown where it was asked for. `<img src>` cannot carry
   // the auth header, so the bytes come through the API and live as an object
   // URL for as long as this bubble is mounted.
@@ -119,11 +144,15 @@ export function InlineMediaJob({
                 <span>{t('disc.media.failedModel')}</span> <code>{details.model}</code>
               </p>
             )}
+            {retryError && <p role="alert">{t('common.error')}</p>}
             {onRetry && modality && (
               <button
                 type="button"
                 className="btn btn-sm disc-media-msg-open"
-                onClick={() => onRetry(prompt, modality)}
+                data-job={run.id}
+                disabled={loadingRetry}
+                aria-busy={loadingRetry}
+                onClick={event => void prepareRetry(event.currentTarget)}
                 data-testid="media-bubble-retry"
               >
                 <RotateCcw size={14} aria-hidden="true" />

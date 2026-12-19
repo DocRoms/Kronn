@@ -50,7 +50,6 @@ export function TelemetryCoveragePanel() {
   if (error) {
     return (
       <div className="telemetry-coverage telemetry-coverage--error" data-testid="telemetry-coverage-panel">
-        <h3>{t('telemetryCoverage.title')}</h3>
         <p>{t('telemetryCoverage.readError', error)}</p>
         <p className="telemetry-coverage__note">
           {t('telemetryCoverage.errorNote')}
@@ -62,7 +61,6 @@ export function TelemetryCoveragePanel() {
   if (rows === null) {
     return (
       <div className="telemetry-coverage" data-testid="telemetry-coverage-panel">
-        <h3>{t('telemetryCoverage.title')}</h3>
         <p>{t('telemetryCoverage.loading')}</p>
       </div>
     );
@@ -72,7 +70,6 @@ export function TelemetryCoveragePanel() {
 
   return (
     <div className="telemetry-coverage" data-testid="telemetry-coverage-panel">
-      <h3>{t('telemetryCoverage.title')}</h3>
       <p className="telemetry-coverage__intro">{t('telemetryCoverage.intro')}</p>
       {cliRows.length === 0 ? (
         <p>{t('telemetryCoverage.empty')}</p>

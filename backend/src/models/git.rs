@@ -356,6 +356,11 @@ pub struct PublicationRepository {
     pub tip: Option<String>,
     /// The request Kronn opened for this branch earlier, if any.
     pub request_url: Option<String>,
+    /// That request's number, read from its address.
+    pub request_number: Option<u32>,
+    /// Nothing is left to publish at the branch's tip: Kronn recorded its
+    /// request at this tip, or, on a forge without requests, origin holds it.
+    pub published: bool,
     pub tasks: Vec<PublicationTask>,
     /// Why it cannot be published now, as a code: `unplaced`,
     /// `project_missing`, `branch_missing`, `no_default_branch`,
@@ -402,8 +407,10 @@ pub struct PublishResult {
     pub branch: String,
     /// `opened`, `already_open` (the detail is then the base branch),
     /// `pushed_only` (detail `unsupported_forge`), `refused` (nothing pushed;
-    /// the detail is then a problem code, or `not_listed`) or `failed` (the
-    /// detail is the scrubbed error).
+    /// the detail is then a problem code, `not_listed`, or `tip_changed` when
+    /// the branch moved since the card was read) or `failed` (the
+    /// detail is then why, as a code: `push_refused`, `push_failed`,
+    /// `forge_cli_missing`, `forge_refused`, `forge_failed` or `stopped`).
     pub outcome: String,
     pub request_url: Option<String>,
     pub detail: String,

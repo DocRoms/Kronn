@@ -18,6 +18,7 @@
 // no surfaced list) when in fact they're alive under `docs/legacy/`.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fr from '../i18n/locales/fr';
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn());
@@ -501,6 +502,8 @@ describe('fullAuditStream — stream closure (EOF vs abort)', () => {
     (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       fakeSseResponse([{ event: 'start', data: { total_steps: 9 } }])
     );
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await (await import('../i18n')).loadLocale('fr');
     const { projects } = await import('../api');
     const onDone = vi.fn();
     const onError = vi.fn();
@@ -508,7 +511,7 @@ describe('fullAuditStream — stream closure (EOF vs abort)', () => {
       ...BASE2, onDone, onError,
     });
     expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError).toHaveBeenCalledWith(expect.stringContaining('closed before a terminal event'));
+    expect(onError).toHaveBeenCalledWith(fr['stream.runLost']);
     expect(onDone).not.toHaveBeenCalled();
   });
 

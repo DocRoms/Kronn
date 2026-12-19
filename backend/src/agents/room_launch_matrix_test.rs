@@ -114,14 +114,19 @@ fn room_launch(
         )
         .confinement;
         let (full_access, carried) = launch_flags(confinement);
-        plan_as_launched_with(
+        let plan = plan_as_launched_with(
             agent,
             Some(work_dir),
             full_access,
             in_container,
             carried,
             reach,
-        )
+        );
+        if *agent == AgentType::ClaudeCode && confinement == Confinement::Restricted {
+            plan.without_host_sandbox()
+        } else {
+            plan
+        }
     };
     let access = crate::core::access_launch::discussion_access(
         agent,
@@ -230,4 +235,316 @@ fn at_full_access_every_agent_writes_every_project_of_its_room() {
         "at Accès complet, an agent cannot write every project of its room:\n{}",
         short.join("\n")
     );
+}
+
+/// KT-2451 — a room turn as `streaming.rs` launches it, on a host whose facts
+/// the test sets: the access of the room's own project decides the plan, the
+/// plan's checkouts go to the launch, and a scripted `claude` first on `PATH`
+/// records the argv. Returns the plan, the launch access and that argv for the
+/// direct CLI route and the ACP adapter route.
+/// What a Claude Code room turn is handed.
+#[derive(Clone, Copy, PartialEq)]
+enum Handed {
+    /// The plan and the decision, as `streaming` builds them.
+    AsStreaming,
+    /// The checkouts of a plan no host decision trimmed.
+    Untrimmed,
+}
+
+async fn claude_room_turn(
+    host: crate::core::access::HostFacts,
+    own_dir: &Path,
+    other: &Path,
+    handed: Handed,
+) -> (
+    RoomReachPlan,
+    crate::core::access::EffectiveAccess,
+    Vec<Vec<String>>,
+) {
+    use crate::core::access::{effective_access, AccessInput, LaunchKind};
+    struct Restore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for (name, previous) in &self.0 {
+                match previous {
+                    Some(value) => crate::core::child_env::set_var(name, value),
+                    None => crate::core::child_env::remove_var(name),
+                }
+            }
+        }
+    }
+    let _restore = Restore(
+        ["PATH", "KRONN_ACP_ADAPTER_CLAUDE"]
+            .into_iter()
+            .map(|name| (name, crate::core::child_env::var_os(name)))
+            .collect(),
+    );
+    let access_of = |projects: &[ProjectInput]| {
+        effective_access(&AccessInput {
+            agent: &AgentType::ClaudeCode,
+            launch: LaunchKind::Discussion,
+            level: TrustLevel::Standard,
+            source: level(TrustLevel::Standard).1,
+            reach_level: TrustLevel::Standard,
+            host,
+            native_enabled: false,
+            http_tools_enabled: true,
+            read_policy: false,
+            projects,
+        })
+    };
+    let own = ProjectInput {
+        project_id: Some("own".into()),
+        kind: ProjectKind::Own,
+        checkout: CheckoutState::Openable,
+        overlaps_kronn_data: false,
+    };
+    let confinement = access_of(&[own]).confinement;
+    let (full_access, carried) = launch_flags(confinement);
+    let reach = RoomReach {
+        granted: vec![ReachedProject {
+            id: "other".into(),
+            name: "other".into(),
+            path: other.display().to_string(),
+            access: ScopeAccess::Code,
+        }],
+        requestable: Vec::new(),
+    };
+    let plan = plan_as_launched_with(
+        &AgentType::ClaudeCode,
+        Some(own_dir),
+        full_access,
+        false,
+        carried,
+        reach,
+    );
+    let plan = if confinement == Confinement::Restricted && handed == Handed::AsStreaming {
+        plan.without_host_sandbox()
+    } else {
+        plan
+    };
+    let access = access_of(&plan.access_projects(Some("own"), false));
+    let bin = tempfile::tempdir().unwrap();
+    let argv_file = bin.path().join("argv");
+    let script = bin.path().join("claude");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{}",
+            argv_file.display(),
+            crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = crate::core::child_env::var_os("PATH").unwrap_or_default();
+    crate::core::child_env::set_var(
+        "PATH",
+        std::env::join_paths(
+            std::iter::once(bin.path().to_path_buf()).chain(std::env::split_paths(&path)),
+        )
+        .unwrap(),
+    );
+    let tokens = crate::models::setup::TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    let work_text = own_dir.display().to_string();
+    let checkouts = plan.checkouts();
+    let mut argvs = Vec::new();
+    for adapter in [false, true] {
+        if adapter {
+            crate::core::child_env::remove_var("KRONN_ACP_ADAPTER_CLAUDE");
+        } else {
+            crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CLAUDE", "0");
+        }
+        let _ = std::fs::remove_file(&argv_file);
+        let mut process = crate::agents::runner::start_agent_with_config(
+            crate::agents::runner::AgentStartConfig {
+                access: Some(&access),
+                full_access,
+                room_checkouts: &checkouts,
+                ..crate::agents::runner::AgentStartConfig::new(
+                    &AgentType::ClaudeCode,
+                    &work_text,
+                    "hello",
+                    &tokens,
+                    crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+                )
+            },
+        )
+        .await
+        .unwrap();
+        while process.next_line().await.is_some() {}
+        argvs.push(
+            std::fs::read_to_string(&argv_file)
+                .expect("the CLI was spawned")
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+        );
+    }
+    (plan, access, argvs)
+}
+
+/// The `--settings` documents of an argv.
+fn settings_of(argv: &[String]) -> Vec<serde_json::Value> {
+    argv.windows(2)
+        .filter(|pair| pair[0] == "--settings")
+        .map(|pair| {
+            // A document too large for an argument is handed over as a file.
+            let document = if pair[1].starts_with('{') {
+                pair[1].clone()
+            } else {
+                std::fs::read_to_string(&pair[1])
+                    .unwrap_or_else(|error| panic!("{error}: {}", pair[1]))
+            };
+            serde_json::from_str(&document)
+                .unwrap_or_else(|error| panic!("{error}: {} in {argv:?}", pair[1]))
+        })
+        .collect()
+}
+
+const NO_SANDBOX: crate::core::access::HostFacts = crate::core::access::HostFacts {
+    in_container: false,
+    sandbox_available: false,
+    windows_or_wsl: false,
+};
+
+/// KT-2451 — Claude Code on a host with no system sandbox (Restricted): a room
+/// that opens another project for code hands its launch no checkout, so the
+/// launch keeps the Restricted rules (Kronn's tools, reads inside its working
+/// directory) instead of a sandbox document the host cannot honour.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(acp_adapter_env_toggle)]
+async fn a_restricted_claude_room_turn_receives_no_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = repository(dir.path(), "own");
+    let other = repository(dir.path(), "other");
+    let (plan, access, argvs) =
+        claude_room_turn(NO_SANDBOX, &own, &other, Handed::AsStreaming).await;
+    assert_eq!(access.confinement, Confinement::Restricted);
+    assert!(plan.checkouts().is_empty(), "{:?}", plan.checkouts());
+    assert_eq!(
+        room_read_policy(
+            &AgentType::ClaudeCode,
+            false,
+            Some(&access),
+            !plan.checkouts().is_empty()
+        ),
+        RoomReadPolicy::Unopened
+    );
+    // The record names the granted project as not opened, as the launch has it.
+    let granted = plan.access_projects(Some("own"), false);
+    assert_eq!(granted[1].checkout, CheckoutState::NotOpenable);
+    // The Restricted rules of its working directory, every one of them.
+    let rules = crate::agents::read_only_repos::restricted_claude_args(&own).unwrap();
+    let rules: serde_json::Value = serde_json::from_str(&rules[3]).unwrap();
+    let rules = rules["permissions"]["deny"].as_array().unwrap().clone();
+    assert!(!rules.is_empty());
+    for argv in argvs {
+        let documents = settings_of(&argv);
+        assert_eq!(documents.len(), 1, "{argv:?}");
+        assert!(documents[0].get("sandbox").is_none(), "{argv:?}");
+        let denied = documents[0]["permissions"]["deny"].as_array().unwrap();
+        assert!(rules.iter().all(|rule| denied.contains(rule)), "{argv:?}");
+        assert!(argv.contains(&"--allowedTools=mcp__kronn-internal".to_string()));
+        assert!(
+            !argv
+                .iter()
+                .any(|arg| arg == "--permission-mode" || arg == "--add-dir"),
+            "{argv:?}"
+        );
+        assert_eq!(
+            documents[0]["permissions"]["blockReadsOutsideWorkingDirectories"], true,
+            "{argv:?}"
+        );
+        assert!(
+            !argv.iter().any(|arg| arg.contains("failIfUnavailable")),
+            "{argv:?}"
+        );
+        assert!(
+            !argv
+                .iter()
+                .any(|arg| arg.contains(&other.display().to_string())),
+            "the granted checkout reached the launch: {argv:?}"
+        );
+    }
+}
+
+/// KT-2451 — the launch itself holds a Restricted Claude Code to the
+/// Restricted rules, whatever checkouts a caller hands it.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(acp_adapter_env_toggle)]
+async fn a_restricted_claude_launch_opens_no_checkout_it_is_handed() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = repository(dir.path(), "own");
+    let other = repository(dir.path(), "other");
+    let (plan, access, argvs) = claude_room_turn(NO_SANDBOX, &own, &other, Handed::Untrimmed).await;
+    assert_eq!(access.confinement, Confinement::Restricted);
+    assert_eq!(plan.checkouts().len(), 1);
+    assert_eq!(
+        room_read_policy(&AgentType::ClaudeCode, false, Some(&access), true),
+        RoomReadPolicy::Unopened
+    );
+    for argv in argvs {
+        assert!(argv.contains(&"--allowedTools=mcp__kronn-internal".to_string()));
+        assert!(
+            !argv
+                .iter()
+                .any(|arg| arg.contains(&other.display().to_string()) || arg == "--add-dir"),
+            "the handed checkout reached the launch: {argv:?}"
+        );
+    }
+}
+
+/// KT-2451 — the same room on a host with a sandbox: Claude Code's checkouts
+/// still open in its sandbox, the code grant writable.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(acp_adapter_env_toggle)]
+async fn a_sandboxed_claude_room_turn_keeps_its_checkouts() {
+    const SANDBOX: crate::core::access::HostFacts = crate::core::access::HostFacts {
+        in_container: false,
+        sandbox_available: true,
+        windows_or_wsl: false,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let own = repository(dir.path(), "own");
+    let other = repository(dir.path(), "other");
+    let (plan, access, argvs) = claude_room_turn(SANDBOX, &own, &other, Handed::AsStreaming).await;
+    // Relative only when absolute paths would overflow the inline document,
+    // which depends on the temp dir's length (long on macOS, short on CI).
+    let written = [
+        "../other".to_string(),
+        other.canonicalize().unwrap().display().to_string(),
+    ];
+    assert_eq!(access.confinement, Confinement::ClaudeSandbox);
+    assert_eq!(plan.checkouts().len(), 1);
+    assert!(plan.checkouts()[0].is_writable());
+    assert_eq!(
+        room_read_policy(&AgentType::ClaudeCode, false, Some(&access), true),
+        RoomReadPolicy::ClaudeSandbox
+    );
+    for argv in argvs {
+        let sandboxed = settings_of(&argv)
+            .into_iter()
+            .find(|document| document.get("sandbox").is_some())
+            .unwrap_or_else(|| panic!("no sandbox document: {argv:?}"));
+        assert_eq!(sandboxed["sandbox"]["failIfUnavailable"], true, "{argv:?}");
+        assert!(
+            sandboxed["sandbox"]["filesystem"]["allowWrite"]
+                .as_array()
+                .is_some_and(|roots| roots.iter().any(|root| written.iter().any(|w| root == w))),
+            "the code grant is not writable: {sandboxed}"
+        );
+    }
 }

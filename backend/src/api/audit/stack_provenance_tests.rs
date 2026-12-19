@@ -69,6 +69,7 @@ async fn watch_dependencies(state: &AppState) {
             outdated: 2,
             major: 2,
             reason: None,
+            reason_code: None,
             packages: vec![package("joi"), package("jest")],
         }],
         total_outdated: 2,

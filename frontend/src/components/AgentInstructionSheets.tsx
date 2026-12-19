@@ -2,7 +2,7 @@
 // agents »: one detail and one form (create and edit) for each kind, next to
 // the skill's (SkillSheet, SkillForm). Profiles and directives have no project
 // scope in storage: they are available everywhere.
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { ExternalLink, FileText as FileTextIcon, Pencil, Save, Sparkles, Star, UserCircle, X } from 'lucide-react';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useT } from '../lib/I18nContext';
@@ -16,8 +16,12 @@ import {
   projectsDefaultingToProfile,
   type InstructionKind,
 } from '../lib/agentInstructions';
+import { AGENT_LABELS, ALL_AGENT_TYPES } from '../lib/constants';
+import type { AgentLaunchState } from '../lib/agentLaunch';
+import { directiveNameOf, directiveText, profileText } from '../lib/builtinInstructions';
 import type {
   AgentProfile,
+  AgentType,
   CreateDirectiveRequest,
   CreateProfileRequest,
   Directive,
@@ -147,10 +151,14 @@ interface ProfileSheetProps {
   /** Makes this profile the default of a project, or lifts it (`null`). */
   onSetDefault: (projectId: string, profileId: string | null) => Promise<void>;
   onError?: (message: string) => void;
+  /** The agents this machine can run: a default agent outside them says why it cannot. */
+  installedAgents?: readonly AgentType[];
+  /** Where each agent stands: missing, turned off, or waiting for its sign-in. */
+  agentStates?: readonly AgentLaunchState[];
 }
 
 /** A profile, read in place, with « Profil par défaut de ces projets ». */
-export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit, onDelete, onSetDefault, onError }: ProfileSheetProps) {
+export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit, onDelete, onSetDefault, onError, installedAgents, agentStates }: ProfileSheetProps) {
   const { t, tp } = useT();
   // The page's project list is not re-read here: what was just set is kept
   // until the next one comes.
@@ -161,6 +169,8 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
   ));
   const defaults = new Set(projectsDefaultingToProfile(profile.id, withOverrides).map(project => project.id));
   const origin = profileOrigin(profile);
+  const shown = profileText(profile, t);
+  const engine = profile.default_engine ? savedEngine(profile.default_engine, installedAgents ?? [], agentStates, t) : null;
 
   const toggleDefault = async (project: Project) => {
     const next = defaults.has(project.id) ? null : profile.id;
@@ -176,14 +186,14 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
   };
 
   return (
-    <SheetFrame id={profile.id} icon={profile.avatar} name={profile.persona_name || profile.name} pinned={pinned} onTogglePinned={onTogglePinned} testId="profile-sheet">
+    <SheetFrame id={profile.id} icon={profile.avatar} name={profile.persona_name || shown.name} pinned={pinned} onTogglePinned={onTogglePinned} testId="profile-sheet">
       <div className="skill-sheet-meta">
         <span className="skill-sheet-badge" data-testid="profile-identity">
-          {profile.name}{profile.role ? ` · ${profile.role}` : ''}
+          {shown.name}{shown.role ? ` · ${shown.role}` : ''}
         </span>
         <span className="skill-sheet-badge">{t(`profiles.${profile.category.toLowerCase()}`)}</span>
         <span className="skill-sheet-badge" data-origin={origin}>{t(ORIGIN_LABEL[origin])}</span>
-        {profile.default_engine && <span className="skill-sheet-badge">{profile.default_engine}</span>}
+        {engine && <span className="skill-sheet-badge" data-testid="profile-default-engine">{installedAgents && !engine.installed ? engine.unusable : engine.label}</span>}
         {profile.token_estimate > 0 && (
           <span className="skill-sheet-badge" title={t('config.tokenCostHint')}>~{profile.token_estimate} tok</span>
         )}
@@ -230,7 +240,7 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
               className="wf-icon-btn qp-card-tool-btn"
               label={t('disc.delete')}
               confirmLabel={t('automation.deleteConfirmAction')}
-              itemName={profile.persona_name || profile.name}
+              itemName={profile.persona_name || shown.name}
               testId={`profile-delete-${profile.id}`}
               impact={() => (defaults.size === 0 ? t('automation.deleteImpactNone') : tp('instructions.profile.deleteImpact', defaults.size))}
               onError={onError}
@@ -245,6 +255,8 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
 
 interface DirectiveSheetProps {
   directive: Directive;
+  /** The directives a conflict may name, to show them by name. */
+  catalog?: readonly Directive[];
   pinned: boolean;
   onTogglePinned: () => void;
   /** Present for a directive the user wrote. */
@@ -254,13 +266,14 @@ interface DirectiveSheetProps {
 }
 
 /** A directive, read in place. */
-export function DirectiveSheet({ directive, pinned, onTogglePinned, onEdit, onDelete, onError }: DirectiveSheetProps) {
+export function DirectiveSheet({ directive, catalog, pinned, onTogglePinned, onEdit, onDelete, onError }: DirectiveSheetProps) {
   const { t } = useT();
   const origin = directiveOrigin(directive);
+  const shown = directiveText(directive, t);
   const sourceUrl = directive.source_url && /^https?:\/\//i.test(directive.source_url) ? directive.source_url : null;
   const conflicts = directive.conflicts ?? [];
   return (
-    <SheetFrame id={directive.id} icon={directive.icon} name={directive.name} pinned={pinned} onTogglePinned={onTogglePinned} testId="directive-sheet">
+    <SheetFrame id={directive.id} icon={directive.icon} name={shown.name} pinned={pinned} onTogglePinned={onTogglePinned} testId="directive-sheet">
       <div className="skill-sheet-meta">
         <span className="skill-sheet-badge">{t(`directives.${directive.category.toLowerCase()}`)}</span>
         <span className="skill-sheet-badge" data-origin={origin}>{t(ORIGIN_LABEL[origin])}</span>
@@ -273,12 +286,12 @@ export function DirectiveSheet({ directive, pinned, onTogglePinned, onEdit, onDe
           </a>
         )}
       </div>
-      {directive.description && <p className="skill-sheet-description">{directive.description}</p>}
+      {shown.description && <p className="skill-sheet-description">{shown.description}</p>}
       <p className="skill-sheet-muted">{t('instructions.availableEverywhere')}</p>
       {conflicts.length > 0 && (
         <section className="skill-sheet-section" data-testid="directive-conflicts">
           <h3>{t('directives.conflicts')}</h3>
-          <ul className="skill-sheet-projects">{conflicts.map(id => <li key={id}>{id}</li>)}</ul>
+          <ul className="skill-sheet-projects">{conflicts.map(id => <li key={id}>{directiveNameOf(id, catalog, t)}</li>)}</ul>
         </section>
       )}
       <ContentSection title={t('directives.content')} text={directive.content} />
@@ -295,7 +308,7 @@ export function DirectiveSheet({ directive, pinned, onTogglePinned, onEdit, onDe
               className="wf-icon-btn qp-card-tool-btn"
               label={t('disc.delete')}
               confirmLabel={t('automation.deleteConfirmAction')}
-              itemName={directive.name}
+              itemName={shown.name}
               testId={`directive-delete-${directive.id}`}
               impact={() => t('automation.deleteImpactNone')}
               onError={onError}
@@ -337,10 +350,10 @@ function FormShell({ title, hint, saving, canSave, saveLabel, error, onSave, onC
       <div className="qe-form-grid">{children}</div>
       {error && <div className="wf-apicall-error mb-2" role="alert">{error}</div>}
       <div className="qp-form-actions">
-        <button className="wf-small-btn" type="button" onClick={onCancel}>{t('common.cancel')}</button>
         <button className="wf-create-btn" type="button" onClick={onSave} disabled={!canSave || saving}>
           <Save size={13} /> {saveLabel}
         </button>
+        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={onCancel}>{t('common.cancel')}</button>
       </div>
     </section>
   );
@@ -351,16 +364,41 @@ const DIRECTIVE_CATEGORIES: DirectiveCategory[] = ['Output', 'Language'];
 
 interface ProfileFormProps {
   editProfile?: AgentProfile;
+  /** The agents this machine can run: the default agent is picked among them. */
+  installedAgents?: readonly AgentType[];
+  /** Where each agent stands, to say why a saved default cannot run. */
+  agentStates?: readonly AgentLaunchState[];
   onSave: (request: CreateProfileRequest) => Promise<void> | void;
   /** A built-in profile keeps its persona: only its first name changes. */
   onSavePersonaName?: (personaName: string) => Promise<void> | void;
   onCancel: () => void;
 }
 
+/** The agent a saved default names, whatever its spelling (a built-in's « claude-code »). */
+function engineAgent(value: string): AgentType | undefined {
+  const bare = value.replace(/[-_\s]/g, '').toLowerCase();
+  return ALL_AGENT_TYPES.find(agent => agent.toLowerCase() === bare);
+}
+
+/** A saved default agent as people read it (KT-2326): its label, never the stored spelling,
+ *  and, when this machine cannot run it, why: missing, turned off, or not signed in. */
+function savedEngine(value: string, installedAgents: readonly AgentType[], agentStates: readonly AgentLaunchState[] | undefined, t: ReturnType<typeof useT>['t']) {
+  const agent = engineAgent(value);
+  const label = agent ? AGENT_LABELS[agent] ?? agent : value;
+  const state = agent === undefined ? undefined : agentStates?.find(candidate => candidate.agent_type === agent);
+  const why = !state ? 'profiles.engineUnavailable'
+    : !state.installed && !state.runtime_available ? 'profiles.engineNotInstalled'
+      : !state.enabled ? 'profiles.engineNotEnabled'
+        : 'profiles.engineNotSignedIn';
+  return { agent, label, installed: agent !== undefined && installedAgents.includes(agent), unusable: t(why, label) };
+}
+
 /** One form to create a profile or edit it, every field of it. */
-export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }: ProfileFormProps) {
+export function ProfileForm({ editProfile, installedAgents = [], agentStates, onSave, onSavePersonaName, onCancel }: ProfileFormProps) {
   const { t } = useT();
   const builtin = Boolean(editProfile?.is_builtin);
+  // A built-in's name and role are read-only: shown in the UI language (KT-2328), never sent back.
+  const builtinText = editProfile && builtin ? profileText(editProfile, t) : null;
   const [name, setName] = useState(editProfile?.name ?? '');
   const [personaName, setPersonaName] = useState(editProfile?.persona_name ?? '');
   const [role, setRole] = useState(editProfile?.role ?? '');
@@ -372,6 +410,11 @@ export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSave = builtin ? true : Boolean(name.trim() && persona.trim());
+  // The saved value keeps its spelling; one naming an agent this machine
+  // cannot run stays shown, with why.
+  const saved = savedEngine(defaultEngine, installedAgents, agentStates, t);
+  const savedAgent = defaultEngine ? saved.agent : undefined;
+  const engineId = useId();
 
   const save = useAsyncGuard(async () => {
     if (!canSave) return;
@@ -417,7 +460,7 @@ export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }
       </label>
       <label className="qe-form-wide">
         <span>{t('profiles.name')} *</span>
-        <input className="wf-input" value={name} onChange={event => setName(event.target.value)} disabled={builtin} autoFocus={!builtin} />
+        <input className="wf-input" value={builtinText?.name ?? name} onChange={event => setName(event.target.value)} disabled={builtin} autoFocus={!builtin} />
       </label>
       <label>
         <span>{t('profiles.personaName')}</span>
@@ -425,7 +468,7 @@ export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }
       </label>
       <label className="qe-form-wide">
         <span>{t('profiles.role')}</span>
-        <input className="wf-input" value={role} onChange={event => setRole(event.target.value)} disabled={builtin} />
+        <input className="wf-input" value={builtinText?.role ?? role} onChange={event => setRole(event.target.value)} disabled={builtin} />
       </label>
       <label>
         <span>{t('profiles.category')}</span>
@@ -435,11 +478,32 @@ export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }
       </label>
       <label>
         <span>{t('profiles.color')}</span>
-        <input className="wf-input" type="color" value={color} onChange={event => setColor(event.target.value)} disabled={builtin} />
+        <span className="profile-form-color">
+          <input type="color" value={color} onChange={event => setColor(event.target.value)} disabled={builtin} />
+          <code>{color}</code>
+        </span>
       </label>
       <label>
-        <span>{t('profiles.defaultEngine')}</span>
-        <input className="wf-input" value={defaultEngine} onChange={event => setDefaultEngine(event.target.value)} disabled={builtin} />
+        <span id={`${engineId}-label`}>{t('profiles.defaultEngine')}</span>
+        <select
+          className="wf-select"
+          value={defaultEngine}
+          onChange={event => setDefaultEngine(event.target.value)}
+          disabled={builtin}
+          aria-labelledby={`${engineId}-label`}
+          aria-describedby={installedAgents.length === 0 && !builtin ? `${engineId}-hint` : undefined}
+        >
+          <option value="">{t('profiles.noDefaultEngine')}</option>
+          {defaultEngine && !saved.installed && (
+            <option value={defaultEngine}>{saved.unusable}</option>
+          )}
+          {installedAgents.map(agent => (
+            <option key={agent} value={agent === savedAgent ? defaultEngine : agent}>{AGENT_LABELS[agent] ?? agent}</option>
+          ))}
+        </select>
+        {installedAgents.length === 0 && !builtin && (
+          <small id={`${engineId}-hint`} className="skill-sheet-muted" data-testid="profile-no-installed-agent">{t('profiles.noInstalledAgent')}</small>
+        )}
       </label>
       <label className="qe-form-wide">
         <span>{t('profiles.persona')} *</span>

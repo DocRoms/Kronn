@@ -709,9 +709,20 @@ fn single_error(message: String) -> Sse<SseStream> {
 /// sections with broken citations, each told what Kronn found. Relaunching
 /// it resumes: the plan is recomputed from the fingerprints every time.
 pub async fn revalidate_audit(
+    state: State<AppState>,
+    id: Path<String>,
+    req: Json<RevalidateAuditRequest>,
+) -> Sse<SseStream> {
+    revalidate_audit_opened(state, id, req, None).await
+}
+
+/// [`revalidate_audit`] launched by an agent: its agent steps, and the
+/// validation room they open, are held to `opener`'s level.
+pub async fn revalidate_audit_opened(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<RevalidateAuditRequest>,
+    opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Sse<SseStream> {
     let project = match project_of(&state, &id).await {
         Ok(project) => project,
@@ -775,7 +786,7 @@ pub async fn revalidate_audit(
             req.connection_id,
             Some(run),
             req.accept_unverified_agents.unwrap_or(false),
-            None,
+            opener,
         )
         .await;
     }

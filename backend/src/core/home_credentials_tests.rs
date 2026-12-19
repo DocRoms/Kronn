@@ -1,6 +1,5 @@
 use super::*;
-use crate::core::task_worker_env::ProbeCommand;
-use crate::core::task_worker_sandbox::{CommandConfinement, Mechanism};
+use crate::core::task_worker_sandbox::Mechanism;
 use crate::core::trust_sandbox::LevelConfinement;
 use serial_test::serial;
 use std::ffi::OsString;
@@ -188,37 +187,13 @@ fn a_store_that_is_not_there_is_not_listed_and_a_link_is_listed_with_its_target(
     assert!(hidden.contains(&real_path(dotfiles.path())), "{hidden:?}");
 }
 
+/// Whether `cat file` succeeds. A sandbox launcher that never reached `cat`
+/// fails the test with its stderr, never passes for a denial (KT-2274).
 async fn cat(file: &Path, confinement: Option<&LevelConfinement>) -> bool {
-    let cwd = std::env::temp_dir();
-    let probe = ProbeCommand {
-        program: "cat".to_string(),
-        args: vec![file.to_string_lossy().into_owned()],
-        cwd: cwd.clone(),
-        env: Vec::new(),
-        timeout: std::time::Duration::from_secs(20),
-        priority: crate::core::background_priority::Priority::Normal,
-        clean_env: false,
-    };
-    let mut command = match confinement {
-        Some(confinement) => {
-            confinement.command(&probe, crate::core::child_env::ChildRoute::QuickExec)
-        }
-        None => {
-            let mut command =
-                crate::core::cmd::async_cmd("cat", crate::core::child_env::ChildRoute::QuickExec);
-            command.args(&probe.args).current_dir(&cwd);
-            command
-        }
-    };
-    command
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .stdin(std::process::Stdio::null());
-    command
-        .status()
+    let file = file.to_string_lossy();
+    crate::core::trust_sandbox::trust_sandbox_tests::run(confinement, "cat", &[&file])
         .await
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .0
 }
 
 /// Applied for real where the host allows it (macOS locally, Linux in CI); a
@@ -228,7 +203,8 @@ fn real_confinement(hidden: Vec<PathBuf>) -> Option<LevelConfinement> {
     match Mechanism::usable_on_host() {
         Ok(mechanism) => Some(LevelConfinement::with(mechanism, hidden)),
         Err(reason) => {
-            eprintln!("skipped: no sandbox can be applied here ({reason})");
+            let missing = format!("no sandbox can be applied here ({reason})");
+            crate::core::cmd::skip_without_real_sandbox(&missing);
             None
         }
     }
@@ -283,8 +259,8 @@ fn a_claude_worker_is_told_every_store_in_its_settings() {
     let home = full_home();
     let previous = crate::core::child_env::var("HOME").ok();
     crate::core::child_env::set_var("HOME", home.path());
-    let deny_read = crate::core::vault_guard::claude_sandbox_deny_read();
-    let permissions = crate::core::vault_guard::claude_permission_deny();
+    let deny_read = crate::core::vault_guard::claude_sandbox_deny_read().unwrap();
+    let permissions = crate::core::vault_guard::claude_permission_deny().unwrap();
     match previous {
         Some(value) => crate::core::child_env::set_var("HOME", value),
         None => crate::core::child_env::remove_var("HOME"),
@@ -315,7 +291,7 @@ fn a_claude_worker_is_told_every_store_in_its_settings() {
 fn bubblewrap_masks_a_file_with_dev_null_and_a_directory_with_a_tmpfs() {
     let home = full_home();
     let hidden = hidden_in(home.path(), None, Reach::Sandboxed);
-    let args = crate::core::trust_sandbox::bubblewrap_hide_args(&hidden);
+    let args = crate::core::trust_sandbox::bubblewrap_hide_args(&hidden).unwrap();
     let file = real_path(&home.path().join(".npmrc"))
         .to_string_lossy()
         .into_owned();
@@ -327,13 +303,14 @@ fn bubblewrap_masks_a_file_with_dev_null_and_a_directory_with_a_tmpfs() {
     assert_eq!(args[at(&dir) - 1], "--tmpfs");
     // The three emitters put them before the namespace flags.
     for rendered in [
-        crate::core::trust_sandbox::bubblewrap_args(&hidden),
+        crate::core::trust_sandbox::bubblewrap_args(&hidden).unwrap(),
         crate::core::vault_guard::codex_bubblewrap_args(
             crate::core::vault_guard::CodexMode::ReadOnly,
             &crate::core::vault_guard::LaunchRoots::default(),
             &hidden,
-        ),
-        crate::core::task_worker_sandbox::bubblewrap_args_hiding(&[], None, &hidden),
+        )
+        .unwrap(),
+        crate::core::task_worker_sandbox::bubblewrap_args_hiding(&[], None, &hidden).unwrap(),
     ] {
         assert!(rendered.contains(&file), "{rendered:?}");
         assert!(rendered.contains(&dir), "{rendered:?}");

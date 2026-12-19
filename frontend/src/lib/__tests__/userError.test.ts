@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { localizedRefusal, userError } from '../userError';
+import { afterEach, describe, it, expect } from 'vitest';
+import { localizedRefusal, storedLocaleRefusal, userError } from '../userError';
 import { ApiRequestError } from '../apiRequestError';
 import en from '../i18n/locales/en';
 import es from '../i18n/locales/es';
@@ -9,11 +9,15 @@ import zh from '../i18n/locales/zh';
 describe('userError', () => {
   describe('passes backend ApiResponse strings through', () => {
     it('keeps a long inline-code refusal whole, fix included', () => {
-      const refusal = 'Quick Exec « Ticket » : le script inline de `python3` interpole `{{ticket}}` — '
+      const refusal = 'Action rapide CLI « Ticket » : le script inline de `python3` interpole `{{ticket}}` — '
         + 'dans du code, une valeur peut toujours être exécutée (heredoc, eval, guillemets), même filtrée par `|sh`. '
         + 'passe la valeur en argument séparé après le script… Arguments proposés : ["-c","import sys\\nprint(sys.argv[1])","{{ticket}}"]';
       expect(userError(new Error(refusal))).toBe(refusal);
-      expect(userError(refusal.replace('Quick Exec', 'Step Exec'))).toBe(refusal.replace('Quick Exec', 'Step Exec'));
+      expect(userError(refusal.replace('Action rapide CLI', 'Étape Exec'))).toBe(refusal.replace('Action rapide CLI', 'Étape Exec'));
+      // A server from before KT-2328 still names it « Step Exec ».
+      expect(userError(refusal.replace('Action rapide CLI', 'Step Exec'))).toBe(refusal.replace('Action rapide CLI', 'Step Exec'));
+      // A server from before the rename still names it « Quick Exec ».
+      expect(userError(refusal.replace('Action rapide CLI', 'Quick Exec'))).toBe(refusal.replace('Action rapide CLI', 'Quick Exec'));
     });
 
     it('keeps "Project path" prefix verbatim', () => {
@@ -57,6 +61,11 @@ describe('userError', () => {
       expect(out.toLowerCase()).toContain('serveur');
     });
 
+    // KT-2386 (round 4) — a connection reset reads `network error` (Chrome) or `Load failed` (Safari), in any case.
+    it.each(['TypeError: network error', 'TypeError: Load failed', 'TypeError: NETWORK ERROR', 'failed to fetch'])('"%s" → connection-lost message', raw => {
+      expect(userError(raw).toLowerCase()).toContain('serveur');
+    });
+
     it('"timeout" → too-long message', () => {
       const out = userError('Request timeout after 30s');
       expect(out.toLowerCase()).toMatch(/temps|timeout|réessayez|retry/i);
@@ -70,6 +79,26 @@ describe('userError', () => {
     it('401 / "Unauthorized" → expired-session message', () => {
       const out = userError('401 Unauthorized');
       expect(out.toLowerCase()).toMatch(/session|expir|recharger/i);
+    });
+  });
+
+  // KT-2335 — its own sentences follow the interface's language; a server's text stays as sent.
+  describe('speaks the interface language', () => {
+    const cases: [unknown, string][] = [
+      ['TypeError: Failed to fetch', 'userError.network'],
+      ['Request timeout after 30s', 'userError.timeout'],
+      ['413: too large', 'userError.tooLarge'],
+      ['401 Unauthorized', 'userError.sessionExpired'],
+      [null, 'userError.generic'],
+    ];
+    afterEach(() => { localStorage.removeItem('kronn:ui-locale'); });
+
+    it.each([['en', en], ['es', es], ['zh', zh], ['fr', fr]] as const)('in %s', (locale, dictionary) => {
+      localStorage.setItem('kronn:ui-locale', locale);
+      for (const [error, key] of cases) {
+        expect(userError(error), key).toBe((dictionary as Record<string, string>)[key]);
+      }
+      expect(userError('Invalid project name')).toBe('Invalid project name');
     });
   });
 
@@ -226,9 +255,83 @@ describe('localizedRefusal (KT-2270)', () => {
     expect(localizedRefusal(one, t, tp)).toContain('a 1 run de tâche pas encore terminé');
   });
 
+  // KT-2340 — the project create refusals (and later codes of the same shape), with their values.
+  const createRefusals: [string, string, Record<string, string>, string | null][] = [
+    ['project_name_required', 'Project name is required', {}, null],
+    ['project_name_invalid', 'Invalid project name', {}, null],
+    ['project_folder_exists', 'Directory already exists: /repos/news-site', { folder: '/repos/news-site' }, '/repos/news-site'],
+    ['project_parent_missing', 'Parent directory not found: /repos', { folder: '/repos' }, '/repos'],
+    ['project_no_parent', 'No scan path configured and no existing projects.', {}, null],
+    ['project_create_failed', 'git init failed', { detail: 'git init failed' }, 'git init failed'],
+    ['bootstrap_agent_cannot_audit', 'Vibe cannot run a bootstrap', { agent: 'Vibe' }, 'Vibe'],
+    ['bootstrap_agent_unavailable', 'Codex is not available on this host.', { agent: 'Codex' }, 'Codex'],
+    ['bootstrap_agent_not_installed', 'Codex is not installed.', { agent: 'Codex' }, 'Codex'],
+    ['bootstrap_agent_disabled', 'Codex is disabled.', { agent: 'Codex' }, 'Codex'],
+    ['bootstrap_agent_no_api_key', 'Codex has no API key.', { agent: 'Codex' }, 'Codex'],
+    ['bootstrap_agent_not_signed_in', 'Codex is not signed in.', { agent: 'Codex' }, 'Codex'],
+    ['sub_workflow_foreach_needs_worktree', 'Étape Sous-workflow « review_each » : sa boucle foreach lit un fichier du worktree', { step: 'review_each' }, 'review_each'],
+    // KT-2332 — a run value not revealed, and a Quick Exec block lifted already.
+    ['snapshot_key_unavailable', 'Snapshot key unavailable', {}, null],
+    ['variable_unavailable', 'Variable unavailable or expired', {}, null],
+    ['variable_reveal_failed', 'Reveal failed: aead::Error', { detail: 'aead::Error' }, 'aead::Error'],
+    ['quick_exec_block_already_lifted', 'No such block: it was lifted already', {}, null],
+  ];
+
+  it.each(createRefusals)('words %s in every language, with its value', (code, english, params, shows) => {
+    const error = new ApiRequestError(english, code, { error_params: params });
+    for (const locale of [en, fr, es, zh] as Record<string, string>[]) {
+      const tl = (key: string, ...args: (string | number)[]) =>
+        args.reduce<string>((text, arg, index) => text.split(`{${index}}`).join(String(arg)), locale[key] ?? key);
+      const shown = localizedRefusal(error, tl);
+      expect(shown).not.toBe(english);
+      expect(shown).not.toMatch(/^refusal\.|\{\d\}/);
+      if (shows) expect(shown).toContain(shows);
+    }
+    expect(localizedRefusal(error, t)).toBe(
+      t(Object.keys(dict).find(key => key === `refusal.${code.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())}`) ?? '', ...Object.values(params)),
+    );
+  });
+
   it('keeps the server sentence for a code it does not know', () => {
     const other = new ApiRequestError('Batch run not found', 'not_found', {});
     expect(localizedRefusal(other, t)).toBe('Batch run not found');
     expect(localizedRefusal(new ApiRequestError('toString', 'toString', {}), t)).toBe('toString');
+  });
+});
+
+// KT-2369 — the contact and shared-room refusals the server codes: worded in
+// every language, never the server's English.
+describe('contact and shared-room refusals (KT-2369)', () => {
+  const coded: [string, string, Record<string, string>][] = [
+    ['contact_plain_address', 'A plain kronn: address is only dialled on this machine', { address: '192.168.1.20:3140' }],
+    ['room_not_shared', 'The host did not share this discussion with you', {}],
+    ['message_origin_unknown', 'This message of a shared discussion predates Kronn 0.15.4', {}],
+    ['give_back_unproven', 'This contact has not connected from its own address yet', {}],
+    ['give_back_nothing', 'No discussion to give back to this contact', {}],
+    // KT-2410 — « Chat » with no chat yet, for a contact that is not accepted.
+    ['contact_not_found', 'Contact not found', {}],
+    ['contact_needs_repair', 'This contact refuses the connection: re-pair it, then open the chat again', { contact: 'Bob' }],
+    ['contact_not_accepted', 'A chat opens with an accepted contact only', { contact: 'Bob' }],
+  ];
+
+  it.each(coded)('words %s in every language', (code, english, params) => {
+    const error = new ApiRequestError(english, code, { error: english, error_code: code, error_params: params });
+    for (const locale of [en, fr, es, zh] as Record<string, string>[]) {
+      const tl = (key: string, ...args: (string | number)[]) =>
+        args.reduce<string>((text, arg, index) => text.split(`{${index}}`).join(String(arg)), locale[key] ?? key);
+      const shown = localizedRefusal(error, tl);
+      expect(shown).not.toBe(english);
+      expect(shown).not.toMatch(/^refusal\./);
+      expect(shown).not.toMatch(/\{\d\}/);
+      if (params.address) expect(shown).toContain(params.address);
+      if (params.contact) expect(shown).toContain(params.contact);
+    }
+  });
+
+  it('words a coded refusal for a caller with no translate function, in the stored language', () => {
+    const error = new ApiRequestError('…', 'message_origin_unknown', { error_code: 'message_origin_unknown' });
+    expect(storedLocaleRefusal(error)).not.toMatch(/^refusal\./);
+    expect(Object.values({ en, fr, es, zh }).map(dict => (dict as Record<string, string>)['refusal.messageOriginUnknown']))
+      .toContain(storedLocaleRefusal(error));
   });
 });

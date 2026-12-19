@@ -408,7 +408,6 @@
 }
 
 /* ── Done step ───────────────────────────────────────────── */
-.setup-done-icon { font-size: 48px; margin-bottom: var(--kr-sp-6); }
 .setup-completing-spinner {
   color: var(--kr-accent);
   margin-bottom: var(--kr-sp-5);

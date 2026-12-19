@@ -131,7 +131,9 @@ export function TaskCampaignPanel({ view, onLaunch, busyTaskReference, projectNa
                 <ul className="orch-campaign-reasons" data-testid={`orch-reasons-${reference}`}>
                   {candidate.reasons.map(reason => (
                     <li key={reason.code} className="orch-campaign-reason">
-                      {reason.detail}
+                      {reason.code === 'cli_concurrency_limit' && run
+                        ? t('orch.config.cliLimit', run.max_cli_concurrent_executions)
+                        : reason.detail}
                     </li>
                   ))}
                 </ul>

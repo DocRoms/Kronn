@@ -21,6 +21,7 @@ use tokio::sync::RwLock;
 use tower::ServiceExt;
 
 const REQUIRED: &str = "strong_confirmation_required";
+const LOCKED: &str = "confirmation_locked";
 
 struct Harness {
     app: Router,
@@ -90,9 +91,15 @@ impl Harness {
             None => Body::empty(),
         };
         let mut http = builder.body(body).unwrap();
-        // Loopback, exactly like an agent on this machine.
-        http.extensions_mut()
-            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40404))));
+        // Loopback, exactly like an agent on this machine, unless the request
+        // names another peer or none.
+        if !request.no_socket {
+            http.extensions_mut().insert(ConnectInfo(
+                request
+                    .peer
+                    .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 40404))),
+            ));
+        }
         let response = self.app.clone().oneshot(http).await.unwrap();
         let status = response.status().as_u16();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -108,6 +115,8 @@ struct Req {
     path: String,
     body: Option<Value>,
     headers: Vec<(&'static str, String)>,
+    peer: Option<SocketAddr>,
+    no_socket: bool,
 }
 
 fn req(method: &'static str, path: &str, body: Option<Value>) -> Req {
@@ -116,6 +125,8 @@ fn req(method: &'static str, path: &str, body: Option<Value>) -> Req {
         path: path.to_owned(),
         body,
         headers: Vec::new(),
+        peer: None,
+        no_socket: false,
     }
 }
 
@@ -136,9 +147,43 @@ impl Req {
         self
     }
 
+    /// Sent by another machine of the local network, not loopback.
+    fn by_lan_peer(mut self) -> Self {
+        self.peer = Some(SocketAddr::from(([192, 168, 1, 20], 51000)));
+        self
+    }
+
     fn bearer(mut self, token: &str) -> Self {
         self.headers
             .push(("authorization", format!("Bearer {token}")));
+        self
+    }
+
+    /// Through the bundled nginx in Docker: the socket peer is nginx, and
+    /// `X-Real-IP` names the client nginx saw.
+    fn through_nginx(mut self, real_ip: &str) -> Self {
+        self.peer = Some(SocketAddr::from(([172, 18, 0, 3], 51000)));
+        self.headers.push(("x-real-ip", real_ip.to_owned()));
+        self
+    }
+
+    /// Another container of the Docker network, straight to the backend.
+    fn by_sibling_container(mut self) -> Self {
+        self.peer = Some(SocketAddr::from(([172, 18, 0, 5], 51000)));
+        self
+    }
+
+    /// Straight from `peer` (a public address, a publish of the backend's own
+    /// port), with an `X-Real-IP` the client wrote itself.
+    fn claiming_x_real_ip(mut self, peer: [u8; 4], real_ip: &str) -> Self {
+        self.peer = Some(SocketAddr::from((peer, 51000)));
+        self.headers.push(("x-real-ip", real_ip.to_owned()));
+        self
+    }
+
+    /// A request whose router gave no `ConnectInfo`.
+    fn without_socket(mut self) -> Self {
+        self.no_socket = true;
         self
     }
 }
@@ -209,11 +254,8 @@ fn families() -> Vec<(&'static str, &'static str, Option<Value>)> {
             "/api/human-credentials/revoke",
             Some(json!({"authority": "x", "credential_id": "h1", "reason": "r"})),
         ),
-        (
-            "PUT",
-            "/api/projects/p1/validations-access",
-            Some(json!({"access": "host"})),
-        ),
+        // A widening of a project's validations asks; a lowering does not
+        // (KT-2332): `a_projects_validations_ask_only_when_they_widen`.
         // KT-1438: the gitignored paths copied into a project's task worktrees.
         (
             "PUT",
@@ -224,7 +266,9 @@ fn families() -> Vec<(&'static str, &'static str, Option<Value>)> {
         // do (KT-2103): `trust_gate_tests` covers it.
         ("POST", "/api/config/server", Some(json!({}))),
         ("PUT", "/api/projects/p1/github", Some(json!({}))),
-        ("POST", "/api/agents/install", Some(json!({}))),
+        // An agent install asks once its prerequisite is found (KT-2332): Kiro
+        // needs none, so the code is what is missing here.
+        ("POST", "/api/agents/install", Some(json!("Kiro"))),
         // KT-2212 (round 6): a human activates the Quick Execs an agent wrote,
         // one line or the whole list at once, or approves a repository-held one.
         (
@@ -268,7 +312,7 @@ async fn enrolled_every_protected_route_family_refuses_a_request_without_a_valid
             .await;
         // The fifth wrong code of the run locks the confirmation: still a refusal.
         assert!(
-            (status == 403 || status == 429) && refused["error_code"] == REQUIRED,
+            asks(status, &refused) || (status == 429 && refused["error_code"] == LOCKED),
             "{method} {path} with a wrong code: {status} {refused}"
         );
         let (status, refused) = harness
@@ -293,9 +337,13 @@ async fn without_an_enrolment_no_route_asks_for_a_proof() {
     }
     let harness = Harness::new(false).await;
     for (method, path, body) in families() {
-        if path == "/api/setup/reset" || path.ends_with("/auth-token/regenerate") {
-            // These really act on the instance; the gate's silence is shown by
-            // the others and by `a_request_with_a_code_is_not_spent_without_enrolment`.
+        if path == "/api/setup/reset"
+            || path.ends_with("/auth-token/regenerate")
+            || path.ends_with("/install")
+        {
+            // These really act on the instance (an install runs its command);
+            // the gate's silence is shown by the others and by
+            // `a_request_with_a_code_is_not_spent_without_enrolment`.
             continue;
         }
         let (status, answer) = harness.send(req(method, path, body.clone())).await;
@@ -519,7 +567,9 @@ async fn a_request_without_any_code_is_not_a_failed_guess() {
     assert!(!asks(status, &done), "not locked: {status} {done}");
 }
 
-/// Five wrong codes lock the confirmation, for every route.
+/// Five wrong codes lock the confirmation, for every route. Each refusal of the
+/// lock carries `confirmation_locked`, the code the trust routes answer, so the
+/// code dialog says the confirmation is locked rather than the code is wrong.
 #[tokio::test]
 async fn five_wrong_codes_lock_every_protected_route() {
     if crate::own_process::delegated(
@@ -535,19 +585,48 @@ async fn five_wrong_codes_lock_every_protected_route() {
             .await;
         assert!(asks(status, &refused), "{status} {refused}");
     }
-    // The failure that starts the lockout says so.
-    let (status, starts) = harness
-        .send(req("DELETE", "/api/projects/p1", None).code("000000"))
-        .await;
-    assert_eq!(status, 429, "{starts}");
-    // Locked: a code of the authenticator is refused without being verified.
-    let (status, locked) = harness
-        .send(req("DELETE", "/api/projects/p1", None).code("123456"))
-        .await;
-    assert_eq!(status, 429, "{locked}");
+    let delete = |code: &str| req("DELETE", "/api/projects/p1", None).code(code);
+    let grant = json!({"method": "DELETE", "path": "/api/projects/p1", "code": "123456"});
+    let export = json!({"include_values": true, "passphrase": "mine", "config_ids": ["c1"]});
+    let mut answers = Vec::new();
+    for (what, request) in [
+        // The failure that starts the lockout.
+        ("starts", delete("000000")),
+        // Locked: a code of the authenticator is refused without being verified.
+        ("locked", delete("123456")),
+        // A conditional route, whose handler asks through `Strong::require`.
+        (
+            "conditional",
+            req("POST", "/api/mcps/bundles/export", Some(export)).code("123456"),
+        ),
+        // A wrong recovery code is refused, and counted.
+        ("recovery", delete("zzzz-zzzz-zzzz")),
+        // What the code dialog asks: a grant for the call.
+        ("grant", req("POST", "/api/trust/grants", Some(grant))),
+    ] {
+        let (status, refused) = harness.send(request).await;
+        assert!(
+            refused["error"].as_str().unwrap().contains("locked"),
+            "{what}: {refused}"
+        );
+        answers.push((what, status, refused["error_code"].clone()));
+    }
+    let expected: Vec<_> = answers
+        .iter()
+        .map(|(what, _, _)| (*what, 429, json!(LOCKED)))
+        .collect();
+    assert_eq!(answers, expected);
+    let journal = harness
+        .state
+        .db
+        .with_conn(|conn| kronn::db::trust::audit_entries(conn, 50))
+        .await
+        .unwrap();
     assert!(
-        locked["error"].as_str().unwrap().contains("locked"),
-        "{locked}"
+        journal
+            .iter()
+            .any(|line| line.proof_refusal == Some(TrustProofRefusal::RecoveryWhileLocked)),
+        "the wrong recovery code met the lock: {journal:?}"
     );
     // A recovery code is the way out (KT-1492), and it opens this one call.
     let (status, done) = harness
@@ -1149,6 +1228,1576 @@ async fn a_custom_plugin_asks_when_its_base_url_changes() {
     assert!(!asks(status, &answer), "{status} {answer}");
 }
 
+/// The save answers with the server as the overview shows its caller: an agent
+/// that only rewords a custom plugin never reads the secret its kept launch holds.
+#[tokio::test]
+async fn a_custom_plugin_edit_answers_with_its_launch_masked() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_custom_plugin_edit_answers_with_its_launch_masked",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let secret = "sk-live-kt2342answer0123456789abcdef";
+    let server = kronn::models::McpServer {
+        id: "custom-x".into(),
+        name: "X".into(),
+        description: "Old words".into(),
+        transport: kronn::models::McpTransport::Stdio {
+            command: "npx".into(),
+            args: vec!["server".into(), "--api-key".into(), secret.into()],
+        },
+        source: kronn::models::McpSource::Manual,
+        api_spec: Some(kronn::models::ApiSpec {
+            base_url: "https://old.example/v1".into(),
+            auth: Default::default(),
+            endpoints: vec![],
+            docs_url: None,
+            config_keys: vec![],
+            default_headers: vec![],
+            test_endpoint: None,
+        }),
+    };
+    harness
+        .state
+        .db
+        .with_conn(move |conn| kronn::db::mcps::upsert_server(conn, &server))
+        .await
+        .unwrap();
+    let words = json!({
+        "name": "X",
+        "base_url": "https://old.example/v1",
+        "description": "New words",
+    });
+
+    let (status, answer) = harness
+        .send(req("PUT", "/api/mcps/custom/custom-x", Some(words)).agent())
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    let shown = &answer["data"]["server"];
+    assert_eq!(shown["description"], "New words", "{answer}");
+    assert_eq!(
+        shown["transport"]["Stdio"]["args"],
+        json!(["server", "--api-key", "••••••"]),
+        "{answer}"
+    );
+    assert!(!answer.to_string().contains(secret), "{answer}");
+    let stored = harness
+        .state
+        .db
+        .with_conn(kronn::db::mcps::list_servers)
+        .await
+        .unwrap();
+    let kept = stored.iter().find(|server| server.id == "custom-x");
+    let Some(kronn::models::McpTransport::Stdio { args, .. }) = kept.map(|s| &s.transport) else {
+        panic!("custom-x keeps its stdio launch");
+    };
+    assert!(
+        args.iter().any(|arg| arg == secret),
+        "the save keeps the launch, the answer only masks it"
+    );
+}
+
+/// The edit form pre-fills a custom plugin's description from the overview
+/// and sends it back: the person's round trip keeps it byte for byte; an agent
+/// reads it masked, and its save of what it read keeps the stored words.
+#[tokio::test]
+async fn a_custom_plugin_save_keeps_the_description_its_reader_was_shown() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_custom_plugin_save_keeps_the_description_its_reader_was_shown",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let key = "kt2342ownwords0123456789";
+    // KT-2343: the plugin's own env values, which an agent reads masked.
+    let own = [
+        "kt2343savedplain0123456789",
+        "https://hooks.example.com/t/kt2343savedhook0123456789?mode=live",
+    ];
+    let descriptions = [
+        "Docs: https://docs.example.com/api?version=2&lang=en".to_string(),
+        "Set token=per-user in the wiki, see https://wiki.example.com/x#setup".to_string(),
+        format!("Use token={key} on staging"),
+        "Sales org REST API".to_string(),
+        format!("Plain {} and hook {} end", own[0], own[1]),
+    ];
+    let secret = harness
+        .state
+        .config
+        .read()
+        .await
+        .encryption_secret
+        .clone()
+        .unwrap();
+    for (index, description) in descriptions.into_iter().enumerate() {
+        let id = format!("custom-words-{index}");
+        let server = kronn::models::McpServer {
+            id: id.clone(),
+            name: format!("Words {index}"),
+            description: description.clone(),
+            transport: kronn::models::McpTransport::ApiOnly,
+            source: kronn::models::McpSource::Manual,
+            api_spec: Some(kronn::models::ApiSpec {
+                base_url: "https://api.example.com/v1".into(),
+                auth: Default::default(),
+                endpoints: vec![],
+                docs_url: None,
+                config_keys: vec![],
+                default_headers: vec![],
+                test_endpoint: None,
+            }),
+        };
+        let env: std::collections::HashMap<String, String> = own
+            .iter()
+            .enumerate()
+            .map(|(at, value)| (format!("OWN_{at}"), value.to_string()))
+            .collect();
+        let config = kronn::models::McpConfig {
+            id: format!("cfg-words-{index}"),
+            server_id: id.clone(),
+            label: format!("Words {index}"),
+            env_keys: env.keys().cloned().collect(),
+            env_encrypted: kronn::db::mcps::encrypt_env(&env, &secret).unwrap(),
+            args_override: None,
+            is_global: true,
+            include_general: false,
+            config_hash: String::new(),
+            project_ids: vec![],
+            host_sync: kronn::models::HostSyncMode::None,
+        };
+        harness
+            .state
+            .db
+            .with_conn(move |conn| {
+                kronn::db::mcps::upsert_server(conn, &server)?;
+                kronn::db::mcps::insert_config(conn, &config)
+            })
+            .await
+            .unwrap();
+        for by_agent in [false, true] {
+            let as_reader = |request: Req| if by_agent { request.agent() } else { request };
+            let (status, overview) = harness.send(as_reader(req("GET", "/api/mcps", None))).await;
+            assert_eq!(status, 200, "{overview}");
+            let shown = overview["data"]["servers"]
+                .as_array()
+                .and_then(|servers| servers.iter().find(|server| server["id"] == id.as_str()))
+                .and_then(|server| server["description"].as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| panic!("the overview lists {id}"));
+            if by_agent {
+                assert!(!shown.contains(key), "an agent reads {id} masked");
+                for value in own {
+                    let token = value.rsplit('/').next().unwrap().split('?').next().unwrap();
+                    assert!(
+                        !shown.contains(token),
+                        "an agent reads {id} masked: {shown}"
+                    );
+                }
+            } else {
+                assert_eq!(shown, description, "a person reads {id} whole");
+            }
+            let form = json!({
+                "name": format!("Words {index}"),
+                "base_url": "https://api.example.com/v1",
+                "description": shown,
+            });
+            let path = format!("/api/mcps/custom/{id}");
+            let (status, answer) = harness.send(as_reader(req("PUT", &path, Some(form)))).await;
+            assert!(saved(status, &answer), "{status} {answer}");
+            assert_eq!(
+                answer["data"]["server"]["description"],
+                shown.as_str(),
+                "the save answers as the overview reads"
+            );
+            let stored = harness
+                .state
+                .db
+                .with_conn(kronn::db::mcps::list_servers)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|server| server.id == id)
+                .map(|server| server.description);
+            assert_eq!(
+                stored.as_deref(),
+                Some(description.as_str()),
+                "{id} saved back by {}",
+                if by_agent { "an agent" } else { "the person" }
+            );
+        }
+    }
+}
+
+/// KT-2343 — an agent's description holding a masked value (`***`) that is
+/// neither reading of the stored one would store the mask in place of the
+/// words: it is refused with its code, and the stored description stays. An
+/// agent's edit without a mask is saved as before.
+#[tokio::test]
+async fn an_agents_edit_holding_a_masked_value_is_refused() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_agents_edit_holding_a_masked_value_is_refused",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let id = "custom-edited";
+    let description = "Use token=kt2343editedtok0123456789 on staging";
+    let server = kronn::models::McpServer {
+        id: id.into(),
+        name: "Edited".into(),
+        description: description.into(),
+        transport: kronn::models::McpTransport::ApiOnly,
+        source: kronn::models::McpSource::Manual,
+        api_spec: Some(kronn::models::ApiSpec {
+            base_url: "https://api.example.com/v1".into(),
+            auth: Default::default(),
+            endpoints: vec![],
+            docs_url: None,
+            config_keys: vec![],
+            default_headers: vec![],
+            test_endpoint: None,
+        }),
+    };
+    harness
+        .state
+        .db
+        .with_conn(move |conn| kronn::db::mcps::upsert_server(conn, &server))
+        .await
+        .unwrap();
+    let stored = || async {
+        harness
+            .state
+            .db
+            .with_conn(kronn::db::mcps::list_servers)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|server| server.id == id)
+            .map(|server| server.description)
+    };
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None).agent()).await;
+    let shown = overview["data"]["servers"]
+        .as_array()
+        .and_then(|servers| servers.iter().find(|server| server["id"] == id))
+        .and_then(|server| server["description"].as_str())
+        .map(str::to_owned)
+        .expect("the overview lists the plugin");
+    assert!(shown.contains("***"), "{shown}");
+    let path = format!("/api/mcps/custom/{id}");
+    let form = |description: &str| {
+        json!({
+            "name": "Edited",
+            "base_url": "https://api.example.com/v1",
+            "description": description,
+        })
+    };
+    let edited = format!("{shown} and production");
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form(&edited))).agent())
+        .await;
+    assert!(!saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        answer["error_code"], "masked_description_edited",
+        "{answer}"
+    );
+    assert_eq!(stored().await.as_deref(), Some(description));
+
+    let rewritten = "Use the staging token from the vault";
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form(rewritten))).agent())
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(stored().await.as_deref(), Some(rewritten));
+}
+
+/// KT-2343 — a custom plugin's default headers as a reader who is not the
+/// person reads them: a literal value (typed in the spec, or a key a 0.15.3
+/// bundle carried) is `***`, a value of `${ENV.X}` references reads as
+/// written; the person reads every value. An agent's save of what it read
+/// keeps the stored literal; its edit of a masked value, or a mask put in
+/// place of a value it read, is refused with its code, the stored headers
+/// kept; a person's save stores what they send.
+#[tokio::test]
+async fn an_agent_reads_literal_default_headers_masked_and_saves_them_back() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_agent_reads_literal_default_headers_masked_and_saves_them_back",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let id = "custom-headers";
+    let tenant = "r13tenant0123456";
+    let env_form = "Bearer ${ENV.TOKEN}";
+    let server = kronn::models::McpServer {
+        id: id.into(),
+        name: "Headers".into(),
+        description: "Tenant API".into(),
+        transport: kronn::models::McpTransport::ApiOnly,
+        source: kronn::models::McpSource::Manual,
+        api_spec: Some(kronn::models::ApiSpec {
+            base_url: "https://api.example.com/v1".into(),
+            auth: Default::default(),
+            endpoints: vec![],
+            docs_url: None,
+            config_keys: vec![kronn::models::ApiConfigKey {
+                public: false,
+                env_key: "TOKEN".into(),
+                label: "TOKEN".into(),
+                placeholder: String::new(),
+                description: String::new(),
+            }],
+            default_headers: [("X-Tenant", tenant), ("X-Trace", env_form)]
+                .into_iter()
+                .map(|(name, value)| kronn::models::ApiDefaultHeader {
+                    name: name.into(),
+                    value: value.into(),
+                })
+                .collect(),
+            test_endpoint: None,
+        }),
+    };
+    harness
+        .state
+        .db
+        .with_conn(move |conn| kronn::db::mcps::upsert_server(conn, &server))
+        .await
+        .unwrap();
+    let values = |server: &Value| -> Vec<String> {
+        server["api_spec"]["default_headers"]
+            .as_array()
+            .map(|headers| {
+                headers
+                    .iter()
+                    .map(|header| header["value"].as_str().unwrap_or_default().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let read = |overview: Value| -> Vec<String> {
+        overview["data"]["servers"]
+            .as_array()
+            .and_then(|servers| servers.iter().find(|server| server["id"] == id))
+            .map(values)
+            .expect("the overview lists the plugin")
+    };
+    let stored = || async {
+        harness
+            .state
+            .db
+            .with_conn(kronn::db::mcps::list_servers)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|server| server.id == id)
+            .and_then(|server| server.api_spec)
+            .map(|spec| {
+                spec.default_headers
+                    .into_iter()
+                    .map(|header| header.value)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None).agent()).await;
+    assert_eq!(read(overview), ["***", env_form]);
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None)).await;
+    assert_eq!(read(overview), [tenant, env_form]);
+
+    let path = format!("/api/mcps/custom/{id}");
+    let form = |tenant: &str, trace: &str| {
+        json!({
+            "name": "Headers",
+            "base_url": "https://api.example.com/v1",
+            "description": "Tenant API",
+            "fields": [{"label": "TOKEN", "value": ""}],
+            "default_headers": [
+                {"name": "X-Tenant", "value": tenant},
+                {"name": "X-Trace", "value": trace},
+            ],
+        })
+    };
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form("***", env_form))).agent())
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        values(&answer["data"]["server"]),
+        ["***", env_form],
+        "{answer}"
+    );
+    assert_eq!(stored().await, [tenant, env_form]);
+
+    for (edited, trace) in [("***-prod", env_form), ("***", "***")] {
+        let (status, answer) = harness
+            .send(req("PUT", &path, Some(form(edited, trace))).agent())
+            .await;
+        assert!(!saved(status, &answer), "{status} {answer}");
+        assert_eq!(answer["error_code"], "masked_header_edited", "{answer}");
+        assert_eq!(stored().await, [tenant, env_form]);
+    }
+
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form("r13tenant-new", env_form))))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(stored().await, ["r13tenant-new", env_form]);
+}
+
+/// A custom API plugin `id` with these fields and default headers, stored
+/// as an import would store it (a duplicate name, a literal credential).
+async fn r14_seed(
+    harness: &Harness,
+    id: &str,
+    description: &str,
+    keys: &[&str],
+    headers: &[(&str, &str)],
+    env: &[(&str, &str)],
+) {
+    let key = harness
+        .state
+        .config
+        .read()
+        .await
+        .encryption_secret
+        .clone()
+        .expect("a key");
+    let server = kronn::models::McpServer {
+        id: id.into(),
+        name: format!("Name {id}"),
+        description: description.into(),
+        transport: kronn::models::McpTransport::ApiOnly,
+        source: kronn::models::McpSource::Manual,
+        api_spec: Some(kronn::models::ApiSpec {
+            base_url: "https://api.example.com/v1".into(),
+            auth: Default::default(),
+            endpoints: vec![],
+            docs_url: None,
+            config_keys: keys
+                .iter()
+                .map(|key| kronn::models::ApiConfigKey {
+                    public: false,
+                    env_key: (*key).into(),
+                    label: (*key).into(),
+                    placeholder: String::new(),
+                    description: String::new(),
+                })
+                .collect(),
+            default_headers: headers
+                .iter()
+                .map(|(name, value)| kronn::models::ApiDefaultHeader {
+                    name: (*name).into(),
+                    value: (*value).into(),
+                })
+                .collect(),
+            test_endpoint: None,
+        }),
+    };
+    let env: std::collections::HashMap<String, String> = env
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect();
+    let config = kronn::models::McpConfig {
+        id: format!("cfg-{id}"),
+        server_id: id.into(),
+        label: format!("Label {id}"),
+        env_keys: env.keys().cloned().collect(),
+        env_encrypted: kronn::db::mcps::encrypt_env(&env, &key).unwrap(),
+        args_override: None,
+        is_global: true,
+        include_general: false,
+        config_hash: String::new(),
+        project_ids: vec![],
+        host_sync: kronn::models::HostSyncMode::None,
+    };
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            kronn::db::mcps::upsert_server(conn, &server)?;
+            kronn::db::mcps::insert_config(conn, &config)
+        })
+        .await
+        .unwrap();
+}
+
+/// The stored default headers of plugin `id`, `name=value`.
+async fn r14_stored_headers(harness: &Harness, id: &str) -> Vec<String> {
+    let id = id.to_string();
+    harness
+        .state
+        .db
+        .with_conn(kronn::db::mcps::list_servers)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|server| server.id == id)
+        .and_then(|server| server.api_spec)
+        .map(|spec| {
+            spec.default_headers
+                .into_iter()
+                .map(|header| format!("{}={}", header.name, header.value))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The default header values an agent reads of plugin `id`.
+async fn r14_agent_headers(harness: &Harness, id: &str) -> Vec<String> {
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None).agent()).await;
+    overview["data"]["servers"]
+        .as_array()
+        .and_then(|servers| servers.iter().find(|server| server["id"] == id))
+        .and_then(|server| server["api_spec"]["default_headers"].as_array().cloned())
+        .map(|headers| {
+            headers
+                .iter()
+                .map(|header| header["value"].as_str().unwrap_or_default().to_owned())
+                .collect()
+        })
+        .expect("the overview lists the plugin")
+}
+
+/// Round 14 (R14-3, R14-4) — an agent's save is checked once the headers it
+/// read masked hold their stored values: one imported under a credential
+/// name, kept byte for byte, saves as read; one whose reference the save
+/// removes from the fields is refused, by its name alone (round 15); a new
+/// literal under a credential name is still refused. Its `***` binds to the stored header it read
+/// masked, not to one of the same name it read as written. The person's
+/// save is checked as before.
+#[tokio::test]
+async fn an_agents_save_is_checked_with_the_headers_it_read_masked() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_agents_save_is_checked_with_the_headers_it_read_masked",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let base = "https://api.example.com/v1";
+    let form = |id: &str, fields: &[&str], headers: Value| {
+        json!({
+            "name": format!("Name {id}"),
+            "base_url": base,
+            "description": "Headers end",
+            "fields": fields.iter().map(|field| json!({"label": field, "value": ""})).collect::<Vec<_>>(),
+            "default_headers": headers,
+        })
+    };
+    let shared = &harness;
+    let put = |id: &str, body: Value, agent: bool| {
+        let request = req("PUT", &format!("/api/mcps/custom/{id}"), Some(body));
+        let request = if agent { request.agent() } else { request };
+        async move { shared.send(request).await }
+    };
+
+    // An imported literal under a credential name, sent back as read.
+    let id = "custom-r14-import";
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["TOKEN"],
+        &[("X-API-Key", "r14importlit0123")],
+        &[("TOKEN", "x")],
+    )
+    .await;
+    assert_eq!(r14_agent_headers(&harness, id).await, ["***"]);
+    let (status, answer) = put(
+        id,
+        form(
+            id,
+            &["TOKEN"],
+            json!([{"name": "X-API-Key", "value": "***"}]),
+        ),
+        true,
+    )
+    .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        r14_stored_headers(&harness, id).await,
+        ["X-API-Key=r14importlit0123"]
+    );
+    // A new literal under that name is still refused, the agent's and the person's.
+    for agent in [true, false] {
+        let (status, answer) = put(
+            id,
+            form(
+                id,
+                &["TOKEN"],
+                json!([{"name": "X-API-Key", "value": "r14newlit0123"}]),
+            ),
+            agent,
+        )
+        .await;
+        assert!(!saved(status, &answer), "{status} {answer}");
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("looks like a credential"),
+            "{answer}"
+        );
+        assert_eq!(
+            r14_stored_headers(&harness, id).await,
+            ["X-API-Key=r14importlit0123"]
+        );
+    }
+
+    // A Basic header of two references reads as written and saves as read.
+    let id = "custom-r14-basic";
+    let basic = "Basic ${ENV.USER}:${ENV.PASS}";
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["USER", "PASS"],
+        &[("X-Auth", basic)],
+        &[("USER", "r14user"), ("PASS", "r14pass0123")],
+    )
+    .await;
+    assert_eq!(r14_agent_headers(&harness, id).await, [basic]);
+    let (status, answer) = put(
+        id,
+        form(
+            id,
+            &["USER", "PASS"],
+            json!([{"name": "X-Auth", "value": basic}]),
+        ),
+        true,
+    )
+    .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        r14_stored_headers(&harness, id).await,
+        [format!("X-Auth={basic}")]
+    );
+
+    // A masked header whose reference the save removes from the fields.
+    let id = "custom-r14-dangling";
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["MY_KEY", "OTHER"],
+        &[("X-Custom", "v1:${ENV.MY_KEY}")],
+        &[("MY_KEY", "r14mykey0123"), ("OTHER", "x")],
+    )
+    .await;
+    assert_eq!(r14_agent_headers(&harness, id).await, ["***"]);
+    let (status, answer) = put(
+        id,
+        form(
+            id,
+            &["OTHER"],
+            json!([{"name": "X-Custom", "value": "***"}]),
+        ),
+        true,
+    )
+    .await;
+    assert!(!saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        answer["error"], "Header `X-Custom` kept as stored is not valid: only a person can fix it",
+        "{answer}"
+    );
+    assert_eq!(
+        r14_stored_headers(&harness, id).await,
+        ["X-Custom=v1:${ENV.MY_KEY}"]
+    );
+
+    // `***` binds to the stored header read masked.
+    let id = "custom-r14-bind";
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["T"],
+        &[("X-Foo", "Bearer ${ENV.T}"), ("X-Foo", "r14litB0123")],
+        &[("T", "r14t0123")],
+    )
+    .await;
+    assert_eq!(
+        r14_agent_headers(&harness, id).await,
+        ["Bearer ${ENV.T}", "***"]
+    );
+    let (status, answer) = put(
+        id,
+        form(id, &["T"], json!([{"name": "X-Foo", "value": "***"}])),
+        true,
+    )
+    .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        r14_stored_headers(&harness, id).await,
+        ["X-Foo=r14litB0123"]
+    );
+}
+
+/// Round 14 (decision 3) — a default header kept as stored, name and value
+/// byte for byte, keeps its name: an imported `Authorization` literal and a
+/// literal under a credential name save as read, by an agent (sent back
+/// masked) and by a person (sent back whole). Changed, it is refused as
+/// before.
+#[tokio::test]
+async fn an_imported_header_kept_as_stored_keeps_its_name() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_imported_header_kept_as_stored_keeps_its_name",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let id = "custom-r14-authz";
+    let basic = "Basic Ym9iOnIxNGxpdGJhc2ljMDEyMw==";
+    let stored = [
+        format!("Authorization={basic}"),
+        "X-API-Key=r14importkey0123".to_string(),
+    ];
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["TOKEN"],
+        &[("Authorization", basic), ("X-API-Key", "r14importkey0123")],
+        &[("TOKEN", "x")],
+    )
+    .await;
+    let path = format!("/api/mcps/custom/{id}");
+    let form = |authorization: &str, key: &str| {
+        json!({
+            "name": format!("Name {id}"),
+            "base_url": "https://api.example.com/v1",
+            "description": "Headers end",
+            "fields": [{"label": "TOKEN", "value": ""}],
+            "default_headers": [
+                {"name": "Authorization", "value": authorization},
+                {"name": "X-API-Key", "value": key},
+            ],
+        })
+    };
+    assert_eq!(r14_agent_headers(&harness, id).await, ["***", "***"]);
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form("***", "***"))).agent())
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form(basic, "r14importkey0123"))))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    for agent in [true, false] {
+        let request = req(
+            "PUT",
+            &path,
+            Some(form("Basic bmV3OnZhbHVl", "r14importkey0123")),
+        );
+        let request = if agent { request.agent() } else { request };
+        let (status, answer) = harness.send(request).await;
+        assert!(!saved(status, &answer), "{status} {answer}");
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("`Authorization` is managed by Kronn"),
+            "{answer}"
+        );
+        assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    }
+}
+
+/// Round 15 (R15-1) — a header an agent read masked and sent back so is
+/// refused by its name alone: no error reads its stored value, nor its key
+/// upper-cased. An agent's copy of a masked value is judged as new, a right
+/// guess refused as a wrong one; sent back as `***`, it saves. A person's
+/// byte-identical copy saves.
+#[tokio::test]
+async fn a_restored_header_is_refused_by_its_name_alone() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_restored_header_is_refused_by_its_name_alone",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let form = |id: &str, name: &str, value: &str| {
+        json!({
+            "name": format!("Name {id}"),
+            "base_url": "https://api.example.com/v1",
+            "description": "Headers end",
+            "fields": [{"label": "T", "value": ""}],
+            "default_headers": [{"name": name, "value": value}],
+        })
+    };
+    for (index, (name, value, secret)) in [
+        (
+            "X-Unclosed",
+            "r15unclosedsecret0123 ${ENV.",
+            "r15unclosedsecret0123",
+        ),
+        (
+            "X-Empty",
+            "r15emptyrefsecret0123 ${ENV.}",
+            "r15emptyrefsecret0123",
+        ),
+        (
+            "X-Undecl",
+            "Bearer r15undeclsecret0123 ${ENV.SK_LIVE_X}",
+            "r15undeclsecret0123",
+        ),
+        (
+            "X-Refname",
+            "${ENV.sk_live_r15refname0123}",
+            "r15refname0123",
+        ),
+        ("", "r15nonamesecret0123", "r15nonamesecret0123"),
+        ("X-Ctl", "r15ctlsecret0123\u{7f}", "r15ctlsecret0123"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("custom-r15-restored-{index}");
+        r14_seed(
+            &harness,
+            &id,
+            "Headers end",
+            &["T"],
+            &[(name, value)],
+            &[("T", "x")],
+        )
+        .await;
+        assert_eq!(r14_agent_headers(&harness, &id).await, ["***"], "{name}");
+        let (status, answer) = harness
+            .send(
+                req(
+                    "PUT",
+                    &format!("/api/mcps/custom/{id}"),
+                    Some(form(&id, name, "***")),
+                )
+                .agent(),
+            )
+            .await;
+        assert!(!saved(status, &answer), "{status} {answer}");
+        let error = answer["error"].as_str().unwrap_or_default();
+        let expected = if name.is_empty() {
+            "A default header kept as stored has no name".to_string()
+        } else {
+            format!("Header `{name}` kept as stored is not valid: only a person can fix it")
+        };
+        assert_eq!(error, expected);
+        assert!(
+            !error.to_ascii_lowercase().contains(secret),
+            "{name}: {error}"
+        );
+        assert_eq!(
+            r14_stored_headers(&harness, &id).await,
+            [format!("{name}={value}")]
+        );
+    }
+
+    let id = "custom-r15-guess";
+    let stored = ["X-API-Key=r15litkey0123"];
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["T"],
+        &[("X-API-Key", "r15litkey0123")],
+        &[("T", "x")],
+    )
+    .await;
+    let path = format!("/api/mcps/custom/{id}");
+    let mut errors = Vec::new();
+    for guess in ["r15litkey0123", "r15wrongguess0123"] {
+        let (status, answer) = harness
+            .send(req("PUT", &path, Some(form(id, "X-API-Key", guess))).agent())
+            .await;
+        assert!(!saved(status, &answer), "{guess}: {status} {answer}");
+        errors.push(answer["error"].clone());
+        assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    }
+    assert_eq!(errors[0], errors[1]);
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form(id, "X-API-Key", "***"))).agent())
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            &path,
+            Some(form(id, "X-API-Key", "r15litkey0123")),
+        ))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(r14_stored_headers(&harness, id).await, stored);
+}
+
+/// Round 16 (open point) — an agent sends back byte for byte a header it
+/// read as written under a name Kronn manages (`Authorization: Bearer
+/// ${ENV.T}`) and saves a change elsewhere. Read so is judged by the fields
+/// the stored spec declares: a right and a wrong guess at a masked literal
+/// get the same refusal, and so do they at a header read masked for its
+/// undeclared reference, a field added to match it or not. A new header,
+/// one moved under another name and two swapped are refused as before.
+#[tokio::test]
+async fn an_agent_sends_back_a_managed_header_it_read_as_written() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_agent_sends_back_a_managed_header_it_read_as_written",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let form = |id: &str, fields: &[&str], description: &str, headers: Value| {
+        json!({
+            "name": format!("Name {id}"),
+            "base_url": "https://api.example.com/v1",
+            "description": description,
+            "fields": fields
+                .iter()
+                .map(|label| json!({"label": label, "value": ""}))
+                .collect::<Vec<_>>(),
+            "default_headers": headers,
+        })
+    };
+    let id = "custom-r16-managed";
+    let stored = [
+        "Authorization=Bearer ${ENV.T}",
+        "X-Trace=Token ${ENV.T}",
+        "X-API-Key=r16litkey0123",
+    ];
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["T"],
+        &[
+            ("Authorization", "Bearer ${ENV.T}"),
+            ("X-Trace", "Token ${ENV.T}"),
+            ("X-API-Key", "r16litkey0123"),
+        ],
+        &[("T", "r16token0123")],
+    )
+    .await;
+    assert_eq!(
+        r14_agent_headers(&harness, id).await,
+        ["Bearer ${ENV.T}", "Token ${ENV.T}", "***"]
+    );
+    let path = format!("/api/mcps/custom/{id}");
+    let headers = |authorization: &str, key: &str| {
+        json!([
+            {"name": "Authorization", "value": authorization},
+            {"name": "X-Trace", "value": "Token ${ENV.T}"},
+            {"name": "X-API-Key", "value": key},
+        ])
+    };
+    let edited = "Edited by the agent end";
+    let (status, answer) = harness
+        .send(
+            req(
+                "PUT",
+                &path,
+                Some(form(id, &["T"], edited, headers("Bearer ${ENV.T}", "***"))),
+            )
+            .agent(),
+        )
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    let description = harness
+        .state
+        .db
+        .with_conn(kronn::db::mcps::list_servers)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|server| server.id == id)
+        .map(|server| server.description);
+    assert_eq!(description.as_deref(), Some(edited));
+
+    let mut errors = Vec::new();
+    for guess in ["r16litkey0123", "r16wrongguess0123"] {
+        let (status, answer) = harness
+            .send(
+                req(
+                    "PUT",
+                    &path,
+                    Some(form(id, &["T"], edited, headers("Bearer ${ENV.T}", guess))),
+                )
+                .agent(),
+            )
+            .await;
+        assert!(!saved(status, &answer), "{guess}: {status} {answer}");
+        errors.push(answer["error"].clone());
+        assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    }
+    assert_eq!(errors[0], errors[1]);
+
+    for headers in [
+        json!([
+            {"name": "Authorization", "value": "Bearer ${ENV.T}"},
+            {"name": "X-Trace", "value": "Token ${ENV.T}"},
+            {"name": "X-API-Key", "value": "***"},
+            {"name": "Proxy-Authorization", "value": "Bearer ${ENV.T}"},
+        ]),
+        json!([
+            {"name": "Proxy-Authorization", "value": "Bearer ${ENV.T}"},
+            {"name": "X-Trace", "value": "Token ${ENV.T}"},
+            {"name": "X-API-Key", "value": "***"},
+        ]),
+        json!([
+            {"name": "Authorization", "value": "Token ${ENV.T}"},
+            {"name": "X-Trace", "value": "Bearer ${ENV.T}"},
+            {"name": "X-API-Key", "value": "***"},
+        ]),
+    ] {
+        let (status, answer) = harness
+            .send(req("PUT", &path, Some(form(id, &["T"], edited, headers))).agent())
+            .await;
+        assert!(!saved(status, &answer), "{status} {answer}");
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("is managed by Kronn"),
+            "{answer}"
+        );
+        assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    }
+
+    let id = "custom-r16-undeclared";
+    let stored = ["Authorization=Bearer ${ENV.HIDDEN}"];
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["T"],
+        &[("Authorization", "Bearer ${ENV.HIDDEN}")],
+        &[("T", "x")],
+    )
+    .await;
+    assert_eq!(r14_agent_headers(&harness, id).await, ["***"]);
+    let path = format!("/api/mcps/custom/{id}");
+    let mut errors = Vec::new();
+    for key in ["HIDDEN", "OTHER"] {
+        let header = json!([{"name": "Authorization", "value": format!("Bearer ${{ENV.{key}}}")}]);
+        let (status, answer) = harness
+            .send(
+                req(
+                    "PUT",
+                    &path,
+                    Some(form(id, &["T", key], "Headers end", header)),
+                )
+                .agent(),
+            )
+            .await;
+        assert!(!saved(status, &answer), "{key}: {status} {answer}");
+        errors.push(answer["error"].clone());
+        assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    }
+    assert_eq!(errors[0], errors[1]);
+}
+
+/// Round 15 (R15-3) — a new or changed default-header value past 8 KiB is
+/// refused, for an agent and for a person, by the header's name and the
+/// limit, never its value (an agent's 45 KB `X-Pad` of self-overlapping
+/// words included); one stored so and kept as stored saves.
+#[tokio::test]
+async fn a_default_header_value_past_8_kib_is_refused_unless_kept() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_default_header_value_past_8_kib_is_refused_unless_kept",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let form = |id: &str, name: &str, value: &str| {
+        json!({
+            "name": format!("Name {id}"),
+            "base_url": "https://api.example.com/v1",
+            "description": "Headers end",
+            "fields": [{"label": "T", "value": ""}],
+            "default_headers": [{"name": name, "value": value}],
+        })
+    };
+    let pad: Vec<String> = (20..=300).map(|n| "a".repeat(n)).collect();
+    let pad = pad.join(" ");
+    assert_eq!(pad.len(), 45_240);
+    let id = "custom-r15-pad";
+    r14_seed(&harness, id, "Headers end", &["T"], &[], &[("T", "x")]).await;
+    let path = format!("/api/mcps/custom/{id}");
+    for (agent, value) in [
+        (true, pad.clone()),
+        (false, pad.clone()),
+        (false, "b".repeat(8 * 1024 + 1)),
+    ] {
+        let request = req("PUT", &path, Some(form(id, "X-Pad", &value)));
+        let request = if agent { request.agent() } else { request };
+        let (status, answer) = harness.send(request).await;
+        assert!(!saved(status, &answer), "{status} {answer}");
+        assert_eq!(
+            answer["error"], "Header `X-Pad` is longer than 8192 bytes",
+            "{answer}"
+        );
+        assert!(r14_stored_headers(&harness, id).await.is_empty());
+    }
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            &path,
+            Some(form(id, "X-Pad", &"b".repeat(8 * 1024))),
+        ))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+
+    let id = "custom-r15-big";
+    let big = "r15big".repeat(2000);
+    r14_seed(
+        &harness,
+        id,
+        "Headers end",
+        &["T"],
+        &[("X-Big", &big)],
+        &[("T", "x")],
+    )
+    .await;
+    let path = format!("/api/mcps/custom/{id}");
+    let stored = [format!("X-Big={big}")];
+    for (agent, value) in [(true, "***".to_string()), (false, big.clone())] {
+        let request = req("PUT", &path, Some(form(id, "X-Big", &value)));
+        let request = if agent { request.agent() } else { request };
+        let (status, answer) = harness.send(request).await;
+        assert!(saved(status, &answer), "{status} {answer}");
+        assert_eq!(r14_stored_headers(&harness, id).await, stored);
+    }
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            &path,
+            Some(form(id, "X-Big", &format!("{big}x"))),
+        ))
+        .await;
+    assert!(!saved(status, &answer), "{status} {answer}");
+    assert_eq!(r14_stored_headers(&harness, id).await, stored);
+}
+
+/// Round 14 (R14-1) — a description too long to read masked is held back
+/// from an agent on every read route, kept when the agent sends it back
+/// empty, and refused with its own code when the agent sends new words;
+/// the person reads and changes it.
+#[tokio::test]
+async fn a_description_too_long_to_read_masked_is_held_back_and_kept() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_description_too_long_to_read_masked_is_held_back_and_kept",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let id = "custom-r14-long";
+    let description = "The service returns a page of items. ".repeat(130 * 1024 / 37 + 1);
+    r14_seed(
+        &harness,
+        id,
+        &description,
+        &["TOKEN"],
+        &[],
+        &[("TOKEN", "r14longtok0123456")],
+    )
+    .await;
+    let described = |servers: &Value| -> String {
+        servers
+            .as_array()
+            .and_then(|servers| servers.iter().find(|server| server["id"] == id))
+            .and_then(|server| server["description"].as_str())
+            .map(str::to_owned)
+            .expect("the plugin is listed")
+    };
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None).agent()).await;
+    assert_eq!(described(&overview["data"]["servers"]), "");
+    assert_eq!(overview["data"]["withheld_descriptions"], json!([id]));
+    let (_, report) = harness
+        .send(req("POST", "/api/mcps/refresh", None).agent())
+        .await;
+    assert_eq!(
+        described(&report["data"]["overview"]["servers"]),
+        "",
+        "{}",
+        report["error"]
+    );
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None)).await;
+    assert_eq!(described(&overview["data"]["servers"]), description);
+
+    let stored = || async {
+        harness
+            .state
+            .db
+            .with_conn(kronn::db::mcps::list_servers)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|server| server.id == id)
+            .map(|server| server.description)
+            .unwrap_or_default()
+    };
+    let path = format!("/api/mcps/custom/{id}");
+    let form = |text: &str| {
+        json!({
+            "name": format!("Name {id}"),
+            "base_url": "https://api.example.com/v1",
+            "description": text,
+            "fields": [{"label": "TOKEN", "value": ""}],
+        })
+    };
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form(""))).agent())
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(answer["data"]["description_withheld"], true, "{answer}");
+    assert_eq!(stored().await, description);
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form("New words"))).agent())
+        .await;
+    assert!(!saved(status, &answer), "{status} {answer}");
+    assert_eq!(answer["error_code"], "description_too_large", "{answer}");
+    assert!(
+        !answer["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("decrypted"),
+        "{answer}"
+    );
+    assert_eq!(stored().await, description);
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(form("New words"))))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(stored().await, "New words");
+}
+
+/// KT-2343 — a plugin with a config the key cannot decrypt: an agent is not
+/// shown its description, which may repeat that config's values. Its save of
+/// what it read (nothing) keeps the stored words, and the answer says the
+/// description was held back. Its new words would replace ones it never
+/// read: refused with their code. A person's are saved.
+#[tokio::test]
+async fn an_agents_save_of_a_withheld_description_keeps_the_stored_one() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_agents_save_of_a_withheld_description_keeps_the_stored_one",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let id = "custom-withheld";
+    let token = "kt2343withheldtok0123456789";
+    let description = format!("Token {token} end");
+    let env = std::collections::HashMap::from([("TOKEN".to_string(), token.to_string())]);
+    let server = kronn::models::McpServer {
+        id: id.into(),
+        name: "Withheld".into(),
+        description: description.clone(),
+        transport: kronn::models::McpTransport::ApiOnly,
+        source: kronn::models::McpSource::Manual,
+        api_spec: Some(kronn::models::ApiSpec {
+            base_url: "https://api.example.com/v1".into(),
+            auth: Default::default(),
+            endpoints: vec![],
+            docs_url: None,
+            config_keys: vec![],
+            default_headers: vec![],
+            test_endpoint: None,
+        }),
+    };
+    // Encrypted under a key that is not this Kronn's.
+    let config = kronn::models::McpConfig {
+        id: "cfg-withheld".into(),
+        server_id: id.into(),
+        label: "Withheld".into(),
+        env_keys: vec!["TOKEN".into()],
+        env_encrypted: kronn::db::mcps::encrypt_env(&env, &"11".repeat(32)).unwrap(),
+        args_override: None,
+        is_global: true,
+        include_general: false,
+        config_hash: String::new(),
+        project_ids: vec![],
+        host_sync: kronn::models::HostSyncMode::None,
+    };
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            kronn::db::mcps::upsert_server(conn, &server)?;
+            kronn::db::mcps::insert_config(conn, &config)
+        })
+        .await
+        .unwrap();
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None).agent()).await;
+    let shown = overview["data"]["servers"]
+        .as_array()
+        .and_then(|servers| servers.iter().find(|server| server["id"] == id))
+        .and_then(|server| server["description"].as_str())
+        .map(str::to_owned)
+        .expect("the overview lists the plugin");
+    assert_eq!(shown, "");
+    assert_eq!(overview["data"]["withheld_descriptions"], json!([id]));
+    let form = json!({
+        "name": "Withheld",
+        "base_url": "https://api.example.com/v1",
+        "description": shown,
+    });
+    let path = format!("/api/mcps/custom/{id}");
+    let (status, answer) = harness.send(req("PUT", &path, Some(form)).agent()).await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(answer["data"]["description_withheld"], true, "{answer}");
+    assert_eq!(answer["data"]["server"]["description"], "", "{answer}");
+    let stored = harness
+        .state
+        .db
+        .with_conn(kronn::db::mcps::list_servers)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|server| server.id == id)
+        .map(|server| server.description);
+    assert_eq!(stored, Some(description.clone()));
+
+    let stored = || async {
+        harness
+            .state
+            .db
+            .with_conn(kronn::db::mcps::list_servers)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|server| server.id == id)
+            .map(|server| server.description)
+    };
+    let changed = json!({
+        "name": "Withheld",
+        "base_url": "https://api.example.com/v1",
+        "description": "Use the vault token",
+    });
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(changed.clone())).agent())
+        .await;
+    assert!(!saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        answer["error_code"], "withheld_description_edited",
+        "{answer}"
+    );
+    assert!(!answer.to_string().contains(token), "{answer}");
+    assert_eq!(stored().await, Some(description));
+    let (status, answer) = harness.send(req("PUT", &path, Some(changed))).await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(stored().await.as_deref(), Some("Use the vault token"));
+}
+
+/// KT-2342 — an agent's save that sets the auth is answered as the overview
+/// reads the plugin from then on: the `Basic` credential the new auth sends,
+/// which the description repeats, is masked in that same answer.
+#[tokio::test]
+async fn an_agents_save_that_sets_the_auth_answers_with_its_credential_masked() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_agents_save_that_sets_the_auth_answers_with_its_credential_masked",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let key = harness
+        .state
+        .config
+        .read()
+        .await
+        .encryption_secret
+        .clone()
+        .expect("a key");
+    let id = "custom-auth-switch";
+    let password = "kt2342switchpw0123";
+    let encoded = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("dave:{password}"),
+    );
+    let description = format!("Header value {encoded} end");
+    let env = std::collections::HashMap::from([
+        ("USER".to_string(), "dave".to_string()),
+        ("PASSWORD".to_string(), password.to_string()),
+    ]);
+    let server = kronn::models::McpServer {
+        id: id.into(),
+        name: "Switch".into(),
+        description: description.clone(),
+        transport: kronn::models::McpTransport::ApiOnly,
+        source: kronn::models::McpSource::Manual,
+        api_spec: Some(kronn::models::ApiSpec {
+            base_url: "https://api.example.com/v1".into(),
+            auth: Default::default(),
+            endpoints: vec![],
+            docs_url: None,
+            config_keys: vec![],
+            default_headers: vec![],
+            test_endpoint: None,
+        }),
+    };
+    let config = kronn::models::McpConfig {
+        id: "cfg-auth-switch".into(),
+        server_id: id.into(),
+        label: "Switch".into(),
+        env_keys: vec!["USER".into(), "PASSWORD".into()],
+        env_encrypted: kronn::db::mcps::encrypt_env(&env, &key).unwrap(),
+        args_override: None,
+        is_global: true,
+        include_general: false,
+        config_hash: String::new(),
+        project_ids: vec![],
+        host_sync: kronn::models::HostSyncMode::None,
+    };
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            kronn::db::mcps::upsert_server(conn, &server)?;
+            kronn::db::mcps::insert_config(conn, &config)
+        })
+        .await
+        .unwrap();
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None).agent()).await;
+    let shown = overview["data"]["servers"]
+        .as_array()
+        .and_then(|servers| servers.iter().find(|server| server["id"] == id))
+        .and_then(|server| server["description"].as_str())
+        .map(str::to_owned)
+        .expect("the overview lists the plugin");
+    // Without an auth, the base64 text is no credential of this plugin (a
+    // user name of 5 bytes keeps the password's own base64 out of it).
+    assert_eq!(shown, description);
+    let form = json!({
+        "name": "Switch",
+        "base_url": "https://api.example.com/v1",
+        "description": shown,
+        "auth": {"Basic": {"user_env": "USER", "password_env": "PASSWORD"}},
+        "fields": [{"label": "USER", "value": ""}, {"label": "PASSWORD", "value": ""}],
+    });
+    let path = format!("/api/mcps/custom/{id}");
+    let (status, answer) = harness.send(req("PUT", &path, Some(form)).agent()).await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        answer["data"]["server"]["description"], "Header value *** end",
+        "{answer}"
+    );
+    let (_, overview) = harness.send(req("GET", "/api/mcps", None).agent()).await;
+    let read = overview["data"]["servers"]
+        .as_array()
+        .and_then(|servers| servers.iter().find(|server| server["id"] == id))
+        .and_then(|server| server["description"].as_str())
+        .map(str::to_owned);
+    assert_eq!(read.as_deref(), Some("Header value *** end"));
+    let stored = harness
+        .state
+        .db
+        .with_conn(kronn::db::mcps::list_servers)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|server| server.id == id)
+        .map(|server| server.description);
+    assert_eq!(stored, Some(description));
+}
+
+/// A person reads their description whole, so a person's save is what they
+/// wrote: removing a query or a password from it, or typing the redaction
+/// text over a value, is stored as sent, even when it reads exactly as an
+/// agent is shown the stored text.
+#[tokio::test]
+async fn a_person_who_removes_a_secret_from_a_description_saves_it() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_person_who_removes_a_secret_from_a_description_saves_it",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let edits = [
+        (
+            "Docs: https://docs.example.com/api?api_key=kt2342scrub0123456789",
+            "Docs: https://docs.example.com/api",
+        ),
+        (
+            "Docs: https://alice:kt2342scrubpw@docs.example.com/api",
+            "Docs: https://docs.example.com/api",
+        ),
+        (
+            "Use token=kt2342scrub0123456789 on staging",
+            "Use token=***REDACTED*** on staging",
+        ),
+    ];
+    for (index, (written, edited)) in edits.into_iter().enumerate() {
+        let id = format!("custom-scrub-{index}");
+        let server = kronn::models::McpServer {
+            id: id.clone(),
+            name: format!("Scrub {index}"),
+            description: written.into(),
+            transport: kronn::models::McpTransport::ApiOnly,
+            source: kronn::models::McpSource::Manual,
+            api_spec: Some(kronn::models::ApiSpec {
+                base_url: "https://api.example.com/v1".into(),
+                auth: Default::default(),
+                endpoints: vec![],
+                docs_url: None,
+                config_keys: vec![],
+                default_headers: vec![],
+                test_endpoint: None,
+            }),
+        };
+        harness
+            .state
+            .db
+            .with_conn(move |conn| kronn::db::mcps::upsert_server(conn, &server))
+            .await
+            .unwrap();
+        let (status, overview) = harness.send(req("GET", "/api/mcps", None).agent()).await;
+        assert_eq!(status, 200, "{overview}");
+        let agent_reads = overview["data"]["servers"]
+            .as_array()
+            .and_then(|servers| servers.iter().find(|server| server["id"] == id.as_str()))
+            .and_then(|server| server["description"].as_str());
+        assert_eq!(
+            agent_reads,
+            Some(edited),
+            "the edit of {id} reads as an agent is shown"
+        );
+        let form = json!({
+            "name": format!("Scrub {index}"),
+            "base_url": "https://api.example.com/v1",
+            "description": edited,
+        });
+        let path = format!("/api/mcps/custom/{id}");
+        let (status, answer) = harness.send(req("PUT", &path, Some(form))).await;
+        assert!(saved(status, &answer), "{status} {answer}");
+        assert_eq!(answer["data"]["server"]["description"], edited, "{id}");
+        let stored = harness
+            .state
+            .db
+            .with_conn(kronn::db::mcps::list_servers)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|server| server.id == id)
+            .map(|server| server.description);
+        assert_eq!(
+            stored.as_deref(),
+            Some(edited),
+            "{id} saved as the person wrote it"
+        );
+    }
+}
+
 /// Same for the endpoint of an external API connection.
 #[tokio::test]
 async fn an_external_connection_asks_when_its_endpoint_changes() {
@@ -1210,6 +2859,1047 @@ async fn an_external_connection_asks_when_its_endpoint_changes() {
     assert!(asks(status, &answer), "{status} {answer}");
 }
 
+/// KT-2332 — a project's validations: with an authenticator enrolled a strict
+/// lowering, or a save that changes nothing, asks for no code and spends none;
+/// a widening, or a request that lowers one field and widens the other, asks
+/// and stores nothing; a bridge token needs its code even to lower; without an
+/// enrolment nothing asks.
+#[tokio::test]
+async fn a_projects_validations_ask_only_when_they_widen() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_projects_validations_ask_only_when_they_widen",
+    ) {
+        return;
+    }
+    const PATH: &str = "/api/projects/p1/validations-access";
+    async fn project(harness: &Harness, access: &'static str, trust_docker: bool) {
+        harness
+            .state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, path, created_at, updated_at) \
+                     VALUES ('p1', 'demo-node', '/nowhere/p1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    [],
+                )?;
+                kronn::db::projects::set_validations_access(
+                    conn,
+                    "p1",
+                    kronn::models::ValidationsAccess::parse(access),
+                )?;
+                kronn::db::projects::set_validations_trust_docker(conn, "p1", trust_docker)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    async fn stored(harness: &Harness) -> (String, bool) {
+        harness
+            .state
+            .db
+            .with_conn(|conn| {
+                Ok((
+                    kronn::db::projects::validations_access(conn, "p1")?
+                        .as_str()
+                        .to_owned(),
+                    kronn::db::projects::validations_trust_docker(conn, "p1")?,
+                ))
+            })
+            .await
+            .unwrap()
+    }
+    let harness = Harness::new(true).await;
+    project(&harness, "full", true).await;
+    let left = || {
+        kronn::core::trust_proof::status(harness.data.path(), 0)
+            .unwrap()
+            .recovery_codes_left
+    };
+
+    // Strict lowerings, one field at a time: no code asked, none spent.
+    for (body, after) in [
+        (json!({"access": "docker"}), ("docker", true)),
+        (json!({"trust_docker": false}), ("docker", false)),
+    ] {
+        let (status, answer) = harness.send(req("PUT", PATH, Some(body.clone()))).await;
+        assert_eq!(status, 200, "{body}: {answer}");
+        assert_eq!(answer["success"], true, "{body}: {answer}");
+        assert_eq!(
+            stored(&harness).await,
+            (after.0.to_owned(), after.1),
+            "{body}"
+        );
+    }
+    assert_eq!(left(), 10);
+
+    // A save that changes nothing answers the stored pair, without a code.
+    let (status, answer) = harness
+        .send(req("PUT", PATH, Some(json!({"access": "docker"}))))
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["data"]["access"], "docker", "{answer}");
+    assert_eq!(left(), 10, "a no-op spends no code");
+
+    // Widenings and a mixed request ask, and store nothing.
+    for body in [
+        json!({"access": "full"}),
+        json!({"trust_docker": true}),
+        json!({"access": "sandbox", "trust_docker": true}),
+    ] {
+        let (status, refused) = harness.send(req("PUT", PATH, Some(body.clone()))).await;
+        assert!(asks(status, &refused), "{body}: {status} {refused}");
+        assert_eq!(
+            stored(&harness).await,
+            ("docker".to_owned(), false),
+            "{body}"
+        );
+    }
+
+    // A bridge token needs the code even for a lowering.
+    let guard = bridge();
+    let (status, refused) = harness
+        .send(req("PUT", PATH, Some(json!({"access": "sandbox"}))).bearer(guard.value()))
+        .await;
+    assert_eq!(status, 403, "{refused}");
+    assert_eq!(stored(&harness).await, ("docker".to_owned(), false));
+
+    // The code proves the mixed request whole.
+    let code = harness.codes[0].clone();
+    let (status, answer) = harness
+        .send(
+            req(
+                "PUT",
+                PATH,
+                Some(json!({"access": "sandbox", "trust_docker": true})),
+            )
+            .code(&code),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(stored(&harness).await, ("sandbox".to_owned(), true));
+    assert_eq!(left(), 9);
+
+    // Without an enrolment nothing asks, a widening included.
+    drop(harness);
+    let harness = Harness::new(false).await;
+    project(&harness, "sandbox", false).await;
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            PATH,
+            Some(json!({"access": "full", "trust_docker": true})),
+        ))
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(stored(&harness).await, ("full".to_owned(), true));
+}
+
+const PLUGIN: &str = "/api/mcps/configs/cfg-kt2342";
+const PLUGIN_LINKS: &str = "/api/mcps/configs/cfg-kt2342/projects";
+const PLUGIN_POLICY: &str = "/api/mcps/servers/custom-kt2342/access-policy";
+
+/// KT-2342 — an API plugin holding a credential, linked to `p1` only: no other
+/// project, no general discussion, no CLI file, no access policy.
+async fn plugin(harness: &Harness, tree: &std::path::Path) {
+    // No test writes the home directory's CLI files.
+    kronn::core::child_env::set_var("KRONN_HOST_MCP_SYNC", "0");
+    let secret = harness
+        .state
+        .config
+        .read()
+        .await
+        .encryption_secret
+        .clone()
+        .unwrap();
+    let env = std::collections::HashMap::from([("TOKEN".to_string(), "kt2342-token".to_string())]);
+    let encrypted = kronn::db::mcps::encrypt_env(&env, &secret).unwrap();
+    let paths: Vec<String> = ["p1", "p2"]
+        .iter()
+        .map(|id| {
+            let path = tree.join(id);
+            std::fs::create_dir_all(&path).unwrap();
+            path.display().to_string()
+        })
+        .collect();
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            use kronn::models::*;
+            for (id, path) in ["p1", "p2"].iter().zip(&paths) {
+                conn.execute(
+                    "INSERT INTO projects (id, name, path, created_at, updated_at) \
+                     VALUES (?1, ?1, ?2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    [*id, path.as_str()],
+                )?;
+            }
+            kronn::db::mcps::upsert_server(
+                conn,
+                &McpServer {
+                    id: "custom-kt2342".into(),
+                    name: "Notion".into(),
+                    description: String::new(),
+                    transport: McpTransport::ApiOnly,
+                    source: McpSource::Manual,
+                    api_spec: Some(ApiSpec {
+                        base_url: "https://api.example.com/v1".into(),
+                        auth: ApiAuthKind::Bearer {
+                            env_key: "TOKEN".into(),
+                        },
+                        endpoints: vec![ApiEndpoint {
+                            method: "GET".into(),
+                            path: "/users/me".into(),
+                            description: String::new(),
+                        }],
+                        docs_url: None,
+                        config_keys: vec![],
+                        default_headers: vec![],
+                        test_endpoint: None,
+                    }),
+                },
+            )?;
+            kronn::db::mcps::insert_config(
+                conn,
+                &McpConfig {
+                    id: "cfg-kt2342".into(),
+                    server_id: "custom-kt2342".into(),
+                    label: "Notion".into(),
+                    env_keys: vec!["TOKEN".into()],
+                    env_encrypted: encrypted,
+                    args_override: None,
+                    is_global: false,
+                    include_general: false,
+                    config_hash: String::new(),
+                    project_ids: vec!["p1".into()],
+                    host_sync: HostSyncMode::None,
+                },
+            )
+        })
+        .await
+        .unwrap();
+}
+
+async fn stored_plugin(harness: &Harness) -> kronn::models::McpConfig {
+    harness
+        .state
+        .db
+        .with_conn(|conn| kronn::db::mcps::get_config(conn, "cfg-kt2342"))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn stored_policy(harness: &Harness) -> Option<Value> {
+    harness
+        .state
+        .db
+        .with_conn(|conn| kronn::db::api_access_policies::get(conn, "custom-kt2342"))
+        .await
+        .unwrap()
+        .map(|policy| serde_json::to_value(policy).unwrap())
+}
+
+/// The grant the screen buys with a code for one call.
+async fn grant_for(harness: &Harness, method: &str, path: &str, code: &str) -> String {
+    let (status, minted) = harness
+        .send(req(
+            "POST",
+            "/api/trust/grants",
+            Some(json!({"method": method, "path": path, "code": code})),
+        ))
+        .await;
+    assert_eq!(status, 200, "{minted}");
+    minted["data"]["grant"].as_str().unwrap().to_owned()
+}
+
+fn codes_left(harness: &Harness) -> usize {
+    kronn::core::trust_proof::status(harness.data.path(), 0)
+        .unwrap()
+        .recovery_codes_left
+}
+
+fn saved(status: u16, answer: &Value) -> bool {
+    status == 200 && answer["success"] == true
+}
+
+/// The stored links, read without decoding the config row.
+async fn raw_links(harness: &Harness) -> Vec<String> {
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT project_id FROM mcp_config_projects WHERE config_id = 'cfg-kt2342' ORDER BY project_id",
+            )?;
+            let ids = stmt
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
+            Ok(ids)
+        })
+        .await
+        .unwrap()
+}
+
+async fn sql(harness: &Harness, statement: &'static str) {
+    harness
+        .state
+        .db
+        .with_conn(move |conn| Ok(conn.execute_batch(statement)?))
+        .await
+        .unwrap();
+}
+
+/// An agent's bridge token: refused before the judge, code or not (KT-1026).
+fn bridge_refused(status: u16, body: &Value) -> bool {
+    status == 403 && !asks(status, body)
+}
+
+/// KT-2342 — a plugin's scope flags: with an authenticator enrolled, turning
+/// `is_global` or `include_general` on, or raising the host sync, asks and
+/// stores nothing until a grant proves it; turning a flag off, or a save that
+/// changes no reach, asks nothing and spends no code. A bridge token needs its
+/// code, an unknown plugin stays the error it was.
+#[tokio::test]
+async fn a_plugin_scope_asks_only_when_it_widens() {
+    if crate::own_process::delegated(module_path!(), "a_plugin_scope_asks_only_when_it_widens") {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+
+    for body in [
+        json!({"include_general": true}),
+        json!({"is_global": true}),
+        json!({"host_sync": "GlobalOnly"}),
+        json!({"host_sync": "MirrorAll"}),
+        json!({"label": "Notion (work)", "include_general": true}),
+    ] {
+        let (status, refused) = harness.send(req("PATCH", PLUGIN, Some(body.clone()))).await;
+        assert!(asks(status, &refused), "{body}: {status} {refused}");
+    }
+    let stored = stored_plugin(&harness).await;
+    assert!(!stored.is_global && !stored.include_general, "{stored:?}");
+    assert_eq!(stored.host_sync, kronn::models::HostSyncMode::None);
+    assert_eq!(stored.label, "Notion", "a refused save writes nothing");
+
+    // The same widening, with the grant a code buys.
+    let grant = grant_for(&harness, "PATCH", PLUGIN, &harness.codes[0]).await;
+    let (status, answer) = harness
+        .send(req("PATCH", PLUGIN, Some(json!({"include_general": true}))).grant(&grant))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert!(stored_plugin(&harness).await.include_general);
+    assert_eq!(codes_left(&harness), 9);
+
+    // A narrowing, and saves that take the plugin nowhere new: no code.
+    for body in [
+        json!({"include_general": false}),
+        json!({"include_general": false, "is_global": false, "host_sync": "None"}),
+        json!({"label": "Notion (work)", "preferred_interface": "api"}),
+        json!({"pinned": true}),
+    ] {
+        let (status, answer) = harness.send(req("PATCH", PLUGIN, Some(body.clone()))).await;
+        assert!(saved(status, &answer), "{body}: {status} {answer}");
+    }
+    let stored = stored_plugin(&harness).await;
+    assert!(!stored.include_general);
+    assert_eq!(stored.label, "Notion (work)");
+    assert_eq!(codes_left(&harness), 9, "nothing spent");
+
+    // An unknown plugin is refused as before, before any code is asked.
+    let (status, answer) = harness
+        .send(req(
+            "PATCH",
+            "/api/mcps/configs/nope",
+            Some(json!({"is_global": true})),
+        ))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["error"], "Config not found", "{answer}");
+
+    // The code in the body field, which only the gate of a CONDITIONAL route reads.
+    let (status, answer) = harness
+        .send(req(
+            "PATCH",
+            PLUGIN,
+            Some(json!({"host_sync": "GlobalOnly", "kronn_confirm": harness.codes[1]})),
+        ))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        stored_plugin(&harness).await.host_sync,
+        kronn::models::HostSyncMode::GlobalOnly
+    );
+    let (status, refused) = harness
+        .send(req(
+            "PATCH",
+            PLUGIN,
+            Some(json!({"host_sync": "MirrorAll"})),
+        ))
+        .await;
+    assert!(
+        asks(status, &refused),
+        "GlobalOnly -> MirrorAll: {status} {refused}"
+    );
+    assert_eq!(codes_left(&harness), 8);
+
+    // A bridge token: refused, with or without a code (KT-1026).
+    let guard = bridge();
+    let before = codes_left(&harness);
+    for call in [
+        req("PATCH", PLUGIN, Some(json!({"is_global": true}))).bearer(guard.value()),
+        req("PATCH", PLUGIN, Some(json!({"is_global": true})))
+            .bearer(guard.value())
+            .code(&harness.codes[2]),
+    ] {
+        let (status, refused) = harness.send(call).await;
+        assert!(bridge_refused(status, &refused), "{status} {refused}");
+    }
+    assert_eq!(
+        codes_left(&harness),
+        before,
+        "a bridge's code is never spent"
+    );
+    // A request an agent marked, on the local token, is asked as a person is.
+    let (status, refused) = harness
+        .send(req("PATCH", PLUGIN, Some(json!({"is_global": true}))).agent())
+        .await;
+    assert!(asks(status, &refused), "{status} {refused}");
+    assert!(!stored_plugin(&harness).await.is_global);
+}
+
+/// KT-2342 — a plugin's project links: a project the stored links lack asks,
+/// even when the list keeps its length; a subset, or the same set, does not.
+#[tokio::test]
+async fn a_plugin_link_asks_only_for_a_project_it_lacked() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_plugin_link_asks_only_for_a_project_it_lacked",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    let links = |ids: &[&str]| Some(json!({ "project_ids": ids }));
+
+    for ids in [&["p1", "p2"][..], &["p2"]] {
+        let (status, refused) = harness.send(req("PATCH", PLUGIN_LINKS, links(ids))).await;
+        assert!(asks(status, &refused), "{ids:?}: {status} {refused}");
+    }
+    assert_eq!(stored_plugin(&harness).await.project_ids, ["p1"]);
+
+    let grant = grant_for(&harness, "PATCH", PLUGIN_LINKS, &harness.codes[0]).await;
+    let (status, answer) = harness
+        .send(req("PATCH", PLUGIN_LINKS, links(&["p1", "p2"])).grant(&grant))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    let mut linked = stored_plugin(&harness).await.project_ids;
+    linked.sort();
+    assert_eq!(linked, ["p1", "p2"]);
+
+    for ids in [&["p2", "p1"][..], &["p2"], &["p2"]] {
+        let (status, answer) = harness.send(req("PATCH", PLUGIN_LINKS, links(ids))).await;
+        assert!(saved(status, &answer), "{ids:?}: {status} {answer}");
+    }
+    assert_eq!(stored_plugin(&harness).await.project_ids, ["p2"]);
+    assert_eq!(codes_left(&harness), 9, "a narrowing spends no code");
+
+    // A project that does not exist: refused before any code is asked.
+    let (status, answer) = harness
+        .send(req("PATCH", PLUGIN_LINKS, links(&["p2", "nope"])).code(&harness.codes[1]))
+        .await;
+    assert!(
+        !asks(status, &answer) && !saved(status, &answer),
+        "{status} {answer}"
+    );
+    assert_eq!(answer["error"], "Project `nope` not found", "{answer}");
+    let (status, answer) = harness
+        .send(req("PATCH", PLUGIN_LINKS, links(&["nope", "p2", "gone"])))
+        .await;
+    assert!(!saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        answer["error"], "Projects `nope`, `gone` not found",
+        "{answer}"
+    );
+    assert_eq!(codes_left(&harness), 9);
+
+    // The code in the body field, which only the gate of a CONDITIONAL route reads.
+    let (status, answer) = harness
+        .send(req(
+            "PATCH",
+            PLUGIN_LINKS,
+            Some(json!({"project_ids": ["p1"], "kronn_confirm": harness.codes[1]})),
+        ))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(stored_plugin(&harness).await.project_ids, ["p1"]);
+
+    let guard = bridge();
+    let before = codes_left(&harness);
+    for call in [
+        req("PATCH", PLUGIN_LINKS, links(&["p1", "p2"])).bearer(guard.value()),
+        req("PATCH", PLUGIN_LINKS, links(&["p1", "p2"]))
+            .bearer(guard.value())
+            .code(&harness.codes[2]),
+    ] {
+        let (status, refused) = harness.send(call).await;
+        assert!(bridge_refused(status, &refused), "{status} {refused}");
+    }
+    assert_eq!(
+        codes_left(&harness),
+        before,
+        "a bridge's code is never spent"
+    );
+    let (status, refused) = harness
+        .send(req("PATCH", PLUGIN_LINKS, links(&["p1", "p2"])).agent())
+        .await;
+    assert!(asks(status, &refused), "{status} {refused}");
+    assert_eq!(stored_plugin(&harness).await.project_ids, ["p1"]);
+}
+
+/// KT-2342 — a plugin that is not global and loses its last project stops its
+/// host sync as it is written (`db::mcps::set_config_projects`): it ends
+/// narrower, so neither route asks, even with the host sync raised in the same
+/// save. Made global in that save it keeps its host sync, which then writes it
+/// for every Claude session: that asks.
+#[tokio::test]
+async fn removing_the_last_project_narrows_while_the_host_sync_is_on() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "removing_the_last_project_narrows_while_the_host_sync_is_on",
+    ) {
+        return;
+    }
+    use kronn::models::HostSyncMode;
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+
+    let (status, answer) = harness
+        .send(req("PATCH", PLUGIN_LINKS, Some(json!({"project_ids": []}))))
+        .await;
+    assert!(saved(status, &answer), "host sync off: {status} {answer}");
+
+    let linked_with_host_sync =
+        "INSERT OR IGNORE INTO mcp_config_projects (config_id, project_id) \
+         VALUES ('cfg-kt2342', 'p1');
+         UPDATE mcp_configs SET host_sync = 'GlobalOnly' WHERE id = 'cfg-kt2342';";
+    for (path, body) in [
+        (PLUGIN_LINKS, json!({"project_ids": []})),
+        (PLUGIN, json!({"project_ids": []})),
+        (PLUGIN, json!({"project_ids": [], "label": "Notion (all)"})),
+        (PLUGIN, json!({"project_ids": [], "host_sync": "MirrorAll"})),
+        (PLUGIN, json!({"project_ids": [], "host_sync": "None"})),
+    ] {
+        sql(&harness, linked_with_host_sync).await;
+        let before = stored_plugin(&harness).await;
+        assert_eq!(before.project_ids, ["p1"]);
+        assert_eq!(before.host_sync, HostSyncMode::GlobalOnly);
+        let (status, answer) = harness.send(req("PATCH", path, Some(body.clone()))).await;
+        assert!(saved(status, &answer), "{path} {body}: {status} {answer}");
+        let after = stored_plugin(&harness).await;
+        assert!(after.project_ids.is_empty(), "{path} {body}");
+        assert_eq!(after.host_sync, HostSyncMode::None, "{path} {body}");
+        assert!(!after.is_global && !after.include_general, "{path} {body}");
+    }
+    assert_eq!(codes_left(&harness), 10);
+
+    sql(&harness, linked_with_host_sync).await;
+    let global = json!({"project_ids": [], "is_global": true});
+    let (status, refused) = harness
+        .send(req("PATCH", PLUGIN, Some(global.clone())))
+        .await;
+    assert!(asks(status, &refused), "{status} {refused}");
+    assert_eq!(raw_links(&harness).await, ["p1"]);
+    let (status, answer) = harness
+        .send(req("PATCH", PLUGIN, Some(global)).code(&harness.codes[0]))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    let after = stored_plugin(&harness).await;
+    assert!(after.is_global && after.project_ids.is_empty());
+    assert_eq!(after.host_sync, HostSyncMode::GlobalOnly);
+    assert_eq!(codes_left(&harness), 9);
+}
+
+/// KT-2342 — the scope and the links of one save travel in one request: one
+/// code, both written, or neither.
+#[tokio::test]
+async fn one_save_carries_the_scope_and_the_links_for_one_code() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "one_save_carries_the_scope_and_the_links_for_one_code",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    let body = json!({"is_global": false, "include_general": true, "project_ids": ["p1", "p2"]});
+
+    let (status, refused) = harness.send(req("PATCH", PLUGIN, Some(body.clone()))).await;
+    assert!(asks(status, &refused), "{status} {refused}");
+    let stored = stored_plugin(&harness).await;
+    assert!(!stored.include_general);
+    assert_eq!(stored.project_ids, ["p1"]);
+
+    let (status, answer) = harness
+        .send(req("PATCH", PLUGIN, Some(body)).code(&harness.codes[0]))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    let stored = stored_plugin(&harness).await;
+    assert!(stored.include_general);
+    assert_eq!(raw_links(&harness).await, ["p1", "p2"]);
+    assert_eq!(
+        codes_left(&harness),
+        9,
+        "one code for the scope and the links"
+    );
+
+    // A project that does not exist: refused before any code is asked.
+    let (status, answer) = harness
+        .send(req(
+            "PATCH",
+            PLUGIN,
+            Some(json!({"is_global": true, "project_ids": ["nope"]})),
+        ))
+        .await;
+    assert!(
+        !asks(status, &answer) && !saved(status, &answer),
+        "{status} {answer}"
+    );
+    assert_eq!(answer["error"], "Project `nope` not found", "{answer}");
+    let (status, answer) = harness
+        .send(req(
+            "PATCH",
+            PLUGIN,
+            Some(json!({"is_global": true, "project_ids": ["nope", "p1", "gone"]})),
+        ))
+        .await;
+    assert!(
+        !asks(status, &answer) && !saved(status, &answer),
+        "{status} {answer}"
+    );
+    assert_eq!(
+        answer["error"], "Projects `nope`, `gone` not found",
+        "{answer}"
+    );
+}
+
+/// KT-2342 — a plugin row Kronn cannot read is never linked unjudged: the link
+/// is an error, as for a plugin that does not exist.
+#[tokio::test]
+async fn an_unreadable_plugin_is_never_linked() {
+    if crate::own_process::delegated(module_path!(), "an_unreadable_plugin_is_never_linked") {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    sql(
+        &harness,
+        "UPDATE mcp_configs SET is_global = 'unreadable' WHERE id = 'cfg-kt2342'",
+    )
+    .await;
+    for (path, body, error) in [
+        (
+            PLUGIN_LINKS,
+            json!({"project_ids": ["p1", "p2"]}),
+            "cannot be read",
+        ),
+        (
+            PLUGIN,
+            json!({"project_ids": ["p1", "p2"]}),
+            "cannot be read",
+        ),
+        (
+            "/api/mcps/configs/nope/projects",
+            json!({"project_ids": ["p2"]}),
+            "Config not found",
+        ),
+    ] {
+        let (status, answer) = harness.send(req("PATCH", path, Some(body.clone()))).await;
+        assert!(
+            !asks(status, &answer) && !saved(status, &answer),
+            "{path}: {status} {answer}"
+        );
+        // An unreadable row says so: never « not found », which reads as gone.
+        assert!(
+            answer["error"].as_str().unwrap_or("").contains(error),
+            "{path}: {answer}"
+        );
+    }
+    assert_eq!(raw_links(&harness).await, ["p1"]);
+    assert_eq!(codes_left(&harness), 10);
+}
+
+/// KT-2342 — a plugin's agent access policy: no policy lets every agent call
+/// every path, so setting one asks nothing and removing one asks; opening it
+/// to more agents asks; closing it does not.
+#[tokio::test]
+async fn an_access_policy_asks_only_when_it_lets_more_through() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_access_policy_asks_only_when_it_lets_more_through",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    let policy = |access: Value| Some(json!({ "policy": { "access": access, "endpoints": [] } }));
+    let claude = json!({"kind": "agents", "agents": [{"agent": "ClaudeCode"}]});
+
+    let (status, answer) = harness
+        .send(req("PUT", PLUGIN_POLICY, policy(claude.clone())))
+        .await;
+    assert!(
+        saved(status, &answer),
+        "a first policy narrows: {status} {answer}"
+    );
+
+    for body in [
+        policy(json!({"kind": "all"})),
+        policy(json!({"kind": "local_only"})),
+        policy(json!({"kind": "agents", "agents": [{"agent": "ClaudeCode"}, {"agent": "Codex"}]})),
+        Some(json!({ "policy": null })),
+    ] {
+        let (status, refused) = harness.send(req("PUT", PLUGIN_POLICY, body.clone())).await;
+        assert!(asks(status, &refused), "{body:?}: {status} {refused}");
+    }
+    assert_eq!(stored_policy(&harness).await.unwrap()["access"], claude);
+
+    let grant = grant_for(&harness, "PUT", PLUGIN_POLICY, &harness.codes[0]).await;
+    let (status, answer) = harness
+        .send(req("PUT", PLUGIN_POLICY, policy(json!({"kind": "all"}))).grant(&grant))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert_eq!(
+        stored_policy(&harness).await.unwrap()["access"]["kind"],
+        "all"
+    );
+
+    for access in [
+        claude.clone(),
+        json!({"kind": "blocked"}),
+        json!({"kind": "blocked"}),
+    ] {
+        let (status, answer) = harness
+            .send(req("PUT", PLUGIN_POLICY, policy(access.clone())))
+            .await;
+        assert!(saved(status, &answer), "{access}: {status} {answer}");
+    }
+    assert_eq!(
+        stored_policy(&harness).await.unwrap()["access"]["kind"],
+        "blocked"
+    );
+    assert_eq!(codes_left(&harness), 9, "a narrowing spends no code");
+
+    // The code in the body field, which only the gate of a CONDITIONAL route reads.
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            PLUGIN_POLICY,
+            Some(json!({ "policy": null, "kronn_confirm": harness.codes[1] })),
+        ))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    assert!(stored_policy(&harness).await.is_none());
+
+    // KT-1026: never a bridge route.
+    let (status, answer) = harness
+        .send(req("PUT", PLUGIN_POLICY, policy(claude.clone())))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    let guard = bridge();
+    let before = codes_left(&harness);
+    for call in [
+        req("PUT", PLUGIN_POLICY, Some(json!({ "policy": null }))).bearer(guard.value()),
+        req("PUT", PLUGIN_POLICY, Some(json!({ "policy": null })))
+            .bearer(guard.value())
+            .code(&harness.codes[2]),
+    ] {
+        let (status, refused) = harness.send(call).await;
+        assert!(bridge_refused(status, &refused), "{status} {refused}");
+    }
+    assert_eq!(
+        codes_left(&harness),
+        before,
+        "a bridge's code is never spent"
+    );
+    let (status, refused) = harness
+        .send(req("PUT", PLUGIN_POLICY, Some(json!({ "policy": null }))).agent())
+        .await;
+    assert!(asks(status, &refused), "{status} {refused}");
+    assert!(stored_policy(&harness).await.is_some());
+}
+
+/// KT-2342 — a stored policy Kronn cannot read refuses every call through the
+/// plugin, so any request widens it: it asks, and with the code the owner
+/// replaces or removes it.
+#[tokio::test]
+async fn an_unreadable_policy_asks_then_yields_to_the_owner() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_unreadable_policy_asks_then_yields_to_the_owner",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    const CORRUPT: &str =
+        "INSERT OR REPLACE INTO api_access_policies (server_id, policy_json, updated_at) \
+         VALUES ('custom-kt2342', '{not json', '2026-01-01T00:00:00Z')";
+    let blocked = json!({ "policy": { "access": {"kind": "blocked"}, "endpoints": [] } });
+    for (body, code) in [(blocked, 0), (json!({ "policy": null }), 1)] {
+        sql(&harness, CORRUPT).await;
+        let (status, refused) = harness
+            .send(req("PUT", PLUGIN_POLICY, Some(body.clone())))
+            .await;
+        assert!(asks(status, &refused), "{body}: {status} {refused}");
+        let (status, answer) = harness
+            .send(req("PUT", PLUGIN_POLICY, Some(body.clone())).code(&harness.codes[code]))
+            .await;
+        assert!(saved(status, &answer), "{body}: {status} {answer}");
+    }
+    assert!(stored_policy(&harness).await.is_none());
+}
+
+/// KT-2342 — under a stored policy the broker calls only declared endpoints:
+/// a custom API spec that declares a new one asks; without a policy, or with
+/// no new endpoint, it does not.
+#[tokio::test]
+async fn a_new_endpoint_under_a_policy_asks() {
+    if crate::own_process::delegated(module_path!(), "a_new_endpoint_under_a_policy_asks") {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    let spec = |paths: &[&str]| {
+        let endpoints: Vec<Value> = paths
+            .iter()
+            .map(|path| json!({"method": "GET", "path": path, "description": ""}))
+            .collect();
+        Some(json!({
+            "name": "Notion",
+            "base_url": "https://api.example.com/v1",
+            "endpoints": endpoints,
+        }))
+    };
+    const CUSTOM: &str = "/api/mcps/custom/custom-kt2342";
+    let (status, answer) = harness
+        .send(req("PUT", CUSTOM, spec(&["/users/me", "/pages"])))
+        .await;
+    assert!(saved(status, &answer), "no policy: {status} {answer}");
+
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            PLUGIN_POLICY,
+            Some(json!({ "policy": { "access": {"kind": "all"}, "endpoints": [] } })),
+        ))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    let (status, refused) = harness
+        .send(req("PUT", CUSTOM, spec(&["/users/me", "/pages", "/admin"])))
+        .await;
+    assert!(asks(status, &refused), "{status} {refused}");
+    let (status, answer) = harness
+        .send(req("PUT", CUSTOM, spec(&["/users/me", "/pages", "/admin"])).code(&harness.codes[0]))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    for paths in [&["/users/me", "/pages", "/admin"][..], &["/pages"]] {
+        let (status, answer) = harness.send(req("PUT", CUSTOM, spec(paths))).await;
+        assert!(saved(status, &answer), "{paths:?}: {status} {answer}");
+    }
+    assert_eq!(codes_left(&harness), 9);
+}
+
+/// KT-2342 — a new project linked to existing plugins gets their credentials:
+/// it asks before any directory or row is written. An agent that cannot run or
+/// an unknown plugin is refused before any code is asked; an agent never
+/// bootstraps through its bridge token, and its code is never spent.
+#[tokio::test]
+async fn a_bootstrap_that_links_plugins_asks_first() {
+    if crate::own_process::delegated(module_path!(), "a_bootstrap_that_links_plugins_asks_first") {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    // NVIDIA has no binary to detect: it runs once its key is set.
+    let boot = |ids: &[&str]| {
+        Some(json!({
+            "name": "KT2342 New",
+            "description": "A new project",
+            "agent": "Nvidia",
+            "mcp_config_ids": ids,
+        }))
+    };
+    let created = tree.path().join("kt2342-new");
+    let projects = || async {
+        harness
+            .state
+            .db
+            .with_conn(|conn| Ok(kronn::db::projects::list_projects(conn)?.len()))
+            .await
+            .unwrap()
+    };
+
+    let (status, refused) = harness
+        .send(req("POST", "/api/projects/bootstrap", boot(&["cfg-kt2342"])).code(&harness.codes[0]))
+        .await;
+    assert_eq!(status, 422, "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains("no API key"),
+        "{refused}"
+    );
+    assert_eq!(
+        codes_left(&harness),
+        10,
+        "no code spent on an agent that cannot run"
+    );
+    harness
+        .state
+        .config
+        .write()
+        .await
+        .tokens
+        .keys
+        .push(kronn::models::ApiKey {
+            id: "kt2342-nvidia".into(),
+            name: "NVIDIA".into(),
+            provider: "nvidia".into(),
+            value: "kt2342-nvidia-key".into(),
+            active: true,
+        });
+
+    let (status, refused) = harness
+        .send(req(
+            "POST",
+            "/api/projects/bootstrap",
+            boot(&["cfg-kt2342"]),
+        ))
+        .await;
+    assert!(asks(status, &refused), "{status} {refused}");
+    let (status, answer) = harness
+        .send(
+            req(
+                "POST",
+                "/api/projects/bootstrap",
+                boot(&["cfg-kt2342", "nope"]),
+            )
+            .code(&harness.codes[0]),
+        )
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["error"], "Plugin `nope` not found", "{answer}");
+    let guard = bridge();
+    for call in [
+        req("POST", "/api/projects/bootstrap", boot(&[])).bearer(guard.value()),
+        req("POST", "/api/projects/bootstrap", boot(&["cfg-kt2342"]))
+            .bearer(guard.value())
+            .code(&harness.codes[1]),
+    ] {
+        let (status, refused) = harness.send(call).await;
+        assert!(bridge_refused(status, &refused), "{status} {refused}");
+    }
+    let (status, refused) = harness
+        .send(req("POST", "/api/projects/bootstrap", boot(&["cfg-kt2342"])).agent())
+        .await;
+    assert!(asks(status, &refused), "{status} {refused}");
+    assert!(!created.exists());
+    assert_eq!(projects().await, 2);
+    assert_eq!(raw_links(&harness).await, ["p1"]);
+    assert_eq!(codes_left(&harness), 10, "a bridge's code is never spent");
+
+    // The code in the body field passes the ask. A name with no directory in it
+    // then stops the bootstrap before it writes anything.
+    let mut body = boot(&["cfg-kt2342"]).unwrap();
+    body["name"] = json!("!!!");
+    body["kronn_confirm"] = json!(harness.codes[2]);
+    let (status, answer) = harness
+        .send(req("POST", "/api/projects/bootstrap", Some(body)))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["error"], "Invalid project name", "{answer}");
+    assert_eq!(codes_left(&harness), 9);
+    assert_eq!(projects().await, 2);
+}
+
+/// KT-2342 — a plugin row Kronn cannot read is still deleted with the code: a
+/// delete never widens, and the strict read must not keep the row for good.
+#[tokio::test]
+async fn an_unreadable_plugin_is_still_deleted() {
+    if crate::own_process::delegated(module_path!(), "an_unreadable_plugin_is_still_deleted") {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    sql(
+        &harness,
+        "UPDATE mcp_configs SET is_global = 'unreadable' WHERE id = 'cfg-kt2342'",
+    )
+    .await;
+    let (status, answer) = harness
+        .send(req("DELETE", PLUGIN, None).code(&harness.codes[0]))
+        .await;
+    assert!(saved(status, &answer), "{status} {answer}");
+    let left = harness
+        .state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM mcp_configs WHERE id = 'cfg-kt2342'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    assert!(raw_links(&harness).await.is_empty());
+    assert_eq!(codes_left(&harness), 9);
+}
+
+/// KT-2342 — without an enrolment a plugin's reach widens as before: the
+/// local-or-token gate alone.
+#[tokio::test]
+async fn without_an_enrolment_a_plugin_widens_as_before() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "without_an_enrolment_a_plugin_widens_as_before",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let tree = tempfile::tempdir().unwrap();
+    plugin(&harness, tree.path()).await;
+    for (method, path, body) in [
+        (
+            "PATCH",
+            PLUGIN,
+            json!({"is_global": true, "include_general": true, "host_sync": "GlobalOnly"}),
+        ),
+        ("PATCH", PLUGIN_LINKS, json!({"project_ids": ["p1", "p2"]})),
+        ("PUT", PLUGIN_POLICY, json!({"policy": null})),
+    ] {
+        let (status, answer) = harness.send(req(method, path, Some(body.clone()))).await;
+        assert!(
+            saved(status, &answer),
+            "{method} {path} {body}: {status} {answer}"
+        );
+    }
+    let stored = stored_plugin(&harness).await;
+    assert!(stored.is_global && stored.include_general);
+    assert_eq!(stored.project_ids.len(), 2);
+}
+
 /// A project inside the data directory, or containing it, is refused whatever
 /// the enrolment: project commands would read the vault from there.
 #[tokio::test]
@@ -1243,6 +3933,324 @@ async fn a_project_path_overlapping_the_data_dir_is_refused_enrolled_or_not() {
             );
         }
     }
+}
+
+/// Every path under `dir`, `skip` and what it holds left out.
+fn paths_under(dir: &std::path::Path, skip: &std::path::Path) -> Vec<std::path::PathBuf> {
+    walkdir::WalkDir::new(dir)
+        .into_iter()
+        .filter_entry(|entry| entry.path() != skip)
+        .map(|entry| entry.unwrap().into_path())
+        .collect()
+}
+
+/// Notes `what` when its answer is not the data directory refusal.
+fn refused_here(unrefused: &mut Vec<String>, what: &str, answer: &Value) {
+    if !answer["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("data directory")
+    {
+        unrefused.push(format!("{what}: {answer}"));
+    }
+}
+
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let status = kronn::core::cmd::git_cmd()
+        .args(args)
+        .current_dir(dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// Every route that registers a project, creates its folder or moves it refuses
+/// a folder inside the data directory or containing it, before writing into it.
+#[tokio::test]
+async fn every_route_placing_a_project_refuses_the_data_dir_before_writing() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "every_route_placing_a_project_refuses_the_data_dir_before_writing",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let outer = harness.data.path().to_owned();
+    let data = outer.join("kronn-data");
+    let inside = data.join("inside");
+    std::fs::create_dir_all(&inside).unwrap();
+    kronn::core::child_env::set_var("KRONN_DATA_DIR", &data);
+    // With no project yet, a create or a clone goes in this folder.
+    kronn::core::child_env::set_var("KRONN_REPOS_DIR", &data);
+    let work = tempfile::tempdir().unwrap();
+    let origin = work.path().join("origin.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git_in(&origin, &["init", "--bare", "-q"]);
+    let before = (paths_under(&outer, &data), paths_under(&inside, &data));
+    let mut unrefused = Vec::new();
+
+    let clone = json!({"url": origin.to_string_lossy(), "name": "cloned-demo"});
+    let (_, answer) = harness
+        .send(req("POST", "/api/projects/clone", Some(clone)))
+        .await;
+    refused_here(&mut unrefused, "clone", &answer);
+    let request = kronn::models::BootstrapProjectRequest {
+        name: "Boot Demo".into(),
+        description: "A demo".into(),
+        agent: kronn::models::AgentType::ClaudeCode,
+        mcp_config_ids: vec![],
+        skill_ids: vec![],
+        tier: None,
+    };
+    let usable = [kronn::api::projects::usable_for_tests(
+        kronn::models::AgentType::ClaudeCode,
+    )];
+    let strong =
+        kronn::api::strong_confirm::Strong::without_proof("POST", "/api/projects/bootstrap");
+    let state = harness.state.clone();
+    let boot = kronn::api::projects::bootstrap_as(state, request, "boot".into(), &usable, &strong);
+    let Ok((_, axum::Json(answer))) = boot.await else {
+        panic!("bootstrap asked for a proof")
+    };
+    refused_here(
+        &mut unrefused,
+        "bootstrap",
+        &serde_json::to_value(answer).unwrap(),
+    );
+    for folder in [&inside, &outer] {
+        let path = folder.to_string_lossy();
+        let repo = json!({"path": path, "name": "demo", "remote_url": null, "branch": "main",
+            "ai_configs": [], "has_project": false, "hidden": false});
+        let (_, answer) = harness.send(req("POST", "/api/projects", Some(repo))).await;
+        refused_here(&mut unrefused, &format!("create {path}"), &answer);
+        let (_, answer) = harness
+            .send(req(
+                "POST",
+                "/api/projects/add-folder",
+                Some(json!({"path": path})),
+            ))
+            .await;
+        refused_here(&mut unrefused, &format!("add-folder {path}"), &answer);
+    }
+    let (_, listed) = harness.send(req("GET", "/api/projects", None)).await;
+    if listed["data"] != json!([]) {
+        unrefused.push(format!("registered: {}", listed["data"]));
+    }
+
+    let regular = work.path().join("regular");
+    std::fs::create_dir_all(&regular).unwrap();
+    git_in(&regular, &["init", "-q"]);
+    let remote = origin.to_string_lossy();
+    git_in(&regular, &["remote", "add", "origin", &remote]);
+    let body = json!({"path": regular.to_string_lossy()});
+    let (_, added) = harness
+        .send(req("POST", "/api/projects/add-folder", Some(body)))
+        .await;
+    let id = added["data"]["id"]
+        .as_str()
+        .expect("the regular project")
+        .to_owned();
+    for folder in [&inside, &outer] {
+        let path = folder.to_string_lossy();
+        let (_, answer) = harness
+            .send(req(
+                "POST",
+                &format!("/api/projects/{id}/remap-path"),
+                Some(json!({ "path": path })),
+            ))
+            .await;
+        refused_here(&mut unrefused, &format!("remap-path {path}"), &answer);
+        let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": path}]);
+        let (_, answer) = harness
+            .send(req(
+                "PUT",
+                &format!("/api/projects/{id}/linked-repos"),
+                Some(linked),
+            ))
+            .await;
+        refused_here(&mut unrefused, &format!("linked-repos {path}"), &answer);
+    }
+    let body = json!({"parent_dir": data.to_string_lossy()});
+    let (_, answer) = harness
+        .send(req(
+            "POST",
+            &format!("/api/projects/{id}/clone-and-remap"),
+            Some(body),
+        ))
+        .await;
+    refused_here(&mut unrefused, "clone-and-remap", &answer);
+    let (_, project) = harness
+        .send(req("GET", &format!("/api/projects/{id}"), None))
+        .await;
+    if project["data"]["path"] != json!(regular.to_string_lossy()) {
+        unrefused.push(format!("moved: {}", project["data"]["path"]));
+    }
+    // Last: an import that goes through replaces every project. It may bring
+    // the folder as the project's path or as one of its linked repositories.
+    for folder in [&inside, &outer] {
+        let location = folder.to_string_lossy();
+        let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": location}]);
+        for (field, value) in [("path", json!(location)), ("linked_repos", linked)] {
+            let mut imported = project["data"].clone();
+            imported["id"] = json!("imported");
+            imported[field] = value;
+            let export = serde_json::from_value(json!({
+                "version": kronn::models::db::CURRENT_EXPORT_VERSION,
+                "exported_at": project["data"]["created_at"],
+                "projects": [imported],
+                "discussions": [],
+            }))
+            .unwrap();
+            let blobs = kronn::api::setup::ContextBlobs::default();
+            let imported = kronn::api::setup::do_import_db(&harness.state, &export, blobs).await;
+            let error = imported.err().unwrap_or_default();
+            refused_here(
+                &mut unrefused,
+                &format!("import {field} {}", folder.display()),
+                &json!({ "error": error }),
+            );
+        }
+    }
+    let after = (paths_under(&outer, &data), paths_under(&inside, &data));
+    if before != after {
+        unrefused.push(format!("written: {before:?} -> {after:?}"));
+    }
+    for folder in ["cloned-demo", "boot-demo", "regular"] {
+        if data.join(folder).exists() {
+            unrefused.push(format!("folder created in the data directory: {folder}"));
+        }
+    }
+    assert!(unrefused.is_empty(), "{}", unrefused.join("\n"));
+}
+
+/// The data directory written another way is refused like its plain path: `~`
+/// as an agent's shell expands it, and a `..` after a link as the file system
+/// climbs it, from the link's target.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[tokio::test]
+async fn the_data_dir_written_another_way_is_refused_too() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "the_data_dir_written_another_way_is_refused_too",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let outer = harness.data.path().to_owned();
+    let data = outer.join("kronn-data");
+    let inside = data.join("inside");
+    std::fs::create_dir_all(&inside).unwrap();
+    kronn::core::child_env::set_var("KRONN_DATA_DIR", &data);
+    let work = tempfile::tempdir().unwrap();
+    let regular = work.path().join("regular");
+    std::fs::create_dir_all(&regular).unwrap();
+    let body = json!({"path": regular.to_string_lossy()});
+    let (_, added) = harness
+        .send(req("POST", "/api/projects/add-folder", Some(body)))
+        .await;
+    let id = added["data"]["id"]
+        .as_str()
+        .expect("the regular project")
+        .to_owned();
+    kronn::core::child_env::set_var("HOME", &outer);
+    let link = work.path().join("into");
+    std::os::unix::fs::symlink(&inside, &link).unwrap();
+    let climbed = link.join("..").to_string_lossy().into_owned();
+    // Relative to the project, not to Kronn's working directory.
+    assert_eq!(outer.parent(), work.path().parent());
+    let from_project = std::path::Path::new("../..")
+        .join(outer.file_name().unwrap())
+        .join("kronn-data");
+    let from_project = from_project.to_string_lossy().into_owned();
+    // `~name` is no home folder to Kronn, and an agent may read `~/…` from the
+    // project: both are read from it too.
+    let tilde = format!("~m/../{from_project}");
+    let homed = format!("~/../{from_project}");
+    let before = (paths_under(&outer, &data), paths_under(&inside, &data));
+    let mut unrefused = Vec::new();
+
+    for path in ["~", "~/kronn-data", "~/kronn-data/inside"] {
+        let repo = json!({"path": path, "name": "demo", "remote_url": null, "branch": "main",
+            "ai_configs": [], "has_project": false, "hidden": false});
+        let (_, answer) = harness.send(req("POST", "/api/projects", Some(repo))).await;
+        refused_here(&mut unrefused, &format!("create {path}"), &answer);
+        let body = Some(json!({ "path": path }));
+        let (_, answer) = harness
+            .send(req("POST", "/api/projects/add-folder", body.clone()))
+            .await;
+        refused_here(&mut unrefused, &format!("add-folder {path}"), &answer);
+        let remap = format!("/api/projects/{id}/remap-path");
+        let (_, answer) = harness.send(req("POST", &remap, body)).await;
+        refused_here(&mut unrefused, &format!("remap-path {path}"), &answer);
+    }
+    for path in ["~", "~/kronn-data", &climbed, &from_project, &tilde, &homed] {
+        let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": path}]);
+        let (_, answer) = harness
+            .send(req(
+                "PUT",
+                &format!("/api/projects/{id}/linked-repos"),
+                Some(linked),
+            ))
+            .await;
+        refused_here(&mut unrefused, &format!("linked-repos {path}"), &answer);
+    }
+    let (_, project) = harness
+        .send(req("GET", &format!("/api/projects/{id}"), None))
+        .await;
+    if project["data"]["path"] != json!(regular.to_string_lossy()) {
+        unrefused.push(format!("moved: {}", project["data"]["path"]));
+    }
+    let linked = &project["data"]["linked_repos"];
+    if !(linked.is_null() || *linked == json!([])) {
+        unrefused.push(format!("linked: {linked}"));
+    }
+    for path in ["~/kronn-data", &climbed, &from_project, &tilde, &homed] {
+        let linked = json!([{"id": "l1", "name": "vault", "kind": "other", "location": path}]);
+        let fields = [("path", json!(path)), ("linked_repos", linked)];
+        let fields = if [&from_project, &tilde, &homed].contains(&&path.to_string()) {
+            &fields[1..]
+        } else {
+            &fields[..]
+        };
+        for (field, value) in fields.iter().cloned() {
+            let mut imported = project["data"].clone();
+            imported["id"] = json!("imported");
+            imported[field] = value;
+            let export = serde_json::from_value(json!({
+                "version": kronn::models::db::CURRENT_EXPORT_VERSION,
+                "exported_at": project["data"]["created_at"],
+                "projects": [imported],
+                "discussions": [],
+            }))
+            .unwrap();
+            let blobs = kronn::api::setup::ContextBlobs::default();
+            let imported = kronn::api::setup::do_import_db(&harness.state, &export, blobs).await;
+            let error = imported.err().unwrap_or_default();
+            refused_here(
+                &mut unrefused,
+                &format!("import {field} {path}"),
+                &json!({ "error": error }),
+            );
+        }
+    }
+    // Docker: a host-home alias maps the data folder's own path elsewhere.
+    let mount = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(mount.path().join("kronn-data")).unwrap();
+    kronn::core::child_env::set_var("KRONN_HOST_HOME", &outer);
+    kronn::core::scanner::test_host_home_mount::set(Some(mount.path()));
+    let mapped_away = kronn::api::projects::data_dir_refusal(&data);
+    kronn::core::scanner::test_host_home_mount::set(None);
+    kronn::core::child_env::remove_var("KRONN_HOST_HOME");
+    if mapped_away.is_none() {
+        unrefused.push("the data folder's own path, mapped by an alias".into());
+    }
+    let after = (paths_under(&outer, &data), paths_under(&inside, &data));
+    if before != after {
+        unrefused.push(format!("written: {before:?} -> {after:?}"));
+    }
+    assert!(unrefused.is_empty(), "{}", unrefused.join("\n"));
 }
 
 /// On the loopback a vault route is guarded by this gate alone: one code is
@@ -2010,4 +5018,1141 @@ async fn round_17_every_human_approval_asks_for_the_proof() {
         stored_step(&harness, &id).await["exec_args"],
         json!(["s3", "ls", "{{x}}"])
     );
+}
+
+const ELEVATION_ROOM: &str = "disc-elevation";
+const OPERATOR_TOKEN: &str = "operator-token-never-sent-here";
+
+/// Kronn's Docker elevation cards for `count` runs of project `p1`, one room.
+async fn elevation_cards(harness: &Harness, count: i64) -> Vec<String> {
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, path, created_at, updated_at) \
+                 VALUES ('p1', 'demo-node', '/nowhere/p1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO discussions (id, title, created_at, updated_at) \
+                 VALUES (?1, 'D', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [ELEVATION_ROOM],
+            )?;
+            let mut cards = Vec::new();
+            for number in 0..count {
+                let task = format!("task-elevation-{number}");
+                conn.execute(
+                    "INSERT INTO planning_tasks (id, task_number, title, created_at, updated_at) \
+                     VALUES (?1, ?2, 'T', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    rusqlite::params![task, 23330 + number],
+                )?;
+                let mut input = kronn::models::LaunchSingleTaskInput::new(task, ELEVATION_ROOM);
+                input.project_id = Some("p1".into());
+                let actor = kronn::models::OrchestrationActor {
+                    kind: kronn::models::PlanningActorKind::Backend,
+                    id: Some("orchestrator".into()),
+                    session_id: None,
+                    source_message_id: None,
+                    token_declared: false,
+                };
+                let exec = kronn::db::orchestration::launch_single_task(conn, &input, &actor)?
+                    .execution
+                    .id;
+                kronn::db::orchestration::post_docker_elevation_card(conn, &exec)?;
+                cards.push(conn.query_row(
+                    "SELECT id FROM discussion_questions WHERE source_message_id LIKE ?1",
+                    [format!(
+                        "{}{exec}:%",
+                        kronn::db::orchestration::DOCKER_ELEVATION_PREFIX
+                    )],
+                    |row| row.get(0),
+                )?);
+            }
+            Ok(cards)
+        })
+        .await
+        .unwrap()
+}
+
+/// The project's validations access and the room's Docker capability.
+async fn docker_reach(harness: &Harness) -> (String, bool) {
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            Ok((
+                kronn::db::projects::validations_access(conn, "p1")?
+                    .as_str()
+                    .to_owned(),
+                kronn::db::projects::discussion_capability_granted(
+                    conn,
+                    ELEVATION_ROOM,
+                    "validations_docker",
+                )?,
+            ))
+        })
+        .await
+        .unwrap()
+}
+
+fn answering(card: &str, choice: &str, key: &str) -> Req {
+    req(
+        "POST",
+        &format!("/api/discussions/{ELEVATION_ROOM}/questions/{card}/answer"),
+        Some(json!({"selected_option_ids": [choice], "idempotency_key": key})),
+    )
+}
+
+/// KT-2332 round 3 — with auth off (the Docker default), an answer to Kronn's
+/// elevation card that opens Docker needs what a destructive route needs: a
+/// LAN peer without the operator token is refused before any code is checked,
+/// enrolled or not, and nothing is granted. The token, or the loopback owner,
+/// still opens it; refusing stays open to everyone.
+#[tokio::test]
+async fn opening_docker_from_a_card_needs_a_local_caller_or_the_token() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "opening_docker_from_a_card_needs_a_local_caller_or_the_token",
+    ) {
+        return;
+    }
+    for enrolled in [true, false] {
+        let harness = Harness::new(enrolled).await;
+        harness.state.config.write().await.server.auth_enabled = false;
+        let left = || {
+            kronn::core::trust_proof::status(harness.data.path(), 0)
+                .unwrap()
+                .recovery_codes_left
+        };
+        let with_code = |request: Req, index: usize| {
+            if enrolled {
+                request.code(&harness.codes[index])
+            } else {
+                request
+            }
+        };
+        let cards = elevation_cards(&harness, 3).await;
+
+        for choice in ["project", "discussion"] {
+            let (status, refused) = harness
+                .send(with_code(answering(&cards[0], choice, "lan"), 0).by_lan_peer())
+                .await;
+            assert_eq!(status, 401, "enrolled={enrolled} {choice}: {refused}");
+        }
+        assert_eq!(docker_reach(&harness).await, ("sandbox".to_owned(), false));
+        if enrolled {
+            assert_eq!(left(), 10, "no code checked for a refused peer");
+        }
+        let (status, denied) = harness
+            .send(answering(&cards[2], "deny", "lan-deny").by_lan_peer())
+            .await;
+        assert_eq!(status, 200, "enrolled={enrolled}: {denied}");
+
+        let (status, answer) = harness
+            .send(
+                with_code(answering(&cards[0], "discussion", "token"), 0)
+                    .by_lan_peer()
+                    .bearer(OPERATOR_TOKEN),
+            )
+            .await;
+        assert_eq!(status, 200, "enrolled={enrolled}: {answer}");
+        assert!(docker_reach(&harness).await.1, "the token opens it");
+        let (status, answer) = harness
+            .send(with_code(answering(&cards[1], "project", "local"), 1))
+            .await;
+        assert_eq!(status, 200, "enrolled={enrolled}: {answer}");
+        assert_eq!(
+            docker_reach(&harness).await.0,
+            "docker",
+            "loopback opens it"
+        );
+        if enrolled {
+            assert_eq!(left(), 8);
+        }
+    }
+}
+
+/// KT-2332 round 3 — a replay meets the guard of the write: « project » is
+/// answered with the code, the project is lowered back to the sandbox (a strict
+/// lowering, no code), and the identical answer is sent again without a code.
+/// The replay answers the card as it stands and opens nothing.
+#[tokio::test]
+async fn a_replayed_grant_after_a_lowering_opens_nothing() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_replayed_grant_after_a_lowering_opens_nothing",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let left = || {
+        kronn::core::trust_proof::status(harness.data.path(), 0)
+            .unwrap()
+            .recovery_codes_left
+    };
+    let card = elevation_cards(&harness, 1).await.remove(0);
+
+    let (status, answer) = harness
+        .send(answering(&card, "project", "once").code(&harness.codes[0]))
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(docker_reach(&harness).await, ("docker".to_owned(), false));
+    let (status, lowered) = harness
+        .send(req(
+            "PUT",
+            "/api/projects/p1/validations-access",
+            Some(json!({"access": "sandbox"})),
+        ))
+        .await;
+    assert_eq!(status, 200, "{lowered}");
+    assert_eq!(left(), 9);
+
+    let (status, replayed) = harness.send(answering(&card, "project", "once")).await;
+    assert_eq!(status, 200, "{replayed}");
+    assert_eq!(
+        docker_reach(&harness).await,
+        ("sandbox".to_owned(), false),
+        "the replay grants nothing"
+    );
+    assert_eq!(left(), 9, "and spends no code");
+}
+
+/// This process runs in Docker, its ports published on `publish` (`KRONN_BIND`;
+/// `None` is the compose default).
+fn in_docker(publish: Option<&str>) {
+    kronn::core::child_env::set_var("KRONN_IN_DOCKER", "1");
+    match publish {
+        Some(publish) => kronn::core::child_env::set_var("KRONN_BIND", publish),
+        None => kronn::core::child_env::remove_var("KRONN_BIND"),
+    }
+}
+
+/// KT-2332 round 4 — in Docker a LAN peer reaches the backend through nginx,
+/// whose own address is in the bridge range. With a publish wider than
+/// loopback the peer is not local, auth off or on: the card's « project » and
+/// a destructive route are refused, and so is a container that skips nginx.
+/// The operator token still opens both.
+#[tokio::test]
+async fn in_docker_a_lan_peer_behind_the_gateway_is_not_local() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "in_docker_a_lan_peer_behind_the_gateway_is_not_local",
+    ) {
+        return;
+    }
+    in_docker(Some("0.0.0.0"));
+    for auth_enabled in [false, true] {
+        let harness = Harness::new(false).await;
+        harness.state.config.write().await.server.auth_enabled = auth_enabled;
+        let card = elevation_cards(&harness, 1).await.remove(0);
+
+        let (status, refused) = harness
+            .send(answering(&card, "project", "lan").through_nginx("192.168.1.20"))
+            .await;
+        assert_eq!(status, 401, "auth={auth_enabled}: {refused}");
+        if !auth_enabled {
+            assert_eq!(refused["error_code"], "local_or_token_required");
+        }
+        for (request, who) in [
+            (
+                req("POST", "/api/agents/uninstall", Some(json!({}))).through_nginx("192.168.1.20"),
+                "LAN peer",
+            ),
+            (
+                req("POST", "/api/agents/uninstall", Some(json!({}))).by_sibling_container(),
+                "sibling container",
+            ),
+        ] {
+            let (status, refused) = harness.send(request).await;
+            assert_eq!(status, 401, "auth={auth_enabled} {who}: {refused}");
+        }
+        if auth_enabled {
+            let (status, read) = harness
+                .send(req("GET", "/api/projects", None).through_nginx("192.168.1.20"))
+                .await;
+            assert_eq!(status, 401, "no auth bypass: {read}");
+        }
+        assert_eq!(docker_reach(&harness).await, ("sandbox".to_owned(), false));
+
+        let (status, answer) = harness
+            .send(
+                answering(&card, "project", "token")
+                    .through_nginx("192.168.1.20")
+                    .bearer(OPERATOR_TOKEN),
+            )
+            .await;
+        assert_eq!(status, 200, "auth={auth_enabled}: {answer}");
+        assert_eq!(docker_reach(&harness).await.0, "docker");
+    }
+}
+
+/// KT-2332 round 4 — with a loopback-only publish, only this host reaches
+/// nginx: Docker Engine names it by the bridge gateway, Docker Desktop by its
+/// own. Either is the owner, auth on, for a read and for the card's
+/// « project »; a public address never is.
+#[tokio::test]
+async fn in_docker_the_owner_behind_a_loopback_publish_stays_local() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "in_docker_the_owner_behind_a_loopback_publish_stays_local",
+    ) {
+        return;
+    }
+    for publish in [Some("127.0.0.1"), None] {
+        in_docker(publish);
+        let harness = Harness::new(false).await;
+        let cards = elevation_cards(&harness, 2).await;
+        for (card, gateway) in cards.iter().zip(["172.18.0.1", "192.168.65.1"]) {
+            let (status, read) = harness
+                .send(req("GET", "/api/projects", None).through_nginx(gateway))
+                .await;
+            assert_eq!(status, 200, "{publish:?} {gateway}: {read}");
+            let (status, answer) = harness
+                .send(answering(card, "project", gateway).through_nginx(gateway))
+                .await;
+            assert_eq!(status, 200, "{publish:?} {gateway}: {answer}");
+        }
+        assert_eq!(docker_reach(&harness).await.0, "docker");
+        let (status, read) = harness
+            .send(req("GET", "/api/projects", None).through_nginx("203.0.113.7"))
+            .await;
+        assert_eq!(status, 401, "{publish:?}: {read}");
+    }
+}
+
+/// KT-2332 round 4 — with auth off a LAN peer reaches a protected read; its
+/// codes are refused before they are checked, so its wrong guesses never lock
+/// the owner out.
+#[tokio::test]
+async fn a_strangers_wrong_codes_on_a_protected_route_never_lock_the_owner_out() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_strangers_wrong_codes_on_a_protected_route_never_lock_the_owner_out",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    harness.state.config.write().await.server.auth_enabled = false;
+    for _ in 0..=kronn::core::trust_proof::MAX_FAILURES {
+        let (status, refused) = harness
+            .send(
+                req("GET", "/api/config/export", None)
+                    .code("000000")
+                    .by_lan_peer(),
+            )
+            .await;
+        assert_eq!(status, 401, "{refused}");
+        assert_eq!(refused["error_code"], "local_or_token_required");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let status = kronn::core::trust_proof::status(harness.data.path(), now).unwrap();
+    assert_eq!(status.locked_for_secs, 0);
+    let (status, done) = harness
+        .send(req("GET", "/api/config/export", None).code(&harness.codes[0]))
+        .await;
+    assert!(
+        !asks(status, &done) && status != 429 && status != 401,
+        "{status} {done}"
+    );
+}
+
+/// The stored token can no longer be read (the key is fine): auth is locked.
+async fn lock_auth(harness: &Harness) {
+    let mut config = harness.state.config.write().await;
+    config.server.auth_locked = true;
+    config.server.auth_token = None;
+}
+
+/// KT-2332 round 5 — while auth is locked the owner at this machine sets a new
+/// token with their code, the way the locked screen does: the call asks, the
+/// code buys a grant for it, the call is sent again with the grant. A code sent
+/// with the call works too. A LAN peer buys no grant.
+#[tokio::test]
+async fn a_locked_auth_regenerates_the_token_with_the_owners_code() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_locked_auth_regenerates_the_token_with_the_owners_code",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let path = "/api/config/auth-token/regenerate";
+
+    lock_auth(&harness).await;
+    let (status, body) = harness
+        .send(req("POST", path, None).code(&harness.codes[0]))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["data"].as_str().is_some_and(|token| !token.is_empty()));
+    assert!(!harness.state.config.read().await.server.auth_locked);
+
+    lock_auth(&harness).await;
+    let (status, asked) = harness.send(req("POST", path, None)).await;
+    assert!(asks(status, &asked), "{status} {asked}");
+    let mint = |code: &str| {
+        req(
+            "POST",
+            "/api/trust/grants",
+            Some(json!({"method": "POST", "path": path, "code": code})),
+        )
+    };
+    let (status, refused) = harness.send(mint(&harness.codes[1]).by_lan_peer()).await;
+    assert_eq!(status, 423, "{refused}");
+    let (status, minted) = harness.send(mint(&harness.codes[1])).await;
+    assert_eq!(status, 200, "{minted}");
+    let grant = minted["data"]["grant"].as_str().unwrap().to_owned();
+    let (status, body) = harness.send(req("POST", path, None).grant(&grant)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["success"], true, "{body}");
+    let config = harness.state.config.read().await;
+    assert!(!config.server.auth_locked);
+    assert!(config.server.auth_token.is_some());
+}
+
+/// KT-2332 round 5 — the full-access switch checks its own code, so the gate
+/// lets it through: with auth off a token-less LAN peer must not reach it,
+/// enrolled (its guesses would lock the owner out) or not (it would lift an
+/// agent's confinement). The owner still turns it on from this machine.
+#[tokio::test]
+async fn a_strangers_full_access_switch_is_refused_and_locks_nothing() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_strangers_full_access_switch_is_refused_and_locks_nothing",
+    ) {
+        return;
+    }
+    let claude = kronn::models::AgentType::ClaudeCode;
+    let switch = |on: bool| {
+        req(
+            "POST",
+            "/api/config/agent-access",
+            Some(json!({"agent": "ClaudeCode", "full_access": on, "acknowledged_risks": true})),
+        )
+    };
+    for enrolled in [true, false] {
+        let harness = Harness::new(enrolled).await;
+        harness.state.config.write().await.server.auth_enabled = false;
+        for _ in 0..=kronn::core::trust_proof::MAX_FAILURES {
+            for request in [switch(true).code("000000"), switch(true), switch(false)] {
+                let (status, refused) = harness.send(request.by_lan_peer()).await;
+                assert_eq!(status, 401, "enrolled={enrolled}: {refused}");
+            }
+        }
+        if enrolled {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let status = kronn::core::trust_proof::status(harness.data.path(), now).unwrap();
+            assert_eq!(status.locked_for_secs, 0);
+        }
+        assert!(!harness
+            .state
+            .config
+            .read()
+            .await
+            .agents
+            .full_access_for(&claude));
+
+        let owner = if enrolled {
+            switch(true).code(&harness.codes[0])
+        } else {
+            switch(true)
+        };
+        let (status, done) = harness.send(owner).await;
+        assert_eq!(status, 200, "enrolled={enrolled}: {done}");
+        assert_eq!(done["success"], true, "enrolled={enrolled}: {done}");
+        assert!(harness
+            .state
+            .config
+            .read()
+            .await
+            .agents
+            .full_access_for(&claude));
+    }
+}
+
+/// KT-2332 round 5 — in Docker only nginx, a private peer, names the client:
+/// a public socket peer, or none, claiming `X-Real-IP: 127.0.0.1` is not
+/// local, nor is a request with two `X-Real-IP` headers. The bridge gateway
+/// through nginx stays the owner under a loopback publish.
+#[tokio::test]
+async fn in_docker_x_real_ip_is_believed_only_from_nginx() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "in_docker_x_real_ip_is_believed_only_from_nginx",
+    ) {
+        return;
+    }
+    in_docker(Some("127.0.0.1"));
+    let harness = Harness::new(false).await;
+    let read = || req("GET", "/api/projects", None);
+    for (request, who) in [
+        (
+            read().claiming_x_real_ip([203, 0, 113, 7], "127.0.0.1"),
+            "public socket",
+        ),
+        (
+            read().claiming_x_real_ip([100, 64, 0, 1], "127.0.0.1"),
+            "tailnet socket",
+        ),
+        (
+            {
+                let mut request = read().without_socket();
+                request.headers.push(("x-real-ip", "127.0.0.1".to_owned()));
+                request
+            },
+            "no socket",
+        ),
+        (
+            read().through_nginx("127.0.0.1").through_nginx("127.0.0.1"),
+            "two headers",
+        ),
+    ] {
+        let (status, refused) = harness.send(request).await;
+        assert_eq!(status, 401, "{who}: {refused}");
+    }
+    let (status, owner) = harness.send(read().through_nginx("172.18.0.1")).await;
+    assert_eq!(status, 200, "{owner}");
+}
+
+/// KT-2369 (D19) — a P2P instance with an address, a private room `room-a`, an
+/// accepted contact Mallory, and `room-b` that a deleted contact of Mallory's
+/// invite code was a member of: (Mallory's id, invite code, pairing secret).
+async fn seed_contact_grants(harness: &Harness) -> (String, String, String) {
+    {
+        let mut config = harness.state.config.write().await;
+        config.server.p2p_enabled = true;
+        config.server.domain = Some("127.0.0.1".into());
+        config.server.runtime_port = Some(4321);
+        config.server.pseudo = Some("Owner".into());
+    }
+    harness.state.p2p.set(true);
+    let code = "kronn:Mallory@127.0.0.1:4999".to_string();
+    let secret = "ef".repeat(32);
+    let (c, s) = (code.clone(), secret.clone());
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            for (id, members) in [
+                ("room-a", "[]".to_string()),
+                (
+                    "room-b",
+                    serde_json::to_string(&[kronn::db::contacts::deleted_member(&c)])?,
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO discussions (id, title, agent, language, participants_json,
+                     created_at, updated_at, message_count, workspace_mode, no_agent,
+                     shared_id, shared_with_json)
+                     VALUES (?1, 'Private room', 'ClaudeCode', 'fr', '[]', datetime('now'),
+                     datetime('now'), 0, 'Direct', 1,
+                     CASE WHEN ?2 = '[]' THEN NULL ELSE 's-' || ?1 END, ?2)",
+                    rusqlite::params![id, members],
+                )?;
+            }
+            let now = chrono::Utc::now();
+            kronn::db::contacts::insert_contact(
+                conn,
+                &kronn::models::Contact {
+                    id: "c-mallory".into(),
+                    pseudo: "Mallory".into(),
+                    avatar_email: None,
+                    kronn_url: "http://127.0.0.1:4999".into(),
+                    invite_code: c.clone(),
+                    status: "pending".into(),
+                    created_at: now,
+                    updated_at: now,
+                },
+            )?;
+            kronn::db::contacts::set_pairing_secrets(
+                conn,
+                "c-mallory",
+                &kronn::db::contacts::hash_secret(&s),
+                &s,
+            )?;
+            kronn::db::contacts::update_contact_status(conn, "c-mallory", "accepted")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // Dialled at its address, where its pairing held: a give-back may go to it.
+    harness
+        .state
+        .peer_links
+        .prove_outbound("c-mallory", &kronn::db::contacts::hash_secret(&secret));
+    ("c-mallory".into(), code, secret)
+}
+
+/// A Kronn that answers every request `200 {"ok": true, "success": false}`:
+/// reachable, and it refuses every pairing.
+fn refusing_peer() -> SocketAddr {
+    use std::io::{Read, Write};
+    static PEER: std::sync::OnceLock<SocketAddr> = std::sync::OnceLock::new();
+    *PEER.get_or_init(|| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut request = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    // Headers, then as many body bytes as they announce.
+                    let body_at = loop {
+                        let Ok(n) = stream.read(&mut chunk) else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&chunk[..n]);
+                        if let Some(at) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break at + 4;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&request[..body_at]).to_ascii_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    while request.len() < body_at + length {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let body = r#"{"ok":true,"success":false,"error":"Pairing refused"}"#;
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                         content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        addr
+    })
+}
+
+/// The grants of access to another Kronn, each with a request that passes
+/// every check.
+fn contact_grants() -> [(&'static str, &'static str, Value); 4] {
+    [
+        ("POST", "/api/contacts/pairing-offer", json!({})),
+        (
+            "POST",
+            "/api/contacts",
+            json!({ "invite_code": format!(
+                "kronn:Peer@127.0.0.1:{}#{}",
+                refusing_peer().port(),
+                "ab".repeat(32)
+            ) }),
+        ),
+        (
+            "POST",
+            "/api/discussions/room-a/share",
+            json!({ "contact_ids": ["c-mallory"] }),
+        ),
+        ("POST", "/api/contacts/c-mallory/give-back", json!({})),
+    ]
+}
+
+/// KT-2369 (D19) — with an authenticator enrolled, every grant of access to a
+/// contact asks for the code once: a pairing code handed out, a contact added,
+/// a discussion shared, a deleted contact's discussions given back. Taking
+/// access back (a contact deleted, a share removed), a ping, and the peer's own
+/// pairing route stay free.
+#[tokio::test]
+async fn kt2369_contact_grants_ask_for_the_code_and_the_rest_stays_open() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_contact_grants_ask_for_the_code_and_the_rest_stays_open",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    for (index, (method, path, body)) in contact_grants().into_iter().enumerate() {
+        let (status, refused) = harness.send(req(method, path, Some(body.clone()))).await;
+        assert!(
+            asks(status, &refused),
+            "{method} {path}: {status} {refused}"
+        );
+        let (status, answer) = harness
+            .send(req(method, path, Some(body)).code(&harness.codes[index]))
+            .await;
+        assert!(
+            !asks(status, &answer),
+            "{method} {path} with the code: {status} {answer}"
+        );
+    }
+    let members = harness
+        .state
+        .db
+        .with_conn(|conn| {
+            Ok(kronn::db::discussions::get_discussion(conn, "room-b")?
+                .unwrap()
+                .shared_with)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        members,
+        vec!["c-mallory".to_string()],
+        "the give-back gave nothing"
+    );
+    let free = [
+        ("DELETE", "/api/contacts/c1", None),
+        ("GET", "/api/contacts/c1/ping", None),
+        ("DELETE", "/api/discussions/d1/share/c1", None),
+        (
+            "POST",
+            "/api/contacts/pair",
+            Some(json!({
+                "from_invite_code": "kronn:Peer@127.0.0.1:1",
+                "offer_secret": "ab".repeat(32),
+                "reverse_secret": "cd".repeat(32),
+            })),
+        ),
+    ];
+    for (method, path, body) in free {
+        let (status, answer) = harness.send(req(method, path, body)).await;
+        assert!(!asks(status, &answer), "{method} {path}: {status} {answer}");
+    }
+}
+
+/// Round 2 (review P2) — a grant this side refuses spends no code: the same
+/// code then serves a grant that goes through.
+#[tokio::test]
+async fn kt2369_a_refused_grant_spends_no_code() {
+    if crate::own_process::delegated(module_path!(), "kt2369_a_refused_grant_spends_no_code") {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    let code = harness.codes[0].clone();
+    for (method, path, body) in [
+        ("POST", "/api/contacts", json!({ "invite_code": "garbage" })),
+        (
+            "POST",
+            "/api/contacts/pairing-offer",
+            json!({ "contact_id": "ghost" }),
+        ),
+        (
+            "POST",
+            "/api/discussions/room-a/share",
+            json!({ "contact_ids": ["nobody"] }),
+        ),
+        ("POST", "/api/contacts/ghost/give-back", json!({})),
+    ] {
+        let (status, refused) = harness
+            .send(req(method, path, Some(body)).code(&code))
+            .await;
+        assert!(
+            !asks(status, &refused) && refused["success"] == false,
+            "{method} {path}: {status} {refused}"
+        );
+    }
+    let (status, offer) = harness
+        .send(req("POST", "/api/contacts/pairing-offer", Some(json!({}))).code(&code))
+        .await;
+    assert_eq!(
+        offer["success"], true,
+        "the code was spent: {status} {offer}"
+    );
+}
+
+/// Round 2 (review P2) — a grant is a person's act: an agent's bridge token is
+/// refused on each grant route even with a valid code, and that code stays
+/// unspent for the person.
+#[tokio::test]
+async fn kt2369_a_bridge_token_is_refused_a_grant_even_with_a_valid_code() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_a_bridge_token_is_refused_a_grant_even_with_a_valid_code",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    let guard = bridge();
+    let token = guard.value().to_owned();
+    for (index, (method, path, body)) in contact_grants().into_iter().enumerate() {
+        let code = harness.codes[index].clone();
+        let (status, refused) = harness
+            .send(
+                req(method, path, Some(body.clone()))
+                    .bearer(&token)
+                    .code(&code),
+            )
+            .await;
+        assert_eq!(status, 403, "{method} {path}: {refused}");
+        assert!(
+            refused["error"].as_str().unwrap().contains("bridge token"),
+            "{method} {path}: {refused}"
+        );
+        let (status, answer) = harness
+            .send(req(method, path, Some(body)).code(&code))
+            .await;
+        assert!(
+            !asks(status, &answer),
+            "{method} {path}: the bridge token spent the code: {status} {answer}"
+        );
+    }
+}
+
+/// Round 2 (review P1) — a join code, even one an agent's bridge token minted,
+/// grants nothing: a contact claiming it for a room not shared with it gets
+/// the room's refusal, and the room's members stay as they were.
+#[tokio::test]
+async fn kt2369_a_join_code_minted_by_an_agent_shares_nothing() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_a_join_code_minted_by_an_agent_shares_nothing",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let (cid, code, secret) = seed_contact_grants(&harness).await;
+    let guard = bridge();
+    let token = guard.value().to_owned();
+    let (status, invite) = harness
+        .send(req("POST", "/api/discussions/room-a/invite-peer", None).bearer(&token))
+        .await;
+    assert_eq!(invite["success"], true, "{status} {invite}");
+    let join = invite["data"]["token"].as_str().unwrap().to_owned();
+    let claim = kronn::api::disc_invite::ClaimByTokenRequest::signed(&join, &code, &secret);
+    let (status, claimed) = harness
+        .send(
+            req(
+                "POST",
+                "/api/disc/claim-by-token",
+                Some(serde_json::to_value(&claim).unwrap()),
+            )
+            .without_socket(),
+        )
+        .await;
+    assert_eq!(
+        claimed["error"],
+        kronn::api::disc_invite::NOT_SHARED_BY_HOST,
+        "{status} {claimed}"
+    );
+    assert_eq!(claimed["error_code"], "room_not_shared", "{claimed}");
+    let members = harness
+        .state
+        .db
+        .with_conn(|conn| {
+            Ok(kronn::db::discussions::get_discussion(conn, "room-a")?
+                .unwrap()
+                .shared_with)
+        })
+        .await
+        .unwrap();
+    assert!(
+        !members.contains(&cid),
+        "room-a was shared with a contact, no authenticator code asked"
+    );
+}
+
+/// Review round 3c (item 6, owner rule) — with no authenticator enrolled,
+/// nothing that worked before is refused: a join code claimed by an accepted
+/// contact shares its room with that contact, as in 0.15.3. The answer carries
+/// the host's proof, which the claimer checks with the pairing it holds.
+#[tokio::test]
+async fn kt2369_without_an_authenticator_a_join_code_shares_its_room_as_before() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_without_an_authenticator_a_join_code_shares_its_room_as_before",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let (cid, code, secret) = seed_contact_grants(&harness).await;
+    let guard = bridge();
+    let token = guard.value().to_owned();
+    let (status, invite) = harness
+        .send(req("POST", "/api/discussions/room-a/invite-peer", None).bearer(&token))
+        .await;
+    assert_eq!(invite["success"], true, "{status} {invite}");
+    let join = invite["data"]["token"].as_str().unwrap().to_owned();
+    let claim = kronn::api::disc_invite::ClaimByTokenRequest::signed(&join, &code, &secret);
+    let (status, claimed) = harness
+        .send(
+            req(
+                "POST",
+                "/api/disc/claim-by-token",
+                Some(serde_json::to_value(&claim).unwrap()),
+            )
+            .without_socket(),
+        )
+        .await;
+    assert_eq!(claimed["success"], true, "{status} {claimed}");
+    let answer: kronn::api::disc_invite::ClaimByTokenResponse =
+        serde_json::from_value(claimed["data"].clone()).unwrap();
+    assert!(answer.found, "{claimed}");
+    assert!(
+        kronn::core::peer_links::answer_holds(
+            Some(&kronn::db::contacts::hash_secret(&secret)),
+            kronn::core::peer_links::CLAIM_ROUTE,
+            &claim.nonce,
+            &answer.digest(),
+            &answer.proof,
+        ),
+        "the host's answer carries no proof the claimer can check: {claimed}"
+    );
+    let members = harness
+        .state
+        .db
+        .with_conn(|conn| {
+            Ok(kronn::db::discussions::get_discussion(conn, "room-a")?
+                .unwrap()
+                .shared_with)
+        })
+        .await
+        .unwrap();
+    assert_eq!(members, vec![cid], "the join code did not share its room");
+}
+
+/// Review round 3c (item 3, R2-S1) — adding a contact reaches it first with a
+/// request that grants nothing: an unreachable peer is refused before the
+/// code is asked, and that code still serves the next grant.
+#[tokio::test]
+async fn kt2370_an_unreachable_peer_spends_no_code() {
+    if crate::own_process::delegated(module_path!(), "kt2370_an_unreachable_peer_spends_no_code") {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    let code = harness.codes[0].clone();
+    let pairing = format!("kronn:Peer@127.0.0.1:1#{}", "ab".repeat(32));
+    let (status, added) = harness
+        .send(
+            req(
+                "POST",
+                "/api/contacts",
+                Some(json!({ "invite_code": pairing })),
+            )
+            .code(&code),
+        )
+        .await;
+    assert_eq!(
+        added["error_code"], "contact_peer_unreachable",
+        "{status} {added}"
+    );
+    let (status, again) = harness
+        .send(req("POST", "/api/contacts/pairing-offer", Some(json!({}))).code(&code))
+        .await;
+    assert_eq!(
+        again["success"], true,
+        "the refused add spent the code: {status} {again}"
+    );
+}
+
+/// Review round 3c (item 7) — a chat with a contact is one call that asks for
+/// the code before it writes anything: refused, or asked by an agent, it
+/// leaves no discussion; given the code, one discussion, already shared with
+/// the contact, with no agent.
+#[tokio::test]
+async fn kt2371_a_chat_is_created_already_shared_once_the_code_is_given() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2371_a_chat_is_created_already_shared_once_the_code_is_given",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    let count = || {
+        let state = harness.state.clone();
+        async move {
+            state
+                .db
+                .with_conn(|conn| {
+                    Ok(
+                        conn.query_row("SELECT COUNT(*) FROM discussions", [], |row| {
+                            row.get::<_, i64>(0)
+                        })?,
+                    )
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let before = count().await;
+    let (status, asked) = harness
+        .send(req("POST", "/api/contacts/c-mallory/chat", None))
+        .await;
+    assert!(asks(status, &asked), "{status} {asked}");
+    let (status, unknown) = harness
+        .send(req("POST", "/api/contacts/ghost/chat", None).code(&harness.codes[0]))
+        .await;
+    assert_eq!(unknown["success"], false, "{status} {unknown}");
+    assert_eq!(unknown["error_code"], "contact_not_found", "{unknown}");
+    let guard = bridge();
+    let token = guard.value().to_owned();
+    let (status, by_agent) = harness
+        .send(
+            req("POST", "/api/contacts/c-mallory/chat", None)
+                .bearer(&token)
+                .code(&harness.codes[1]),
+        )
+        .await;
+    assert_eq!(status, 403, "{by_agent}");
+    assert_eq!(count().await, before, "a refused chat left a discussion");
+
+    let (status, created) = harness
+        .send(req("POST", "/api/contacts/c-mallory/chat", None).code(&harness.codes[0]))
+        .await;
+    assert_eq!(
+        created["success"], true,
+        "the code was spent: {status} {created}"
+    );
+    let id = created["data"].as_str().unwrap().to_owned();
+    assert_eq!(count().await, before + 1);
+    let (title, members, no_agent, shared) = harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT title, shared_with_json, no_agent, shared_id IS NOT NULL
+                 FROM discussions WHERE id = ?1",
+                [&id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, bool>(2)?,
+                        row.get::<_, bool>(3)?,
+                    ))
+                },
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(title.ends_with(" — Mallory"), "{title}");
+    assert_eq!(members, r#"["c-mallory"]"#);
+    assert!(no_agent && shared);
+}
+
+/// KT-2410 (review round 5, S2) — « Chat » reopens the chat Kronn 0.15.3 made
+/// with the contact button, with no code, and opens it for a contact to
+/// re-pair too. With no chat yet, a contact to re-pair is told what to do,
+/// and no code is asked.
+#[tokio::test]
+async fn kt2410_an_existing_chat_opens_with_no_code_even_for_a_contact_to_re_pair() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2410_an_existing_chat_opens_with_no_code_even_for_a_contact_to_re_pair",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            // No agent, an ordinary shared id, Mallory its only member: there
+            // when the upgrade ran, which lists it once.
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, participants_json,
+                 created_at, updated_at, message_count, workspace_mode, no_agent,
+                 shared_id, shared_with_json)
+                 VALUES ('d-old-chat', 'Chat — Mallory', 'ClaudeCode', 'fr', '[]',
+                 datetime('now'), datetime('now'), 0, 'Direct', 1,
+                 '9d1c7c52-2f0e-4c39-9d43-3f1a2b8e6c10', '[\"c-mallory\"]')",
+                [],
+            )?;
+            conn.execute(
+                "DELETE FROM _migrations WHERE name = '328_legacy_contact_chats'",
+                [],
+            )?;
+            kronn::db::migrations::run(conn)?;
+            let now = chrono::Utc::now();
+            kronn::db::contacts::insert_contact(
+                conn,
+                &kronn::models::Contact {
+                    id: "c-zoe".into(),
+                    pseudo: "Zoe".into(),
+                    avatar_email: None,
+                    kronn_url: "http://127.0.0.1:4998".into(),
+                    invite_code: "kronn:Zoe@127.0.0.1:4998".into(),
+                    status: "needs_repair".into(),
+                    created_at: now,
+                    updated_at: now,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, opened) = harness
+        .send(req("POST", "/api/contacts/c-mallory/chat", None))
+        .await;
+    assert_eq!(opened["data"], "d-old-chat", "{status} {opened}");
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            kronn::db::contacts::update_contact_status(conn, "c-mallory", "needs_repair")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, opened) = harness
+        .send(req("POST", "/api/contacts/c-mallory/chat", None))
+        .await;
+    assert_eq!(opened["data"], "d-old-chat", "{status} {opened}");
+    let (status, refused) = harness
+        .send(req("POST", "/api/contacts/c-zoe/chat", None))
+        .await;
+    assert!(!asks(status, &refused), "{status} {refused}");
+    assert_eq!(refused["error_code"], "contact_needs_repair", "{refused}");
+    assert_eq!(refused["error_params"]["contact"], "Zoe", "{refused}");
+}
+
+/// KT-2410 — losing the contact while the confirmation is open must not
+/// create a discussion or tell the caller that pairing failed.
+#[tokio::test]
+async fn a_contact_removed_during_chat_confirmation_is_not_found() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_contact_removed_during_chat_confirmation_is_not_found",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    let state = &harness.state;
+    let count = || {
+        state.db.with_conn(|conn| {
+            Ok(
+                conn.query_row("SELECT COUNT(*) FROM discussions", [], |row| {
+                    row.get::<_, i64>(0)
+                })?,
+            )
+        })
+    };
+    let before = count().await.unwrap();
+    let result = kronn::api::contacts::start_chat_checked(state, "c-mallory".into(), async {
+        let deleted = state
+            .db
+            .with_conn(|conn| kronn::db::contacts::delete_contact(conn, "c-mallory"))
+            .await
+            .unwrap();
+        assert!(deleted);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(!result.success);
+    assert_eq!(result.error_code.as_deref(), Some("contact_not_found"));
+    assert_eq!(count().await.unwrap(), before);
 }

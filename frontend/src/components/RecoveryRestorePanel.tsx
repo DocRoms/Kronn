@@ -10,6 +10,7 @@ import type { ToastFn } from '../hooks/useToast';
 import { KeyRound } from 'lucide-react';
 import { Button } from './ui/Button';
 import { usePlural } from './settings/usePlural';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 interface RecoveryRestorePanelProps {
   toast: ToastFn;
@@ -55,6 +56,9 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
         const res = await configApi.reencryptImported(passphrase, code.trim() || undefined);
         // Rows put back from locked-secrets files count too.
         toast(tp('mcp.recovery.reencrypted', res.rewritten + (res.restored_from_files ?? 0)), 'success');
+        // KT-2355 — made readable, but no program can receive their env: named, not approved.
+        const invalid = res.invalid_env ?? [];
+        if (invalid.length > 0) toast(tp('mcp.recovery.invalidEnv', invalid.length, invalid.join(' · ')), 'error');
         const waiting = lockedFileRows - (res.restored_from_files ?? 0);
         if (lockedFileRows > 0 && waiting > 0) toast(tp('mcp.recovery.stillWaiting', waiting), 'error');
       } else {
@@ -68,7 +72,7 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
     } catch (e) {
       // Backend messages are precise here (wrong passphrase / wrong instance /
       // no recovery data) — surface them verbatim.
-      toast(e instanceof Error ? e.message : String(e), 'error');
+      if (!isStrongDeclined(e)) toast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       setBusy(false);
     }

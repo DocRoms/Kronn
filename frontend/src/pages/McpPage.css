@@ -2,7 +2,8 @@
 
 .mcp-page {
   display: flex;
-  height: calc(100vh - 56px);
+  /* KT-2394 — under the bar, as tall as it publishes on every screen. */
+  height: calc(100vh - var(--app-bar-h, 56px));
   min-height: 0;
   margin:
     calc(-1 * var(--dash-main-padding-block))
@@ -122,9 +123,10 @@
 }
 
 /* ── Add MCP panel ──────────────────────────────────────── */
+/* KT-2398 — under the bar as tall as it publishes: the phone's second row of tabs stays uncovered. */
 .mcp-add-modal-backdrop {
   position: fixed;
-  inset: 56px 0 0;
+  inset: var(--app-bar-h, 56px) 0 0;
   z-index: var(--kr-z-modal);
   display: grid;
   place-items: center;
@@ -167,7 +169,7 @@
 
   .mcp-add-modal {
     width: 100%;
-    max-height: calc(100dvh - 56px);
+    max-height: calc(100dvh - var(--app-bar-h, 56px));
     border-right: 0;
     border-bottom: 0;
     border-left: 0;
@@ -522,11 +524,10 @@
 /* ── Installed plugins collection ───────────────────────── */
 .mcp-plugin-shell {
   height: 100%;
-  min-height: 440px;
+  min-height: 0;
   flex: 1 1 auto;
   overflow: hidden;
 }
-
 
 .mcp-installed-card {
   position: relative;
@@ -733,6 +734,27 @@
 .mcp-scope-orphan-warning button { flex: 0 0 auto; padding: 5px 8px; border: 1px solid currentColor; border-radius: var(--kr-r-sm); background: transparent; color: inherit; cursor: pointer; }
 .mcp-scope-orphan-warning button:hover { background: rgba(var(--kr-warning-rgb), 0.12); }
 
+/* KT-2333 — a program the picked plugin starts is absent from this machine. */
+.mcp-runtime-missing {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kr-sp-3);
+  padding: var(--kr-sp-4);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.35);
+  border-radius: var(--kr-r-md);
+  background: rgba(var(--kr-warning-rgb), 0.08);
+  color: var(--kr-warning);
+  font-size: var(--kr-fs-sm);
+}
+
+.mcp-runtime-missing > svg { flex: 0 0 auto; margin-top: 2px; }
+.mcp-runtime-missing > span { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: var(--kr-sp-1); }
+.mcp-runtime-missing strong { color: var(--kr-text-primary); }
+.mcp-runtime-missing small { color: var(--kr-text-secondary); font-size: var(--kr-fs-xs); overflow-wrap: anywhere; }
+
+.mcp-add-actions { flex-wrap: wrap; }
+.mcp-add-scope-required { color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
+
 /* KT-1524 — the provider refuses this connection's token. */
 .mcp-token-refused {
   display: flex;
@@ -866,6 +888,13 @@
   line-height: 1.5;
 }
 
+/* KT-2355 — a long description wraps in the header, never under its actions. */
+.ui-detail-header .ui-header-description > .mcp-detail-desc {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .mcp-detail-body {
   display: flex;
   flex-direction: column;
@@ -994,6 +1023,14 @@
 .mcp-access-card-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-used-access { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 3px; color: var(--kr-accent-ink); font-size: 9px; font-weight: 700; }
 .mcp-access-lane-empty { padding: var(--kr-sp-5); text-align: center; }
+/* KT-2355 — launches to approve: one row across the lanes, warning-toned. */
+.mcp-approve-lane { grid-column: 1 / -1; border-color: rgba(var(--kr-warning-rgb), 0.35); }
+.mcp-approve-lane .mcp-access-label { border-color: rgba(var(--kr-warning-rgb), 0.35); color: var(--kr-warning); }
+.mcp-approve-lane .mcp-access-lane-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+/* KT-2355 — an env no program can receive: an error to correct, apart too. */
+.mcp-fix-lane { grid-column: 1 / -1; border-color: rgba(var(--kr-danger-rgb), 0.35); }
+.mcp-fix-lane .mcp-access-label { border-color: rgba(var(--kr-danger-rgb), 0.35); color: var(--kr-danger); }
+.mcp-fix-lane .mcp-access-lane-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
 @container mcp-overview (width < 640px) {
   .mcp-access-lanes { grid-template-columns: minmax(0, 1fr); }
 }

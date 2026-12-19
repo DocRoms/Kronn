@@ -39,6 +39,8 @@ import {
 } from '../lib/discussionRoutingPreferences';
 import { quoteMultilinePaste } from '../lib/quoteMultilinePaste';
 import { formatRelativeTime } from '../lib/relativeTime';
+import { messageShortLabel } from '../lib/discussionUiUtils';
+import { replyExcerpt as quoteOf } from '../lib/messageContent';
 import { discussions as discussionsApi, autoTriggersApi, config as configApi } from '../lib/api';
 import type { ExternalApiConnectionView } from '../lib/api';
 import { resolveCatalogTier, matchesCatalogSearch, catalogTargetSearchTerms } from '../lib/modelCatalogSelection';
@@ -88,6 +90,26 @@ import { ContextPicker } from './ContextPicker';
 
 /** Recommended for a debate, offered first and ticked when it opens. */
 const DEBATE_SKILL_IDS = ['token-saver', 'devils-advocate'];
+
+/** KT-2451 — a native agent is never run confined: not enabled, it says where to
+ *  enable it; enabled below Accès complet, it is refused. */
+function debateRestrictedText(
+  t: ChatInputProps['t'],
+  held: readonly AgentType[],
+  requiresEnable?: (type: AgentType) => boolean,
+  codexInContainer = false,
+): string {
+  const names = (agents: readonly AgentType[]) => agents.map(agent => AGENT_LABELS[agent] ?? agent).join(', ');
+  const disabled = held.filter(agent => isNativeAgent(agent) && requiresEnable?.(agent));
+  const refused = held.filter(agent => isNativeAgent(agent) && !disabled.includes(agent));
+  return [
+    disabled.length > 0 ? fullAccessRequiredText(t, names(disabled)) : '',
+    refused.length > 0 ? t('access.restricted.nativeRefused', names(refused)) : '',
+    held.some(agent => !isNativeAgent(agent)) ? t('access.restricted.debate') : '',
+    // KT-2451 — nothing holds Codex in a container, at any level.
+    codexInContainer ? t('access.restricted.codexContainer') : '',
+  ].filter(Boolean).join(' ');
+}
 
 let sttWorker: Worker | null = null;
 function getSttWorker(): Worker {
@@ -147,6 +169,10 @@ export interface ChatInputProps {
   onWorktreeErrorDismiss: () => void;
   onWorktreeRetry: () => void;
   isAgentRestricted: (type: AgentType) => boolean;
+  /** A native agent that runs only once enabled (KT-2103). */
+  requiresEnable?: (type: AgentType) => boolean;
+  /** KT-2451 — Codex below Accès complet in a container: nothing holds it. */
+  codexUnconfinedInContainer?: boolean;
   contextFiles?: ContextFile[];
   onUploadFiles?: (files: File[]) => void;
   onDeleteContextFile?: (fileId: string) => void;
@@ -203,6 +229,8 @@ export function ChatInput({
   onWorktreeErrorDismiss,
   onWorktreeRetry,
   isAgentRestricted,
+  requiresEnable,
+  codexUnconfinedInContainer = false,
   contextFiles = [],
   onUploadFiles,
   onDeleteContextFile,
@@ -298,8 +326,8 @@ export function ChatInput({
     return replyTarget.author_pseudo || t('disc.humanAuthor');
   }, [replyTarget, t]);
   const replyExcerpt = useMemo(
-    () => replyTarget?.content.replace(/\s+/g, ' ').trim().slice(0, 180) ?? '',
-    [replyTarget],
+    () => (replyTarget ? quoteOf(replyTarget, t) : ''),
+    [replyTarget, t],
   );
 
   useEffect(() => {
@@ -698,6 +726,7 @@ export function ChatInput({
   const setEditorPreview = useCallback((on: boolean) => editorControls.current?.setPreview(on), []);
   const toggleWritingHelp = useCallback(() => editorControls.current?.toggleHelp(), []);
   const [debateAgents, setDebateAgents] = useState<AgentType[]>([]);
+  const debateCodexUnconfined = codexUnconfinedInContainer && debateAgents.includes('Codex');
   const [debateRounds, setDebateRounds] = useState(2);
   const [debateSkillIds, setDebateSkillIds] = useState<string[]>(DEBATE_SKILL_IDS);
   const [debateDirectiveIds, setDebateDirectiveIds] = useState<string[]>([]);
@@ -1746,7 +1775,7 @@ export function ChatInput({
             <div className="disc-reply-composer-copy">
               <span>
                 {t('disc.replyingTo', replyAuthor)}
-                <code>#{replyTarget.id.slice(0, 8)}</code>
+                <code>{messageShortLabel(replyTarget.id)}</code>
               </span>
               <small>{replyExcerpt}</small>
             </div>
@@ -1775,7 +1804,7 @@ export function ChatInput({
                   than none, since the user would go looking for it. */}
               {partialPendingMessageId && (
                 <code className="disc-partial-pending-id">
-                  {' '}#{partialPendingMessageId.slice(0, 8)}
+                  {' '}{messageShortLabel(partialPendingMessageId)}
                 </code>
               )}
             </span>
@@ -2394,16 +2423,11 @@ export function ChatInput({
                   />
                 </div>
               )}
-              {debateAgents.some(a => isAgentRestricted(a)) && (
+              {(debateAgents.some(a => isAgentRestricted(a)) || debateCodexUnconfined) && (
                 <div className="disc-restricted-warn" style={{ marginTop: 8, marginBottom: 0 }}>
                   <AlertTriangle size={10} className="text-warning flex-shrink-0" />
                   <span className="disc-restricted-warn-text">
-                    {debateAgents.some(a => isAgentRestricted(a) && isNativeAgent(a))
-                      ? fullAccessRequiredText(t, debateAgents
-                        .filter(a => isAgentRestricted(a) && isNativeAgent(a))
-                        .map(a => AGENT_LABELS[a] ?? a)
-                        .join(', '))
-                      : t('access.restricted.debate')}
+                    {debateRestrictedText(t, debateAgents.filter(a => isAgentRestricted(a)), requiresEnable, debateCodexUnconfined)}
                   </span>
                 </div>
               )}

@@ -363,7 +363,8 @@ async fn wake_one(state: &AppState, workflow: Workflow, mut run: WorkflowRun) ->
 pub struct WaitingLeaf {
     /// The run owning the Agent step.
     pub run: WorkflowRun,
-    /// Its workflow as saved, without the run's own agent choices.
+    /// The revision it executes (its pin, else the saved workflow), without
+    /// the run's own agent choices.
     pub workflow: Workflow,
     /// The refused step, with the run's agent choices applied.
     pub step: crate::models::WorkflowStep,
@@ -380,8 +381,13 @@ pub fn waiting_leaf(
         if pending_wait(&run).is_none() {
             anyhow::bail!("run {} is not waiting on a provider quota", run.id);
         }
-        let Some(workflow) = crate::db::workflows::get_workflow(conn, &run.workflow_id)? else {
-            anyhow::bail!("workflow {} no longer exists", run.workflow_id);
+        // A resume runs the pinned revision (KT-2517): its agents, not the ones saved since.
+        let workflow = match super::run_pins::pinned_workflow(conn, &run.id)? {
+            Some(pinned) => pinned,
+            None => match crate::db::workflows::get_workflow(conn, &run.workflow_id)? {
+                Some(saved) => saved,
+                None => anyhow::bail!("workflow {} no longer exists", run.workflow_id),
+            },
         };
         let waiting = run
             .step_results
@@ -468,9 +474,12 @@ impl QuotaProbe for AgentQuotaProbe {
         registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
         let attempt = async {
+            // A native runtime is held as its step is (KT-2451: OpenCode only at Full).
+            let access = crate::core::access_launch::native_step_access(agent, full_access);
             let process = crate::agents::runner::start_agent_with_config(
                 crate::agents::runner::AgentStartConfig {
                     full_access,
+                    access: access.as_ref(),
                     model_override: model,
                     ..crate::agents::runner::AgentStartConfig::new(
                         agent,

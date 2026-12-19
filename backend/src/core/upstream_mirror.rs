@@ -60,8 +60,12 @@ pub fn mirror_dir(data_dir: &Path, project_id: &str, url: &str) -> PathBuf {
 /// tips; an error when the default branch could not be fetched, never a tip
 /// left over from an earlier fetch.
 pub fn refresh(mirror: &Path, url: &str, branches: &[String]) -> Result<Vec<String>, String> {
-    if url.starts_with('-') || url.starts_with("ext::") {
-        return Err(format!("refusing remote url `{url}`"));
+    // The url is not quoted: a positional secret (`ext::helper TOKEN`) has no shape to mask.
+    if crate::core::redact::is_refused_remote_url(url) {
+        return Err(format!(
+            "refusing remote url {}: git would read it as an option or a command",
+            crate::core::redact::REFUSED_REMOTE_URL
+        ));
     }
     let _serial = FETCH_LOCK
         .lock()
@@ -236,7 +240,29 @@ fn fetch_into(mirror: &Path, url: &str, refspec: &str) -> Result<(), String> {
     if let Some(mut pipe) = child.stderr.take() {
         let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
     }
-    Err(format!("git fetch failed: {}", stderr.trim()))
+    // Git prints the url it resolved (`insteadOf`), which may hold a credential.
+    let resolved = resolved_remote_url(Some(mirror), url).unwrap_or_default();
+    let stderr = crate::core::redact::mask_remote_error(&[url, &resolved], stderr.trim());
+    Err(format!("git fetch failed: {stderr}"))
+}
+
+/// `url` as git reads it, its `insteadOf` rewrites applied: those of the repository
+/// `git_dir` and the user's, or the user's only. `None` when git cannot tell in time.
+pub fn resolved_remote_url(git_dir: Option<&Path>, url: &str) -> Option<String> {
+    // lane-git-allow: Kronn's own mirror, or outside any repository.
+    let mut command = crate::core::cmd::git_cmd();
+    if let Some(dir) = git_dir {
+        command.arg("--git-dir").arg(dir);
+    }
+    command
+        .args(["ls-remote", "--get-url", "--end-of-options", url])
+        .env("GIT_TERMINAL_PROMPT", "0");
+    match crate::core::cmd::run_bounded_output(&mut command, &[], FETCH_TIMEOUT) {
+        Ok(crate::core::cmd::BoundedOutput::Exited(output)) if output.status.success() => {
+            Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        }
+        _ => None,
+    }
 }
 
 fn tip_of(mirror: &Path, reference: &str) -> Result<String, String> {
@@ -452,6 +478,35 @@ mod tests {
         .unwrap();
         assert_eq!(tips.len(), 2, "{tips:?}");
         assert!(tips.contains(&release), "{tips:?}");
+    }
+
+    // KT-2280 — the mirror's own error quotes no credential of the remote, as configured
+    // or as git resolved it (`insteadOf`), so that every caller of `refresh` is safe.
+    #[test]
+    fn a_failed_fetch_quotes_no_credential_of_the_remote() {
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        let data = tempfile::tempdir().unwrap();
+        let mirror = mirror_dir(data.path(), "p", "u");
+        ensure_bare(&mirror).unwrap();
+        git(
+            &mirror,
+            &[
+                "config",
+                &format!("url.git://kronn:{SECRET}@127.0.0.1:1/.insteadOf"),
+                "mirror:",
+            ],
+        );
+        let mut failed = Vec::new();
+        for url in [
+            format!("git://kronn:SE#{SECRET}@127.0.0.1:1/r.git"),
+            "mirror:r.git".to_string(),
+        ] {
+            let error = refresh(&mirror, &url, &[]).unwrap_err();
+            if !error.contains("unable to look up") || error.contains(SECRET) {
+                failed.push(format!("{url}: {error}"));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     /// An unreachable remote gives no tip, even when the mirror already holds

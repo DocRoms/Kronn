@@ -52,6 +52,9 @@
   color: inherit;
   font-family: var(--kr-font-mono);
   font-size: var(--kr-type-sm);
+  /* KT-2343 — each character as typed: the font's contextual forms raise the
+     middle star of a masked value (`***`), which then reads `*\*\*`. */
+  font-variant-ligatures: none;
 }
 
 .kr-code-block .hljs-comment,

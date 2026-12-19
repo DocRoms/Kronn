@@ -78,6 +78,7 @@ fn group_of(repo: &std::path::Path, branch: &str, published_url: Option<String>)
             sha: tip_of(repo, branch),
             project_id: Some("proj-docs".into()),
             published_url,
+            published_sha: None,
         }],
         problem: None,
     }
@@ -97,6 +98,21 @@ fn a_branch_ahead_is_described_and_a_missing_or_empty_one_is_refused() {
     assert_eq!(missing.problem.as_deref(), Some("branch_missing"));
     let default = describe(&group_of(repo.path(), "main", None));
     assert_eq!(default.problem.as_deref(), Some("default_branch"));
+}
+
+#[test]
+fn a_repository_without_origin_is_not_offered_for_publication() {
+    let (repo, _origin) = repository_with_branch();
+    let group = group_of(repo.path(), "docs/kt-1", None);
+    git(repo.path(), &["remote", "rename", "origin", "upstream"]);
+    let described = describe(&group);
+    assert_eq!(described.problem.as_deref(), Some("no_origin"));
+    assert_eq!((described.commits_ahead, described.files_changed), (1, 1));
+    let refused = publish_one(&group, &described, "Room", false, &[]);
+    assert_eq!(refused.outcome, "refused");
+    assert_eq!(refused.detail, "no_origin");
+    git(repo.path(), &["remote", "rename", "upstream", "origin"]);
+    assert_eq!(describe(&group).problem, None);
 }
 
 #[test]
@@ -260,4 +276,217 @@ fn a_task_whose_commit_left_the_branch_stops_the_publication() {
     lost.sha = tip_of(repo.path(), "elsewhere");
     group.tasks.push(lost);
     assert_eq!(describe(&group).problem.as_deref(), Some("branch_moved"));
+}
+
+fn published(outcome: &str, request_url: Option<&str>, detail: &str) -> PublishResult {
+    PublishResult {
+        project_id: "project-1".into(),
+        project_name: "docs-api".into(),
+        branch: "docs/doc-42".into(),
+        outcome: outcome.into(),
+        request_url: request_url.map(str::to_owned),
+        detail: detail.into(),
+    }
+}
+
+#[test]
+fn a_result_line_puts_a_space_before_its_colon_in_french_only() {
+    let pushed = published("pushed_only", None, "unsupported_forge");
+    assert_eq!(
+        result_line(RoomLang::En, &pushed),
+        "- **docs-api** `docs/doc-42`: branch pushed; the forge is neither GitHub nor GitLab, open the PR there"
+    );
+    assert_eq!(
+        result_line(RoomLang::Fr, &pushed),
+        "- **docs-api** `docs/doc-42` : branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur cette forge"
+    );
+}
+
+#[test]
+fn a_french_room_reads_why_a_publication_failed_in_french() {
+    let (repo, _origin) = repository_with_branch();
+    let group = group_of(repo.path(), "docs/kt-1", None);
+    let described = describe(&group);
+    // Pushed, then no PR: the base is not a name Kronn passes to git.
+    let mut unopened = described.clone();
+    unopened.base = Some("main..x".into());
+    // Never pushed: the tip is not a commit id.
+    let mut unpushed = described.clone();
+    unpushed.tip = Some("abc".into());
+    for (described, code, fr, en) in [
+        (
+            &unopened,
+            "forge_failed",
+            "branche poussée, mais la PR n'a pas pu être ouverte",
+            "branch pushed, but the PR could not be opened",
+        ),
+        (
+            &unpushed,
+            "push_failed",
+            "échec : la branche n'a pas pu être poussée",
+            "failed: the branch could not be pushed",
+        ),
+    ] {
+        let failed = publish_one(&group, described, "Room", false, &[]);
+        assert_eq!(
+            (failed.outcome.as_str(), failed.detail.as_str()),
+            ("failed", code)
+        );
+        let (in_fr, in_en) = (
+            result_line(RoomLang::Fr, &failed),
+            result_line(RoomLang::En, &failed),
+        );
+        assert!(
+            in_fr.ends_with(fr) && in_en.ends_with(en),
+            "{in_fr}\n{in_en}"
+        );
+    }
+    // The remote turns the push down.
+    let missing = repo.path().join("missing-origin");
+    git(
+        repo.path(),
+        &["remote", "set-url", "origin", missing.to_str().unwrap()],
+    );
+    let refused = publish_one(&group, &described, "Room", false, &[]);
+    assert_eq!(refused.detail, "push_refused");
+    assert!(
+        result_line(RoomLang::Fr, &refused)
+            .ends_with("échec : le dépôt distant a refusé la branche, rien n'a été poussé"),
+        "{}",
+        result_line(RoomLang::Fr, &refused)
+    );
+}
+
+#[test]
+fn the_english_room_text_names_the_pr_as_the_card_does() {
+    let url = Some("https://github.com/o/docs-api/pull/7");
+    for outcome in ["opened", "already_open", "pushed_only", "refused", "failed"] {
+        let line = result_line(RoomLang::En, &published(outcome, url, "main"));
+        assert!(!line.to_lowercase().contains("request"), "{line}");
+        assert!(!line.contains(" :"), "{line}");
+    }
+    assert_eq!(
+        result_line(RoomLang::En, &published("opened", url, "main")),
+        "- **docs-api** `docs/doc-42`: PR opened against `main` — https://github.com/o/docs-api/pull/7"
+    );
+    assert_eq!(
+        card_heading(RoomLang::En),
+        "Ready to publish: one PR per repository"
+    );
+    assert_eq!(
+        card_heading(RoomLang::Fr),
+        "Prêt à publier : une PR par dépôt"
+    );
+}
+
+/// `repository_with_branch`'s repository as a GitHub one: its origin reads as
+/// github.com, on a host that never resolves, while its pushes still reach the
+/// local bare repository.
+fn on_github(repo: &std::path::Path, origin: &std::path::Path) {
+    let github = "https://github.com.invalid/o/docs.git";
+    git(repo, &["remote", "set-url", "origin", github]);
+    let rewrite = format!("url.{}.pushInsteadOf", origin.display());
+    git(repo, &["config", &rewrite, github]);
+}
+
+#[cfg(unix)]
+fn publish_with_forge(
+    group: &Group,
+    described: &PublicationRepository,
+    script: Option<&str>,
+) -> PublishResult {
+    let bin = tempfile::tempdir().unwrap();
+    let gh: Vec<(&str, &str)> = script.map(|script| ("gh", script)).into_iter().collect();
+    let path = crate::core::child_env::probe::path_with_git(bin.path(), &gh);
+    let home = group.repo.as_ref().unwrap().display().to_string();
+    crate::core::child_env::with_parent_env(&[("PATH", &path), ("HOME", &home)], || {
+        publish_one(group, described, "Room", false, &[])
+    })
+}
+
+#[cfg(unix)] // stands in a #!/bin/sh script for the gh CLI, made executable through unix mode bits
+#[test]
+fn a_room_reads_why_the_forge_opened_no_pr_in_its_language() {
+    let (repo, origin) = repository_with_branch();
+    on_github(repo.path(), origin.path());
+    let group = group_of(repo.path(), "docs/kt-1", None);
+    let described = describe(&group);
+    assert_eq!(
+        (described.provider.as_str(), described.problem.as_deref()),
+        ("github", None)
+    );
+    let refused = "echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1";
+    let broken = "echo 'unexpected end of JSON input' >&2; exit 1";
+    for (script, code, fr, en) in [
+        (
+            None,
+            "forge_cli_missing",
+            "gh (GitHub) ou glab (GitLab) n'est pas installé",
+            "gh (GitHub) or glab (GitLab) is not installed",
+        ),
+        (
+            Some(refused),
+            "forge_refused",
+            "la forge a refusé la PR",
+            "the forge refused the PR",
+        ),
+        (
+            Some(broken),
+            "forge_failed",
+            "la PR n'a pas pu être ouverte",
+            "the PR could not be opened",
+        ),
+    ] {
+        let result = publish_with_forge(&group, &described, script);
+        assert_eq!(
+            (result.outcome.as_str(), result.detail.as_str()),
+            ("failed", code)
+        );
+        for (lang, sentence) in [(RoomLang::Fr, fr), (RoomLang::En, en)] {
+            let line = result_line(lang, &result);
+            assert!(line.contains(sentence), "{line}");
+            for raw in ["Failed to run", "HTTP 403", "JSON", "could not open"] {
+                assert!(!line.contains(raw), "{line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_row_left_unpublished_reads_why_in_words() {
+    let codes = [
+        "unplaced",
+        "project_missing",
+        "worker_live",
+        "branch_missing",
+        "no_default_branch",
+        "default_branch",
+        "nothing_ahead",
+        "branch_moved",
+        "no_origin",
+        "not_listed",
+        "tip_changed",
+    ];
+    for lang in [RoomLang::Fr, RoomLang::En] {
+        let lines: HashSet<String> = codes
+            .iter()
+            .map(|code| {
+                let line = result_line(lang, &published("refused", None, code));
+                assert!(!line.contains(code), "{line}");
+                line
+            })
+            .collect();
+        // One sentence per code, never a shared fallback.
+        assert_eq!(lines.len(), codes.len(), "{lines:?}");
+    }
+    // A repository the publication no longer lists has no name to show.
+    let mut unnamed = published("refused", None, "not_listed");
+    unnamed.project_name.clear();
+    for (lang, name) in [
+        (RoomLang::Fr, "dépôt introuvable"),
+        (RoomLang::En, "repository not found"),
+    ] {
+        let line = result_line(lang, &unnamed);
+        assert!(line.starts_with(&format!("- **{name}**")), "{line}");
+    }
 }

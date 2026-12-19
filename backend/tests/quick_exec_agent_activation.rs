@@ -410,9 +410,9 @@ async fn under_trusted_without_a_vault_sandbox_a_static_agent_line_waits() {
 
 /// DoD 2 — the level-approved static line an agent wrote runs under the vault
 /// sandbox: it cannot read the installation key. Self-skips on a host that
-/// cannot apply a sandbox (or nests one, like a sandboxed worker lane). In
-/// practice it runs only on a Mac with `KRONN_TEST_REAL_SANDBOX=1`
-/// (`sandbox-exec`): the Ubuntu CI does not install `bwrap`, so it skips there.
+/// cannot apply a sandbox (or nests one, like a sandboxed worker lane), and
+/// fails there under `KRONN_TEST_REAL_SANDBOX=1`, which the Ubuntu CI sets
+/// after installing `bwrap` (KT-2274).
 #[tokio::test]
 #[serial]
 async fn a_level_approved_static_agent_line_cannot_read_the_data_dir() {
@@ -423,8 +423,8 @@ async fn a_level_approved_static_agent_line_cannot_read_the_data_dir() {
         return;
     }
     if let Err(reason) = kronn::core::trust_sandbox::host_sandbox() {
-        eprintln!("skipped: no sandbox can be applied here ({reason})");
-        return;
+        let missing = format!("no sandbox can be applied here ({reason})");
+        return kronn::core::cmd::skip_without_real_sandbox(&missing);
     }
     let fx = fixture().await;
     set_instance_level(&fx.db, kronn::models::TrustLevel::Trusted).await;

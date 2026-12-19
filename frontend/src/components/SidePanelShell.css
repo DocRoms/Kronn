@@ -8,6 +8,12 @@
   overflow: hidden;
 }
 
+/* KT-2327 — every side panel starts under the app's top bar (its height is
+   published as --app-bar-h, useAppBarHeight): it never covers the navigation. */
+.ui-overlay:has(> .side-panel-shell) {
+  top: var(--app-bar-h, 0px);
+}
+
 .ui-drawer.side-panel-shell {
   width: auto;
   min-width: var(--kr-overlay-w-sm);
@@ -187,6 +193,9 @@
   isolation: isolate;
   /* The panel's whole width beside the rail, or alone when there is none. */
   flex: 1 1 auto;
+  /* KT-2327 — the shell sets the view's width, so no content can widen the
+     drawer; a view that needs more room asks through --side-panel-view-w. */
+  width: var(--side-panel-view-w, var(--kr-panel-w));
   min-width: min(var(--kr-panel-w), calc(100vw - var(--side-panel-rail-w)));
   min-height: 0;
   display: flex;
@@ -194,7 +203,7 @@
   overflow: hidden;
 }
 
-/* A panel component keeps its own width (the Git code view widens it) but
+/* A panel component takes the body's width (its long lines wrap or scroll) and
    drops the chrome the shell now draws, and the placement a view takes when
    it stands alone on a narrow screen (KT-1884: the Files view was
    `position: absolute; inset: 0; z-index: modal` under 768px, over the whole
@@ -206,7 +215,9 @@
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
+  width: auto;
   max-width: calc(100vw - var(--side-panel-rail-w));
+  overflow-wrap: anywhere;
   border-left: 0;
   box-shadow: none;
 }

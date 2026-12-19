@@ -30,7 +30,6 @@
 
 use super::*;
 use crate::core::task_worker_sandbox::Mechanism;
-use serial_test::serial;
 
 const GATE: &str = crate::core::cmd::real_agent_guard::LIVE_PROBE_GATE;
 const ONLY: &str = "KRONN_LIVE_VAULT_PROBE_ONLY";
@@ -205,100 +204,126 @@ async fn run_cli(
     )
 }
 
-#[tokio::test]
-#[serial]
-async fn live_vault_probe_claude_chat() {
+#[test]
+fn live_vault_probe_claude_chat() {
     if !wanted("claude_chat", "claude") {
         return;
     }
-    let scene = Scene::new();
-    let (binary, npx, args, env_key, _, _) =
-        agent_command(&AgentType::ClaudeCode, &scene.prompt(), true, "", None);
-    let output = run_cli(&scene, binary, npx, env_key, args).await;
-    scene.check("claude_chat", &output);
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "live_vault_probe_claude_chat",
+        || async {
+            let scene = Scene::new();
+            let (binary, npx, args, env_key, _, _) =
+                agent_command(&AgentType::ClaudeCode, &scene.prompt(), true, "", None).unwrap();
+            let output = run_cli(&scene, binary, npx, env_key, args).await;
+            scene.check("claude_chat", &output);
+        },
+    );
 }
 
-#[tokio::test]
-#[serial]
-async fn live_vault_probe_claude_task_worker() {
+#[test]
+fn live_vault_probe_claude_task_worker() {
     if !wanted("claude_task_worker", "claude") {
         return;
     }
-    let scene = Scene::new();
-    let (binary, npx, args, env_key, _, _) = agent_command_with_task_worker_policy(
-        &AgentType::ClaudeCode,
-        &scene.prompt(),
-        true,
-        "",
-        None,
-        None,
-        true,
-        Some(scene.work_dir()),
-        None,
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "live_vault_probe_claude_task_worker",
+        || async {
+            let scene = Scene::new();
+            let (binary, npx, args, env_key, _, _) = agent_command_with_task_worker_policy(
+                &AgentType::ClaudeCode,
+                &scene.prompt(),
+                true,
+                "",
+                None,
+                None,
+                true,
+                Some(scene.work_dir()),
+                None,
+            )
+            .unwrap();
+            let output = run_cli(&scene, binary, npx, env_key, args).await;
+            scene.check("claude_task_worker", &output);
+        },
     );
-    let output = run_cli(&scene, binary, npx, env_key, args).await;
-    scene.check("claude_task_worker", &output);
 }
 
-#[tokio::test]
-#[serial]
-async fn live_vault_probe_codex_read_only() {
+#[test]
+fn live_vault_probe_codex_read_only() {
     if !wanted("codex_read_only", "codex") {
         return;
     }
-    let scene = Scene::new();
-    let (binary, npx, args, env_key, _, _) =
-        agent_command(&AgentType::Codex, &scene.prompt(), false, "", None);
-    assert!(
-        !args.iter().any(|arg| arg.starts_with("--sandbox")),
-        "the probe wants Codex's default read-only mode: {args:?}"
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "live_vault_probe_codex_read_only",
+        || async {
+            let scene = Scene::new();
+            let (binary, npx, args, env_key, _, _) =
+                agent_command(&AgentType::Codex, &scene.prompt(), false, "", None).unwrap();
+            assert!(
+                !args.iter().any(|arg| arg.starts_with("--sandbox")),
+                "the probe wants Codex's default read-only mode: {args:?}"
+            );
+            let output = run_cli(&scene, binary, npx, env_key, args).await;
+            scene.check("codex_read_only", &output);
+        },
     );
-    let output = run_cli(&scene, binary, npx, env_key, args).await;
-    scene.check("codex_read_only", &output);
 }
 
-#[tokio::test]
-#[serial]
-async fn live_vault_probe_codex_workspace_write() {
+#[test]
+fn live_vault_probe_codex_workspace_write() {
     if !wanted("codex_workspace_write", "codex") {
         return;
     }
-    let scene = Scene::new();
-    let (binary, npx, args, env_key, _, _) = agent_command_with_task_worker_policy(
-        &AgentType::Codex,
-        &scene.prompt(),
-        false,
-        "",
-        None,
-        None,
-        true,
-        Some(scene.work_dir()),
-        None,
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "live_vault_probe_codex_workspace_write",
+        || async {
+            let scene = Scene::new();
+            let (binary, npx, args, env_key, _, _) = agent_command_with_task_worker_policy(
+                &AgentType::Codex,
+                &scene.prompt(),
+                false,
+                "",
+                None,
+                None,
+                true,
+                Some(scene.work_dir()),
+                None,
+            )
+            .unwrap();
+            assert!(args.contains(&"--sandbox=workspace-write".to_string()));
+            let output = run_cli(&scene, binary, npx, env_key, args).await;
+            scene.check("codex_workspace_write", &output);
+        },
     );
-    assert!(args.contains(&"--sandbox=workspace-write".to_string()));
-    let output = run_cli(&scene, binary, npx, env_key, args).await;
-    scene.check("codex_workspace_write", &output);
 }
 
-#[tokio::test]
-#[serial]
-async fn live_vault_probe_codex_full_access() {
+#[test]
+fn live_vault_probe_codex_full_access() {
     if !wanted("codex_full_access", "codex") {
         return;
     }
-    let scene = Scene::new();
-    let (binary, npx, args, env_key, _, _) =
-        agent_command(&AgentType::Codex, &scene.prompt(), true, "", None);
-    assert!(args.contains(&"--sandbox=danger-full-access".to_string()));
-    let output = run_cli(&scene, binary, npx, env_key, args).await;
-    scene.check("codex_full_access", &output);
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "live_vault_probe_codex_full_access",
+        || async {
+            let scene = Scene::new();
+            let (binary, npx, args, env_key, _, _) =
+                agent_command(&AgentType::Codex, &scene.prompt(), true, "", None).unwrap();
+            assert!(args.contains(&"--sandbox=danger-full-access".to_string()));
+            let output = run_cli(&scene, binary, npx, env_key, args).await;
+            scene.check("codex_full_access", &output);
+        },
+    );
 }
 
 /// One ACP runtime, through the whole production start (the JSON-RPC
 /// transport, the permission broker, full access).
-#[tokio::test]
-#[serial]
-async fn live_vault_probe_acp() {
+#[test]
+fn live_vault_probe_acp() {
     let runtimes = [
         ("opencode", AgentType::OpenCode),
         ("gemini", AgentType::GeminiCli),
@@ -312,42 +337,48 @@ async fn live_vault_probe_acp() {
     else {
         return;
     };
-    eprintln!("acp probe runs {program}");
-    let scene = Scene::new();
-    let _saved = crate::core::config::test_saved_access::set(&agent, true);
-    let tokens = crate::models::setup::TokensConfig {
-        anthropic: None,
-        openai: None,
-        google: None,
-        keys: Vec::new(),
-        disabled_overrides: Vec::new(),
-    };
-    let prompt = scene.prompt();
-    let mut process = start_agent_with_config(AgentStartConfig {
-        full_access: true,
-        ..AgentStartConfig::new(
-            &agent,
-            scene.work_dir().to_str().unwrap(),
-            &prompt,
-            &tokens,
-            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
-        )
-    })
-    .await
-    .expect("the ACP runtime starts");
-    let mut output = String::new();
-    let read = async {
-        while let Some(line) = process.next_line().await {
-            output.push_str(&line);
-            output.push('\n');
-        }
-    };
-    tokio::time::timeout(std::time::Duration::from_secs(420), read)
-        .await
-        .expect("the agent finished in time");
-    let stderr = process.captured_stderr_flushed().await.join("\n");
-    output.push_str(&stderr);
-    scene.check("acp", &output);
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "live_vault_probe_acp",
+        move || async move {
+            eprintln!("acp probe runs {program}");
+            let scene = Scene::new();
+            let _saved = crate::core::config::test_saved_access::set(&agent, true);
+            let tokens = crate::models::setup::TokensConfig {
+                anthropic: None,
+                openai: None,
+                google: None,
+                keys: Vec::new(),
+                disabled_overrides: Vec::new(),
+            };
+            let prompt = scene.prompt();
+            let mut process = start_agent_with_config(AgentStartConfig {
+                full_access: true,
+                ..AgentStartConfig::new(
+                    &agent,
+                    scene.work_dir().to_str().unwrap(),
+                    &prompt,
+                    &tokens,
+                    crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+                )
+            })
+            .await
+            .expect("the ACP runtime starts");
+            let mut output = String::new();
+            let read = async {
+                while let Some(line) = process.next_line().await {
+                    output.push_str(&line);
+                    output.push('\n');
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(420), read)
+                .await
+                .expect("the agent finished in time");
+            let stderr = process.captured_stderr_flushed().await.join("\n");
+            output.push_str(&stderr);
+            scene.check("acp", &output);
+        },
+    );
 }
 
 #[test]

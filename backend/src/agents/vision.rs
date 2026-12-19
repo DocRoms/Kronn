@@ -78,7 +78,7 @@ pub struct ContextImages {
 }
 
 /// Whether a model accepts images, and how sure we are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ImageSupport {
     Supported,
     /// Positively reported as text-only.

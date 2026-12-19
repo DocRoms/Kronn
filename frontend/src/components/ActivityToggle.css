@@ -1,0 +1,33 @@
+.agent-working-details-toggle {
+  display: flex;
+  width: fit-content;
+  margin-inline-start: auto;
+  align-items: center;
+  gap: var(--kr-space-1);
+  min-height: var(--kr-control-h-sm);
+  padding: 0 var(--kr-space-1);
+  font-family: inherit;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--kr-radius-control);
+  cursor: pointer;
+}
+
+.agent-working-details-toggle:hover,
+.agent-working-details-toggle:focus-visible {
+  color: var(--kr-text-primary);
+  background-color: var(--kr-bg-hover);
+}
+
+.agent-working-details-toggle svg {
+  width: 1em;
+  height: 1em;
+}
+
+@media (pointer: coarse) {
+  .agent-working-details-toggle {
+    min-height: var(--kr-control-h-touch);
+  }
+}

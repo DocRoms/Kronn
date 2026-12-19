@@ -1,13 +1,11 @@
 import { useId, useMemo, useState } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { FileMarkdown } from './FileMarkdown';
 import { useT } from '../lib/I18nContext';
 import {
   CONTENT_MODES,
   contentModes,
   filesOn,
   isMarkdownContent,
-  splitFrontMatter,
   type ContentMode,
 } from '../lib/repositoryResourceContent';
 import type { ResourceRow } from '../lib/repositoryResourceRows';
@@ -16,32 +14,12 @@ import { DiffFiles } from './RepositoryResourceDiffView';
 
 type TextView = 'rendered' | 'source';
 
-const REMARK_PLUGINS = [remarkGfm];
-
-/** Kept outside the component so a re-render does not remount the Markdown.
- *  A skill's links and images point into its own folder, which this page cannot
- *  serve: only a web link is followed, and an image is reduced to its caption. */
-const MARKDOWN_COMPONENTS: Components = {
-  a: ({ href, children }) => (
-    href && /^https?:\/\//i.test(href)
-      ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-      : <span>{children}</span>
-  ),
-  img: ({ alt }) => <span>{alt}</span>,
-};
-
 /** One file's text: Markdown rendered without raw HTML (react-markdown, no
  *  `rehype-raw`), or the source as it is. Shared with the skill sheet of the
  *  Automation page, so a SKILL.md reads the same wherever it is opened. */
 export function FileText({ text, markdown }: { text: string; markdown: boolean }) {
   if (!markdown) return <pre className="rr-content-text" data-testid="content-source">{text}</pre>;
-  const { header, body } = splitFrontMatter(text);
-  return (
-    <div className="rr-markdown" data-testid="content-rendered">
-      {header !== null && <pre className="rr-code">{header}</pre>}
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
-    </div>
-  );
+  return <FileMarkdown text={text} />;
 }
 
 interface Props {

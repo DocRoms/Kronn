@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { config as configApi } from '../lib/api';
 import { userError } from '../lib/userError';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 interface P2pOffNoticeProps {
   contactCount: number;
@@ -27,7 +28,7 @@ export function P2pOffNotice({ contactCount, t }: P2pOffNoticeProps) {
         onClick={() => {
           configApi.setServerConfig({ p2p_enabled: true })
             .then(() => { setEnabled(true); setError(null); })
-            .catch(err => setError(userError(err)));
+            .catch(err => { if (!isStrongDeclined(err)) setError(userError(err)); });
         }}
       >
         {t('contacts.p2pEnable')}

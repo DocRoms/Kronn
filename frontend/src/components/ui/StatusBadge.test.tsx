@@ -12,6 +12,12 @@ import {
   composite, contrastRatio, cssRules, declarations, loadThemes, parseColor, resolveValue, SURFACE_TOKENS, themeColor,
 } from '../../styles/themeAudit';
 
+it('uses the compact variant only when requested', () => {
+  render(<><StatusBadge tone="info">Standard</StatusBadge><StatusBadge tone="info" size="sm">Compact</StatusBadge></>);
+  expect(screen.getByText('Standard').closest('.ui-status-badge')).not.toHaveAttribute('data-size', 'sm');
+  expect(screen.getByText('Compact').closest('.ui-status-badge')).toHaveAttribute('data-size', 'sm');
+});
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CSS = readFileSync(join(HERE, 'StatusBadge.css'), 'utf8');
 const THEMES = loadThemes(join(HERE, '..', '..'));

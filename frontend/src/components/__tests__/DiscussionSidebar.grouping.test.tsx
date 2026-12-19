@@ -828,6 +828,81 @@ describe('DiscussionSidebar — batch groups', () => {
   };
   const runMeta = () => document.querySelector(`${RUN} > .collection-section-header .collection-section-meta`) as HTMLElement;
 
+  const mixed = [mkDisc({ id: 'human', project_id: 'p1', title: 'Editorial conversation' }), ...batchDiscs];
+  const conversations = '[data-section-id="conversations::p1"]';
+  const executions = '[data-section-id="executions::p1"]';
+
+  it('puts conversations first and keeps finished executions under a separate closed sibling', async () => {
+    const { container } = render(<DiscussionSidebar {...baseProps} projects={projects} discussions={mixed} />);
+    const project = container.querySelector('[data-section-id="p1"]')!;
+    const chats = project.querySelector(conversations)!;
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+    const runs = project.querySelector(executions)!;
+    expect(chats).toHaveTextContent('Editorial conversation');
+    expect(chats.nextElementSibling).toBe(runs);
+    const toggle = runs.querySelector('button')!;
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(project.querySelector(RUN)).toBeNull();
+    fireEvent.click(toggle);
+    expect(runs.querySelector(RUN)).toBeInTheDocument();
+    expect(runs).not.toHaveTextContent('Editorial conversation');
+    fireEvent.click(toggle);
+    expect(project.querySelector(RUN)).toBeNull();
+  });
+
+  it.each([
+    { activeId: 'b1' },
+    { sendingMap: { b2: true } },
+    { openBatchRuns: new Set([runId]) },
+  ])('reveals the execution path for active, running and deep-linked batches (%#)', async overrides => {
+    const { container } = render(<DiscussionSidebar {...baseProps} {...overrides} projects={projects} discussions={mixed} />);
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+    const runs = container.querySelector(executions)!;
+    expect(runs.querySelector(RUN)).toHaveTextContent('EW-100 — agent A');
+    expect(container.querySelector(conversations)).toHaveTextContent('Editorial conversation');
+  });
+
+  const completedLinks: ExecutionDiscussionLink[] = ['worker1', 'worker2'].map(id => ({
+    execution_id: id, orchestration_run_id: 'orch', task_id: id, task_reference: id,
+    task_title: id, parent_discussion_id: 'human', sub_discussion_id: id, status: 'Done', dispatch_job_id: null,
+  }));
+  const withWorkers = [...mixed, ...completedLinks.map(link => mkDisc({
+    id: link.sub_discussion_id, title: link.task_title, project_id: 'p1',
+  }))];
+
+  it('folds completed delegated groups but keeps them reachable under their own conversation', async () => {
+    const { container } = render(<DiscussionSidebar {...baseProps} projects={projects} discussions={withWorkers} executionLinks={completedLinks} />);
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+    const chats = container.querySelector(conversations)!;
+    const toggle = chats.querySelector('[data-section-id="__exec_children__:human"] button')!;
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(chats.querySelectorAll(EXEC_CHILD_ROWS)).toHaveLength(2);
+    expect(chats.querySelector('.collection-section-count')).toHaveTextContent('3');
+  });
+
+  it('reveals the entire path to a delegated discussion inside a batch, exactly once', async () => {
+    const links = completedLinks.map(link => ({ ...link, parent_discussion_id: 'b1' }));
+    const { container } = render(<DiscussionSidebar {...baseProps} activeId="worker1" projects={projects}
+      discussions={withWorkers} executionLinks={links} collapsedGroups={new Set(['batch-only::run-123'])} />);
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+    expect(container.querySelector(executions)?.querySelector(RUN)).toHaveTextContent('worker1');
+    expect(container.querySelectorAll(EXEC_CHILD_ROWS)).toHaveLength(2);
+  });
+
+  it('keeps auto-opened execution chevrons usable, including for a live delegated task', async () => {
+    const links = completedLinks.map(link => ({ ...link, parent_discussion_id: 'b1' }));
+    const { container } = render(<DiscussionSidebar {...baseProps} projects={projects} discussions={withWorkers}
+      executionLinks={links} sendingMap={{ worker1: true }} />);
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+    for (const selector of [RUN, '[data-section-id="batch-only::run-123"]', executions]) {
+      const toggle = container.querySelector(`${selector} > .collection-section-header button`)!;
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    }
+  });
+
   it('renders a batch folder with a done status pastille', async () => {
     const summaries = [mkBatchSummary({
       run_id: runId,

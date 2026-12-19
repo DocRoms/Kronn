@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, GitCommitHorizontal, Loader2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
-import { userError } from '../lib/userError';
+import { localizedRefusal } from '../lib/userError';
 import { Button } from './ui/Button';
 import {
   commitFields,
@@ -97,7 +97,7 @@ export function ProjectCommitPolicySetting({ projectId, t }: Props) {
         showFields(commitSettingsOf(next));
       }
     } catch (e) {
-      setError(userError(e));
+      setError(localizedRefusal(e, t));
     } finally {
       setSaving(false);
     }

@@ -113,6 +113,16 @@ describe('ComfyUiCard (KT-1381)', () => {
     }));
   });
 
+  // KT-2325 — « value — Absent du catalogue chargé » was cut in the slot field.
+  it('marks a saved slot model ComfyUI no longer lists and explains it under the field', async () => {
+    status.mockResolvedValue(online({ image_model: 'gone-model.safetensors' }));
+    await act(async () => { render(<ComfyUiCard t={t} />); });
+    const image = await screen.findByTestId('comfyui-slot-image');
+    expect(image).toHaveValue('⚠ gone-model.safetensors');
+    expect(image).toHaveAccessibleDescription('modelCatalog.notInCatalogHint');
+    expect(screen.getByTestId('comfyui-slot-video')).not.toHaveAttribute('aria-describedby');
+  });
+
   it('tells the media surfaces to re-read the local source after a save', async () => {
     status.mockResolvedValue(online());
     setSlots.mockResolvedValue({ image_model: 'RealVisXL_V5.0_fp16.safetensors', video_model: null });

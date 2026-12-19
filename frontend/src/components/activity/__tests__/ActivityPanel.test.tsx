@@ -328,6 +328,19 @@ describe('ActivityPanel — three sections by urgency (KT-2247)', () => {
     expect(screen.getAllByRole('group', { name: 'Filtrer par catégorie' })).toHaveLength(1);
   });
 
+  it('words a paused schedule in the interface language (KT-2339)', () => {
+    renderPanel([row({
+      id: 'workflow_approvals:wf-2', type: 'workflow_paused', compartment: 'needs_decision', state: 'paused',
+      title: 'Nightly fan-out', detail: 'paused after 3 scheduled runs failed: sub_workflow_foreach_needs_worktree',
+      link: { target: 'workflow_review', id: 'wf-2' },
+    })]);
+    const item = screen.getByTestId('activity-row');
+    expect(item).toHaveTextContent('Workflow en pause');
+    expect(item).toHaveTextContent(/3 derniers runs/);
+    expect(item).toHaveTextContent(/worktree/);
+    expect(item).not.toHaveTextContent('scheduled runs failed');
+  });
+
   it('hides each section while it is empty', () => {
     renderPanel([RUN]);
     expect(sectionIds()).toEqual(['progress']);

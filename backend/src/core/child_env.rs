@@ -514,6 +514,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(any(test, feature = "test-support"))]
+struct ParentReset;
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for ParentReset {
+    fn drop(&mut self) {
+        PARENT_OVERRIDE.with(|cell| *cell.borrow_mut() = None);
+    }
+}
+
 /// Runs `body` as if the backend's environment were `parent` (this thread only).
 #[cfg(any(test, feature = "test-support"))]
 pub fn with_parent_env<T>(parent: &[(&str, &str)], body: impl FnOnce() -> T) -> T {
@@ -522,14 +532,27 @@ pub fn with_parent_env<T>(parent: &[(&str, &str)], body: impl FnOnce() -> T) -> 
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .collect();
     PARENT_OVERRIDE.with(|cell| *cell.borrow_mut() = Some(parent));
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            PARENT_OVERRIDE.with(|cell| *cell.borrow_mut() = None);
-        }
-    }
-    let _reset = Reset;
+    let _reset = ParentReset;
     body()
+}
+
+/// `tokio::task::spawn_blocking` for work that starts children: under
+/// [`with_parent_env`], the blocking thread builds them from the same parent.
+pub fn spawn_blocking<T, F>(work: F) -> tokio::task::JoinHandle<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    #[cfg(any(test, feature = "test-support"))]
+    let work = {
+        let parent = PARENT_OVERRIDE.with(|cell| cell.borrow().clone());
+        move || {
+            PARENT_OVERRIDE.with(|cell| *cell.borrow_mut() = parent);
+            let _reset = ParentReset;
+            work()
+        }
+    };
+    tokio::task::spawn_blocking(work)
 }
 
 fn parent_env() -> Vec<(OsString, OsString)> {
@@ -1175,6 +1198,24 @@ pub mod probe {
         assert!(warmed.success(), "{} did not run", script.display());
         std::fs::remove_file(&out).unwrap();
         out
+    }
+
+    /// A PATH holding git only, plus each `(name, script)` as a shell program
+    /// in `dir`: a forge CLI that answers as a test says.
+    #[cfg(unix)]
+    pub fn path_with_git(dir: &Path, programs: &[(&str, &str)]) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let git = std::env::split_paths(&super::var_os("PATH").unwrap_or_default())
+            .map(|folder| folder.join("git"))
+            .find(|path| path.is_file())
+            .expect("git on PATH");
+        std::os::unix::fs::symlink(git, dir.join("git")).unwrap();
+        for (name, script) in programs {
+            let program = dir.join(name);
+            std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        dir.display().to_string()
     }
 
     /// The environment a fake program recorded, by name.

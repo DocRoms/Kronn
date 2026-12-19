@@ -1,6 +1,8 @@
-import { useState, useRef, useEffect } from 'react';
-import type { McpOverview, McpDefinition } from '../../types/generated';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { mcps as mcpsApi } from '../../lib/api';
+import type { McpOverview, McpDefinition, McpMissingRuntime } from '../../types/generated';
 import { pluginKind, type PluginKind } from '../../lib/pluginKind';
+import { hasAgentScope } from './mcpPageHelpers';
 
 interface UseAddPluginRegistryStateArgs {
   mcpOverview: McpOverview;
@@ -24,7 +26,7 @@ export function useAddPluginRegistryState({ mcpOverview, mcpRegistry }: UseAddPl
   // filtered subset.
   const [addMcpKindFilter, setAddMcpKindFilter] = useState<'all' | PluginKind>('all');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [addMcpSelected, setAddMcpSelected] = useState<string | null>(null);
+  const [addMcpSelected, setAddMcpSelectedState] = useState<string | null>(null);
   const [addMcpLabel, setAddMcpLabel] = useState('');
   const [addMcpEnv, setAddMcpEnv] = useState<Record<string, string>>({});
   const [addMcpGlobal, setAddMcpGlobal] = useState(false);
@@ -32,18 +34,34 @@ export function useAddPluginRegistryState({ mcpOverview, mcpRegistry }: UseAddPl
   // all-projects/nothing binary). Keep the selection while all-projects is
   // enabled so switching modes never mutates a hidden project list.
   const [addMcpProjectIds, setAddMcpProjectIds] = useState<string[]>([]);
-  // KT-831 — "Général" (discussions without a project) can't be set at
-  // creation time (the backend always starts a new config at `true`), so
-  // this only becomes editable once `PluginScopeEditor` is driving an
-  // EXISTING config (the fiche, or the Custom API edit form). Defaults to
-  // `true` to mirror that backend default so an untouched edit stays a
-  // no-op instead of silently narrowing the scope.
-  const [addMcpIncludeGeneral, setAddMcpIncludeGeneral] = useState(true);
+  // Off by default: discussions without a project are a wider scope than the
+  // user ticked (KT-2333). The edit forms load the config's own value.
+  const [addMcpIncludeGeneral, setAddMcpIncludeGeneral] = useState(false);
   const [addMcpHostSync, setAddMcpHostSync] = useState(false);
+  // A scope is ticked for one plugin: picking another, or going back, starts
+  // from nothing again (KT-2333).
+  const setAddMcpSelected = useCallback((next: string | null) => {
+    setAddMcpSelectedState(next);
+    setAddMcpGlobal(false);
+    setAddMcpProjectIds([]);
+    setAddMcpIncludeGeneral(false);
+    setAddMcpHostSync(false);
+  }, []);
   const [addVisibleFields, setAddVisibleFields] = useState<Set<string>>(new Set());
   const addMcpRef = useRef<HTMLDivElement>(null);
   const addMcpTriggerRef = useRef<HTMLButtonElement>(null);
   const addMcpWasOpenRef = useRef(false);
+  const [missingRuntimes, setMissingRuntimes] = useState<McpMissingRuntime[]>([]);
+
+  // Read on each opening: the user may have installed a program meanwhile.
+  useEffect(() => {
+    if (!showAddMcp) return;
+    let live = true;
+    mcpsApi.missingRuntimes()
+      .then(list => { if (live) setMissingRuntimes(list); })
+      .catch(() => { if (live) setMissingRuntimes([]); });
+    return () => { live = false; };
+  }, [showAddMcp]);
 
   useEffect(() => {
     if (showAddMcp) {
@@ -76,6 +94,11 @@ export function useAddPluginRegistryState({ mcpOverview, mcpRegistry }: UseAddPl
     )
   );
   const selectedDef = mcpRegistry.find(m => m.id === addMcpSelected);
+  const selectedMissingTools = missingRuntimes.find(m => m.server_id === addMcpSelected)?.tools ?? [];
+  const addSupportsHostSync = !!selectedDef && pluginKind(selectedDef) !== 'api';
+  // Host sync alone is a choice too: the plugin then serves the local CLIs only.
+  const addScopeChosen = hasAgentScope(addMcpGlobal, addMcpIncludeGeneral, addMcpProjectIds)
+    || (addSupportsHostSync && addMcpHostSync);
   // Whether the pinned Custom API tile should be visible. Hide it when the
   // user searches for something that doesn't match "custom" / "api" so the
   // tile doesn't fight for attention when they're clearly looking for
@@ -95,6 +118,7 @@ export function useAddPluginRegistryState({ mcpOverview, mcpRegistry }: UseAddPl
     addMcpHostSync, setAddMcpHostSync, addVisibleFields, setAddVisibleFields,
     addMcpRef, addMcpTriggerRef,
 
-    configuredServerIds, availableRegistry, selectedDef, customApiVisible,
+    configuredServerIds, availableRegistry, selectedDef, selectedMissingTools, customApiVisible,
+    addSupportsHostSync, addScopeChosen,
   };
 }

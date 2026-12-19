@@ -18,6 +18,7 @@ vi.mock('../../lib/api', async () => {
 });
 import { render, fireEvent, act } from '@testing-library/react';
 import { DiscussionSidebar } from '../DiscussionSidebar';
+import { ApiRequestError } from '../../lib/apiRequestError';
 
 const noop = () => {};
 
@@ -100,6 +101,24 @@ describe('DiscussionSidebar — join by code', () => {
     await act(async () => { fireEvent.click(submit); });
 
     expect(toast).toHaveBeenCalledWith('invite token expired', 'error');
+  });
+
+  // KT-2369 — the host refused to share the room: a sentence in the
+  // interface's language, with what to do, never the host's English.
+  it('words a coded refusal in the interface language', async () => {
+    const toast = vi.fn();
+    const refused = new ApiRequestError(
+      'The host did not share this discussion with you',
+      'room_not_shared',
+      { success: false, data: null, error: 'The host did not share this discussion with you', error_code: 'room_not_shared' },
+    );
+    const onJoinByCode = vi.fn().mockRejectedValue(refused);
+    render(<DiscussionSidebar {...baseProps} toast={toast} onJoinByCode={onJoinByCode} />);
+
+    const submit = openJoinAndType('kr-join-unshared');
+    await act(async () => { fireEvent.click(submit); });
+
+    expect(toast).toHaveBeenCalledWith('refusal.roomNotShared', 'error');
   });
 
   it('hides the join button entirely when onJoinByCode is not provided', () => {

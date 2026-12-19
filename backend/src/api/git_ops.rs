@@ -1370,6 +1370,26 @@ fn git_in(repo_path: &Path, worker: bool) -> Result<std::process::Command, Strin
     crate::core::lane_git::git_keeping_owner_hooks(repo_path)
 }
 
+fn explicit_paths_change(repo_path: &Path, paths: &[&str], worker: bool) -> Result<bool, String> {
+    // Match commit --only: add can skip a moved gitlink under ignore=all.
+    // Compare the pointer without inspecting the submodule's working tree.
+    let output = git_in(repo_path, worker)?
+        .args([
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
+            "HEAD",
+            "--",
+        ])
+        .args(paths)
+        .bounded_output()
+        .map_err(|e| format!("Failed to run git diff: {e}"))?;
+    // With no HEAD yet (or an inconclusive diff), let commit decide.
+    Ok(output.status.code() != Some(0))
+}
+
 /// Whether git tracks exactly the file `relative` in `repo_path`, not a folder of
 /// files: a gone path then commits one deletion (KT-2400).
 pub fn is_one_tracked_file(repo_path: &Path, relative: &str) -> bool {
@@ -1446,7 +1466,12 @@ fn run_commit_command(
 
     if !commit_output.status.success() {
         let stderr = String::from_utf8_lossy(&commit_output.stderr);
-        return Err(format!("git commit failed: {}", stderr.trim()));
+        // Never stdout: it lists untracked files, credential names among them (KT-2419).
+        return Err(match (stderr.trim(), commit_output.status.code()) {
+            ("", Some(code)) => format!("git commit failed with exit code {code}"),
+            ("", None) => "git commit was stopped by a signal".to_string(),
+            (reason, _) => format!("git commit failed: {reason}"),
+        });
     }
 
     let hash_output = git_in(repo_path, hooks.is_some())?
@@ -1523,6 +1548,18 @@ fn commit_explicit_paths(
     let worker = hooks_policy.is_some();
     if stage_explicit_paths(repo_path, &clean_files, worker)? == 0 {
         return Err("No files could be staged".to_string());
+    }
+    // Git explains an empty commit on stdout only; an amend may only reword.
+    if !amend && !explicit_paths_change(repo_path, &clean_files, worker)? {
+        let named = clean_files
+            .iter()
+            .map(|file| format!("`{file}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "refused: nothing to commit in {}; no change in {named}",
+            repo_path.display()
+        ));
     }
 
     let policy = CommitPolicy::for_repo(repo_path);
@@ -1996,6 +2033,7 @@ pub fn run_git_push_branch_at(
         }
         None => None,
     };
+    let authenticated_url = authenticated.as_ref().map(|(url, _)| url.clone());
 
     let mut cmd = match authenticated {
         Some((url, token)) => authenticated_push_refspec(repo_path, &url, &refspec, token)?,
@@ -2021,25 +2059,52 @@ pub fn run_git_push_branch_at(
         }
     })?;
 
+    // KT-2280 — git prints the remote's url (« To <url> », an error, a hook's lines):
+    // each line reaches the panel with every credential of that url masked.
+    let mut urls = origin_urls(repo_path);
+    urls.extend(authenticated_url);
+    let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
+    let shown = |bytes: &[u8]| {
+        crate::core::redact::mask_remote_output(&urls, String::from_utf8_lossy(bytes).trim())
+    };
     if push_output.status.success() {
-        let stdout = String::from_utf8_lossy(&push_output.stdout);
-        let stderr = String::from_utf8_lossy(&push_output.stderr);
+        let stdout = shown(&push_output.stdout);
         let msg = if !stdout.trim().is_empty() {
-            stdout.trim().to_string()
+            stdout
         } else {
-            stderr.trim().to_string()
+            shown(&push_output.stderr)
         };
         Ok(GitPushResponse {
             success: true,
             message: msg,
         })
     } else {
-        let stderr = String::from_utf8_lossy(&push_output.stderr);
         Ok(GitPushResponse {
             success: false,
-            message: stderr.trim().to_string(),
+            message: shown(&push_output.stderr),
         })
     }
+}
+
+/// The urls a push to `origin` may print: the fetch url and the push url, each with
+/// its `insteadOf` / `pushInsteadOf` rewrites applied.
+fn origin_urls(repo_path: &Path) -> Vec<String> {
+    [
+        &["ls-remote", "--get-url", "--end-of-options", "origin"][..],
+        &["remote", "get-url", "--push", "origin"],
+    ]
+    .into_iter()
+    .filter_map(|args| {
+        let output = crate::core::lane_git::git(repo_path)
+            .ok()?
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(args)
+            .bounded_output()
+            .ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    })
+    .filter(|url| !url.is_empty())
+    .collect()
 }
 
 /// Validate a command against the allowlist before execution.
@@ -2486,6 +2551,51 @@ pub enum ForgeRequest {
     Unsupported { remote: String },
 }
 
+/// Why a branch's PR was not opened (KT-2353): the room words the kind in its
+/// language, the tool's own text stays in the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgeFailure {
+    /// `gh` or `glab` could not be started: not installed where Kronn looks.
+    Missing(String),
+    /// The forge turned the PR down: authentication or permissions.
+    Refused(String),
+    /// Anything else: a refused name, a stopped CLI, another forge error.
+    Failed(String),
+}
+
+impl ForgeFailure {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Missing(_) => "forge_cli_missing",
+            Self::Refused(_) => "forge_refused",
+            Self::Failed(_) => "forge_failed",
+        }
+    }
+
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Missing(text) | Self::Refused(text) | Self::Failed(text) => text,
+        }
+    }
+}
+
+/// gh exits 4 when it needs a login; both CLIs relay the API's 401 and 403.
+fn refused_by_forge(code: Option<i32>, stderr: &str) -> bool {
+    let stderr = stderr.to_lowercase();
+    code == Some(4)
+        || [
+            "auth login",
+            "authenticat",
+            "unauthorized",
+            "forbidden",
+            "permission",
+            "credentials",
+            "not accessible",
+        ]
+        .iter()
+        .any(|word| stderr.contains(word))
+}
+
 /// A forge CLI's or git's text as a room may read it: credentials in URLs and
 /// the values of the environment the command ran with are masked (KT-2353).
 pub fn scrub_command_text(text: &str, env: &[(String, String)]) -> String {
@@ -2537,9 +2647,9 @@ pub fn run_create_pr_for_branch(
     head: &str,
     draft: bool,
     github_env: &[(String, String)],
-) -> Result<ForgeRequest, String> {
-    crate::core::lane_git::check_branch_name(base)?;
-    crate::core::lane_git::check_branch_name(head)?;
+) -> Result<ForgeRequest, ForgeFailure> {
+    crate::core::lane_git::check_branch_name(base).map_err(ForgeFailure::Failed)?;
+    crate::core::lane_git::check_branch_name(head).map_err(ForgeFailure::Failed)?;
     let provider = detect_provider(repo_path);
     let remote = crate::core::lane_git::git_or_refuse(repo_path)
         .args(["remote", "get-url", "origin"])
@@ -2563,7 +2673,14 @@ pub fn run_create_pr_for_branch(
     let output = host_cli_command(program, repo_path, github_env)
         .args(args)
         .bounded_output_within(push_timeout())
-        .map_err(|e| forge_error(program, &e))?;
+        .map_err(|e| {
+            let text = forge_error(program, &e);
+            if e.kind() == std::io::ErrorKind::NotFound {
+                ForgeFailure::Missing(text)
+            } else {
+                ForgeFailure::Failed(text)
+            }
+        })?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     forget_pr_urls(repo_path);
@@ -2579,10 +2696,15 @@ pub fn run_create_pr_for_branch(
                 .or_else(|| request_of_branch(program, repo_path, head, github_env)),
         ));
     }
-    Err(format!(
+    let text = format!(
         "{program} could not open the request: {}",
         scrub_command_text(stderr.trim(), github_env)
-    ))
+    );
+    Err(if refused_by_forge(output.status.code(), &stderr) {
+        ForgeFailure::Refused(text)
+    } else {
+        ForgeFailure::Failed(text)
+    })
 }
 
 /// The URL of the open request whose source branch is `head`, asked to the

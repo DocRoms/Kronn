@@ -624,6 +624,27 @@ export function buildSandboxDocument(
       event.preventDefault();
       relayOpenLink(anchor.href);
     },true);
+    // A srcdoc frame resolves #links against the host URL. Handle the default
+    // locally after the Artifact's own handlers, even when the target is missing.
+    addEventListener('click',event=>{
+      if(event.defaultPrevented||event.button!==0||!(event.target instanceof Element))return;
+      const anchor=closest.call(event.target,'a[href]');
+      if(!anchor||anchor.hasAttribute('download'))return;
+      const target=(getAttribute.call(anchor,'target')||'').toLowerCase();
+      if(target&&target!=='_self')return;
+      const href=(getAttribute.call(anchor,'href')||'').trim();
+      if(!href.startsWith('#'))return;
+      event.preventDefault();
+      let id=href.slice(1);
+      try{id=decodeURIComponent(id);}catch(_error){}
+      const section=document.getElementById(id)||Array.from(document.getElementsByName(id)).find(el=>el.tagName==='A');
+      if(section){
+        section.focus({preventScroll:true});
+        section.scrollIntoView();
+      }else if(!id||id.toLowerCase()==='top'){
+        window.scrollTo(0,0);
+      }
+    });
     // A display preference for this Page, remembered by the host: one
     // allow-listed key, a boolean, after a live click.
     const prefKeys=${JSON.stringify(LIVE_PAGE_PREF_KEYS)};

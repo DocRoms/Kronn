@@ -47,10 +47,10 @@ with a resume hint, and `full_access` cannot override their worker policy.
 The common process launcher supplies delivery context and worktree-local
 temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
-[src: file: backend/src/agents/runner.rs:5828-5856#adapter_task_worker_args]
-[src: file: backend/src/agents/runner.rs:4171-4189#task_worker_route_policy]
-[src: file: backend/src/agents/runner.rs:5188#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:16200-16210#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:6060-6088#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:4317-4335#task_worker_route_policy]
+[src: file: backend/src/agents/runner.rs:5406#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:16539-16549#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -62,8 +62,8 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs:184-245#AdapterTurn]
 [src: file: backend/src/acp/adapter_process.rs:248-267#install]
 [src: file: backend/src/acp/adapter_process.rs:292-302#cancel]
-[src: file: backend/src/agents/runner.rs:6858-6874#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:6858-6868#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:7083-7107#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:7083-7101#acp_failure_diagnostic]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
 `--resume` of a deleted one fails the turn ("No conversation found with session
@@ -74,11 +74,11 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:13803-13806#claude_session_is_stored]
-[src: file: backend/src/agents/runner.rs:5885]
-[src: file: backend/src/agents/runner.rs:5989]
-[src: file: backend/src/api/discussions/streaming.rs:4851]
-[src: file: backend/src/agents/runner.rs:15670]
+[src: file: backend/src/agents/runner.rs:14179-14182#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:5887]
+[src: file: backend/src/agents/runner.rs:5991]
+[src: file: backend/src/api/discussions/streaming.rs:4862]
+[src: file: backend/src/agents/runner.rs:15678]
 [src: file: backend/src/acp/claude_adapter.rs:553]
 
 ## Packaged desktop bridge
@@ -92,7 +92,7 @@ The desktop resolves it through Tauri's resource directory and sets
 configured but missing executable fails closed instead of using a developer's
 source checkout. Docker and source development keep the existing script route.
 [src: file: desktop/src-tauri/src/main.rs:1207-1225#KRONN_INTERNAL_MCP_EXECUTABLE]
-[src: file: backend/src/agents/runner.rs:7207-7226#resolve_internal_mcp_command]
+[src: file: backend/src/agents/runner.rs:7515-7534#resolve_internal_mcp_command]
 
 The embedded backend exports its actual loopback port as `KRONN_BACKEND_URL`
 before starting agent dispatch and MCP configuration sync. Generated desktop
@@ -106,13 +106,13 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:14346-14397#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:14802-14853#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:11781-11791#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:11856-11866#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -130,13 +130,16 @@ to the displayed reply. Thought, tool-content and unknown labelled updates do
 not become answer text; tool and usage events still follow their own paths.
 Older runtimes with unlabelled content retain their compatibility path.
 An echo without an agent message therefore supplies no answer text.
-[src: file: backend/src/acp.rs:1619-1626#is_answer]
+[src: file: backend/src/acp.rs:1620-1627#is_answer]
 [ACP session updates](https://agentclientprotocol.com/protocol/v1/prompt-turn#session-updates)
 
 Native tool banners retain the reported tool name, a bounded redacted input
 excerpt, and the last observed status. ACP updates correlate by `toolCallId`,
 Codex exec items by `id`, and Claude stream snapshots by `tool_use_id`. Repeated
-calls with the same tool name remain separate. Completion is recorded only
+calls with the same tool name remain separate. A title change on one ID
+updates the same call. The elapsed time between the first running event and
+the first terminal event is saved on that call's System message when both
+events are present. Completion is recorded only
 when the runtime reports it; missing metadata remains `unknown` or
 `arguments not reported`. Command output, MCP results and file patch bodies
 are not copied into these records. The one thing read out of them is a list of
@@ -152,12 +155,14 @@ wrapper option value such as `xargs -I curl`). Input masking covers sensitive JS
 and the shared credential patterns before truncation; it is heuristic, not a
 guarantee that arbitrary user content is secret-free.
 [src: file: backend/src/agents/tool_trace.rs:10-24#MARKER]
-[src: file: backend/src/agents/tool_trace.rs:52-109#safe_excerpt]
-[src: file: backend/src/agents/tool_trace.rs:163-196#from_acp]
-[src: file: backend/src/agents/tool_trace.rs:198-262#from_codex]
-[src: file: backend/src/agents/tool_trace.rs:264-339#from_claude_line]
-[src: file: backend/src/agents/tool_trace.rs:341-380#collect]
-[src: file: backend/src/api/discussions/streaming.rs:938-986#lift_acp_tool_calls]
+[src: file: backend/src/agents/runner.rs:6548-6564#acp_call_marker]
+[src: file: backend/src/agents/tool_trace.rs:41-64#ToolCallTimer]
+[src: file: backend/src/agents/tool_trace.rs:82-139#safe_excerpt]
+[src: file: backend/src/agents/tool_trace.rs:194-227#from_acp]
+[src: file: backend/src/agents/tool_trace.rs:229-293#from_codex]
+[src: file: backend/src/agents/tool_trace.rs:295-370#from_claude_line]
+[src: file: backend/src/agents/tool_trace.rs:372-411#collect]
+[src: file: backend/src/api/discussions/streaming.rs:992-1040#lift_acp_tool_calls]
 
 Native ACP sessions receive Kronn's bridge even when no project is attached.
 The runtime reconstructs the reserved `kronn-internal` entry from its own
@@ -167,14 +172,13 @@ subject to that filter. A permission request for a runtime-registered Kronn
 tool may read or write with `full_access=false`, but must still identify the
 bound protocol session and an authorized server/tool. Missing or ambiguous
 identity remains refused; registration does not grant filesystem access.
-[src: file: backend/src/acp.rs:1693-1732#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1701-1740#native_session_mcp_servers]
 [src: file: backend/src/acp/permission_broker.rs:646-654#trusted_internal_call]
 
-A native agent's `disc_append` can carry its runtime session id without having
-joined the room as a CLI peer. Such a post does not implicitly queue another
-answer from the discussion's principal. An actual joined CLI may still hand
-the turn back, and explicit recipients keep their existing routing.
-[src: file: backend/src/api/disc_source.rs:829-841#route_joined_peer_turn]
+An untargeted `disc_append` from a native agent, a workflow step or a
+joined CLI records the message without starting a native reply. Mention an
+agent to hand off. A CLI alias addresses only that session.
+[src: file: backend/src/api/disc_source.rs:785-822#route_joined_peer_turn]
 
 Claude's SDK model catalogue is discovered independently of these execution
 toggles. It uses an initialization-only, no-prompt CLI process, not the ACP
@@ -185,8 +189,8 @@ When the adapter route is taken, the backend logs an `info`-level line
 (`"Starting shared ACP adapter session…"`) naming the agent and worker mode;
 the direct compatibility override is also logged. The actual route is visible
 in the logs without inspecting code.
-[src: file: backend/src/agents/runner.rs:5176-5180#acp_route]
-[src: file: backend/src/agents/runner.rs:5249-5256#AdaptedAcp]
+[src: file: backend/src/agents/runner.rs:5385-5389#acp_route]
+[src: file: backend/src/agents/runner.rs:5468-5475#AdaptedAcp]
 
 Every permission decision — live, for a native ACP agent's
 `session/request_permission`, or the adapters' static pre-session policy — is
@@ -204,9 +208,9 @@ passes with `--session-id` before the turn. A backend restart therefore
 re-seeds the adapter and resumes the same CLI conversation, but a different
 project path never reuses that identifier.
 [src: file: backend/src/db/acp_runtime_sessions.rs:7-13#SessionKey]
-[src: file: backend/src/agents/runner.rs:2932-2948#session_key]
-[src: file: backend/src/agents/runner.rs:2933-2942#persist]
-[src: file: backend/src/acp/codex_adapter.rs:585-589#NativeSessionId]
+[src: file: backend/src/agents/runner.rs:2963-2979#session_key]
+[src: file: backend/src/agents/runner.rs:2964-2973#persist]
+[src: file: backend/src/acp/codex_adapter.rs:752-758#NativeSessionId]
 
 ## Security model
 
@@ -222,7 +226,7 @@ project path never reuses that identifier.
   [src: file: backend/src/acp/permission_broker.rs:559-573#decide_tool_call_permission]
   [src: file: backend/src/acp/permission_broker.rs:868-895#session_policy]
   [src: file: backend/src/acp/claude_adapter.rs:429-431#claude_skip_permissions]
-  [src: file: backend/src/acp/codex_adapter.rs:502-513#codex_sandbox]
+  [src: file: backend/src/acp/codex_adapter.rs:164-176#codex_sandbox]
   A scoped live request must also match the bound ACP protocol session and
   identify either an authorized MCP server/tool or at least one path wholly
   contained by the canonical project root. Missing/malformed locations and
@@ -236,6 +240,53 @@ project path never reuses that identifier.
   templates and keeps a refusal from ending the turn. See
   [auditing with an ACP agent](../architecture/audit-acp-agents.md).
   [src: file: backend/src/acp/secret_files.rs:51-86#is_secret_file] [src: file: backend/src/acp/secret_files.rs:238-260#opencode_config_content]
+- **Host configuration.** Run the main instance from its primary checkout.
+  Kronn skips global MCP writes when the executable, working directory or
+  shared bridge belongs to a linked Git worktree. This also applies when
+  `KRONN_HOST_MCP_SYNC=1`. Project configuration still syncs.
+  [src: file: backend/src/core/mcp_scanner.rs:1085-1110]
+  [src: file: backend/src/core/mcp_scanner.rs:1125-1128#in_linked_checkout]
+  [src: file: backend/src/core/mcp_scanner.rs:3134-3162#sync_affected_projects]
+- **Codex project tools.** Full Access preapproves the tools of the MCP
+  servers admitted by the project broker on each turn, including resumes.
+  The sandbox flag alone cannot grant this permission. Workers and steps
+  with a declared tool list keep their own restrictions.
+  For a synced server, the project label and Codex key may differ. Kronn
+  checks both ownership records, the command, arguments and environment
+  before using the host key. Only the permission is passed on the command
+  line. Ambiguous names and mismatched credential entries get no such grant.
+  [src: file: backend/src/core/mcp_scanner.rs:7529-7610#synced_codex_project_keys]
+  [src: file: backend/src/acp/codex_adapter.rs:1531-1618#synced_project_tools_use_the_codex_key_without_exposing_credentials]
+  [src: file: backend/src/acp/codex_adapter.rs:283-424#codex_project_mcp_override]
+  [src: file: backend/src/acp/codex_adapter.rs:592-619]
+- **New discussions.** The opening form shows the inherited level and
+  any selected agent with a different default. An explicit selection applies
+  only to the new room. The first dispatch waits for the server to accept it,
+  including confirmation of an increase. Cancellation or refusal leaves the
+  saved message without launching an agent.
+  [src: file: frontend/src/components/NewDiscussionForm.tsx:1380-1408#new-disc-access]
+  [src: file: frontend/src/components/AccessLevel.tsx:400-426#NewRoomAccessGate]
+  [src: file: frontend/src/pages/DiscussionsPage.tsx:2597-2625#launchNewDiscussion]
+- **Activity per response.** Live logs belong to the stream that started
+  them. Saved calls link to their agent message. For older traces linked to a
+  user prompt, the history attaches them only when that prompt has one
+  response. Unattributed calls remain in a separate disclosure. An MCP call
+  can finish while the service it contacted rejected the request.
+  [src: file: backend/src/api/discussions/streaming.rs:7600-7627#saved_tool_call]
+  [src: file: frontend/src/lib/discussionMessageGrouping.ts:54-112#groupMessagesWithToolFold]
+  [src: file: frontend/src/components/ToolCallsGroup.tsx:52-93#ToolCallsGroup]
+  [src: file: frontend/src/hooks/useTurnLogs.ts:7-29#useTurnLogs]
+- **Restricted Codex discussions.** When Codex reports that interactive
+  approval is unavailable, Kronn offers a decision in the discussion.
+  Approval lets Codex call that tool with any arguments for this discussion
+  and starts a new turn. Refusal leaves the tool restricted and starts no turn.
+  The grant is bound to the workspace, server name, command, arguments and
+  tool. A different launch needs a new grant. The shared Codex configuration
+  stays unchanged. The compatibility CLI route has no discussion cards.
+  [src: file: backend/src/acp/codex_adapter.rs:218-250#overrides]
+  [src: file: backend/src/acp/codex_adapter.rs:264-281#approval_denied]
+  [src: file: backend/src/api/discussion_questions.rs:216-294#access_answer]
+  [src: file: backend/src/db/discussion_questions.rs:2153-2189]
 - **Filesystem / terminal:** Kronn has not bound a scoped executor for
   `fs/*`/`terminal/*` yet. Every such request — from any agent — gets a
   spec-correct JSON-RPC error (`-32001` "capability not granted"), never a
@@ -245,16 +296,15 @@ project path never reuses that identifier.
   server name never authorizes caller-supplied replacement commands or
   arguments. Entries carrying credential-like arguments are dropped wholesale,
   and so are entries carrying literal `env` values for every adapter except
-  Claude. Native ACP agents receive only the remaining command declarations. Codex receives a complete `mcp_servers={...}` override, so
-  its global multi-project configuration cannot bleed into this discussion;
+  Claude. Native ACP agents receive only the remaining command declarations. Codex merges the per-turn `mcp_servers` table into its host settings.
+  Kronn limits its approvals to verified project entries, and
   the trusted `kronn-internal` bridge forwards only a fixed list of env-var
   names. Claude freezes a safe inline snapshot of the project entries the broker
   authorized, each kept or left out on its own (KT-1003), and carries an
   entry's `env` values as `${KRONN_MCP_…}` references resolved from its own
   process environment. An absent or malformed registry contributes no project
   servers. Kronn adds its own trusted internal bridge, so a project-less
-  discussion can still use room tools without falling back to the account's
-  global MCP servers. The CLI cannot reload a replacement file after
+  discussion can still use room tools. The CLI cannot reload a replacement file after
   authorization. Worker registries
   remain separately narrowed to the internal bridge. Prompts are written on
   stdin for both adapters, never argv. Secret
@@ -305,9 +355,9 @@ project path never reuses that identifier.
   injection without putting values in adapter argv/payloads yet, so they omit
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
-  [src: file: backend/src/agents/runner.rs:6939-7012#acp_project_mcp_servers]
+  [src: file: backend/src/agents/runner.rs:7236-7309#acp_project_mcp_servers]
   [src: file: backend/src/acp/claude_adapter.rs:182-307#initialize]
-  [src: file: backend/src/acp/codex_adapter.rs:139-245#codex_project_mcp_override]
+  [src: file: backend/src/acp/codex_adapter.rs:283-424#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
   is a limit of Kronn's current event mapping, not a claim that the protocol
   prohibits cost metadata. The separate global spend report reads local
@@ -320,13 +370,13 @@ project path never reuses that identifier.
   `codex exec resume --help` though present on `codex exec` — and does not keep
   the first turn's mode, so a resumed Codex adapter turn passes the sandbox as
   a `sandbox_mode` config override instead.
-  [src: file: backend/src/acp/codex_adapter.rs:508-519#sandbox_mode]
+  [src: file: backend/src/acp/codex_adapter.rs:160-169#sandbox_mode]
 
 ## Declared tools of a workflow Agent step (KT-908)
 
 `agent_settings.tools` (`{cli: [...], kronn_internal: [...]}`) replaces what a
 workflow Agent step is launched with. Undeclared, the argv is unchanged.
-[src: file: backend/src/models/workflows.rs:2012-2023#StepTools]
+[src: file: backend/src/models/workflows.rs:2058-2069#StepTools]
 
 - Claude adapter: `--tools <cli list>` (empty string = no built-in tool),
   `--disable-slash-commands` (no skill listing), and an MCP config holding
@@ -336,15 +386,15 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:212-244#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:444-453#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:259-272#allowed_tools]
 - Codex adapter: the MCP override holds only `kronn-internal` with
   `enabled_tools`, or `mcp_servers={}`; `cli` is refused at save.
-  [src: file: backend/src/acp/codex_adapter.rs:139-168#codex_project_mcp_override]
-  [src: file: backend/src/models/workflows.rs:2022-2043#validate]
+  [src: file: backend/src/acp/codex_adapter.rs:283-313#codex_project_mcp_override]
+  [src: file: backend/src/models/workflows.rs:2070-2091#validate]
 - Native ACP agents: `session/new` offers only the narrowed bridge, or no
-  server. [src: file: backend/src/agents/runner.rs:6916-6937#declared_mcp_servers]
+  server. [src: file: backend/src/agents/runner.rs:7213-7234#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
   [src: file: backend/scripts/disc-introspection-mcp.py:6004-6019#_declared_step_tools]
   [src: file: backend/scripts/disc-introspection-mcp.py:6004-6019#_declared_step_tools]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6004-6013#_declared_step_tools]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6003-6012#_declared_step_tools]
 - The direct CLI fallback (`KRONN_ACP_ADAPTER_*=0`) refuses a declared step
   rather than launch it with every tool.
 
@@ -363,7 +413,7 @@ of a declared step shows no `ToolSearch` before relying on it.
   once, or Codex refuses the invalid TOML during bootstrap (exit 1). Other
   authorized project servers remain in the override; no global configuration
   change or MCP permission bypass is needed.
-  [src: file: backend/src/acp/codex_adapter.rs:139-245#codex_project_mcp_override]
+  [src: file: backend/src/acp/codex_adapter.rs:283-424#codex_project_mcp_override]
 
 - **"no verified production ACP command" / adapter never engages:** check the
   exact toggle name (`KRONN_ACP_ADAPTER_CODEX` / `KRONN_ACP_ADAPTER_CLAUDE`,

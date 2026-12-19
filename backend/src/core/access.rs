@@ -83,6 +83,9 @@ pub enum Reason {
     HostSandboxUnavailable,
     NativeNotConfinedBySystem,
     NativeNotEnabled,
+    /// KT-2451 — a native ACP agent below Accès complet: never launched, since
+    /// Kronn cannot confine its shell.
+    NativeFullLevelRequired,
     ReadPolicy,
     TaskWorkerPolicy,
     AuditPolicy,
@@ -105,6 +108,7 @@ impl Reason {
             Self::HostSandboxUnavailable => "host_sandbox_unavailable",
             Self::NativeNotConfinedBySystem => "native_not_confined_by_system",
             Self::NativeNotEnabled => "native_not_enabled",
+            Self::NativeFullLevelRequired => "native_full_level_required",
             Self::ReadPolicy => "read_policy",
             Self::TaskWorkerPolicy => "task_worker_policy",
             Self::AuditPolicy => "audit_policy",
@@ -210,6 +214,14 @@ impl AccessRecord {
             origin: origin.into(),
             reasons: Vec::new(),
         }
+    }
+
+    /// An HTTP turn whose tool executor was withheld, as [`effective_access`]
+    /// records tools that are off.
+    pub fn without_http_tools(mut self) -> Self {
+        self.confinement = Confinement::Restricted;
+        self.reasons.push(Reason::HttpToolsOff.code());
+        self
     }
 }
 
@@ -322,9 +334,9 @@ fn unconfined_root(project: &ProjectInput, every_project: bool) -> Option<Access
             Some(root(project, RootMode::Read, Some(Reason::HooksPathIsRoot)))
         }
         ProjectKind::Own => Some(root(project, RootMode::Own, None)),
-        // A read grant stays read at every level, as `edit_access` says; Accès
-        // complet opens the projects the room did not open.
-        ProjectKind::Opened(ScopeAccess::Read | ScopeAccess::Plan) => {
+        // Full project reach supersedes the saved grant for this decision.
+        // An unconfined runtime alone (e.g. a migrated switch) does not.
+        ProjectKind::Opened(ScopeAccess::Read | ScopeAccess::Plan) if !every_project => {
             Some(root(project, RootMode::Read, Some(Reason::ReadOnlyGrant)))
         }
         ProjectKind::Opened(_) => Some(root(project, RootMode::Write, None)),
@@ -378,6 +390,15 @@ pub fn effective_access(input: &AccessInput<'_>) -> EffectiveAccess {
             out.launchable = Err(Reason::NativeNotEnabled);
             out.reasons.push(Reason::NativeNotEnabled);
             out.confinement = Confinement::Broker;
+            return out;
+        }
+        let full = input.level == TrustLevel::Full && !input.read_policy;
+        if crate::agents::runner::runs_only_at_full_access(input.agent) && !full {
+            out.launchable = Err(Reason::NativeFullLevelRequired);
+            out.reasons = vec![Reason::NativeFullLevelRequired];
+            out.reasons
+                .extend(input.read_policy.then_some(Reason::ReadPolicy));
+            out.confinement = Confinement::Restricted;
             return out;
         }
     }
@@ -790,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn a_native_agent_runs_at_every_level_limited_by_the_broker() {
+    fn a_native_agent_runs_only_at_full_access() {
         let projects = [
             project("own", ProjectKind::Own, CheckoutState::Openable),
             project(
@@ -804,11 +825,14 @@ mod tests {
             for level in [TrustLevel::Standard, TrustLevel::Trusted] {
                 for host in [SANDBOX, DOCKER, BARE] {
                     let access = effective_access(&input(agent, level, host, &projects));
-                    assert_eq!(access.launchable, Ok(()));
-                    assert_eq!(access.confinement, Confinement::Broker);
-                    assert!(access.reasons.contains(&Reason::NativeNotConfinedBySystem));
-                    assert_eq!(mode_of(&access, "cd"), Some(RootMode::Write));
-                    assert_eq!(mode_of(&access, "no"), None);
+                    // KT-2451 — Kronn cannot confine its shell: only at Accès complet.
+                    assert_eq!(
+                        access.launchable,
+                        Err(Reason::NativeFullLevelRequired),
+                        "{agent:?}"
+                    );
+                    assert!(access.roots.is_empty() && access.bridge_all.is_none());
+                    assert_ne!(access.confinement, Confinement::None);
                 }
             }
             let full = effective_access(&input(agent, TrustLevel::Full, SANDBOX, &projects));
@@ -897,6 +921,9 @@ mod tests {
                     let mut request = input(agent, level, SANDBOX, &projects);
                     request.launch = launch;
                     let access = effective_access(&request);
+                    if access.launchable == Err(Reason::NativeFullLevelRequired) {
+                        continue; // KT-2451 — a native agent below Full: never launched.
+                    }
                     assert_eq!(access.confinement, confinement);
                     assert!(access.reasons.contains(&reason));
                     assert!(!access.every_project);
@@ -931,7 +958,7 @@ mod tests {
 
     // KT-2103 — Accès complet writes every project: a read grant does not narrow it.
     #[test]
-    fn full_access_keeps_a_read_grant_read_and_writes_the_projects_not_opened() {
+    fn full_access_writes_read_plan_and_unopened_projects() {
         let projects = everything();
         let mut checked = 0;
         for agent in &AGENTS {
@@ -943,7 +970,7 @@ mod tests {
                 checked += 1;
                 for name in ["read", "plan"] {
                     let id = format!("{name}-{:?}", CheckoutState::Openable);
-                    assert_eq!(mode_of(&access, &id), Some(RootMode::Read), "{agent:?}");
+                    assert_eq!(mode_of(&access, &id), Some(RootMode::Write), "{agent:?}");
                 }
                 assert_eq!(
                     mode_of(&access, "closed"),
@@ -1038,10 +1065,10 @@ mod tests {
                 // And the reverse: a lowered agent in a Full room keeps the room's reach.
                 let mut request = input(agent, TrustLevel::Standard, host, &projects);
                 request.reach_level = TrustLevel::Full;
-                assert_eq!(
-                    effective_access(&request).bridge_all,
-                    Some(ScopeAccess::Plan)
-                );
+                let lowered = effective_access(&request);
+                if lowered.launchable.is_ok() {
+                    assert_eq!(lowered.bridge_all, Some(ScopeAccess::Plan));
+                }
             }
         }
     }
@@ -1086,7 +1113,10 @@ mod tests {
                             if agent == AgentType::ClaudeCode && host.in_container && !full {
                                 continue;
                             }
-                            let decided = edit_access(&agent, unconfined, access, checkout);
+                            // RoomReach uses Code for this turn at Full. An unconfined
+                            // container alone still passes the saved grant to edit_access.
+                            let turn_access = if full { ScopeAccess::Code } else { access };
+                            let decided = edit_access(&agent, unconfined, turn_access, checkout);
                             let out = effective_access(&input(&agent, level, host, &projects));
                             let edits = out.root(Some("p")).is_some_and(AccessRoot::edits);
                             assert_eq!(

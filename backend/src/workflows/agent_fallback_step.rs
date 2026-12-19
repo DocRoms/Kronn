@@ -275,9 +275,8 @@ fn claim_probe(key: &str, now: DateTime<Utc>) -> bool {
 }
 
 /// KT-2048 — before a step leaves its agent for a fallback, asks the agent on
-/// the step's own `model`, once per agent and model per re-check interval. An
-/// answer clears the agent's cooldown and `true` says the step can run as
-/// configured. Any other answer, or no right to ask, is `false`.
+/// the step's own model, at the level of the run it serves
+/// ([`probe_cooled_agent`]).
 pub async fn probe_cooled_start(
     state: &AppState,
     probe: &dyn QuotaProbe,
@@ -287,29 +286,59 @@ pub async fn probe_cooled_start(
     run_id: Option<&str>,
     now: DateTime<Utc>,
 ) -> bool {
-    let agent = step.agent.clone();
     let model = scope_model(step, agents);
+    probe_cooled_agent(
+        state,
+        probe,
+        agents,
+        &step.agent,
+        &model,
+        project_path,
+        unconfined_origin(run_id),
+        now,
+    )
+    .await
+}
+
+/// KT-2048, KT-2506 — before a workflow step or a room turn leaves `agent` for
+/// a fallback, asks the provider on `model`, the one the work runs on, at most
+/// once per agent and model per re-check interval, whoever asks. The probe runs
+/// at the level in force for `origin`, never above it. An answer clears the
+/// agent-wide cooldown and the one of `model` (another model's row stays), and
+/// `true` says the work stays on its agent. Any other answer, or no right to
+/// ask, is `false`.
+#[allow(clippy::too_many_arguments)]
+pub async fn probe_cooled_agent(
+    state: &AppState,
+    probe: &dyn QuotaProbe,
+    agents: &AgentsConfig,
+    agent: &AgentType,
+    model: &str,
+    project_path: &str,
+    origin: crate::db::trust::TrustOrigin,
+    now: DateTime<Utc>,
+) -> bool {
     if !claim_probe(&format!("{agent:?}|{model}"), now) {
         return false;
     }
-    let (tokens, switch_on) = {
-        let config = state.config.read().await;
-        (config.tokens.clone(), agents.full_access_for(&agent))
-    };
-    // The probe runs at the level of the run it serves, never unconfined.
-    let full_access = crate::core::access_launch::step_full_access(
-        Some(&state.db),
-        None,
-        run_id,
-        &agent,
-        switch_on,
-    )
-    .await;
-    let model_arg = (!model.is_empty()).then_some(model.as_str());
+    let tokens = state.config.read().await.tokens.clone();
+    let switch_on = agents.full_access_for(agent);
+    let probed = agent.clone();
+    let full_access = state
+        .db
+        .with_read_conn(move |conn| {
+            crate::core::access_launch::step_runs_unconfined(conn, &origin, &probed, switch_on)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!("the probe's access level is unreadable; it runs confined: {error}");
+            false
+        });
+    let model_arg = (!model.is_empty()).then_some(model);
     let registered = crate::agents::runner::RegisteredProjects::read(&state.db).await;
     let answer = probe
         .quota_is_back(
-            &agent,
+            agent,
             project_path,
             &tokens,
             full_access,
@@ -320,10 +349,13 @@ pub async fn probe_cooled_start(
     if answer != Some(true) {
         return false;
     }
-    let back = agent.clone();
+    let (back, model) = (agent.clone(), model.to_string());
     if let Err(error) = state
         .db
-        .with_conn(move |conn| fallback::clear_cooldown(conn, &back))
+        .with_conn(move |conn| {
+            fallback::clear_model_cooldown(conn, &back, "")?;
+            fallback::clear_model_cooldown(conn, &back, &model)
+        })
         .await
     {
         tracing::warn!("agent cooldown could not be cleared: {error}");

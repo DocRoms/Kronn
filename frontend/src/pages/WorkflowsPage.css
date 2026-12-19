@@ -3,7 +3,8 @@
 /* ── Unified Automation library shell ────────────────── */
 .automation-page {
   display: flex;
-  height: calc(100vh - 56px);
+  /* KT-2394 — under the bar, as tall as it publishes on every screen. */
+  height: calc(100vh - var(--app-bar-h, 56px));
   min-height: 0;
   margin:
     calc(-1 * var(--dash-main-padding-block))
@@ -19,7 +20,21 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--kr-sp-6);
+  /* KT-2325 — the end padding a footer pinned in this scroller covers. */
+  --automation-viewer-scroll-pad: var(--kr-sp-6);
   scrollbar-gutter: stable;
+}
+
+/* KT-2326 — an empty type's section in the sidebar: what is missing, and its create action. */
+.automation-section-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kr-sp-2) var(--kr-sp-4);
+  padding: var(--kr-sp-2) var(--kr-space-2) var(--kr-sp-4) calc(var(--kr-space-2) + var(--kr-sp-6));
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-base);
 }
 
 /* The fold header of the available skills, in the Skills view. */
@@ -67,24 +82,11 @@
     overflow: visible;
   }
 
-  .automation-page > .automation-sidebar {
-    width: 100%;
-    min-width: 0;
-    max-width: none;
-    height: min(46dvh, 440px);
-    resize: none;
-    border-right: 0;
-    border-bottom: 1px solid var(--kr-border);
-  }
-
-  /* The list scrolls inside; its "…" menu and Filter popover may run past this short box. */
-  .automation-page > .collection-shell-sidebar.automation-sidebar {
-    overflow: visible;
-  }
-
   .automation-viewer {
     overflow: visible;
     padding: var(--kr-sp-4);
+    /* The window scrolls: nothing under a pinned footer. */
+    --automation-viewer-scroll-pad: 0px;
   }
 }
 
@@ -873,6 +875,8 @@
 
 .wf-step-result-btn {
   display: flex;
+  /* KT-2328 — an item that does not fit moves to the next line whole. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--kr-sp-3);
   font-size: var(--kr-fs-sm);
@@ -1091,19 +1095,18 @@
 
 .wf-live-step-name[data-state="current"] {
   font-weight: 600;
-  color: var(--kr-text-on-dark);
+  color: var(--kr-text-primary);
 }
 
 .wf-live-step-name[data-state="pending"] {
   font-weight: 500;
-  color: var(--kr-text-ghost);
+  color: var(--kr-text-secondary);
 }
 
 .wf-live-step-in-progress {
   font-size: var(--kr-fs-2xs);
   color: var(--kr-cyan);
   font-weight: 600;
-  animation: pulse 1.5s ease-in-out infinite;
 }
 
 /* ── Live run finished banner ──────────────────────────── */
@@ -1191,7 +1194,9 @@
   flex-direction: column;
   width: min(1120px, 100%);
   max-width: 1120px;
-  height: clamp(560px, calc(100dvh - 120px), 820px);
+  /* KT-2325 — on a short screen, no taller than the room under the bar and the
+     viewer's padding: its actions show without a scroll. */
+  height: clamp(min(560px, calc(100dvh - var(--app-bar-h, 56px) - 2 * var(--kr-sp-6))), calc(100dvh - 120px), 820px);
   margin: 0 auto;
   padding: 0;
   overflow: clip;
@@ -1199,6 +1204,13 @@
   background: var(--kr-bg-surface);
   border: 1px solid var(--kr-border-medium);
   box-shadow: var(--kr-shadow-md);
+}
+
+@media (max-width: 767px) {
+  /* The phone layout: the list opener's row and a narrower padding above it. */
+  .wf-wizard-card {
+    height: clamp(min(560px, calc(100dvh - var(--app-bar-h, 56px) - 30px - 3 * var(--kr-sp-4))), calc(100dvh - 120px), 820px);
+  }
 }
 
 .wf-wizard-header {
@@ -1472,6 +1484,11 @@
   flex: 0 0 auto;
 }
 
+/* KT-2325 — shown only where a footer action drops its words (a phone upright). */
+.wf-wizard-nav-icon {
+  display: none;
+}
+
 .wf-wizard-save-error {
   min-width: 0;
   margin: 0 var(--kr-sp-4);
@@ -1494,8 +1511,10 @@
 }
 
 @media (max-width: 900px) {
+  /* KT-2325 — two auto rows would share the card's height: the step navigation keeps its own. */
   .wf-wizard-body {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .wf-wizard-progress {
@@ -1527,10 +1546,33 @@
   }
 }
 
+/* KT-2325 — the token field lines up with the pickers, whose hint makes them taller. */
+.wf-agent-settings-fields {
+  align-items: flex-start;
+}
+
+/* KT-2325 — at half of half the row the effort picker cut « Por defecto »:
+   the two pickers take two thirds of the Agent step's settings row. */
+.wf-agent-settings-pickers {
+  flex: 2;
+}
+
 @media (max-width: 640px) {
   .wf-wizard-card {
-    height: calc(100dvh - 72px);
-    min-height: 480px;
+    /* KT-2325 — under the phone chrome: the app bar, the list opener's row (its 30px
+       button and margin, CollectionShell.css) and the viewer's padding above and below. */
+    height: calc(100dvh - var(--app-bar-h, 51px) - 30px - 3 * var(--kr-sp-4));
+  }
+
+  /* KT-2325 — the inline step editor is part of the page's one scroll: as
+     tall as its content, never a fixed card with its own scroll. */
+  .wf-step-inspector-editor .wf-wizard-card[data-focused-step='true'] {
+    height: auto;
+    min-height: 0;
+  }
+
+  .wf-step-inspector-editor .wf-wizard-card[data-focused-step='true'] .wf-wizard-body .wf-wizard-content {
+    max-height: none;
   }
 
   .wf-wizard-header {
@@ -1567,9 +1609,177 @@
     flex-basis: 100%;
     margin: 0;
   }
+
+  /* KT-2325 — side by side, the model and effort pickers were too narrow to
+     show their value: the Agent step's settings stack full width. */
+  .wf-agent-settings-fields,
+  .wf-agent-settings-fields .model-catalog-picker-fields {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* KT-2325 — a short screen (a phone on its side, at any width, or a low window)
+   has no height for a card with its own scroll: the card grows with its form,
+   the page scrolls, and the actions stay pinned to the screen's bottom edge. */
+@media (max-height: 480px) {
+  /* The page scrolls (the viewer from 761px): what focus brings into view stops
+     under the bar and above the pinned actions, a 34px button between paddings. */
+  html:has(.wf-wizard-card) {
+    --wf-wizard-nav-h: calc(34px + 2 * var(--kr-sp-4));
+    scroll-padding-block: calc(var(--app-bar-h, 56px) + var(--kr-sp-4)) calc(var(--wf-wizard-nav-h) + var(--kr-sp-4));
+  }
+
+  .automation-viewer:has(.wf-wizard-card) {
+    scroll-padding-block: var(--kr-sp-4) calc(var(--wf-wizard-nav-h) + var(--kr-sp-4));
+  }
+
+  .wf-wizard-card {
+    height: auto;
+    min-height: 0;
+  }
+
+  .wf-wizard-body {
+    grid-template-rows: auto auto;
+    overflow: visible;
+  }
+
+  .wf-wizard-content {
+    overflow: visible;
+  }
+
+  /* A text area fits between the bar and the actions, so focus can show it whole. */
+  .wf-wizard-content textarea {
+    max-height: max(6rem, calc(100dvh - var(--app-bar-h, 56px) - var(--wf-wizard-nav-h) - 2 * var(--kr-sp-4)));
+  }
+
+  /* Opaque, on the screen's edge (over the scroller's end padding): the form
+     passes under it, never through a strip below it. */
+  .wf-wizard-nav {
+    position: sticky;
+    bottom: calc(-1 * var(--automation-viewer-scroll-pad, 0px));
+    background: var(--kr-bg-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* Square like the step editor's card: rounded corners showed the form under them. */
+  .wf-step-inspector-editor .wf-wizard-card[data-focused-step='true'] .wf-wizard-nav {
+    border-radius: 0;
+  }
+
+  /* The step editor's frame clips without a scroll of its own: its actions pin
+     to the screen, not to the frame. */
+  .wf-step-inspector:has(.wf-step-inspector-editor .wf-wizard-card) {
+    overflow: clip;
+  }
+
+  .wf-wizard-header {
+    align-items: center;
+    flex-direction: row;
+  }
+
+  .wf-wizard-mode-wrap,
+  .wf-wizard-mode-switch {
+    flex: 0 0 auto;
+  }
+}
+
+/* KT-2325 — a short screen or a phone upright: the header, the steps and the
+   paddings tighten, so the first field shows above the actions and a step's
+   form keeps its room. */
+@media (max-height: 480px), (max-width: 639px) and (orientation: portrait) {
+  .wf-wizard-header {
+    gap: var(--kr-sp-6);
+    padding: var(--kr-sp-4) var(--kr-sp-8);
+  }
+
+  .wf-wizard-heading {
+    gap: var(--kr-sp-4);
+  }
+
+  .wf-wizard-heading strong {
+    font-size: var(--kr-fs-md);
+  }
+
+  .wf-wizard-mode-btn {
+    min-width: 0;
+    padding: var(--kr-sp-2) var(--kr-sp-6);
+  }
+
+  .wf-wizard-progress {
+    padding: var(--kr-sp-4) var(--kr-sp-8);
+  }
+
+  .wf-wizard-progress-step {
+    padding: var(--kr-sp-2) var(--kr-sp-5);
+  }
+
+  .wf-wizard-content {
+    padding-top: var(--kr-sp-6);
+  }
+
+  .wf-wizard-nav {
+    padding-block: var(--kr-sp-4);
+  }
+}
+
+/* KT-2325 — a phone upright: the actions keep one row, only the main one (the
+   last) with its words; the others show their icon. */
+@media (max-width: 639px) and (orientation: portrait) {
+  .wf-wizard-nav-left .wf-cancel-btn,
+  .wf-wizard-nav-actions > .wf-next-btn:not(:last-child) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding-inline: var(--kr-sp-5);
+  }
+
+  .wf-wizard-nav-left .wf-wizard-nav-icon {
+    display: block;
+  }
+
+  .wf-wizard-nav-left .wf-wizard-nav-label,
+  .wf-wizard-nav-actions > .wf-next-btn:not(:last-child) .wf-wizard-nav-label,
+  .wf-wizard-progress-step:not([data-active='true']) .wf-wizard-progress-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* KT-2325 — the step navigation fits the width the same way: only the
+     current step keeps its words, the others their number (named for
+     assistive technology all the same). */
+  .wf-wizard-progress-step {
+    position: relative;
+  }
+}
+
+/* KT-2325 — on a touch screen the footer's actions keep the touch floor
+   (IconButton.css); an action shown as its icon is as wide as it is high. */
+@media (pointer: coarse) {
+  .wf-wizard-nav-left .wf-cancel-btn,
+  .wf-wizard-nav-actions .wf-next-btn {
+    min-width: var(--kr-control-h-touch);
+    min-height: var(--kr-control-h-touch);
+  }
+}
+
+/* KT-2325 — the pinned actions grow with that floor: what focus reveals and a
+   text area's cap count it. */
+@media (max-height: 480px) and (pointer: coarse) {
+  html:has(.wf-wizard-card) {
+    --wf-wizard-nav-h: calc(var(--kr-control-h-touch) + 2 * var(--kr-sp-4));
+  }
 }
 
 /* ── Form elements ─────────────────────────────────────── */
+/* KT-2339 — the project field a « attach a project » lands on, its list closed. */
+.wf-project-field:focus { outline: 2px solid var(--kr-accent); outline-offset: 4px; border-radius: var(--kr-r-sm); }
+
 .wf-label {
   display: block;
   font-size: var(--kr-fs-sm);
@@ -1588,6 +1798,12 @@
   font-size: var(--kr-fs-md);
   font-family: inherit;
   box-sizing: border-box;
+}
+
+/* KT-2328 — a limit field fits its longest placeholder (« ilimitado », 9
+   letters) beside the spin buttons the field keeps room for. */
+.wf-limit-input {
+  width: calc(9ch + 2 * var(--kr-sp-6) + 24px);
 }
 
 /* Required-but-empty input — discreet amber border so the user
@@ -1635,6 +1851,9 @@
   background-repeat: no-repeat;
   background-position: right 10px center;
   padding-right: 32px;
+  /* Sized by its longest option, a select would spill out of a narrow column. */
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 
 .wf-starters {
@@ -1875,8 +2094,17 @@
 }
 
 /* ── Trigger type buttons ──────────────────────────────── */
+/* KT-2325 — the choices of a row share its height when one label wraps. */
+.wf-trigger-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+
+/* KT-2325 — four in a row where each keeps 7.5rem, else two by two: never one
+   pushed past a narrow form's edge. */
 .wf-trigger-btn {
-  flex: 1;
+  flex: 1 1 7.5rem;
   padding: var(--kr-sp-5) var(--kr-sp-6);
   border-radius: var(--kr-r-lg);
   border: 1px solid;
@@ -2315,6 +2543,14 @@
 .wf-wizard-agent-tier {
   display: flex;
   align-items: center;
+  /* KT-2325 — on a narrow screen the shadows take a row of their own, never a
+     column one letter wide. */
+  flex-wrap: wrap;
+  row-gap: var(--kr-sp-4);
+}
+
+.wf-wizard-agent-tier > .wf-shadow-rows {
+  min-width: 10rem;
 }
 
 .wf-wizard-agent-tier .kr-agent-switch-btn {
@@ -3157,6 +3393,22 @@
 .wf-import-redacted ul {
   margin: 0;
   padding-left: var(--kr-sp-4);
+}
+
+.wf-import-name-taken {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-2);
+  margin-top: var(--kr-sp-3);
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  border-radius: var(--kr-r-sm);
+  background: rgba(var(--kr-warning-rgb), 0.08);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.35);
+}
+
+.wf-import-name-error {
+  margin: 0;
+  color: var(--kr-error);
 }
 
 /* B4 (0.7.0 UX pass) — Bandeau "Démarrer depuis un pattern" en haut
@@ -4381,6 +4633,17 @@
   background: rgba(var(--kr-accent-rgb), 0.1);
   border: 1px solid rgba(var(--kr-accent-rgb), 0.3);
   border-radius: 10px;
+  /* KT-2328 — a badge never breaks inside itself, nor spills out of its row. */
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* KT-2328 — a detail too long for the row ends with an ellipsis. */
+.wf-step-kind-badge > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wf-step-kind-badge[data-kind='api'] {
@@ -5595,7 +5858,8 @@
    to avoid lighting up empty fields the user hasn't touched yet for
    optional cases, but for required fields we want it visible from the start. */
 .wf-input[data-invalid='true'],
-.wf-textarea[data-invalid='true'] {
+.wf-textarea[data-invalid='true'],
+.wf-select[data-invalid='true'] {
   border-color: rgba(var(--kr-error-rgb), 0.5) !important;
   background: rgba(var(--kr-error-rgb), 0.04);
 }
@@ -5652,6 +5916,12 @@
   border: 1px solid rgba(var(--kr-warning-rgb), 0.15);
   font-size: var(--kr-fs-sm);
   color: var(--kr-warning);
+}
+
+/* KT-2323 — the steps of the summary whose agent cannot start. */
+.wf-agent-unavailable-list {
+  margin: var(--kr-sp-2) 0 0;
+  padding-left: var(--kr-sp-8);
 }
 
 /* Discrete informational chip — used to surface "this run is isolated in a
@@ -5918,6 +6188,19 @@
 .wf-apicall-card-empty {
   background: rgba(var(--kr-warning-rgb), 0.06);
   border-color: rgba(var(--kr-warning-rgb), 0.25);
+}
+
+/* KT-2325 — the theme's link colour, readable on the warning tint in every theme. */
+.wf-apicall-plugins-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-1);
+  color: var(--kr-accent-ink);
+}
+
+.wf-apicall-plugins-link:focus-visible {
+  outline: 2px solid var(--kr-accent-ink);
+  outline-offset: 2px;
 }
 
 .wf-apicall-header {
@@ -6640,6 +6923,30 @@
   border: 1px solid var(--kr-border);
   margin-bottom: var(--kr-sp-6);
 }
+/* KT-2326 — the QE, skill, profile and directive forms take the QP form's
+   header (title left, × right) and its row of actions. */
+.qp-form-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--kr-sp-4);
+  margin-bottom: var(--kr-sp-4);
+}
+.qp-form-header h2 {
+  font-size: var(--kr-fs-xl);
+  font-weight: 600;
+}
+.qp-form-header p {
+  margin-top: var(--kr-sp-1);
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-muted);
+}
+.qp-form-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-4);
+  margin-top: var(--kr-sp-6);
+}
 .qp-vars {
   display: flex;
   flex-direction: column;
@@ -6647,26 +6954,110 @@
 }
 .qp-var-row {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--kr-sp-3);
 }
+.qp-var-row > .flex-row {
+  align-items: center;
+}
+.qp-var-row label {
+  font-size: var(--kr-fs-sm);
+  cursor: pointer;
+}
+.qp-var-row .wf-input {
+  min-width: 0;
+}
 .qp-var-name {
+  overflow-wrap: anywhere;
   font-size: var(--kr-fs-xs);
   color: var(--kr-accent);
   min-width: 80px;
 }
-.qp-add-var-btn {
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  padding: 2px var(--kr-sp-4);
-  border-radius: var(--kr-r-sm);
-  border: 1px solid var(--kr-accent-border);
-  background: transparent;
-  color: var(--kr-accent);
-  cursor: pointer;
+.qp-editor {
+  container-type: inline-size;
+  background: var(--kr-bg-surface);
+}
+.qp-editor-header,
+.qp-editor-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: var(--kr-sp-3);
+  margin-bottom: var(--kr-sp-3);
+}
+.qp-editor-header h3,
+.qp-editor-toolbar .wf-label {
+  margin: 0 auto 0 0;
+}
+.qp-editor-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 3fr) minmax(0, 2fr);
+  align-items: end;
+  gap: var(--kr-sp-4);
+  margin-bottom: var(--kr-sp-6);
+}
+.qp-editor-icon .wf-input {
+  width: 3rem;
+  padding-inline: var(--kr-sp-1);
+  text-align: center;
+}
+.qp-editor-fields .wf-input,
+.qp-editor-fields .searchable-select-control input {
+  height: var(--kr-control-h-touch);
+  font-size: var(--kr-fs-base);
+}
+.qp-editor .qp-bindings {
+  border-block: 1px solid var(--kr-border);
+  padding-block: var(--kr-sp-4);
+}
+.qp-bindings summary {
+  font-size: var(--kr-fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.qp-bindings[open] summary {
+  margin-bottom: var(--kr-sp-3);
+}
+.qp-bindings .disc-advanced-count {
+  margin-left: var(--kr-sp-3);
+}
+.qp-environment {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: grid;
+  gap: var(--kr-sp-2);
+  background: var(--kr-bg-subtle);
+  border-radius: var(--kr-r-md);
+  padding: var(--kr-sp-4);
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-muted);
+}
+.qp-environment-list {
+  display: grid;
+  max-height: 12rem;
+  overflow: auto;
+}
+.qp-environment-list .ui-button {
+  justify-content: flex-start;
+  font-family: var(--kr-font-mono);
+}
+.qp-environment-list .ui-button-label {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@container (max-width: 639px) {
+  .qp-editor-fields {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .qp-editor-project {
+    grid-column: 1 / -1;
+  }
+  .qp-editor-toolbar .wf-label {
+    flex-basis: 100%;
+  }
+  .qp-editor .qp-var-row > .flex-row {
+    flex-wrap: wrap;
+  }
 }
 .qp-list {
   display: flex;
@@ -6824,6 +7215,11 @@
 .qp-card-metrics-sep {
   color: var(--kr-text-dim);
   margin: 0 4px;
+}
+/* KT-2326 — a Quick Exec's format and timeout: the chip, at the size of the variables pill beside it. */
+.qe-card-settings {
+  min-height: 20px;
+  font-size: var(--kr-fs-xs);
 }
 
 @keyframes qp-card-flash-anim {
@@ -7157,6 +7553,19 @@
   margin: -8px 0 var(--kr-sp-4);
   font-family: var(--kr-font-mono);
 }
+/* The launch form spaces its rows with a gap: the pull-up would put the hint under the textarea. */
+.qp-launch-form .qp-syntax-hint {
+  margin: 0;
+}
+.qp-launch-field {
+  flex-wrap: wrap;
+}
+.qp-launch-field > .wf-field-error {
+  flex-basis: 100%;
+  margin: 0;
+  /* Under the input: past the label's least width and the row gap. */
+  padding-left: calc(100px + var(--kr-sp-3));
+}
 
 /* ── QP Chain pills (WorkflowWizard BatchQuickPrompt step) ───────────── */
 .wf-chain-pill {
@@ -7453,6 +7862,12 @@
   margin: 0 0 var(--kr-sp-2);
   line-height: 1.4;
 }
+.wf-quickstart-row-desc code {
+  font-family: var(--kr-font-mono, monospace);
+  padding: 0 var(--kr-sp-1);
+  border-radius: var(--kr-radius-sm);
+  background: var(--kr-bg-subtle);
+}
 .wf-quickstart-row-reason {
   font-size: var(--kr-fs-2xs);
   color: var(--kr-text-ghost);
@@ -7720,6 +8135,33 @@
 
 .qe-form-wide {
   grid-column: 1 / -1;
+}
+
+/* A select sized by its longest option would spill into the next column. */
+.qe-form-grid > label {
+  min-width: 0;
+}
+.qe-form-grid .wf-select {
+  width: 100%;
+}
+
+.profile-form-color {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-4);
+}
+.profile-form-color input[type='color'] {
+  inline-size: var(--kr-control-h-md);
+  block-size: var(--kr-control-h-md);
+  padding: var(--kr-sp-1);
+  border: 1px solid var(--kr-border-strong);
+  border-radius: var(--kr-r-lg);
+  background: var(--kr-bg-input);
+  cursor: pointer;
+}
+.profile-form-color input[type='color']:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .qe-args {
@@ -8098,6 +8540,19 @@
 .wf-run-noop-fold-header .wf-chevron,
 .wf-run-noop-fold-header .wf-chevron-rotated { flex: 0 0 auto; color: var(--kr-text-ghost); }
 
+/* KT-2325 — an Agent step's advanced settings: the numbers wrap, the flags share the width. */
+.wf-step-advanced-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--kr-sp-4) var(--kr-sp-8);
+}
+.wf-step-advanced-flags {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--kr-sp-4) var(--kr-sp-8);
+}
+
 /* KT-1100 — per-workflow run retention card in the editor. */
 .wf-retention-card { margin-top: var(--kr-sp-4); }
 .wf-retention-toggle {
@@ -8109,6 +8564,9 @@
   padding: 8px 0;
   cursor: pointer;
   font-weight: 600;
+  /* KT-2325 — the size and colour of the Config page's other section headings. */
+  font-size: var(--kr-fs-md);
+  color: var(--kr-text-secondary);
 }
 .wf-retention-summary { margin-left: var(--kr-sp-2); font-size: var(--kr-fs-xs); font-weight: 400; }
 .wf-retention-body {
@@ -8200,7 +8658,8 @@
 .wf-shadow-item-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 3px 0; font-size: var(--kr-fs-sm); }
 .wf-shadow-item-limits { align-items: flex-end; }
 .wf-shadow-item-remove { margin-left: auto; }
-.wf-shadow-agent-fields { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+/* KT-2325 — no wider than the shadow's card: the agent's name is cut, not the card. */
+.wf-shadow-agent-fields { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; min-width: 0; }
 .wf-shadow-step-name { min-width: 90px; font-family: var(--kr-font-mono); font-size: var(--kr-fs-xs); }
 .wf-shadow-input { padding: 4px 8px; border-radius: var(--kr-r-sm); border: 1px solid var(--kr-border); background: var(--kr-bg-input); color: var(--kr-text-primary); font: inherit; font-size: var(--kr-fs-sm); min-width: 0; }
 .wf-shadow-input[aria-invalid="true"] { border-color: var(--kr-error); }

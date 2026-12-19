@@ -2,14 +2,14 @@
 //! fails at once with the runtime's typed refusal: not a quota wait, not
 //! retried, and the rollback chain runs as for any failed step.
 
-use super::quota_wait_runs::{fixture, stored, SESSION_LIMIT};
+use super::quota_wait_runs::{fixture, session_limit, stored};
 use super::*;
 
 #[tokio::test]
 async fn a_native_step_that_is_not_enabled_fails_typed_without_retry_or_quota() {
     let _off = crate::core::config::test_saved_access::set(&AgentType::CopilotCli, false);
     // Claude answers every prompt: only the Copilot step can fail.
-    let mut fx = fixture("native-access", SESSION_LIMIT, 0, 3600).await;
+    let mut fx = fixture("native-access", &session_limit(), 0, 3600).await;
     let analyse = &mut fx.workflow.steps[1];
     analyse.agent = AgentType::CopilotCli;
     analyse.retry = Some(RetryConfig {
@@ -73,7 +73,7 @@ async fn a_native_step_that_is_not_enabled_fails_typed_without_retry_or_quota() 
 async fn a_native_debate_reviewer_that_is_not_enabled_fails_the_step_typed_without_retry() {
     let _off = crate::core::config::test_saved_access::set(&AgentType::CopilotCli, false);
     // Claude authors and would answer: only the Copilot reviewer can refuse.
-    let mut fx = fixture("native-reviewer", SESSION_LIMIT, 0, 3600).await;
+    let mut fx = fixture("native-reviewer", &session_limit(), 0, 3600).await;
     let analyse = &mut fx.workflow.steps[1];
     analyse.retry = Some(RetryConfig {
         max_retries: 2,

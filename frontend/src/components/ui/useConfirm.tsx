@@ -6,6 +6,8 @@ export interface ConfirmRequest {
   title: string;
   /** What happens, and what does not. */
   message?: ReactNode;
+  /** Block content under the message (a list): the message is a paragraph. */
+  body?: ReactNode;
   /** The verb and the object: "Delete v3", never "OK". */
   confirmLabel: string;
   cancelLabel?: string;
@@ -58,7 +60,9 @@ export function useConfirm(): { confirm: (request: ConfirmRequest) => Promise<bo
       tone={pending.tone}
       onConfirm={() => settle(true)}
       onCancel={() => settle(false)}
-    />
+    >
+      {pending.body}
+    </ConfirmDialog>
   ) : null;
 
   return { confirm, dialog };

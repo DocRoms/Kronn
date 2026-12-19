@@ -507,13 +507,65 @@ pub fn lend_guard(guard: std::sync::Arc<AssistantGuard>) -> LentGuard {
     LentGuard(LENT.with(|slot| slot.borrow_mut().replace(guard)))
 }
 
+/// KT-2343 — what a plugin's stored configs hold, for every reader that
+/// masks it: each env value and what an API call derives from them (a Basic
+/// header decoded, bearer and header tokens).
+pub struct PluginValues {
+    pub set: crate::core::secret_scrub::SecretSet,
+    /// A config the key could not read (or no key): its values are not in
+    /// `set`, so a text that may repeat them cannot be masked.
+    pub undecryptable: bool,
+}
+
+/// The one builder of [`PluginValues`]: `server` is the plugin, `blobs` its
+/// configs' encrypted envs (an empty one holds nothing).
+pub fn plugin_values<'a>(
+    server: Option<&crate::models::McpServer>,
+    blobs: impl IntoIterator<Item = &'a str>,
+    key: Option<&str>,
+) -> PluginValues {
+    let mut values = PluginValues {
+        set: crate::core::secret_scrub::SecretSet::new(),
+        undecryptable: false,
+    };
+    for blob in blobs.into_iter().filter(|blob| !blob.is_empty()) {
+        match key.map(|key| crate::db::mcps::decrypt_env(blob, key)) {
+            Some(Ok(env)) => {
+                // Whatever its spec, an env value may be a whole credential
+                // (`Basic …`), which a description repeats decoded.
+                for value in env.values() {
+                    crate::core::secret_scrub::add_credential_value(&mut values.set, value);
+                }
+                if let Some(server) = server {
+                    values.set.extend(&(crate::core::uplink::linked::<
+                        crate::core::uplink::ApiCallSecrets,
+                    >()
+                    .expect("the API call secrets are linked into every binary that scrubs them")
+                    .0)(server, &env));
+                }
+            }
+            _ => values.undecryptable = true,
+        }
+    }
+    // A literal default header is sent whatever the configs hold, none
+    // included: a description may repeat the credentials it carries (not
+    // its ordinary words: `X-Version: 2`).
+    if let Some(server) = server {
+        values.set.extend(&(crate::core::uplink::linked::<
+            crate::core::uplink::ApiCallSecrets,
+        >()
+        .expect("the API call secrets are linked into every binary that scrubs them")
+        .0)(server, &std::collections::HashMap::new()));
+    }
+    values
+}
+
 /// The values of every stored config of `server_id`, in their wire forms.
-pub fn stored_plugin_secrets(
+pub fn stored_plugin_values(
     conn: &Connection,
     server_id: &str,
-    key: &str,
-) -> Result<crate::core::secret_scrub::SecretSet> {
-    let mut set = crate::core::secret_scrub::SecretSet::new();
+    key: Option<&str>,
+) -> Result<PluginValues> {
     let server = crate::db::mcps::list_servers(conn)?
         .into_iter()
         .find(|server| server.id == server_id);
@@ -521,28 +573,24 @@ pub fn stored_plugin_secrets(
     let encrypted: Vec<String> = stmt
         .query_map([server_id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for blob in encrypted.iter().filter(|blob| !blob.is_empty()) {
-        match crate::db::mcps::decrypt_env(blob, key) {
-            Ok(env) => {
-                for value in env.values() {
-                    set.add(value);
-                }
-                if let Some(server) = &server {
-                    set.extend(&(crate::core::uplink::linked::<
-                        crate::core::uplink::ApiCallSecrets,
-                    >()
-                    .expect("the API call secrets are linked into every binary that scrubs them")
-                    .0)(server, &env));
-                }
-            }
-            Err(_) => tracing::warn!(
-                target: "kronn::assistant",
-                server_id,
-                "a stored config could not be decrypted to mask its values"
-            ),
-        }
+    let values = plugin_values(server.as_ref(), encrypted.iter().map(String::as_str), key);
+    if values.undecryptable {
+        tracing::warn!(
+            target: "kronn::assistant",
+            server_id,
+            "a stored config could not be decrypted to mask its values"
+        );
     }
-    Ok(set)
+    Ok(values)
+}
+
+/// [`stored_plugin_values`]' set.
+pub fn stored_plugin_secrets(
+    conn: &Connection,
+    server_id: &str,
+    key: &str,
+) -> Result<crate::core::secret_scrub::SecretSet> {
+    Ok(stored_plugin_values(conn, server_id, Some(key))?.set)
 }
 
 /// The plugin whose stored credentials an assistant conversation may meet.

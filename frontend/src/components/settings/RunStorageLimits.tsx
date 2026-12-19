@@ -2,7 +2,7 @@
 // choosing a delay: scheduled workflows keep their last runs and a month, and
 // a finished run stores each step output up to a size.
 import { config as configApi } from '../../lib/api';
-import { formatBytes } from '../../lib/weightFormat';
+import { useFormatBytes } from '../../hooks/useFormatBytes';
 import { usePlural } from './usePlural';
 
 export interface RunStorageLimitValues {
@@ -33,6 +33,7 @@ function withCurrent(options: number[], current: number | undefined): number[] {
 }
 
 export function RunStorageLimits({ values: current, onChange, t, onError }: Props) {
+  const formatBytes = useFormatBytes();
   const tp = usePlural(t);
   const save = async (key: keyof RunStorageLimitValues, field: Field, value: number) => {
     if (!current) return;

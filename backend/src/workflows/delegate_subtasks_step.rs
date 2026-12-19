@@ -1466,6 +1466,7 @@ async fn record_verdict(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     };
     let discussion_id = discussion_id.to_string();
@@ -1965,6 +1966,8 @@ pub fn finish(step: &WorkflowStep, start: Instant, report: DelegationReport) -> 
             quota_wait: report.quota_wait,
             terminal_stop: report.terminal_stop,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }

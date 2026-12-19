@@ -7,7 +7,20 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 - **[AGENTS.md](AGENTS.md)** — Tiered context loader read by Claude Code, Codex, Gemini, Vibe, Copilot, Kiro and any agent that follows the `AGENTS.md` convention. Start here if you're an LLM.
 - **This file (`index.md`)** — Plain landing page for humans browsing the folder. Extend it with whatever helps onboarding.
 
-## Current release: 0.15.3
+## Current release: 0.15.4
+
+- Coordinate CLI, HTTP and local agents across repositories. Full access covers
+  the repositories in the discussion. Leaving that mode restores previous grants.
+  See [trust levels](architecture/trust-levels.md).
+- Inspect tool calls and recorded failures under each reply. Compare agent token
+  usage and available costs over a day, week, month, year or all time.
+- Retry media generation with the original model and settings. See the
+  [0.15.4 release notes](../CHANGELOG.md#0154---2026-12-20) and the
+  [workflow review prompt](../README.md#whats-new-in-0154).
+
+## Earlier releases
+
+### 0.15.3
 
 - Workflows decide and compare: a Decide step picks its decision model, a step
   runs shadows whose results can be merged, and each agent card carries one
@@ -23,7 +36,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   See [backend crates](architecture/backend-crates.md) and the
   [0.15.3 release notes](../CHANGELOG.md).
 
-## Earlier releases
+### Previous highlights
 
 - Trust levels (Standard, Trusted, Full access) approve what you trust your
   agents to do at the scope you choose; what a level grants runs under an OS
@@ -125,7 +138,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 - Settings includes a local-icon Ko-fi link to support Kronn; the GitHub funding
   declaration is present in the repository, while GitHub-side button activation
   remains dependent on the default branch and Sponsorships configuration.
-  [src: file: frontend/src/pages/SettingsPage.tsx:85#KRONN_KOFI_URL]
+  [src: file: frontend/src/pages/SettingsPage.tsx:82#KRONN_KOFI_URL]
   [src: file: frontend/src/pages/SettingsPage.tsx:85-112#KronnVersionLinks]
   [src: file: .github/FUNDING.yml:1]
 - A configured external API connection is an agent everywhere, not only in the
@@ -153,6 +166,19 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   [`releases/`](releases/) for older release history, including the 0.12.0
   collection-sidebar contract, named external connections and the project
   Docker tab.
+
+## Guides
+
+- [Contacts and shared discussions](guides/contacts-and-shared-discussions.md):
+  pair your Kronn on several machines (or a colleague's) and share a
+  discussion; off by default.
+- [Task orchestration](guides/task-orchestration.md),
+  [shadow runs](guides/shadow-runs.md), [the Kronn way](guides/the-kronn-way.md),
+  [auditing a repository](guides/ai-audit.md),
+  [project profile](guides/project-profile.md),
+  [GitHub connection](guides/github-connection.md),
+  [autocode issue workflow](guides/autocode-issue-workflow.md) and the
+  [owner browser step](guides/owner-browser-step.md).
 
 ## Layout
 

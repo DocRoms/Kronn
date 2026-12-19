@@ -9,7 +9,8 @@
  *  - mount loads the existing config + global context + mode
  *  - typing in pseudo / email / bio fires `configApi.setServerConfig`
  *    with the right partial payload
- *  - gravatar preview appears once the email looks like an email
+ *  - gravatar preview appears once the email looks like an email, loaded
+ *    through the backend, and the initials stay when it cannot load (KT-2448)
  *  - global-context save is deferred to `onBlur` and only fires when
  *    the field is dirty
  *  - global-context mode change persists immediately via `saveGlobalContextMode`
@@ -33,6 +34,7 @@ const { config, contacts, setAuthToken } = vi.hoisted(() => ({
     networkInfo: vi.fn(),
     inviteCode: vi.fn(),
     pairingCode: vi.fn(),
+    gravatar: vi.fn(),
   },
   setAuthToken: vi.fn(),
 }));
@@ -43,6 +45,9 @@ const { flushUiPreferences } = vi.hoisted(() => ({ flushUiPreferences: vi.fn() }
 vi.mock('../../../lib/uiPreferences', () => ({ flushUiPreferences }));
 
 import { IdentitySection } from '../IdentitySection';
+import { StrongConfirmDeclined } from '../../../lib/strongConfirm';
+import { ApiRequestError } from '../../../lib/apiRequestError';
+import { gravatarHash } from '../../../lib/gravatar';
 
 const t = (key: string, ...args: (string | number)[]) =>
   args.length ? `${key}(${args.join('|')})` : key;
@@ -64,6 +69,7 @@ beforeEach(() => {
   contacts.networkInfo.mockResolvedValue({
     tailscale_ip: null, advertised_host: null, detected_ips: [],
   });
+  contacts.gravatar.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -150,27 +156,58 @@ describe('IdentitySection — mount load', () => {
   });
 });
 
-describe('IdentitySection — save-on-change', () => {
-  it('typing in pseudo fires setServerConfig with a partial payload', async () => {
-    await mountIdentity();
+// KT-2372 (D7) — with an authenticator every save of the server config asks
+// for the code: a field is saved once, when it is left or on Enter, never on
+// each keystroke, and closing the code dialog says so once, in the UI language.
+describe('IdentitySection — save once, on leaving the field', () => {
+  it('typing alone saves nothing; leaving the pseudo saves it once', async () => {
+    const toast = vi.fn();
+    await mountIdentity(toast);
     const input = screen.getByPlaceholderText('settings.pseudoPlaceholder') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'R' } });
     fireEvent.change(input, { target: { value: 'Romuald' } });
+    expect(config.setServerConfig).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.blur(input); });
+    await act(async () => { fireEvent.blur(input); });
+    expect(config.setServerConfig).toHaveBeenCalledTimes(1);
     expect(config.setServerConfig).toHaveBeenCalledWith({ pseudo: 'Romuald' });
+    expect(toast).toHaveBeenCalledWith('settings.identitySaved', 'success');
     expect(input.value).toBe('Romuald');
   });
 
-  it('typing in avatar email fires setServerConfig with avatar_email only', async () => {
+  it('Enter saves the avatar email and keeps the focus in the field', async () => {
     await mountIdentity();
     const input = screen.getByPlaceholderText('settings.avatarEmailPlaceholder') as HTMLInputElement;
+    input.focus();
     fireEvent.change(input, { target: { value: 'me@example.com' } });
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
     expect(config.setServerConfig).toHaveBeenCalledWith({ avatar_email: 'me@example.com' });
+    expect(document.activeElement).toBe(input);
   });
 
-  it('typing in bio fires setServerConfig with bio only', async () => {
+  it('leaving the bio saves it; leaving it unchanged saves nothing', async () => {
     await mountIdentity();
     const ta = screen.getByPlaceholderText('settings.bioPlaceholder') as HTMLTextAreaElement;
+    await act(async () => { fireEvent.blur(ta); });
+    expect(config.setServerConfig).not.toHaveBeenCalled();
     fireEvent.change(ta, { target: { value: 'Eng @ Acme' } });
+    await act(async () => { fireEvent.blur(ta); });
+    expect(config.setServerConfig).toHaveBeenCalledTimes(1);
     expect(config.setServerConfig).toHaveBeenCalledWith({ bio: 'Eng @ Acme' });
+  });
+
+  it('closing the code dialog says once that nothing was saved', async () => {
+    const toast = vi.fn();
+    config.setServerConfig.mockRejectedValueOnce(new StrongConfirmDeclined(new ApiRequestError(
+      'this action needs the strong confirmation', 'strong_confirmation_required',
+    )));
+    await mountIdentity(toast);
+    const input = screen.getByPlaceholderText('settings.pseudoPlaceholder') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Romuald' } });
+    await act(async () => { fireEvent.blur(input); });
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith('settings.identityNotSaved', 'info');
+    expect(input.value).toBe('Romuald');
   });
 
   it('surfaces an identity save failure without discarding the typed value', async () => {
@@ -180,6 +217,7 @@ describe('IdentitySection — save-on-change', () => {
     const input = screen.getByPlaceholderText('settings.pseudoPlaceholder') as HTMLInputElement;
 
     fireEvent.change(input, { target: { value: 'Romuald' } });
+    await act(async () => { fireEvent.blur(input); });
 
     expect(input.value).toBe('Romuald');
     await waitFor(() => expect(toast).toHaveBeenCalledWith(
@@ -204,15 +242,46 @@ describe('IdentitySection — gravatar preview', () => {
     expect(document.querySelector('img.set-gravatar-img')).toBeNull();
   });
 
-  it('renders the gravatar img once the email looks like an email', async () => {
+  // Each test its own address: loaded avatars are cached for the page.
+  it('renders the avatar loaded through the backend once the email looks like an email', async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:avatar-me');
+    contacts.gravatar.mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
     config.getServerConfig.mockResolvedValue({
       domain: null, port: 3140, max_concurrent_agents: 5, auth_enabled: true,
-      pseudo: '', avatar_email: 'me@example.com', bio: '',
+      pseudo: '', avatar_email: 'preview@example.test', bio: '',
     });
     await mountIdentity();
-    const img = document.querySelector('img.set-gravatar-img') as HTMLImageElement | null;
-    expect(img).not.toBeNull();
-    expect(img!.src).toMatch(/gravatar\.com/);
+    await waitFor(() => expect(document.querySelector('img.set-gravatar-img')).not.toBeNull());
+    const img = document.querySelector('img.set-gravatar-img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('blob:avatar-me');
+    expect(img.getAttribute('alt')).toBe('settings.identityAvatarAlt');
+    // The browser only ever asks the backend, by SHA-256 hash and size.
+    expect(contacts.gravatar).toHaveBeenCalledWith(expect.stringMatching(/^[0-9a-f]{64}$/), 96);
+  });
+
+  it('asks for the typed address once typing pauses, not for every keystroke', async () => {
+    await mountIdentity();
+    const input = screen.getByPlaceholderText('settings.avatarEmailPlaceholder');
+    const typed = 'typed@example.test';
+    for (let end = 1; end <= typed.length; end++) {
+      fireEvent.change(input, { target: { value: typed.slice(0, end) } });
+    }
+    await waitFor(() => expect(contacts.gravatar).toHaveBeenCalled());
+    await act(async () => { await new Promise(r => setTimeout(r, 50)); });
+    expect(contacts.gravatar).toHaveBeenCalledTimes(1);
+    expect(contacts.gravatar).toHaveBeenCalledWith(gravatarHash(typed), 96);
+  });
+
+  it('keeps the initials, with no img, when Gravatar cannot be reached', async () => {
+    config.getServerConfig.mockResolvedValue({
+      domain: null, port: 3140, max_concurrent_agents: 5, auth_enabled: true,
+      pseudo: 'Ada Lovelace', avatar_email: 'ada@example.test', bio: '',
+    });
+    await mountIdentity();
+    await waitFor(() => expect(contacts.gravatar).toHaveBeenCalled());
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(document.querySelector('img.set-gravatar-img')).toBeNull();
+    expect(document.querySelector('.set-avatar-circle[data-variant="accent"]')?.textContent).toBe('AD');
   });
 });
 
@@ -232,8 +301,9 @@ describe('IdentitySection — global context lifecycle', () => {
     await waitFor(() => expect(config.saveGlobalContext).toHaveBeenCalledWith('## Updated'));
   });
 
-  it('global context mode change persists immediately via saveGlobalContextMode', async () => {
-    await mountIdentity();
+  it('global context mode change persists immediately via saveGlobalContextMode, and says so', async () => {
+    const toast = vi.fn();
+    await mountIdentity(toast);
     // Dropdown exposes a stable testId. Open via click then pick option.
     const trigger = screen.getByTestId('settings-global-context-mode');
     fireEvent.click(trigger);
@@ -242,6 +312,8 @@ describe('IdentitySection — global context lifecycle', () => {
     const neverOption = await screen.findByText('settings.gcModeNever');
     fireEvent.click(neverOption);
     await waitFor(() => expect(config.saveGlobalContextMode).toHaveBeenCalledWith('never'));
+    // KT-2335 — a select that saves on change confirms it, like the context beside it.
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('settings.globalContextModeSaved', 'success'));
   });
 });
 
@@ -314,6 +386,33 @@ describe('IdentitySection — plain-HTTP exposure (KT-1596)', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('pairing-code-generate')); });
     expect(contacts.pairingCode).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('pairing-code')).toHaveTextContent(`kronn:me@10.0.0.5:3140#${'ab'.repeat(32)}`);
+  });
+
+  // KT-2372 (D17, D20) — the bare address pairs nobody: it is shown, with no copy
+  // button; the pairing code is the one to give, and its copy says « Copied ».
+  it('offers the pairing code to copy, not the bare address', async () => {
+    config.getServerConfig.mockResolvedValue({
+      domain: null, port: 3140, max_concurrent_agents: 5, auth_enabled: true,
+      pseudo: 'me', avatar_email: '', bio: '',
+    });
+    contacts.pairingCode.mockResolvedValue(`kronn:me@127.0.0.1:3140#${'cd'.repeat(32)}`);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const toast = vi.fn();
+    await mountIdentity(toast);
+    const address = screen.getByTestId('invite-address');
+    expect(address.querySelector('button')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByTestId('pairing-code-generate')); });
+    const row = screen.getByTestId('pairing-code').parentElement as HTMLElement;
+    await act(async () => { fireEvent.click(row.querySelector('button') as HTMLButtonElement); });
+    expect(writeText).toHaveBeenCalledWith(`kronn:me@127.0.0.1:3140#${'cd'.repeat(32)}`);
+    expect(toast).toHaveBeenCalledWith('disc.copied', 'success');
+  });
+
+  // KT-2372 (D21) — the proxy address field takes the settings input style.
+  it('styles the proxy address field like the other inputs', async () => {
+    await mountIdentity();
+    expect(screen.getByTestId('expose-proxy-origin')).toHaveClass('set-input');
   });
 
   it('says nothing about plain HTTP once a proxy is declared', async () => {
@@ -448,6 +547,41 @@ describe('IdentitySection — network exposure toggle', () => {
     // happy-dom has no `__TAURI__` → web mode → CLI hint, no restart button.
     expect(screen.getByText('./kronn restart')).toBeInTheDocument();
     expect(screen.queryByText('settings.exposeRestartBtn')).toBeNull();
+  });
+
+  // KT-2370 — natively the code names the loopback Kronn listens on: the screen
+  // says it serves this machine, that another one needs the TLS proxy, and links
+  // the guide; it offers no LAN address to put in the code.
+  it('says a loopback code serves this machine only and links the guide', async () => {
+    config.getServerConfig.mockResolvedValue({
+      domain: null, port: 3140, max_concurrent_agents: 5, auth_enabled: true,
+      pseudo: 'Alice', avatar_email: '', bio: '',
+    });
+    contacts.networkInfo.mockResolvedValue({
+      tailscale_ip: null, advertised_host: '127.0.0.1', port: 3140,
+      detected_ips: [{ ip: '192.168.1.20', kind: 'lan', label: 'en0' }],
+    });
+    await mountIdentity();
+    expect(screen.getByTestId('invite-loopback-hint')).toHaveTextContent('contacts.loopbackHint');
+    const link = screen.getAllByTestId('contacts-guide-link')[0];
+    expect(link).toHaveAttribute('href', expect.stringContaining('docs/guides/contacts-and-shared-discussions.md'));
+    fireEvent.click(screen.getByRole('button', { name: /contacts\.guideTitle/ }));
+    expect(screen.queryByText('192.168.1.20')).toBeNull();
+  });
+
+  it('says nothing about loopback once a proxy is declared', async () => {
+    config.getServerConfig.mockResolvedValue({
+      domain: null, port: 3140, max_concurrent_agents: 5, auth_enabled: true,
+      pseudo: 'Alice', avatar_email: '', bio: '',
+    });
+    config.getNetworkExposure.mockResolvedValue({
+      exposed: true, restart_required: false, port: 3140, reachable_ips: [], auth_token_set: true,
+      tls_terminated_by_proxy: true, public_origin: 'https://kronn.example.com',
+    });
+    contacts.inviteCode.mockResolvedValue('kronns:Alice@kronn.example.com:443');
+    contacts.networkInfo.mockResolvedValue({ tailscale_ip: null, advertised_host: '127.0.0.1', detected_ips: [] });
+    await mountIdentity();
+    expect(screen.queryByTestId('invite-loopback-hint')).toBeNull();
   });
 
   it('keeps P2P off until the operator turns it on, with the impersonation warning', async () => {

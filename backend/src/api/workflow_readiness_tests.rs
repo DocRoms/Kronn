@@ -154,22 +154,36 @@ async fn an_agent_bundle_reports_every_pending_approval_of_its_chain() {
     assert_eq!(readiness.workflow_id, created.workflow.id);
     assert_eq!(readiness.checked_workflow_ids.len(), 3);
     let row = |wf: &str, step: &str, rollback: bool| (wf.into(), step.into(), rollback, true);
+    // KT-2339 — an agent's bundle saves its children disabled: each call stops there.
     assert_eq!(
         located(readiness),
         vec![
             row("WF1", "inventory", false),
+            row("WF1", "check_each", false),
             row("WF2", "reserve", false),
             row("WF2", "release_after_failure", true),
+            row("WF2", "review_each", false),
             row("WF3", "review", false),
             row("WF3", "publish", false),
         ]
     );
-    assert!(readiness
+    let (children, lines): (Vec<_>, Vec<_>) = readiness
         .blockers
+        .iter()
+        .partition(|b| b.reason.as_deref() == Some("sub_workflow_child_disabled"));
+    assert!(lines
         .iter()
         .all(|b| b.kind == WorkflowBlockerKind::HumanApproval
             && b.reason.as_deref() == Some("unmodelled_program")
             && b.phase.as_deref() == Some("stdin")));
+    let named: Vec<_> = children
+        .iter()
+        .map(|b| b.disabled_sub_workflow.as_ref().map(|c| c.name.as_str()))
+        .collect();
+    assert_eq!(named, vec![Some("WF2"), Some("WF3")]);
+    // A disabled child is no line awaiting approval: it is counted apart.
+    assert_eq!(readiness.human_approval_count, 5);
+    assert_eq!(readiness.disabled_child_count, 2);
     // The envelope says it too, for whoever reads only the notice.
     assert_eq!(response.readiness.as_ref(), Some(readiness));
     assert!(response
@@ -296,6 +310,7 @@ async fn fixing_the_fixable_leaves_only_human_approvals_then_a_human_lifts_them(
     assert!(!readiness.ready);
     assert!(readiness.blockers.iter().all(|b| b.human_only));
     assert_eq!(readiness.human_approval_count, 6);
+    assert_eq!(readiness.disabled_child_count, 2);
 
     // A human approves every line in the editor: the chain can start.
     for id in
@@ -325,6 +340,20 @@ async fn fixing_the_fixable_leaves_only_human_approvals_then_a_human_lifts_them(
         .await;
         assert!(by_human.success, "{:?}", by_human.error);
     }
+    let readiness = verdict(&state, &root).await;
+    assert_eq!(readiness.human_approval_count, 0);
+    assert_eq!(
+        readiness.disabled_child_count, 2,
+        "the children are still off"
+    );
+    // KT-2339 — the human also enables the sub-workflows the agent saved off.
+    let children: Vec<String> = created
+        .child_workflows
+        .iter()
+        .map(|c| c.id.clone())
+        .collect();
+    let Json(enabled) = crate::api::workflows::reenable_as_human(state.clone(), children).await;
+    assert!(enabled.success, "{:?}", enabled.error);
     let readiness = verdict(&state, &root).await;
     assert!(readiness.ready, "{:?}", readiness.blockers);
     assert!(readiness.summary.contains("not a guarantee"));
@@ -359,8 +388,11 @@ async fn create_get_and_list_agree_and_a_clean_workflow_is_ready() {
     let card = |id: &str| list.iter().find(|w| w.id == id).unwrap();
     assert_eq!(card(&id).blocker_count, Some(0), "zero is reported");
     assert_eq!(card(&id).human_approval_count, Some(0));
-    assert_eq!(card(&root).blocker_count, Some(5), "children included");
+    assert_eq!(card(&id).disabled_child_count, Some(0));
+    assert_eq!(card(&root).blocker_count, Some(7), "children included");
+    // The two disabled children are counted apart from the lines to approve.
     assert_eq!(card(&root).human_approval_count, Some(5));
+    assert_eq!(card(&root).disabled_child_count, Some(2));
 }
 
 /// A TriggerWorkflow target is its own run, yet it can block what the parent
@@ -546,4 +578,55 @@ async fn a_failed_approval_check_is_a_blocker_not_a_missing_approval() {
         "{}",
         blocker.action
     );
+}
+
+/// Both scans load the catalogue and analyse every relevant step. A busy
+/// shared reader must not serialize them with ordinary run and page reads.
+#[tokio::test]
+async fn workflow_list_releases_the_shared_reader_for_other_screens() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(
+        crate::db::Database::open_path(&dir.path().join("catalogue.db")).unwrap(),
+    );
+    if db.read_conn.is_none() {
+        // Without WAL the writer is the sole connection by design.
+        return;
+    }
+    let app = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::core::config::default_config(),
+        )),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let id = create_human(&app, "imported", serde_json::json!([bash_step()])).await;
+    import(&app, &id, "imported").await;
+    let wf = load(&app, &id).await;
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let reader = tokio::spawn(async move {
+        db.with_read_conn(move |_| {
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv_timeout(std::time::Duration::from_secs(30));
+            Ok(())
+        })
+        .await
+    });
+    entered_rx.await.unwrap();
+    let scans = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(
+            list_with_visibility(&app, None),
+            workflow_readiness(&app, &wf)
+        )
+    })
+    .await;
+    release_tx.send(()).unwrap();
+    reader.await.unwrap().unwrap();
+    let (Json(list), readiness) =
+        scans.expect("catalogue scans queued on the shared SQLite reader");
+    let cards = list.data.expect("workflow list");
+    let card = cards.iter().find(|card| card.id == id).unwrap();
+    assert_eq!(card.human_approval_count, Some(1));
+    assert_eq!(readiness.human_approval_count, 1);
+    assert!(!readiness.ready);
 }

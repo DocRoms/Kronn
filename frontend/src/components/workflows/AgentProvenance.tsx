@@ -1,6 +1,8 @@
 import type { StepResult, WorkflowAgentAttempt } from '../../types/generated';
 import { AGENT_LABELS } from '../../lib/constants';
 import { CopyIdPill } from '../CopyIdPill';
+import type { UILocale } from '../../lib/i18n';
+import { formatTenthsOfSecond } from '../../lib/secondsFormat';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -34,7 +36,7 @@ export function StepModelBadge({ sr, t }: { sr: StepResult; t: Translate }) {
 }
 
 /** Every launch of an Agent step, in order, with the one whose output was kept. */
-export function AgentProvenanceDetails({ sr, t }: { sr: StepResult; t: Translate }) {
+export function AgentProvenanceDetails({ sr, t, locale }: { sr: StepResult; t: Translate; locale?: UILocale }) {
   const provenance = sr.agent_provenance;
   if (!provenance || provenance.attempts.length === 0) return null;
   const selected = provenance.selected_attempt;
@@ -66,7 +68,7 @@ export function AgentProvenanceDetails({ sr, t }: { sr: StepResult; t: Translate
               <> · {t('wf.attemptConnection')} <CopyIdPill id={attempt.connection_id} title={t('wf.attemptConnectionCopy', attempt.connection_id)} /></>
             )}
             {attempt.format_fallback ? ` · ${t('wf.attemptFormatFallback')}` : ''}
-            {attempt.duration_ms > 0 ? ` · ${(attempt.duration_ms / 1000).toFixed(1)}s` : ''}
+            {attempt.duration_ms > 0 ? ` · ${formatTenthsOfSecond(attempt.duration_ms, locale)}` : ''}
           </span>
         );
       })}

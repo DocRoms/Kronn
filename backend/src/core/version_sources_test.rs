@@ -30,6 +30,7 @@ fn summary() -> DependencyUpdateSummary {
                     },
                 ],
                 reason: None,
+                reason_code: None,
             },
             DependencyManagerUpdate {
                 manager: "cargo".into(),
@@ -39,6 +40,7 @@ fn summary() -> DependencyUpdateSummary {
                 major: 0,
                 packages: vec![],
                 reason: None,
+                reason_code: None,
             },
             DependencyManagerUpdate {
                 manager: "composer".into(),
@@ -48,6 +50,7 @@ fn summary() -> DependencyUpdateSummary {
                 major: 0,
                 packages: vec![],
                 reason: None,
+                reason_code: None,
             },
         ],
         total_outdated: 2,
@@ -545,6 +548,7 @@ fn a_declared_only_row_is_never_rendered_as_the_version_in_place() {
                 lockfile: None,
             }],
             reason: None,
+            reason_code: None,
         }],
         total_outdated: 1,
         total_major: 1,

@@ -15,14 +15,52 @@ export interface PluginAccessHealth {
   state: PluginHealthState;
   code: ProbeDiagnosticCode | 'never_tested' | 'missing_secret' | 'token_refused';
   testedAt: string | null;
+  /** The program a `cli_missing` result could not start (`uvx`, `npx`…). */
+  missingTool?: string | null;
+  /** KT-2355 — the env variable no launch may carry (`env_invalid`). */
+  envKey?: string | null;
 }
 
 export function healthStateLabel(t: PluginHealthTranslate, state: PluginHealthState): string {
   return t(`mcp.health.${state}`);
 }
 
-export function diagnosticLabel(t: PluginHealthTranslate, code: PluginAccessHealth['code']): string {
+export function diagnosticLabel(
+  t: PluginHealthTranslate,
+  code: PluginAccessHealth['code'],
+  missingTool?: string | null,
+  envKey?: string | null,
+): string {
+  if (code === 'cli_missing' && missingTool) return t('mcp.probeDiagnostic.cli_missing_named', missingTool);
+  if (code === 'env_invalid' && envKey != null) return t('mcp.probeDiagnostic.env_invalid_named', envKeyLabel(envKey));
   return t(`mcp.probeDiagnostic.${code}`);
+}
+
+/** An env name as shown: quoted and escaped, so an empty name or a NUL reads. */
+export function envKeyLabel(key: string): string {
+  return JSON.stringify(key);
+}
+
+/** A name no launch may carry: empty, or holding `=` or a NUL. */
+export function isInvalidEnvKey(key: string): boolean {
+  return key === '' || key.includes('=') || key.includes('\0');
+}
+
+/** KT-2355 — a stored env name as shown: one holding `=` may be a pasted
+ *  `TOKEN=value`, so it reads up to its `=`, as the server names it. */
+export function shownEnvKey(key: string): string {
+  if (!isInvalidEnvKey(key)) return key;
+  const [head] = key.split('=');
+  const opaque = (run: string) => run.split(/[-_]/).some(part => part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part));
+  const shown = head.replace(/[A-Za-z0-9_-]+/g, run => (opaque(run) ? '••••••' : run));
+  return key.includes('=') ? `${shown}=…` : shown;
+}
+
+/** How to install a program a plugin starts; a generic line for the others. */
+export function runtimeInstallHint(t: PluginHealthTranslate, tool: string): string {
+  const key = `mcp.runtimeInstall.${tool}`;
+  const text = t(key);
+  return text === key ? t('mcp.runtimeInstall.other', tool) : text;
 }
 
 interface PluginHealthContext {
@@ -44,11 +82,26 @@ function latestStoredProbe(config: McpConfigDisplay, access: PluginInterface): M
     .sort((left, right) => right.tested_at.localeCompare(left.tested_at))[0];
 }
 
+/** The last stored result of each access, in the order the config lists them. */
+export function latestStoredProbes(config: McpConfigDisplay): McpLastProbe[] {
+  return config.interfaces
+    .map(access => latestStoredProbe(config, access))
+    .filter((probe): probe is McpLastProbe => !!probe);
+}
+
 export function accessHealth(
   config: McpConfigDisplay,
   access: PluginInterface,
   context: PluginHealthContext = {},
 ): PluginAccessHealth {
+  // KT-2355 — an env no launch may carry starts nothing, approved or not.
+  if (access === 'mcp' && config.env_invalid != null) {
+    return { access, state: 'error', code: 'env_invalid', testedAt: null, envKey: config.env_invalid };
+  }
+  // KT-2355 — nothing starts it before a human approves it: no test says otherwise.
+  if (access === 'mcp' && config.launch_review) {
+    return { access, state: 'warning', code: 'launch_unapproved', testedAt: null };
+  }
   if (config.secrets_broken || context.incomplete) {
     return { access, state: 'error', code: 'missing_secret', testedAt: null };
   }
@@ -60,6 +113,7 @@ export function accessHealth(
       state: liveCheck.ok ? 'ok' : liveCheck.required ? 'error' : 'warning',
       code: liveCheck.code,
       testedAt: context.liveTestedAt ?? null,
+      missingTool: liveCheck.missing_tool,
     };
   }
 
@@ -78,6 +132,7 @@ export function accessHealth(
     state: stored.ok ? 'ok' : 'error',
     code: stored.code,
     testedAt: stored.tested_at,
+    missingTool: stored.missing_tool,
   };
 }
 
@@ -101,7 +156,7 @@ export function visibleToPluginProject(config: McpConfigDisplay, projectId: stri
 
 /** Reaches the user's local CLIs: synced to their host config, or a CLI
  *  plugin itself. Shared by the "Local sync" filter and the project summary
- *  so the two can never count differently. */
+ *  so the two count alike; the summary counts a launch to approve apart. */
 export function isAvailableLocally(config: McpConfigDisplay): boolean {
   return config.host_sync !== 'None' || config.interfaces.includes('cli');
 }

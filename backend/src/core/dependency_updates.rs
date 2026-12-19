@@ -5,7 +5,7 @@ use crate::core::dependency_lockfiles::{
 };
 use crate::core::redact::redact_stored_text;
 use crate::models::{
-    DependencyCheckStatus, DependencyManagerUpdate, DependencyUpdatePackage,
+    DependencyCheckStatus, DependencyManagerUpdate, DependencyReasonCode, DependencyUpdatePackage,
     DependencyUpdateSummary,
 };
 use chrono::Utc;
@@ -819,9 +819,7 @@ async fn check_manifest(manifest: DetectedManifest) -> DependencyManagerUpdate {
                 },
             }
         }
-        Err(error) => {
-            return unchecked_manager(&manifest, error.status(), failure_reason(program, error))
-        }
+        Err(error) => return failed_manager(&manifest, program, error),
         Ok(output) => output,
     };
 
@@ -991,6 +989,7 @@ fn empty_manager(
         major: 0,
         packages: Vec::new(),
         reason: None,
+        reason_code: None,
     }
 }
 
@@ -1063,6 +1062,31 @@ fn run_failure_reason(
     }
 }
 
+/// A manifest whose package manager could not be run: the English reason, and
+/// its code for the interface (KT-2335).
+fn failed_manager(
+    manifest: &DetectedManifest,
+    program: &str,
+    failure: CommandFailure,
+) -> DependencyManagerUpdate {
+    let mut update =
+        unchecked_manager(manifest, failure.status(), failure_reason(program, failure));
+    update.reason_code = Some(failure_code(program, failure));
+    update
+}
+
+fn failure_code(program: &str, failure: CommandFailure) -> DependencyReasonCode {
+    let program = program.to_owned();
+    match failure {
+        CommandFailure::Unavailable => DependencyReasonCode::ProgramNotFound { program },
+        CommandFailure::TimedOut => DependencyReasonCode::ProgramTimedOut {
+            program,
+            seconds: u32::try_from(CHECK_TIMEOUT.as_secs()).unwrap_or(u32::MAX),
+        },
+        CommandFailure::Error => DependencyReasonCode::ProgramNotRun { program },
+    }
+}
+
 fn failure_reason(program: &str, failure: CommandFailure) -> String {
     match failure {
         CommandFailure::Unavailable => format!("`{program}` was not found on this machine"),
@@ -1086,6 +1110,7 @@ fn finalize_manager(
         major: 0,
         packages: Vec::new(),
         reason: None,
+        reason_code: None,
     };
     finalize_manager_update(&mut update, packages);
     update
@@ -1112,6 +1137,7 @@ fn finalize_manager_update(
     update.major = major;
     update.packages = packages;
     update.reason = None;
+    update.reason_code = None;
 }
 
 fn version_major(version: &str) -> Option<u64> {
@@ -2522,6 +2548,51 @@ mod tests {
         let mut failed = unchecked_manager(&manifest, DependencyCheckStatus::Error, "boom");
         finalize_manager_update(&mut failed, Vec::new());
         assert_eq!(failed.reason, None);
+    }
+
+    /// KT-2335 — a program Kronn could not run is named by a code the interface
+    /// words; the English reason stays for agents, and a verdict clears both.
+    #[test]
+    fn a_program_that_could_not_run_carries_its_code() {
+        let manifest = DetectedManifest {
+            kind: ManagerKind::JavaScript,
+            project_root: PathBuf::from("/p"),
+            directory: PathBuf::from("/p"),
+            relative_path: "package.json".into(),
+            covers_nested: false,
+        };
+        let missing = failed_manager(&manifest, "npm", CommandFailure::Unavailable);
+        assert_eq!(missing.status, DependencyCheckStatus::Unavailable);
+        assert_eq!(
+            missing.reason.as_deref(),
+            Some("`npm` was not found on this machine")
+        );
+        assert_eq!(
+            missing.reason_code,
+            Some(DependencyReasonCode::ProgramNotFound {
+                program: "npm".into()
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&missing.reason_code).unwrap(),
+            serde_json::json!({ "kind": "program_not_found", "program": "npm" })
+        );
+        assert_eq!(
+            failed_manager(&manifest, "npm", CommandFailure::TimedOut).reason_code,
+            Some(DependencyReasonCode::ProgramTimedOut {
+                program: "npm".into(),
+                seconds: 25
+            })
+        );
+        let mut settled = failed_manager(&manifest, "npm", CommandFailure::Error);
+        assert_eq!(
+            settled.reason_code,
+            Some(DependencyReasonCode::ProgramNotRun {
+                program: "npm".into()
+            })
+        );
+        finalize_manager_update(&mut settled, Vec::new());
+        assert_eq!(settled.reason_code, None);
     }
 
     #[test]
