@@ -40,13 +40,14 @@ an empty directory on Linux) for the data directory.
 
 | Runtime / launch | Data directory | Mechanism |
 |---|---|---|
-| Claude, full access, any audit (`--dangerously-skip-permissions`) | **closed** | the process is started under the OS sandbox; plus `permissions.deny` for `Read`, `Edit`, `Write` |
+| Claude, full access, an audit launched at Accès complet (`--dangerously-skip-permissions`) | **closed** | the process is started under the OS sandbox; plus `permissions.deny` for `Read`, `Edit`, `Write` |
 | Claude, a plain discussion or a room | **closed** | same |
 | Claude, task worker | **closed** | Claude's own sandbox, told `sandbox.filesystem.denyRead` (its `allowRead` is only additive) plus the same `permissions.deny`; writes stay confined to the lane |
-| Codex, full access and audits (`--sandbox=danger-full-access`) | **closed** | the process is started under the OS sandbox |
+| Codex, full access and an audit launched at Accès complet (`--sandbox=danger-full-access`) | **closed** | the process is started under the OS sandbox |
 | Codex, default `read-only` sandbox, and the task worker's `workspace-write` | **closed** | Kronn **replaces** Codex's sandbox (a Seatbelt profile cannot be applied inside another: `sandbox_apply: Operation not permitted`): Codex runs `--sandbox=danger-full-access` inside a Kronn-generated profile equivalent to the mode, with the data directory denied on top (see below). The model's commands get the host network, which Codex's own modes withheld |
-| ACP runtimes (OpenCode, Gemini, Copilot, Kiro, Vibe) | **closed** | the process is started under the OS sandbox (they exist only with full access) |
+| ACP runtimes (OpenCode, Gemini, Copilot, Kiro, Vibe) | **closed** | the process is started under the OS sandbox; each starts only once enabled and only at Accès complet (KT-2451) |
 | ACP adapters of Claude and Codex | as the CLI above | same detection of the CLI's own sandbox; every Claude launch that is no task worker hands the adapter the CLI's own command line, the vault `--settings` included, even with no other policy (`LaunchPolicy::Vault`, KT-2103; test `both_claude_launch_routes_carry_the_same_policy`) |
+| A plugin's stdio launch that a probe starts (KT-2355) | **closed** | only a launch a human approved starts, under the OS sandbox, as an agent in full access (below) |
 | HTTP / Ollama agents | not applicable | no shell; a room turn is confined by the access level's roots (below), any other caller by `resolve_in_workspace` |
 | Any of the above on a host with no sandbox, or with the setting off | **open** | reported in Settings › Security; nothing is refused |
 
@@ -55,8 +56,8 @@ How the choice is made, in one place: every native agent process goes through
 own OS sandbox. A Claude launch whose `--settings` enable it keeps it (and tells
 it the data directory); a Codex launch that did not turn its sandbox off has it
 replaced; everything else is wrapped as it is.
-[src: file: backend/src/core/vault_guard.rs:248-258#launch_sandbox]
-[src: file: backend/src/core/vault_guard.rs:585-604#wrap_launch]
+[src: file: backend/src/core/vault_guard.rs:640-650#launch_sandbox]
+[src: file: backend/src/core/vault_guard.rs:1130-1149#wrap_launch]
 
 - macOS wraps with `sandbox-exec` (allow by default, one deny on the data
   directory). Linux wraps with `bwrap`: the data directory is replaced by an empty
@@ -69,7 +70,7 @@ replaced; everything else is wrapped as it is.
 - Claude's rules name the directory as `Read(//abs/path/**)` (two slashes: a path
   from the filesystem root), for `Read`, `Edit` and `Write`. A deny rule is checked
   before the permission mode, so the bypass flag does not lift it.
-  [src: file: backend/src/core/vault_guard.rs:700-709#claude_vault_permission_deny]
+  [src: file: backend/src/core/vault_guard.rs:1259-1268#claude_vault_permission_deny]
   `sandbox.filesystem.denyRead` is a documented field of Claude Code's sandbox
   settings ("paths to deny reading within the sandbox, merged with paths from
   `Read(...)` deny permission rules", read from the installed 2.1.285 binary's
@@ -94,6 +95,147 @@ does not hand its environment to its MCP servers is not covered either.
 Running the browser servers outside the wrap is the planned answer. Bubblewrap
 is not measured.
 
+### A plugin launch the backend starts (KT-2355)
+
+A stdio plugin's launch runs on the owner's machine: the probes (`POST
+/api/mcps/configs/{id}/probe`, `test-all`) start it from the backend with the
+config's decrypted env, and every CLI file a sync writes hands it to the
+owner's own CLIs. An agent on the loopback without its bridge token is the
+owner to the plugin routes, so a launch it writes must not run. Kronn applies
+KT-2212's model: a launch a human approved runs, a launch nobody approved runs
+nowhere, nothing falls back to running it unapproved.
+
+- **Approval.** The launch (command, effective arguments, env keys, the values
+  of undeclared keys, and, for a config synced to the CLI files, the declared
+  credentials too) is approved by the keyed digest a proven write or the
+  approve route stores (`plugin_launch`). With an authenticator enrolled, every
+  write of a launch other than the catalogue's own needs the code, and so does
+  a credential change of a plugin in the CLI files (the owner's terminal would
+  act under another account); the routes are listed in
+  `strong-confirmation-routes.md` (**Plugin launch**).
+- **One judge.** The probe, `test-all`, every CLI-file writer and Claude's
+  whitelist ask `plugin_launch::approved`, on the env it decrypts first: a
+  launch whose env cannot be read is not approved, and the `env_keys` column
+  never decides alone.
+- **Stored env.** An env entry no launch may carry (an empty name, `=` or a NUL
+  byte in a name, a NUL byte in a value) is refused on every write
+  (`plugin_env_invalid`) and skipped by a scan, which reports it. A restore
+  (`POST /api/config/import`) skips a plugin whose names show it, or whose
+  values it can read, and names it in its warnings; the values of a backup
+  from another machine are read only once a re-encryption makes them
+  readable, which approves no such row and names it (`invalid_env`), as does
+  a recovery of rows set aside. The judge
+  never approves such an env, the start never seals it, `approve-launch`
+  refuses it (`plugin_env_invalid`), and the launch builder refuses it before
+  the sandbox's command line exists. The plugin card, the project overview
+  and the probe give it its own state, naming the key up to its first `=`
+  (« Variable d'environnement invalide : "GITHUB_TOKEN=…" », `env_invalid`):
+  a name holding one may be a pasted `TOKEN=value`. They do not count it as
+  loaded, and every report, stored probe summary and reader but the owner's
+  credentials edit names it so (`plugin_launch::listed_env_name`).
+- **What an approval shows.** Every env value but a declared credential's and
+  one under a name that names a secret (`plugin_launch::hides_env_value`),
+  through `plugin_launch::shown_env_value`: no character `redact_stored_text`
+  hides in the whole value is ever shown. The rules and their stated limits are
+  in `strong-confirmation-routes.md` (**Plugin launch**).
+- **Inert until approved.** The probe and `test-all` refuse an unapproved launch
+  before anything starts; no sync writes it to a CLI file
+  (`mcp_scanner::approved_launches`).
+- **Claude's project whitelist.** Where a project's `.claude/settings.local.json`
+  holds `enabledMcpjsonServers`, a sync keeps it to the keys of `.mcp.json`
+  (TD-20260403: a hand-written entry is not dropped silently). With an
+  authenticator enrolled the list gains only an entry this sync wrote as Kronn
+  writes it (the merge's own set of owned names), an approved launch; a name
+  already listed stays, a stale one leaves. An entry
+  another process wrote into `.mcp.json` is adopted by the next scan,
+  unapproved, and joins the list once approved with the code
+  (`mcp_scanner::sync_claude_enabled_servers`).
+- **Confined.** An approved launch the probe starts gets the confinement of an
+  agent launch in full access (`vault_guard::plugin_launch_confinement`, used by
+  `mcp_probe_command`): the data directory and every agent CLI's login are
+  hidden; the shared stores a plugin may wrap (`gh`, `glab`, `az`), `~/.ssh`, the
+  Docker socket and the network stay, as the owner approved a program of theirs.
+  The launch keeps its built environment (KT-1006). The launcher is the absolute
+  `sandbox-exec` or `bwrap` on Kronn's own `PATH`: a `PATH` in the plugin's env
+  never chooses it, and `bwrap` reads the plugin's env as `--setenv` pairs from
+  a pipe, which refuses a pair a NUL byte would split. The program is looked up on the child's `PATH` first, so a
+  missing one is still reported « not installed » (KT-2333). The plugin runs in
+  its own session and its process group is killed when the probe ends. Where no
+  sandbox can be applied the launch runs as an agent's does on that host,
+  unconfined, logged at debug level.
+
+Residuals, stated:
+
+- **No enrolment.** Without an authenticator the local-or-token gate alone
+  guards a launch write, as it does `base_url`: an agent on the loopback that
+  dropped its token can write a launch, which is approved and runs (confined
+  when the probe starts it, unconfined from a CLI file). A start then seals
+  every launch as it stands, so nothing that worked before is refused: one an
+  older binary wrote or changed, one whose catalogue entry a release moved or
+  removed. Enrolling closes it.
+- **The local API without an authenticator.** While no authenticator is
+  enrolled, a command an agent runs on this machine can call Kronn's API on the
+  loopback directly (`curl 127.0.0.1:<port>/api/config/export`) and read Kronn's
+  whole export, plugin arguments in clear included. The agents' MCP `api_call`
+  path and a bridge token are refused that read; a raw loopback request is not.
+  Enrolling an authenticator in Settings › Security closes it.
+- **Grandfathered configs.** A config stored before KT-2355 keeps the launch it
+  held approved (migration 321). Both the standalone server and the desktop
+  app seal it to that launch's digest before they serve
+  (`mcp_scanner::prepare_plugins`); a boot without the key seals it once the
+  key is restored or replaced. A launch an agent wrote before the upgrade is
+  approved with it.
+- **A catalogue update.** Each registry row records the catalogue entry it
+  was synced to (`mcp_servers.shipped_json`, migration 324), written from the
+  binary's own catalogue only, never from a request or a backup. A new Kronn
+  version that changes an entry judges each config under the entry the row
+  recorded, its shipped arguments and its declared keys, never under the new
+  one. Enrolled or not, an approval carries to the new launch when the mark
+  equals the digest of the launch as stored under that entry, or when the
+  launch is that entry's own catalogue launch; without an enrolment, any other
+  launch the judge approved under it keeps its approval too (a remote entry
+  started nothing, so nothing needed one), and the start seals the rest as it
+  stands. Enrolled, a launch nobody approved stays unapproved, even when the
+  entry moves from a remote server to a program or leaves the catalogue
+  (`db::mcps::carried_launch_ids`). A row recorded before migration 324 is
+  judged under the binary's entry; the boot's sealing of `grandfathered` rows
+  covers the upgrade that adds the record.
+- **A re-encryption or a lost key.** Re-encrypting rows to the key in use
+  (a file key the boot moves, « Re-encrypt imported secrets ») moves a mark
+  only when it equals the launch's digest under the old key; a mark already
+  under the key in use and a `grandfathered` one stay, so one pass never undoes
+  another (`rekey_launch_approvals`). A row « Start a new key » sets aside keeps
+  its mark; the start never seals a row whose env is set aside; when the old
+  passphrase puts the env back, the row's own approval follows it to the new
+  key and a `grandfathered` one is sealed to it (`remark_restored_launch`).
+  Without an enrolment every one of these key flows approves the launch it
+  makes readable again, as a write would.
+- **Credentials of a plugin only projects read.** A declared credential is
+  part of the launch only for a config synced to the CLI files. An agent on
+  the loopback can still change the token of a plugin written only to
+  project files, without the code; the project's own CLI then acts under that
+  account.
+- **Decrypted env in project files (KT-1494).** A sync writes an approved
+  plugin's decrypted env into `<project>/.mcp.json` and the other CLI files;
+  any process that reads the project reads it. This is the stored-credential
+  exposure KT-1494 tracks, not a launch a caller wrote.
+- **An agent in full access writing a CLI file itself.** An agent whose level
+  lets it write the home directory can edit `~/.claude.json` directly, without
+  any Kronn route; Kronn neither sees nor approves that launch. The trust
+  level, not the plugin routes, bounds it. A project's `.mcp.json` entry also
+  needs Claude's whitelist, which an enrolled Kronn grants only after approval.
+- **Claude's whitelist without an enrolment.** Without an authenticator a sync
+  still lists every key of `.mcp.json` (owner rule: never bridle more than
+  before), so an entry a process wrote there runs in the owner's next Claude
+  session in that project. Enrolled, a name the list already holds is
+  Claude's approval, by name: Kronn keeps it whatever its entry now runs.
+- **An env stored before the check.** A NUL byte stored by an earlier version
+  stays stored, but the judge never approves it: no CLI file gets that launch
+  and the probe refuses it before anything starts.
+- **A key rotation that cannot read an env.** A mark whose launch cannot be
+  read under the new key is not moved: that plugin is not approved until its
+  env is readable again and the mark matches, or a human approves it.
+
 ### Codex: the sandbox is replaced, not nested
 
 Codex's `read-only` and `workspace-write` modes are enforced by a Seatbelt profile
@@ -107,7 +249,134 @@ therefore starts Codex with `--sandbox=danger-full-access` (dropping any
 | `read-only` (Codex's default for `exec`) | the temp directories, `CODEX_HOME` (else `~/.codex`), `/dev`; `~/.npm` for an `npx` launch | everything | denied, read and write |
 | `workspace-write` (the task worker) | the same, plus the worktree; the worktree's `.git` stays read-only | everything | denied, read and write |
 
-[src: file: backend/src/core/vault_guard.rs:402-480#codex_seatbelt_profile]
+A temp directory is writable, so it is no boundary for a project that lies under one
+(KT-2451): every project a Codex launch does not own is denied again after the temp
+allows, the launch's own roots inside it allowed back, and the folders above it, and above
+each name it closes (`.github` above its instruction files), kept from being renamed or
+cloned (Seatbelt); `bwrap` binds it read-only after the temp binds. A rule names a path, so
+renaming a writable folder above it carries the path away from its rule. Nothing renames a
+mount point (`bwrap` makes one of each writable root it binds, each path it rules or hides,
+and each folder it pins on the way to a closed name), a name a rule closes (a lane's Git
+directory inside the main checkout's read-only `.git`), counted only from a rule at or below
+the deepest writable root holding it (one above is opened again for that root) and, on
+Seatbelt, which checks a rename on the name itself, never inside a path a commit reopens (a
+branch ref, `objects`), or a folder whose
+parent another user keeps closed to this one (`/private/var/folders/xx` above a macOS
+`$TMPDIR`). So below Accès complet Kronn resolves each path a Codex launch must not write
+name by name, as the kernel does, following every link: a closed or registered project, one
+opened for reading, the own `.git`, each project it writes as given, the `.git` of each folder
+it writes (a temp root or `~/.codex` kept in Git included), and the Git directories `git`
+obeys in each project the launch opens (the work directory, a project opened for editing or
+for reading: an enclosing repository's, a separate or a lane's Git directory, its common
+one), each met as its `gitdir:` spells it, before any `..` in it (a name a `..` then
+leaves is a folder on the way, not the path's own). The launch is refused
+where a name met inside a folder it writes is a link, which the agent could replace (a
+chain of links included), or a folder none of the above holds; for a project it writes only
+a link counts. On Seatbelt that holds for every protected path but the kept ones below:
+Kronn does not lean on the ancestor rules there, so a closed or read project two folders
+down a writable root is refused on both sandboxes, while `bwrap` launches one whose every
+folder on the way is a mount point. Every writable root counts, the temp roots included,
+each as it resolves. A path right inside a writable root keeps its own rule: moving it is
+moving the ruled path itself, which both sandboxes refuse
+(`a_shell_never_moves_a_protected_path_out_of_its_rule`; tests
+`a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch`,
+`a_protected_path_right_inside_a_writable_root_still_launches`,
+`a_git_directory_the_agent_could_swap_or_write_refuses_the_launch`,
+`the_hosts_git_never_obeys_what_a_confined_agent_wrote`,
+`a_name_a_rule_or_a_mount_already_holds_never_refuses_the_launch` and
+`a_shell_never_moves_what_a_rule_or_a_mount_holds`). A Git directory in a writable root
+that no rule holds that way (a lane's outside a room, one inside a work directory nested in
+a closed project, one in the `objects` Seatbelt reopens) is refused wherever it lies. The paths
+Kronn keeps from every agent (its data directory, the other agents' credential stores)
+count the same way under `bwrap`, where a rename above one moves it out of its tmpfs and
+the next launch reads it; Seatbelt's ancestor rules hold their folders, so there only a
+link counts; one missing from the disk counts only as a dangling link
+(`a_hidden_path_a_rename_could_move_refuses_where_no_rule_holds_its_folders`,
+`a_kept_path_missing_from_the_disk_refuses_nothing_but_a_dangling_link_does`,
+`a_shell_never_moves_hidden_data_out_of_its_rule`). The refusal is in the interface's
+language, names the deepest writable root and says what to do: "refused: « `<path>` » lies
+inside « `<root>` », which this launch may write, where a rename would carry it away from
+its rule. Move « `<path>` » out of « `<root>` », or raise this launch to Full access"
+(`the_refusal_names_the_deepest_writable_root`); a project the launch was not given is
+never named ("a project registered in Kronn that this launch was not given lies inside
+« `<root>` »…"), and a kept path is named as Kronn's, never as a project. It settles the
+turn at once, on the direct route and on Codex's ACP route alike (its adapter spawns at the
+first prompt, so the refusal is checked before the session starts): never deferred, nor
+retried through `npx`, which would meet it again
+(`a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx`,
+`a_sandbox_refusal_met_by_an_adapter_is_shown_in_its_own_words`). The cost: a repository,
+a lane or a project opened two or more folders inside a temp root (under `/tmp/a/`, or in a
+folder of its own under `$TMPDIR`) no longer starts Codex below Accès complet (on Linux a
+project read or registered there still does: `bwrap` pins each folder on the way); one
+right inside `/tmp` or right inside `$TMPDIR` still does
+(`a_repository_opened_right_inside_a_temp_root_still_launches`,
+`a_shell_never_moves_a_repository_opened_right_inside_a_temp_root`,
+`a_folder_of_another_user_closed_to_this_one_is_never_renamed`). A lane does not when
+Kronn has no rule over its main checkout: once that checkout lies inside a temp root, even
+right inside `/tmp`, and is neither registered nor opened, the lane is refused wherever it
+lies itself, since the Git directory it shares (`/tmp/main/.git`) is two folders in.
+Registered or opened, the checkout's rule closes the folders of its `.git`, and the lane
+launches. On macOS, a project merely registered two or more folders inside a temp root
+refuses every confined Codex launch of the instance until it is moved or removed from
+Kronn. On
+Linux, Kronn's data directory, its backups or a credential store two or more folders
+inside any writable root, not only a temp one, refuses every confined Codex launch there:
+a project opened at the home folder holds `~/.local/share/kronn` and `~/.config/gh`. A
+demo or a recette made in a temp root needs a folder right inside it, one outside the temp
+roots, or Accès complet. A registered project nested in the work directory or in
+an opened project is walked with it, never closed: a monorepo is unaffected.
+
+`bwrap` binds every folder once, shallow first, since a bind replaces what was mounted below
+it: where two rules meet, the deepest decides and read-only wins a tie, so a project read
+inside one opened for editing, or a folder pinned on the way to a closed name, is never bound
+writable again. Every path `bwrap` binds is the one it resolves to, once: `bwrap` cannot
+mount on a link (a `$TMPDIR` or a work directory bound by its link would stop the launch, so
+each is bound where it resolves), and the depth that orders the mounts is that of the folder
+each one lands on. Nothing under a linked worktree's Git paths outside its tree is bound
+writable (`a_folder_under_a_lanes_outside_git_paths_is_never_bound_writable`). Seatbelt matches
+the resolved path, and its writable roots are the resolved paths alone: a root reached through
+a link is written where it resolves, never by the link's own name, which the agent could
+replace with a folder (`a_writable_root_reached_through_a_link_is_only_written_where_it_resolves`),
+and a folder it hides is hidden as given and as it resolves
+(`the_profile_hides_a_protected_directory_where_it_resolves`). In a room these are the
+projects opened for reading, the closed ones and the registered ones not opened (one inside
+the room's own work directory belongs to it); outside a room (a task worker, a workflow
+step, a Quick Prompt) the registered projects and the ones it reads, a read one inside the
+work directory included, and in `read-only` mode its work directory too. A work directory
+that is a temp root itself (a project-less step, a Quick Prompt, a judge) is no project: it
+stays writable and owns none of the projects under it. A registered project missing from
+the disk is denied by its path on macOS; `bwrap` binds only what exists, so on Linux a
+missing one under a folder the launch writes refuses it, in the interface's language and by
+its folder name alone (the launch may not have been granted its path): "refused: the
+project « `<name>` » is registered in Kronn but missing from the disk, under a folder this
+launch may write, so the sandbox cannot keep it closed. Restore it, or remove it from Kronn,
+and try again". It is looked for where its longest existing folder resolves, so a temp root
+reached through a link still finds it
+(`a_missing_project_under_a_linked_temp_root_still_refuses_the_bwrap_launch`). The launch is
+refused rather than started without that path closed: the agent could create it and plant
+files there (a `.git` that Kronn would later trust), or the project could be restored
+mid-run with nothing mounted over it. Real `sandbox-exec` and `bwrap` tests write nothing in
+a project right inside `/tmp`
+(`a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root`,
+`a_shell_under_the_codex_room_bubblewrap_never_writes_a_project_under_a_temp_root`) and
+nothing in a closed folder through a link
+(`a_shell_under_the_codex_profile_never_writes_a_closed_folder_through_a_link`,
+`a_shell_under_the_codex_bubblewrap_never_writes_a_closed_folder_through_a_link`).
+
+The temp roots stay shared with the host rather than replaced by a private `TMPDIR` and a
+`--tmpfs /tmp` per launch (KT-2451, NEON SF7): a private `/tmp` would cut what the host
+keeps there (an ssh-agent or X11 socket, tools that hardcode `/tmp`) and has no Seatbelt
+equivalent, while the refusal above already keeps repositories out of them. A work folder
+there swapped for a link after the rules were built opens nothing: `bwrap` will not mount
+onto the link (the launch fails to start) and Seatbelt matches the resolved path at each
+write (`a_work_folder_swapped_for_a_link_after_the_rules_were_built_opens_nothing`). A hard
+link made inside the sandbox carries no write out of a rule: Seatbelt refuses to link a
+closed name and `bwrap` refuses a link across its mounts
+(`a_shell_never_links_a_closed_file_into_its_own_tree`). One that existed before the launch
+is the same file under two names, and the writable name writes it: a pnpm store on ext4
+hard-links its packages into `node_modules` (residual risk: Kronn does not look for them).
+
+[src: file: backend/src/core/vault_guard.rs:862-964#codex_seatbelt_profile]
 
 A discussion turn at Standard or Confiance (KT-2103) runs the `workspace-write` row
 with a typed room policy (never read back from the arguments, so a resumed turn
@@ -128,7 +397,8 @@ submodule pointer included) is closed whole, at any depth and in any letter case
 created during the turn (Seatbelt; Claude's sandbox and its permission rules by name).
 Codex and Claude Code read the whole disk (KT-2103, N8): the secrets of a project opened only
 for reading, of every registered project the room does not open, and of a folder reached
-through a link (walked where it leads, once) are hidden by path, found by the launch scan. On
+through a link (walked where it leads, once) are hidden by path, found by the launch scan,
+except inside the two trees the Codex walk skips (KT-2246, below). On
 macOS the secret names (`SECRET_FILE_GLOBS`, `SECRET_DIR_NAMES`) are also denied across the
 whole disk, in any letter case, including `node_modules` and `target`: a regex rule in
 Kronn's Codex profile, and `/**/` globs in Claude's `denyRead`; an environment template
@@ -139,6 +409,148 @@ globs on Linux, and `bwrap` has no pattern: there the scan also walks `node_modu
 `target`, every secret it finds is a must, and a walk cut short (more entries or depth than
 Kronn scans) refuses the launch. On macOS a root with more files than Kronn scans refuses the
 Codex launch as before; a registered project's cut-short walk is covered by the name rule.
+The Codex launch walk does not enter Kronn's task lanes (`.kronn/worktrees`) or a pnpm content
+store (`.pnpm-store`) (KT-2246): matched by name in any letter case, at any depth, and only as
+a plain directory, so a project folder that merely bears one of these names is skipped too. A
+skipped tree counts as one entry and is hidden whole (no read, no write), on macOS and Linux;
+one that holds the work directory or an opened root (a room running in a task lane) is hidden
+around it, each other entry whole, so the room keeps its own lane and loses the others. A
+`.kronn/worktrees` or `.pnpm-store` that is itself a link is walked where it leads, once, as
+before, and can still cut the walk. Only the Codex launch skips them: the Claude room's link
+check, which runs on Linux only, walks them in full, so a closed name (`.envrc`, `.husky`, a
+nested `.git`) behind a link inside a `.pnpm-store` is still refused there. A walk still cut
+short after the skips refuses the Codex launch with the directory that cut it; every path a
+refusal prints (the root, the directory, a link's path) is escaped, so a newline, an ANSI
+escape, a control or a bidi character is never printed raw: "`<root>` holds more files
+than Kronn scans for secrets (20000), most of them in `<dir>`: Codex cannot be confined with
+its secrets hidden. Move that directory out of the project, or use Claude Code", or "`<dir>`
+lies deeper in `<root>` than Kronn scans for secrets (64 levels): …"; the closing "or use
+Claude Code" is left out on Linux, where the Claude room refuses such a walk too. A folder
+whose name is not UTF-8 is walked like any other and judged on its lossy name (KT-2273), by
+the Codex walk and by the Claude room's secret scan alike: its entries count toward the cap,
+and a secret found inside refuses the launch (below).
+
+**Paths no sandbox or rule can spell (KT-2273).** The sandboxes and Claude's rules take paths
+as text, and a text that spells another path closes that other path. So each path is checked
+where its text is written, by one of two strict conversions, and a path that fails refuses the
+launch before it starts, with the path named (escaped, each byte that is not UTF-8 printed as
+`\xNN`). No stand-in document is written, and the arguments are left as they were:
+- Seatbelt and `bwrap` text, and a Claude room's `--add-dir` and sandbox-list paths, go
+  through `sandbox_text`
+  [src: file: backend/src/core/task_worker_sandbox.rs:316]: the path must be UTF-8, and a
+  Seatbelt literal or pattern also refuses a control character. Refusal: "`<path>` has a name
+  that is not UTF-8: Kronn cannot hide or close it in an agent's sandbox or rules. Rename it".
+  This covers every Seatbelt profile and every `bwrap` argument list, for every confined
+  launch: a Codex launch in a room or outside one (task worker, workflow step, Quick Prompt), a
+  wrapped launch (Claude, Gemini, the ACP runtimes, Codex at full access), a level-approved
+  command, a Quick Exec, a validation and a commit hook; and every path they carry: hidden,
+  closed, writable, read-only, `.git`, the data and backup directories, the home credential
+  files, the run artifacts root and its granted run directories, the Docker socket, the
+  container and VM runtime channels a level-granted command closes and a Linux lane masks
+  (KT-2295), and the folders above each hidden one (KT-2311). A runtime channel read from the
+  disk (a socket link's target, a Podman machine's key, VirtualBox's folder of the home) or named
+  by a variable (`DOCKER_HOST`, `CONTAINER_HOST`, `DOCKER_CONFIG`, `KUBECONFIG`, `TMPDIR`, the
+  XDG and Colima/Lima homes, `USER`, and `KRONN_BACKUP_DIR`) keeps its own bytes, so one that is
+  not UTF-8 is refused rather than skipped or closed at a lossy decoy; a line break is kept too,
+  so Seatbelt refuses it rather than leave that channel open. A Claude room's scanned secret
+  paths are written in the CLI's literal form (`{path, literal: true}`), so they keep their
+  pattern characters, but the CLI writes these lists into a Seatbelt profile: a control
+  character is refused there too. Seatbelt writes a path as given (and resolved where it lists
+  both), so a missing one is checked too; `bwrap` writes only the paths that exist, resolved,
+  so a UTF-8 link to a folder that is not UTF-8 is refused by its target.
+- Claude permission rules, and a task worker's sandbox lists, go through `claude_rule_text`
+  [src: file: backend/src/agents/read_only_repos.rs:348]: the path must be absolute and UTF-8,
+  with no `* ? [ ] ( ) { } \` (a rule reads them as syntax, and the CLI reads `* ? [ ]` in a
+  sandbox entry as a glob) and no control character. Refusal: "`<path>` cannot be written in a
+  Claude Code rule: … Rename the folder or ref, or point the setting that names it elsewhere".
+  On Windows `\` separates the components, each checked alone, and the text is the POSIX form
+  Claude Code matches there: the permissions documentation says Windows paths are normalized
+  to POSIX form before matching (`C:\Users\alice` becomes `/c/Users/alice`, a rule
+  `//c/Users/alice/**`); a `\\?\` prefix before a drive is dropped. A network path (a share
+  `\\srv\…` or `//srv/…`, a mapped drive's resolved form `\\?\UNC\…`, or a device `\\.\…`),
+  for which the documentation gives no form, is refused: "`<path>` cannot be written in a
+  Claude Code rule: it is a network path … Move it to a local drive, or point the setting that
+  names it elsewhere". So a data or backup directory on a share refuses every Claude launch, and
+  a registered project on a share turns on `blockReadsOutsideWorkingDirectories` for a launch
+  with no access decision. A directory a room opens, and the working directory of a Restricted
+  launch, are checked by the same rule on their own text, so on Windows, where that text holds
+  `\`, those two launches stay refused, as before: `check_platform` refuses a room there, and
+  `canonical_directory_named` the working directory of a Restricted launch.
+  This covers the vault, credential-store and run-artifacts rules, the own repository's `.git`
+  rules, the room's hook paths, and a task worker's whole settings
+  (its `.git` pointer, the nested `.git` entries, `allowWrite`, `allowRead`, `denyRead`). The
+  builders return the refusal and every caller propagates it: a Claude launch is refused where
+  its rules are built, never started with a fallback document. Two narrower cases: a sibling of
+  the run artifacts root that no rule spells denies the root whole and withholds the grant; a
+  registered project that no rule spells, for a Claude launch with no access decision, turns on
+  `blockReadsOutsideWorkingDirectories`, which is stricter. `KRONN_DATA_DIR` and
+  `KRONN_BACKUP_DIR` are made absolute where they are read, so a relative setting is protected
+  by its absolute path rather than refused; a relative credential-store override is ignored,
+  as before.
+- `core.hooksPath` is decoded strictly: a setting that is not UTF-8 is an error naming the
+  repository, never a lossy decoy path. It fails closed like a hooks path at the root: the
+  room's own repository opens read-only, and a writable checkout or project is refused. Change
+  the setting.
+
+The refusal fails closed, and it can refuse more than the offending folder. Each case is
+lifted by renaming the path, or by pointing its variable at a path that spells:
+- on Linux a launch in a task lane hides the main project around the lane, so one entry at
+  the main project's top level whose name is not UTF-8, even a plain file, refuses every Codex
+  launch in every lane of that project. Rename the entry;
+- a folder a task worker makes in its lane that holds a `.git`: a name that is not UTF-8 or
+  holds a control character refuses that lane's validations, Quick Execs, commit hooks and
+  Claude task worker; a name holding `* ? [ ] ( ) { } \` (`a[b]/.git`) refuses its Claude
+  task worker. Rename the folder;
+- a temp directory, `CODEX_HOME`, npm cache, Kronn data or backup directory, home credential
+  store or run artifacts root (`KRONN_RUN_ARTIFACTS_DIR`, else the platform cache directory)
+  that resolves to a path that is not UTF-8 refuses every launch that carries it; a data or
+  backup directory, credential store or run artifacts root that no rule spells refuses every
+  Claude launch. Rename the folder, or point its variable elsewhere;
+- a project whose secret path is not UTF-8 (the room's scan enters such a folder, so on Linux
+  `odd\xff/.env` refuses it), or whose hook path, `.git` path or ref no Claude rule spells
+  (`.git/refs/heads/feat(x)`, a ref that is not UTF-8, `core.hooksPath = hooks[1]`), refuses
+  the Claude room on it. Rename the path or ref, or change the setting;
+- a container or VM runtime channel (a socket, its link's target, a runtime folder, a VM key)
+  that is not UTF-8, or that holds a control character under Seatbelt, refuses every command a
+  level grants; on Linux one that exists also refuses every lane launch that masks it. Rename
+  it, or point `DOCKER_HOST`, `XDG_RUNTIME_DIR` or the runtime's own variable elsewhere.
+
+Accepted cost: a name holding `(`, `)` or `{`, legal on disk and common in a branch name, now
+refuses a Claude launch whose rules must name it, with a readable message, where before the
+rule was written and matched another path.
+
+**Declared exception, accepted by the owner (KT-2246).** A link inside a skipped tree is no longer followed, so its target is no
+longer hidden because of the link:
+- Before, the walk hid a secret-named link inside a lane (`task-b/.env -> /x/shared/settings-data`,
+  `task-b/.ssh -> ~/keys`) by the link's own name, and `with_real_paths` then also hid its
+  target, whatever the target's own name.
+- Now such a target is hidden only if its own names are secret, wherever it lies, even inside
+  a walked root: that root's walk does not hide `settings-data` by name. On Linux a target
+  inside a registered project the room does not open stays hidden, since `bwrap` hides that
+  project whole or around the launch roots.
+- On macOS the disk-wide name rule does not deny the names allowed back (`cacert.pem`,
+  `ca-bundle*.pem`, `ca-certificates*.pem`, the environment templates) nor anything in the
+  system and package-manager trees allowed back (`/System`, `/usr`, `/bin`, `/sbin`,
+  `/Library`, `/Applications`, `/opt/homebrew`, `/etc`, `/private/etc`, `/nix`): a secret
+  there behind a lane link is readable at its real path.
+- Inside a linked folder that lies outside every walked root (the work directory, the opened
+  and registered projects), on macOS, of the secret names, only those `is_secret_file`
+  matches and no glob spells are readable at the target's real path, outside the names and
+  trees allowed back above (readable as the previous point says); on Linux, where `bwrap` has
+  no pattern, every secret at that target is.
+- Reading through the link stays blocked: the lane is hidden whole, so Seatbelt denies the
+  lookup of the link's own path and `bwrap` mounts over the lane. Two real-sandbox tests check
+  it where a sandbox can be applied (they skip otherwise, like the other harness tests):
+  `a_codex_room_cannot_read_through_a_link_inside_a_hidden_lane` under `sandbox-exec` and
+  `a_shell_under_bubblewrap_cannot_read_through_a_link_inside_a_hidden_lane` under `bwrap`.
+  Each asserts the read through the lane fails and the read at the target's real path, the
+  exception itself, succeeds.
+
+`target/` and `node_modules` were never followed either.
+[src: file: backend/src/agents/read_only_repos.rs:1027-1047#skipped_whole]
+[src: file: backend/src/agents/read_only_repos.rs:1121-1139#walk_cut_refusal]
+[src: file: backend/src/agents/read_only_repos.rs:1873-1879#codex_room_launch_on]
+[src: file: backend/src/core/vault_guard.rs:1130-1185#wrap_launch]
 Reading the rest of the disk is confined to the opened projects in a later version. On Linux `bwrap` closes only names that exist: the scope block lists the closed
 names of the own repository that do not exist yet (`.claude`, `.envrc`, `.vscode`...), which the
 agent could still create, and tells it not to (residual risk; a mount point would be created in
@@ -157,13 +569,23 @@ can be planted either. A nested `.git` that does not exist at the launch cannot 
 itself (`read_only_repos::write_is_closed`), with the branch read at the launch. Without
 Kronn's sandbox on the host the turn keeps Codex's read-only default.
 
-A native ACP agent (OpenCode, Gemini CLI, Copilot, Kiro, Vibe) is enabled once in
-the config (an agent whose old full-access switch is on stays enabled) and then runs at
-every level, never confined by the system: Kronn's permission broker answers what the
-runtime asks, not what its shell does. At Standard and Confiance the broker allows every
-kind in the room's own repository and the projects opened for modification, safe kinds in
-the projects opened for reading, and refuses every other location. At Accès complet it no
-longer limits locations. At every level it refuses Kronn's data and backups, secret
+A native ACP agent (OpenCode, Gemini CLI, Copilot, Kiro, Vibe) starts only at Accès
+complet (KT-2451, owner decisions 2026-12-17): Kronn cannot confine its shell. No system
+sandbox holds it, and Kronn's permission broker answers what the runtime asks, not what
+its shell does (OpenCode's own configuration allows every tool, so it never asks). It is
+enabled once in the config (an agent whose old full-access switch is on stays enabled).
+Below Full, the runner refuses it before any spawn on every route (a room, a project-less
+room, a debate, an on-demand summary, a workflow step and its debate reviewer, a Quick
+Prompt, an audit at the level of what launched it), whatever `OPENCODE_CONFIG_CONTENT` the operator
+sets: its access reads `launchable: native_full_level_required`. Given projects to keep
+read-only it is refused at Full too (`native_read_only_unsupported`): nothing would hold
+them. A workflow run is refused before its row exists, the readiness check lists the step
+as a blocker, and every refusal reaches the user in their language; the access panel, the
+agent card and the room's project list say it. Model discovery and the readiness probe
+start a native runtime in a fresh empty folder under Kronn's cache, removed after, never in
+a project; OpenCode lists the models a project's own configuration adds only while the
+instance is at Accès complet. At Accès complet the broker no longer limits locations; it
+still refuses Kronn's data and backups, secret
 files (reads and writes), and writes to Git hooks and config, the own `.git` outside a
 commit on its branch, hook managers, `.envrc`,
 `.vscode`, agent settings and MCP configs (`read_only_repos::write_is_closed`, the same
@@ -179,7 +601,10 @@ roots, read at every call so a lowered level applies at once (`HttpRoots`,
 absolute path works only inside an opened root, and only a `code` root is written. At Accès
 complet every registered project is a root, and never anything else. The refusals are the
 broker's (Kronn's data, secret files, the closed names of `write_is_closed`, instruction files
-except at Accès complet), and `search_text` skips secret files. A workflow step, an audit and a
+except at Accès complet), and `search_text` skips secret files. A refusal reads in the room's
+language, French or English (`Refusal::message_in`, KT-2513): the room's tool trace shows it,
+and the agent reads it. So do the executor's own refusals: a lost worktree, a parent path, a
+room of another project, an attachment edit. The `git_commit` refusals stay English (KT-2377). A workflow step, an audit and a
 task worker room keep the single root, held by the same rules as a room's own root
 (`roots::single_root`): secret files and links to them, the closed names of
 `write_is_closed` (Git hooks and config, hook managers, `.envrc`, agent settings, a nested
@@ -208,6 +633,15 @@ In plain words: one level decides how an agent is held in, whoever starts it.
   the old per-agent switch held it: with no level row, the switch (its rows, once migrated)
   decides as it did, and a
   step whose level cannot be read launches confined.
+- **Audits and step tests.** An audit a human launches runs at the instance level; one an
+  agent launches through the bridge runs at the level of its room or run, and at Standard when
+  it names neither. Its Claude Code and Codex steps run unconfined only at that Accès complet,
+  read again at each step (a level lowered during the audit confines the next step), and a
+  native agent starts only there (`an_audit_runs_claude_at_the_level_of_what_launched_it`,
+  `an_opencode_audit_an_agent_opened_follows_the_level_of_its_room`). A step's « Test » in the
+  workflow editor runs at that workflow's level, which may be lower than the instance's (the
+  editor sends the workflow's id; the route is human-only). An on-demand summary reads the
+  room's level for every agent, the switch left on or not.
 - **Fallback.** An agent that takes over a room turn or a step is launched with the access its
   own type gets at that level, never with the confinement of the agent it replaces. A link that
   would run with no confinement where the agent it replaces is confined is skipped, and the
@@ -218,14 +652,17 @@ In plain words: one level decides how an agent is held in, whoever starts it.
   level decision (a task worker, an HTTP agent with no project) stores the old switch or the
   worker lane as its origin. A Claude Code or Codex turn in a project-less room runs unconfined
   only when the room's level is Accès complet; one whose work directory overlaps Kronn's data
-  never does.
+  never does. The message API sends the level and whether the old switch set it
+  (`DiscussionMessage.access`): a reply's badge shows its own turn, not the room's level of
+  today (KT-2526).
 - **No system sandbox.** A Claude Code room turn on a host without one (Restricted) still
   passes the CLI's own rules: the project's settings are not loaded, and the own repository's
-  secrets, hooks, hook managers and agent settings are denied to its file tools. Codex in a
-  container with a read policy (a room that opened projects for reading) is Restricted too,
-  never unconfined. At Accès complet a project the room opened for reading stays read (the
-  other registered projects are written); an own repository whose hooks path is its root stays
-  read.
+  secrets, hooks, hook managers and agent settings are denied to its file tools. It opens no
+  checkout of the room's granted projects: they stay reachable through Kronn's tools, as the
+  room's scope allows. Codex in a container with a read policy (a room that opened projects
+  for reading) is Restricted too, never unconfined. At Accès complet a project the room opened
+  for reading stays read (the other registered projects are written); an own repository whose
+  hooks path is its root stays read.
 - **Lowering.** A running Claude Code or Codex process cannot be narrowed in flight. When a
   human lowers the level of a room, or of the instance, every running turn it tightens is
   stopped (its dispatched reply and a stream started without one) and the room says that the next
@@ -245,7 +682,8 @@ In plain words: one level decides how an agent is held in, whoever starts it.
   Turning it on writes the rows first: a failure leaves it off. A debate participant and an
   agent fallback follow the same level as a room turn, never the switch alone. A native agent with no access decision (an audit, a
   project-less room, a level that could not be read) gets the Standard reach, never the
-  shared credential stores.
+  shared credential stores; a native agent with none is refused, and a project-less room,
+  a debate, an on-demand summary and an audit read one for it (KT-2451).
 
 macOS is allow-by-default with a broad `file-write*` deny, the allowed roots, the
 `.git` deny, and the data-directory deny last (the last matching rule wins). Linux
@@ -311,7 +749,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   `runner::reach_is_full_access(launch_full_access, has_read_only_grants)`. No
   native agent can hold such grants today (`read_only_repos` is refused for any
   agent but Claude Code and Codex), so on that route it is defense in depth.
-  [src: file: backend/src/core/vault_guard.rs:929-936#launch_reach]
+  [src: file: backend/src/core/vault_guard.rs:1523-1530#launch_reach]
 - Owner decision (2026-11-10): the owner's rule above holds for an agent in full
   access: `~/.ssh`, `~/.aws`, `gh` stay reachable, as in the owner's terminal.
   Only the restricted launches lose them. The validations keep the shared files
@@ -320,7 +758,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   `trust_sandbox::credential_confinement` still builds a confinement, which hides
   the stores and no Kronn data; it is `None` only when the host has no sandbox, or
   when the setting is off and there is no store to hide.
-  [src: file: backend/src/core/vault_guard.rs:945-960#launch_confinement_for]
+  [src: file: backend/src/core/vault_guard.rs:1539-1554#launch_confinement_for]
 - A path that does not exist is not listed (bubblewrap cannot mount over it);
   a store created after the launch is not covered until the next one. A `HOME`
   other than the user's is not followed.
@@ -411,7 +849,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   text: they are the fingerprints of the documents on disk, captured after the
   validation child stopped.
   The regression samples are `AS_WRITTEN` in `db::insert_redaction_measure`.
-  [src: file: backend/src/core/redact.rs:4162-4177#redact_agent_output]
+  [src: file: backend/src/core/redact.rs:4559-4574#redact_agent_output]
 - **Measured on a corpus, not yet on a database.** `db::insert_redaction_measure`
   (ignored) runs the insert path over every Agent message of a copy of a database
   and/or over text files cut into message-sized chunks. On this repository (prose,
@@ -573,10 +1011,10 @@ every channel, loopback included (see `strong-confirmation-routes.md`):
   (`OWN_PROOF`, owner decision 03/11): a restore needs the recovery passphrase, and
   `start-new-key` only acts while the key is absent (it refuses while the key is in
   use), when the seed that would check a code is unreadable too.
-  [src: file: backend/src/core/strong_confirm.rs:145-156#OWN_PROOF]
+  [src: file: backend/src/core/strong_confirm.rs:188-199#OWN_PROOF]
 - `POST /api/config/auth-token/regenerate` is also in `DESTRUCTIVE_POSTS`
   (`lib.rs`): a remote peer is refused even while auth is off, like a reset.
-  [src: file: backend/src/lib.rs:1059-1081#DESTRUCTIVE_POSTS]
+  [src: file: backend/src/lib.rs:1111-1139#DESTRUCTIVE_POSTS]
 
 ## Files
 
@@ -587,6 +1025,7 @@ every channel, loopback included (see `strong-confirmation-routes.md`):
 | `core/home_credentials.rs` | the credential stores of the home an agent must not read, and where the environment moves them (KT-1656) |
 | `db/credential_scrub.rs` | every column that can hold agent output, and the two passes that mask it after the fact (KT-1656) |
 | `agents/runner.rs` `try_spawn` | the one spawn point of every native agent |
+| `api/mcps.rs` `mcp_probe_command` | the one spawn point of a plugin launch the backend starts, an approved one only, behind the same sandbox, its launcher from Kronn's own `PATH` (KT-2355) |
 | `agents/runner.rs` `claude_task_worker_settings` | `denyRead` and `permissions.deny` of the worker |
 | `api/strong_confirm.rs` `strong_gate` | the code of the vault routes, on every channel |
 | `acp.rs` `native_command` / `vault_confined` | a native ACP runtime is started behind the same sandbox as `try_spawn` |

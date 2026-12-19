@@ -14,14 +14,14 @@ responders may all be Codex without being interchangeable:
 `message_targets` preserves those identities in textual order.
 `messages.target_agent` and `target_agents` remain compatibility projections
 for older clients and peers.
-[src: file: backend/src/models/discussions.rs:782-808#MessageTargetKind]
+[src: file: backend/src/models/discussions.rs:829-855#MessageTargetKind]
 [src: file: backend/src/db/sql/099_typed_message_targets.sql:1-37#message_targets]
 
 The composer parses prose once and submits the typed target list. The backend
 validates that every CLI session belongs to the discussion before accepting
 the message; it never reparses Markdown to guess an owner.
 [src: file: frontend/src/lib/messageTargets.ts:176-208#positionedTargetsFromComposerText]
-[src: file: backend/src/api/discussions/messaging.rs:191-316#canonical_targets]
+[src: file: backend/src/api/discussions/messaging.rs:197-322#canonical_targets]
 
 ## Human turn (UI): complete target matrix
 
@@ -36,7 +36,7 @@ the message; it never reparses Markdown to guess an owner.
 | Same mention repeated | One target at its first text position | One reply obligation, never one per textual occurrence. |
 | Disabled/unavailable agent mentioned in the UI | Not offered by autocomplete | It remains prose and follows the zero-target route. A direct API client may still submit an explicit typed target. |
 [src: file: frontend/src/lib/messageTargets.ts:26-125#composerMentions]
-[src: file: backend/src/api/discussions/messaging.rs:191-316#canonical_targets]
+[src: file: backend/src/api/discussions/messaging.rs:197-322#canonical_targets]
 
 Mentions inside inline code or fenced code are examples, not dispatch requests.
 This is the supported escape hatch when a human or agent needs to discuss the
@@ -54,14 +54,14 @@ and MCP bridge apply the same exemption before resolving targets.
 | Native disabled (`no_agent`) | Untargeted | No native process; joined CLIs retain the autonomous-room broadcast behaviour. |
 | Native disabled (`no_agent`) | Native identity | No local process starts. |
 [src: file: backend/src/api/discussions/routing.rs:20-40#route_human_turn]
-[src: file: backend/src/api/discussions/messaging.rs:65-113#NativeDispatchTarget]
+[src: file: backend/src/api/discussions/messaging.rs:79-127#NativeDispatchTarget]
 
 The room mode is an explicit persisted operator choice. Disabling the native
 discussion agent sets `discussions.no_agent` without pausing, removing, or
 hiding joined peers. The mode switch retires pending native dispatches in the
 same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
-[src: file: backend/src/db/discussions.rs:1013-1032#set_disc_no_agent_within_tx]
+[src: file: backend/src/db/discussions.rs:1243-1262#set_disc_no_agent_within_tx]
 [src: file: backend/src/db/agent_dispatch.rs:1036-1124#claim_with_limits]
 [src: file: backend/src/db/agent_dispatch.rs:1412-1430#mark_agent_started]
 
@@ -84,10 +84,10 @@ a second wait while the first is active. The bridge serves one request at a
 time, so any other Kronn call ends that wait; the call's result carries
 `wait_preempted` and the agent must re-arm. True zero-turn silence on such a
 host needs an out-of-band push capability.
-[src: file: backend/src/api/disc_invite.rs:1719-1788#addressed_to_caller]
-[src: file: backend/src/api/disc_invite.rs:1182-1186#AWARENESS_MAX_MESSAGES]
-[src: file: backend/scripts/disc-introspection-mcp.py:7459-7490#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:12577-12584#_with_wait_preempted]
+[src: file: backend/src/api/disc_invite.rs:1802-1871#addressed_to_caller]
+[src: file: backend/src/api/disc_invite.rs:1230-1234#AWARENESS_MAX_MESSAGES]
+[src: file: backend/scripts/disc-introspection-mcp.py:7491-7522#_WAIT_PREEMPTED_NOTICE]
+[src: file: backend/scripts/disc-introspection-mcp.py:12653-12660#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -100,7 +100,7 @@ replay, never a skipped turn. Message revision events ride the same backlog.
 New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/105_user_turn_catchup.sql:12-23#user_catchup_cursor]
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
-[src: file: backend/src/api/disc_invite.rs:1477-1505#ack_awareness_upto]
+[src: file: backend/src/api/disc_invite.rs:1531-1559#ack_awareness_upto]
 [src: file: backend/scripts/disc-introspection-mcp.py:3532-3541#_PENDING_AWARENESS_ACK_BY_DISC]
 [src: file: backend/scripts/disc-introspection-mcp.py:4043-4060#_ack_pending_read_cursors]
 [src: file: backend/scripts/disc-introspection-mcp.py:4085-4097#_stage_awareness_ack]
@@ -121,15 +121,15 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:13-26#QueuedMessage]
 [src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef]
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
-[src: file: backend/src/db/discussions.rs:1382-1402#insert_user_message_with_dispatches]
+[src: file: backend/src/db/discussions.rs:1664-1684#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:3661-3663#DispatchInProgress]
-[src: file: backend/src/api/discussions/messaging.rs:1105-1113#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:3611-3873#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4037-4039#DispatchInProgress]
+[src: file: backend/src/api/discussions/messaging.rs:1338-1346#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:4289-4544#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
-[src: file: backend/src/api/federation.rs:126-171#federate_message_revision]
-[src: file: backend/src/api/ws.rs:1206-1214#resolved_targets]
-[src: file: backend/src/api/ws.rs:973#target_agent]
+[src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
+[src: file: backend/src/api/ws.rs:1980-1988#resolved_targets]
+[src: file: backend/src/api/ws.rs:1574#target_agent]
 
 New-discussion aliases follow the same independent fan-out contract. Creation
 persists the initial typed targets and keeps every native target visible as a
@@ -163,14 +163,14 @@ reach the others; "parallel" keeps the fan-out above. A native reply's prose
 mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
 [src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
-[src: file: backend/src/db/discussions.rs:1839-1883#native_agents_scheduled_for_root_turn]
-[src: file: backend/src/api/discussions/crud.rs:665-677#initial_participants]
-[src: file: backend/src/api/discussions/messaging.rs:115-158#enqueue_dispatches_for_trigger]
-[src: file: backend/src/api/discussions/crud.rs:1175-1179#attach_discussion_participants]
-[src: file: backend/src/api/discussions/streaming.rs:2920-3032#independent_sibling_notice]
-[src: file: backend/src/api/discussions/streaming.rs:2354-2409#discussion_at_dispatch_trigger]
-[src: file: backend/src/api/discussions/streaming.rs:2747-2782#thread_under_trigger]
-[src: file: backend/src/db/discussions.rs:2092-2116#already_scheduled]
+[src: file: backend/src/db/discussions.rs:2133-2177#native_agents_scheduled_for_root_turn]
+[src: file: backend/src/api/discussions/crud.rs:722-734#initial_participants]
+[src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
+[src: file: backend/src/api/discussions/crud.rs:1249-1253#attach_discussion_participants]
+[src: file: backend/src/api/discussions/streaming.rs:2900-3012#independent_sibling_notice]
+[src: file: backend/src/api/discussions/streaming.rs:2800-2855#discussion_at_dispatch_trigger]
+[src: file: backend/src/api/discussions/streaming.rs:2858-2893#thread_under_trigger]
+[src: file: backend/src/db/discussions.rs:2395-2419#already_scheduled]
 
 ## Joined agent turn (MCP)
 
@@ -188,8 +188,8 @@ transaction. Exact CLI identities create no local runner: the addressed session
 receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
-[src: file: backend/src/db/discussions.rs:1620-1639#insert_message_with_targets_and_dispatches]
-[src: file: backend/src/api/disc_invite.rs:1739-1758#addressed_to_caller]
+[src: file: backend/src/db/discussions.rs:1883-1902#insert_message_with_targets_and_dispatches]
+[src: file: backend/src/api/disc_invite.rs:1802-1821#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
 `message_cli_authors`. This is local routing provenance, not portable transcript
@@ -209,25 +209,19 @@ the identity as `reply_target` so agents can inspect the decision without
 loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
 [src: file: backend/src/api/disc_source.rs:496-529#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:583-610#message_cli_author_target]
-[src: file: backend/src/api/disc_invite.rs:1708-1766#reply_target]
-[src: file: backend/src/api/disc_invite.rs:2090-2110#addressed_to_session]
+[src: file: backend/src/api/disc_invite.rs:1779-1837#reply_target]
+[src: file: backend/src/api/disc_invite.rs:2137-2157#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:515-528#reply_target]
 
-An untargeted live peer append in a native discussion deliberately addresses
-the native principal: this is how an invited CLI hands work back to the
-discussion's normal agent. Peer-to-peer exchanges that must exclude that
-principal use a structured target; autonomous rooms use no-agent mode.
-[src: file: backend/src/api/discussions/routing.rs:42-69#route_joined_peer_turn]
-
-A workflow Agent step joined by `room_id` is the exception (KT-1253): it
-reports to the room rather than handing it the turn, so its untargeted append
-reaches the joined peers and never wakes the native principal. Without this,
-every progress report of an orchestrator woke the room's agent for a reply
-nobody asked for. An explicit target (typed, legacy `target_agent`, connection
-mention, or the CLI author of a `reply_to`) keeps its route, and a failed
-lookup fails closed like the rest of the presence snapshot.
-[src: file: backend/src/api/discussions/routing.rs:42-69#route_joined_peer_turn]
-[src: file: backend/src/api/disc_source.rs:778-822#session_identity]
+A joined CLI or a workflow Agent step posting a report without a recipient
+does not start a native turn. Human messages retain the usual room default.
+Use an explicit mention to hand work back. The bridge distinguishes a native
+`@opencode` from the exact joined `@opencode-cli` session. A reply to a CLI
+author keeps its exact address. Legacy `target_agent` still checks presence.
+A failed lookup cannot start the native runner.
+[src: file: backend/src/api/discussions/routing.rs:41-54#route_joined_peer_turn]
+[src: file: backend/src/api/disc_source.rs:785-822#route_joined_peer_turn]
+[src: file: backend/src/db/discussion_sessions.rs:196-209#cli_trigger_stem]
 
 ### A burst of wake-ups is one turn (KT-1539)
 
@@ -242,9 +236,16 @@ claimed. A `Running` turn is never reused, so the events of its window queue
 exactly one follow-up, and the rest fold into that one. Jobs under any other
 dedupe key (execution workers, resume completions, human turns, question
 answers) are neither absorbed nor absorbing. Server-authored orchestration
-events post with zero dispatch; they do not queue a turn.
+events post with zero dispatch; they do not queue a turn. One exception
+(KT-2507): when a worker delivers and the review request is addressed to the
+room's own agent, Kronn queues that agent's review turn. The rules are the ones
+of a review resumed after a restart. There is one turn per execution attempt,
+and one waiting turn per room, which reads every request posted before it
+starts. A delivery after that turn has started queues the next one. A pinned
+CLI principal is woken through its session, a delegation step reviews on its
+own resume, and a review held by a decision card waits for the card.
 [src: file: backend/src/db/agent_dispatch.rs:390-457#enqueue_coalescing_peer_wake]
-[src: file: backend/src/db/discussions.rs:1662-1740#insert_message_with_targets_and_dispatches_within_tx]
+[src: file: backend/src/db/discussions.rs:1926-1989#insert_message_with_targets_and_dispatches_within_tx]
 
 ## When a start is refused
 
@@ -268,7 +269,7 @@ Two distinctions the reason must not blur, and does not:
   the untracked path alone changes nothing a room user sees — which is exactly how the
   second producer of the generic string survived the first fix. `strings` on the built
   binary, not a source grep, is what proved a second one existed.
-[src: file: backend/src/api/discussions/streaming.rs:1719-1764#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:1976-1992#finish_tracked_preflight]
+[src: file: backend/src/api/discussions/streaming.rs:1762-1807#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:2030-2046#finish_tracked_preflight]
 
 ## Exact model of a discussion (KT-1993)
 
@@ -278,22 +279,22 @@ the model its tier maps to.
 - **Where it is stored.** `discussions.model`, nullable. It is set at creation by
   `CreateDiscussionRequest.model`, or inherited from the Quick Prompt that launched
   the discussion, where an explicit request model wins.
-  [src: file: backend/src/models/discussions.rs:241] [src: file: backend/src/api/discussions/crud.rs:446] [src: file: backend/src/api/discussions/crud.rs:468]
+  [src: file: backend/src/models/discussions.rs:245] [src: file: backend/src/api/discussions/crud.rs:448] [src: file: backend/src/api/discussions/crud.rs:470]
 - **Run time.** It wins over the tier. Two cases drop it: a per-message tier override
   drops it for that turn, and a fallback pin replaces it with the link's own model.
   The choice is `turn_exact_model`, called once per turn.
   [src: file: backend/src/api/discussions/streaming.rs:2171] [src: file: backend/src/api/discussions/streaming.rs:3047]
   The id reaches the CLI as the token after `--model`.
-  [src: file: backend/src/agents/runner.rs:14078]
+  [src: file: backend/src/agents/runner.rs:14097]
 - **Update field, three states** (as `connection_id`): absent keeps the stored model,
   `null` clears it so the tier applies again, a string sets it. The field is applied
   last in the update transaction, so a model sent with an agent change wins over that
-  change's clear. [src: file: backend/src/models/discussions.rs:703] [src: file: backend/src/api/discussions/crud.rs:919] [src: file: backend/src/api/discussions/crud.rs:1069]
+  change's clear. [src: file: backend/src/models/discussions.rs:707] [src: file: backend/src/api/discussions/crud.rs:921] [src: file: backend/src/api/discussions/crud.rs:1071]
 - **Clearing rules**, enforced by the server when no model is sent: a change of agent
   clears it, a change of connection clears it, and a `tier` in the request clears it
   even when the tier is the same one. The first two are SQL `CASE` expressions that
   fire only on a real change.
-  [src: file: backend/src/db/discussions.rs:1194] [src: file: backend/src/db/discussions.rs:1226] [src: file: backend/src/api/discussions/crud.rs:1077]
+  [src: file: backend/src/db/discussions.rs:1209] [src: file: backend/src/db/discussions.rs:1241] [src: file: backend/src/api/discussions/crud.rs:1079]
 - **Validation** (`normalize_exact_model`): trimmed, not empty, one line of at most
   256 characters (`MAX_MODEL_ID_CHARS`), and not starting with `-`, because the CLI
   would read a leading dash as an option. Inner spaces are kept: each id is one argv
@@ -320,8 +321,14 @@ the model its tier maps to.
   [src: file: backend/src/models/setup.rs:1819] [src: file: backend/src/models/setup.rs:1848] [src: file: backend/src/models/setup.rs:1858] [src: file: backend/src/api/workflows.rs:461] [src: file: backend/src/db/orchestration.rs:1293] [src: file: backend/src/api/setup.rs:2707] [src: file: backend/src/agents/runner.rs:3673] [src: file: backend/src/agents/runner.rs:3733] [src: file: backend/src/agents/runner.rs:4601]
 - **Unknown ids** are accepted. At launch `preflight_resolve` passes an id absent from
   the catalogue through unchanged. Only an id that disappeared from the live catalogue
-  is replaced by a same-agent model or refused.
-  [src: file: backend/src/core/model_catalog/mod.rs:1378] [src: file: backend/src/core/model_catalog/mod.rs:1384]
+  is replaced by a same-agent model or refused. OpenCode can reach several
+  providers. Automatic replacements, including resolved aliases and tier
+  defaults, must keep the same provider prefix in `provider/model`. If no
+  eligible model is available, choose a replacement before retrying.
+  [src: file: backend/src/core/model_catalog/mod.rs:973-986#same_provider]
+  [src: file: backend/src/core/model_catalog/mod.rs:988-1006#live_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs:1027-1060#tier_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs:1370-1446#ModelDisappearedNoReplacement]
 
 ## Persistence and interruption
 
@@ -330,8 +337,8 @@ the model its tier maps to.
   New-discussion `@alias` routing is persisted on the initial user message
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
-  [src: file: backend/src/api/discussions/crud.rs:733-780#replace_message_targets]
-  [src: file: backend/src/api/discussions/runtime.rs:1069-1088#dispatch_target_tier]
+  [src: file: backend/src/api/discussions/crud.rs:840-887#replace_message_targets]
+  [src: file: backend/src/api/discussions/runtime.rs:1142-1161#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.
 - `messages.target_agent` remains the first-target compatibility projection.
@@ -340,10 +347,10 @@ the model its tier maps to.
 - A backend restart resets a claimed durable job to pending for the boot drain.
 - A watchdog timeout is a completed failed attempt, not a restart. Its message
   names the elapsed deadline and offers an explicit retry.
-[src: file: backend/src/db/discussions.rs:1575-1618#insert_message_with_targeted_dispatch]
-  [src: file: backend/src/api/discussions/messaging.rs:115-158#enqueue_dispatches_for_trigger]
+[src: file: backend/src/db/discussions.rs:1839-1882#insert_message_with_targeted_dispatch]
+  [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/api/discussions/streaming.rs:764-780#timeout_notice]
+[src: file: backend/src/api/discussions/streaming.rs:782-798#timeout_notice]
 
 The pure zero/single-target decision table remains in
 `backend/src/api/discussions/routing.rs`. The HTTP adapter applies it once per

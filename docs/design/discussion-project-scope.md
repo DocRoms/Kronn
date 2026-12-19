@@ -30,11 +30,11 @@ project, and a human decides, visibly and revocably, what else the room reaches.
     confirmation `ALL-PROJECTS-WRITE` and the fingerprint of the scope the
     human's screen showed (a stale screen gets a 409).
 - **Requests** (`discussion_scope_requests`): an agent of the room asks for a
-  project with `room_scope({project, access, reason})`. A request grants
-  nothing by itself, unless the human set this room, its workflow or the
-  instance to Trusted or Full access: a request on a registered project is
-  then granted at once and journalled (`granted_by_trust`). Otherwise the
-  human approves, narrows write to read, or declines. At most five
+  project with `room_scope({project, access, reason})`. The effective level
+  determines which requests for registered projects can be granted automatically
+  and journalled (`granted_by_trust`). Standard requires a human decision.
+  Trusted can grant read and plan. Only Full can also grant code.
+  The human can approve, narrow or decline pending requests. At most five
   pending requests per room; a duplicate stays one request. A name that matches
   no project is filed the same way (and can only be declined), so the reply
   never tells an agent whether a project it cannot read exists.
@@ -244,16 +244,25 @@ request) and builds a plan (`agents/room_reach.rs`):
   `docs/linked-repos.md`. Kronn cannot rewrite the CLI's own refusal text, so
   this explanation is part of the agent's instructions.
 - **Who edits a `code` grant** (KT-2102): the room's scope carries
-  `code_access`, the answer of `edit_access_with` for each agent of the room
-  (its agent, then its participants) as its next launch would run. Each answer
-  is `opened`, `unconfined`, `codex_sandbox`, `native_broker` or `http_tools`;
-  checkout states are found by a launch only and are not part of it. The
-  « Accès » panel shows it under each Modification line as « N agents sur M
-  peuvent le modifier » (red when none can). The detail lists each agent with
-  its reason, and a Codex with its full access off links to its settings. The
-  grant receipt names every agent of the room the same way, plus the asker when
-  it is not one of them. The panel, the receipt and the agent's scope block
-  therefore read one decision.
+  `code_access`, the decision of `effective_access` for each agent of the room
+  (its agent, then its participants) as its next launch would run on this host.
+  Each `edit` is `opened`, `unconfined`, `codex_sandbox` (no sandbox for Codex
+  on this host), `no_sandbox` (Claude Code with no system sandbox: Kronn's
+  tools only), `full_level_required` (a native ACP agent below Accès complet,
+  KT-2451), `not_enabled` (a native agent not enabled), `no_file_tools` (an
+  HTTP model whose turns run without Kronn's file tools) or `http_tools`.
+  Each `read` says what the agent does with a Lecture grant: `reads`, or it
+  edits it anyway (`every_project` at Accès complet, `every_project_tools` for
+  an HTTP model there, `container` for Codex under Docker, `unconfined` for the
+  migrated switch). A room without a project names no agent. Checkout states
+  are found by a launch only and are not part of it. The « Accès » panel shows
+  it under each Modification line as « N agents sur M peuvent le modifier » (red
+  when none can), and under a Lecture line the agents that edit it anyway. The
+  detail lists each agent with its reason: one held below Accès complet links
+  to the room's level, one not enabled to its settings. The grant receipt
+  names every agent of the room the same way, plus the asker when it is not one
+  of them. The panel, the receipt and the agent's scope block therefore read
+  one decision.
 
 ## What it does not change
 

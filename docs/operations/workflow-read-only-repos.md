@@ -5,8 +5,8 @@ repository paths. The wizard exposes one path per line in the step's advanced
 settings. An empty or absent list retains the existing launch policy. This is
 an explicit per-step declaration; listing a companion project in documentation
 does not automatically grant access.
-[src: file: backend/src/models/workflows.rs:1280-1284#read_only_repos]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4696-4710#read_only_repos]
+[src: file: backend/src/models/workflows.rs:1300-1304#read_only_repos]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4903-4906#read_only_repos]
 
 ```json
 {
@@ -23,8 +23,8 @@ includes external Git metadata for linked worktrees. Missing/non-Git paths,
 permission-pattern characters, overlap with the working directory, unsupported
 agents and native Windows launches are rejected before dispatch. The list does
 not accept workflow template expressions.
-[src: file: backend/src/agents/read_only_repos.rs:2769-3009#resolve_with_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:3762-3792#canonical_directory]
+[src: file: backend/src/agents/read_only_repos.rs:3097-3336#resolve_with_dirs]
+[src: file: backend/src/agents/read_only_repos.rs:4099-4129#canonical_directory]
 [src: file: backend/src/api/workflow_step_schema.json:18#read_only_repos]
 
 Claude receives `--add-dir` together with `Edit` deny rules and sandbox
@@ -34,8 +34,9 @@ settings are excluded. Codex receives an invocation-local permissions profile
 extending `:workspace`, with explicit `read` entries and approval policy `never`.
 It keeps the standard broad filesystem read access; the declared directories
 are never added as writable roots, including when they live under a temporary
-directory. `--strict-config` rejects unsupported Codex settings.
-[src: file: backend/src/agents/read_only_repos.rs:1043-1160#args]
+directory; where Kronn's own profile replaces Codex's sandbox, it denies them again
+after the temp allows (KT-2451). `--strict-config` rejects unsupported Codex settings.
+[src: file: backend/src/agents/read_only_repos.rs:4001-4127#args]
 [Claude permission rules](https://code.claude.com/docs/en/permissions)
 [Claude sandbox](https://code.claude.com/docs/en/sandboxing)
 [Codex permissions](https://learn.chatgpt.com/docs/permissions)
@@ -48,21 +49,21 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5151-5152#read_only_repos]
-[src: file: backend/src/agents/runner.rs:5999-6002#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5376-5378#launch_policy]
-[src: file: backend/src/agents/read_only_repos.rs:3368-3378#apply]
-[src: file: backend/src/agents/runner.rs:15938-15949#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16199-16210#CLAUDE_CODE_BUBBLEWRAP]
-[src: file: backend/src/acp/codex_adapter.rs:464-478#worker_args]
+[src: file: backend/src/agents/runner.rs:5368-5369#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6249-6252#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5532-5534#launch_policy]
+[src: file: backend/src/agents/read_only_repos.rs:3701-3711#apply]
+[src: file: backend/src/agents/runner.rs:16307-16316#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16544-16548#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/acp/codex_adapter.rs:138-155#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
 `-c projects={...}` inline table containing the working directory and, when
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:15763-15782#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:15940-15954#is_codex]
+[src: file: backend/src/agents/runner.rs:16135-16154#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16319-16333#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -81,7 +82,7 @@ Workflow prompts state that repository paths are locations, not permission
 grants, and list the repositories declared by the current step. This corrects
 the runtime guidance even when companion context mentions other checkouts.
 It does not rewrite separately stored autoCode Quick Prompts or workflows.
-[src: file: backend/src/workflows/steps.rs:254-265#read_only_repos]
+[src: file: backend/src/workflows/steps.rs:267-278#read_only_repos]
 
 I recommend replacing the stored autoCode assertion that the main checkout is
 readable with this wording when that template is available:
@@ -104,8 +105,8 @@ two launch routes (the direct CLI and the ACP adapter) build their arguments fro
 the same policy at every launch, so a revoke applies from the next turn; revoking
 a `code` grant (or lowering the trust level that gave it) also stops the room's
 running turn, which still holds the checkout open.
-[src: file: backend/src/agents/read_only_repos.rs:2902-2973#resolve_room]
-[src: file: backend/src/api/discussions/messaging.rs:1558-1587#stop_running_turn]
+[src: file: backend/src/agents/read_only_repos.rs:3229-3300#resolve_room]
+[src: file: backend/src/api/discussions/messaging.rs:1798-1827#stop_running_turn]
 
 A writable root never opens what a later program runs or what is secret, whether
 or not the path exists when the turn starts:
@@ -200,6 +201,82 @@ or not the path exists when the turn starts:
   exception. The same read denies apply to the `read` and `plan` roots of a room,
   so a lower level never reads what `code` cannot; workflow `read_only_repos` are
   unchanged.
+- **The Codex room's secret walk skips Kronn's lanes and pnpm stores** (KT-2246).
+  A Codex room walks the work directory and every opened project for secrets (at
+  most 20 000 entries and 64 levels), and on macOS every registered project it does
+  not open too; on Linux those are hidden whole, or around the work directory and
+  the opened projects they hold, instead of walked. The walk does not enter a
+  `.kronn/worktrees` (Kronn's task lanes, each a full checkout) or a `.pnpm-store`:
+  matched by name in any letter case, at any depth, and only as a plain directory,
+  so a project folder that merely bears one of these names is skipped too. Such a
+  tree counts as one entry and is hidden whole from Codex (no read, no write), on
+  macOS and Linux. When the work directory or an opened project lies inside one (a
+  room running in a task lane), the launch hides everything around it instead: the
+  room keeps its own lane and loses the others. A `.kronn/worktrees` or
+  `.pnpm-store` that is itself a link is walked where it leads, once, and can still
+  cut the walk. Only the Codex launch skips them: the Claude room's check for links
+  on the way to a closed name, which runs on Linux only, walks them in full.
+  `target/` and `node_modules` were already left unwalked. A folder whose name is
+  not UTF-8 is walked and judged on its lossy name (KT-2273). Each path is checked
+  where its text is written, by one of two strict conversions, and a path that fails
+  refuses the launch before it starts, with the path named; no fallback document is
+  written. Seatbelt and `bwrap` text (and a Claude room's `--add-dir` and sandbox-list
+  paths) goes through `sandbox_text`: the path must be UTF-8, and a Seatbelt literal
+  or pattern also refuses a control character ("`<path>` has a name that is not
+  UTF-8: … Rename it", each such byte printed as `\xNN`). That holds for every
+  confined launch: Codex in a room or outside one, a wrapped launch (Claude, Gemini,
+  the ACP runtimes, Codex at full access), a level-approved command, a Quick Exec, a
+  validation, a commit hook; and for every path written: hidden, closed, writable,
+  read-only, `.git`, the data and backup directories, the home credential files, the
+  run artifacts root and its granted run directories, the Docker socket. `bwrap`
+  writes the existing paths resolved, so a UTF-8 link to such a folder is refused by
+  its target. Claude permission rules, and a task worker's sandbox lists, go through
+  `claude_rule_text`: absolute, UTF-8, no `* ? [ ] ( ) { } \` and no control
+  character ("`<path>` cannot be written in a Claude Code rule: … Rename the folder
+  or ref, or point the setting that names it elsewhere"). A Claude launch is refused
+  where its rules are built. `KRONN_DATA_DIR` and `KRONN_BACKUP_DIR` are made
+  absolute where they are read. `core.hooksPath` is decoded strictly: a setting that
+  is not UTF-8 is an error, so the room's own repository opens read-only and a
+  writable checkout is refused (change the setting). Accepted cost: a name holding
+  `(`, `)` or `{` refuses a Claude launch whose rules must name it. The refusal fails
+  closed, and can refuse more than one folder: on Linux one top-level entry of the
+  main project whose name is not UTF-8, even a plain file, refuses every Codex
+  launch in every lane of that project (rename it); a folder a task worker makes in
+  its lane holding a `.git` refuses that lane's validations, Quick Execs, commit
+  hooks and Claude task worker when its name is not UTF-8 or holds a control
+  character, and its Claude task worker when it holds `* ? [ ] ( ) { } \` (rename
+  it); a temp, `CODEX_HOME`, npm cache, data, backup, credential or run artifacts
+  directory (`KRONN_RUN_ARTIFACTS_DIR`) that resolves to a path that is not UTF-8
+  refuses every launch carrying it, and a data, backup, credential or run artifacts
+  directory no rule spells refuses every Claude launch (rename it or point its
+  variable elsewhere); a secret path of the project that is not UTF-8, or a hook
+  path, `.git` path or ref no Claude rule spells (`feat(x)`, `hooks[1]`), refuses
+  the Claude room (rename it, or change the setting). A walk still cut short is refused, naming the directory that cut
+  it; every path a refusal prints is escaped (no raw newline, ANSI escape, control
+  or bidi character): "`<root>` holds more
+  files than Kronn scans for secrets (20000), most of them in `<dir>`: Codex cannot
+  be confined with its secrets hidden. Move that directory out of the project, or
+  use Claude Code", or "`<dir>` lies deeper in `<root>` than Kronn scans for secrets
+  (64 levels): …". On Linux the advice ends at "out of the project": the Claude
+  room refuses such a walk there too. **Declared exception, accepted by the owner**:
+  a link inside a skipped tree is no longer followed. Before, a secret-named link
+  in a lane (`task-b/.env -> /x/shared/settings-data`, `task-b/.ssh -> ~/keys`) was
+  hidden by its name and its target with it, whatever the target's own name. Now
+  that target is hidden only if its own names are secret, wherever it lies, even
+  inside a walked root (on Linux, one inside a registered project the room does not
+  open stays hidden with that project). On macOS the names allowed back disk-wide
+  (`cacert.pem`, `ca-bundle*.pem`, `ca-certificates*.pem`, environment templates)
+  and the system trees allowed back (`/opt/homebrew`, `/etc`, `/Library`, `/usr`,
+  ...) are readable there too. Inside a linked folder outside every walked root, on
+  macOS, of the secret names, only those `is_secret_file` matches and no glob of
+  `SECRET_FILE_GLOBS` or `SECRET_DIR_NAMES` spells are readable at the target's
+  real path, outside the names and trees allowed back just above; on Linux every
+  secret at that target is readable at its real path. Reading through the link stays blocked, since the lane is hidden
+  whole: two real-sandbox tests (`sandbox-exec`, `bwrap`) assert that read fails
+  while the read at the real path succeeds. The details are in
+  [agent-vault-protection](../architecture/agent-vault-protection.md).
+  [src: file: backend/src/agents/read_only_repos.rs:1027-1047#skipped_whole]
+  [src: file: backend/src/agents/read_only_repos.rs:1121-1139#walk_cut_refusal]
 - **The Kronn data directory** (and the backup directory): a checkout that holds it
   (a dotfiles repository registered at `$HOME`) is never opened for editing. The
   directories are in `denyWrite` of a launch only when the vault protection is on
@@ -210,9 +287,10 @@ and Codex are then not confined: with a `code` grant they edit the project like
 their own, and their context tells them never to open its secrets (KT-2102). The
 others cannot use a `code` grant yet, and their context names what stops them and
 forbids working on a copy: Codex with its full access off edits no project (a
-human enables Config › Agents › Codex › Full access); a native ACP agent (Gemini,
-OpenCode, Kiro…) is held to the room's own project by its permission broker,
-full access or not; an HTTP agent's file tools reach the room's own project only.
+human enables Config › Agents › Codex › Full access); a native ACP agent (OpenCode,
+Gemini, Copilot, Kiro, Vibe) is not launched below full access, since Kronn cannot
+confine its shell, nor with repositories to keep read-only (KT-2451); an HTTP agent's
+file tools reach the room's own project only.
 One function decides it for the context block and for the grant's journal line
 (`models::discussion_scope::edit_access`).
 
@@ -225,8 +303,8 @@ it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/workflows/run_artifacts.rs:202-211#ensure]
-[src: file: backend/src/workflows/steps.rs:210-231#artifacts_read_only_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:2769-2800#resolve_with_dirs]
+[src: file: backend/src/workflows/steps.rs:223-244#artifacts_read_only_dirs]
+[src: file: backend/src/agents/read_only_repos.rs:3097-3128#resolve_with_dirs]
 
 ```json
 [
@@ -342,8 +420,8 @@ setup output, a `CollectApiData` source and a Quick Exec run keep the
 historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
-[src: file: backend/src/workflows/exec_step.rs:1176-1221#captured_text]
-[src: file: backend/src/workflows/exec_step.rs:1295-1312#truncation_marker]
+[src: file: backend/src/workflows/exec_step.rs:1626-1671#captured_text]
+[src: file: backend/src/workflows/exec_step.rs:1745-1762#truncation_marker]
 
 ### Approved repository scripts (KT-918)
 
@@ -376,10 +454,10 @@ runs with the copy as its working directory, so `node <declared path>` and a
 helper loaded through `process.cwd()` or the script's own directory come from
 the copy. The run's checkout is in `KRONN_WORKTREE`, the copy in
 `KRONN_APPROVED_SCRIPTS_DIR`. The setup command still runs in the checkout.
-[src: file: backend/src/workflows/exec_step.rs:143-163#approved_script_child]
-[src: file: backend/src/workflows/exec_step.rs:167-191#prepare_approved_scripts]
-[src: file: backend/src/workflows/exec_step.rs:567-578#approved_copy]
-[src: file: backend/src/workflows/exec_step.rs:815-821#approved_script_child]
+[src: file: backend/src/workflows/exec_step.rs:256-276#approved_script_child]
+[src: file: backend/src/workflows/exec_step.rs:280-304#prepare_approved_scripts]
+[src: file: backend/src/workflows/exec_step.rs:998-1010#approved_copy]
+[src: file: backend/src/workflows/exec_step.rs:256-262#approved_script_child]
 
 Limits: only the declared files are verified. Absolute imports, paths built
 from `KRONN_WORKTREE` and interpreter search paths outside the copy are not
@@ -394,7 +472,7 @@ path, since the cwd is the copy. The copy goes with the artifacts directory.
 The automated policy and dispatch regressions use temporary repositories and
 fake CLI processes. They verify declarations and arguments; they do not prove
 vendor sandbox enforcement.
-[src: file: backend/src/agents/read_only_repos.rs:3812-3833#fixture]
+[src: file: backend/src/agents/read_only_repos.rs:4147-4168#fixture]
 [src: file: backend/tests/adapter_worker_policy.rs:41#default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries]
 
 The dispatch regression checks initial and resumed Codex adapter arguments:
@@ -406,8 +484,8 @@ including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
 [src: file: backend/tests/adapter_worker_policy.rs:193-223#trust_overrides]
 [src: file: backend/tests/adapter_worker_policy.rs:226-316#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:12826-12887#codex_project_trust_override_preserves_paths_and_host_alias]
-[src: file: backend/src/acp/codex_adapter.rs:479-490#codex_project_mcp_override]
+[src: file: backend/src/agents/runner_test_tests_up.rs:13161-13222#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/src/acp/codex_adapter.rs:279-291#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations
 and OS sandbox privileges:

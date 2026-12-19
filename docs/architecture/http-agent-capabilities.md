@@ -1,7 +1,7 @@
 # HTTP-agent capabilities — what API-mode agents may and may not do
 
 > Scope: the agents Kronn drives over an HTTP chat API rather than a local CLI process —
-> `Ollama`, `LiteLlm`, `Nvidia` and `Custom` connections [src: file: backend/src/agents/runner.rs:3637-3642#is_http_chat_agent].
+> `Ollama`, `LiteLlm`, `Nvidia` and `Custom` connections [src: file: backend/src/agents/runner.rs:3684-3689#is_http_chat_agent].
 > This file is the boundary future capability requests are judged against (KT-338).
 
 ## The rule that governs everything Kronn injects
@@ -50,8 +50,8 @@ MCP bridge. HTTP agents have none of that: they are a request/response loop, and
 capability they appear to have is a **tool Kronn executes server-side on their behalf**.
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
-any MCP environment is built [src: file: backend/src/agents/runner.rs:10472-10493#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:14861-14878#insert_claude_mcp_config].
+any MCP environment is built [src: file: backend/src/agents/runner.rs:10714-10735#start_ollama_http_with_idle], and
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15183-15200#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -61,7 +61,7 @@ that may be hosted by a third party.
 
 ## What they have
 
-The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_workspace_tools.rs:1651-1665#TOOL_NAMES]:
+The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_workspace_tools.rs:1724-1739#TOOL_NAMES]:
 
 | Tool | Purpose |
 |---|---|
@@ -153,7 +153,28 @@ And, since 0.15.0, the five Artifact tools: `page_list`, `page_get`, `page_creat
 so validation, immutable revisions and inert action blocks are shared. A workflow Agent
 step has them as well; its catalogue still refuses every other mutating tool. See
 [Native Artifact tools](../operations/native-page-tools.md).
-[src: file: backend/src/api/agent_page_tools.rs:18-40#declarations]
+[src: file: backend/src/api/agent_page_tools.rs:26-48#declarations]
+
+## Choosing a task worker
+
+At Full access, `room_scope()` lists registered project ids and names under
+`full_access_projects`. Code access applies to every registered repository,
+including projects added later and those with a saved read or planning grant.
+Returning to Standard or Trusted restores the saved permissions on the next
+check. A worker still runs in the checkout assigned to its task.
+[src: file: backend/src/db/discussion_scope.rs:137#room_runs_workers_on]
+[src: file: backend/src/db/discussion_scope.rs:350#scope_for_caller]
+[src: file: backend/src/api/agent_tools_http_roots_tests.rs:257#full_access_temporarily_supersedes_a_read_grant]
+
+For a task in another repository, pass its `project_id` to `agent_list`.
+Kronn checks the room's current code access before checking workers against
+that project. Omit the id for the room's own repository. Copy an available
+`worker` into `task_exec_prepare`, including the exact session id for a CLI.
+A named connection can be reachable and offer media while lacking the scoped
+workspace and commit tools for task delivery. Check `media` separately.
+[src: file: backend/src/api/orchestration.rs:23032-23062#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:18061-18064#worker_static_refusal]
+[src: file: backend/src/api/orchestration.rs:27295-27296#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -177,16 +198,17 @@ The bounds that make that acceptable are not in the tool, they are around it:
 Every one of these is bounded, and the bounds are part of the contract, not an
 implementation detail:
 
-- **Filesystem**: paths resolve inside the discussion's workspace and cannot leave it, by
-  `..` or by symlink. The root is the discussion's `managed` workspace row (else its first
-  declared row) when it has one, otherwise the path of the project the discussion belongs
-  to; a workflow step has no discussion and resolves straight to its project's path
-  [src: file: backend/src/api/agent_tools.rs:3599-3666#workspace_root]. The project fallback is the common
-  case, not the exception: a workspace row is only created by orchestration, so on
-  2026-08-19 just 16 of 395 discussions had one. Requiring such a row before granting the
-  file tools was the original bug — the path was reachable all along.
+- **Filesystem**. A managed worker uses its assigned checkout. In an isolated discussion,
+  relative paths resolve in the linked worktree. Kronn checks the registration and branch
+  on each tool call. A missing or switched worktree blocks the call. A direct discussion
+  uses its declared workspace or its project directory. A workflow step uses its project
+  [src: file: backend/src/api/agent_tools.rs:3616-3694#workspace_root].
+  When other projects are granted, the HTTP prompt identifies the primary project as
+  `.` and lists the additional grants separately. Full access still excludes the primary
+  project's main checkout from an isolated discussion's additional roots
+  [src: file: backend/src/agents/room_reach.rs:753-819#http_room_access].
 - **Network**: `web_fetch` refuses private and loopback addresses before any request
-  [src: file: backend/src/api/agent_workspace_tools.rs:426-454#check_fetch_url], times out at 20s
+  [src: file: backend/src/api/agent_workspace_tools.rs:495-523#check_fetch_url], times out at 20s
   [src: file: backend/src/api/agent_workspace_tools.rs:46-48#FETCH_TIMEOUT_SECS], and caps the body at 256 KB
   [src: file: backend/src/api/agent_workspace_tools.rs:42-44#MAX_BYTES].
 - **Truncation is always announced.** A bounded read that returns part of a document sets a
@@ -206,7 +228,7 @@ implementation detail:
 - **No mutating git beyond a commit.** No checkout, branch, merge or push; a commit only
   through `git_commit`, as above.
 - **No MCP servers.** See above — structurally unreachable, not merely disabled.
-- **No filesystem outside the workspace.** Including no absolute paths.
+- **No filesystem outside the allowed roots.** Absolute paths must resolve inside a root the room can access.
 
 The consequence to state plainly: **an HTTP agent can change a file but cannot prove the
 change works.** Verification — running the suite, reading the failure, committing once green
@@ -226,16 +248,38 @@ So the boundary today is **not** "HTTP agents cannot write". It is:
 > cannot verify their own work.
 
 The one mutating git tool, `git_commit`, has two callers
-`[src: file: backend/src/api/agent_tools.rs:3969-4073#git_commit]`:
+`[src: file: backend/src/api/agent_tools.rs:4010-4114#git_commit]`:
 
 - the active native worker in its managed task worktree;
 - since KT-2400, a room's agent when the room is at Accès complet. The run is offered the tool
   only when it launches at that level, and every call reads the level again. One call commits
   named regular files, never a folder or a link, of one repository: the room's own or another
-  it may write. Git reads each path exactly as checked, never as a pattern, and a gone path is
+  it may write. In a room, set `git_commit.path` to the repository root returned by `git_status`
+  and pass relative file names in `files`. Without a root, relative names select the primary
+  repository. An absolute file name must agree with any explicit root. Kronn checks the
+  selection and write access again for each file
+  `[src: file: backend/src/api/agent_workspace_tools/roots.rs:87-147#resolve_commit]`.
+  Reads and edits in another project return the absolute file path for reuse in `files`
+  `[src: file: backend/src/api/agent_tools.rs:4329-4345#outcome]`.
+  A missing or unchanged file reports the repository Kronn checked (KT-2419).
+  Git reads each path exactly as checked, never as a pattern, and a gone path is
   the deletion of one tracked file. The commit lands on its current branch, with that project's worker hook policy, and
   never while a merge, rebase, cherry-pick or revert is in progress there
-  `[src: file: backend/src/api/agent_tools.rs:4264-4358#commit_in_room]`.
+  `[src: file: backend/src/api/agent_tools.rs:4408-4504#commit_in_room]`.
+
+When a protected merge encounters a conflict, an HTTP worker cannot run Git
+merge commands. Kronn keeps the worktree and the approved delivery in the
+attempt history. The execution waits in `ChangesRequested` and the parent
+discussion receives a request to select a worker with Git access through
+`task_exec_reassign`. The hold survives restarts. Choosing another HTTP worker
+is refused for this attempt. A failed validation can still return to the same worker.
+[src: file: backend/src/db/orchestration.rs:11043-11045#awaiting_git_worker]
+[src: file: backend/src/api/orchestration.rs:9810-9962#send_merge_conflict]
+[src: file: backend/src/db/orchestration.rs:6485-6588#commit_integration_rework]
+
+The general HTTP agent can check `git_status` up to 24 times by default, enough to check
+each repository before and after the 12 possible commits. Workers and audits retain the
+12-call status limit `[src: file: backend/src/agents/runner.rs:685-701#max_calls_for_tool]`.
 
 Below Accès complet the tool is neither offered nor run (KT-2316): offered to an ordinary
 `@ollama` that could not use it, the model claimed another agent's commit or prepared task
@@ -287,7 +331,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:12232-12340#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:12450-12558#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs:117-205#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -299,10 +343,10 @@ launches use the same capture helper. HTTP snapshots bind the discussion,
 agent, connection, tier and resolved model; changing the target does not apply
 the old target's controls. Existing discussions are not backfilled from a
 mutable Quick Prompt. CLI effort keeps its existing snapshot format.
-[src: file: backend/src/api/mcp_remote.rs:702-740#create_batch_run_with_launch_settings]
+[src: file: backend/src/api/mcp_remote.rs:718-756#create_batch_run_with_launch_settings]
 [src: file: backend/src/db/discussion_launch_settings.rs:18-117#capture]
 [src: file: backend/src/db/sql/186_discussion_http_settings.sql:1-10#discussion_http_settings]
-[src: file: backend/src/api/discussions/crud.rs:714-725#capture]
+[src: file: backend/src/api/discussions/crud.rs:782-793#capture]
 
 HTTP launches transmit explicit `reasoning_effort` and `max_tokens` on the
 OpenAI-compatible wire. Ollama receives `think` and `options.num_predict` after
@@ -311,7 +355,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:10908#apply_http]
+[src: file: backend/src/agents/runner.rs:11182#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -324,8 +368,8 @@ validation to explicit workflow Agent-step controls. Legacy batch/compare target
 overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:591-644#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
-[src: file: backend/src/workflows/steps.rs:1713-1717#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:14266-14270#validate]
+[src: file: backend/src/workflows/steps.rs:1759-1763#reasoning_effort_override]
+[src: file: backend/src/agents/runner.rs:14581-14585#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -342,7 +386,7 @@ setting `KRONN_TIERED_TOOLS=1` starts with the core tools and an index of the
 `pages`, `media`, `delegation`, `edit` and `automations` families. `tools_load` adds a family
 for the remainder of the run. Bounded workers cannot expand their catalogue.
 [src: file: backend/src/api/agent_tools.rs:462-542#TOOL_FAMILIES]
-[src: file: backend/src/api/agent_tools.rs:2823-2831#tools_load]
+[src: file: backend/src/api/agent_tools.rs:2837-2845#tools_load]
 
 The native dispatcher now routes `tools_load` correctly. Earlier benchmarks used
 a substitute dispatcher and their claimed savings did not validate this path.
@@ -357,8 +401,8 @@ Tiering reduces the initial declaration text, not the context capacity required
 to reach every family. Window reservation counts the whole reachable catalogue,
 including JSON separators, before loading a family. A regression test checks
 exact byte counts and an unchanged window through every family load.
-[src: file: backend/src/agents/runner.rs:8065-8096#reachable_tools_bytes]
-[src: file: backend/src/agents/runner_test_tests_up.rs:1893-1931#the_window_does_not_move_when_a_run_loads_a_tool_family]
+[src: file: backend/src/agents/runner.rs:8307-8348#reachable_tools_bytes]
+[src: file: backend/src/agents/runner_test_tests_up.rs:2037-2075#the_window_does_not_move_when_a_run_loads_a_tool_family]
 
 ## Audits (KT-924)
 
@@ -382,7 +426,7 @@ A hosted HTTP agent (NVIDIA, a Custom endpoint) receives the repository content 
 audit reads, so choosing one is choosing what leaves the machine.
 
 **How an audit step reaches the project.** Both pipelines start the step's agent
-through one launcher [src: file: backend/src/api/audit/agent_launch.rs:310-366#start]. A CLI
+through one launcher [src: file: backend/src/api/audit/agent_launch.rs:384-442#start]. A CLI
 agent is spawned exactly as before. An HTTP agent gets a
 `KronnToolExecutor::audit_arc_for_step`, scoped to the project directory the pipeline
 already resolved (`resolve_host_path`, so it is right inside a container) rather
@@ -434,8 +478,8 @@ one.
 **Stopping.** An HTTP agent's request and tool loop are a task, not a process:
 killing the lifeline PID does not stop it. A Full audit therefore registers a
 cancellation token per step, and `cancel_audit` trips it
-[src: file: backend/src/api/audit/full.rs:1947-1952#agent_cancels]
-[src: file: backend/src/api/audit/full.rs:4785-4788#agent_cancels]. Since KT-927 the partial audit does
+[src: file: backend/src/api/audit/full.rs:1949-1954#agent_cancels]
+[src: file: backend/src/api/audit/full.rs:4787-4790#agent_cancels]. Since KT-927 the partial audit does
 the same, and so does an ACP agent, whose PID is a lifeline too: see
 [auditing with an ACP agent](audit-acp-agents.md).
 
@@ -471,7 +515,7 @@ shipping it. Three things changed:
   example before anything is sent. The declaration says why: a large response is
   shortened and cannot be re-read whole
   [src: file: backend/src/api/agent_tools.rs:991-1019#extract]
-  [src: file: backend/src/api/agent_tools.rs:5371-5395#api_call_extract].
+  [src: file: backend/src/api/agent_tools.rs:5523-5547#api_call_extract].
 - **A shortened API result says what it holds.** Its `shape` lists the response's
   keys (small flat objects such as `meta` and `links` by value, so the paging is
   visible), the path and length of the main list, and the keys of one element down
@@ -483,8 +527,8 @@ shipping it. Three things changed:
   on a later turn keeps it. A result that was already an extract gets no paths,
   which would not apply to the response the next `extract` runs on, and is told to
   select less. Other tools are shortened exactly as before
-  [src: file: backend/src/agents/runner.rs:8373-8401#shape_of]
-  [src: file: backend/src/agents/runner.rs:8403-8443#working_extract_examples].
+  [src: file: backend/src/agents/runner.rs:8595-8623#shape_of]
+  [src: file: backend/src/agents/runner.rs:8625-8665#working_extract_examples].
 - **A call that differs only by its `extract` or its query is not a repeat.** The
   duplicate guard compares the tool name and every argument, sorted by key, so an
   identical call is still replayed once and then refused, and a call with another
@@ -496,8 +540,8 @@ each, with their metrics nested, the full native catalogue (51,990 B) and a
 shape is 1,071 B; the model reads the shape, sends one call with
 `$.data[*].metrics['lcp','fcp','inp','ttfb']`, and gets the 400 values in 2,127 B,
 unshortened; the conversation then stands at 21,421 estimated tokens of 36,043
-[src: file: backend/src/agents/runner_test_tests_up.rs:3283-3288#a_200_kb_response_yields_the_web_vitals_in_one_targeted_call_within_a_32k_window]
-[src: file: backend/src/agents/runner_test_tests_up.rs:3289-3292#a_200_kb_response_yields_the_web_vitals].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3427-3432#a_200_kb_response_yields_the_web_vitals_in_one_targeted_call_within_a_32k_window]
+[src: file: backend/src/agents/runner_test_tests_up.rs:3433-3436#a_200_kb_response_yields_the_web_vitals].
 
 **The window follows the catalogue (KT-1527).** The three shortening tests
 (`a_shortened_api_response_announces_its_shape_and_how_to_ask_for_a_part`, the one
@@ -512,14 +556,14 @@ They now size their window from the catalogue they carry
 messages get the same room whatever the catalogue weighs. With today's catalogue
 that is a ~36K window, not exactly 32K. A test inflates the catalogue by 1.5 KB and
 then 20 KB and replays all three scenarios
-[src: file: backend/src/agents/runner_test_tests_up.rs:3567-3572#a_catalogue_change_does_not_flip_the_shortening_fixtures].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3713-3718#a_catalogue_change_does_not_flip_the_shortening_fixtures].
 
 That decoupling drops the signal the old tests gave, badly, when the catalogue
 outgrew the real 32K budget. A guard test keeps it, on its own: a 32K window must
 leave at least 5,000 B for the messages beside the declared catalogue (9,450 B
 today). When it fails, the catalogue outgrew the 32K budget and has to be trimmed,
 or the default Ollama window raised
-[src: file: backend/src/agents/runner_test_tests_up.rs:3590-3596#the_declared_catalogue_leaves_a_32k_window_enough_message_room].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3736-3742#the_declared_catalogue_leaves_a_32k_window_enough_message_room].
 
 **When the plain cut does happen, the result stays a valid envelope.** A JSON
 result that nothing smarter could shorten used to be cut as text, handing the model
@@ -529,8 +573,8 @@ response>, "excerpt": "<start of the original>", "note": "…"}`, with the large
 excerpt that keeps the envelope inside the budget once embedded in `messages`. An
 envelope shortened again keeps the original size it reports. Content that is not
 JSON keeps the plain cut and its note
-[src: file: backend/src/agents/runner.rs:8839-8846#truncated_json_envelope]
-[src: file: backend/src/agents/runner_test_tests_up.rs:3616-3619#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
+[src: file: backend/src/agents/runner.rs:9060-9067#truncated_json_envelope]
+[src: file: backend/src/agents/runner_test_tests_up.rs:3762-3765#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
 
 What this does not show: how often a model writes the extract it is shown, or
 writes a good one unprompted. The "model" in that test reads the shape and follows
@@ -557,7 +601,7 @@ Cron and Tracker drafts default to concurrency 1. The existing workflow HTTP
 handlers validate steps, references, allowlists and stored command bindings.
 [src: file: backend/src/api/agent_workflow_tools.rs:63-120#draft_patch]
 [src: file: backend/src/api/agent_workflow_tools.rs:217-219#enabled]
-[src: file: backend/src/api/workflows.rs:3490-3550#validate_step_references]
+[src: file: backend/src/api/workflows.rs:3724-3784#validate_step_references]
 
 The canonical schema lives in `workflow_step_schema.json`. MCP reads the complete
 contract from `GET /api/workflows/step-schema`; native agents receive the same
@@ -565,7 +609,7 @@ contract and can request one step type or shared section. This avoids paying
 the full schema on every turn while keeping both interfaces on the same source.
 The examples are deserialized as real `WorkflowStep` values in regression tests.
 [src: file: backend/src/api/workflow_step_schema.json:1-457#fields_by_type]
-[src: file: backend/scripts/disc-introspection-mcp.py:9807-9809#call_workflow_step_schema]
+[src: file: backend/scripts/disc-introspection-mcp.py:9864-9866#call_workflow_step_schema]
 [src: file: backend/src/api/agent_workflow_tests.rs:146-170#workflow_schema_sections_preserve_the_canonical_contract]
 
 Ollama tool-result clamping preserves this authoring contract as complete JSON
@@ -576,8 +620,8 @@ undergo the existing clamping. This protects a protocol contract;
 it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
-[src: file: backend/src/agents/runner.rs:8820-8837#workflow_step_schema]
-[src: file: backend/src/agents/runner_test_tests_up.rs:2670-2737#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
+[src: file: backend/src/agents/runner.rs:9038-9055#workflow_step_schema]
+[src: file: backend/src/agents/runner_test_tests_up.rs:2814-2881#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities
 

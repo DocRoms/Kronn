@@ -8,17 +8,17 @@ the usable-agent inputs supplied to the real UI consumers and assert the native
 | --- | --- | --- |
 | Discussion creation | `frontend/src/components/__tests__/NewDiscussionForm.test.tsx` | A usable OpenCode detection can be chosen in the discussion picker; the create callback receives `agent: 'OpenCode'`. [src: file: frontend/src/components/__tests__/NewDiscussionForm.test.tsx:404-435] |
 | Quick Prompt Compare | `frontend/src/pages/__tests__/WorkflowsPage.qp-launch.test.tsx` | An installed OpenCode target is selectable in Compare and is sent as `{ agent: 'OpenCode', tier: 'default' }` alongside the other selected target. [src: file: frontend/src/pages/__tests__/WorkflowsPage.qp-launch.test.tsx:702-730#compare] |
-| Workflow step | `frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx` | The workflow-step picker accepts OpenCode and the create payload retains it on the step. [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:779-793#OpenCode] |
-| Orchestration worker | `frontend/src/components/__tests__/TaskLaunchDialog.test.tsx` | A usable OpenCode detection appears in the worker select; campaign creation and launch both receive the native target `{ kind: 'agent', agent_type: 'OpenCode', cli_session_id: null }`. [src: file: frontend/src/components/__tests__/TaskLaunchDialog.test.tsx:97-148#OpenCode] |
+| Workflow step | `frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx` | The workflow-step picker accepts OpenCode and the create payload retains it on the step. [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:1157-1171#OpenCode] |
+| Orchestration worker | `frontend/src/components/__tests__/TaskLaunchDialog.test.tsx` | An installed OpenCode adapter alone does not select a joined CLI. After refreshing the catalogue, the user selects a session and the launch carries that session's worker target. [src: file: frontend/src/components/__tests__/TaskLaunchDialog.test.tsx:198-217#OpenCode] |
 | Compare judge | `frontend/src/components/__tests__/BatchComparePanel.test.tsx` | The judge picker accepts OpenCode and the judge-start payload keeps `{ agent: 'OpenCode', tier: 'default', connection_id: null }`. [src: file: frontend/src/components/__tests__/BatchComparePanel.test.tsx:421-458#OpenCode] |
 
 Quick API and Quick Exec have no agent selector for their own execution. The
 Quick API form persists API plugin/config/endpoint fields and variables, while
-its create request has no agent field. [src: file: frontend/src/components/workflows/QuickApiForm.tsx:220-246#handleSave] [src: file: frontend/src/types/generated.ts:3484#CreateQuickApiRequest] Its direct-run handler sends only
-`{ variables }` to `quickApis.runQa`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2142-2152#handleLaunchQA] [src: file: frontend/src/types/generated.ts:10779-10790#RunQuickApiRequest]
+its create request has no agent field. [src: file: frontend/src/components/workflows/QuickApiForm.tsx:220-246#handleSave] [src: file: frontend/src/types/generated.ts:3540#CreateQuickApiRequest] Its direct-run handler sends only
+`{ variables }` to `quickApis.runQa`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2293-2303#handleLaunchQA] [src: file: frontend/src/types/generated.ts:11215-11226#RunQuickApiRequest]
 The Quick Exec form instead persists a command, arguments, timeout, output
-format, and variables; its create request likewise has no agent field. [src: file: frontend/src/components/workflows/QuickExecForm.tsx:46-66] [src: file: frontend/src/types/generated.ts:3486-3490#CreateQuickExecRequest] Its direct-run handler sends only
-`{ variables }` to `quickExecs.run`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2125-2130#handleRunQE] [src: file: frontend/src/types/generated.ts:10806#RunQuickExecRequest]
+format, and variables; its create request likewise has no agent field. [src: file: frontend/src/components/workflows/QuickExecForm.tsx:46-66] [src: file: frontend/src/types/generated.ts:3542-3546#CreateQuickExecRequest] Its direct-run handler sends only
+`{ variables }` to `quickExecs.run`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2276-2281#handleRunQE] [src: file: frontend/src/types/generated.ts:11242#RunQuickExecRequest]
 Therefore this task makes no QA/QE OpenCode-selection assertion; that absence
 comes from their UI/request/executor contracts, rather than from the `AgentType`
 enum.

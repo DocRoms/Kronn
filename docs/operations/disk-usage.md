@@ -205,8 +205,11 @@ reason: kronn").
   never touched; the checkout is still reported.
 
 If the records cannot be read at boot, the sweep changes no lock and reports the error.
-[src: file: backend/src/core/worktree.rs:2988#sweep_kronn_registrations]
-[src: file: backend/src/workflows/workspace.rs:1184#recorded_checkouts]
+Where the git Kronn runs predates 2.48, the sweep first turns a relative `gitdir` an earlier Kronn wrote back
+into git's absolute path: such a git finds no worktree at a relative one to unlock or remove (KT-2449, see
+`docs/gotchas/worktree-gitdir-depth.md`).
+[src: file: backend/src/core/worktree.rs:3139-3147#sweep_kronn_registrations]
+[src: file: backend/src/workflows/workspace.rs:1197#recorded_checkouts]
 
 ### Closed tasks (KT-1676)
 
@@ -237,8 +240,8 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 (`reassign_execution_worker_keeping_origin` and `extend_review_rounds` refuse a terminal one), so there is no
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
-[src: file: backend/src/api/orchestration.rs:6836-6874#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:19641-19652#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs:7363-7401#cleanup_integrated_execution]
+[src: file: backend/src/api/orchestration.rs:20594-20605#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -302,7 +305,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    space is free) and posts a system message in the **principal room**.
 
 [src: file: backend/src/api/disk.rs:1337-1405#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:14654-14677#post_disk_pressure_alert]
+[src: file: backend/src/api/orchestration.rs:15451-15474#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.

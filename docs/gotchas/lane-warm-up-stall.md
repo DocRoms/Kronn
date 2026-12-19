@@ -16,7 +16,7 @@ A deferred lane warm-up kept its execution `Provisioning` for hours with no
   the exit status still decides the outcome
   [src: file: backend/src/core/task_worker_env.rs:1573].
 - `cmd::run_bounded_output` already had the same guard
-  [src: file: backend/src/core/cmd.rs:711]. Any new "spawn + read pipes to
+  [src: file: backend/src/core/cmd.rs:732]. Any new "spawn + read pipes to
   EOF" helper needs it too.
 
 ## What catches a hang anyway

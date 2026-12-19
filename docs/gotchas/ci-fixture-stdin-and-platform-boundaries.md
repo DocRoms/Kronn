@@ -36,8 +36,8 @@ platform-conditional; the helper still exists on Windows. The directory-link tes
 operation and retains every assertion, with setup failure remaining a failure.
 This does not make the POSIX shell fixtures executable on Windows or broaden
 the portability job into a full Windows adapter test run.
-[src: file: backend/src/acp.rs:37-41#PermissionsExt]
-[src: file: backend/src/acp.rs:129-153#write_fixture_script]
+[src: file: backend/src/core/test_mode.rs:22-40#write_executable]
+[src: file: backend/src/acp.rs:122-140#write_fixture_script]
 [src: file: backend/src/api/ai_docs.rs:2150-2186#a_symlinked_directory_is_refused_however_it_is_named]
 
 ## September 13 bounded evidence

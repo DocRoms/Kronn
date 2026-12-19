@@ -31,7 +31,7 @@ history, so the 10-minute SLO statistics stay honest.
 [src: file: .github/workflows/ci-test.yml:107-121#cache-backend-hot]
 [src: file: .github/workflows/ci-test.yml:263-282#mark-backend-cache]
 [src: file: .github/workflows/ci-test.yml:292-304#cache-backend-hot]
-[src: file: .github/workflows/ci-test.yml:473-506#cache-clippy]
+[src: file: .github/workflows/ci-test.yml:484-517#cache-clippy]
 [src: file: scripts/ci/backend_ci_slo.mjs:96-104#effectiveMeasurementMode]
 [src: file: scripts/ci/backend_ci_slo.mjs:179-185#comparableRuns]
 
