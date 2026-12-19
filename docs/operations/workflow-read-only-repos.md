@@ -23,8 +23,8 @@ includes external Git metadata for linked worktrees. Missing/non-Git paths,
 permission-pattern characters, overlap with the working directory, unsupported
 agents and native Windows launches are rejected before dispatch. The list does
 not accept workflow template expressions.
-[src: file: backend/src/agents/read_only_repos.rs:3129-3369#resolve_with_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:4178-4208#canonical_directory]
+[src: file: backend/src/agents/read_only_repos.rs:3097-3336#resolve_with_dirs]
+[src: file: backend/src/agents/read_only_repos.rs:4099-4129#canonical_directory]
 [src: file: backend/src/api/workflow_step_schema.json:18#read_only_repos]
 
 Claude receives `--add-dir` together with `Edit` deny rules and sandbox
@@ -52,7 +52,7 @@ container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:5368-5369#read_only_repos]
 [src: file: backend/src/agents/runner.rs:6249-6252#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5532-5534#launch_policy]
-[src: file: backend/src/agents/read_only_repos.rs:3751-3761#apply]
+[src: file: backend/src/agents/read_only_repos.rs:3701-3711#apply]
 [src: file: backend/src/agents/runner.rs:16307-16316#sandbox_required]
 [src: file: backend/src/agents/runner.rs:16544-16548#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:138-155#worker_args]
@@ -105,7 +105,7 @@ two launch routes (the direct CLI and the ACP adapter) build their arguments fro
 the same policy at every launch, so a revoke applies from the next turn; revoking
 a `code` grant (or lowering the trust level that gave it) also stops the room's
 running turn, which still holds the checkout open.
-[src: file: backend/src/agents/read_only_repos.rs:3268-3339#resolve_room]
+[src: file: backend/src/agents/read_only_repos.rs:3229-3300#resolve_room]
 [src: file: backend/src/api/discussions/messaging.rs:1798-1827#stop_running_turn]
 
 A writable root never opens what a later program runs or what is secret, whether
@@ -276,7 +276,7 @@ or not the path exists when the turn starts:
   while the read at the real path succeeds. The details are in
   [agent-vault-protection](../architecture/agent-vault-protection.md).
   [src: file: backend/src/agents/read_only_repos.rs:1027-1047#skipped_whole]
-  [src: file: backend/src/agents/read_only_repos.rs:1128-1146#walk_cut_refusal]
+  [src: file: backend/src/agents/read_only_repos.rs:1121-1139#walk_cut_refusal]
 - **The Kronn data directory** (and the backup directory): a checkout that holds it
   (a dotfiles repository registered at `$HOME`) is never opened for editing. The
   directories are in `denyWrite` of a launch only when the vault protection is on
@@ -304,7 +304,7 @@ requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/workflows/run_artifacts.rs:202-211#ensure]
 [src: file: backend/src/workflows/steps.rs:223-244#artifacts_read_only_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:3129-3160#resolve_with_dirs]
+[src: file: backend/src/agents/read_only_repos.rs:3097-3128#resolve_with_dirs]
 
 ```json
 [
@@ -472,7 +472,7 @@ path, since the cwd is the copy. The copy goes with the artifacts directory.
 The automated policy and dispatch regressions use temporary repositories and
 fake CLI processes. They verify declarations and arguments; they do not prove
 vendor sandbox enforcement.
-[src: file: backend/src/agents/read_only_repos.rs:4220-4241#fixture]
+[src: file: backend/src/agents/read_only_repos.rs:4147-4168#fixture]
 [src: file: backend/tests/adapter_worker_policy.rs:41#default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries]
 
 The dispatch regression checks initial and resumed Codex adapter arguments:

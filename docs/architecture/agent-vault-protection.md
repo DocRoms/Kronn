@@ -548,8 +548,8 @@ longer hidden because of the link:
 
 `target/` and `node_modules` were never followed either.
 [src: file: backend/src/agents/read_only_repos.rs:1027-1047#skipped_whole]
-[src: file: backend/src/agents/read_only_repos.rs:1128-1146#walk_cut_refusal]
-[src: file: backend/src/agents/read_only_repos.rs:1911-1917#codex_room_launch_on]
+[src: file: backend/src/agents/read_only_repos.rs:1121-1139#walk_cut_refusal]
+[src: file: backend/src/agents/read_only_repos.rs:1873-1879#codex_room_launch_on]
 [src: file: backend/src/core/vault_guard.rs:1130-1185#wrap_launch]
 Reading the rest of the disk is confined to the opened projects in a later version. On Linux `bwrap` closes only names that exist: the scope block lists the closed
 names of the own repository that do not exist yet (`.claude`, `.envrc`, `.vscode`...), which the
