@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Puzzle, Pencil, X, Trash2, Info, Plug, Check, Minus, RefreshCw,
-  Sparkles, Key, Terminal, ExternalLink, Save, Eye, FileText, Download, LayoutGrid,
+  Sparkles, Key, Terminal, ExternalLink, Save, Eye, FileText, Download, LayoutGrid, ShieldCheck,
 } from 'lucide-react';
 import { CopyIdPill } from '../CopyIdPill';
 import { Button } from '../ui/Button';
@@ -17,14 +17,16 @@ import { pluginCredentialKeys } from '../../lib/pluginCredentials';
 import { CustomApiForm } from './CustomApiForm';
 import { PluginScopeEditor } from './PluginScopeEditor';
 import { PluginAccessPolicyEditor } from './PluginAccessPolicyEditor';
-import { slugify } from './mcpPageHelpers';
-import { accessHealth, diagnosticLabel } from './pluginHealth';
+import { catalogueDescription, slugify } from './mcpPageHelpers';
+import { accessHealth, diagnosticLabel, isInvalidEnvKey, latestStoredProbes, runtimeInstallHint, shownEnvKey } from './pluginHealth';
 import { PluginHealthBadge } from './PluginHealthBadge';
 import { TokenRefusedNotice } from './TokenRefusedNotice';
+import { EnvInvalidNotice, LaunchApprovalNotice, TestAction } from './LaunchReview';
 import { TokenCheckStatus } from './TokenCheckStatus';
 import { ScanUnavailablePanel, SecurityScanPanel } from '../security/SecurityScanPanel';
 import type { McpPageState } from './useMcpPageState';
 import { usePlural } from '../settings/usePlural';
+import { useT } from '../../lib/I18nContext';
 
 /**
  * Plugin detail/edit side panel — the "fiche" for one installed config.
@@ -38,7 +40,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     t, projects, mcpOverview, mcpRegistry,
     probeByConfig, probingConfigId, handleProbeConfig, securityByConfig,
     probeTestedAtByConfig, driftBySlug,
-    checkingTokenId, handleCheckToken,
+    checkingTokenId, handleCheckToken, approvingLaunchId, handleApproveLaunch,
     handleSetPreferredInterface,
     editingLabelId, editingLabelText, setEditingLabelId, setEditingLabelText, handleSaveLabel,
     editingCustomServerId,
@@ -54,8 +56,16 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     handleOpenContext, healthFor,
   } = state;
   const tp = usePlural(t);
+  const { locale } = useT();
   const [activeTab, setActiveTab] = useState<'status' | 'access' | 'credentials' | 'advanced'>('status');
+  const fixingEnv = useRef(false);
   const { confirm, dialog: confirmDialog } = useConfirm();
+  // KT-2355 — « Corriger la variable » lands on the variable, once its field shows.
+  useEffect(() => {
+    if (!fixingEnv.current || editingEnvId !== cfg.id || activeTab !== 'credentials') return;
+    fixingEnv.current = false;
+    document.querySelector<HTMLElement>('[data-env-invalid="true"] input')?.focus();
+  }, [editingEnvId, cfg.id, activeTab]);
 
   // KT-828 — `effective_kind` is computed once server-side so it can't
   // drift from what the agent actually uses; hides host-sync UI on
@@ -64,6 +74,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
   const cfgServer = mcpOverview.servers.find(s => s.id === cfg.server_id);
   const cfgKind = cfg.effective_kind;
   const supportsHostSync = cfgKind !== 'api';
+  const launchReview = cfg.launch_review;
 
   const def = mcpRegistry.find(m => m.id === cfg.server_id);
   const isEditingLabel = editingLabelId === cfg.id;
@@ -92,6 +103,16 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     incomplete: incompleteConfig,
     hasEndpointDrift: endpointDrifts.length > 0,
   };
+  // After a reload only the stored result of each access is left: show it dated.
+  const shownChecks = probeResult
+    ? probeResult.checks.map(check => ({
+      id: check.id, label: check.label, ok: check.ok, required: check.required,
+      code: check.code, missingTool: check.missing_tool, testedAt: null as string | null,
+    }))
+    : latestStoredProbes(cfg).map(probe => ({
+      id: probe.access, label: probe.access, ok: probe.ok, required: true,
+      code: probe.code, missingTool: probe.missing_tool, testedAt: probe.tested_at as string | null,
+    }));
 
   // 0.8.6 (#29) — open the edit form pre-filled with the
   // current Custom plugin's spec. Shared between the Edit
@@ -159,6 +180,38 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     && (cfgServer.api_spec.endpoints?.length ?? 0) === 0;
 
   const health = healthFor(cfg);
+  // KT-2355 — a test of an invalid or unapproved launch would be refused: each « Tester » says why.
+  const envInvalid = cfg.env_invalid != null;
+  const testBlocked = envInvalid || Boolean(launchReview);
+  const testBlockedReason = t(envInvalid ? 'mcp.envInvalid.fixFirst' : 'mcp.launchApproval.approveFirst');
+  const fixEnv = () => {
+    // A custom plugin's variables are edited in its own form only.
+    if (cfg.server_id.startsWith('custom-') && cfgServer?.api_spec) {
+      void openEditCustomPlugin();
+      return;
+    }
+    setActiveTab('credentials');
+    fixingEnv.current = true;
+    if (editingEnvId !== cfg.id) void handleStartEditSecrets(cfg.id);
+  };
+  const removeEnvKey = (key: string) => setEditingEnv(prev => {
+    const next = { ...prev };
+    delete next[key];
+    return next;
+  });
+  const probeButton = (
+    <Button
+      variant={testBlocked ? 'neutral' : 'primary'}
+      icon={<RefreshCw size={14} className={isProbing ? 'spin' : undefined} />}
+      onClick={() => handleProbeConfig(cfg.id)}
+      disabled={isProbing || testBlocked}
+      title={envInvalid ? t('mcp.envInvalid.testRefused') : launchReview ? t('mcp.launchApproval.testRefused') : undefined}
+      aria-describedby={testBlocked ? 'mcp-test-blocked-header' : undefined}
+      data-testid="mcp-header-probe"
+    >
+      {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
+    </Button>
+  );
   const startRename = () => { setEditingLabelId(cfg.id); setEditingLabelText(cfg.label); };
   const deletePlugin = async () => {
     const ok = await confirm({
@@ -194,22 +247,36 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
         )}
         idChip={<CopyIdPill id={cfg.id} />}
         status={<>
-          <StatusBadge tone={HEALTH_TONE[health]}>{t(`mcp.health.${health}`)}</StatusBadge>
+          {cfg.env_invalid != null
+            ? <StatusBadge tone="danger">{t('mcp.envInvalid.status')}</StatusBadge>
+            : launchReview
+              ? <StatusBadge tone="warning">{t('mcp.launchApproval.title')}</StatusBadge>
+              : <StatusBadge tone={HEALTH_TONE[health]}>{t(`mcp.health.${health}`)}</StatusBadge>}
           {def && <StatusBadge tone="neutral">{def.official ? t('mcp.official') : t('mcp.community')} — {def.publisher}</StatusBadge>}
         </>}
         description={(def?.description || serverIncomp.length > 0) && <>
-          {def?.description && <span className="mcp-detail-desc">{def.description}</span>}
+          {def?.description && <span className="mcp-detail-desc">{catalogueDescription(t, def)}</span>}
           {serverIncomp.length > 0 && <span className="mcp-server-incompat">{serverIncomp.map(i => `⚠ ${i.agent}: ${i.reason}`).join(' · ')}</span>}
         </>}
         // While the spec is edited in place the form holds Save and Back: no header action.
-        primaryAction={!isEditingThisCustom && (
-          <Button variant="primary" icon={<RefreshCw size={14} className={isProbing ? 'spin' : undefined} />} onClick={() => handleProbeConfig(cfg.id)} disabled={isProbing} data-testid="mcp-header-probe">
-            {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
+        // KT-2355 — an invalid variable is corrected first, an unapproved launch approved; a test would be refused.
+        primaryAction={!isEditingThisCustom && (envInvalid ? (
+          <Button variant="primary" icon={<Key size={14} />} onClick={fixEnv} data-testid="mcp-header-fix-env">
+            {t('mcp.envInvalid.fix')}
           </Button>
-        )}
-        secondaryActions={[!isEditingThisCustom && cfg.server_id.startsWith('custom-') && cfgServer?.api_spec && (
-          <Button icon={<Pencil size={14} />} onClick={openEditCustomPlugin}>{t('mcp.custom.editSpec')}</Button>
-        )]}
+        ) : launchReview ? (
+          <Button variant="primary" icon={<ShieldCheck size={14} />} onClick={() => void handleApproveLaunch(cfg.id, launchReview.digest)} disabled={approvingLaunchId === cfg.id} data-testid="mcp-header-approve">
+            {t('mcp.launchApproval.approve')}
+          </Button>
+        ) : probeButton)}
+        secondaryActions={[
+          !isEditingThisCustom && testBlocked && (
+            <TestAction button={probeButton} reasonId="mcp-test-blocked-header" blocked={testBlocked} reason={testBlockedReason} />
+          ),
+          !isEditingThisCustom && cfg.server_id.startsWith('custom-') && cfgServer?.api_spec && (
+            <Button icon={<Pencil size={14} />} onClick={openEditCustomPlugin}>{t('mcp.custom.editSpec')}</Button>
+          ),
+        ]}
         menu={isEditingThisCustom ? undefined : {
           items: menuItems,
           destructiveItem: { id: 'delete', label: t('mcp.deleteConfig'), icon: <Trash2 size={14} />, onSelect: () => void deletePlugin() },
@@ -232,6 +299,10 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             editing: everything happens here, no jump to the
             top Add panel, no scroll. */}
         {isEditingThisCustom ? <CustomApiForm state={state} /> : (<>
+        {cfg.env_invalid != null && <EnvInvalidNotice name={cfg.env_invalid} t={t} />}
+        {launchReview && (
+          <LaunchApprovalNotice review={launchReview} t={t} />
+        )}
         {cfg.auth_failure && (
           <TokenRefusedNotice
             failure={cfg.auth_failure}
@@ -265,7 +336,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
               <dl>
                 <div>
                   <dt>{t('mcp.registryStoredKeys')}</dt>
-                  <dd>{cfg.registry_drift.stored_env_keys.join(', ') || '—'}</dd>
+                  <dd>{cfg.registry_drift.stored_env_keys.map(shownEnvKey).join(', ') || '—'}</dd>
                 </div>
                 <div>
                   <dt>{t('mcp.registryExpectedKeys')}</dt>
@@ -331,9 +402,14 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             {availableInterfaces.map(pluginInterface => <div className="mcp-access-health-row" key={pluginInterface} data-access={pluginInterface}>
               <span className="mcp-access-label">{t(`mcp.interface.${pluginInterface}`)}</span>
               <PluginHealthBadge health={accessHealth(cfg, pluginInterface, accessHealthContext)} t={t} />
-              <Button size="sm" icon={<RefreshCw size={12} className={isProbing ? 'spin' : undefined} />} onClick={() => handleProbeConfig(cfg.id)} disabled={isProbing}>
-                {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
-              </Button>
+              <TestAction
+                blocked={testBlocked}
+                reasonId={`mcp-test-blocked-access-${pluginInterface}`}
+                reason={testBlockedReason}
+                button={<Button size="sm" icon={<RefreshCw size={12} className={isProbing ? 'spin' : undefined} />} onClick={() => handleProbeConfig(cfg.id)} disabled={isProbing || testBlocked} aria-describedby={testBlocked ? `mcp-test-blocked-access-${pluginInterface}` : undefined}>
+                  {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
+                </Button>}
+              />
             </div>)}
           </div>
           {endpointDrifts.map(drift => <div className="mcp-registry-drift" role="status" key={`${drift.endpoint_path}-${drift.http_status}`}>
@@ -365,25 +441,32 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                   {t(probeResult.ready ? 'mcp.ready' : 'mcp.notReady')}
                 </span>
               )}
-              <Button
-                size="sm"
-                icon={<RefreshCw size={12} className={isProbing ? 'spin' : undefined} />}
-                onClick={() => handleProbeConfig(cfg.id)}
-                disabled={isProbing}
-                data-testid="mcp-probe-button"
-              >
-                {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
-              </Button>
+              <TestAction
+                blocked={testBlocked}
+                reasonId="mcp-test-blocked-probe"
+                reason={testBlockedReason}
+                button={<Button
+                  size="sm"
+                  icon={<RefreshCw size={12} className={isProbing ? 'spin' : undefined} />}
+                  onClick={() => handleProbeConfig(cfg.id)}
+                  disabled={isProbing || testBlocked}
+                  aria-describedby={testBlocked ? 'mcp-test-blocked-probe' : undefined}
+                  data-testid="mcp-probe-button"
+                >
+                  {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
+                </Button>}
+              />
             </div>
           </div>
-          {probeResult && (
+          {shownChecks.length > 0 && (
             <div className="mcp-probe-checks">
-              {probeResult.checks.map(check => {
+              {shownChecks.map(check => {
                 const labelKey = `mcp.probeCheck.${check.id}`;
                 const translatedLabel = t(labelKey);
                 const checkState = check.ok ? 'ready' : check.required ? 'failed' : 'optional';
+                const testedAt = check.testedAt ? new Date(check.testedAt) : null;
                 return (
-                  <div className="mcp-probe-check" data-state={checkState} key={check.id}>
+                  <div className="mcp-probe-check" data-state={checkState} key={check.id} data-testid={`mcp-probe-check-${check.id}`}>
                     <span className="mcp-probe-check-icon">
                       {check.ok
                         ? <Check size={12} />
@@ -396,7 +479,13 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                         {translatedLabel === labelKey ? check.label : translatedLabel}
                         {!check.required && <small>{t('mcp.optional')}</small>}
                       </strong>
-                      <span>{diagnosticLabel(t, check.code)}</span>
+                      <span>{diagnosticLabel(t, check.code, check.missingTool, cfg.env_invalid)}</span>
+                      {!check.ok && check.code === 'cli_missing' && check.missingTool && (
+                        <span>{runtimeInstallHint(t, check.missingTool)}</span>
+                      )}
+                      {testedAt && !Number.isNaN(testedAt.getTime()) && (
+                        <span>{t('mcp.lastTestAt', testedAt.toLocaleString(locale))}</span>
+                      )}
                     </div>
                   </div>
                 );
@@ -469,8 +558,8 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                   {t('mcp.custom.envViewOnlyHint')}
                 </p>
                 {cfg.env_keys.map(k => (
-                  <div key={k} className="mcp-detail-field">
-                    <label className="mcp-detail-field-label">{k}</label>
+                  <div key={k} className="mcp-detail-field" data-env-invalid={isInvalidEnvKey(k) || k === cfg.env_invalid ? 'true' : undefined}>
+                    <label className="mcp-detail-field-label">{shownEnvKey(k)}</label>
                     <div className="flex-row gap-3">
                       <input
                         className="input mcp-input-mono flex-1"
@@ -530,14 +619,18 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             {def?.token_url && <a href={def.token_url} target="_blank" rel="noopener noreferrer" className="mcp-secrets-token-link mb-4"><ExternalLink size={10} /> {t('mcp.getToken')}</a>}
             {displayEnvKeys.map(k => {
               const stored = cfg.env_keys.includes(k);
+              const invalid = isInvalidEnvKey(k) || k === cfg.env_invalid;
+              // A variable removed while editing leaves on save.
+              if (editingEnvId === cfg.id && stored && !(k in editingEnv)) return null;
               return (
-                <div key={k} className="mcp-detail-field">
+                <div key={k} className="mcp-detail-field" data-env-invalid={invalid ? 'true' : undefined}>
                   <label className="mcp-detail-field-label">
-                    {k}
+                    {shownEnvKey(k)}
                   </label>
                   <div className="flex-row gap-3">
                     <input className="input mcp-input-mono flex-1" value={editingEnvId === cfg.id ? (editingEnv[k] ?? '') : stored ? '••••••••' : ''} onChange={e => setEditingEnv(prev => ({ ...prev, [k]: e.target.value }))} type={editingEnvId === cfg.id && visibleFields.has(k) ? 'text' : 'password'} placeholder={stored ? t('mcp.value') : t('mcp.credentials.notStored')} readOnly={editingEnvId !== cfg.id} onClick={() => { if (editingEnvId !== cfg.id) handleStartEditSecrets(cfg.id); }} />
                     <IconButton size="sm" label={visibleFields.has(k) ? t('mcp.hide') : t('mcp.show')} icon={<Eye size={12} style={{ color: visibleFields.has(k) ? 'var(--kr-accent-ink)' : 'var(--kr-text-ghost)' }} />} onClick={async () => { if (editingEnvId !== cfg.id) { const ok = await handleStartEditSecrets(cfg.id); if (!ok) return; setVisibleFields(prev => new Set(prev).add(k)); } else { toggleFieldVisibility(k); } }} />
+                    {invalid && editingEnvId === cfg.id && <IconButton size="sm" label={t('mcp.envInvalid.remove')} icon={<Trash2 size={12} />} onClick={() => removeEnvKey(k)} data-testid="mcp-env-invalid-remove" />}
                   </div>
                 </div>
               );
@@ -575,6 +668,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
           hostSync={cfg.host_sync}
           onSetHostSync={(mode) => handleSetHostSync(cfg.id, mode)}
           hostSyncNote={cfgKind === 'hybrid' ? 'hybrid' : undefined}
+          warnHostSyncRemoval
           onRepairOrphan={() => void handleToggleConfigGeneral(cfg)}
           renderProjectExtra={(projectId, isLinked) => {
             const projMcpCount = mcpOverview.configs.filter(c => c.is_global || c.project_ids.includes(projectId)).length;

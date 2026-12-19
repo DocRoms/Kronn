@@ -309,6 +309,7 @@ fn cli_turn_model(
 #[tokio::test]
 async fn first_turn_of_a_cli_discussion_runs_the_exact_model_and_a_mention_its_own() {
     let state = state_with_connection("http://127.0.0.1:1".into()).await;
+    state.declare_installed(&[AgentType::ClaudeCode, AgentType::Codex]);
     let discussion = create_discussion(
         &state,
         json!({

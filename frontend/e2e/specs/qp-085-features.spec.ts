@@ -117,7 +117,9 @@ test.describe('0.8.5 — QP AI Improver + bindings (frontend wiring)', () => {
     // 15s budget: catalogs load async + form mount can be slow when
     // the full PW suite has loaded many prior specs.
     await expect(bindings).toBeVisible({ timeout: 15_000 });
-    await bindings.scrollIntoViewIfNeeded();
+    await expect(bindings).toHaveJSProperty('open', false);
+    await bindings.locator('summary').click();
+    await expect(bindings).toHaveJSProperty('open', true);
 
     // KT-1924 — one ContextPicker for skills, profiles and directives. Pin
     // the contract: AT LEAST its skills section is there (builtin skills

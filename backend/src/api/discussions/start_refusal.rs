@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::prompt_limit::PromptLimit;
+use crate::agents::runner::CtxCapOrigin;
 use crate::core::endpoint_reachability::{StartRefusal, UnreachableReason, SHARED, START_BUDGET};
 use crate::models::setup::HttpEndpoints;
 use crate::models::{
@@ -63,16 +64,27 @@ fn stamp(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
+/// What a card blames. A start Kronn refused would refuse any model, so its
+/// card offers no model change (`model_change`; missing on older cards).
+#[derive(Clone, Copy, PartialEq)]
+enum CardKind {
+    Model,
+    Agent,
+    Refusal,
+}
+
 fn card(
-    kind: &str,
+    kind: CardKind,
     status: Option<u16>,
     summary: &str,
     detail: &str,
     tier: ModelTier,
     retry_dispatch_id: Option<&str>,
+    context: Option<serde_json::Value>,
 ) -> String {
-    let payload = serde_json::json!({
-        "kind": kind,
+    let mut payload = serde_json::json!({
+        "kind": if kind == CardKind::Model { "model_error" } else { "agent_error" },
+        "model_change": kind != CardKind::Refusal,
         "status": status,
         "summary": summary,
         "detail": detail,
@@ -80,7 +92,32 @@ fn card(
         "retry_dispatch_id": retry_dispatch_id,
         "retried": false,
     });
+    if let Some(context) = context {
+        payload["context"] = context;
+    }
     format!("[kronn:agent-error]\n{payload}")
+}
+
+fn raisable_context(limit: &PromptLimit) -> Option<serde_json::Value> {
+    if limit.ceiling_bound
+        || limit.window_tokens >= crate::agents::runner::OLLAMA_NUM_CTX_OVERRIDE_MAX
+    {
+        return None;
+    }
+    let (origin, model_limit) = match &limit.local_window {
+        Some(CtxCapOrigin::MachineCeiling { model_limit }) => {
+            ("machine_ceiling", Some(*model_limit))
+        }
+        Some(CtxCapOrigin::ModelEstimate { model_limit }) => ("model_estimate", Some(*model_limit)),
+        Some(CtxCapOrigin::ModelOverride) => ("model_override", None),
+        _ => return None,
+    };
+    Some(serde_json::json!({
+        "model": limit.model,
+        "window_tokens": limit.window_tokens,
+        "model_limit": model_limit,
+        "origin": origin,
+    }))
 }
 
 fn unreachable_phrase(language: &str, reason: UnreachableReason) -> &'static str {
@@ -139,12 +176,13 @@ pub fn unreachable_card(
         refusal.checked_at.to_rfc3339()
     );
     card(
-        "agent_error",
+        CardKind::Refusal,
         None,
         &summary,
         &detail,
         tier,
         retry_dispatch_id,
+        None,
     )
 }
 
@@ -236,7 +274,7 @@ pub fn preflight_refusal_summary(
     language: &str,
     failure: &CatalogPreflightFailure,
 ) -> String {
-    let label = format!("{agent_type:?}");
+    let label = crate::agents::runner::agent_settings_label(agent_type);
     let model = failure.model_id.as_deref().unwrap_or("default");
     let why = refusal_phrase(language, failure.reason);
     let since = stamp(failure.last_checked_at);
@@ -245,11 +283,26 @@ pub fn preflight_refusal_summary(
         ("es", AgentType::LiteLlm) => "Ajustes › Agentes y modelos › LiteLLM",
         ("zh", AgentType::LiteLlm) => "设置 › 代理与模型 › LiteLLM",
         (_, AgentType::LiteLlm) => "Settings › Agents and models › LiteLLM",
+        ("fr", _) => "Réglages › Agents et modèles",
         ("es", _) => "Ajustes › Agentes y modelos",
         ("zh", _) => "设置 › 代理与模型",
         _ => "Settings › Agents and models",
     };
     let next = remedy(language, &failure.recommended_action, settings);
+    // Failing to load a catalogue (including a CLI that never started) says
+    // nothing about whether the provider would accept this particular model.
+    use ModelUnavailableReason as R;
+    if matches!(
+        failure.reason,
+        R::ProviderError | R::AuthRequired | R::Timeout | R::CliMissing | R::InvalidCatalog
+    ) {
+        return match language {
+            "fr" => format!("Échec de la vérification du modèle « {model} » pour {label} ({why}, {since}). {next}"),
+            "es" => format!("{label} no pudo verificar el modelo «{model}» ({why}, {since}). {next}"),
+            "zh" => format!("{label} 无法验证模型“{model}”（{why}，{since}）。{next}"),
+            _ => format!("{label} could not verify model “{model}” ({why}, {since}). {next}"),
+        };
+    }
     match language {
         "fr" => {
             format!("{label} refuse le modèle « {model} » : {why} (constaté le {since}). {next}")
@@ -275,12 +328,23 @@ pub fn preflight_refusal_card(
     failure: &CatalogPreflightFailure,
     retry_dispatch_id: Option<&str>,
 ) -> String {
+    use crate::models::CatalogReasonCode as C;
     use ModelUnavailableReason as R;
-    let kind = match failure.reason {
-        R::AccessDenied | R::NotFound | R::Disappeared | R::Unsupported | R::InvalidCatalog => {
-            "model_error"
-        }
-        R::AuthRequired | R::Timeout | R::CliMissing | R::ProviderError => "agent_error",
+    let kind = match (failure.reason, &failure.detail_code) {
+        // The agent itself cannot start here: no model would.
+        (
+            _,
+            Some(
+                C::AgentCliMissing { .. }
+                | C::AgentTurnedOff { .. }
+                | C::NativeFullAccessRequired { .. },
+            ),
+        ) => CardKind::Refusal,
+        (
+            R::AccessDenied | R::NotFound | R::Disappeared | R::Unsupported | R::InvalidCatalog,
+            _,
+        ) => CardKind::Model,
+        (R::AuthRequired | R::Timeout | R::CliMissing | R::ProviderError, _) => CardKind::Agent,
     };
     card(
         kind,
@@ -289,6 +353,7 @@ pub fn preflight_refusal_card(
         &crate::core::model_catalog::preflight_refusal_diagnostic(failure),
         tier,
         retry_dispatch_id,
+        None,
     )
 }
 
@@ -342,12 +407,13 @@ pub fn prompt_too_large_card(
         ),
     };
     card(
-        "agent_error",
+        CardKind::Agent,
         status,
         &summary,
         detail,
         tier,
         retry_dispatch_id,
+        raisable_context(limit),
     )
 }
 
@@ -374,12 +440,13 @@ pub fn unexplained_end_card(
         ),
     };
     card(
-        "agent_error",
+        CardKind::Agent,
         None,
         &summary,
         reason,
         tier,
         retry_dispatch_id,
+        None,
     )
 }
 
@@ -424,12 +491,65 @@ pub fn quota_exhausted_card(
         ),
     };
     card(
-        "agent_error",
+        CardKind::Agent,
         None,
         &summary,
         provider_message,
         tier,
         retry_dispatch_id,
+        None,
+    )
+}
+
+/// Why a launch that reads its access level did not start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LevelRefusal {
+    /// The room's level could not be read.
+    Unread,
+    /// The work dir overlaps Kronn's data directory.
+    OverKronnData,
+}
+
+impl LevelRefusal {
+    /// One line for `last_error`.
+    pub fn diagnostic(self) -> &'static str {
+        match self {
+            Self::Unread => "access level unread before start",
+            Self::OverKronnData => "work dir overlaps the Kronn data directory",
+        }
+    }
+
+    /// What the room reads. It names no path.
+    pub fn summary(self, language: &str) -> &'static str {
+        match (language, self) {
+            ("fr", Self::Unread) => "Kronn n'a pas pu lire le niveau d'accès de cette room : le tour n'a pas démarré. Renvoyez le message.",
+            ("fr", Self::OverKronnData) => "Le dossier de ce projet chevauche le dossier de données de Kronn : Kronn n'y lance aucun agent.",
+            ("es", Self::Unread) => "Kronn no pudo leer el nivel de acceso de esta sala, así que el turno no empezó. Vuelve a enviar el mensaje.",
+            ("es", Self::OverKronnData) => "La carpeta de este proyecto se solapa con la carpeta de datos de Kronn, así que Kronn no inicia ningún agente en ella.",
+            ("zh", Self::Unread) => "Kronn 无法读取此房间的访问级别，因此本轮未启动。请重新发送消息。",
+            ("zh", Self::OverKronnData) => "此项目的文件夹与 Kronn 的数据文件夹重叠，因此 Kronn 不会在其中启动任何智能体。",
+            (_, Self::Unread) => "Kronn could not read this room's access level, so the turn did not start. Send the message again.",
+            (_, Self::OverKronnData) => "This project's folder overlaps Kronn's data folder, so Kronn starts no agent there.",
+        }
+    }
+}
+
+/// The card of a launch refused before its level decided anything. A retry
+/// can meet a readable level, never a folder that moved off Kronn's data.
+pub fn level_refusal_card(
+    refusal: LevelRefusal,
+    language: &str,
+    tier: ModelTier,
+    retry_dispatch_id: Option<&str>,
+) -> String {
+    card(
+        CardKind::Refusal,
+        None,
+        refusal.summary(language),
+        refusal.diagnostic(),
+        tier,
+        retry_dispatch_id.filter(|_| refusal == LevelRefusal::Unread),
+        None,
     )
 }
 
@@ -444,16 +564,16 @@ pub struct RefusedStart<'a> {
     pub reply_to: Option<String>,
 }
 
-/// Write the card the way a failed spawn writes its own: linked to its
-/// dispatch, federated, and clearing an untracked awaiting flag.
-pub async fn record_refusal_card(state: &AppState, start: RefusedStart<'_>, content: String) {
-    let message = DiscussionMessage {
+/// The System card of a refused start, as a failed spawn writes its own.
+pub fn refusal_message(start: &RefusedStart<'_>, content: String) -> DiscussionMessage {
+    DiscussionMessage {
         recovered_partial: false,
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Failure,
-        model: start.model,
+        model: start.model.clone(),
         lint_report: None,
         id: Uuid::new_v4().to_string(),
         role: MessageRole::System,
@@ -470,8 +590,14 @@ pub async fn record_refusal_card(state: &AppState, start: RefusedStart<'_>, cont
         source_msg_id: None,
         duration_ms: None,
         target_agent: None,
-        reply_to_message_id: start.reply_to,
-    };
+        reply_to_message_id: start.reply_to.clone(),
+    }
+}
+
+/// Write the card linked to its dispatch, federated, and clearing an untracked
+/// awaiting flag.
+pub async fn record_refusal_card(state: &AppState, start: RefusedStart<'_>, content: String) {
+    let message = refusal_message(&start, content);
     let discussion_id = start.discussion_id.to_string();
     let dispatch_id = start.dispatch_id.map(str::to_string);
     let tracked = start.tracked_dispatch;

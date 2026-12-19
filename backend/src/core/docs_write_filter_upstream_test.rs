@@ -44,6 +44,7 @@ fn rebased_onto(root: &Path, big: &str) -> (UpstreamTips, SensitiveSubstrings) {
         UpstreamTips {
             mirror,
             tips: vec![tip],
+            project: "fixture-project".to_string(),
         },
         sensitive,
     )

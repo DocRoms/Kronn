@@ -276,6 +276,16 @@ pub struct AgentProfile {
     pub token_estimate: u32,
 }
 
+impl AgentProfile {
+    /// The name the profile speaks under: its persona, else its own name (KT-2335).
+    pub fn speaker_name(&self) -> &str {
+        match self.persona_name.trim() {
+            "" => &self.name,
+            persona => persona,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateProfileRequest {

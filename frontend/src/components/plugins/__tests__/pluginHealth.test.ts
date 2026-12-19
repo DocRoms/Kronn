@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { McpConfigDisplay } from '../../../types/generated';
-import { accessHealth, configHealth, isAvailableLocally, latestPluginTest, visibleToPluginProject } from '../pluginHealth';
+import { accessHealth, configHealth, diagnosticLabel, isAvailableLocally, latestPluginTest, runtimeInstallHint, shownEnvKey, visibleToPluginProject } from '../pluginHealth';
 
 const config = (overrides: Partial<McpConfigDisplay> = {}): McpConfigDisplay => ({
   id: 'config-1',
@@ -12,7 +12,6 @@ const config = (overrides: Partial<McpConfigDisplay> = {}): McpConfigDisplay => 
   args_override: null,
   is_global: false,
   include_general: false,
-  config_hash: 'hash',
   project_ids: ['project-1'],
   project_names: ['Project'],
   secrets_broken: false,
@@ -29,6 +28,20 @@ const config = (overrides: Partial<McpConfigDisplay> = {}): McpConfigDisplay => 
 });
 
 describe('plugin health projection', () => {
+  // KT-2355 — nothing starts a launch no human approved: an older good test does not say otherwise.
+  it('reads an unapproved launch as such on its MCP access only', () => {
+    const target = config({
+      last_probes: [
+        { access: 'mcp', ok: true, code: 'ok', summary: 'ready', tested_at: '2026-09-28T08:00:00Z' },
+        { access: 'api', ok: true, code: 'ok', summary: 'ready', tested_at: '2026-09-28T08:00:00Z' },
+      ],
+      launch_review: { command: 'sh', args: [], env: [], digest: 'd-1' },
+    });
+
+    expect(accessHealth(target, 'mcp')).toEqual({ access: 'mcp', state: 'warning', code: 'launch_unapproved', testedAt: null });
+    expect(accessHealth(target, 'api')).toMatchObject({ state: 'ok', code: 'ok' });
+  });
+
   it('keeps health separate for each access and preserves its timestamp', () => {
     const target = config({
       last_probes: [
@@ -95,5 +108,40 @@ describe('plugin health projection', () => {
     expect(isAvailableLocally(config({ interfaces: ['mcp'], host_sync: 'GlobalOnly' }))).toBe(true);
     expect(isAvailableLocally(config({ interfaces: ['mcp'], host_sync: 'MirrorAll' }))).toBe(true);
     expect(isAvailableLocally(config({ interfaces: ['cli'], host_sync: 'None' }))).toBe(true);
+  });
+});
+
+// KT-2333
+describe('a program the plugin could not start', () => {
+  const t = (key: string, ...args: (string | number)[]) => (
+    key === 'mcp.runtimeInstall.uvx' || key.startsWith('mcp.probeDiagnostic.') || key === 'mcp.runtimeInstall.other'
+      ? `${key}(${args.join(',')})`
+      : key
+  );
+
+  it('is named by the stored result and by the diagnostic', () => {
+    const target = config({
+      last_probes: [{ access: 'mcp', ok: false, code: 'cli_missing', summary: '', tested_at: '2026-12-09T08:00:00Z', missing_tool: 'uvx' }],
+    });
+    const health = accessHealth(target, 'mcp');
+    expect(health.missingTool).toBe('uvx');
+    expect(diagnosticLabel(t, health.code, health.missingTool)).toBe('mcp.probeDiagnostic.cli_missing_named(uvx)');
+    expect(diagnosticLabel(t, 'cli_missing')).toBe('mcp.probeDiagnostic.cli_missing()');
+  });
+
+  it('gets its own install line, or the generic one', () => {
+    expect(runtimeInstallHint(t, 'uvx')).toBe('mcp.runtimeInstall.uvx()');
+    expect(runtimeInstallHint(t, 'kronn-tool')).toBe('mcp.runtimeInstall.other(kronn-tool)');
+  });
+});
+
+// Claude round 5 (S3): a stored name holding `=` may be a pasted `TOKEN=value`.
+describe('shownEnvKey', () => {
+  it('shows a name no launch may carry up to its equals', () => {
+    const token = `ghp_${'a1'.repeat(18)}`;
+    expect(shownEnvKey(`GITHUB_TOKEN=${token}`)).toBe('GITHUB_TOKEN=…');
+    expect(shownEnvKey(`${token}=x`)).toBe('••••••=…');
+    expect(shownEnvKey('A\0B')).toBe('A\0B');
+    expect(shownEnvKey('GITHUB_TOKEN')).toBe('GITHUB_TOKEN');
   });
 });

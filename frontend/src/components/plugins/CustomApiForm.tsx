@@ -36,14 +36,13 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
     customAuth, setCustomAuth,
     authKindOf, setAuthKindBy, slugEnvKey,
     addMcpGlobal, setAddMcpGlobal, addMcpProjectIds, setAddMcpProjectIds,
-    addMcpIncludeGeneral, setAddMcpIncludeGeneral,
+    addMcpIncludeGeneral, setAddMcpIncludeGeneral, addScopeChosen,
     handleAddMcpFromRegistry, resetAddMcp, setAddMcpSelected,
     installedAgentTypes, configLanguage, projects, trackAssistantConversation,
   } = state;
-  // KT-831 — "Général" (discussions sans projet) can only be toggled once
-  // the config exists: creation always starts it at the backend default
-  // (`true`), there is nothing to PATCH before the row is even inserted.
   const isEditing = !!editingCustomServerId;
+  // A new config gets exactly the scope ticked here (KT-2333).
+  const scopeMissing = !isEditing && !addScopeChosen;
   const testEndpoint = effectiveTestEndpoint(customEndpoints, customTestEndpoint);
 
   return (
@@ -414,16 +413,15 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
       {/* Single reusable scope editor (KT-831) — same component as the
           registry add flow, the fiche and bundle import. Custom API
           plugins are always API-only, so no CLI-sync section (the
-          component shows the "no CLI sync" note instead). "Général" is
-          only wired once the config exists (edit mode) — see `isEditing`. */}
+          component shows the "no CLI sync" note instead). */}
       <div className="mb-6">
         <PluginScopeEditor
           t={t}
           projects={projects}
           isGlobal={addMcpGlobal}
           onToggleGlobal={() => setAddMcpGlobal(!addMcpGlobal)}
-          includeGeneral={isEditing ? addMcpIncludeGeneral : undefined}
-          onToggleGeneral={isEditing ? () => setAddMcpIncludeGeneral(!addMcpIncludeGeneral) : undefined}
+          includeGeneral={addMcpIncludeGeneral}
+          onToggleGeneral={() => setAddMcpIncludeGeneral(!addMcpIncludeGeneral)}
           projectIds={addMcpProjectIds}
           onToggleProject={(projectId, isLinked) => setAddMcpProjectIds(
             isLinked ? addMcpProjectIds.filter(id => id !== projectId) : [...addMcpProjectIds, projectId],
@@ -433,13 +431,14 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
           testIdPrefix="mcp-custom-scope"
         />
       </div>
-      <div className="flex-row gap-4">
+      <div className="flex-row gap-4 mcp-add-actions">
         {/* KT-1899 — the Add dialog's one solid action; in the plugin detail Test keeps it. */}
         <Button
           variant={isEditing ? 'neutral' : 'primary'}
           icon={<Check />}
           onClick={handleAddMcpFromRegistry}
-          disabled={!customName.trim() || !customBaseUrl.trim()}
+          disabled={!customName.trim() || !customBaseUrl.trim() || scopeMissing}
+          aria-describedby={scopeMissing ? 'mcp-custom-scope-required' : undefined}
         >
           {editingCustomServerId ? t('mcp.custom.saveEdit') : t('mcp.custom.save')}
         </Button>
@@ -447,6 +446,9 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
         <Button onClick={() => { if (isEditing) resetAddMcp(); else setAddMcpSelected(null); }}>
           {t('mcp.back')}
         </Button>
+        {scopeMissing && (
+          <span id="mcp-custom-scope-required" className="mcp-add-scope-required">{t('mcp.addScopeRequired')}</span>
+        )}
         {/* AI helper bubble: pre-fills the form from a curl, a docs link
             or a freeform description. Same UX as the workflow ApiCall
             helper (header agent dropdown, top context chip, welcome

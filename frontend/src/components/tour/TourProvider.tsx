@@ -7,6 +7,7 @@ import {
 } from './tourSteps';
 import { waitForElement, waitForStablePosition } from './useTourPositioning';
 import { loadTourProgress, saveTourProgress } from './tourProgress';
+import { flushUiPreferences } from '../../lib/uiPreferences';
 
 const AUTO_START_DELAY = 800;
 const PAGE_TARGET_TIMEOUT_MS = 15_000;
@@ -38,10 +39,13 @@ export function useTour(): TourContextValue {
 interface TourProviderProps {
   /** Opens a page; on Settings, the sub-page that holds `settingsSection` when the step names one. */
   setPage: (page: Page, settingsSection?: string) => void;
+  /** The reader has been on the landing page. The tour starts by itself only
+   *  then, so a link a new user opened is never replaced (KT-2335). */
+  landingReached?: boolean;
   children: React.ReactNode;
 }
 
-export function TourProvider({ setPage, children }: TourProviderProps) {
+export function TourProvider({ setPage, landingReached = false, children }: TourProviderProps) {
   const [active, setActive] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
   const [waitingForClick, setWaitingForClick] = useState(false);
@@ -139,6 +143,9 @@ export function TourProvider({ setPage, children }: TourProviderProps) {
       true,
       progressRef.current.skippedStepIds,
     );
+    // The server copy is otherwise written only by the periodic check: a fresh
+    // origin opened right after « Terminer » read the step before it (KT-2335).
+    void flushUiPreferences();
     void archiveDemoDiscussion();
   }, [active, cleanupClickListener, commitStepIndex, persistProgress]);
 
@@ -354,15 +361,15 @@ export function TourProvider({ setPage, children }: TourProviderProps) {
     return () => window.removeEventListener('kronn:tour-demo-launch', handleDemoLaunch);
   }, [active, next]);
 
-  // Auto-launch only for a genuinely new user. Once a tour has started, an
-  // interruption or deliberate close is resumed from the CTA in Configuration
-  // instead of unexpectedly taking over the application after every reload.
+  // Auto-launch only for a genuinely new user, on the landing page: a link they
+  // opened elsewhere stays shown until they reach it (KT-2335).
   useEffect(() => {
+    if (!landingReached) return;
     const latestProgress = loadTourProgress(TOUR_STEP_IDS);
     if (latestProgress.hasStarted || latestProgress.isComplete) return;
     const timer = setTimeout(() => start(), AUTO_START_DELAY);
     return () => clearTimeout(timer);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [landingReached]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keyboard navigation. Arrow keys also work during `waitingForClick`
   // now — same rationale as the visible Prev/Next buttons: the user

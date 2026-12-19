@@ -114,3 +114,34 @@ fn the_name_rule_applies_only_when_the_server_lists_no_capabilities() {
     assert!(ollama_disables_thinking_for("qwen3:8b", None));
     assert!(!ollama_disables_thinking_for("qwen4:35b", None));
 }
+
+// KT-2289: captured tool-free shadow requests. The sizes are the serialized
+// messages in bytes and the prompt_eval_count reported by each local model.
+#[test]
+fn the_window_holds_the_measured_shadow_prompts_beside_the_answer() {
+    for (bytes, measured) in [(2_427, 618), (2_435, 635)] {
+        for (cap, requested) in [(65_536, None), (65_536, Some(20_000)), (2_048, None)] {
+            let mut body = serde_json::json!({
+                "messages": [{"role":"system","content":""},{"role":"user","content":""}],
+                "options": {}
+            });
+            let overhead = body["messages"].to_string().len();
+            body["messages"][0]["content"] = serde_json::json!("x".repeat(bytes - overhead));
+            fit_ollama_num_ctx_for(&mut body, cap, requested);
+            let options = &body["options"];
+            let window = options["num_ctx"].as_u64().unwrap();
+            let reply = options["num_predict"].as_u64().unwrap();
+            assert!(window <= cap && window >= measured + reply, "{options}");
+            if cap == 65_536 {
+                assert_eq!(reply, requested.unwrap_or(32_768));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_window_never_reserves_more_reply_tokens_than_it_has_left() {
+    // When the prompt leaves less than the usual 1024-token floor, asking
+    // for the floor would crowd the user message out of the window.
+    assert_eq!(ollama_reply_predict(2048, 448), Some(448));
+}

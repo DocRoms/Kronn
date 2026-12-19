@@ -49,6 +49,20 @@ pub struct DependencyManagerUpdate {
     /// error, timeout…). Set for every status that is not a verdict (KT-1325).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// KT-2335 — `reason` as a code the interface words, when Kronn wrote it
+    /// itself; `reason` stays the English sentence agents and audits read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<DependencyReasonCode>,
+}
+
+/// Why a package manager's check did not run, by kind, with the program it named.
+#[derive(Debug, Clone, Deserialize, Serialize, TS, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum DependencyReasonCode {
+    ProgramNotFound { program: String },
+    ProgramTimedOut { program: String, seconds: u32 },
+    ProgramNotRun { program: String },
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS)]

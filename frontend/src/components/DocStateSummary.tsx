@@ -1,6 +1,7 @@
 import { AlertTriangle, FileCheck2 } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { docStateNeedsAttention, type DocStateCounts, type DocStateKey } from './docState';
+import { StatusBadge } from './ui/StatusBadge';
 import './DocStateSummary.css';
 
 interface DocStateAction {
@@ -37,16 +38,16 @@ export function DocStateSummary({ counts, onOpen, variant = 'summary', actions }
           onOpen?.();
         }}
       >
-        {counts === null
-          ? <AlertTriangle size={11} aria-hidden="true" />
-          : needsAttention
-            ? <AlertTriangle size={11} aria-hidden="true" />
-            : <FileCheck2 size={11} aria-hidden="true" />}
-        {counts === null
-          ? t('docState.summaryUnknown')
-          : needsAttention
-            ? t('docState.summaryAttention', total)
-            : t('docState.summaryClean')}
+        <StatusBadge
+          tone={counts === null ? 'neutral' : needsAttention ? 'warning' : 'success'}
+          icon={counts === null || needsAttention ? <AlertTriangle /> : <FileCheck2 />}
+        >
+          {counts === null
+            ? t('docState.summaryUnknown')
+            : needsAttention
+              ? t('docState.summaryAttention', total)
+              : t('docState.summaryClean')}
+        </StatusBadge>
       </button>
     );
   }

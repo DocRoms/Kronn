@@ -624,12 +624,12 @@ mod tests {
     #[test]
     fn stored_endpoint_wins_and_is_normalised() {
         assert_eq!(
-            resolve_base_url(Some("proxy.internal:4000/")),
-            "http://proxy.internal:4000"
+            resolve_base_url(Some("proxy.example.test:4000/")),
+            "http://proxy.example.test:4000"
         );
         assert_eq!(
-            resolve_base_url(Some("https://proxy.internal")),
-            "https://proxy.internal"
+            resolve_base_url(Some("https://proxy.example.test")),
+            "https://proxy.example.test"
         );
     }
 

@@ -49,12 +49,80 @@ pub async fn version_check(
     Json(ApiResponse::ok(detected))
 }
 
+/// KT-2332 — what an install checks first: an agent with nothing to
+/// install, then a missing prerequisite, is refused before the strong
+/// confirmation is asked, so no code is spent on an install that cannot run.
+#[allow(clippy::result_large_err)] // the refusal is the response, as `Strong::require` returns it
+pub(crate) async fn install_gate(
+    state: &AppState,
+    strong: &crate::api::strong_confirm::Strong,
+    agent_type: &AgentType,
+    available: impl Fn(&str) -> bool + Send + 'static,
+) -> Result<(), axum::response::Response> {
+    use axum::response::IntoResponse;
+    if agents::install_command(agent_type).is_none() {
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::Validation,
+                "this agent has nothing to install: it is reached over the network or set up as a connection",
+            )),
+        )
+            .into_response());
+    }
+    // The PATH lookup reads the file system: off the async worker.
+    let agent = agent_type.clone();
+    let missing = tokio::task::spawn_blocking(move || {
+        agents::missing_install_prerequisite(&agent, available)
+    })
+    .await
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::Internal,
+                error.to_string(),
+            )),
+        )
+            .into_response()
+    })?;
+    if let Some(missing) = missing {
+        let params = std::collections::BTreeMap::from([
+            ("program".to_owned(), missing.program.to_owned()),
+            ("url".to_owned(), missing.url.to_owned()),
+        ]);
+        return Err((
+            axum::http::StatusCode::CONFLICT,
+            Json(
+                ApiResponse::<()>::err_coded(
+                    ApiErrorCode::AgentPrerequisiteMissing,
+                    missing.sentence(),
+                )
+                .with_error_params(params),
+            ),
+        )
+            .into_response());
+    }
+    strong.require(state).await
+}
+
 /// POST /api/agents/install
 /// Install a specific agent, and auto-enable it in config
 pub async fn install(
     State(state): State<AppState>,
+    strong: crate::api::strong_confirm::Strong,
     Json(agent_type): Json<AgentType>,
-) -> Json<ApiResponse<String>> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if let Err(refused) =
+        install_gate(&state, &strong, &agent_type, agents::check_prerequisite).await
+    {
+        return refused;
+    }
+    install_checked(state, agent_type).await.into_response()
+}
+
+async fn install_checked(state: AppState, agent_type: AgentType) -> Json<ApiResponse<String>> {
     match agents::install_agent(&agent_type).await {
         Ok(output) => {
             // Auto-enable after install: remove from disabled_agents if present

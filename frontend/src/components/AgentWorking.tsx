@@ -1,10 +1,11 @@
 import { useId, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Hourglass, Pause } from 'lucide-react';
+import { Hourglass, Pause } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { formatDuration, runElapsedMs, type LiveRun } from '../lib/agentRunProgress';
 import { useSecondTicker } from '../hooks/useSecondTicker';
 import { LoadingState } from './ui/LoadingState';
 import { agentModelText, type AgentIdentityModel } from './ui/agentIdentityKinds';
+import { ActivityToggle } from './ActivityToggle';
 import { AgentRunProgressPanel } from './AgentRunProgressPanel';
 import './AgentWorking.css';
 
@@ -27,12 +28,14 @@ export interface AgentWorkingProps {
   label?: string;
   /** A short muted note after the time (the agent's last log line). */
   hint?: ReactNode;
+  /** Logs for this reply share the same disclosure as the run phases. */
+  logs?: ReactNode;
 }
 
 /** KT-1906 — the one block that says an agent is working on a reply, whatever
  *  the bubble: what it does, for how long, and its phases folded under Details. */
 export function AgentWorking({
-  state, agentLabel, model, run = null, elapsedSeconds, startedAt, label, hint,
+  state, agentLabel, model, run = null, elapsedSeconds, startedAt, label, hint, logs,
 }: AgentWorkingProps) {
   const { t } = useT();
   const detailsId = useId();
@@ -77,22 +80,16 @@ export function AgentWorking({
         )}
         {hint && <span className="agent-working-meta agent-working-hint">{hint}</span>}
         {run && (
-          <button
-            type="button"
-            className="agent-working-details-toggle"
-            aria-expanded={expanded}
-            aria-controls={detailsId}
-            onClick={() => setOpen(!expanded)}
-            data-testid="agent-working-details-toggle"
-          >
-            {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+          <ActivityToggle controls={detailsId} open={expanded} onToggle={() => setOpen(!expanded)}
+            testId="agent-working-details-toggle">
             {t('agentWorking.details')}
-          </button>
+          </ActivityToggle>
         )}
       </div>
       {run && (
         <div id={detailsId} className="agent-working-details" hidden={!expanded}>
           <AgentRunProgressPanel run={run} agentLabel={agentLabel} />
+          {logs}
         </div>
       )}
     </div>

@@ -5,7 +5,8 @@
  * Never a tool's name, a path, a URL or any agent text: the frames carry none.
  */
 import { useId, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Hourglass, OctagonX } from 'lucide-react';
+import { ActivityToggle } from './ActivityToggle';
+import { Check, Hourglass, OctagonX } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { ACTIVITY_CATEGORY_ICONS, activityCategoryLabel, asActivityCategory } from '../lib/activity-category';
 import {
@@ -107,17 +108,10 @@ export function AgentRunProgressPanel({ run, agentLabel }: { run: LiveRun; agent
       )}
 
       <div className="disc-run-progress-activity">
-        <button
-          type="button"
-          className="disc-logs-toggle"
-          aria-expanded={open}
-          aria-controls={listId}
-          onClick={() => setOpen(value => !value)}
-          data-testid="run-activity-toggle"
-        >
-          {open ? <ChevronDown size={10} aria-hidden="true" /> : <ChevronRight size={10} aria-hidden="true" />}
+        <ActivityToggle nested open={open} onToggle={() => setOpen(value => !value)}
+          controls={listId} testId="run-activity-toggle">
           {t('runProgress.activity', progress.tool_calls)}
-        </button>
+        </ActivityToggle>
         {open && (
           <div id={listId}>
             {entries.length === 0 ? (

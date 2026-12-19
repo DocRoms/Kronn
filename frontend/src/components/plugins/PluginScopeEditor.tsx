@@ -13,10 +13,8 @@ export interface PluginScopeEditorProps {
   projects: Project[];
   isGlobal: boolean;
   onToggleGlobal: () => void;
-  /** Omitted while the config doesn't exist yet (the Add flow): the
-   *  creation request has no `include_general` field, the backend
-   *  always starts a new config at `true` — there is nothing to toggle
-   *  until the fiche opens after creation. */
+  /** « Général »: active in discussions without a project. Omitted, the
+   *  toggle is not shown. */
   includeGeneral?: boolean;
   onToggleGeneral?: () => void;
   projectIds: string[];
@@ -29,6 +27,9 @@ export interface PluginScopeEditorProps {
   onSetHostSync?: (mode: HostSyncMode) => void;
   hostSyncHint?: string;
   hostSyncNote?: 'hybrid';
+  /** An existing config: unticking the CLI sync deletes its entry from the
+   *  four CLI files, so say it before the click (KT-2333). */
+  warnHostSyncRemoval?: boolean;
   /** Present only once the config exists — shows the orphan-scope banner
    *  when `isGlobal`/`includeGeneral`/`projectIds` leave it invisible to
    *  every agent, with a one-click repair (enable Général). */
@@ -48,7 +49,7 @@ export interface PluginScopeEditorProps {
 export function PluginScopeEditor({
   t, projects, isGlobal, onToggleGlobal, includeGeneral, onToggleGeneral,
   projectIds, onToggleProject, renderProjectExtra,
-  supportsHostSync, hostSync, onSetHostSync, hostSyncHint, hostSyncNote,
+  supportsHostSync, hostSync, onSetHostSync, hostSyncHint, hostSyncNote, warnHostSyncRemoval,
   onRepairOrphan, testIdPrefix = 'mcp-scope',
 }: PluginScopeEditorProps) {
   const tp = usePlural(t);
@@ -104,6 +105,7 @@ export function PluginScopeEditor({
             onClick={onToggleGeneral}
             title={includeGeneral ? t('mcp.disableGeneral') : t('mcp.enableGeneral')}
             aria-pressed={includeGeneral}
+            data-testid={`${testIdPrefix}-general`}
           >
             {t('mcp.general')}
           </button>
@@ -160,6 +162,16 @@ export function PluginScopeEditor({
             {hostSyncNote === 'hybrid' && (
               <p className="text-muted" style={{ fontSize: '0.8em', margin: '4px 0 0 22px', fontStyle: 'italic' }}>
                 {t('mcp.hostSync.hybridNote')}
+              </p>
+            )}
+            {hostSync !== 'None' && warnHostSyncRemoval && (
+              <p
+                data-testid={`${testIdPrefix}-host-sync-removal`}
+                className="text-muted"
+                style={{ fontSize: 'var(--kr-type-sm)', margin: '4px 0 0 22px', display: 'flex', gap: 6, alignItems: 'flex-start' }}
+              >
+                <AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 2, color: 'var(--kr-warning)' }} />
+                <span>{t('mcp.hostSync.removeWarning')}</span>
               </p>
             )}
             {hostSync !== 'None' && (

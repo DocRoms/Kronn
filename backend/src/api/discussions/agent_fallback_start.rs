@@ -3,7 +3,9 @@
 //! The provider of that agent refused a turn a moment ago, so a launch on it
 //! would only be refused again: the turn starts on the agent's fallback. Once
 //! the cooldown has passed the room's own agent is used again with nothing to
-//! undo — an expired cooldown is simply not read.
+//! undo — an expired cooldown is simply not read. KT-2506 — a cooldown lasts
+//! until the announced reset, days away at times: before the turn leaves, the
+//! provider is asked, as for a workflow step.
 
 use chrono::Utc;
 use rusqlite::params;
@@ -12,6 +14,7 @@ use super::agent_fallback::system_notice;
 use crate::core::agent_fallback::{self as fallback, Pin, Trigger, TurnNeeds};
 use crate::db::agent_dispatch::AgentDispatchJob;
 use crate::models::{AgentType, FallbackMode, ModelTier};
+use crate::workflows::quota_wait::{AgentQuotaProbe, QuotaProbe};
 use crate::AppState;
 
 /// KT-2048 — the model a room turn of `agent` runs on, `""` for the CLI default.
@@ -32,25 +35,25 @@ pub(super) fn room_turn_model(
 /// same turn moved to the fallback. Task workers are not moved here: their
 /// launch already refuses a provider with an open quota escalation.
 pub async fn start_on_fallback(state: &AppState, job: AgentDispatchJob) -> AgentDispatchJob {
-    // Cheap exit first: a start with no cooldown anywhere costs one read.
-    let any_cooldown = state
-        .db
-        .with_read_conn(|conn| fallback::list_cooldowns(conn, Utc::now()))
-        .await
-        .map(|cooldowns| !cooldowns.is_empty())
-        .unwrap_or(false);
-    if !any_cooldown {
-        return job;
-    }
-    start_on_fallback_among(state, job, None).await
+    start_on_fallback_among(state, &AgentQuotaProbe, job, None).await
 }
 
+/// [`start_on_fallback`] with the provider probe and the usable agents given.
 pub async fn start_on_fallback_among(
     state: &AppState,
+    probe: &dyn QuotaProbe,
     job: AgentDispatchJob,
     usable: Option<Vec<AgentType>>,
 ) -> AgentDispatchJob {
-    if job.connection_id.is_some() {
+    // Cheap exit first: a start with no cooldown anywhere, agent-wide or on a
+    // model, costs one read.
+    let now = Utc::now();
+    let any_cooldown = state
+        .db
+        .with_read_conn(move |conn| fallback::any_cooldown_running(conn, now))
+        .await
+        .unwrap_or(false);
+    if !any_cooldown || job.connection_id.is_some() {
         return job;
     }
     let agents = state.config.read().await.agents.clone();
@@ -76,12 +79,25 @@ pub async fn start_on_fallback_among(
                 .map(|message| message.content.chars().count())
                 .sum();
             let chain_override = fallback::get_discussion_override(conn, &lookup.discussion_id)?;
-            Ok(Some((discussion, targets, chars, chain_override)))
+            // Where a provider probe runs: the room's project, if any.
+            let project_path = match discussion.project_id.as_deref() {
+                Some(project_id) => crate::db::projects::get_project(conn, project_id)?
+                    .map(|project| project.path)
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
+            Ok(Some((
+                discussion,
+                targets,
+                chars,
+                chain_override,
+                project_path,
+            )))
         })
         .await
         .ok()
         .flatten();
-    let Some((discussion, targets, chars, chain_override)) = read else {
+    let Some((discussion, targets, chars, chain_override, project_path)) = read else {
         return job;
     };
     let agent = job
@@ -112,28 +128,36 @@ pub async fn start_on_fallback_among(
     if agent == AgentType::Custom || chain.is_empty() {
         return job;
     }
+    // Another agent's or model's cooldown does not hold this turn: no costly
+    // detection of the usable agents for it.
+    let cooling = {
+        let (agent, model) = (agent.clone(), turn_model.clone());
+        state
+            .db
+            .with_read_conn(move |conn| fallback::active_cooldown_for(conn, &agent, &model, now))
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    };
+    if !cooling {
+        return job;
+    }
     let needs = TurnNeeds {
         long_context: chars > fallback::LONG_CONTEXT_CHARS,
         ..Default::default()
     };
-    let now = Utc::now();
     let from = agent.clone();
     let usable = match usable {
         Some(usable) => usable,
         None => crate::api::orchestration::available_agent_types_for_state(state).await,
     };
+    let (config, scoped) = (agents.clone(), turn_model.clone());
     let preferred = state
         .db
         .with_read_conn(move |conn| {
             fallback::preferred_start_for(
-                conn,
-                &agents,
-                &chain,
-                &from,
-                &turn_model,
-                &usable,
-                &needs,
-                now,
+                conn, &config, &chain, &from, &scoped, &usable, &needs, now,
             )
         })
         .await
@@ -142,6 +166,24 @@ pub async fn start_on_fallback_among(
     let Some((link, cooldown)) = preferred else {
         return job;
     };
+    // KT-2506 — the turn would leave its agent: the provider is asked first, on
+    // the model the turn runs, with the workflow steps' probe (KT-2048). An
+    // answer clears the cooldown and the turn runs on its own agent.
+    if crate::workflows::agent_fallback_step::probe_cooled_agent(
+        state,
+        probe,
+        &agents,
+        &agent,
+        &turn_model,
+        &project_path,
+        crate::db::trust::TrustOrigin::room(&job.discussion_id),
+        now,
+    )
+    .await
+    {
+        tracing::info!(dispatch_job_id = %job.id, "the provider answers again: the turn stays on its agent");
+        return job;
+    }
     let trigger = Trigger::from_code(&cooldown.reason).unwrap_or(Trigger::QuotaExhausted);
     let notice = fallback::notice(
         &agent,

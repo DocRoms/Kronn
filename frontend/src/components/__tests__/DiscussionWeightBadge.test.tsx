@@ -32,10 +32,20 @@ function view(p: Partial<DiscussionWeightView> = {}): DiscussionWeightView {
 
 describe('formatBytes', () => {
   it('scales units and keeps precision only where it informs', () => {
-    expect(formatBytes(0)).toBe('0 o');
-    expect(formatBytes(512)).toBe('512 o');
-    expect(formatBytes(1536)).toBe('1.5 Ko');
-    expect(formatBytes(25 * 1024 * 1024)).toBe('25 Mo');
+    expect(formatBytes(0, 'fr')).toBe('0 o');
+    expect(formatBytes(512, 'fr')).toBe('512 o');
+    expect(formatBytes(1536, 'fr')).toBe('1,5 Ko');
+    expect(formatBytes(25 * 1024 * 1024, 'fr')).toBe('25 Mo');
+  });
+
+  // KT-2328 — one formatter for every size, in the units and decimal mark of the UI language.
+  it('follows the UI language', () => {
+    expect(formatBytes(45_670, 'fr')).toBe('45 Ko');
+    expect(formatBytes(177, 'fr')).toBe('177 o');
+    expect(formatBytes(1536, 'en')).toBe('1.5 KB');
+    expect(formatBytes(177, 'en')).toBe('177 B');
+    expect(formatBytes(1536, 'es')).toBe('1,5 KB');
+    expect(formatBytes(1536, 'zh')).toBe('1.5 KB');
   });
 });
 

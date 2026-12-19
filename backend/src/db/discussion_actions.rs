@@ -151,6 +151,14 @@ pub struct DiscussionAction {
     pub result_discussion_id: Option<String>,
     pub deep_link: Option<String>,
     pub diagnostic: Option<String>,
+    /// KT-2323 — the code of a `diagnostic` the interface words in its own
+    /// language, and the values it needs; absent for any other diagnostic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diagnostic_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "Record<string, string>")]
+    pub diagnostic_params: Option<std::collections::BTreeMap<String, String>>,
     pub launched_at: Option<String>,
     pub finished_at: Option<String>,
     pub created_at: String,
@@ -598,20 +606,24 @@ fn map_action(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscussionAction> {
     let kind_raw = row.get::<_, String>(4)?;
     let state_raw = row.get::<_, String>(8)?;
     let values_raw = row.get::<_, String>(9)?;
+    let kind = DiscussionActionKind::from_db_str(&kind_raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            4,
+            rusqlite::types::Type::Text,
+            format!("invalid discussion action kind `{kind_raw}`").into(),
+        )
+    })?;
+    let target_name: String = row.get(6)?;
+    let (diagnostic, diagnostic_code, diagnostic_params) =
+        present_diagnostic(row.get(13)?, kind, &target_name);
     Ok(DiscussionAction {
         id: row.get(0)?,
         discussion_id: row.get(1)?,
         source_message_id: row.get(2)?,
         fence_index: row.get(3)?,
-        kind: DiscussionActionKind::from_db_str(&kind_raw).ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(
-                4,
-                rusqlite::types::Type::Text,
-                format!("invalid discussion action kind `{kind_raw}`").into(),
-            )
-        })?,
+        kind,
         target_id: row.get(5)?,
-        target_name: row.get(6)?,
+        target_name,
         project_id: row.get(7)?,
         project_name: row.get(18)?,
         state: DiscussionActionState::from_db_str(&state_raw).ok_or_else(|| {
@@ -631,12 +643,34 @@ fn map_action(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscussionAction> {
         shared_run_id: row.get(10)?,
         result_discussion_id: row.get(11)?,
         deep_link: row.get(12)?,
-        diagnostic: row.get(13)?,
+        diagnostic,
+        diagnostic_code,
+        diagnostic_params,
         launched_at: row.get(14)?,
         finished_at: row.get(15)?,
         created_at: row.get(16)?,
         updated_at: row.get(17)?,
     })
+}
+
+/// KT-2323 — a stored agents refusal served in English, its code and values
+/// beside it for the card to word; any other diagnostic as it was written.
+pub fn present_diagnostic(
+    stored: Option<String>,
+    kind: DiscussionActionKind,
+    target_name: &str,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<std::collections::BTreeMap<String, String>>,
+) {
+    use crate::models::launch_refusal::{self, RefusedLaunch};
+    let launch = match kind {
+        DiscussionActionKind::QuickPrompt => RefusedLaunch::QuickPrompt(target_name),
+        _ => RefusedLaunch::Workflow,
+    };
+    let (text, code, params) = launch_refusal::present_diagnostic(stored, launch);
+    (text, code, (!params.is_empty()).then_some(params))
 }
 
 // A LEFT JOIN, never an inner one: a project deleted after the proposal must
@@ -988,6 +1022,71 @@ mod tests {
         .unwrap();
         assert_eq!(action.state, DiscussionActionState::PreflightFailed);
         assert!(action.diagnostic.unwrap().contains("n’existe plus"));
+    }
+
+    // KT-2323 — a launch refused for its agent is stored coded and served in
+    // English, its code and values beside it for the card to word.
+    #[test]
+    fn a_refused_launch_is_served_in_english_with_its_code() {
+        let conn = connection();
+        insert_all_target_kinds(&conn);
+        let content = r#"```kronn-action
+{"kind":"workflow","target_id":"wf-1"}
+```"#;
+        insert_message_row(&conn, "msg-refused", content);
+        ingest_message_actions(&conn, "disc-1", "msg-refused", content).unwrap();
+        conn.execute(
+            "UPDATE discussion_actions SET state = 'launching' WHERE id = 'action:msg-refused:0'",
+            [],
+        )
+        .unwrap();
+        let refused = crate::models::launch_refusal::agents_unavailable_error(&[
+            crate::models::launch_refusal::UnavailableAgent {
+                step: "step-1".into(),
+                position: 1,
+                agent: AgentType::Kiro,
+                reviewer: false,
+                sub_workflow: None,
+                turned_off: true,
+            },
+        ]);
+        complete(
+            &conn,
+            "action:msg-refused:0",
+            ActionCompletion {
+                state: DiscussionActionState::PreflightFailed,
+                shared_run_id: None,
+                result_discussion_id: None,
+                deep_link: None,
+                diagnostic: Some(refused),
+            },
+        )
+        .unwrap();
+
+        let action = get(
+            kronn_action_engine::Reconcile::Persisted,
+            &conn,
+            "action:msg-refused:0",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(action.state, DiscussionActionState::PreflightFailed);
+        assert!(
+            action
+                .diagnostic
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Workflow not launched")
+                    && text.contains("Kiro, which is turned off")),
+            "{:?}",
+            action.diagnostic
+        );
+        assert_eq!(
+            action.diagnostic_code.as_deref(),
+            Some("agents_unavailable")
+        );
+        let params = action.diagnostic_params.expect("the values");
+        assert_eq!(params["turned_off"], "Kiro");
+        assert!(params["steps"].contains(r#""position":1"#));
     }
 
     #[test]

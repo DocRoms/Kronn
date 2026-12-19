@@ -37,7 +37,7 @@ const registryDefinition: McpDefinition = {
 
 const config = (id: string, server: McpServer, opts: Partial<McpConfigDisplay>): McpConfigDisplay => ({
   id, server_id: server.id, server_name: server.name, label: server.name, env_keys: [], env_masked: [],
-  args_override: null, is_global: false, include_general: true, config_hash: 'abc123', project_ids: [], project_names: [],
+  args_override: null, is_global: false, include_general: true, project_ids: [], project_names: [],
   secrets_broken: false, host_sync: 'None', pinned: false, preferred_interface: 'api', interfaces: ['api'],
   effective_kind: 'api', effective_preferred_interface: 'api', credential_source: 'stored', last_probes: [], token_probe: false,
   ...opts,

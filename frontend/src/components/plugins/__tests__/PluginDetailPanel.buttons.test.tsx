@@ -26,9 +26,9 @@ vi.mock('../../../lib/api', () => ({
 import { McpPage } from '../../../pages/McpPage';
 
 const BEFORE = {
-  tracker: ['tracker-config', 'Tester', 'Plus d’actions', 'État', 'Accès', 'Identifiants', 'Avancé', 'Tester', 'Tester', 'Tester', 'Modifier les clés', 'Afficher', 'Tous les projets', 'Général', 'site', 'Éditer le contexte de Tracker pour site (par défaut)', 'Sauvegarder', 'Éditer le contexte de Tracker pour site', 'Exporter'],
-  trackerEditingKeys: ['tracker-config', 'Tester', 'Plus d’actions', 'État', 'Accès', 'Identifiants', 'Avancé', 'Tester', 'Tester', 'Tester', 'Afficher', 'Sauvegarder', 'Annuler', 'Tous les projets', 'Général', 'site', 'Éditer le contexte de Tracker pour site (par défaut)', 'Sauvegarder', 'Éditer le contexte de Tracker pour site', 'Exporter'],
-  notes: ['notes-config', 'Tester', 'Modifier le plugin', 'Plus d’actions', 'État', 'Accès', 'Identifiants', 'Avancé', 'Tester', 'Tester', "Demander à l'IA d'aider", 'Afficher', 'Tous les projets', 'Général', 'site', 'Sauvegarder', 'Exporter'],
+  tracker: ['tracker-config', 'Tester', 'Plus d’actions', 'État', 'Accès', 'Identifiants', 'Avancé', 'Tester', 'Tester', 'Tester', 'Modifier les clés', 'Afficher', 'Tous les projets', 'Général', 'site', 'Éditer le contexte de Tracker pour site (par défaut)', 'Enregistrer', 'Éditer le contexte de Tracker pour site', 'Exporter'],
+  trackerEditingKeys: ['tracker-config', 'Tester', 'Plus d’actions', 'État', 'Accès', 'Identifiants', 'Avancé', 'Tester', 'Tester', 'Tester', 'Afficher', 'Enregistrer', 'Annuler', 'Tous les projets', 'Général', 'site', 'Éditer le contexte de Tracker pour site (par défaut)', 'Enregistrer', 'Éditer le contexte de Tracker pour site', 'Exporter'],
+  notes: ['notes-config', 'Tester', 'Modifier le plugin', 'Plus d’actions', 'État', 'Accès', 'Identifiants', 'Avancé', 'Tester', 'Tester', "Demander à l'IA d'aider", 'Afficher', 'Tous les projets', 'Général', 'site', 'Enregistrer', 'Exporter'],
 } as const;
 
 /** Not actions: the id pill, the tabs, and the scope toggles hold a state. */
@@ -81,7 +81,7 @@ describe('Plugin detail buttons (KT-1925)', () => {
     const detail = await editingKeys();
     const byName = (name: string) => buttonsOf(detail).filter(button => nameOf(button) === name);
     expect(byName('Annuler')[0]).toHaveAttribute('data-variant', 'neutral');
-    expect(byName('Sauvegarder')[0]).toHaveAttribute('data-variant', 'neutral');
+    expect(byName('Enregistrer')[0]).toHaveAttribute('data-variant', 'neutral');
     expect(byName('Afficher')[0]).toHaveAttribute('data-variant', 'ghost');
   });
 });

@@ -24,6 +24,15 @@ describe('useToast — warning variant', () => {
     vi.useRealTimers();
   });
 
+  it('clears pending auto-dismiss timers when the owner unmounts', () => {
+    const { unmount } = render(<ToastDemo run={toast => toast('Temporary', 'info')} />);
+    const initial = vi.getTimerCount();
+    act(() => screen.getByText('fire').click());
+    expect(vi.getTimerCount()).toBeGreaterThan(initial);
+    unmount();
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(initial);
+  });
+
   it('renders a warning toast with data-type="warning"', () => {
     render(<ToastDemo run={(t) => t('Heads up', 'warning')} />);
     act(() => {

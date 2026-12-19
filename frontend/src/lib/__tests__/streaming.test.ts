@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fr from '../i18n/locales/fr';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -68,6 +69,8 @@ async function callStreamSSE(
   const { status = 200, signal, onStart } = options;
   mockStreamingFetch(events, status);
 
+  // The modules are fresh for each test: load the interface language again.
+  await (await import('../i18n')).loadLocale('fr');
   const { discussions } = await import('../api');
   const onChunk = vi.fn();
   const onDone = vi.fn();
@@ -377,15 +380,34 @@ describe('_streamSSE — malformed SSE data', () => {
   });
 
   it('reports a completely empty stream as interrupted', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { onChunk, onDone, onError } = await callStreamSSE([]);
 
     // A backend restart can close the socket before any terminal event. Treating
     // that as success would discard the durable partial response placeholder.
     expect(onChunk).not.toHaveBeenCalled();
-    expect(onError).toHaveBeenCalledWith(
-      'SSE stream closed before a terminal event; the operation closed before completion.',
-    );
+    // KT-2386 — said in the interface language; the raw cause stays for developers.
+    expect(onError).toHaveBeenCalledWith(fr['stream.runLost']);
+    expect(fr['stream.runLost']).toContain('rouvrez-le');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('SSE stream closed before a terminal event'));
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('says a download that lost its connection stopped, never that it goes on (KT-2386)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockStreamingFetch([]);
+    await (await import('../i18n')).loadLocale('fr');
+    const { ollama, comfyui } = await import('../api');
+    const handlers = () => ({ onProgress: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() });
+
+    const fromOllama = handlers();
+    await ollama.pull('llama3', fromOllama, new AbortController().signal);
+    expect(fromOllama.onError).toHaveBeenCalledWith(fr['stream.downloadLost']);
+
+    mockStreamingFetch([]);
+    const fromComfyUi = handlers();
+    await comfyui.pull('flux', fromComfyUi, new AbortController().signal);
+    expect(fromComfyUi.onError).toHaveBeenCalledWith(fr['stream.downloadLost']);
   });
 });
 

@@ -44,15 +44,21 @@ fn sse_events(mut events: Vec<Event>) -> Sse<SseStream> {
     Sse::new(stream)
 }
 
-fn accepted_event(message_id: &str, sort_order: i64, duplicate: bool) -> Event {
-    Event::default().event("accepted").data(
-        serde_json::json!({
-            "message_id": message_id,
-            "sort_order": sort_order,
-            "duplicate": duplicate,
-        })
-        .to_string(),
-    )
+fn accepted_event(
+    message_id: &str,
+    sort_order: i64,
+    duplicate: bool,
+    description_masked: Option<bool>,
+) -> Event {
+    let receipt = MessageAcceptedReceipt {
+        message_id: message_id.to_string(),
+        sort_order,
+        duplicate,
+        description_masked,
+    };
+    Event::default()
+        .event("accepted")
+        .data(serde_json::to_string(&receipt).unwrap_or_default())
 }
 
 fn same_target_identity(left: &MessageTarget, right: &MessageTarget) -> bool {
@@ -474,6 +480,41 @@ async fn human_dispatch_route(
     route_human_turn(no_agent, target)
 }
 
+/// KT-2512 — a native dispatch a human turn owes: its job id, the punctual
+/// agent (`None` for the principal) and the connection it runs on.
+type LocalDispatch = (String, Option<AgentType>, Option<String>);
+
+/// KT-2512 — the dispatch a route owes, if any. A punctual target runs on the
+/// connection it names; the principal carries none and reads the room's own at
+/// launch.
+fn local_dispatch(route: &DispatchRoute, target: Option<&MessageTarget>) -> Option<LocalDispatch> {
+    let (agent, connection) = match route {
+        DispatchRoute::NativePrincipal => (None, None),
+        DispatchRoute::TargetedNative(agent) => (
+            Some(agent.clone()),
+            target.and_then(|target| target.connection_id.clone()),
+        ),
+        DispatchRoute::NoNativeResponder | DispatchRoute::JoinedPeers => return None,
+    };
+    Some((Uuid::new_v4().to_string(), agent, connection))
+}
+
+fn user_dispatch_specs(
+    dispatches: &[LocalDispatch],
+) -> Vec<crate::db::discussions::UserDispatchSpec<'_>> {
+    dispatches
+        .iter()
+        .map(
+            |(job_id, agent, connection)| crate::db::discussions::UserDispatchSpec {
+                job_id,
+                agent_override: agent.as_ref(),
+                dedupe_key: None,
+                connection_id: connection.as_deref(),
+            },
+        )
+        .collect()
+}
+
 /// GET /api/discussions/running — disc ids with an in-flight agent run RIGHT
 /// NOW, server-side. Page-independent: the frontend polls this so a run still
 /// working after you navigate away keeps showing as running, instead of
@@ -507,6 +548,16 @@ pub async fn running_discussions(State(state): State<AppState>) -> Json<ApiRespo
     Json(ApiResponse::ok(resolved))
 }
 
+fn message_id_conflict() -> Sse<SseStream> {
+    let detail = serde_json::json!({
+        "error": "Message ID already used for a different message",
+        "code": "message_id_conflict"
+    });
+    sse_events(vec![Event::default()
+        .event("error")
+        .data(detail.to_string())])
+}
+
 /// POST /api/discussions/:id/messages
 pub async fn send_message(
     State(state): State<AppState>,
@@ -515,19 +566,36 @@ pub async fn send_message(
 ) -> Sse<SseStream> {
     // KT-1111 — before the content is stored, dispatched or even measured.
     let transient = std::mem::take(&mut req.assistant_secrets);
-    if let Err(error) = crate::api::assistant_conversations::protect_message(
+    let description = req.assistant_description.take();
+    let description_masked = match crate::api::assistant_conversations::protect_message(
         &state,
         &id,
         &mut req.content,
         &transient,
+        description.as_deref(),
     )
     .await
     {
-        tracing::warn!(target: "kronn::assistant", discussion_id = %id, "secret masking failed: {error}");
-        return sse_events(vec![Event::default().event("error").data(
-            serde_json::json!({ "error": "Secret masking failed" }).to_string(),
-        )]);
-    }
+        Ok(masked) => masked,
+        Err(error) => {
+            if let Some(outdated) =
+                error.downcast_ref::<crate::api::assistant_conversations::PageOutdated>()
+            {
+                return sse_events(vec![Event::default().event("error").data(
+                    serde_json::json!({
+                        "error": outdated.0,
+                        "error_code": crate::models::ApiErrorCode::PageOutdated.as_str(),
+                    })
+                    .to_string(),
+                )]);
+            }
+            tracing::warn!(target: "kronn::assistant", discussion_id = %id, "secret masking failed: {error}");
+            return sse_events(vec![Event::default().event("error").data(
+                serde_json::json!({ "error": "Secret masking failed" }).to_string(),
+            )]);
+        }
+    };
+    drop(description);
     // Input validation
     // KT-1529 — the hard ceiling first (cheap, before any DB work); the
     // model-derived limit follows once the targets are known.
@@ -597,6 +665,7 @@ pub async fn send_message(
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -647,10 +716,23 @@ pub async fn send_message(
                 ..
             }) => {
                 crate::api::federation::federate_message(&state, &id, &message).await;
-                sse_events(vec![accepted_event(&message_id, sort_order, false)])
+                sse_events(vec![accepted_event(
+                    &message_id,
+                    sort_order,
+                    false,
+                    description_masked,
+                )])
             }
             Ok(crate::db::discussions::InsertUserMessageOutcome::Duplicate { sort_order }) => {
-                sse_events(vec![accepted_event(&message_id, sort_order, true)])
+                sse_events(vec![accepted_event(
+                    &message_id,
+                    sort_order,
+                    true,
+                    description_masked,
+                )])
+            }
+            Ok(crate::db::discussions::InsertUserMessageOutcome::MessageIdConflict) => {
+                message_id_conflict()
             }
             Ok(crate::db::discussions::InsertUserMessageOutcome::PartialPending) => {
                 unreachable!("notes never participate in partial-response recovery")
@@ -735,21 +817,18 @@ pub async fn send_message(
     // Explicit plural targets are evaluated independently: a joined Claude can
     // own its reply while an absent Codex gets a durable native obligation.
     let mut routes = Vec::new();
+    let mut local_dispatches = Vec::new();
     if targets.is_empty() {
-        routes.push(human_dispatch_route(&state, &id, None).await);
+        let route = human_dispatch_route(&state, &id, None).await;
+        local_dispatches.extend(local_dispatch(&route, None));
+        routes.push(route);
     } else {
         for target in &targets {
-            routes.push(human_dispatch_route(&state, &id, Some(target)).await);
+            let route = human_dispatch_route(&state, &id, Some(target)).await;
+            local_dispatches.extend(local_dispatch(&route, Some(target)));
+            routes.push(route);
         }
     }
-    let local_dispatch_agents = routes
-        .iter()
-        .filter_map(|route| match route {
-            DispatchRoute::NativePrincipal => Some(None),
-            DispatchRoute::TargetedNative(agent) => Some(Some(agent.clone())),
-            DispatchRoute::NoNativeResponder | DispatchRoute::JoinedPeers => None,
-        })
-        .collect::<Vec<_>>();
     let no_native_responder = routes
         .iter()
         .all(|route| matches!(route, DispatchRoute::NoNativeResponder));
@@ -781,6 +860,7 @@ pub async fn send_message(
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
         model: None,
         lint_report: None,
@@ -804,10 +884,6 @@ pub async fn send_message(
     let disc_id = id.clone();
     let msg = user_msg;
     let targets_clone = targets.clone();
-    let local_dispatches = local_dispatch_agents
-        .into_iter()
-        .map(|agent| (Uuid::new_v4().to_string(), agent))
-        .collect::<Vec<_>>();
     // KT-1111 — the values named with this message also mask the replies of
     // the dispatches it starts, in memory, until each dispatch ends.
     let turns = crate::api::assistant_conversations::TurnRegistration::begin(
@@ -815,7 +891,7 @@ pub async fn send_message(
         &id,
         local_dispatches
             .iter()
-            .map(|(job_id, _)| job_id.clone())
+            .map(|(job_id, _, _)| job_id.clone())
             .collect(),
         &transient,
     );
@@ -825,17 +901,14 @@ pub async fn send_message(
     let publication_grant = req.publication_grant.clone();
     let publication_proof = req.publication_proof.clone();
 
+    let limits = {
+        let config = state.config.read().await;
+        crate::agents::runner::dispatch_concurrency_limits(&config)
+    };
     let insert_outcome = match state
         .db
         .with_conn(move |conn| {
-            let dispatch_specs = local_dispatches
-                .iter()
-                .map(|(job_id, agent)| crate::db::discussions::UserDispatchSpec {
-                    job_id,
-                    agent_override: agent.as_ref(),
-                    dedupe_key: None,
-                })
-                .collect::<Vec<_>>();
+            let dispatch_specs = user_dispatch_specs(&local_dispatches);
             let outcome = if defer_dispatch {
                 crate::db::discussions::insert_user_message_with_pending_dispatches(
                     conn,
@@ -846,13 +919,14 @@ pub async fn send_message(
                     mark_native_fallback,
                 )?
             } else {
-                crate::db::discussions::insert_user_message_with_dispatches(
+                crate::db::discussions::insert_user_message_with_dispatch_limits(
                     conn,
                     &disc_id,
                     &msg,
                     &targets_clone,
                     &dispatch_specs,
                     mark_native_fallback,
+                    &limits,
                 )?
             };
             if matches!(
@@ -964,7 +1038,15 @@ pub async fn send_message(
             (*message, sort_order, dispatch_job.map(|job| *job))
         }
         crate::db::discussions::InsertUserMessageOutcome::Duplicate { sort_order } => {
-            return sse_events(vec![accepted_event(&message_id, sort_order, true)]);
+            return sse_events(vec![accepted_event(
+                &message_id,
+                sort_order,
+                true,
+                description_masked,
+            )]);
+        }
+        crate::db::discussions::InsertUserMessageOutcome::MessageIdConflict => {
+            return message_id_conflict()
         }
         crate::db::discussions::InsertUserMessageOutcome::PartialPending => {
             // KT-251 DoD 3 — name the answer that is blocking. Without this the
@@ -996,7 +1078,7 @@ pub async fn send_message(
             )]);
         }
     };
-    let accepted = accepted_event(&message_id, sort_order, false);
+    let accepted = accepted_event(&message_id, sort_order, false, description_masked);
 
     // F9 — human-only disc: never spawn an agent. Persist + federate the human
     // message (done above) and stop. Guarantees true human↔human chat even on
@@ -1068,7 +1150,14 @@ pub async fn send_message(
     // between claim and execution.
     crate::api::federation::federate_message(&state, &id, &stored_user_msg).await;
     state.agent_dispatch_notify.notify_one();
-    stream.unwrap_or_else(|| sse_events(vec![accepted_event(&message_id, sort_order, false)]))
+    stream.unwrap_or_else(|| {
+        sse_events(vec![accepted_event(
+            &message_id,
+            sort_order,
+            false,
+            description_masked,
+        )])
+    })
 }
 
 /// POST /api/discussions/:id/messages/revise
@@ -1103,6 +1192,43 @@ pub async fn revise_message(
         return (
             StatusCode::BAD_REQUEST,
             Json(ApiResponse::<()>::err("Invalid idempotency_key")),
+        )
+            .into_response();
+    }
+    // KT-2369 — a message a contact delivered is its author's to edit, never this side's.
+    let (origin_disc, origin_message) = (id.clone(), request.message_id.clone());
+    let origin = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::discussions::message_origin(conn, &origin_disc, &origin_message)
+        })
+        .await;
+    // An origin that cannot be read is refused like a contact's (fail closed).
+    let origin = match origin {
+        Ok(origin) => origin.flatten(),
+        Err(error) => {
+            tracing::warn!("revise: the message origin cannot be read: {error}");
+            Some(String::new())
+        }
+    };
+    if origin.as_deref() == Some(crate::db::discussions::UNKNOWN_ORIGIN) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::err_coded(
+                crate::models::ApiErrorCode::MessageOriginUnknown,
+                "This message of a shared discussion predates Kronn 0.15.4: who wrote it \
+                 cannot be told, so it is not edited",
+            )),
+        )
+            .into_response();
+    }
+    if origin.is_some() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::err_coded(
+                crate::models::ApiErrorCode::Validation,
+                "This message was written on another Kronn: only its author can edit it",
+            )),
         )
             .into_response();
     }
@@ -1151,42 +1277,28 @@ pub async fn revise_message(
         )
             .into_response();
     }
-    let mut local_dispatch_agents = Vec::new();
+    let mut dispatches = Vec::new();
     if targets.is_empty() {
         let route = human_dispatch_route(&state, &id, None).await;
-        if matches!(route, DispatchRoute::NativePrincipal) {
-            local_dispatch_agents.push(None);
-        }
+        dispatches.extend(local_dispatch(&route, None));
     } else {
         for target in &targets {
-            match human_dispatch_route(&state, &id, Some(target)).await {
-                DispatchRoute::NativePrincipal => local_dispatch_agents.push(None),
-                DispatchRoute::TargetedNative(agent) => {
-                    local_dispatch_agents.push(Some(agent));
-                }
-                DispatchRoute::NoNativeResponder | DispatchRoute::JoinedPeers => {}
-            }
+            let route = human_dispatch_route(&state, &id, Some(target)).await;
+            dispatches.extend(local_dispatch(&route, Some(target)));
         }
     }
-    let has_local_dispatch = !local_dispatch_agents.is_empty();
-    let dispatches = local_dispatch_agents
-        .into_iter()
-        .map(|agent| (Uuid::new_v4().to_string(), agent))
-        .collect::<Vec<_>>();
+    let has_local_dispatch = !dispatches.is_empty();
     let db_request = request.clone();
+    let limits = {
+        let config = state.config.read().await;
+        crate::agents::runner::dispatch_concurrency_limits(&config)
+    };
     let db_discussion_id = id.clone();
     let outcome = state
         .db
         .with_conn(move |connection| {
-            let dispatch_specs = dispatches
-                .iter()
-                .map(|(job_id, agent)| crate::db::discussions::UserDispatchSpec {
-                    job_id,
-                    agent_override: agent.as_ref(),
-                    dedupe_key: None,
-                })
-                .collect::<Vec<_>>();
-            Ok(crate::db::discussions::revise_message_with_dispatch(
+            let dispatch_specs = user_dispatch_specs(&dispatches);
+            Ok(crate::db::discussions::revise_message_with_dispatch_limits(
                 connection,
                 crate::db::discussions::ReviseMessageParams {
                     discussion_id: &db_discussion_id,
@@ -1197,6 +1309,7 @@ pub async fn revise_message(
                     targets: &targets,
                     dispatches: &dispatch_specs,
                 },
+                Some(&limits),
             ))
         })
         .await;
@@ -1285,7 +1398,8 @@ pub async fn revise_message(
             super::runtime::stream_claimed_dispatch_job(state.clone(), job, Some(revision_event))
                 .await
         }
-        None => None,
+        // The edit was accepted even if its resend must wait for a slot.
+        None => Some(sse_events(vec![revision_event])),
     };
     state.agent_dispatch_notify.notify_one();
     stream
@@ -1756,6 +1870,7 @@ pub async fn post_access_notice(state: &AppState, rooms: &[String], text: &str) 
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -2186,6 +2301,7 @@ mod tests {
                     reply_to_message_id: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
+                    access: None,
                     kind: Default::default(),
                     session_tokens_at_message: None,
                     recovered_partial: false,
@@ -2642,6 +2758,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2670,6 +2787,42 @@ mod tests {
             !msgs.iter().any(|m| m.role == MessageRole::Agent),
             "no agent reply — the connected agent answers, not Kronn's runner"
         );
+    }
+
+    #[tokio::test]
+    async fn a_reused_client_message_id_must_match_the_saved_text_and_channel() {
+        let disc = "d-content-collision";
+        let state = make_state_with_disc(disc).await;
+        for (text, channel, accepted) in [
+            ("payload-aaa", "note", true),
+            ("payload-aaa", "note", true),
+            ("payload-bbb", "note", false),
+            ("payload-aaa", "main", false),
+        ] {
+            let req: SendMessageRequest = serde_json::from_value(serde_json::json!({
+                "content": text,
+                "channel": channel,
+                "client_message_id":"50ddb122-3d5d-4d00-9001-f77e7c2ef450"
+            }))
+            .unwrap();
+            let response = send_message(State(state.clone()), Path(disc.into()), Json(req)).await;
+            let body = sse_body_to_string(response).await;
+            assert_eq!(body.contains("event: accepted"), accepted, "{body}");
+            if !accepted {
+                assert!(
+                    body.contains("event: error") && body.contains("message_id_conflict"),
+                    "{body}"
+                );
+                assert!(!body.contains("payload-aaa") && !body.contains("payload-bbb"));
+            }
+        }
+        let messages = state
+            .db
+            .with_conn(move |conn| crate::db::discussions::list_messages(conn, disc))
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "payload-aaa");
     }
 
     #[tokio::test]
@@ -2716,6 +2869,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2739,6 +2893,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2748,6 +2903,18 @@ mod tests {
         assert!(
             !retry_body.contains("skipped_live_agents"),
             "duplicate request must stop after the receipt: {retry_body}"
+        );
+        let changed: SendMessageRequest = serde_json::from_value(serde_json::json!({
+            "content":"different request",
+            "client_message_id":client_message_id,
+            "targets":[MessageTarget::cli(AgentType::Codex,cli_session_id)]
+        }))
+        .unwrap();
+        let response = send_message(State(state.clone()), Path(disc.into()), Json(changed)).await;
+        let error = sse_body_to_string(response).await;
+        assert!(
+            error.contains("message_id_conflict") && !error.contains("event: accepted"),
+            "{error}"
         );
 
         let messages = state
@@ -2781,6 +2948,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2819,6 +2987,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2843,6 +3012,209 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(counts, (1, 1));
+    }
+
+    /// A room led by Ollama, with two OpenRouter connections (`@openrouter`,
+    /// `@router2`) serving the `Custom` agent.
+    async fn ollama_room_with_two_connections(disc: &'static str) -> AppState {
+        let state = make_state_with_disc(disc).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                for (id, alias) in [("conn-router", "openrouter"), ("conn-router-2", "router2")] {
+                    conn.execute(
+                        "INSERT INTO external_api_connections
+                         (id, display_name, mention_alias, endpoint, credential_slug, origin_preset)
+                         VALUES (?1, ?2, ?2, 'https://openrouter.ai/api/v1', ?1, 'open_router')",
+                        rusqlite::params![id, alias],
+                    )?;
+                }
+                crate::db::discussions::update_discussion_agent(conn, disc, &AgentType::Ollama)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        state
+    }
+
+    fn custom_on(connection_id: &str) -> MessageTarget {
+        MessageTarget {
+            connection_id: Some(connection_id.into()),
+            ..MessageTarget::agent(AgentType::Custom)
+        }
+    }
+
+    /// (trigger, agent override, connection) of every dispatch, in queue order.
+    async fn queued_dispatches(state: &AppState) -> Vec<(String, Option<String>, Option<String>)> {
+        state
+            .db
+            .with_conn(|conn| {
+                let mut statement = conn.prepare(
+                    "SELECT trigger_message_id, agent_override_json, connection_id
+                     FROM agent_dispatch_jobs ORDER BY trigger_sort_order, rowid",
+                )?;
+                let rows =
+                    statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await
+            .unwrap()
+    }
+
+    /// KT-2512 — in a room led by Ollama, a Custom connection agent addressed
+    /// as a punctual target or by its @mention answers on its own connection;
+    /// two connections addressed together each keep theirs, and the principal
+    /// still takes the room's own at launch.
+    #[tokio::test]
+    async fn a_connection_agent_addressed_in_a_room_led_by_another_dispatches_on_its_connection() {
+        let disc = "d-connection-target";
+        let state = ollama_room_with_two_connections(disc).await;
+        let turns = [
+            (
+                "3c1b0a52-7a1e-4c55-9d0e-0b8f1d2a5e01",
+                "a punctual target",
+                vec![custom_on("conn-router")],
+            ),
+            (
+                "3c1b0a52-7a1e-4c55-9d0e-0b8f1d2a5e02",
+                "@openrouter what do you think?",
+                vec![],
+            ),
+            (
+                "3c1b0a52-7a1e-4c55-9d0e-0b8f1d2a5e03",
+                "all three of you",
+                vec![
+                    MessageTarget::discussion_agent(AgentType::Ollama),
+                    custom_on("conn-router"),
+                    custom_on("conn-router-2"),
+                ],
+            ),
+        ];
+        for (message_id, content, targets) in turns.clone() {
+            let response = send_message(
+                State(state.clone()),
+                Path(disc.to_string()),
+                Json(SendMessageRequest {
+                    content: content.into(),
+                    channel: MessageChannel::Main,
+                    targets,
+                    target_all: false,
+                    target_agents: vec![],
+                    target_agent: None,
+                    client_message_id: Some(message_id.into()),
+                    defer_dispatch: true,
+                    reply_to_message_id: None,
+                    publication_grant: None,
+                    publication_proof: None,
+                    assistant_secrets: Default::default(),
+                    assistant_description: None,
+                }),
+            )
+            .await;
+            let body = sse_body_to_string(response).await;
+            assert!(body.contains("event: accepted"), "{body}");
+        }
+
+        let custom = || Some("\"Custom\"".to_string());
+        let on = |id: &str| Some(id.to_string());
+        let turn = |index: usize| turns[index].0.to_string();
+        assert_eq!(
+            queued_dispatches(&state).await,
+            vec![
+                (turn(0), custom(), on("conn-router")),
+                (turn(1), custom(), on("conn-router")),
+                (turn(2), None, None),
+                (turn(2), custom(), on("conn-router")),
+                (turn(2), custom(), on("conn-router-2")),
+            ]
+        );
+    }
+
+    /// KT-2512 — a dispatch runs on the connection it carries, not on the first
+    /// connection target of its turn: here the first target dispatches nothing,
+    /// on an edit as on a new turn.
+    #[tokio::test]
+    async fn a_dispatch_keeps_its_own_connection_when_an_earlier_target_dispatches_nothing() {
+        let disc = "d-connection-skipped";
+        let state = ollama_room_with_two_connections(disc).await;
+        let message_id = "5d2e7c41-0f3a-4b8e-a9d6-1c7e2b4f8a10";
+        let response = send_message(
+            State(state.clone()),
+            Path(disc.to_string()),
+            Json(SendMessageRequest {
+                content: "before".into(),
+                channel: MessageChannel::Main,
+                targets: vec![custom_on("conn-router")],
+                target_all: false,
+                target_agents: vec![],
+                target_agent: None,
+                client_message_id: Some(message_id.into()),
+                defer_dispatch: true,
+                reply_to_message_id: None,
+                publication_grant: None,
+                publication_proof: None,
+                assistant_secrets: Default::default(),
+                assistant_description: None,
+            }),
+        )
+        .await;
+        assert!(sse_body_to_string(response)
+            .await
+            .contains("event: accepted"));
+        let connections = state
+            .db
+            .with_conn(move |conn| {
+                conn.execute("UPDATE agent_dispatch_jobs SET status = 'Failed'", [])?;
+                let targets = [custom_on("conn-router"), custom_on("conn-router-2")];
+                let dispatch = |job_id| crate::db::discussions::UserDispatchSpec {
+                    job_id,
+                    agent_override: Some(&AgentType::Custom),
+                    dedupe_key: None,
+                    connection_id: Some("conn-router-2"),
+                };
+                let before = crate::db::discussions::list_messages(conn, disc)?[0].clone();
+                crate::db::discussions::revise_message_with_dispatch(
+                    conn,
+                    crate::db::discussions::ReviseMessageParams {
+                        discussion_id: disc,
+                        message_id,
+                        content: "after",
+                        expected_revision: &before.timestamp.to_rfc3339(),
+                        idempotency_key: "kt-2512-revision",
+                        targets: &targets,
+                        dispatches: &[dispatch("j-revised")],
+                    },
+                )
+                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+                let next = DiscussionMessage {
+                    id: "5d2e7c41-0f3a-4b8e-a9d6-1c7e2b4f8a11".into(),
+                    content: "next".into(),
+                    ..before
+                };
+                crate::db::discussions::insert_user_message_with_pending_dispatches(
+                    conn,
+                    disc,
+                    &next,
+                    &targets,
+                    &[dispatch("j-sent")],
+                    false,
+                )?;
+                let mut statement = conn.prepare(
+                    "SELECT id, connection_id FROM agent_dispatch_jobs
+                     WHERE id IN ('j-revised', 'j-sent') ORDER BY id",
+                )?;
+                let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<(String, Option<String>)>>>()?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            connections,
+            [
+                ("j-revised".to_string(), Some("conn-router-2".to_string())),
+                ("j-sent".to_string(), Some("conn-router-2".to_string())),
+            ],
+        );
     }
 
     #[tokio::test]
@@ -2877,6 +3249,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2931,6 +3304,7 @@ mod tests {
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: Default::default(),
                         id: message_id.into(),
                         role: MessageRole::User,
@@ -3045,6 +3419,7 @@ mod tests {
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: Default::default(),
                         id: id.into(),
                         role,
@@ -3345,6 +3720,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3460,6 +3836,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3489,7 +3866,7 @@ mod tests {
                 None,
                 None,
                 "test-dispatch".into(),
-                accepted_event("3d966785-b7b4-446b-8303-ac28f02a5427", 9, false),
+                accepted_event("3d966785-b7b4-446b-8303-ac28f02a5427", 9, false, None),
             )
             .await;
         let body = sse_body_to_string(response).await;
@@ -3521,6 +3898,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3579,6 +3957,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3615,6 +3994,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3642,6 +4022,7 @@ mod tests {
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
+                    access: None,
                     kind: Default::default(),
                     id: "d9158714-19d4-4dbf-9b7d-0839c93458b7".into(),
                     role: MessageRole::User,
@@ -4192,6 +4573,7 @@ mod tests {
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: Default::default(),
                         id: "user-run-replay".into(),
                         role: MessageRole::User,
@@ -4369,6 +4751,7 @@ mod tests {
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: Default::default(),
                         id: "user-batch-relock".into(),
                         role: MessageRole::User,
@@ -4526,6 +4909,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -4662,6 +5046,7 @@ mod tests {
             publication_grant: grant,
             publication_proof: proof,
             assistant_secrets: Default::default(),
+            assistant_description: None,
         };
         let response = send_message(
             State(state.clone()),

@@ -532,12 +532,8 @@ async fn a_room_that_does_not_exist_posts_no_card_and_still_saves_inactive() {
     assert_eq!(saved["data"]["agent_written"], true, "{saved}");
 }
 
-/// A router over a plugin reserved to a named agent (Codex) and a Quick API
-/// `qa-notes` on it: a caller Kronn cannot name is refused by the access
-/// policy, a human is not.
-async fn policy_app() -> Router {
+pub(super) async fn seed_notes_api(db: &kronn::db::Database, base_url: String) -> String {
     use kronn::models::*;
-    let db = Arc::new(kronn::db::Database::open_in_memory().unwrap());
     let secret = kronn::core::crypto::generate_secret();
     let env = std::collections::HashMap::from([("NOTES_TOKEN".to_string(), "kt1490".to_string())]);
     let encrypted = kronn::db::mcps::encrypt_env(&env, &secret).unwrap();
@@ -551,7 +547,7 @@ async fn policy_app() -> Router {
                 transport: McpTransport::ApiOnly,
                 source: McpSource::Manual,
                 api_spec: Some(ApiSpec {
-                    base_url: "https://api.example.com/v1".into(),
+                    base_url,
                     auth: ApiAuthKind::Bearer {
                         env_key: "NOTES_TOKEN".into(),
                     },
@@ -583,6 +579,29 @@ async fn policy_app() -> Router {
                 host_sync: HostSyncMode::None,
             },
         )?;
+        let qa: QuickApi = serde_json::from_value(json!({
+            "id": "qa-notes", "name": "Me", "icon": "x", "description": "",
+            "project_id": null, "api_plugin_slug": "custom-notes",
+            "api_config_id": "cfg-notes", "api_endpoint_path": "/users/me",
+            "api_method": "GET", "variables": [],
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        kronn::db::quick_apis::insert_quick_api(conn, &qa)
+    })
+    .await
+    .unwrap();
+    secret
+}
+
+/// A router over a plugin reserved to a named agent (Codex) and a Quick API
+/// `qa-notes` on it: a caller Kronn cannot name is refused by the access
+/// policy, a human is not.
+async fn policy_app() -> Router {
+    use kronn::models::*;
+    let db = Arc::new(kronn::db::Database::open_in_memory().unwrap());
+    let secret = seed_notes_api(&db, "https://api.example.com/v1".into()).await;
+    db.with_conn(move |conn| {
         kronn::db::api_access_policies::set(
             conn,
             "custom-notes",
@@ -596,15 +615,7 @@ async fn policy_app() -> Router {
                 endpoints: vec![],
             },
         )?;
-        let qa: QuickApi = serde_json::from_value(json!({
-            "id": "qa-notes", "name": "Me", "icon": "x", "description": "",
-            "project_id": null, "api_plugin_slug": "custom-notes",
-            "api_config_id": "cfg-notes", "api_endpoint_path": "/users/me",
-            "api_method": "GET", "variables": [],
-            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
-        }))
-        .unwrap();
-        kronn::db::quick_apis::insert_quick_api(conn, &qa)
+        Ok(())
     })
     .await
     .unwrap();
