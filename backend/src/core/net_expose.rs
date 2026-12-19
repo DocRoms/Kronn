@@ -21,6 +21,11 @@ pub fn record_bound_host(host: &str) {
     let _ = BOUND_HOST.set(host.to_string());
 }
 
+/// What the running process bound, once boot recorded it.
+pub fn bound_host() -> Option<String> {
+    BOUND_HOST.get().cloned()
+}
+
 /// Whether the *running* process is exposed, if known (None before boot records
 /// it — e.g. in unit tests that never start a server).
 pub fn boot_exposed() -> Option<bool> {
@@ -94,6 +99,79 @@ pub fn lan_exposed(is_docker: bool, kronn_bind: Option<&str>, native_host: &str)
     }
 }
 
+/// Loopback, an IPv4-mapped one included.
+pub fn is_loopback_ip(ip: std::net::IpAddr) -> bool {
+    ip.to_canonical().is_loopback()
+}
+
+/// Loopback or a private range (RFC 1918, link-local, IPv6 ULA and
+/// link-local), IPv4-mapped included.
+pub fn is_private_or_loopback_ip(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Whether this container's ports are published on loopback only, read from
+/// `KRONN_BIND` as the boot guard reads it (unset = the compose default).
+pub fn docker_publish_is_loopback() -> bool {
+    !lan_exposed(
+        true,
+        crate::core::child_env::var("KRONN_BIND").ok().as_deref(),
+        "",
+    )
+}
+
+/// The `X-Real-IP` of a request as [`caller_is_local`] reads it: `None` when
+/// absent; present but not one text value (sent twice, or not text) is
+/// `Some("")`, which names no one and never falls back to the socket.
+pub fn real_ip_header(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all("x-real-ip").iter();
+    let first = values.next()?;
+    if values.next().is_some() {
+        return Some("");
+    }
+    Some(first.to_str().unwrap_or(""))
+}
+
+/// Whether a request comes from this machine (KT-2332). Natively only a
+/// loopback socket peer does: the backend binds loopback. In Docker the
+/// `X-Real-IP` the bundled nginx sets decides alone when present, never falling
+/// back to the socket (nginx's own address): with a loopback-only publish only
+/// this host reaches nginx, through a gateway whose private range varies
+/// (Docker Desktop), so any private or loopback address is the host; with a
+/// wider publish a LAN peer can carry the same addresses, so only loopback is.
+/// The header is believed only from a private or loopback socket peer, as
+/// nginx's is: a public or unknown one sent it itself. Without the header only
+/// a loopback socket counts. Pure + tested.
+pub fn caller_is_local(
+    in_docker: bool,
+    publish_is_loopback: bool,
+    real_ip: Option<&str>,
+    socket_ip: Option<std::net::IpAddr>,
+) -> bool {
+    if in_docker {
+        if let Some(real_ip) = real_ip {
+            if !socket_ip.is_some_and(is_private_or_loopback_ip) {
+                return false;
+            }
+            return real_ip.trim().parse::<std::net::IpAddr>().is_ok_and(|ip| {
+                if publish_is_loopback {
+                    is_private_or_loopback_ip(ip)
+                } else {
+                    is_loopback_ip(ip)
+                }
+            });
+        }
+    }
+    socket_ip.is_some_and(is_loopback_ip)
+}
+
 /// Boot security guard: `Some(message)` when the instance is LAN-exposed but the
 /// API is unauthenticated (no `auth_enabled`, no token) and the operator did not
 /// acknowledge the risk. Secure-by-default: a fresh `docker compose up` binds
@@ -124,6 +202,10 @@ pub fn insecure_lan_boot_error(
             .to_string(),
     )
 }
+
+/// KT-2335 — where the owner declares the TLS proxy and turns the exposure on
+/// or off, as the English interface names it.
+pub const PROXY_SETTINGS_PATH: &str = "Settings › You › Identity";
 
 /// Env var an operator sets to declare that the plain-HTTP listener is NOT the
 /// transport peers see: a TLS-terminating reverse proxy on this machine carries
@@ -459,8 +541,8 @@ impl BootBind {
             BindReason::PlainHttpFellBackToLoopback => Some(format!(
                 "Network exposure was requested but nothing carries TLS: starting on \
                  127.0.0.1 instead of serving the token and P2P invites in clear. Declare a \
-                 TLS proxy and its public https:// address in Settings › Server & network \
-                 access (or set {TLS_TERMINATED_ENV}=1), or turn the exposure off."
+                 TLS proxy and its public https:// address in {PROXY_SETTINGS_PATH} (or set \
+                 {TLS_TERMINATED_ENV}=1), or turn the exposure off."
             )),
         }
     }
@@ -696,6 +778,24 @@ mod tests {
             let notice = bind.notice().expect("the owner is told why");
             assert!(notice.contains(TLS_TERMINATED_ENV), "{notice}");
         }
+    }
+
+    /// KT-2335 — the path a refusal names is the one the English interface
+    /// shows, and that section is where the proxy and the exposure are set.
+    #[test]
+    fn the_proxy_settings_path_is_the_one_the_interface_shows() {
+        // The labels, and the page the section table puts Identity on.
+        assert_eq!(
+            PROXY_SETTINGS_PATH,
+            crate::core::settings_paths::section_path("settings.identity")
+        );
+        let section = include_str!("../../../frontend/src/components/settings/IdentitySection.tsx");
+        for field in ["expose-proxy-origin", "settings.exposeNetwork"] {
+            assert!(section.contains(field), "{field} is set in that section");
+        }
+        let bind = boot_bind("0.0.0.0", false, None, false, false);
+        let notice = bind.notice().expect("the owner is told why");
+        assert!(notice.contains(PROXY_SETTINGS_PATH), "{notice}");
     }
 
     #[test]
@@ -940,6 +1040,138 @@ mod tests {
         assert!(!lan_exposed(false, None, "127.0.0.1"));
         assert!(lan_exposed(false, None, "0.0.0.0"));
         assert!(lan_exposed(false, None, "192.168.1.10"));
+    }
+
+    fn ip(text: &str) -> Option<std::net::IpAddr> {
+        Some(text.parse().unwrap())
+    }
+
+    /// KT-2332 round 4 — natively only a loopback socket is this machine: the
+    /// Docker bridge range is not, and the header is the client's to forge.
+    #[test]
+    fn natively_only_a_loopback_socket_is_local() {
+        for socket in ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"] {
+            assert!(caller_is_local(false, true, None, ip(socket)), "{socket}");
+        }
+        for socket in [
+            "172.16.5.42",
+            "172.18.0.1",
+            "192.168.1.20",
+            "10.0.0.5",
+            "100.64.0.1",
+            "8.8.8.8",
+            "fd00::1",
+            "::ffff:172.18.0.1",
+        ] {
+            assert!(!caller_is_local(false, true, None, ip(socket)), "{socket}");
+        }
+        assert!(!caller_is_local(
+            false,
+            true,
+            Some("127.0.0.1"),
+            ip("172.18.0.3")
+        ));
+        assert!(!caller_is_local(false, true, None, None));
+    }
+
+    /// In Docker the header decides alone: a LAN peer behind the gateway is
+    /// never the gateway's own (private) address, and the owner of a
+    /// loopback-only publish stays local whatever gateway Docker NATs them to.
+    #[test]
+    fn in_docker_x_real_ip_decides_alone_by_the_publish() {
+        let nginx = ip("172.18.0.3");
+        for (real, loopback_publish, lan_publish) in [
+            ("127.0.0.1", true, true),
+            ("::1", true, true),
+            ("::ffff:127.0.0.1", true, true),
+            ("172.18.0.1", true, false),
+            ("192.168.65.1", true, false),
+            ("192.168.1.20", true, false),
+            ("10.0.0.5", true, false),
+            ("fd00::1", true, false),
+            ("100.64.0.1", false, false),
+            ("203.0.113.7", false, false),
+            ("localhost", false, false),
+            ("not-an-ip", false, false),
+            ("", false, false),
+        ] {
+            assert_eq!(
+                caller_is_local(true, true, Some(real), nginx),
+                loopback_publish,
+                "{real} loopback publish"
+            );
+            assert_eq!(
+                caller_is_local(true, false, Some(real), nginx),
+                lan_publish,
+                "{real} LAN publish"
+            );
+        }
+        // No header: not through nginx, so only a loopback socket.
+        for publish in [true, false] {
+            assert!(!caller_is_local(true, publish, None, ip("172.18.0.5")));
+            assert!(caller_is_local(true, publish, None, ip("127.0.0.1")));
+        }
+    }
+
+    /// KT-2332 round 5 — nginx reaches the backend from a private address (or
+    /// loopback with host networking): a header from any other peer, or from
+    /// no known peer, was set by the client itself.
+    #[test]
+    fn in_docker_x_real_ip_is_believed_only_from_a_private_peer() {
+        for publish in [true, false] {
+            for socket in [ip("203.0.113.7"), ip("100.64.0.1"), ip("8.8.8.8"), None] {
+                assert!(
+                    !caller_is_local(true, publish, Some("127.0.0.1"), socket),
+                    "{socket:?} publish={publish}"
+                );
+            }
+            assert!(caller_is_local(
+                true,
+                publish,
+                Some("127.0.0.1"),
+                ip("127.0.0.1")
+            ));
+        }
+        assert!(caller_is_local(
+            true,
+            true,
+            Some("172.18.0.1"),
+            ip("172.18.0.3")
+        ));
+        // The socket is read canonical, IPv4-mapped and IPv6 alike (round 6).
+        for socket in ["::ffff:203.0.113.7", "::ffff:100.64.0.1", "2001:db8::1"] {
+            assert!(
+                !caller_is_local(true, true, Some("127.0.0.1"), ip(socket)),
+                "{socket}"
+            );
+        }
+        for socket in ["::ffff:172.18.0.3", "fe80::1", "fd00::1"] {
+            assert!(
+                caller_is_local(true, true, Some("127.0.0.1"), ip(socket)),
+                "{socket}"
+            );
+        }
+    }
+
+    /// Two `X-Real-IP` headers (a proxy that appends) or one that is not text
+    /// name no one, and never fall back to the socket.
+    #[test]
+    fn a_doubled_or_unreadable_x_real_ip_is_not_local() {
+        use axum::http::{HeaderMap, HeaderValue};
+        let nginx = ip("172.18.0.3");
+        let mut twice = HeaderMap::new();
+        twice.append("x-real-ip", HeaderValue::from_static("127.0.0.1"));
+        twice.append("x-real-ip", HeaderValue::from_static("127.0.0.1"));
+        assert_eq!(real_ip_header(&twice), Some(""));
+        assert!(!caller_is_local(true, true, real_ip_header(&twice), nginx));
+        let mut binary = HeaderMap::new();
+        binary.insert("x-real-ip", HeaderValue::from_bytes(b"\xff").unwrap());
+        assert_eq!(real_ip_header(&binary), Some(""));
+        let mut once = HeaderMap::new();
+        once.insert("x-real-ip", HeaderValue::from_static("172.18.0.1"));
+        assert_eq!(real_ip_header(&once), Some("172.18.0.1"));
+        assert!(caller_is_local(true, true, real_ip_header(&once), nginx));
+        assert_eq!(real_ip_header(&HeaderMap::new()), None);
     }
 
     #[test]

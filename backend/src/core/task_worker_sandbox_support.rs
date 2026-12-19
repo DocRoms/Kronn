@@ -111,16 +111,19 @@ pub fn sandbox_can_be_applied(mechanism: Mechanism) -> bool {
 }
 
 /// The mechanism of this host when the OS sandbox can actually be applied
-/// from this process; `None` (the test self-skips) otherwise.
+/// from this process; `None` (the test self-skips, or fails under
+/// `KRONN_TEST_REAL_SANDBOX=1`) otherwise.
 pub fn live_mechanism() -> Option<Mechanism> {
     let mechanism = Mechanism::of_host().filter(|m| sandbox_can_be_applied(*m));
     if mechanism.is_none() {
-        eprintln!("skipped: the OS sandbox cannot be applied from this process");
+        let missing = "the OS sandbox cannot be applied from this process";
+        crate::core::cmd::skip_without_real_sandbox(missing);
     }
     mechanism
 }
 
-/// A directory outside the lane and outside every temp directory.
+/// A directory outside the lane and outside every temp directory. A lane under
+/// bwrap has a private `/tmp`: a main checkout it reads (its hooks) lives here.
 pub fn outside_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(".kronn-sandbox-test-")

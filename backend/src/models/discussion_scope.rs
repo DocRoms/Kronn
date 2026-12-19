@@ -92,11 +92,13 @@ pub enum EditBlock {
     /// Codex that Kronn's profile does not carry (no sandbox on the host, or
     /// the plain default): its own sandbox writes no project.
     CodexSandbox,
-    /// A native ACP runtime whose launch has no access decision: its permission
-    /// broker holds the session's own project only (KT-2103).
-    NativeBroker,
     /// An HTTP model: its file tools reach the room's own project only.
     HttpTools,
+    /// KT-2451 — a native agent below Accès complet: Kronn never launches it.
+    FullLevelRequired,
+    /// KT-2451 — Claude Code on a host with no system sandbox: below Accès
+    /// complet it runs with Kronn's tools only.
+    NoSandbox,
     /// [`CheckoutState::HooksAtRoot`].
     HooksAtRoot,
     /// [`CheckoutState::NotOpenable`].
@@ -136,10 +138,9 @@ pub fn edit_access(
 
 /// [`edit_access`] where `codex_confined` says an engine profile carries the
 /// launch (KT-2103): Kronn's workspace-write profile for Codex, which then edits
-/// what Claude Code's sandbox opens, or the permission broker's roots for a
-/// native ACP agent, or Kronn's file tools for an HTTP model. Where it is false,
-/// Codex keeps its default sandbox and a native or HTTP agent holds its own
-/// project only.
+/// what Claude Code's sandbox opens, or Kronn's file tools for an HTTP model.
+/// Where it is false, Codex keeps its default sandbox and an HTTP agent holds its
+/// own project only. A native ACP agent runs at Accès complet only (KT-2451).
 pub fn edit_access_with(
     agent: &AgentType,
     full_access: bool,
@@ -160,20 +161,13 @@ pub fn edit_access_with(
         {
             EditAccess::Unconfined
         }
+        // KT-2451 — Kronn never confines a native agent's shell: below Accès
+        // complet it is not launched at all.
         AgentType::OpenCode
         | AgentType::GeminiCli
         | AgentType::CopilotCli
         | AgentType::Kiro
-        | AgentType::Vibe
-            if !codex_confined =>
-        {
-            EditAccess::Blocked(EditBlock::NativeBroker)
-        }
-        AgentType::OpenCode
-        | AgentType::GeminiCli
-        | AgentType::CopilotCli
-        | AgentType::Kiro
-        | AgentType::Vibe => native_checkout_access(checkout),
+        | AgentType::Vibe => EditAccess::Blocked(EditBlock::FullLevelRequired),
         // Kronn's file tools carry the launch: they open what the room grants, and
         // every registered project at full access.
         AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
@@ -213,7 +207,8 @@ pub fn is_native_agent(agent: &AgentType) -> bool {
     )
 }
 
-/// A native agent under the broker edits what the launch opened for it.
+/// An agent whose roots Kronn rebuilds (an HTTP model's file tools) edits what
+/// the launch opened for it.
 fn native_checkout_access(checkout: CheckoutState) -> EditAccess {
     match checkout {
         CheckoutState::Openable => EditAccess::Opened,
@@ -331,7 +326,12 @@ pub struct DiscussionScopeRequest {
 pub struct DiscussionScope {
     pub discussion_id: String,
     pub primary_project_id: Option<String>,
-    /// Active grants.
+    /// Registered project ids and names with code access while the room is at Full.
+    /// Saved grants remain intact and resume when the level drops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub full_access_projects: Option<std::collections::HashMap<String, String>>,
+    /// Saved grants.
     pub grants: Vec<DiscussionProjectGrant>,
     /// Revoked grants, newest first: the journal.
     pub revoked: Vec<DiscussionProjectGrant>,
@@ -359,10 +359,17 @@ pub enum CodeEdit {
     Unconfined,
     /// Codex without Kronn's profile: its own sandbox writes no project.
     CodexSandbox,
-    /// A native runtime without an access decision: its own project only.
-    NativeBroker,
     /// An HTTP model in a room whose tools reach its own project only.
     HttpTools,
+    /// KT-2451 — a native agent below Accès complet: never launched.
+    FullLevelRequired,
+    /// KT-2451 — Claude Code on a host with no system sandbox: below Accès
+    /// complet it runs with Kronn's tools only and edits no project.
+    NoSandbox,
+    /// KT-2451 — a native agent that is not enabled: never launched.
+    NotEnabled,
+    /// KT-2451 — an HTTP model whose turns run without Kronn's file tools.
+    NoFileTools,
 }
 
 impl CodeEdit {
@@ -377,8 +384,9 @@ impl From<EditAccess> for CodeEdit {
             EditAccess::Opened => Self::Opened,
             EditAccess::Unconfined => Self::Unconfined,
             EditAccess::Blocked(EditBlock::CodexSandbox) => Self::CodexSandbox,
-            EditAccess::Blocked(EditBlock::NativeBroker) => Self::NativeBroker,
             EditAccess::Blocked(EditBlock::HttpTools) => Self::HttpTools,
+            EditAccess::Blocked(EditBlock::FullLevelRequired) => Self::FullLevelRequired,
+            EditAccess::Blocked(EditBlock::NoSandbox) => Self::NoSandbox,
             // Checkout states are found by a launch, and a `code` grant is never
             // blocked by its level: asked with an openable checkout, neither occurs.
             EditAccess::Blocked(
@@ -391,11 +399,37 @@ impl From<EditAccess> for CodeEdit {
     }
 }
 
+/// KT-2451 — what a project opened in `read` gives one agent of the room: a
+/// launch nothing confines edits it whatever the grant says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ReadEdit {
+    /// It reads the project only.
+    #[default]
+    Reads,
+    /// Accès complet: it edits every registered project, this one included,
+    /// and only an instruction keeps it off their credentials.
+    EveryProject,
+    /// Accès complet for an HTTP model: its file tools edit every registered
+    /// project, and still refuse their credentials.
+    EveryProjectTools,
+    /// Codex under Docker below Accès complet: its sandbox does not run in the
+    /// container, so « Lecture » is an instruction only.
+    Container,
+    /// The old full-access switch: nothing confines it, « Lecture » is an
+    /// instruction only.
+    Unconfined,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RoomAgentCodeAccess {
     pub agent: AgentType,
     pub edit: CodeEdit,
+    /// What a project opened in `read` gives it.
+    #[serde(default)]
+    pub read: ReadEdit,
 }
 
 // `AgentType` has no `Eq` of its own; its equality is total all the same.

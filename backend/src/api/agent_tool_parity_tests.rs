@@ -337,6 +337,19 @@ fn room_scope_names_the_same_access_levels_on_both_sides() {
         .map(|level| level.trim().trim_matches('"'))
         .collect();
     assert_eq!(bridge_enum, levels);
+    let guidance = native["function"]["description"].as_str().unwrap();
+    assert!(guidance.contains("granted_by_trust") && guidance.contains("pending"));
+    let bridge = script.split_once("\"name\": \"room_scope\"").unwrap().1;
+    assert!(bridge
+        .split_once("\"inputSchema\"")
+        .unwrap()
+        .0
+        .contains("code for edits"));
+
+    let commit = tool_manual(Some("git_commit"), None);
+    let text = commit["manual"].as_str().expect("commit guidance");
+    assert!(text.contains("only if declared") && text.contains("even with a code grant"));
+    assert!(text.contains("Full access") && text.contains("managed worktree"));
 
     // Both manuals carry the same level wording, word for word.
     let bridge_manual = script
@@ -350,7 +363,9 @@ fn room_scope_names_the_same_access_levels_on_both_sides() {
     for sentence in [
         "plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write)",
         "code (plan, and you edit that project's checkout like your own: one project, never every project",
-        "Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead",
+        "an agent edits it where its launch opens it (the room's Access panel lists who does); any other launch is told in its room context what stops it and never works on a copy instead",
+        "Trusted can grant read and plan automatically, but code still requires human approval.",
+        "A pending request already has a decision card in the room.",
         "In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches.",
     ] {
         assert!(
@@ -471,6 +486,14 @@ fn the_card_that_gates_a_review_is_explained_the_same_on_both_sides() {
 /// preflight like the room's agent does, and no side promises a default branch.
 #[test]
 fn task_exec_prepare_takes_the_integration_branch_on_both_sides() {
+    for tool in ["task_exec_prepare", "task_exec_launch"] {
+        let page = tool_manual(Some(tool), None);
+        let manual = page["manual"].as_str().expect("native manual");
+        for term in ["create_from", "base_rev", "Full access", "code grant"] {
+            assert!(manual.contains(term), "{tool} must explain {term}");
+        }
+    }
+
     const SENTENCE: &str = "task_exec_launch refuses: it never defaults to `main`";
 
     let native = full_discussion_catalogue()

@@ -166,3 +166,9 @@
   color: var(--kr-text-primary);
   overflow-wrap: anywhere;
 }
+
+.scan-reason-detail {
+  font-family: var(--kr-font-mono);
+  color: var(--kr-text-muted);
+  unicode-bidi: isolate;
+}

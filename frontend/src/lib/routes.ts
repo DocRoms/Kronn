@@ -92,6 +92,26 @@ export function pluginPath(configId: string): string {
   return `${PAGE_PATHS.mcps}/${encodeURIComponent(configId)}`;
 }
 
+/** KT-2333 — the Plugins page filtered on the project this parameter names. */
+export const PLUGINS_PROJECT_PARAM = 'project';
+
+/** KT-2451 — a room's « Accès › Niveau » control, where an agent held below
+ *  Accès complet is raised: an agent line's link scrolls to it. */
+export const ACCESS_LEVEL_ANCHOR = 'access-panel-level';
+
+/** The Plugins page, filtered on a project when one is given. */
+export function pluginsPath(projectId?: string | null): string {
+  return projectId
+    ? `${PAGE_PATHS.mcps}?${PLUGINS_PROJECT_PARAM}=${encodeURIComponent(projectId)}`
+    : PAGE_PATHS.mcps;
+}
+
+/** The project a Plugins address asks the list to be filtered on. */
+export function pluginsProjectFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get(PLUGINS_PROJECT_PARAM);
+  return value && value.trim() ? value : null;
+}
+
 /** The model tiers an agent runs on. */
 export type ModelTierName = 'economy' | 'default' | 'reasoning';
 
@@ -191,6 +211,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
       'config.maxAgents', 'settings.globalTimeout', 'settings.localGlobalTimeout', 'settings.stallTimeout',
       'config.agentDefaultsTitle', 'config.defaultTierLabel', 'config.defaultSummaryLabel', 'config.agentHandoffTitle',
       'config.agentFleetTitle', 'agents.concurrency', 'config.discoverKeys',
+      'config.modeCliTitle', 'config.agentsToInstallTitle', 'config.externalApiTitle', 'config.extApi.addConnection',
     ],
     anchors: ['settings-agent-handoffs'],
     anchorPrefixes: ['agent-config-'],
@@ -613,6 +634,12 @@ export interface DiscussionsIntent {
   gitWorkspaceId?: string;
   /** Open the Plan panel of the discussion the address names, on this task and its execution card. */
   planTaskId?: string;
+}
+
+/** The address the app opens on: `/` or the default page itself, not one of its items. */
+export function isLandingPath(pathname: string): boolean {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  return normalized === '/' || normalized === PAGE_PATHS[DEFAULT_PAGE];
 }
 
 /**

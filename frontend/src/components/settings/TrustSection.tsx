@@ -6,7 +6,7 @@ import { ShieldAlert } from 'lucide-react';
 import { trust as trustApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import { formatResourceDate } from '../../lib/formatResourceDate';
-import { auditLine } from '../../lib/trustAuditLine';
+import { auditLine, journalEntries } from '../../lib/trustAuditLine';
 import { useAccessLevel } from '../../hooks/useAccessLevel';
 import type { ToastFn } from '../../hooks/useToast';
 import type { TrustAuditEntry, TrustOverview } from '../../types/generated';
@@ -41,7 +41,7 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
   const load = useCallback(() => {
     Promise.resolve()
       .then(() => trustApi.audit(50))
-      .then(entries => setAudit(entries ?? []))
+      .then(entries => setAudit(journalEntries(entries ?? [])))
       .catch(() => setAudit([]));
     Promise.resolve()
       .then(() => trustApi.overview())
@@ -67,12 +67,16 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
         <p className="set-meta">{t('trust.section.hint')}</p>
         <VaultStatus sandbox={sandbox} />
         {enrolled === false && (
-          <p className="set-meta" data-testid="trust-need-proof">
-            {t('access.default.noAuthenticator')}{' '}
-            <TrustSectionLink section={TRUST_PROOF_SECTION} data-testid="trust-need-proof-link">
-              {t('trust.panel.proofEnrolLink')}
-            </TrustSectionLink>
-          </p>
+          <>
+            <p className="set-meta" data-testid="trust-need-proof">
+              {t('access.default.noAuthenticator')}{' '}
+              <TrustSectionLink section={TRUST_PROOF_SECTION} data-testid="trust-need-proof-link">
+                {t('trust.panel.proofEnrolLink')}
+              </TrustSectionLink>
+            </p>
+            {/* KT-2451 — without an authenticator, a raw loopback request still serves the export. */}
+            <p className="access-secrets-warning" data-testid="trust-local-api-secrets">{t('access.default.localApiSecrets')}</p>
+          </>
         )}
         <AccessMigrationCard view={view} onError={onError} />
         <div className="access-default-control">

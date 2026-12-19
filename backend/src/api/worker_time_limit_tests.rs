@@ -22,10 +22,15 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn repo() -> tempfile::TempDir {
-    let dir = tempfile::Builder::new()
-        .prefix("kronn-kt1408-")
-        .tempdir()
-        .unwrap();
+    init_repo(
+        tempfile::Builder::new()
+            .prefix("kronn-kt1408-")
+            .tempdir()
+            .unwrap(),
+    )
+}
+
+fn init_repo(dir: tempfile::TempDir) -> tempfile::TempDir {
     git(dir.path(), &["init", "-b", "main"]);
     git(dir.path(), &["config", "user.email", "worker@example.com"]);
     git(dir.path(), &["config", "user.name", "Worker"]);
@@ -145,7 +150,8 @@ fn a_dirty_worktree_is_checkpointed_as_a_signed_wip_commit() {
 #[cfg(unix)]
 fn refusing_main_checkout_with_worktree() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
-    let main = repo();
+    // Its hook runs in the lane's sandbox: not under a temp directory.
+    let main = init_repo(crate::core::task_worker_sandbox::test_support::outside_dir());
     let hook = main.path().join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     std::fs::write(&hook, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n").unwrap();
@@ -183,11 +189,12 @@ fn a_refused_commit_leaves_a_patch_in_the_evidence() {
 
     assert_eq!(checkpoint.commit, None);
     let error = checkpoint.commit_error.expect("the refusal is reported");
-    assert!(
-        error.contains("HookRefused")
-            && (error.contains("lint failed") || error.contains("not run:")),
-        "{error}"
-    );
+    assert!(error.contains("HookRefused"), "{error}");
+    // Not run where no sandbox applies: a skip, failed under the variable (KT-2274).
+    if !error.contains("lint failed") {
+        assert!(error.contains("not run:"), "{error}");
+        crate::core::cmd::skip_without_real_sandbox(&format!("the hook was not run: {error}"));
+    }
     assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), before);
     let patch = checkpoint
         .patch

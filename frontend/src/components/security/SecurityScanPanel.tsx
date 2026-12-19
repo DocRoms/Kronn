@@ -1,8 +1,9 @@
 import { ShieldAlert, ShieldQuestion, Search } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
-import type { PinnedTool, ScanFinding, ScanReport, ScanState, ToolsPin } from '../../types/generated';
+import type { PinnedTool, ScanFinding, ScanIncompleteReason, ScanReport, ScanState, ToolsPin } from '../../types/generated';
 import { StatusBadge } from '../ui/StatusBadge';
 import { escapeInvisible } from './escapeInvisible';
+import { SCAN_REASON_KEY, scanReasonLimit } from './scanReasons';
 import { SCAN_TONE } from './scanTones';
 import './SecurityScanPanel.css';
 
@@ -20,6 +21,33 @@ function ruleLabel(t: Translate, rule: string): string {
   const key = `scan.rule.${rule}`;
   const label = t(key);
   return label === key ? rule : label;
+}
+
+/** A reason Kronn sends as a stable code, in words; any other is shown escaped. */
+function incompleteReasonLabel(t: Translate, reason: string): string {
+  const key = `scan.reason.${reason}`;
+  const label = t(key);
+  return label === key ? escapeInvisible(reason) : label;
+}
+
+/** A coded reason: the place it names (the subject's own text) and the
+ *  developer detail stay outside the translation template. */
+function CodedReason({ reason, t }: { reason: ScanIncompleteReason; t: Translate }) {
+  const { locale } = useT();
+  const params = reason.params ?? {};
+  const key = SCAN_REASON_KEY[reason.code];
+  const sentence = key ? t(key, scanReasonLimit(reason.code, params.max, locale)) : escapeInvisible(reason.code);
+  return (
+    <li data-testid="scan-incomplete-reason" data-code={reason.code}>
+      {params.location !== undefined && (
+        <><code className="scan-location">{escapeInvisible(params.location)}</code>{' — '}</>
+      )}
+      {sentence}
+      {params.detail !== undefined && (
+        <>{' '}<code className="scan-reason-detail">{escapeInvisible(params.detail)}</code></>
+      )}
+    </li>
+  );
 }
 
 function Finding({ finding, t }: { finding: ScanFinding; t: Translate }) {
@@ -146,7 +174,10 @@ export function SecurityScanPanel({ report, tools, hash, scope }: SecurityScanPa
         <div className="scan-incomplete" data-testid="scan-incomplete">
           <span className="scan-finding-label">{t('scan.incomplete')}</span>
           <ul>
-            {report.incomplete_reasons.map((reason, index) => <li key={`${reason}:${index}`}>{escapeInvisible(reason)}</li>)}
+            {/* A report stored before the codes (KT-2340) has only the English reasons. */}
+            {report.incomplete_codes?.length
+              ? report.incomplete_codes.map((reason, index) => <CodedReason key={`${reason.code}:${index}`} reason={reason} t={t} />)
+              : report.incomplete_reasons.map((reason, index) => <li key={`${reason}:${index}`}>{incompleteReasonLabel(t, reason)}</li>)}
           </ul>
         </div>
       )}

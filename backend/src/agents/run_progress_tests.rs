@@ -328,6 +328,8 @@ async fn launch(
         idle_timeout: Some(idle),
         test_acp_transport: Some(Arc::new(ScriptedRuntime(script))),
         full_access: true,
+        // KT-2451 — OpenCode is launched at Accès complet only.
+        access: crate::core::access_launch::native_step_access(&AgentType::OpenCode, true).as_ref(),
         run_progress: Some(progress.clone()),
         ..AgentStartConfig::new(
             &AgentType::OpenCode,
@@ -340,8 +342,16 @@ async fn launch(
     .await
 }
 
-async fn drain(process: &mut crate::agents::runner::AgentProcess) {
-    tokio::time::timeout(Duration::from_secs(20), async {
+/// What a run may take before the runner ends it itself: the bound of each
+/// startup request, the turn's silence, then the cancel that stops it. A loaded
+/// machine stretches a run, never past this (KT-2405).
+fn run_budget(idle: Duration) -> Duration {
+    let bounds = crate::acp::AcpRequestTimeouts::DEFAULT;
+    bounds.control + bounds.session_setup + idle + bounds.control
+}
+
+async fn drain(process: &mut crate::agents::runner::AgentProcess, idle: Duration) {
+    tokio::time::timeout(run_budget(idle), async {
         while process.next_line().await.is_some() {}
     })
     .await
@@ -352,10 +362,11 @@ async fn drain(process: &mut crate::agents::runner::AgentProcess) {
 async fn an_acp_run_reports_its_phases_in_order_then_its_tools_by_category() {
     let progress = RunProgress::new();
     let (frames, task) = collect(&progress);
-    let mut process = launch(Script::Answers, Duration::from_secs(30), &progress)
+    let idle = Duration::from_secs(30);
+    let mut process = launch(Script::Answers, idle, &progress)
         .await
         .expect("the run starts");
-    drain(&mut process).await;
+    drain(&mut process, idle).await;
     assert!(process.child.wait().await.unwrap().success());
     progress.stop(AgentRunStop::Finished);
     task.await.unwrap();
@@ -429,7 +440,7 @@ async fn a_silent_run_counts_down_then_is_stopped_for_inactivity() {
     let mut process = launch(Script::Silent, idle, &progress)
         .await
         .expect("the run starts");
-    drain(&mut process).await;
+    drain(&mut process, idle).await;
     assert!(!process.child.wait().await.unwrap().success());
     tokio::time::timeout(Duration::from_secs(5), task)
         .await
@@ -445,7 +456,8 @@ async fn a_silent_run_counts_down_then_is_stopped_for_inactivity() {
     let (_, last) = frames_seen.last().unwrap();
     assert_eq!(last.stopped, Some(AgentRunStop::Idle));
     assert_eq!(last.phase, AgentRunPhase::WaitingModel);
-    assert!(last.silent_ms >= 1_000, "{}", last.silent_ms);
+    // KT-2408 — the stop comes once the silence the bubble counts reached the limit.
+    assert!(last.silent_ms >= 1_200, "{}", last.silent_ms);
 }
 
 // ─── The snapshot a page reads when it opens or reconnects mid-run ──────────

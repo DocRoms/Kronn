@@ -589,3 +589,13 @@ fn a_proof_record_does_not_print_its_seed_debug_without_secrets() {
         assert!(printed.contains("2026-11-24"), "{printed}");
     }
 }
+
+#[test]
+fn the_authenticator_settings_path_is_the_one_the_interface_shows() {
+    assert_eq!(
+        AUTHENTICATOR_SETTINGS_PATH,
+        crate::core::settings_paths::section_path("trust.proof.nav")
+    );
+    let refusal = ProofError::NotEnrolled.to_string();
+    assert!(refusal.contains(AUTHENTICATOR_SETTINGS_PATH), "{refusal}");
+}

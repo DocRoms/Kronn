@@ -471,7 +471,9 @@ fn escaped_drift(drift: &ToolsDrift) -> ToolsDrift {
     }
 }
 
-const TOOLS_NOT_READ: &str =
+/// A stable reason code: the screen translates it, an agent reads the text below.
+pub const TOOLS_NOT_READ: &str = "tools_not_read";
+const TOOLS_NOT_READ_TEXT: &str =
     "tools/list was not read yet: test the connection so that Kronn reads and pins it";
 
 /// The security status of every MCP connection among `configs`: its launch
@@ -508,7 +510,13 @@ fn report_bytes(report: &ScanReport) -> usize {
         .map(|finding| 64 + finding.rule.len() + finding.location.len() + finding.payload.len())
         .sum();
     let reasons: usize = report.incomplete_reasons.iter().map(String::len).sum();
-    64 + findings + reasons
+    let codes: usize = report
+        .incomplete_codes
+        .iter()
+        .flat_map(|code| code.params.iter())
+        .map(|(name, value)| 16 + name.len() + value.len())
+        .sum();
+    64 + findings + reasons + codes
 }
 
 /// The report cached under `key`, or `scan()` run once and cached.
@@ -558,7 +566,9 @@ fn launch_report(launch: &McpLaunch<'_>, env_unreadable: bool) -> ScanReport {
     cached_report(format!("launch:{key}"), || {
         let mut scan = Scan::new();
         if env_unreadable {
-            scan.incomplete("the stored environment values could not be read");
+            scan.incomplete(ScanIncompleteReason::new(
+                ScanReasonCode::EnvironmentUnreadable,
+            ));
         }
         l0_scan::scan_mcp_launch(&mut scan, launch);
         scan.finish()
@@ -626,19 +636,27 @@ pub fn statuses_from(
                 env: &env,
             },
         };
-        let launch = launch_report(&launch, env_unreadable);
+        let mut launch = launch_report(&launch, env_unreadable);
+        // KT-2343: a payload quotes the launch it was found in, which every
+        // reader is shown masked.
+        withhold_payloads(&mut launch);
 
         let mut scan = Scan::new();
         let tools = stored.get(&config.id);
         match tools {
-            None => scan.incomplete(TOOLS_NOT_READ),
+            None => scan.incomplete(ScanIncompleteReason::new(ScanReasonCode::ToolsNotRead)),
             Some(tools) => {
                 if let Some(problem) = &tools.problem {
-                    scan.incomplete(format!("tools/list was not read completely: {problem}"));
+                    scan.incomplete(
+                        ScanIncompleteReason::new(ScanReasonCode::ToolsListIncomplete)
+                            .detail(problem.as_str()),
+                    );
                 } else if tools.pin.is_none() {
-                    scan.incomplete(TOOLS_NOT_READ);
+                    scan.incomplete(ScanIncompleteReason::new(ScanReasonCode::ToolsNotRead));
                 } else if tools.report.is_none() {
-                    scan.incomplete(db::mcp_tools_pins::STORED_SCAN_UNREADABLE);
+                    scan.incomplete(ScanIncompleteReason::new(
+                        ScanReasonCode::StoredScanUnreadable,
+                    ));
                 }
                 let subject = ServerTools {
                     server: &config.server_id,
@@ -679,6 +697,11 @@ pub fn withhold_payloads(report: &mut ScanReport) {
 /// drift with tool names only (descriptions are attacker text, unbounded in bytes).
 pub fn withhold_for_agent(status: &mut McpSecurityStatus) {
     withhold_payloads(&mut status.report);
+    for reason in &mut status.report.incomplete_reasons {
+        if reason == TOOLS_NOT_READ {
+            *reason = TOOLS_NOT_READ_TEXT.into();
+        }
+    }
     if let Some(drift) = status.tools.as_mut().and_then(|tools| tools.drift.as_mut()) {
         for tool in drift.added.iter_mut().chain(drift.removed.iter_mut()) {
             tool.description.clear();
@@ -789,23 +812,26 @@ const MAX_SKILL_FOLDER_ENTRIES: usize = 2000;
 
 /// The regular files under a skill folder, as sorted `/`-separated relative
 /// paths, and why some entries are left out. Links are never followed.
-fn skill_folder_files(folder: &Path) -> (Vec<String>, Vec<String>) {
+fn skill_folder_files(folder: &Path) -> (Vec<String>, Vec<ScanIncompleteReason>) {
     let mut files = Vec::new();
     let mut problems = Vec::new();
     let mut visited = 0usize;
     let mut pending = vec![(folder.to_path_buf(), String::new(), 0usize)];
     'walk: while let Some((directory, prefix, depth)) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&directory) else {
-            problems.push(format!("{prefix}: the folder could not be listed"));
+            problems.push(
+                ScanIncompleteReason::new(ScanReasonCode::FolderUnlisted).at(prefix.as_str()),
+            );
             continue;
         };
         let mut names: Vec<std::ffi::OsString> = Vec::new();
         for entry in entries.flatten() {
             visited += 1;
             if visited > MAX_SKILL_FOLDER_ENTRIES {
-                problems.push(format!(
-                    "more than {MAX_SKILL_FOLDER_ENTRIES} entries, the others were not scanned"
-                ));
+                problems.push(
+                    ScanIncompleteReason::new(ScanReasonCode::TooManyEntries)
+                        .max(MAX_SKILL_FOLDER_ENTRIES),
+                );
                 break 'walk;
             }
             names.push(entry.file_name());
@@ -820,19 +846,22 @@ fn skill_folder_files(folder: &Path) -> (Vec<String>, Vec<String>) {
                     pending.push((path, format!("{relative}/"), depth + 1));
                 }
                 Ok(metadata) if metadata.is_dir() => {
-                    problems.push(format!("{relative}: nested too deep, not scanned"));
+                    problems.push(
+                        ScanIncompleteReason::new(ScanReasonCode::NestedTooDeep).at(relative),
+                    );
                 }
-                _ => problems.push(format!("{relative}: a link or a special file, not scanned")),
+                _ => problems.push(
+                    ScanIncompleteReason::new(ScanReasonCode::LinkOrSpecialFile).at(relative),
+                ),
             }
         }
     }
     files.sort();
     if files.len() > l0_scan::MAX_SKILL_FILES {
         files.truncate(l0_scan::MAX_SKILL_FILES);
-        problems.push(format!(
-            "more than {} files, the others were not scanned",
-            l0_scan::MAX_SKILL_FILES
-        ));
+        problems.push(
+            ScanIncompleteReason::new(ScanReasonCode::TooManyFiles).max(l0_scan::MAX_SKILL_FILES),
+        );
     }
     (files, problems)
 }
@@ -855,7 +884,7 @@ pub fn repository_skill_status(root: &Path, used: &ProjectUsedSkill) -> SkillSec
     let Some(skill_md) = read_skill_file(root, &skill_md_path, per_file) else {
         return status(
             String::new(),
-            ScanReport::unscanned("the SKILL.md file could not be read"),
+            ScanReport::unscanned(ScanIncompleteReason::new(ScanReasonCode::SkillMdUnreadable)),
         );
     };
     let mut scan = Scan::new();
@@ -871,25 +900,29 @@ pub fn repository_skill_status(root: &Path, used: &ProjectUsedSkill) -> SkillSec
                 continue;
             }
             if left == 0 {
-                scan.incomplete(format!(
-                    "more than {} bytes in the folder, {relative} and the files after it were not read",
-                    l0_scan::MAX_TOTAL_BYTES
-                ));
+                scan.incomplete(
+                    ScanIncompleteReason::new(ScanReasonCode::FolderBudgetExceeded)
+                        .at(relative)
+                        .max(l0_scan::MAX_TOTAL_BYTES),
+                );
                 break;
             }
             let limit = per_file.min(left);
             match read_skill_file(root, &folder.join(&relative), limit) {
                 Some(bytes) => {
                     if limit < per_file && bytes.len() == limit {
-                        scan.incomplete(format!(
-                            "more than {} bytes in the folder, {relative} was read in part",
-                            l0_scan::MAX_TOTAL_BYTES
-                        ));
+                        scan.incomplete(
+                            ScanIncompleteReason::new(ScanReasonCode::FolderFilePartial)
+                                .at(relative.as_str())
+                                .max(l0_scan::MAX_TOTAL_BYTES),
+                        );
                     }
                     left = left.saturating_sub(bytes.len());
                     files.push((relative, bytes));
                 }
-                None => scan.incomplete(format!("{relative}: could not be read")),
+                None => scan.incomplete(
+                    ScanIncompleteReason::new(ScanReasonCode::FileUnreadable).at(relative),
+                ),
             }
         }
     }

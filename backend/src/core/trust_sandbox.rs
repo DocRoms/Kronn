@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::core::child_env::ChildRoute;
 use crate::core::task_worker_env::ProbeCommand;
 use crate::core::task_worker_sandbox::{
-    real_path, seatbelt_literal, CommandConfinement, Mechanism,
+    real_path, sandbox_text, seatbelt_literal, CommandConfinement, Mechanism,
 };
 
 static PROTECT_VAULT: AtomicBool = AtomicBool::new(true);
@@ -72,12 +72,18 @@ pub fn protected_dirs() -> Vec<PathBuf> {
     if let Ok(dir) = crate::core::config::config_dir() {
         dirs.push(dir);
     }
-    if let Ok(dir) = crate::core::child_env::var("KRONN_BACKUP_DIR") {
-        if !dir.trim().is_empty() {
-            dirs.push(PathBuf::from(dir));
-        }
-    }
+    dirs.extend(backup_dir_of(crate::core::child_env::var_os(
+        "KRONN_BACKUP_DIR",
+    )));
     protected_from(dirs)
+}
+
+/// The backup directory a `KRONN_BACKUP_DIR` value names. KT-2273: read as
+/// bytes, so one that is not UTF-8 is protected (and refused by the writers),
+/// never skipped.
+fn backup_dir_of(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let dir = value.filter(|dir| !dir.as_encoded_bytes().trim_ascii().is_empty())?;
+    Some(std::path::absolute(&dir).unwrap_or_else(|_| PathBuf::from(dir)))
 }
 
 fn protected_from(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -96,17 +102,20 @@ fn protected_from(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
 
 /// The Seatbelt profile: allow by default, deny the data directory. The last
 /// matching rule wins, so the deny comes last. The network is not touched.
-pub fn seatbelt_profile(protected: &[PathBuf]) -> String {
+pub fn seatbelt_profile(protected: &[PathBuf]) -> Result<String, String> {
     let mut profile = String::from("(version 1)\n(allow default)\n");
-    profile.push_str(&seatbelt_hide_rules(protected));
-    profile
+    profile.push_str(&seatbelt_hide_rules(protected)?);
+    Ok(profile)
 }
 
 /// [`seatbelt_profile`] with the runtime channels closed too (KT-2295).
-pub fn seatbelt_profile_closing(protected: &[PathBuf], runtimes: &RuntimeChannels) -> String {
-    let mut profile = seatbelt_profile(protected);
-    profile.push_str(&seatbelt_runtime_rules(runtimes));
-    profile
+pub fn seatbelt_profile_closing(
+    protected: &[PathBuf],
+    runtimes: &RuntimeChannels,
+) -> Result<String, String> {
+    let mut profile = seatbelt_profile(protected)?;
+    profile.push_str(&seatbelt_runtime_rules(runtimes)?);
+    Ok(profile)
 }
 
 /// The `bwrap` arguments: the host filesystem as it is, each existing
@@ -116,13 +125,16 @@ pub fn seatbelt_profile_closing(protected: &[PathBuf], runtimes: &RuntimeChannel
 /// The command gets its own PID namespace and a fresh `/proc`: without them the
 /// host's `/proc` stays mounted, and `/proc/<backend pid>/root/<data dir>/…`
 /// walks around the tmpfs (same uid, so the kernel allows it).
-pub fn bubblewrap_args(protected: &[PathBuf]) -> Vec<String> {
+pub fn bubblewrap_args(protected: &[PathBuf]) -> Result<Vec<String>, String> {
     bubblewrap_args_closing(protected, &RuntimeChannels::default())
 }
 
 /// [`bubblewrap_args`] with the runtime channels masked too (KT-2295), after
 /// the data directory and before the namespace flags.
-pub fn bubblewrap_args_closing(protected: &[PathBuf], runtimes: &RuntimeChannels) -> Vec<String> {
+pub fn bubblewrap_args_closing(
+    protected: &[PathBuf],
+    runtimes: &RuntimeChannels,
+) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = [
         "--bind",
         "/",
@@ -137,14 +149,14 @@ pub fn bubblewrap_args_closing(protected: &[PathBuf], runtimes: &RuntimeChannels
     .into_iter()
     .map(String::from)
     .collect();
-    args.extend(bubblewrap_hide_args(protected));
-    args.extend(bubblewrap_runtime_args(runtimes));
+    args.extend(bubblewrap_hide_args(protected)?);
+    args.extend(bubblewrap_runtime_args(runtimes)?);
     args.extend(
         ["--share-net", "--die-with-parent", "--new-session", "--"]
             .into_iter()
             .map(String::from),
     );
-    args
+    Ok(args)
 }
 
 /// Where bubblewrap mounts the empty tmpfs: each existing protected directory
@@ -152,61 +164,61 @@ pub fn bubblewrap_args_closing(protected: &[PathBuf], runtimes: &RuntimeChannels
 /// (a linked `$HOME`, a `KRONN_DATA_DIR` through a link) would leave the real
 /// directory readable through its canonical path. A directory that does not
 /// exist holds nothing to read and is left out.
-pub fn bubblewrap_mount_points(protected: &[PathBuf]) -> Vec<String> {
+pub fn bubblewrap_mount_points(protected: &[PathBuf]) -> Result<Vec<String>, String> {
     let mut points: Vec<String> = protected
         .iter()
         .map(|dir| real_path(dir))
         .filter(|dir| dir.is_dir())
-        .map(|dir| dir.to_string_lossy().into_owned())
-        .collect();
+        .map(|dir| sandbox_text(&dir).map(str::to_string))
+        .collect::<Result<_, _>>()?;
     points.sort();
     points.dedup();
-    points
+    Ok(points)
 }
 
 /// Where bubblewrap masks a protected **file** (KT-1656: `~/.npmrc`,
 /// `~/.claude.json`): each existing one resolved, once. A tmpfs only covers a
 /// directory; a file is bound over with `/dev/null`.
-pub fn bubblewrap_file_mask_points(protected: &[PathBuf]) -> Vec<String> {
+pub fn bubblewrap_file_mask_points(protected: &[PathBuf]) -> Result<Vec<String>, String> {
     let mut points: Vec<String> = protected
         .iter()
         .map(|path| real_path(path))
         .filter(|path| path.exists() && !path.is_dir())
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect();
+        .map(|path| sandbox_text(&path).map(str::to_string))
+        .collect::<Result<_, _>>()?;
     points.sort();
     points.dedup();
-    points
+    Ok(points)
 }
 
 /// The `bwrap` mounts that hide `protected`: an empty tmpfs over each
 /// directory, `/dev/null` over each file. Emitted after every bind so the mask
 /// stays on top, and where `/dev` is already mounted.
-pub fn bubblewrap_hide_args(protected: &[PathBuf]) -> Vec<String> {
+pub fn bubblewrap_hide_args(protected: &[PathBuf]) -> Result<Vec<String>, String> {
     let mut args = Vec::new();
-    for dir in bubblewrap_mount_points(protected) {
+    for dir in bubblewrap_mount_points(protected)? {
         args.extend(["--tmpfs".to_string(), dir]);
     }
-    for file in bubblewrap_file_mask_points(protected) {
+    for file in bubblewrap_file_mask_points(protected)? {
         args.extend(["--ro-bind".to_string(), "/dev/null".to_string(), file]);
     }
-    args
+    Ok(args)
 }
 
 /// The Seatbelt deny rules of the protected directories alone, appended to a
 /// stricter profile (a Docker validation keeps its worker sandbox and also
 /// loses the data directory).
-pub fn seatbelt_hide_rules(protected: &[PathBuf]) -> String {
+pub fn seatbelt_hide_rules(protected: &[PathBuf]) -> Result<String, String> {
     if protected.is_empty() {
-        return String::new();
+        return Ok(String::new());
     }
     let mut rules = String::from("(deny file-read* file-write*\n");
     for dir in protected {
-        rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
+        rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)?));
     }
     rules.push_str(")\n");
-    rules.push_str(&seatbelt_ancestor_rules(protected));
-    rules
+    rules.push_str(&seatbelt_ancestor_rules(protected)?);
+    Ok(rules)
 }
 
 /// KT-2311 — every directory above `paths`, as given and as resolved, `/`
@@ -235,17 +247,17 @@ pub const ANCESTOR_OPERATIONS: &[&str] = &["file-write-unlink", "file-clone"];
 /// Seatbelt matches paths, so renaming or swapping one would move what they
 /// close to a path no rule names, and an APFS clone of one copies them out
 /// whole; a chmod, a touch, a `mkdir -p` and any file inside still work.
-pub fn seatbelt_ancestor_rules(paths: &[PathBuf]) -> String {
+pub fn seatbelt_ancestor_rules(paths: &[PathBuf]) -> Result<String, String> {
     let ancestors = ancestors_of(paths);
     if ancestors.is_empty() {
-        return String::new();
+        return Ok(String::new());
     }
     let mut rules = format!("(deny {}\n", ANCESTOR_OPERATIONS.join(" "));
     for dir in ancestors {
-        rules.push_str(&format!("  (literal {})\n", seatbelt_literal(&dir)));
+        rules.push_str(&format!("  (literal {})\n", seatbelt_literal(&dir)?));
     }
     rules.push_str(")\n");
-    rules
+    Ok(rules)
 }
 
 /// KT-2295 — the ways to a container or VM runtime that a path can close: a
@@ -287,8 +299,8 @@ impl RuntimeChannels {
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeHost {
     pub home: Option<PathBuf>,
-    pub docker_host: Option<String>,
-    pub container_host: Option<String>,
+    pub docker_host: Option<std::ffi::OsString>,
+    pub container_host: Option<std::ffi::OsString>,
     /// `DOCKER_CONFIG`, read with `~/.docker`.
     pub docker_config: Option<PathBuf>,
     pub tmp_dir: Option<PathBuf>,
@@ -300,7 +312,7 @@ pub struct RuntimeHost {
     /// Every file `KUBECONFIG` lists.
     pub kubeconfig: Vec<PathBuf>,
     /// The login name: VirtualBox keeps its sockets in `/tmp/.vbox-<user>-ipc`.
-    pub user: Option<String>,
+    pub user: Option<std::ffi::OsString>,
     /// Linux: `/run/user/<euid>`, where rootless runtimes live when this
     /// process has no `XDG_RUNTIME_DIR`.
     pub user_run_dir: Option<PathBuf>,
@@ -308,16 +320,21 @@ pub struct RuntimeHost {
 
 impl RuntimeHost {
     pub fn of_this_process() -> Self {
+        Self::of_variables(|name| crate::core::child_env::var_os(name))
+    }
+
+    /// The host as the variables `var` reads describe it. KT-2273: each value
+    /// is kept as bytes, so one that is not UTF-8 reaches the writers, which
+    /// refuse it, instead of being dropped with the channel it names.
+    pub fn of_variables(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let text = |name: &str| {
-            crate::core::child_env::var(name)
-                .ok()
-                .filter(|value| !value.trim().is_empty())
+            var(name).filter(|value| !value.as_encoded_bytes().trim_ascii().is_empty())
         };
         let path = |name: &str| text(name).and_then(|value| absolute_path(&value));
         let kubeconfig = text("KUBECONFIG")
             .map(|list| {
                 std::env::split_paths(&list)
-                    .filter_map(|path| absolute_path(&path.to_string_lossy()))
+                    .filter_map(|path| absolute_path(path.as_os_str()))
                     .collect()
             })
             .unwrap_or_default();
@@ -353,21 +370,23 @@ fn user_run_dir() -> Option<PathBuf> {
 }
 
 /// `value` as an absolute path, lexically normalized. A relative path is
-/// relative to a working directory not known here; a NUL or a line break
-/// would break the sandbox's own arguments.
-fn absolute_path(value: &str) -> Option<PathBuf> {
-    if value.contains(['\0', '\n', '\r']) {
+/// relative to a working directory not known here; a NUL cannot be passed on.
+/// KT-2273: a line break or bytes that are not UTF-8 are kept, so the writers
+/// refuse the launch (Seatbelt) or mask the path as it is (`bwrap`), instead of
+/// leaving what it names open.
+fn absolute_path(value: &std::ffi::OsStr) -> Option<PathBuf> {
+    if value.as_encoded_bytes().contains(&0) {
         return None;
     }
     let path = Path::new(value);
     path.is_absolute().then(|| lexical_normalize(path))
 }
 
-/// A socket, key or file named by a variable or a config: absolute, and not
-/// `/` nor an existing directory (a planted `unix:///Users/<u>` must not
-/// close the home).
-fn named_file(value: &str) -> Option<PathBuf> {
-    absolute_path(value).filter(|path| path.parent().is_some() && !path.is_dir())
+/// A socket, key or file named by a variable, a config or the disk: absolute,
+/// and not `/` nor an existing directory (a planted `unix:///Users/<u>` must
+/// not close the home).
+fn named_file(value: impl AsRef<std::ffi::OsStr>) -> Option<PathBuf> {
+    absolute_path(value.as_ref()).filter(|path| path.parent().is_some() && !path.is_dir())
 }
 
 /// The system daemons' sockets, at their fixed paths: Docker, Multipass, LXD,
@@ -442,7 +461,7 @@ pub fn runtime_channels_of(host: &RuntimeHost) -> RuntimeChannels {
         .into_iter()
         .flatten()
     {
-        files.extend(unix_socket_of(endpoint));
+        files.extend(unix_socket_of(endpoint.as_os_str()));
     }
     let home = host.home.as_deref();
     // A variable never moves a store onto the home or above it.
@@ -503,12 +522,22 @@ pub fn runtime_channels_of(host: &RuntimeHost) -> RuntimeChannels {
     if let Some(tmp) = &host.tmp_dir {
         dirs.push(tmp.join("podman"));
     }
-    let users = host.user.clone().into_iter().chain(
-        home.and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned()),
-    );
-    for user in users.filter(|user| !user.is_empty() && !user.contains(['/', '\0', '\n'])) {
-        dirs.push(PathBuf::from(format!("/tmp/.vbox-{user}-ipc")));
+    let users = host
+        .user
+        .clone()
+        .into_iter()
+        .chain(home.and_then(Path::file_name).map(ToOwned::to_owned));
+    // A `/` would name another folder; a line break reaches the writers, which
+    // refuse it (KT-2273).
+    for user in users.filter(|user| {
+        let bytes = user.as_encoded_bytes();
+        !bytes.is_empty() && !bytes.iter().any(|byte| matches!(byte, b'/' | b'\0'))
+    }) {
+        // KT-2273: the name as it is, never a lossy decoy.
+        let mut dir = std::ffi::OsString::from("/tmp/.vbox-");
+        dir.push(&user);
+        dir.push("-ipc");
+        dirs.push(PathBuf::from(dir));
     }
     for runtime in [&host.xdg_runtime_dir, &host.user_run_dir]
         .into_iter()
@@ -526,14 +555,15 @@ pub fn runtime_channels_of(host: &RuntimeHost) -> RuntimeChannels {
 
 /// The socket a `unix:` endpoint names (`unix:///path`, or Podman's
 /// `unix:/path`, in any case); `tcp://`, `ssh://` and the rest name none.
-fn unix_socket_of(endpoint: &str) -> Option<PathBuf> {
-    let endpoint = endpoint.trim();
-    let scheme = endpoint.get(..5)?;
-    if !scheme.eq_ignore_ascii_case("unix:") {
+fn unix_socket_of(endpoint: impl AsRef<std::ffi::OsStr>) -> Option<PathBuf> {
+    let bytes = endpoint.as_ref().as_encoded_bytes().trim_ascii();
+    if !bytes.get(..5)?.eq_ignore_ascii_case(b"unix:") {
         return None;
     }
-    let rest = &endpoint[5..];
-    named_file(rest.strip_prefix("//").unwrap_or(rest))
+    let rest = &bytes[5..];
+    let rest = rest.strip_prefix(b"//").unwrap_or(rest);
+    // SAFETY: `rest` is an `as_encoded_bytes` slice cut only next to ASCII bytes.
+    named_file(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(rest) })
 }
 
 /// The entries of `dir`: none when it does not exist, `None` when it holds
@@ -641,7 +671,7 @@ fn podman_machine_channels(config: &Path, home: Option<&Path>) -> Option<Vec<Pat
                     Some(std::path::Component::Normal(_))
                 ) && name.components().count() == 1
                 {
-                    found.extend(named_file(&home.join(".ssh").join(name).to_string_lossy()));
+                    found.extend(named_file(home.join(".ssh").join(name)));
                 }
             }
             let Some(bytes) = read_small_config(&machine).ok()? else {
@@ -701,7 +731,7 @@ fn link_targets(dir: &Path) -> Vec<PathBuf> {
     links
         .into_iter()
         .filter_map(|link| std::fs::read_link(&link).ok())
-        .filter_map(|target| named_file(&dir.join(target).to_string_lossy()))
+        .filter_map(|target| named_file(dir.join(target)))
         .collect()
 }
 
@@ -710,7 +740,7 @@ fn link_targets(dir: &Path) -> Vec<PathBuf> {
 /// socket or of a directory above it would reach the daemon by a path no rule
 /// names: the file deny refuses the first, the unlink deny on each parent the
 /// second. Unlink alone also refuses a swap, and leaves chmod, mkdir and touch.
-pub fn seatbelt_runtime_rules(runtimes: &RuntimeChannels) -> String {
+pub fn seatbelt_runtime_rules(runtimes: &RuntimeChannels) -> Result<String, String> {
     let mut rules = String::new();
     // An empty deny would close every connection: each block only with entries.
     if !runtimes.files.is_empty() || !runtimes.dirs.is_empty() {
@@ -718,41 +748,41 @@ pub fn seatbelt_runtime_rules(runtimes: &RuntimeChannels) -> String {
         for file in &runtimes.files {
             rules.push_str(&format!(
                 "  (remote unix-socket (path-literal {}))\n",
-                seatbelt_literal(file)
+                seatbelt_literal(file)?
             ));
         }
         for dir in &runtimes.dirs {
             rules.push_str(&format!(
                 "  (remote unix-socket (subpath {}))\n",
-                seatbelt_literal(dir)
+                seatbelt_literal(dir)?
             ));
         }
         rules.push_str(")\n(deny file-read* file-write*\n");
         for file in &runtimes.files {
-            rules.push_str(&format!("  (literal {})\n", seatbelt_literal(file)));
+            rules.push_str(&format!("  (literal {})\n", seatbelt_literal(file)?));
         }
         for dir in &runtimes.dirs {
-            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
+            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)?));
         }
         rules.push_str(")\n");
     }
     if !runtimes.read_only.is_empty() {
         rules.push_str("(deny file-write*\n");
         for dir in &runtimes.read_only {
-            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
+            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)?));
         }
         rules.push_str(")\n");
     }
-    rules.push_str(&seatbelt_ancestor_rules(&runtimes.all()));
-    rules
+    rules.push_str(&seatbelt_ancestor_rules(&runtimes.all())?);
+    Ok(rules)
 }
 
 /// The `bwrap` mounts that close `runtimes` (KT-2295): each existing
 /// read-only folder bound back read-only, then `/dev/null` over each existing
 /// socket or key and an empty tmpfs over each existing directory, each
 /// resolved. A file inside a masked directory is already gone.
-pub fn bubblewrap_runtime_args(runtimes: &RuntimeChannels) -> Vec<String> {
-    let dirs = bubblewrap_mount_points(&runtimes.dirs);
+pub fn bubblewrap_runtime_args(runtimes: &RuntimeChannels) -> Result<Vec<String>, String> {
+    let dirs = bubblewrap_mount_points(&runtimes.dirs)?;
     let files: Vec<PathBuf> = runtimes
         .files
         .iter()
@@ -764,16 +794,16 @@ pub fn bubblewrap_runtime_args(runtimes: &RuntimeChannels) -> Vec<String> {
         .collect();
     let mut args = Vec::new();
     // First: a mask over a folder that holds one stays on top.
-    for dir in bubblewrap_mount_points(&runtimes.read_only) {
+    for dir in bubblewrap_mount_points(&runtimes.read_only)? {
         args.extend(["--ro-bind".to_string(), dir.clone(), dir]);
     }
     for dir in dirs {
         args.extend(["--tmpfs".to_string(), dir]);
     }
-    for file in bubblewrap_file_mask_points(&files) {
+    for file in bubblewrap_file_mask_points(&files)? {
         args.extend(["--ro-bind".to_string(), "/dev/null".to_string(), file]);
     }
-    args
+    Ok(args)
 }
 
 /// Whether an argument names the data directory or a directory containing it:
@@ -1112,23 +1142,28 @@ impl LevelConfinement {
     }
 
     /// `program args` behind the sandbox launcher. Pure: nothing is started.
-    pub fn wrap(&self, program: &str, args: &[String]) -> (String, Vec<String>) {
+    /// `Err` when a protected path is not UTF-8 (KT-2273): it cannot be hidden.
+    pub fn wrap(&self, program: &str, args: &[String]) -> Result<(String, Vec<String>), String> {
         let mut wrapped = match self.mechanism {
             Mechanism::Seatbelt => vec![
                 "-p".to_string(),
-                seatbelt_profile_closing(&self.protected, &self.runtimes),
+                seatbelt_profile_closing(&self.protected, &self.runtimes)?,
             ],
-            Mechanism::Bubblewrap => bubblewrap_args_closing(&self.protected, &self.runtimes),
+            Mechanism::Bubblewrap => bubblewrap_args_closing(&self.protected, &self.runtimes)?,
         };
         wrapped.push(program.to_string());
         wrapped.extend(args.iter().cloned());
-        (self.mechanism.launcher().to_string(), wrapped)
+        Ok((self.mechanism.launcher().to_string(), wrapped))
     }
 }
 
 impl CommandConfinement for LevelConfinement {
-    fn command(&self, probe: &ProbeCommand, route: ChildRoute) -> tokio::process::Command {
-        let (program, args) = self.wrap(&probe.program, &probe.args);
+    fn command(
+        &self,
+        probe: &ProbeCommand,
+        route: ChildRoute,
+    ) -> Result<tokio::process::Command, String> {
+        let (program, args) = self.wrap(&probe.program, &probe.args)?;
         let mut command = crate::core::cmd::async_cmd_with(&program, route, probe.priority);
         command.args(&args).current_dir(&probe.cwd);
         for (name, value) in &probe.env {
@@ -1138,7 +1173,7 @@ impl CommandConfinement for LevelConfinement {
         // Its own session: no terminal, and a timeout takes the whole group.
         #[cfg(unix)]
         crate::core::task_worker_env::detach_from_terminal(command.as_std_mut());
-        command
+        Ok(command)
     }
 }
 
@@ -1161,4 +1196,4 @@ fn test_unavailable() -> Option<String> {
 
 #[cfg(test)]
 #[path = "trust_sandbox_tests.rs"]
-mod trust_sandbox_tests;
+pub(crate) mod trust_sandbox_tests;

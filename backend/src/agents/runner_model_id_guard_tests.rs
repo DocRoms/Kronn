@@ -40,7 +40,7 @@ fn tier_slot<'a>(
 /// `--model`, or `None` when the family takes its model through the ACP
 /// session instead of argv.
 fn model_after_flag(agent: &AgentType, model: &str) -> Option<String> {
-    let (_, _, args, _, _, _) = agent_command(agent, "prompt", false, "", Some(model));
+    let (_, _, args, _, _, _) = agent_command(agent, "prompt", false, "", Some(model)).unwrap();
     let at = args.iter().position(|a| a == "--model")?;
     Some(args[at + 1].clone())
 }
@@ -261,6 +261,8 @@ async fn model_id_guard_start_agent_refuses_before_any_transport() {
         });
         let result = start_agent_with_config(AgentStartConfig {
             full_access: true,
+            // KT-2451 — OpenCode is launched at Accès complet only.
+            access: crate::core::access_launch::native_step_access(&agent, true).as_ref(),
             model_override: Some("--help"),
             test_acp_transport: Some(fixture.clone()),
             ..AgentStartConfig::new(
@@ -291,6 +293,7 @@ async fn model_id_guard_start_agent_without_a_test_transport_refuses_at_the_guar
         for bad in ["--help", "gpt-5\n--flag"] {
             let result = start_agent_with_config(AgentStartConfig {
                 full_access: true,
+                access: crate::core::access_launch::native_step_access(&agent, true).as_ref(),
                 model_override: Some(bad),
                 test_acp_transport: None,
                 ..AgentStartConfig::new(

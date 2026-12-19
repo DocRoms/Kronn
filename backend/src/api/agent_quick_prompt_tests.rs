@@ -41,7 +41,7 @@ pub(super) async fn state_with_prompts() -> AppState {
             None,
             crate::models::discussion_scope::ScopeAccess::Plan,
             crate::models::discussion_scope::ScopeGrantSource::General,
-            "human",
+            "human", &[],
         )?;
         Ok(())
     }).await.unwrap();
@@ -591,6 +591,8 @@ async fn quick_prompt_saved_http_settings_reach_each_provider_turn_after_templat
 #[tokio::test]
 async fn quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job() {
     let state = state_with_prompts().await;
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[AgentType::ClaudeCode]);
     state
         .db
         .with_conn(|conn| {
@@ -645,6 +647,8 @@ async fn quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatc
 #[tokio::test]
 async fn quick_prompt_native_run_captures_the_saved_cli_effort_before_dispatch() {
     let state = state_with_prompts().await;
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[AgentType::ClaudeCode]);
     state
         .db
         .with_conn(|conn| {
@@ -745,6 +749,8 @@ async fn quick_prompt_native_run_names_a_mistyped_case_override_at_launch() {
     let home = crate::agents::runner::ScratchHome::enter();
 
     let state = state_with_prompts().await;
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[AgentType::ClaudeCode]);
     let target = crate::db::model_catalog::agent_runtime_target_id(&AgentType::ClaudeCode);
     state
         .db

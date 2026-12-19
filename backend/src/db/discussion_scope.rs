@@ -8,10 +8,11 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
+use crate::core::access::{Confinement, EffectiveAccess, Reason};
 use crate::models::discussion_scope::{
     edit_access_with, CheckoutState, CodeEdit, DiscussionProjectGrant, DiscussionScope,
-    DiscussionScopeRequest, RoomAgentCodeAccess, ScopeAccess, ScopeGrantSource, ScopeRequestStatus,
-    WorkflowScope, WorkflowScopeEntry,
+    DiscussionScopeRequest, ReadEdit, RoomAgentCodeAccess, ScopeAccess, ScopeGrantSource,
+    ScopeRequestStatus, WorkflowScope, WorkflowScopeEntry,
 };
 use crate::models::AgentType;
 
@@ -121,11 +122,18 @@ pub fn granted_projects(conn: &Connection, discussion_ids: &[String]) -> Result<
     Ok(granted)
 }
 
-/// KT-2352 — a room runs task workers on its own project, and on a project
-/// it holds an active `code` grant on: the human's word (or the Full trust
-/// level's) that the room may change that project; a `read` or `plan` grant
-/// launches nothing. A room without a project reaches a project the same way,
-/// through a code grant on it.
+/// Read the live room level, including inherited choices. A task room
+/// never inherits the principal's project reach.
+fn full_project_access(conn: &Connection, discussion_id: &str) -> Result<bool> {
+    let origin = crate::db::trust::TrustOrigin::room(discussion_id);
+    Ok(
+        crate::db::trust::effective(conn, &origin)?.level == crate::models::TrustLevel::Full
+            && !crate::db::orchestration::discussion_is_execution_room(conn, discussion_id)?,
+    )
+}
+
+/// A principal may launch in its project, on a saved code grant or at Full
+/// in any registered repository. No synthetic grants survive a downgrade.
 pub fn room_runs_workers_on(
     conn: &Connection,
     discussion_id: &str,
@@ -135,9 +143,13 @@ pub fn room_runs_workers_on(
     if room_project_id == Some(project_id) {
         return Ok(true);
     }
-    Ok(granted_projects(conn, &[discussion_id.to_string()])?
-        .code
-        .contains(project_id))
+    if primary_project(conn, discussion_id)?.is_none() || !project_exists(conn, project_id)? {
+        return Ok(false);
+    }
+    Ok(full_project_access(conn, discussion_id)?
+        || granted_projects(conn, &[discussion_id.to_string()])?
+            .code
+            .contains(project_id))
 }
 
 /// A registered project a room reaches through an active grant.
@@ -159,6 +171,15 @@ pub struct RoomReach {
     /// Names only: nothing else about a project nobody granted. Never put in a
     /// prompt (KT-1417): the agent reads them through `room_scope()`.
     pub requestable: Vec<String>,
+}
+
+impl RoomReach {
+    /// Apply only to the per-turn copy after the launch decision.
+    pub fn use_full_project_access(&mut self) {
+        for project in &mut self.granted {
+            project.access = ScopeAccess::Code;
+        }
+    }
 }
 
 /// The projects `discussion_id` reaches besides its primary one. A room
@@ -316,8 +337,22 @@ pub fn fingerprint(grants: &[DiscussionProjectGrant]) -> String {
         .collect()
 }
 
-/// The room's scope; `None` when the discussion does not exist.
-pub fn scope_of(conn: &Connection, discussion_id: &str) -> Result<Option<DiscussionScope>> {
+/// The room's scope; `None` when the discussion does not exist. `no_file_tools`
+/// is [`agents_without_file_tools`] of the room.
+pub fn scope_of(
+    conn: &Connection,
+    discussion_id: &str,
+    no_file_tools: &[AgentType],
+) -> Result<Option<DiscussionScope>> {
+    scope_for_caller(conn, discussion_id, true, no_file_tools)
+}
+
+pub fn scope_for_caller(
+    conn: &Connection,
+    discussion_id: &str,
+    allow_full: bool,
+    no_file_tools: &[AgentType],
+) -> Result<Option<DiscussionScope>> {
     let Some(primary) = primary_project(conn, discussion_id)? else {
         return Ok(None);
     };
@@ -343,11 +378,19 @@ pub fn scope_of(conn: &Connection, discussion_id: &str) -> Result<Option<Discuss
         .query_map([discussion_id], request_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     let fingerprint = fingerprint(&grants);
-    let requestable = room_reach(conn, discussion_id)?.requestable;
-    let code_access = room_code_access(conn, discussion_id)?;
+    let full_access_projects = (allow_full && full_project_access(conn, discussion_id)?)
+        .then(|| crate::db::projects::get_project_names(conn))
+        .transpose()?;
+    let requestable = if full_access_projects.is_some() {
+        Vec::new()
+    } else {
+        room_reach(conn, discussion_id)?.requestable
+    };
+    let code_access = room_code_access(conn, discussion_id, no_file_tools)?;
     Ok(Some(DiscussionScope {
         discussion_id: discussion_id.to_owned(),
         primary_project_id: primary,
+        full_access_projects,
         grants,
         revoked,
         requests,
@@ -383,23 +426,236 @@ fn room_agents(conn: &Connection, discussion_id: &str) -> Result<Vec<AgentType>>
 }
 
 /// KT-2102 — what a project opened in `code` gives each agent of the room at
-/// its next launch, decided as its scope block decides it.
+/// its next launch, decided as its scope block decides it. A room without a
+/// project opens no other project: it lists nobody (KT-2451).
 pub fn room_code_access(
     conn: &Connection,
     discussion_id: &str,
+    no_file_tools: &[AgentType],
 ) -> Result<Vec<RoomAgentCodeAccess>> {
-    Ok(room_agents(conn, discussion_id)?
+    if !matches!(primary_project(conn, discussion_id)?, Some(Some(_))) {
+        return Ok(Vec::new());
+    }
+    let mut access: Vec<RoomAgentCodeAccess> = room_agents(conn, discussion_id)?
         .into_iter()
         .map(|agent| {
-            let edit = code_edit(conn, discussion_id, &agent);
-            RoomAgentCodeAccess { agent, edit }
+            let (edit, read) = match project_launch(conn, discussion_id, &agent) {
+                Some(access) => (
+                    code_edit_under(&agent, &access),
+                    read_edit_under(&agent, &access),
+                ),
+                None => (unread_code_edit(&agent), ReadEdit::Reads),
+            };
+            RoomAgentCodeAccess { agent, edit, read }
         })
+        .collect();
+    // KT-2451 — an HTTP model whose turns run without Kronn's file tools
+    // reaches no project.
+    for each in access.iter_mut() {
+        if is_http_agent(&each.agent) && no_file_tools.contains(&each.agent) {
+            each.edit = CodeEdit::NoFileTools;
+            each.read = ReadEdit::Reads;
+        }
+    }
+    Ok(access)
+}
+
+/// KT-2451 — what an HTTP turn reads to attach Kronn's file tools.
+pub struct FileToolSettings {
+    endpoints: crate::models::setup::HttpEndpoints,
+    tiers: crate::models::ModelTiersConfig,
+}
+
+impl FileToolSettings {
+    pub fn of(agents: &crate::models::AgentsConfig) -> Self {
+        Self {
+            endpoints: crate::models::setup::HttpEndpoints::from_agents(agents),
+            tiers: agents.model_tiers.clone(),
+        }
+    }
+}
+
+const HTTP_AGENTS: [AgentType; 4] = [
+    AgentType::Ollama,
+    AgentType::LiteLlm,
+    AgentType::Nvidia,
+    AgentType::Custom,
+];
+
+/// KT-2451 — the HTTP agents whose turns in the room surely run without Kronn's
+/// file tools, decided as a turn decides it (`runner::gate_http_tools`). An
+/// agent is held only when every route it can take is tool-less at every mode
+/// (an addressed turn carries any): the bare route, each registered connection
+/// that serves it, and for the room's agent its exact model on the room's
+/// connection. Unknown keeps the tools: marking an agent tool-less hides what it
+/// edits at Accès complet, so a read error holds none.
+pub fn agents_without_file_tools(
+    conn: &Connection,
+    discussion_id: &str,
+    settings: &FileToolSettings,
+) -> Vec<AgentType> {
+    without_tools(conn, discussion_id, settings).unwrap_or_else(|error| {
+        tracing::warn!(discussion_id, %error, "room unreadable: every HTTP agent keeps its file tools");
+        Vec::new()
+    })
+}
+
+fn without_tools(
+    conn: &Connection,
+    discussion_id: &str,
+    settings: &FileToolSettings,
+) -> Result<Vec<AgentType>> {
+    use crate::db::external_api_connections::target_for_connection;
+    use crate::models::{ExternalApiConnection, ModelTier};
+    let row = conn
+        .query_row(
+            "SELECT agent, model, model_tier, connection_id FROM discussions WHERE id = ?1",
+            [discussion_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((own, model, tier, room_connection)) = row else {
+        return Ok(Vec::new());
+    };
+    let connections = crate::db::external_api_connections::list(conn)?;
+    let own = crate::db::discussions::parse_agent_type(&own).ok();
+    let room_tier = match tier.as_deref() {
+        Some("economy") => ModelTier::Economy,
+        Some("reasoning") => ModelTier::Reasoning,
+        _ => ModelTier::Default,
+    };
+    let serves = |connection: &ExternalApiConnection, agent: &AgentType| {
+        target_for_connection(connection).agent_type == *agent
+    };
+    let tool_less = |agent: &AgentType,
+                     connection: Option<&ExternalApiConnection>,
+                     tier: ModelTier,
+                     exact: Option<String>| {
+        let setting = match connection.filter(|connection| connection.endpoint.is_some()) {
+            Some(connection) => connection.tools_enabled,
+            None => settings.endpoints.tools_setting_for(agent),
+        };
+        let exact = exact.or_else(|| {
+            connection.and_then(|connection| {
+                crate::http_transport::connection_tier_model(connection, tier)
+            })
+        });
+        let model = crate::agents::runner::effective_model_flag(
+            exact.as_deref(),
+            agent,
+            tier,
+            Some(&settings.tiers),
+        );
+        let catalogue = model
+            .as_deref()
+            .and_then(|model| crate::core::model_catalog::model_tool_support(agent, model));
+        crate::http_transport::http_tools_verdict(agent, setting, catalogue)
+            != crate::http_transport::HttpToolsVerdict::Attach
+    };
+    let every_mode = |agent: &AgentType, connection: Option<&ExternalApiConnection>| {
+        [ModelTier::Economy, ModelTier::Default, ModelTier::Reasoning]
+            .into_iter()
+            .all(|tier| tool_less(agent, connection, tier, None))
+    };
+    Ok(HTTP_AGENTS
+        .iter()
+        .filter(|agent| {
+            // The room's own turn on its exact model; a connection gone starts nothing.
+            let exact_turn = || match room_connection.as_deref() {
+                Some(id) => {
+                    connections
+                        .iter()
+                        .find(|each| each.id == id)
+                        .is_none_or(|connection| {
+                            let connection = Some(connection).filter(|each| serves(each, agent));
+                            tool_less(agent, connection, room_tier, model.clone())
+                        })
+                }
+                None => tool_less(agent, None, room_tier, model.clone()),
+            };
+            (own.as_ref() != Some(*agent) || model.is_none() || exact_turn())
+                // A custom agent always names its connection.
+                && (**agent == AgentType::Custom || every_mode(agent, None))
+                && connections
+                    .iter()
+                    .filter(|connection| serves(connection, agent))
+                    .all(|connection| every_mode(agent, Some(connection)))
+        })
+        .cloned()
         .collect())
 }
 
+fn is_http_agent(agent: &AgentType) -> bool {
+    matches!(
+        agent,
+        AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
+    )
+}
+
 /// A checkout is looked at by a launch only: asked before one, it is openable.
-fn code_edit(conn: &Connection, discussion_id: &str, agent: &AgentType) -> CodeEdit {
-    let (full_access, confined) = launch_confinement(conn, discussion_id, agent);
+fn code_edit(
+    conn: &Connection,
+    discussion_id: &str,
+    agent: &AgentType,
+    no_file_tools: &[AgentType],
+) -> CodeEdit {
+    if is_http_agent(agent) && no_file_tools.contains(agent) {
+        return CodeEdit::NoFileTools;
+    }
+    if matches!(primary_project(conn, discussion_id), Ok(Some(Some(_)))) {
+        return match project_launch(conn, discussion_id, agent) {
+            Some(access) => code_edit_under(agent, &access),
+            None => unread_code_edit(agent),
+        };
+    }
+    // A project-less room has no profile to open a grant with: only its level lifts it.
+    let native = crate::models::discussion_scope::is_native_agent(agent);
+    let switch_on = crate::core::config::saved_full_access(agent) && !native;
+    let lifted = !native
+        && !is_http_agent(agent)
+        && crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)
+            .is_ok_and(|level| level.0 == crate::models::TrustLevel::Full);
+    edit_access_with(
+        agent,
+        lifted,
+        false,
+        ScopeAccess::Code,
+        CheckoutState::Openable,
+    )
+    .into()
+}
+
+/// A level that cannot be read: a turn that reads it is refused (KT-2451); the
+/// panel shows Standard meanwhile.
+fn unread_code_edit(agent: &AgentType) -> CodeEdit {
+    edit_access_with(
+        agent,
+        false,
+        false,
+        ScopeAccess::Code,
+        CheckoutState::Openable,
+    )
+    .into()
+}
+
+/// KT-2451 — what a `code` grant gives `agent` under the decision of its launch:
+/// a native agent that is not enabled is never launched, and Claude Code with
+/// no system sandbox runs with Kronn's tools only.
+fn code_edit_under(agent: &AgentType, access: &EffectiveAccess) -> CodeEdit {
+    if access.launchable == Err(Reason::NativeNotEnabled) {
+        return CodeEdit::NotEnabled;
+    }
+    if *agent == AgentType::ClaudeCode && access.confinement == Confinement::Restricted {
+        return CodeEdit::NoSandbox;
+    }
+    let (full_access, confined) = flags_of(access);
     edit_access_with(
         agent,
         full_access,
@@ -410,23 +666,61 @@ fn code_edit(conn: &Connection, discussion_id: &str, agent: &AgentType) -> CodeE
     .into()
 }
 
+/// KT-2451 — what a project opened in `read` gives `agent` under its launch: at
+/// Accès complet every registered project, and nothing holds an unconfined one.
+fn read_edit_under(agent: &AgentType, access: &EffectiveAccess) -> ReadEdit {
+    if access.launchable.is_err() {
+        return ReadEdit::Reads;
+    }
+    if access.every_project {
+        return if is_http_agent(agent) {
+            ReadEdit::EveryProjectTools
+        } else {
+            ReadEdit::EveryProject
+        };
+    }
+    if access.confinement != Confinement::None {
+        return ReadEdit::Reads;
+    }
+    if access
+        .reasons
+        .contains(&Reason::CodexSandboxUnavailableInContainer)
+    {
+        ReadEdit::Container
+    } else {
+        ReadEdit::Unconfined
+    }
+}
+
 /// Why an agent cannot edit a `code` grant as it runs now, and what to do.
 fn cannot_edit_because(agent: &AgentType, edit: CodeEdit) -> Option<String> {
     let label = crate::agents::runner::agent_settings_label(agent);
     match edit {
         CodeEdit::Opened | CodeEdit::Unconfined => None,
-        CodeEdit::CodexSandbox => Some(format!(
-            "its full access is off; enable Settings › Agents and models › {label} › Full access"
-        )),
-        CodeEdit::NativeBroker | CodeEdit::HttpTools => {
-            Some("it reaches this room's own project only".to_string())
+        CodeEdit::CodexSandbox => Some(
+            "this host has no sandbox for it, so it edits nothing below Full access; raise its \
+             level in the room's Access panel"
+                .to_string(),
+        ),
+        CodeEdit::HttpTools => Some("it reaches this room's own project only".to_string()),
+        CodeEdit::FullLevelRequired => {
+            Some("Kronn cannot confine its shell, so it starts only with Full access; raise the room's level".to_string())
         }
+        CodeEdit::NoSandbox => Some(
+            "this host has no sandbox, so below Full access it has Kronn's tools only; raise \
+             its level in the room's Access panel"
+                .to_string(),
+        ),
+        CodeEdit::NotEnabled => Some(format!(
+            "it is not enabled; a human enables it in Settings › Agents and models › {label}"
+        )),
+        CodeEdit::NoFileTools => Some("its model uses no file tools".to_string()),
     }
 }
 
 /// The receipt's line on who edits a `code` grant: every agent of the room.
-fn who_edits(conn: &Connection, discussion_id: &str) -> String {
-    let agents = room_code_access(conn, discussion_id).unwrap_or_default();
+fn who_edits(conn: &Connection, discussion_id: &str, no_file_tools: &[AgentType]) -> String {
+    let agents = room_code_access(conn, discussion_id, no_file_tools).unwrap_or_default();
     if agents.is_empty() {
         return String::new();
     }
@@ -534,9 +828,17 @@ fn insert_grant(
 /// KT-2102 — what the receipt of a `code` grant adds when the agent that asked
 /// cannot edit the project as it runs now: without it the grant read as usable
 /// and the agent worked on a copy. `asked_by` is a request's `requested_by`.
-fn cannot_edit_yet(conn: &Connection, discussion_id: &str, asked_by: &str) -> Option<String> {
+fn cannot_edit_yet(
+    conn: &Connection,
+    discussion_id: &str,
+    asked_by: &str,
+    no_file_tools: &[AgentType],
+) -> Option<String> {
     let agent = asker(asked_by)?;
-    let why = cannot_edit_because(&agent, code_edit(conn, discussion_id, &agent))?;
+    let why = cannot_edit_because(
+        &agent,
+        code_edit(conn, discussion_id, &agent, no_file_tools),
+    )?;
     let label = crate::agents::runner::agent_settings_label(&agent);
     Some(format!(
         ". {label} cannot edit it yet: {why}, or ask an agent that edits it"
@@ -548,53 +850,48 @@ fn asker(asked_by: &str) -> Option<AgentType> {
     crate::db::discussions::parse_agent_type(asked_by.strip_prefix('@')?).ok()
 }
 
-/// KT-2103 — what the next launch of `agent` in the room runs with: the level of
-/// (room, agent) decided as for a turn (the switch lifts only where no human set
-/// a level; a native agent's switch is its enable). Unconfined, and whether an
-/// engine profile (Kronn's Codex profile, the broker, the file tools) carries it.
-/// An unreadable level is a confined launch with no profile.
+/// KT-2103 — what the next launch of `agent` in a room with a project runs
+/// with, over its own repository: the level of (room, agent) decided as for a
+/// turn (the switch lifts only where no human set a level; a native agent's
+/// switch is its enable). `None` when the level cannot be read.
 /// (`api::discussions::streaming` decides a turn the same way.)
-fn launch_confinement(
+fn project_launch(
     conn: &Connection,
     discussion_id: &str,
-    agent: &crate::models::AgentType,
-) -> (bool, bool) {
-    use crate::core::access::{Confinement, ProjectInput, ProjectKind};
+    agent: &AgentType,
+) -> Option<EffectiveAccess> {
     let native = crate::models::discussion_scope::is_native_agent(agent);
     let switch_on = crate::core::config::saved_full_access(agent) && !native;
-    let Ok(level) = crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)
-    else {
-        return (false, false);
-    };
-    // A project-less room has no profile to open a grant with: only its level lifts it.
-    let has_project = crate::db::discussions::get_discussion(conn, discussion_id)
+    crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)
         .ok()
-        .flatten()
-        .is_some_and(|discussion| discussion.project_id.is_some());
-    if !has_project {
-        let lifted = !native
-            && !matches!(
-                agent,
-                crate::models::AgentType::Ollama
-                    | crate::models::AgentType::LiteLlm
-                    | crate::models::AgentType::Nvidia
-                    | crate::models::AgentType::Custom
-            )
-            && level.0 == crate::models::TrustLevel::Full;
-        return (lifted, false);
-    }
+        .map(|level| launch_of(agent, level))
+}
+
+fn launch_of(
+    agent: &AgentType,
+    level: (
+        crate::models::TrustLevel,
+        crate::core::access::AccessSource,
+        crate::models::TrustLevel,
+    ),
+) -> EffectiveAccess {
+    use crate::core::access::{ProjectInput, ProjectKind};
     let own = ProjectInput {
         project_id: None,
         kind: ProjectKind::Own,
         checkout: CheckoutState::Openable,
         overlaps_kronn_data: false,
     };
-    let access = crate::core::access_launch::discussion_access(
+    crate::core::access_launch::discussion_access(
         agent,
         level,
         crate::core::config::saved_native_enabled(agent),
         &[own],
-    );
+    )
+}
+
+/// Unconfined, and whether an engine profile carries the launch.
+fn flags_of(access: &EffectiveAccess) -> (bool, bool) {
     (
         access.confinement == Confinement::None,
         matches!(
@@ -612,8 +909,11 @@ pub fn trust_grant_next(
     discussion_id: &str,
     granted: ScopeAccess,
     asked_by: &str,
+    no_file_tools: &[AgentType],
 ) -> &'static str {
-    if granted == ScopeAccess::Code && cannot_edit_yet(conn, discussion_id, asked_by).is_some() {
+    if granted == ScopeAccess::Code
+        && cannot_edit_yet(conn, discussion_id, asked_by, no_file_tools).is_some()
+    {
         "Granted by this room's trust level and journalled, but you cannot edit this project \
          as you run now: the grant line in the room says why and what to do. Do not \
          clone or copy the project elsewhere to work around it: say so and stop."
@@ -627,19 +927,21 @@ fn grant_receipt(
     conn: &Connection,
     grant: &DiscussionProjectGrant,
     asked_by: Option<&str>,
+    no_file_tools: &[AgentType],
 ) -> Result<()> {
     let target = grant_target(conn, grant)?;
     let code = grant.access == ScopeAccess::Code && grant.source != ScopeGrantSource::General;
     // Every agent of the room, then the one that asked when it is not among them.
     let mut edits = String::new();
     if code {
-        edits = who_edits(conn, &grant.discussion_id);
+        edits = who_edits(conn, &grant.discussion_id, no_file_tools);
         let room = room_agents(conn, &grant.discussion_id).unwrap_or_default();
         if let Some(asked_by) =
             asked_by.filter(|asked_by| asker(asked_by).is_some_and(|agent| !room.contains(&agent)))
         {
             edits.push_str(
-                &cannot_edit_yet(conn, &grant.discussion_id, asked_by).unwrap_or_default(),
+                &cannot_edit_yet(conn, &grant.discussion_id, asked_by, no_file_tools)
+                    .unwrap_or_default(),
             );
         }
     }
@@ -668,6 +970,7 @@ fn grant_receipt(
 /// Open `project` (or every project when `None`) to the room. An active grant
 /// on the same target is replaced: revoked, then granted again, so the journal
 /// keeps both.
+#[allow(clippy::too_many_arguments)]
 pub fn grant(
     conn: &Connection,
     discussion_id: &str,
@@ -675,6 +978,7 @@ pub fn grant(
     access: ScopeAccess,
     source: ScopeGrantSource,
     granted_by: &str,
+    no_file_tools: &[AgentType],
 ) -> Result<DiscussionProjectGrant> {
     check_target(conn, discussion_id, project, source, access)?;
     let tx = conn.unchecked_transaction()?;
@@ -689,7 +993,7 @@ pub fn grant(
     )?;
     let granted = grant_by_id(&tx, &id)?;
     // A human's direct grant has no asking agent to answer.
-    grant_receipt(&tx, &granted, None)?;
+    grant_receipt(&tx, &granted, None, no_file_tools)?;
     tx.commit()?;
     Ok(granted)
 }
@@ -849,6 +1153,7 @@ pub fn file_request(
 /// for a human to decline, like any request; so does a request the level does
 /// not cover, or one that cannot be decided. A request already pending for the
 /// same scope is decided like a new one. Returns the level that granted it.
+#[allow(clippy::too_many_arguments)]
 pub fn file_request_with_trust(
     conn: &Connection,
     discussion_id: &str,
@@ -857,6 +1162,7 @@ pub fn file_request_with_trust(
     access: ScopeAccess,
     reason: &str,
     requested_by: &str,
+    no_file_tools: &[AgentType],
 ) -> Result<(Filed, Option<crate::models::TrustLevel>)> {
     file_request_as(
         conn,
@@ -867,6 +1173,7 @@ pub fn file_request_with_trust(
         access,
         reason,
         requested_by,
+        no_file_tools,
     )
 }
 
@@ -883,6 +1190,7 @@ pub fn file_request_as(
     access: ScopeAccess,
     reason: &str,
     requested_by: &str,
+    no_file_tools: &[AgentType],
 ) -> Result<(Filed, Option<crate::models::TrustLevel>)> {
     let filed = file_request(
         conn,
@@ -938,7 +1246,14 @@ pub fn file_request_as(
         return Ok((filed, None));
     };
     let decided_by = format!("trust level {}", trust.level.as_str());
-    match decide(conn, discussion_id, &request.id, Some(access), &decided_by) {
+    match decide(
+        conn,
+        discussion_id,
+        &request.id,
+        Some(access),
+        &decided_by,
+        no_file_tools,
+    ) {
         Ok((decided, Some(granted))) => {
             let subject = format!(
                 "Room scope {} on \u{201c}{}\u{201d}",
@@ -977,6 +1292,7 @@ pub fn decide(
     request_id: &str,
     approve: Option<ScopeAccess>,
     decided_by: &str,
+    no_file_tools: &[AgentType],
 ) -> Result<(DiscussionScopeRequest, Option<DiscussionProjectGrant>)> {
     let Some(request) = request_by_id(conn, request_id)? else {
         return Err(ScopeError::NotFound("scope request not found".into()).into());
@@ -1044,7 +1360,7 @@ pub fn decide(
     };
     let grant = grant_id.map(|id| grant_by_id(&tx, &id)).transpose()?;
     match &grant {
-        Some(granted) => grant_receipt(&tx, granted, Some(&request.requested_by))?,
+        Some(granted) => grant_receipt(&tx, granted, Some(&request.requested_by), no_file_tools)?,
         None => {
             receipt(
                 &tx,

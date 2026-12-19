@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentAccessView, AgentMigrationRow, TrustScopeView } from '../../types/generated';
-import { agentLevel, agentOrigin, migrationRowAccess, migrationRows, showMigrationCard, someAgentFull } from '../accessRows';
+import {
+  agentLevel, agentOrigin, fullOnly, migrationRowAccess, migrationRows, restrictedAgentsText, showMigrationCard, someAgentFull,
+} from '../accessRows';
+import { NATIVE_AGENTS } from '../agentFullAccess';
 
 const row = (over: Partial<AgentAccessView>): AgentAccessView => ({
   agent: 'ClaudeCode', level: 'standard', source: 'instance', exception: false, migrated: false, reach_level: 'standard', grants: true, ...over,
@@ -87,10 +90,39 @@ describe('agentOrigin — a row that only confines', () => {
     expect(agentOrigin(t, capped)).toBe('access.agent.origin.followsWider:access.agent.origin.instanceException');
   });
 
+  // KT-2335 — one wording for the default access, before any level is set and after.
+  it('words an agent with nothing set anywhere as the default access', () => {
+    expect(agentOrigin(t, row({ source: 'default' }))).toBe('access.agent.origin.instance');
+    expect(agentOrigin(t, row({ source: 'instance' }))).toBe('access.agent.origin.instance');
+  });
+
   it('says nothing more for a row that grants, or one that gives what it stores', () => {
     expect(agentOrigin(t, row({ exception: true, row_level: 'full', level: 'full', grants: true })))
       .toBe('access.agent.origin.instanceException');
     expect(agentOrigin(t, row({ exception: true, row_level: 'standard', level: 'standard', grants: false })))
       .toBe('access.agent.origin.instanceException');
+  });
+});
+
+// KT-2451 — Kronn cannot confine a native agent's shell: below Accès complet it refuses it.
+describe('the native agents start only at Accès complet', () => {
+  const t = (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key);
+
+  it.each(NATIVE_AGENTS)('notes %s below Accès complet, and not at it', agent => {
+    for (const level of ['standard', 'trusted'] as const) expect(fullOnly(row({ agent, level }))).toBe(true);
+    expect(fullOnly(row({ agent, level: 'full' }))).toBe(false);
+  });
+
+  it.each(['ClaudeCode', 'Codex'] as const)('never notes %s: it runs confined instead', agent => {
+    expect(fullOnly(row({ agent, level: 'standard' }))).toBe(false);
+  });
+
+  it('says a native agent is refused and the others run confined, each in its own sentence', () => {
+    const label = (agent: string) => agent.toUpperCase();
+    expect(restrictedAgentsText(t, ['Codex'], label)).toBe('access.restricted.agent:CODEX');
+    expect(restrictedAgentsText(t, ['GeminiCli', 'Kiro'], label)).toBe('access.restricted.nativeRefused:GEMINICLI, KIRO');
+    expect(restrictedAgentsText(t, ['ClaudeCode', 'OpenCode'], label))
+      .toBe('access.restricted.agent:CLAUDECODE access.restricted.nativeRefused:OPENCODE');
+    expect(restrictedAgentsText(t, [], label)).toBe('');
   });
 });

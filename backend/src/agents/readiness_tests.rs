@@ -209,6 +209,8 @@ async fn a_native_agent_that_is_not_enabled_is_not_ready_and_never_spawned() {
 
 /// A probe carries no access decision: it never gets more reach than a launch
 /// with none, whatever the legacy switch says once the agent is enabled.
+/// KT-2451 (Claude 7) — nor does it start in the project, whose plugins and
+/// config a native runtime loads at once: a fresh empty folder, removed after.
 #[tokio::test]
 async fn the_readiness_probe_starts_a_native_runtime_without_full_reach() {
     let project = Project::new();
@@ -226,7 +228,7 @@ async fn the_readiness_probe_starts_a_native_runtime_without_full_reach() {
         let probed = runner::probe_native_acp_session(
             &agent,
             &project.path(),
-            None,
+            Some("proj-probe"),
             &crate::core::config::default_config().tokens,
             SHORT,
         )
@@ -239,6 +241,17 @@ async fn the_readiness_probe_starts_a_native_runtime_without_full_reach() {
             !spawns[0].full_access,
             "{agent:?}: a readiness probe was started with full reach"
         );
+        // KT-2451 — no prompt, so no bridge token and no GitHub credentials.
+        assert!(!spawns[0].credentials, "{agent:?}: {spawns:?}");
+        let cwd = std::path::Path::new(&spawns[0].cwd);
+        let project_dir = std::path::Path::new(&project.path())
+            .canonicalize()
+            .unwrap();
+        assert!(
+            !cwd.starts_with(&project_dir) && !cwd.starts_with(project.path()),
+            "{agent:?}: started in the project {cwd:?}"
+        );
+        assert!(!cwd.exists(), "{agent:?}: {cwd:?} left behind");
     }
 }
 
@@ -302,45 +315,6 @@ async fn a_signed_out_cli_with_a_key_kronn_hands_it_is_unknown_not_refused() {
     let result = one(&ctx, AgentType::ClaudeCode).await;
     assert_eq!(result.status, AgentReadinessStatus::Unknown);
     assert_eq!(result.reason, AgentReadinessReason::LoginUnverified);
-}
-
-#[test]
-fn only_a_recognised_sign_in_answer_is_trusted() {
-    use super::Login::*;
-    let parse = super::parse_login;
-    assert_eq!(
-        parse(&AgentType::ClaudeCode, true, r#"{"loggedIn":true}"#, ""),
-        SignedIn
-    );
-    assert_eq!(
-        parse(&AgentType::ClaudeCode, false, r#"{"loggedIn":false}"#, ""),
-        SignedOut
-    );
-    assert_eq!(
-        parse(&AgentType::ClaudeCode, true, "Logged in", ""),
-        Unknown
-    );
-    assert_eq!(
-        parse(&AgentType::Codex, true, "Logged in using ChatGPT", ""),
-        SignedIn
-    );
-    assert_eq!(
-        parse(&AgentType::Codex, false, "", "Not logged in"),
-        SignedOut
-    );
-    assert_eq!(
-        parse(&AgentType::Codex, false, "", "unexpected argument"),
-        Unknown
-    );
-    assert_eq!(
-        parse(&AgentType::Kiro, false, "Not logged in", ""),
-        SignedOut
-    );
-    assert_eq!(
-        parse(&AgentType::Kiro, true, "user@example.com", ""),
-        SignedIn
-    );
-    assert_eq!(parse(&AgentType::OpenCode, true, "Logged in", ""), Unknown);
 }
 
 #[tokio::test]

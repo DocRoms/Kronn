@@ -68,6 +68,8 @@ fn checkout_state(files: Files) -> CheckoutState {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomReachPlan {
+    /// The current project is distinct from the grants listed for an HTTP turn.
+    pub primary_name: Option<String>,
     pub granted: Vec<PlannedProject>,
     pub requestable: Vec<String>,
     /// The room's own repository cannot be opened for editing in a confined
@@ -83,6 +85,9 @@ pub struct RoomReachPlan {
     pub native_limited: bool,
     /// An HTTP agent whose file tools open the room's roots (not at full access).
     pub http_limited: bool,
+    /// KT-2451 — Claude Code on a host with no system sandbox: the launch is
+    /// restricted to Kronn's tools, whatever the grants.
+    pub no_sandbox: bool,
 }
 
 use crate::models::discussion_scope::is_native_agent as is_native;
@@ -168,9 +173,9 @@ pub fn plan_with(
         .into_iter()
         .map(|project| {
             // Codex at its default sandbox opens nothing and edits nothing; nor
-            // does a native agent no broker roots were built for.
-            let codex = (matches!(agent, AgentType::Codex) || is_native(agent) || is_http(agent))
-                && !codex_confined;
+            // does a native agent, launched only at Accès complet (KT-2451).
+            let codex = ((matches!(agent, AgentType::Codex) || is_http(agent)) && !codex_confined)
+                || is_native(agent);
             let checkout = if full_access || codex {
                 None
             } else {
@@ -363,6 +368,7 @@ pub fn plan_with(
         .map(|dir| super::read_only_repos::names_not_closable_yet(dir, cfg!(target_os = "linux")))
         .unwrap_or_default();
     RoomReachPlan {
+        primary_name: None,
         granted,
         requestable: reach.requestable,
         own_hooks_at_root,
@@ -370,6 +376,7 @@ pub fn plan_with(
         native: is_native(agent),
         native_limited: is_native(agent) && !full_access && codex_confined,
         http_limited: is_http(agent) && !full_access && codex_confined,
+        no_sandbox: false,
     }
 }
 
@@ -459,9 +466,9 @@ impl PlannedProject {
                     format!("files: {path} (open for you, read-only: never edit it)")
                 }
                 Files::CodexDefault => format!(
-                    "files: {path} (readable: with its full access off, Codex reads the disk \
-                     as it is, this project included, and edits nothing, its own project \
-                     included; never edit it)"
+                    "files: {path} (readable: with no sandbox on this host, Codex reads the \
+                     disk as it is below Full access, this project included, and edits \
+                     nothing, its own project included; never edit it)"
                 ),
                 Files::Unrestricted => format!(
                     "files: {path} (never edit it: only a code grant opens a project's files \
@@ -473,21 +480,24 @@ impl PlannedProject {
                 Files::BeyondTheSandbox => BEYOND_THE_SANDBOX.to_string(),
             },
             Blocked(EditBlock::CodexSandbox) => format!(
-                "files: {path} (readable, not editable in this run: with its full access off, \
-                 Codex reads the disk as it is and edits nothing, its own project included. To \
-                 edit it, a human enables Settings › Agents and models › Codex › Full access, or asks \
-                 another agent. {NO_COPY})"
+                "files: {path} (readable, not editable in this run: this host has no sandbox \
+                 for Codex, so below Full access it reads the disk as it is and edits nothing, \
+                 its own project included. To edit it, a human raises Codex's level in the \
+                 room's Access panel, or asks another agent. {NO_COPY})"
             ),
-            Blocked(EditBlock::NativeBroker) => format!(
-                "files: {path} (not editable by you in this run: Kronn's permission broker holds \
-                 your runtime to this room's own project here; never open its `.env*`, \
-                 `.mcp.json` or MCP configs; another agent can edit it (Claude Code, or Codex \
-                 with full access). {NO_COPY})"
+            Blocked(EditBlock::NoSandbox) => format!(
+                "files: {path} (not opened for you in this run: this host has no system \
+                 sandbox, so below Full access you have Kronn's tools only; a human can raise \
+                 your level in the room's Access panel, or ask another agent. {NO_COPY})"
+            ),
+            Blocked(EditBlock::FullLevelRequired) => format!(
+                "files: {path} (not editable in this run: a native agent starts only with \
+                 Full access. {NO_COPY})"
             ),
             Blocked(EditBlock::HttpTools) => format!(
                 "files: {path} (not opened for you in this run: your file tools reach this \
-                 room's own project only, whatever the grant; another agent can edit it \
-                 (Claude Code, or Codex with full access). {NO_COPY})"
+                 room's own project only, whatever the grant; another agent of the room may \
+                 edit it. {NO_COPY})"
             ),
             Blocked(EditBlock::HooksAtRoot) => format!(
                 "files: {path} (open for you, read-only: never edit it. The code grant is not \
@@ -506,6 +516,23 @@ impl PlannedProject {
 }
 
 impl RoomReachPlan {
+    /// KT-2451 — the plan of a Claude Code launch the access decision restricts
+    /// (no system sandbox on the host): no granted checkout is opened, so the
+    /// launch keeps the Restricted rules, and its block says so for every grant.
+    /// A project the launch already left out keeps its block: its path stays
+    /// out of the prompt.
+    pub fn without_host_sandbox(mut self) -> Self {
+        self.no_sandbox = true;
+        for entry in &mut self.granted {
+            entry.checkout = None;
+            if entry.files != Files::BeyondTheSandbox {
+                entry.edit = EditAccess::Blocked(EditBlock::NoSandbox);
+                entry.files = Files::Closed;
+            }
+        }
+        self
+    }
+
     /// The validated checkouts to hand to the launch: read-only roots, and the
     /// writable ones of a `code` grant (`VerifiedCheckout::is_writable`).
     /// Those the launch leaves out come too, marked closed
@@ -544,23 +571,64 @@ impl RoomReachPlan {
         out
     }
 
-    /// The agent's context block; empty when the room reaches nothing and has
-    /// nothing to ask for.
+    #[cfg(test)]
     pub fn prompt(&self) -> String {
-        if self.granted.is_empty()
+        self.prompt_for_access(None)
+    }
+
+    /// The agent's context block, using the same project reach as this launch.
+    pub fn prompt_for_access(
+        &self,
+        access: Option<&crate::core::access::EffectiveAccess>,
+    ) -> String {
+        self.project_prompt(
+            access.is_some_and(|a| a.every_project),
+            access.map(|a| a.level),
+        )
+    }
+
+    fn project_prompt(
+        &self,
+        every_project: bool,
+        level: Option<crate::models::TrustLevel>,
+    ) -> String {
+        if !every_project
+            && self.granted.is_empty()
             && self.requestable.is_empty()
             && !self.own_hooks_at_root
             && self.own_not_closable_yet.is_empty()
             && !self.native
+            && !self.no_sandbox
         {
             return String::new();
         }
-        let mut out = String::from(
-            "=== ROOM PROJECT SCOPE ===\n\n\
-             This room works in its own project. A human decides which other registered \
-             projects it reaches; the list below is read at every turn, so a grant or a \
-             revoke applies from your next one.\n",
-        );
+        let mut out = String::from("=== ROOM PROJECT SCOPE ===\n\n");
+        if every_project {
+            out.push_str(
+                "Full access covers all registered repositories. Use room_scope() to read \
+                 full_access_projects (id to name). No project request is needed. Saved grants \
+                 apply again when Full access ends. For a task in another project, pass its \
+                 project_id to agent_list.\n",
+            );
+        } else {
+            out.push_str(
+                "This room works in its own project. For missing project access, call room_scope \
+                 before asking the human anything. A chat answer cannot grant access. \
+                 The list below is refreshed at each turn.\n",
+            );
+        }
+        if !every_project {
+            match level {
+                Some(crate::models::TrustLevel::Trusted) => out.push_str(
+                    "This room is Trusted. To read another registered project, call room_scope \
+                     with access read directly. No prior confirmation is needed.\n",
+                ),
+                Some(crate::models::TrustLevel::Standard) => out.push_str(
+                    "This room is Standard. Request missing access through room_scope.\n",
+                ),
+                _ => {}
+            }
+        }
         if self.native {
             out.push_str(if self.native_limited {
                 "\nYou are not confined by the system: Kronn's broker answers what your runtime \
@@ -582,6 +650,12 @@ impl RoomReachPlan {
                  config, agent settings or instruction files.\n",
             );
         }
+        if self.no_sandbox {
+            out.push_str(
+                "\nThis host has no system sandbox: below Full access you run with Kronn's \
+                 tools only and edit no file, your own project included.\n",
+            );
+        }
         if self.own_hooks_at_root {
             out.push_str(&format!(
                 "\nYour own project is read-only in this run: its `core.hooksPath` is the \
@@ -598,8 +672,16 @@ impl RoomReachPlan {
             ));
         }
         if self.granted.is_empty() {
-            out.push_str("\nGranted projects: none.\n");
+            if !every_project {
+                out.push_str("\nGranted projects: none.\n");
+            }
         } else {
+            if let Some(name) = &self.primary_name {
+                out.push_str(&format!(
+                    "\nPrimary project: {} (current directory `.`). Use relative paths here. The grants below list additional projects only.\n",
+                    one_line(name)
+                ));
+            }
             out.push_str("\nGranted projects:\n");
             for entry in &self.granted {
                 out.push_str(&format!(
@@ -609,6 +691,9 @@ impl RoomReachPlan {
                     entry.files_line(self.native)
                 ));
             }
+        }
+        if every_project {
+            return out;
         }
         // A project nobody granted is never named here: project names reach the
         // LLM provider (KT-1417). The agent reads them on demand.
@@ -621,14 +706,14 @@ impl RoomReachPlan {
         out.push_str(
             "\nTo reach a project that is not granted, or for more than you have, call \
              `room_scope({project, access, reason})` with access `read`, `plan` (plan in Kronn's \
-             tools) or `code` (edit its checkout). A request grants nothing by itself: the \
-             human approves, narrows or declines it in Kronn's UI, unless this room's trust \
-             level grants it at once (the reply says so); an approved project applies from \
-             your next turn.\n\
-             If a read outside your working directories is refused, say which project it \
-             belongs to and which case applies: the project is granted but its files are not \
-             open to you in this run (say so); or it is not granted (call `room_scope`, then \
-             tell the human to approve it). Do not suggest `/add-dir`, editing \
+             tools) or `code` (edit its checkout). Trusted can grant read and plan \
+             immediately. Standard requires approval. Both require approval for code. \
+             Check the result. If granted_by_trust, use the grant as directed. For pending \
+             or already_pending, report the existing card once. Never send a separate \
+             `kronn-question` or retry a pending request.\n\
+             If a granted project is unavailable in this run, explain the launch limit. \
+             If the grant is missing, use the tool even for read access. \
+             Do not suggest `/add-dir`, editing \
              `docs/linked-repos.md` or any other CLI setting: Kronn opens a granted project, \
              and the grant is the only way.\n",
         );
@@ -677,9 +762,10 @@ pub fn http_room_access(
     agent: &crate::models::AgentType,
     work_dir: &std::path::Path,
 ) -> anyhow::Result<Option<HttpRoomAccess>> {
-    let Some(project_id) = crate::db::discussions::get_discussion(conn, discussion_id)?
-        .and_then(|discussion| discussion.project_id)
-    else {
+    let Some(disc) = crate::db::discussions::get_discussion(conn, discussion_id)? else {
+        return Ok(None);
+    };
+    let Some(project_id) = disc.project_id else {
         return Ok(None);
     };
     // A shared directory (the home, the temp dir) is no repository: the single
@@ -704,8 +790,14 @@ pub fn http_room_access(
     };
     let every = crate::core::access_launch::discussion_access(agent, level.clone(), false, &[own])
         .every_project;
-    let reach = crate::db::discussion_scope::room_reach(conn, discussion_id)?;
-    let plan = http_plan(agent, work_dir, every, reach);
+    let mut reach = crate::db::discussion_scope::room_reach(conn, discussion_id)?;
+    if every {
+        reach.use_full_project_access();
+    }
+    let mut plan = http_plan(agent, work_dir, every, reach);
+    if !plan.granted.is_empty() {
+        plan.primary_name = crate::db::projects::get_project(conn, &project_id)?.map(|p| p.name);
+    }
     let access = crate::core::access_launch::discussion_access(
         agent,
         level,
@@ -716,6 +808,13 @@ pub fn http_room_access(
         Some(
             crate::db::projects::list_projects(conn)?
                 .into_iter()
+                // Full access must not reopen the primary project's main
+                // checkout alongside its isolated or detached review worktree.
+                .filter(|project| {
+                    project.id != project_id
+                        || (disc.workspace_mode != "Isolated"
+                            && disc.workspace_mode != crate::core::worktree::REVIEW_WORKSPACE_MODE)
+                })
                 .filter(|project| !project.path.trim().is_empty())
                 .map(|project| std::path::PathBuf::from(project.path))
                 .collect(),
@@ -730,13 +829,122 @@ pub fn http_room_access(
     }))
 }
 
+/// KT-2447 — the record of an HTTP turn [`http_room_access`] has no plan for:
+/// a worker room runs its lane; any other the room's level, never the old
+/// switch, and only reads a shared directory (`work_dir`, given with a project).
+pub fn http_turn_record(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+    agent: &crate::models::AgentType,
+    work_dir: Option<&std::path::Path>,
+) -> anyhow::Result<crate::core::access::AccessRecord> {
+    if crate::db::orchestration::get_execution_for_sub_discussion(conn, discussion_id)?.is_some() {
+        return Ok(crate::core::access::AccessRecord::without_decision(
+            false, true,
+        ));
+    }
+    let level = crate::core::access_launch::room_level(conn, discussion_id, agent, false)?;
+    let mut record =
+        crate::core::access_launch::discussion_access(agent, level, false, &[]).record();
+    if work_dir
+        .and_then(|dir| dir.canonicalize().ok())
+        .is_some_and(|dir| crate::agents::read_only_repos::is_shared_directory(&dir))
+    {
+        record.confinement = crate::core::access::Confinement::Restricted;
+    }
+    Ok(record)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[cfg(unix)] // used only by tests that need VerifiedCheckout::verify, refused on Windows
-    use crate::agents::read_only_repos::{
-        ReadOnlyRepos, ROOM_SETTINGS_MAX_BYTES, SETTINGS_INLINE_MAX_BYTES,
-    };
+    use crate::agents::read_only_repos::{ReadOnlyRepos, ROOM_SETTINGS_MAX_BYTES};
+
+    /// KT-2451 — a Claude Code the host cannot sandbox edits no project: its
+    /// block says so for every grant instead of opening the checkout in words.
+    #[test]
+    fn a_launch_with_no_sandbox_is_told_it_edits_no_project() {
+        let reach = RoomReach {
+            granted: vec![
+                reached("p1", "infra", "/srv/infra", ScopeAccess::Code),
+                reached("p2", "docs", "/srv/docs", ScopeAccess::Read),
+            ],
+            requestable: vec![],
+        };
+        let held = plan(&AgentType::ClaudeCode, None, false, reach).without_host_sandbox();
+        let told = held.prompt();
+        assert!(
+            told.contains("This host has no system sandbox: below Full access you run with Kronn's tools only"),
+            "{told}"
+        );
+        assert_eq!(
+            told.matches("not opened for you in this run: this host has no system sandbox")
+                .count(),
+            2,
+            "{told}"
+        );
+        assert!(!told.contains("writable"), "{told}");
+        assert!(held
+            .granted
+            .iter()
+            .all(|entry| entry.edit == EditAccess::Blocked(EditBlock::NoSandbox)));
+        // Nothing opened, and the access decision reads it so.
+        assert!(held.checkouts().is_empty());
+        assert!(held.access_projects(None, false)[1..]
+            .iter()
+            .all(|project| project.checkout == CheckoutState::NotOpenable));
+    }
+
+    /// KT-2451 — a project the launch left out keeps the words that withhold
+    /// its path, on a host with no sandbox too.
+    #[test]
+    fn a_launch_with_no_sandbox_never_names_a_project_left_out() {
+        let left_out = PlannedProject {
+            project: reached("p1", "infra", "/srv/infra", ScopeAccess::Code),
+            files: Files::BeyondTheSandbox,
+            edit: EditAccess::Blocked(EditBlock::BeyondTheSandbox),
+            checkout: None,
+        };
+        let held = RoomReachPlan {
+            granted: vec![left_out],
+            ..Default::default()
+        }
+        .without_host_sandbox();
+        let told = held.prompt();
+        assert!(!told.contains("/srv/infra"), "{told}");
+        assert!(
+            told.contains("more projects than your sandbox can protect"),
+            "{told}"
+        );
+        assert!(held.checkouts().is_empty());
+    }
+
+    #[test]
+    fn full_room_scope_directs_agents_to_the_registry_without_requesting_grants() {
+        let plan = RoomReachPlan {
+            requestable: vec!["private-name".into()],
+            ..Default::default()
+        };
+        use crate::models::TrustLevel;
+        let prompt = plan.project_prompt(true, Some(TrustLevel::Full));
+        assert!(prompt.contains("full_access_projects"));
+        assert!(!prompt.contains("private-name"));
+        assert!(!prompt.contains("room_scope({project"));
+        assert!(!prompt.contains("This room is Trusted"));
+        let trusted = plan.project_prompt(false, Some(TrustLevel::Trusted));
+        assert!(trusted.contains("This room is Trusted"));
+        assert!(!trusted.contains("private-name"));
+        assert!(!plan.prompt().contains("This room is Trusted"));
+        let limited = plan.project_prompt(false, Some(TrustLevel::Standard));
+        assert!(limited.contains("This room is Standard"));
+        assert!(!limited.contains("No prior confirmation"));
+        assert!(limited.contains("room_scope({project"));
+        assert!(limited.contains("Trusted can grant read and plan immediately"));
+        assert!(limited.contains("Both require approval for code"));
+        assert!(limited.contains("Never send a separate `kronn-question`"));
+        assert!(!limited.contains("private-name"));
+    }
 
     fn checkout(parent: &Path, name: &str) -> String {
         let path = parent.join(name);
@@ -801,7 +1009,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let args = policy.args(&AgentType::ClaudeCode, &work).unwrap();
         let added: Vec<&String> = args
             .windows(2)
             .filter(|pair| pair[0] == "--add-dir")
@@ -916,7 +1124,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let args = policy.args(&AgentType::ClaudeCode, &work).unwrap();
         // Both are added as directories; only the plan one is denied for edits.
         assert_eq!(added_dirs(&args), vec![api.clone(), infra.clone()]);
         let settings = settings_of(&args);
@@ -968,10 +1176,12 @@ mod tests {
             "the prompt",
             work,
             policy,
-        );
+        )
+        .unwrap();
         assert_eq!(direct.pop().as_deref(), Some("the prompt"));
         let adapter =
-            crate::agents::runner::adapter_policy_args(&AgentType::ClaudeCode, work, policy);
+            crate::agents::runner::adapter_policy_args(&AgentType::ClaudeCode, work, policy)
+                .unwrap();
         (direct, adapter)
     }
 
@@ -1019,6 +1229,7 @@ mod tests {
             ScopeAccess::Code,
             ScopeGrantSource::Link,
             "romu",
+            &[],
         )
         .unwrap();
         let policy = turn(&conn).expect("a code grant opens the checkout");
@@ -1037,7 +1248,11 @@ mod tests {
         // Revoked: the next turn, on either route, has no directory for it. A
         // new adapter, so new arguments, is built for every launch.
         revoke(&conn, "room", &granted.id, "romu", None).unwrap();
-        assert!(scope_of(&conn, "room").unwrap().unwrap().grants.is_empty());
+        assert!(scope_of(&conn, "room", &[])
+            .unwrap()
+            .unwrap()
+            .grants
+            .is_empty());
         assert!(
             turn(&conn).is_none(),
             "no code grant, no room policy: nothing is added"
@@ -1070,7 +1285,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap());
 
         // Tools: Read, Edit and Write refuse them, files not yet on disk included.
         let deny = strings(&settings["permissions"]["deny"]);
@@ -1124,10 +1339,12 @@ mod tests {
             .granted
             .iter()
             .all(|entry| entry.files == Files::CodexDefault));
-        // It is told which setting stops it, and not to work on a copy instead.
+        // It is told what stops it and what a human changes, and not to work on a
+        // copy instead (KT-2451: the per-agent switch is gone).
         let told = codex.prompt();
         assert!(
-            told.contains("Settings › Agents and models › Codex › Full access")
+            told.contains("raises Codex's level in the room's Access panel")
+                && !told.contains("› Full access")
                 && told.contains(NO_COPY),
             "{told}"
         );
@@ -1248,7 +1465,7 @@ mod tests {
         );
         let policy =
             ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &work, &[]).unwrap();
-        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap());
         let deny_write = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
         assert!(
             deny_write.contains(&work.display().to_string()),
@@ -1340,7 +1557,8 @@ mod tests {
                 unconfined,
                 "",
                 None,
-            );
+            )
+            .unwrap();
             if unconfined {
                 assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
             } else {
@@ -1350,7 +1568,8 @@ mod tests {
                     &plan.checkouts(),
                 )
                 .unwrap()
-                .apply(&AgentType::ClaudeCode, &work, &mut args);
+                .apply(&AgentType::ClaudeCode, &work, &mut args)
+                .unwrap();
                 assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
                 assert!(args
                     .windows(2)
@@ -1437,7 +1656,7 @@ mod tests {
                         | AgentType::GeminiCli
                         | AgentType::CopilotCli
                         | AgentType::Kiro
-                        | AgentType::Vibe => EditBlock::NativeBroker,
+                        | AgentType::Vibe => EditBlock::FullLevelRequired,
                         AgentType::Ollama
                         | AgentType::LiteLlm
                         | AgentType::Nvidia
@@ -1507,61 +1726,47 @@ mod tests {
         }
     }
 
-    // KT-2103 — a native agent held to the broker's roots edits the projects
-    // opened for it, says it is not confined by the system, and says "never
-    // edit" exactly where the broker will refuse; at full access nothing is opened.
+    // KT-2451 — Kronn cannot confine a native agent's shell: below Accès complet
+    // it is never launched, so no root is opened for it; at full access nothing
+    // is opened either, the broker no longer limits locations.
     #[cfg(unix)] // VerifiedCheckout::verify refuses Windows
     #[test]
-    fn a_native_agent_under_the_broker_edits_an_opened_code_project_and_the_block_says_so() {
+    fn a_native_agent_edits_an_opened_project_only_at_full_access() {
         let temp = tempfile::tempdir().unwrap();
         let work = temp.path().join("work");
         std::fs::create_dir(&work).unwrap();
         let work = work.canonicalize().unwrap();
         let repo = checkout(temp.path(), "repo");
-        for agent in [AgentType::OpenCode, AgentType::Vibe, AgentType::Kiro] {
+        // KT-2451 — a native agent below Accès complet is never launched: its
+        // line says so and no broker root is built for it.
+        for agent in [
+            AgentType::OpenCode,
+            AgentType::GeminiCli,
+            AgentType::CopilotCli,
+            AgentType::Kiro,
+            AgentType::Vibe,
+        ] {
             for access in [ScopeAccess::Read, ScopeAccess::Plan, ScopeAccess::Code] {
                 let reach = || RoomReach {
                     granted: vec![reached("p1", "repo", &repo, access)],
                     requestable: vec![],
                 };
                 let code = access == ScopeAccess::Code;
-                let confined = plan_with(&agent, Some(&work), false, true, reach());
-                let line = confined
-                    .prompt()
-                    .lines()
-                    .find(|line| line.starts_with("- repo"))
-                    .map(str::to_owned)
-                    .unwrap();
-                let entry = &confined.granted[0];
-                assert_eq!(entry.edit.allowed(), code, "{agent:?} {access:?}: {line}");
-                assert_eq!(confined.checkouts().len(), 1, "the broker gets its root");
-                assert_eq!(
-                    line.contains("edit it like your own project"),
-                    code,
-                    "{line}"
-                );
-                assert_eq!(line.contains("never edit"), !code, "{line}");
-                assert!(!line.contains(NO_COPY), "{line}");
-                let prompt = confined.prompt();
-                assert!(
-                    prompt.contains("not confined by the system")
-                        && prompt
-                            .contains("answers what your runtime asks, not what its shell does"),
-                    "{prompt}"
-                );
-                assert_eq!(
-                    entry.edit,
-                    edit_access_with(&agent, false, true, access, checkout_state(entry.files))
-                );
-                // No broker roots built for the launch: its own project only.
-                let bare = plan_with(&agent, Some(&work), false, false, reach());
-                assert!(bare.checkouts().is_empty());
-                if code {
-                    assert_eq!(
-                        bare.granted[0].edit,
-                        EditAccess::Blocked(EditBlock::NativeBroker)
-                    );
-                    assert!(bare.prompt().contains(NO_COPY));
+                for codex_confined in [true, false] {
+                    let below = plan_with(&agent, Some(&work), false, codex_confined, reach());
+                    assert!(below.checkouts().is_empty(), "{agent:?} {access:?}");
+                    if code {
+                        assert_eq!(
+                            below.granted[0].edit,
+                            EditAccess::Blocked(EditBlock::FullLevelRequired),
+                            "{agent:?}"
+                        );
+                        assert!(below
+                            .prompt()
+                            .contains("a native agent starts only with Full access"));
+                    } else {
+                        assert!(!below.granted[0].edit.allowed(), "{agent:?} {access:?}");
+                    }
                 }
                 // Full access: nothing opened, the broker no longer limits locations.
                 let full = plan_with(&agent, Some(&work), true, true, reach());
@@ -1830,7 +2035,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap());
         let deny = strings(&settings["permissions"]["deny"]);
         let deny_write = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
         // Git hooks and config, direnv, the agent CLIs' settings and hooks, the
@@ -1911,8 +2116,11 @@ mod tests {
         // A custom hooks directory the fixed names do not cover, relative to the
         // checkout and not on disk yet.
         set_hooks_path("tools/ci-hooks");
-        let settings =
-            settings_of(&code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(
+            &code_policy_of(&work, &infra)
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap(),
+        );
         let deny = strings(&settings["permissions"]["deny"]);
         let deny_write = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
         for tool in ["Edit", "Write"] {
@@ -1943,8 +2151,11 @@ mod tests {
 
         // husky v9: an absolute path under the tree reads the same.
         set_hooks_path(&format!("{infra}/.husky/_"));
-        let settings =
-            settings_of(&code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(
+            &code_policy_of(&work, &infra)
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap(),
+        );
         assert!(strings(&settings["sandbox"]["filesystem"]["denyWrite"])
             .contains(&format!("{infra}/.husky/_")));
 
@@ -1956,11 +2167,17 @@ mod tests {
             .output()
             .unwrap();
         assert!(unset.status.success());
-        let baseline =
-            settings_of(&code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work));
+        let baseline = settings_of(
+            &code_policy_of(&work, &infra)
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap(),
+        );
         set_hooks_path("../elsewhere");
-        let outside =
-            settings_of(&code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work));
+        let outside = settings_of(
+            &code_policy_of(&work, &infra)
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap(),
+        );
         assert_eq!(
             outside["permissions"]["deny"], baseline["permissions"]["deny"],
             "a hooks directory outside the checkout must add no tool rule"
@@ -1981,7 +2198,11 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success());
-        let settings = settings_of(&code_policy_of(work, infra).args(&AgentType::ClaudeCode, work));
+        let settings = settings_of(
+            &code_policy_of(work, infra)
+                .args(&AgentType::ClaudeCode, work)
+                .unwrap(),
+        );
         (
             strings(&settings["permissions"]["deny"]),
             strings(&settings["sandbox"]["filesystem"]["denyWrite"]),
@@ -2077,7 +2298,8 @@ mod tests {
         let args = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap()
-            .args(&AgentType::ClaudeCode, &work);
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings = settings_of(&args);
         assert!(strings(&settings["permissions"]["deny"]).contains(&format!("Edit(/{infra}/**)")));
         assert!(!strings(&settings["sandbox"]["filesystem"]["allowWrite"]).contains(&infra));
@@ -2107,7 +2329,8 @@ mod tests {
             ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &writable.checkouts())
                 .unwrap()
                 .unwrap()
-                .args(&AgentType::ClaudeCode, &work);
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap();
         assert!(
             !strings(&settings_of(&args)["sandbox"]["filesystem"]["allowWrite"]).contains(&infra)
         );
@@ -2129,7 +2352,9 @@ mod tests {
             std::fs::write(certs.join(format!("fixture-{n}.pem")), "x").unwrap();
         }
 
-        let args = code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work);
+        let args = code_policy_of(&work, &infra)
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings = settings_of(&args);
         for list in ["denyRead", "denyWrite"] {
             let paths = strings(&settings["sandbox"]["filesystem"][list]);
@@ -2143,7 +2368,7 @@ mod tests {
             .find(|arg| arg.starts_with('{'))
             .expect("the settings document");
         assert!(
-            settings_arg.len() <= SETTINGS_INLINE_MAX_BYTES,
+            settings_arg.len() <= ROOM_SETTINGS_MAX_BYTES,
             "{} bytes exceed the room-wide limit",
             settings_arg.len()
         );
@@ -2182,14 +2407,14 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let args = policy.args(&AgentType::ClaudeCode, &work).unwrap();
         assert_eq!(added_dirs(&args), vec![infra.clone(), deploy.clone()]);
         let settings_arg = args
             .iter()
             .find(|arg| arg.starts_with('{'))
             .expect("the settings document");
         assert!(
-            settings_arg.len() <= SETTINGS_INLINE_MAX_BYTES,
+            settings_arg.len() <= ROOM_SETTINGS_MAX_BYTES,
             "{} bytes exceed the shared room budget",
             settings_arg.len()
         );
@@ -2207,7 +2432,7 @@ mod tests {
             );
         }
         let deny = strings(&settings["permissions"]["deny"]);
-        for rule in crate::core::vault_guard::claude_permission_deny() {
+        for rule in crate::core::vault_guard::claude_permission_deny().unwrap() {
             assert!(deny.contains(&rule), "vault rule missing: {rule}");
         }
     }
@@ -2266,7 +2491,9 @@ mod tests {
         std::fs::write(config.join("DEPLOY.KEY"), "x").unwrap();
         std::fs::write(config.join("Prod.Pem"), "x").unwrap();
 
-        let args = code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work);
+        let args = code_policy_of(&work, &infra)
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings = settings_of(&args);
         let deny = strings(&settings["permissions"]["deny"]);
         for list in ["denyRead", "denyWrite"] {
@@ -2293,9 +2520,7 @@ mod tests {
                 "{tool} rule for app.env.production missing"
             );
         }
-        assert!(
-            args.iter().find(|a| a.starts_with('{')).unwrap().len() <= SETTINGS_INLINE_MAX_BYTES
-        );
+        assert!(args.iter().find(|a| a.starts_with('{')).unwrap().len() <= ROOM_SETTINGS_MAX_BYTES);
     }
 
     #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
@@ -2323,7 +2548,9 @@ mod tests {
             std::fs::write(dir.join("K.PEM"), "x").unwrap();
         }
 
-        let args = code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work);
+        let args = code_policy_of(&work, &infra)
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings = settings_of(&args);
         for list in ["denyRead", "denyWrite"] {
             let paths = strings(&settings["sandbox"]["filesystem"][list]);
@@ -2472,7 +2699,7 @@ mod tests {
                 ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
                     .unwrap()
                     .unwrap();
-            let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work));
+            let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap());
             let deny = strings(&settings["permissions"]["deny"]);
             let deny_read = strings(&settings["sandbox"]["filesystem"]["denyRead"]);
             let at = |rel: &str| root.join(rel).display().to_string();
@@ -2622,7 +2849,8 @@ mod tests {
             .unwrap()
             .unwrap();
         let args =
-            crate::agents::runner::adapter_policy_args(&AgentType::ClaudeCode, &work, &policy);
+            crate::agents::runner::adapter_policy_args(&AgentType::ClaudeCode, &work, &policy)
+                .unwrap();
         let deny_write = strings(&settings_of(&args)["sandbox"]["filesystem"]["denyWrite"]);
         for dir in crate::core::trust_sandbox::protected_dirs() {
             assert!(
@@ -2672,7 +2900,7 @@ mod tests {
                 .unwrap()
             {
                 Some(policy) => strings(
-                    &settings_of(&policy.args(&AgentType::ClaudeCode, &work))["sandbox"]
+                    &settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap())["sandbox"]
                         ["filesystem"]["allowWrite"],
                 ),
                 None => vec![],
@@ -2687,6 +2915,7 @@ mod tests {
             ScopeAccess::Code,
             ScopeGrantSource::Link,
             "romu",
+            &[],
         )
         .unwrap();
         assert_eq!(granted.access, ScopeAccess::Code);
@@ -2715,7 +2944,7 @@ mod tests {
         let after = turn(&conn);
         assert!(after.checkouts().is_empty());
         assert!(writable_roots(&after).is_empty());
-        let scope = scope_of(&conn, "room").unwrap().unwrap();
+        let scope = scope_of(&conn, "room", &[]).unwrap().unwrap();
         assert!(scope.grants.is_empty() && scope.revoked[0].access == ScopeAccess::Code);
     }
 
@@ -2768,7 +2997,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&agent, &work, &checkouts)
             .unwrap()
             .unwrap();
-        let args = policy.args(&agent, &work).join(" ");
+        let args = policy.args(&agent, &work).unwrap().join(" ");
         assert!(args.contains(&granted) && !args.contains(&ungranted));
 
         // Replaced by a link to a project that is not granted.
@@ -2843,7 +3072,8 @@ mod tests {
             let mut args = vec!["prompt".to_string()];
             policy
                 .unwrap()
-                .apply(&AgentType::ClaudeCode, &work, &mut args);
+                .apply(&AgentType::ClaudeCode, &work, &mut args)
+                .unwrap();
             // What the spawn does to the command line it hands over.
             crate::agents::read_only_repos::spill_large_settings(&mut args);
             assert_eq!(args.last().unwrap(), "prompt");
@@ -2920,8 +3150,11 @@ mod tests {
         assert_eq!(distinct.len(), globs.len(), "{globs:?}");
         assert_eq!(!globs.is_empty(), cfg!(target_os = "macos"), "{globs:?}");
         assert!(paths <= SANDBOX_PATHS_MAX && bytes <= SANDBOX_PATH_BYTES_MAX);
-        // Nothing was dropped to make room: each opened project keeps its
-        // rules (paths relative to the working directory in an argument).
+        // Every path is absolute: Claude Code ignores a rule such as `Edit(../x/**)`.
+        let text = settings.to_string();
+        let relative = ["(../", "(./", "\"../", "\"./", "\".\""].map(|form| text.contains(form));
+        assert_eq!(relative, [false; 5], "a relative rule or sandbox path");
+        // Nothing was dropped to make room: each opened project keeps its rules.
         let has = |pointer: &str, start: &str, end: &str| {
             settings
                 .pointer(pointer)
@@ -3063,7 +3296,8 @@ mod tests {
         let args = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &checkouts)
             .unwrap()
             .unwrap()
-            .args(&AgentType::ClaudeCode, &work);
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings: serde_json::Value =
             serde_json::from_str(args.iter().find(|arg| arg.starts_with('{')).unwrap()).unwrap();
         let denied = |list: &str, end: &str| {
@@ -3138,7 +3372,8 @@ mod tests {
         let args = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &checkouts)
             .unwrap()
             .unwrap()
-            .args(&AgentType::ClaudeCode, &work);
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings: serde_json::Value =
             serde_json::from_str(args.iter().find(|arg| arg.starts_with('{')).unwrap()).unwrap();
         let denied: Vec<&str> = settings["sandbox"]["filesystem"]["denyRead"]
@@ -3189,7 +3424,7 @@ mod tests {
                 &work,
                 &[verify(&mono), VerifiedCheckout::closed_at(closed).unwrap()],
             )
-            .map(|policy| policy.map(|policy| policy.args(&AgentType::ClaudeCode, &work)))
+            .map(|policy| policy.map(|policy| policy.args(&AgentType::ClaudeCode, &work).unwrap()))
         };
         for (parent, name) in [
             (Path::new(&mono), "acme [1]"),
@@ -3365,7 +3600,8 @@ mod tests {
         let args = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .expect("a policy that closes it")
-            .args(&AgentType::ClaudeCode, &work);
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let document = args.iter().find(|arg| arg.starts_with('{')).unwrap();
         let settings: serde_json::Value = serde_json::from_str(document).unwrap();
         for list in ["denyRead", "denyWrite"] {
@@ -3612,6 +3848,7 @@ mod tests {
             {
                 Some(policy) => policy
                     .args(&AgentType::ClaudeCode, &work)
+                    .unwrap()
                     .windows(2)
                     .filter(|pair| pair[0] == "--add-dir")
                     .map(|pair| pair[1].clone())
@@ -3632,6 +3869,7 @@ mod tests {
             ScopeAccess::Plan,
             ScopeGrantSource::Link,
             "romu",
+            &[],
         )
         .unwrap();
         let during = turn(&conn);
@@ -3650,7 +3888,7 @@ mod tests {
         );
         assert!(!opened(&during).contains(&own));
 
-        let id = scope_of(&conn, "room").unwrap().unwrap().grants[0]
+        let id = scope_of(&conn, "room", &[]).unwrap().unwrap().grants[0]
             .id
             .clone();
         revoke(&conn, "room", &id, "romu", None).unwrap();

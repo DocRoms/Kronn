@@ -159,6 +159,17 @@ async fn cli_task_worker_context(
     if runner::is_http_chat_agent(agent_type) {
         return Ok(None);
     }
+    task_worker_context(state, discussion_id, agent_type, dispatch_job_id).await
+}
+
+/// The worker launch a dispatch is, whatever its agent. KT-2118 — an HTTP
+/// worker's is recorded too.
+async fn task_worker_context(
+    state: &AppState,
+    discussion_id: &str,
+    agent_type: &AgentType,
+    dispatch_job_id: Option<&str>,
+) -> anyhow::Result<Option<runner::TaskWorkerBridgeContext>> {
     // Whether THIS dispatch is a worker launch, never whether the room happens
     // to host one. The two were conflated, and the room answered for every turn
     // taken in it: open the child room of a delegated task, ask the worker a
@@ -195,8 +206,13 @@ async fn cli_task_worker_context(
         return Ok(None);
     };
 
+    // KT-2118 — an HTTP worker is a `discussion_agent`, a CLI one an `agent`.
+    let kind = match runner::is_http_chat_agent(agent_type) {
+        true => MessageTargetKind::DiscussionAgent,
+        false => MessageTargetKind::Agent,
+    };
     anyhow::ensure!(
-        execution.worker_target_kind == Some(MessageTargetKind::Agent),
+        execution.worker_target_kind == Some(kind),
         "task dispatch is not owned by a launched discussion agent"
     );
     anyhow::ensure!(
@@ -238,6 +254,7 @@ async fn cli_task_worker_context(
 /// this backend's instance. A failure to record never fails the launch.
 async fn record_task_worker_launch(state: &AppState, worker: &runner::TaskWorkerBridgeContext) {
     let (dispatch, execution) = (worker.dispatch_job_id.clone(), worker.execution_id.clone());
+    let agent_type = worker.agent_type.clone();
     let recorded = state
         .db
         .with_conn(move |conn| {
@@ -246,6 +263,7 @@ async fn record_task_worker_launch(state: &AppState, worker: &runner::TaskWorker
                 &dispatch,
                 &execution,
                 crate::core::dispatch_reaper::instance_id(),
+                &agent_type,
             )
         })
         .await;
@@ -494,6 +512,7 @@ mod native_http_tools_scope_tests {
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: Default::default(),
                         model: None,
                         lint_report: None,
@@ -936,13 +955,47 @@ pub(super) fn tool_finished_log(tool: &str) -> String {
     format!("✓ {}", crate::agents::activity::category_of(tool).as_str())
 }
 
+/// Carry timing alongside the redacted body, including when two calls
+/// have exactly the same arguments and status.
+#[derive(Debug, PartialEq)]
+pub(super) struct ToolTranscript {
+    body: String,
+    duration_ms: Option<u64>,
+}
+
+impl From<String> for ToolTranscript {
+    fn from(body: String) -> Self {
+        Self {
+            body,
+            duration_ms: None,
+        }
+    }
+}
+
+fn http_tool_calls(
+    lines: &[String],
+    inputs: &crate::agents::tools::HttpToolInputs,
+) -> Vec<ToolTranscript> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, body)| body.starts_with("[kronn-internal:"))
+        .map(|(index, body)| ToolTranscript {
+            duration_ms: index
+                .checked_sub(1)
+                .and_then(|i| runner::http_tool_duration(&lines[i], body)),
+            body: inputs.discussion_line(index, body),
+        })
+        .collect()
+}
+
 /// Merge observed native tool metadata into the transcript buckets. Partial
 /// updates correlate by call id; missing arguments/status stay explicitly
 /// unknown. Detailed records replace legacy entries for the same tool name.
 pub(super) fn lift_acp_tool_calls(
     stderr_lines: &[String],
-    kronn_tool_calls: &mut Vec<String>,
-    native_tool_calls: &mut Vec<String>,
+    kronn_tool_calls: &mut Vec<ToolTranscript>,
+    native_tool_calls: &mut Vec<ToolTranscript>,
 ) {
     let traces = crate::agents::tool_trace::collect(stderr_lines);
     let names: std::collections::BTreeSet<&str> = traces
@@ -954,13 +1007,17 @@ pub(super) fn lift_acp_tool_calls(
     kronn_tool_calls.retain(|record| {
         !names.iter().any(|name| {
             name.strip_prefix("mcp__kronn-internal__")
-                .is_some_and(|name| record.starts_with(&format!("[kronn-internal: {name}(")))
+                .is_some_and(|name| {
+                    record
+                        .body
+                        .starts_with(&format!("[kronn-internal: {name}("))
+                })
         })
     });
     native_tool_calls.retain(|record| {
         !names
             .iter()
-            .any(|name| record.starts_with(&format!("[agent-native: {name}(")))
+            .any(|name| record.body.starts_with(&format!("[agent-native: {name}(")))
     });
     for name in stderr_lines
         .iter()
@@ -970,8 +1027,8 @@ pub(super) fn lift_acp_tool_calls(
         .filter(|name| !names.contains(name))
     {
         match classify_tool_call(name, "") {
-            ToolRecord::Kronn(record) => kronn_tool_calls.push(record),
-            ToolRecord::Native(record) => native_tool_calls.push(record),
+            ToolRecord::Kronn(record) => kronn_tool_calls.push(record.into()),
+            ToolRecord::Native(record) => native_tool_calls.push(record.into()),
         }
     }
     for trace in traces {
@@ -982,7 +1039,10 @@ pub(super) fn lift_acp_tool_calls(
             Some(name) => (&mut *kronn_tool_calls, format!("kronn-internal: {name}")),
             None => (&mut *native_tool_calls, format!("agent-native: {name}")),
         };
-        bucket.push(format!("[{name}(status={state}; {args})]"));
+        bucket.push(ToolTranscript {
+            body: format!("[{name}(status={state}; {args})]"),
+            duration_ms: trace.duration_ms,
+        });
     }
 }
 
@@ -1007,45 +1067,7 @@ pub(super) fn classify_tool_call(tool: &str, input: &str) -> ToolRecord {
     }
 }
 
-/// Broadcast a batch state that was already persisted by the caller.
-///
-/// Durable dispatch settlement updates the dispatch job and its parent batch
-/// counters in one transaction. Keeping the broadcast separate lets that path
-/// notify the UI after commit without incrementing the counters a second time.
-pub fn broadcast_batch_progress(state: &AppState, disc_id: &str, updated_run: &WorkflowRun) {
-    let is_final = matches!(
-        updated_run.status,
-        RunStatus::Success | RunStatus::Partial | RunStatus::Failed
-    );
-    let event = if is_final {
-        WsMessage::BatchRunFinished {
-            run_id: updated_run.id.clone(),
-            discussion_id: disc_id.to_string(),
-            batch_name: updated_run.batch_name.clone(),
-            batch_total: updated_run.batch_total,
-            batch_completed: updated_run.batch_completed,
-            batch_failed: updated_run.batch_failed,
-        }
-    } else {
-        WsMessage::BatchRunProgress {
-            run_id: updated_run.id.clone(),
-            discussion_id: disc_id.to_string(),
-            batch_total: updated_run.batch_total,
-            batch_completed: updated_run.batch_completed,
-            batch_failed: updated_run.batch_failed,
-        }
-    };
-    let _ = state.ws_broadcast.send(event);
-    if is_final {
-        tracing::info!(
-            "Batch run {} finished: {}/{} ok, {} failed",
-            updated_run.id,
-            updated_run.batch_completed,
-            updated_run.batch_total,
-            updated_run.batch_failed
-        );
-    }
-}
+pub use crate::workflows::batch_step::broadcast_batch_progress;
 
 /// What one stream-json line says about the run's progress (the CLI
 /// transport's counterpart of the ACP host's events).
@@ -1909,7 +1931,7 @@ fn agent_start_error_content(
     error: &str,
     retry_dispatch_id: Option<&str>,
 ) -> Option<String> {
-    let backend = format!("{agent_type:?}");
+    let backend = crate::agents::runner::agent_settings_label(agent_type);
     let status = agent_http_status(error);
     // A LiteLLM refusal that names the model — 404, or a 401/403 from the
     // proxy's own allow-list — is a verdict on the model, not on the request.
@@ -2033,6 +2055,7 @@ async fn persist_start_refusal(
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Failure,
         model: None,
         lint_report: None,
@@ -3788,6 +3811,26 @@ pub(super) async fn make_agent_stream_inner(
             return Sse::new(prepend_initial_event(stream, initial_event.take()));
         }
     };
+    // KT-2118 — release, the launch hold and boot read an HTTP worker's launch
+    // too; a lineage that does not match is no launch to record.
+    let http_task_worker = if runner::is_http_chat_agent(&agent_type) {
+        task_worker_context(
+            &state,
+            &discussion_id,
+            &agent_type,
+            dispatch_job_id.as_deref(),
+        )
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                discussion_id,
+                "HTTP task worker launch not recorded: {error}"
+            );
+            None
+        })
+    } else {
+        None
+    };
     let cli_room_agent_context = if cli_task_worker_context.is_some() {
         None
     } else {
@@ -4005,6 +4048,7 @@ pub(super) async fn make_agent_stream_inner(
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: crate::models::MessageKind::Failure,
                         model: None,
                         lint_report: None,
@@ -4066,6 +4110,7 @@ pub(super) async fn make_agent_stream_inner(
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
+                    access: None,
                     kind: crate::models::MessageKind::Failure,
                     model: None,
                     lint_report: None,
@@ -4586,23 +4631,29 @@ pub(super) async fn make_agent_stream_inner(
     let native_agent = runner::requires_explicit_full_access(&agent_type);
     let native_enabled = crate::core::config::saved_native_enabled(&agent_type);
     let mut access_level = None;
-    let mut level_unread = false;
+    let mut level_refusal = None;
     if (native_agent
         || matches!(
             agent_type,
             crate::models::AgentType::ClaudeCode | crate::models::AgentType::Codex
         ))
-        && !tool_free_judge
         && cli_task_worker_context.is_none()
-        && disc.project_id.is_some()
+        // KT-2451 — OpenCode starts only at Accès complet: every turn reads its level.
+        && (runner::runs_only_at_full_access(&agent_type)
+            || (!tool_free_judge && disc.project_id.is_some()))
     {
         let work_dir = runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path)
             .ok()
             .and_then(|dir| dir.canonicalize().ok());
-        let own_overlaps = work_dir
-            .as_deref()
-            .is_none_or(crate::agents::read_only_repos::overlaps_protected_dir);
-        if !own_overlaps {
+        // A project-less room's own folder is not a project folder.
+        let own_overlaps = disc.project_id.is_some()
+            && work_dir
+                .as_deref()
+                .is_none_or(crate::agents::read_only_repos::overlaps_protected_dir);
+        // A work dir that does not resolve opens nothing: the runner refuses it.
+        if own_overlaps && work_dir.is_some() {
+            level_refusal = Some(super::start_refusal::LevelRefusal::OverKronnData);
+        } else if !own_overlaps {
             // A native agent's switch is its enable: it never lifts its level.
             let (did, agent, switch_on) = (
                 discussion_id.clone(),
@@ -4618,16 +4669,16 @@ pub(super) async fn make_agent_stream_inner(
             {
                 Ok(level) => access_level = Some(level),
                 Err(error) => {
-                    level_unread = true;
+                    level_refusal = Some(super::start_refusal::LevelRefusal::Unread);
                     tracing::warn!(
                         discussion_id,
-                        "Unable to read the access level; the launch is held at Standard: {error}"
+                        "Unable to read the access level; the turn is refused: {error}"
                     )
                 }
             }
         }
     }
-    let own_confinement = access_level.as_ref().map(|level| {
+    let own_access = access_level.as_ref().map(|level| {
         let own = crate::core::access::ProjectInput {
             project_id: disc.project_id.clone(),
             kind: crate::core::access::ProjectKind::Own,
@@ -4640,13 +4691,14 @@ pub(super) async fn make_agent_stream_inner(
             native_enabled,
             &[own],
         )
-        .confinement
     });
+    let own_confinement = own_access.as_ref().map(|access| access.confinement);
+    let mut scope_access = own_access;
     // A project-less room has no checkout to confine, but its level still decides
-    // whether the switch lifts it; a work dir over Kronn's data never is lifted.
+    // whether the switch lifts it; a project room's work dir that does not resolve
+    // never is lifted.
     let mut levelless_full = None;
     if own_confinement.is_none()
-        && !level_unread
         && !tool_free_judge
         && cli_task_worker_context.is_none()
         && matches!(
@@ -4658,28 +4710,63 @@ pub(super) async fn make_agent_stream_inner(
             false
         } else {
             let (did, agent) = (discussion_id.clone(), agent_type.clone());
-            state
+            match state
                 .db
                 .with_read_conn(move |conn| {
                     crate::core::access_launch::room_level(conn, &did, &agent, full_access)
                 })
                 .await
-                .map(|level| level.0 == crate::models::TrustLevel::Full)
-                .unwrap_or_else(|error| {
+            {
+                Ok(level) => level.0 == crate::models::TrustLevel::Full,
+                Err(error) => {
+                    level_refusal = Some(super::start_refusal::LevelRefusal::Unread);
                     tracing::warn!(
                         discussion_id,
-                        "Unable to read the access level; the launch is held at Standard: {error}"
+                        "Unable to read the access level; the turn is refused: {error}"
                     );
                     false
-                })
+                }
+            }
         });
     }
-    // No decision: a failed read is Standard, and a native agent's switch is only
-    // its enable, never Accès complet.
+    // KT-2451 — no launch at a level nobody decided: the room reads why.
+    if let Some(refusal) = level_refusal {
+        let content = super::start_refusal::level_refusal_card(
+            refusal,
+            &disc.language,
+            disc_tier,
+            dispatch_job_id.as_deref(),
+        );
+        super::start_refusal::record_refusal_card(
+            &state,
+            super::start_refusal::RefusedStart {
+                discussion_id: &discussion_id,
+                agent_type: &agent_type,
+                model: disc_model.clone(),
+                tier: disc_tier,
+                dispatch_id: dispatch_job_id.as_deref(),
+                tracked_dispatch,
+                reply_to: dispatch_trigger_message_id.clone(),
+            },
+            content,
+        )
+        .await;
+        finish_tracked_preflight(&mut completion_tx, refusal.diagnostic());
+        let summary = refusal.summary(&disc.language);
+        let stream: SseStream = Box::pin(futures::stream::once(async move {
+            Ok::<_, Infallible>(
+                Event::default()
+                    .event("error")
+                    .data(serde_json::json!({ "error": summary }).to_string()),
+            )
+        }));
+        return Sse::new(prepend_initial_event(stream, initial_event.take()));
+    }
+    // No decision: a native agent's switch is only its enable, never Accès complet.
     let full_access = match (own_confinement, levelless_full) {
         (Some(confinement), _) => crate::agents::room_reach::launch_flags(confinement).0,
         (None, Some(lifted)) => lifted,
-        (None, None) if level_unread || native_agent => false,
+        (None, None) if native_agent => false,
         (None, None) => full_access,
     };
     // Kronn's Codex profile, or a native agent held to the broker's roots.
@@ -4707,15 +4794,17 @@ pub(super) async fn make_agent_stream_inner(
                         );
                         None
                     })
-                    .map(|room| room.plan)
             }
             Err(_) => None,
         }
     } else {
         None
     };
-    let room_reach_plan = if let Some(plan) = http_room_plan {
-        plan
+    // An HTTP agent has no CLI decision: its turn runs with its plan's access.
+    let http_access = http_room_plan.as_ref().map(|room| room.access.clone());
+    let room_reach_plan = if let Some(room) = http_room_plan {
+        scope_access = Some(room.access);
+        room.plan
     } else if tool_free_judge || cli_task_worker_context.is_some() || disc.project_id.is_none() {
         crate::agents::room_reach::RoomReachPlan::default()
     } else {
@@ -4725,19 +4814,31 @@ pub(super) async fn make_agent_stream_inner(
             .with_read_conn(move |conn| crate::db::discussion_scope::room_reach(conn, &did))
             .await
         {
-            Ok(reach) => {
+            Ok(mut reach) => {
+                if scope_access.as_ref().is_some_and(|a| a.every_project) {
+                    reach.use_full_project_access();
+                }
                 let work_dir =
                     runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path).ok();
                 // The block states what the process really runs with (KT-2102);
                 // the launch below still receives the stored switch.
-                crate::agents::room_reach::plan_as_launched_with(
+                let plan = crate::agents::room_reach::plan_as_launched_with(
                     &agent_type,
                     work_dir.as_deref(),
                     full_access,
                     crate::core::env::is_docker(),
                     codex_confined,
                     reach,
-                )
+                );
+                // KT-2451 — a restricted Claude Code opens no granted checkout: the
+                // launch keeps the Restricted rules and its block says so.
+                if agent_type == crate::models::AgentType::ClaudeCode
+                    && own_confinement == Some(crate::core::access::Confinement::Restricted)
+                {
+                    plan.without_host_sandbox()
+                } else {
+                    plan
+                }
             }
             Err(error) => {
                 tracing::warn!(
@@ -4748,7 +4849,7 @@ pub(super) async fn make_agent_stream_inner(
             }
         }
     };
-    let room_scope_prompt = room_reach_plan.prompt();
+    let room_scope_prompt = room_reach_plan.prompt_for_access(scope_access.as_ref());
     let room_checkouts = room_reach_plan.checkouts();
     let mut room_access = access_level.map(|level| {
         crate::core::access_launch::discussion_access(
@@ -4788,14 +4889,29 @@ pub(super) async fn make_agent_stream_inner(
     }
 
     // KT-2103 — what this turn runs with, stored on its reply.
-    let access_record = serde_json::to_string(&match room_access.as_ref() {
-        Some(access) => access.record(),
-        None => crate::core::access::AccessRecord::without_decision(
+    let turn_access = room_access.as_ref().or(http_access.as_ref());
+    let turn_record = match turn_access {
+        Some(access) => Some(access.record()),
+        // KT-2447 — an HTTP launch never reads the old switch: an unread level records none.
+        None if runner::is_http_chat_agent(&agent_type) => {
+            let (did, agent) = (discussion_id.clone(), agent_type.clone());
+            let dir = disc.project_id.as_ref().and_then(|_| {
+                runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path).ok()
+            });
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::agents::room_reach::http_turn_record(conn, &did, &agent, dir.as_deref())
+                })
+                .await
+                .inspect_err(|error| tracing::warn!(discussion_id, "turn access unread: {error}"))
+                .ok()
+        }
+        None => Some(crate::core::access::AccessRecord::without_decision(
             full_access,
             cli_task_worker_context.is_some(),
-        ),
-    })
-    .ok();
+        )),
+    };
 
     // Estimate extra_context size so build_agent_prompt can respect the agent's budget.
     // This mirrors what runner::start_agent_with_config will build.
@@ -5056,9 +5172,10 @@ pub(super) async fn make_agent_stream_inner(
         super::start_refusal::unreachable_endpoint(&agent_type, external_endpoint, &http_endpoints)
             .await
     {
-        let label = external_http_runtime
-            .as_ref()
-            .map_or_else(|| format!("{agent_type:?}"), |r| r.display_name.clone());
+        let label = external_http_runtime.as_ref().map_or_else(
+            || crate::agents::runner::agent_settings_label(&agent_type).to_string(),
+            |r| r.display_name.clone(),
+        );
         let content = super::start_refusal::unreachable_card(
             &label,
             &disc.language,
@@ -5384,7 +5501,10 @@ pub(super) async fn make_agent_stream_inner(
         }
         // KT-2021 — before the spawn: a backend that dies from here on leaves
         // a row its next boot reads.
-        if let Some(worker) = cli_task_worker_context.as_ref() {
+        if let Some(worker) = cli_task_worker_context
+            .as_ref()
+            .or(http_task_worker.as_ref())
+        {
             record_task_worker_launch(&state, worker).await;
         }
 
@@ -5492,7 +5612,7 @@ pub(super) async fn make_agent_stream_inner(
             .as_ref()
             .map(crate::api::delivery_publication::ServedModelRecorder::capture)
             .unwrap_or_default();
-        match runner::start_agent_classified(runner::AgentStartConfig {
+        let start_config = runner::AgentStartConfig {
             provenance: Some(provenance_capture.clone()),
             project_id: disc_project_id.as_deref(),
             work_dir: workspace_path.as_deref(),
@@ -5539,9 +5659,20 @@ pub(super) async fn make_agent_stream_inner(
                 &tokens,
                 runner::RegisteredProjects::read(&state.db).await,
             )
-        })
-        .await
-        {
+        };
+        // KT-2447 — an HTTP turn whose tools are withheld runs none of them.
+        let tools_withheld =
+            runner::is_http_chat_agent(&agent_type) && !runner::http_tools_attached(&start_config);
+        let access_record = turn_record
+            .map(|record| {
+                if tools_withheld {
+                    record.without_http_tools()
+                } else {
+                    record
+                }
+            })
+            .and_then(|record| serde_json::to_string(&record).ok());
+        match runner::start_agent_classified(start_config).await {
             Ok(mut process) => {
                 let _runtime_guard = dispatch_job_id.as_ref().map(|job_id| {
                     crate::AgentRuntimeGuard::insert(&state.agent_runtime_registry, job_id.clone())
@@ -5583,7 +5714,7 @@ pub(super) async fn make_agent_stream_inner(
                 // slash-marker fallback for Vibe/Ollama (`slash_markers.rs`), so
                 // the UI shows a uniform `[kronn-internal: …]` badge regardless
                 // of which agent path triggered the introspection.
-                let mut kronn_tool_calls: Vec<String> = Vec::new();
+                let mut kronn_tool_calls: Vec<ToolTranscript> = Vec::new();
                 // 0.8.6 phase 4 — also capture EVERY OTHER tool call (Claude
                 // Code natives like `Read` / `Bash` / `Edit` / `Grep`, plus
                 // third-party MCP servers wired in the project). Same shape
@@ -5592,8 +5723,9 @@ pub(super) async fn make_agent_stream_inner(
                 // User feedback 2026-05-22 : the live in-stream tool log
                 // disappears when the stream ends, leaving no trace for
                 // post-hoc debug. Persisting them keeps the audit trail.
-                let mut native_tool_calls: Vec<String> = Vec::new();
+                let mut native_tool_calls: Vec<ToolTranscript> = Vec::new();
                 let mut direct_tool_traces: Vec<String> = Vec::new();
+                let mut tool_timer = crate::agents::tool_trace::ToolCallTimer::default();
                 let stall_timeout_min = {
                     let cfg = state.config.read().await;
                     if cfg.server.agent_stall_timeout_min > 0 {
@@ -5806,7 +5938,10 @@ pub(super) async fn make_agent_stream_inner(
                         direct_tool_traces.extend(
                             crate::agents::tool_trace::from_claude_line(&line)
                                 .into_iter()
-                                .map(|trace| trace.marker()),
+                                .map(|trace| {
+                                    tool_timer
+                                        .marker(trace, run_started_at.elapsed().as_millis() as u64)
+                                }),
                         );
                         // KT-1541 — a task worker's refused tool call is written
                         // into its transcript; no other run's stream is.
@@ -5968,9 +6103,11 @@ pub(super) async fn make_agent_stream_inner(
                                     //     Code's own Read/Bash/Edit, third-party
                                     //     MCP servers, etc.).
                                     match classify_tool_call(tool, &current_tool_input) {
-                                        ToolRecord::Kronn(record) => kronn_tool_calls.push(record),
+                                        ToolRecord::Kronn(record) => {
+                                            kronn_tool_calls.push(record.into())
+                                        }
                                         ToolRecord::Native(record) => {
-                                            native_tool_calls.push(record)
+                                            native_tool_calls.push(record.into())
                                         }
                                     }
                                 }
@@ -6360,7 +6497,20 @@ pub(super) async fn make_agent_stream_inner(
                     }
                 }
 
-                if full_response.is_empty() && !success {
+                let refusal = process
+                    .refusal
+                    .get()
+                    .filter(|_| full_response.is_empty() && !success);
+                if let Some(refusal) = refusal {
+                    // KT-2451 — a refusal its adapter met at the spawn, in its own
+                    // words: no crash, and on the live stream too, once.
+                    tracing::warn!("Agent {:?} refused at its spawn: {}", agent_type, refusal);
+                    full_response = refusal.clone();
+                    if !tx.is_closed() {
+                        let chunk = serde_json::json!({ "text": refusal });
+                        let _ = tx.send(AgentStreamEvent::Chunk { data: chunk }).await;
+                    }
+                } else if full_response.is_empty() && !success {
                     tracing::error!(
                         "Agent {:?} exited with error ({}). stderr ({} lines): {}",
                         agent_type,
@@ -6406,6 +6556,7 @@ pub(super) async fn make_agent_stream_inner(
                     && !was_interrupted
                     && !validation_redaction_failed
                     && !stopped_by_watchdog
+                    && process.refusal.get().is_none()
                 {
                     let all_output = format!("{}\n{}", full_response, stderr_text);
                     if let Some(hint) = detect_agent_error_hint(&all_output, &agent_type) {
@@ -6425,12 +6576,8 @@ pub(super) async fn make_agent_stream_inner(
                 // `[kronn-internal: …]` shape. Lift them into the same list the
                 // CLI path fills so both render identically in the transcript.
                 if runner::is_http_chat_agent(&agent_type) {
-                    kronn_tool_calls.extend(
-                        stderr_lines
-                            .iter()
-                            .filter(|l| l.starts_with("[kronn-internal:"))
-                            .cloned(),
-                    );
+                    kronn_tool_calls
+                        .extend(http_tool_calls(&stderr_lines, &process.http_tool_inputs));
                 }
 
                 lift_acp_tool_calls(&stderr_lines, &mut kronn_tool_calls, &mut native_tool_calls);
@@ -6686,6 +6833,7 @@ pub(super) async fn make_agent_stream_inner(
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: turn_continuity,
+                    access: None,
                     kind: Default::default(),
                     id: Uuid::new_v4().to_string(),
                     role: MessageRole::Agent,
@@ -6729,6 +6877,17 @@ pub(super) async fn make_agent_stream_inner(
                     false
                 };
                 let did = disc_id.clone();
+                // Only a denial from this turn's Codex adapter can open a card.
+                let mcp_requests = if !stopped_on_cancel && agent_type == AgentType::Codex {
+                    acp_session_store.take_tool_requests()
+                } else {
+                    Vec::new()
+                };
+                for request in &mcp_requests {
+                    agent_msg
+                        .content
+                        .push_str(&request.markdown(&disc.language));
+                }
                 let msg = agent_msg.clone();
                 let source_agent = agent_type.clone();
                 let dispatch_id = dispatch_job_id.clone();
@@ -6768,6 +6927,9 @@ pub(super) async fn make_agent_stream_inner(
                     .with_conn(move |conn| {
                         // Recorded before the message that carries the question: only this
                         // record lets an answer raise a budget, and makes its key Kronn's.
+                        for request in &mcp_requests {
+                            request.record(conn, &did, &msg.id)?;
+                        }
                         if let Some((key, ceilings)) = ceiling_request.as_ref() {
                             crate::db::discussion_ceiling_requests::record(
                                 conn,
@@ -6863,6 +7025,7 @@ pub(super) async fn make_agent_stream_inner(
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: crate::models::MessageKind::Failure,
                         model: None,
                         lint_report: None,
@@ -6925,6 +7088,7 @@ pub(super) async fn make_agent_stream_inner(
                             session_tokens_at_message: None,
                             author_cli_ordinal: None,
                             session_continuity: None,
+                            access: None,
                             kind: Default::default(),
                             model: None,
                             lint_report: None,
@@ -6973,6 +7137,7 @@ pub(super) async fn make_agent_stream_inner(
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: crate::models::MessageKind::Failure,
                         model: None,
                         lint_report: None,
@@ -7015,6 +7180,7 @@ pub(super) async fn make_agent_stream_inner(
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
+                        access: None,
                         kind: Default::default(),
                         model: None,
                         lint_report: None,
@@ -7053,117 +7219,20 @@ pub(super) async fn make_agent_stream_inner(
                     }
                 }
 
-                // ── kronn-internal MCP tool-call trace ─────────────────
-                // For stream-JSON agents (Claude Code et al), persist
-                // each `mcp__kronn-internal__*` call captured during
-                // the stream as a System message. Same shape as the
-                // slash-marker fallback so MessageBubble can render
-                // both with the same `[kronn-internal: …]` badge.
-                // Result is NOT included — for MCP agents the agent's
-                // own reply already quotes/uses it. We only need the
-                // call trace so the user can see "the agent looked at
-                // message #4" in the transcript.
-                if !kronn_tool_calls.is_empty() {
-                    for body in kronn_tool_calls.iter() {
-                        let sys_msg = DiscussionMessage {
-                            recovered_partial: false,
-                            session_tokens_at_message: None,
-                            author_cli_ordinal: None,
-                            session_continuity: None,
-                            kind: Default::default(),
-                            model: None,
-                            lint_report: None,
-                            id: Uuid::new_v4().to_string(),
-                            role: MessageRole::System,
-                            channel: MessageChannel::Main,
-                            content: body.clone(),
-                            agent_type: None,
-                            timestamp: Utc::now(),
-                            tokens_used: 0,
-                            auth_mode: None,
-                            model_tier: None,
-                            cost_usd: None,
-                            author_pseudo: None,
-                            author_avatar_email: None,
-                            source_msg_id: None,
-                            duration_ms: None,
-                            target_agent: None,
-                            reply_to_message_id: dispatch_trigger_message_id.clone(),
-                        };
-                        let did_sys = disc_id.clone();
-                        let m = sys_msg.clone();
-                        if let Err(e) = state
-                            .db
-                            .with_conn(move |conn| {
-                                crate::db::discussions::insert_message(conn, &did_sys, &m)
-                            })
-                            .await
-                        {
-                            tracing::warn!(
-                                "Failed to insert kronn-internal tool-call system message: {e}"
-                            );
-                        }
+                // Keep both sources under the reply that used them, even when
+                // several agents answered the same opening message.
+                for call in kronn_tool_calls.iter().chain(&native_tool_calls) {
+                    let trace = saved_tool_call(&agent_msg, call);
+                    let did = disc_id.clone();
+                    if let Err(e) = state
+                        .db
+                        .with_conn(move |conn| {
+                            crate::db::discussions::insert_message(conn, &did, &trace)
+                        })
+                        .await
+                    {
+                        tracing::warn!("Failed to insert a tool-call system message: {e}");
                     }
-                    tracing::info!(
-                        "Persisted {} kronn-internal MCP tool-call(s) for disc {}",
-                        kronn_tool_calls.len(),
-                        disc_id
-                    );
-                }
-
-                // 0.8.6 phase 4 — also persist native tool calls (Claude
-                // Code's Read/Bash/Edit, third-party MCP servers). Same
-                // shape as kronn-internal but with `[agent-native: …]`
-                // prefix so the frontend banner can split them out.
-                // Limits the audit-trail gap user flagged 2026-05-22 :
-                // live tool log disappears on stream end, leaving no
-                // post-hoc trace for debug.
-                if !native_tool_calls.is_empty() {
-                    for body in native_tool_calls.iter() {
-                        let sys_msg = DiscussionMessage {
-                            recovered_partial: false,
-                            session_tokens_at_message: None,
-                            author_cli_ordinal: None,
-                            session_continuity: None,
-                            kind: Default::default(),
-                            model: None,
-                            lint_report: None,
-                            id: Uuid::new_v4().to_string(),
-                            role: MessageRole::System,
-                            channel: MessageChannel::Main,
-                            content: body.clone(),
-                            agent_type: None,
-                            timestamp: Utc::now(),
-                            tokens_used: 0,
-                            auth_mode: None,
-                            model_tier: None,
-                            cost_usd: None,
-                            author_pseudo: None,
-                            author_avatar_email: None,
-                            source_msg_id: None,
-                            duration_ms: None,
-                            target_agent: None,
-                            reply_to_message_id: dispatch_trigger_message_id.clone(),
-                        };
-                        let did_sys = disc_id.clone();
-                        let m = sys_msg.clone();
-                        if let Err(e) = state
-                            .db
-                            .with_conn(move |conn| {
-                                crate::db::discussions::insert_message(conn, &did_sys, &m)
-                            })
-                            .await
-                        {
-                            tracing::warn!(
-                                "Failed to insert agent-native tool-call system message: {e}"
-                            );
-                        }
-                    }
-                    tracing::info!(
-                        "Persisted {} agent-native tool-call(s) for disc {}",
-                        native_tool_calls.len(),
-                        disc_id
-                    );
                 }
 
                 // Clear the in-flight checkpoint — the final message is now in
@@ -7299,7 +7368,7 @@ pub(super) async fn make_agent_stream_inner(
                 let settled_now =
                     refused_full_access || start_timeout.is_some() || refused_for_good;
                 let e = if refused_full_access {
-                    runner::native_full_access_refusal_in(&agent_type, &disc.language)
+                    runner::native_refusal_in(&e, &agent_type, &disc.language)
                 } else if let Some(timeout) = start_timeout.as_ref() {
                     format!("⚠️ {}", timeout.message(&agent_type, &disc.language))
                 } else {
@@ -7427,6 +7496,7 @@ pub(super) async fn make_agent_stream_inner(
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
+                    access: None,
                     kind: crate::models::MessageKind::Failure,
                     model: attempted_model.clone(),
                     lint_report: None,
@@ -7528,6 +7598,35 @@ fn agent_event_sse(
     Sse::new(crate::core::sse_limits::agent_run(stream))
 }
 
+fn saved_tool_call(reply: &DiscussionMessage, call: &ToolTranscript) -> DiscussionMessage {
+    DiscussionMessage {
+        recovered_partial: false,
+        session_tokens_at_message: None,
+        author_cli_ordinal: None,
+        session_continuity: None,
+        access: None,
+        kind: Default::default(),
+        model: None,
+        lint_report: None,
+        id: Uuid::new_v4().to_string(),
+        role: MessageRole::System,
+        channel: MessageChannel::Main,
+        content: call.body.clone(),
+        agent_type: None,
+        timestamp: Utc::now(),
+        tokens_used: 0,
+        auth_mode: None,
+        model_tier: None,
+        cost_usd: None,
+        author_pseudo: None,
+        author_avatar_email: None,
+        source_msg_id: None,
+        duration_ms: call.duration_ms,
+        target_agent: None,
+        reply_to_message_id: Some(reply.id.clone()),
+    }
+}
+
 #[cfg(all(test, feature = "full-tests"))]
 mod agent_event_sse_tests {
     use super::*;
@@ -7555,7 +7654,7 @@ fn auth_required_system_message(
     language: &str,
     setup_command: Option<&str>,
 ) -> DiscussionMessage {
-    let agent = format!("{agent_type:?}");
+    let agent = crate::agents::runner::agent_settings_label(agent_type);
     let setup = setup_command
         .map(|command| format!(" `{command}`"))
         .unwrap_or_default();
@@ -7575,6 +7674,7 @@ fn auth_required_system_message(
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Failure,
         model: None,
         lint_report: None,
@@ -8377,12 +8477,18 @@ mod agent_lifecycle_tests {
 
         assert_eq!(
             native,
-            vec!["[agent-native: ToolSearch(status=unknown; arguments not reported)]".to_string()],
+            vec![
+                "[agent-native: ToolSearch(status=unknown; arguments not reported)]"
+                    .to_string()
+                    .into()
+            ],
             "an agent's own tool is native"
         );
         assert_eq!(
             kronn,
-            vec!["[kronn-internal: disc_append(status=unknown; )]".to_string()],
+            vec!["[kronn-internal: disc_append(status=unknown; )]"
+                .to_string()
+                .into()],
             "and Kronn's own stays in its bucket, as on the CLI path"
         );
     }
@@ -8397,6 +8503,25 @@ mod agent_lifecycle_tests {
         let mut native = Vec::new();
         lift_acp_tool_calls(&[emitted], &mut kronn, &mut native);
         assert_eq!(native.len(), 1, "the emitted shape must be recognised");
+    }
+
+    #[test]
+    fn retitled_acp_tool_calls_count_once_per_id_even_with_repeated_start_frames() {
+        let start = super::runner::acp_call_marker(Some("first"), "shell");
+        let done = crate::agents::tool_trace::from_acp(&serde_json::json!({
+            "toolCallId":"first", "title":"git status", "status":"completed",
+        }))
+        .unwrap();
+        let other = super::runner::acp_call_marker(Some("second"), "shell");
+        let mut native = Vec::new();
+        lift_acp_tool_calls(
+            &[start.clone(), start, done.marker(), other],
+            &mut Vec::new(),
+            &mut native,
+        );
+        assert_eq!(native.len(), 2);
+        assert!(native[0].body.contains("git status(status=completed;"));
+        assert!(native[1].body.contains("shell(status=unknown;"));
     }
 
     #[test]
@@ -8423,17 +8548,19 @@ mod agent_lifecycle_tests {
             repeated.marker(),
             format!("{}Bash", crate::agents::runner::ACP_TOOL_MARKER),
         ];
-        let mut kronn = vec!["[kronn-internal: disc_append()]".to_string()];
-        let mut native = vec!["[agent-native: Bash()]".to_string()];
+        let mut kronn = vec!["[kronn-internal: disc_append()]".to_string().into()];
+        let mut native = vec!["[agent-native: Bash()]".to_string().into()];
         lift_acp_tool_calls(&lines, &mut kronn, &mut native);
         assert_eq!(kronn.len(), 1);
         assert_eq!(native.len(), 2, "same tool name is not the same invocation");
-        assert!(kronn[0].starts_with("[kronn-internal: disc_append(status=completed;"));
-        assert!(kronn[0].contains("hello"));
-        assert!(!kronn[0].contains("fixture-private"));
-        assert!(native[0].contains("echo first"));
-        assert!(native[1].contains("status=failed"));
-        assert!(native[1].contains("echo second"));
+        assert!(kronn[0]
+            .body
+            .starts_with("[kronn-internal: disc_append(status=completed;"));
+        assert!(kronn[0].body.contains("hello"));
+        assert!(!kronn[0].body.contains("fixture-private"));
+        assert!(native[0].body.contains("echo first"));
+        assert!(native[1].body.contains("status=failed"));
+        assert!(native[1].body.contains("echo second"));
         assert!(lines.iter().all(|line| !forwards_to_log_panel(line)));
     }
 
@@ -9561,6 +9688,76 @@ mod resume_delta_tests {
     use crate::models::{AgentType, DiscussionMessage, MessageChannel, MessageRole};
     use chrono::Utc;
 
+    #[test]
+    fn http_tool_duration_requires_an_adjacent_matching_execution() {
+        let marker = r#"kronn_http_tool_exec:{"version":1,"turn":1,"name":"read_file","ok":true,"duration_ms":17}"#;
+        let old = r#"kronn_http_tool_exec:{"version":1,"turn":1,"name":"read_file","ok":true}"#;
+        let read = "[kronn-internal: read_file() → ok]";
+        let lines = [
+            marker,
+            read,
+            read,
+            old,
+            read,
+            marker,
+            "[kronn-internal: qa_list() → ok]",
+            marker,
+            "diagnostic",
+            read,
+        ]
+        .map(String::from);
+        let calls = super::http_tool_calls(&lines, &Default::default());
+        assert_eq!(
+            calls
+                .iter()
+                .map(|call| call.duration_ms)
+                .collect::<Vec<_>>(),
+            [Some(17), None, None, None, None]
+        );
+    }
+
+    #[test]
+    fn tool_duration_is_saved_on_the_matching_system_message_only() {
+        use crate::agents::tool_trace::{from_codex, ToolCallTimer};
+        let mut timer = ToolCallTimer::default();
+        let mut event = |id, status, ms| {
+            let trace = from_codex(&serde_json::json!({
+                "id":id, "type":"command_execution", "command":"pwd", "status":status,
+            }))
+            .unwrap();
+            timer.marker(trace, ms)
+        };
+        let lines = [
+            event("a", "in_progress", 1),
+            event("b", "completed", 25),
+            event("a", "completed", 86),
+        ];
+        let mut native = Vec::new();
+        super::lift_acp_tool_calls(&lines, &mut Vec::new(), &mut native);
+        let mut reply = message("a", MessageRole::Agent);
+        reply.duration_ms = Some(999);
+        let first = super::saved_tool_call(&reply, &native[0]);
+        let second = super::saved_tool_call(&reply, &native[1]);
+        assert_eq!(first.content, second.content);
+        assert_eq!(first.duration_ms, Some(85));
+        assert_eq!(second.duration_ms, None);
+    }
+
+    #[test]
+    fn saved_tool_calls_identify_the_reply_when_two_agents_share_a_trigger() {
+        for (id, body) in [
+            ("a", "[agent-native: Bash()]"),
+            ("b", "[kronn-internal: list_files()]"),
+        ] {
+            let mut reply = message(id, MessageRole::Agent);
+            reply.reply_to_message_id = Some("shared-prompt".into());
+            let trace = super::saved_tool_call(&reply, &body.to_owned().into());
+            assert_eq!(trace.role, MessageRole::System);
+            assert_eq!(trace.content, body);
+            assert_eq!(trace.reply_to_message_id.as_deref(), Some(id));
+        }
+    }
+
     fn message(id: &str, role: MessageRole) -> DiscussionMessage {
         DiscussionMessage {
             id: id.to_string(),
@@ -9580,6 +9777,7 @@ mod resume_delta_tests {
             author_avatar_email: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             source_msg_id: None,
             duration_ms: None,
@@ -10162,6 +10360,9 @@ mod resume_delta_tests {
             discussion_id: Some("chain-disc"),
             test_acp_transport: Some(transport.clone()),
             full_access: true,
+            // KT-2451 — OpenCode is launched at Accès complet only.
+            access: crate::core::access_launch::native_step_access(&AgentType::OpenCode, true)
+                .as_ref(),
             ..runner::AgentStartConfig::new(
                 &AgentType::OpenCode,
                 project_path,
@@ -10273,6 +10474,8 @@ mod resume_delta_tests {
             discussion_id: Some("chain-disc"),
             test_acp_transport: Some(transport.clone()),
             full_access: true,
+            access: crate::core::access_launch::native_step_access(&AgentType::OpenCode, true)
+                .as_ref(),
             ..runner::AgentStartConfig::new(
                 &AgentType::OpenCode,
                 project_path,
@@ -10656,6 +10859,9 @@ for line in sys.stdin:
                  VALUES ('mute', 'mute', 'OpenCode', 'fr', 'proj', datetime('now'), datetime('now'), 1)",
                 [],
             )?;
+            // KT-2451 — OpenCode starts only at Accès complet.
+            let full = crate::models::TrustLevel::Full;
+            crate::db::trust::set_level_for_tests(conn, crate::models::TrustScope::Room, Some("mute"), full, "t")?;
             let user = crate::models::DiscussionMessage {
                 id: "u1".into(),
                 role: MessageRole::User,
@@ -10674,6 +10880,7 @@ for line in sys.stdin:
                 author_avatar_email: None,
                 author_cli_ordinal: None,
                 session_continuity: None,
+                access: None,
                 kind: Default::default(),
                 source_msg_id: None,
                 duration_ms: None,
@@ -10782,6 +10989,155 @@ for line in sys.stdin:
             }
             assert!(!alive(pid), "process {pid} outlived the failed start");
         }
+    }
+
+    /// KT-2451 — a refusal Claude's adapter meets at its spawn (a NUL byte in an
+    /// argument) is the turn's reply in its own words, never framed as a crash:
+    /// once on the live stream, a warning in the log, and stored as streamed,
+    /// though its words match an error hint (the program's folder).
+    #[cfg(unix)] // copies /bin/sh as the adapter, a program Windows lacks
+    #[tokio::test]
+    #[serial_test::serial(acp_adapter_env_toggle)]
+    async fn a_refusal_at_claudes_adapter_spawn_is_shown_in_its_own_words() {
+        use axum::response::IntoResponse;
+        use std::sync::Arc;
+        #[derive(Clone, Default)]
+        struct Sink(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _log = tracing::subscriber::set_default(subscriber);
+
+        let project = tempfile::tempdir().unwrap();
+        let project_path = project.path().to_str().unwrap().to_owned();
+        let work_dir =
+            crate::agents::runner::resolve_agent_work_dir(Some(&project_path), &project_path)
+                .unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let program = bin.path().join("unauthorized/sh");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::copy("/bin/sh", &program).unwrap();
+        let adapter = crate::acp::ClaudeAcpAdapter::new_with_program(
+            program.to_str().unwrap(),
+            Some("m\0".into()),
+            false,
+        );
+        let _route = crate::agents::runner::test_acp_routes::route(&work_dir, Arc::new(adapter));
+        let mut config = crate::core::config::default_config();
+        config.agents.claude_code.full_access = true;
+        let _saved = crate::core::config::test_saved_access::set(&AgentType::ClaudeCode, true);
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let project_row: crate::models::Project = serde_json::from_value(serde_json::json!({
+            "id": "proj", "name": "proj", "path": project_path,
+            "repo_url": null, "token_override": null, "ai_config": {"detected": false, "configs": []},
+            "created_at": chrono::Utc::now().to_rfc3339(), "updated_at": chrono::Utc::now().to_rfc3339()
+        }))
+        .unwrap();
+        db.with_conn(move |conn| {
+            crate::db::projects::insert_project(conn, &project_row)?;
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, project_id, created_at, updated_at, awaiting_agent)
+                 VALUES ('refused', 'refused', 'ClaudeCode', 'fr', 'proj', datetime('now'), datetime('now'), 1)",
+                [],
+            )?;
+            let user = crate::models::DiscussionMessage {
+                id: "u1".into(),
+                role: MessageRole::User,
+                channel: crate::models::MessageChannel::Main,
+                content: "bonjour".into(),
+                agent_type: None,
+                timestamp: chrono::Utc::now(),
+                tokens_used: 0,
+                session_tokens_at_message: None,
+                recovered_partial: false,
+                auth_mode: None,
+                model_tier: None,
+                model: None,
+                cost_usd: None,
+                author_pseudo: None,
+                author_avatar_email: None,
+                author_cli_ordinal: None,
+                session_continuity: None,
+                access: None,
+                kind: Default::default(),
+                source_msg_id: None,
+                duration_ms: None,
+                lint_report: None,
+                target_agent: None,
+                reply_to_message_id: None,
+            };
+            crate::db::discussions::insert_message(conn, "refused", &user)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let state = crate::AppState::new_defaults(
+            Arc::new(tokio::sync::RwLock::new(config)),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let response = super::make_agent_stream_inner(
+            state,
+            "refused".into(),
+            None,
+            None,
+            None,
+            None,
+            Some(tx),
+        )
+        .await
+        .into_response();
+        let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        let outcome = rx.await.unwrap();
+        let messages = db
+            .with_read_conn(|conn| crate::db::discussions::list_messages(conn, "refused"))
+            .await
+            .unwrap();
+        let shown: Vec<&str> = messages
+            .iter()
+            .map(|message| message.content.as_str())
+            .filter(|content| content.contains("NUL byte"))
+            .collect();
+        assert_eq!(shown.len(), 1, "{outcome:?}: {messages:?}");
+        assert!(shown[0].contains("cannot start"), "{}", shown[0]);
+        let body = String::from_utf8_lossy(&body);
+        for text in [shown[0], body.as_ref()] {
+            assert!(!text.contains("[Agent exited with error]"), "{text}");
+        }
+        let hinted = super::detect_agent_error_hint(shown[0], &AgentType::ClaudeCode);
+        assert!(hinted.is_some(), "{}", shown[0]);
+        let chunk = serde_json::json!({ "text": shown[0] }).to_string();
+        assert!(
+            body.contains(&chunk),
+            "stored {:?}, streamed:\n{body}",
+            shown[0]
+        );
+        let streamed = body.matches("NUL byte").count();
+        let log = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        let warned = log
+            .lines()
+            .any(|line| line.contains("WARN") && line.contains("NUL byte"));
+        let crashed = log.contains("exited with error");
+        assert!(
+            streamed == 1 && warned && !crashed,
+            "streamed {streamed}, warned {warned}, logged as a crash {crashed}:\n{body}\n{log}"
+        );
     }
 
     #[test]
@@ -11028,6 +11384,7 @@ mod http_run_progress_tests {
                 author_avatar_email: None,
                 author_cli_ordinal: None,
                 session_continuity: None,
+                access: None,
                 kind: Default::default(),
                 source_msg_id: None,
                 duration_ms: None,
@@ -11106,3 +11463,11 @@ mod pinned_batch_child_tests;
 #[cfg(test)]
 #[path = "streaming_briefing_tests.rs"]
 mod briefing_completion_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "streaming_access_record_tests.rs"]
+mod access_record_tests;
+
+#[cfg(all(test, feature = "full-tests", unix))] // a #!/bin/sh stand-in agent, chmod +x
+#[path = "streaming_level_refusal_tests.rs"]
+mod level_refusal_tests;

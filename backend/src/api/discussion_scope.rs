@@ -59,14 +59,26 @@ async fn human(state: &AppState) -> String {
         .unwrap_or_else(|| "human".into())
 }
 
+/// KT-2451 — what the room's HTTP turns read to attach Kronn's file tools.
+async fn file_tool_settings(state: &AppState) -> discussion_scope::FileToolSettings {
+    discussion_scope::FileToolSettings::of(&state.config.read().await.agents)
+}
+
 /// GET /api/discussions/{id}/scope
 pub async fn get_scope(
     State(state): State<AppState>,
     Path(discussion_id): Path<String>,
+    caller: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
 ) -> Reply<DiscussionScope> {
+    let allow_full = caller.is_none_or(|caller| caller.full_access);
+    let settings = file_tool_settings(&state).await;
     match state
         .db
-        .with_read_conn(move |conn| discussion_scope::scope_of(conn, &discussion_id))
+        .with_read_conn(move |conn| {
+            let withheld =
+                discussion_scope::agents_without_file_tools(conn, &discussion_id, &settings);
+            discussion_scope::scope_for_caller(conn, &discussion_id, allow_full, &withheld)
+        })
         .await
     {
         Ok(Some(scope)) => (StatusCode::OK, Json(ApiResponse::ok(scope))),
@@ -154,14 +166,17 @@ async fn grant_checked(
     source: ScopeGrantSource,
 ) -> Reply<DiscussionProjectGrant> {
     let granted_by = human(&state).await;
+    let settings = file_tool_settings(&state).await;
     let expected = request.expected_fingerprint;
     let room = discussion_id.clone();
     match state
         .db
         .with_conn(move |conn| {
+            let withheld =
+                discussion_scope::agents_without_file_tools(conn, &discussion_id, &settings);
             let before = code_projects(conn, &discussion_id)?;
             if let Some(expected) = expected {
-                let current = discussion_scope::scope_of(conn, &discussion_id)?
+                let current = discussion_scope::scope_of(conn, &discussion_id, &withheld)?
                     .ok_or_else(|| ScopeError::NotFound("discussion not found".into()))?;
                 if current.fingerprint != expected {
                     return Err(ScopeError::Conflict(
@@ -178,6 +193,7 @@ async fn grant_checked(
                 request.access,
                 source,
                 &granted_by,
+                &withheld,
             )?;
             let lost = lost_code(conn, &discussion_id, &before)?;
             if lost {
@@ -230,13 +246,16 @@ pub async fn revoke(
     Json(request): Json<RevokeDiscussionProjectRequest>,
 ) -> Reply<DiscussionScope> {
     let revoked_by = human(&state).await;
+    let settings = file_tool_settings(&state).await;
     let room = discussion_id.clone();
     match state
         .db
         .with_conn(move |conn| {
+            let withheld =
+                discussion_scope::agents_without_file_tools(conn, &discussion_id, &settings);
             // A `code` grant leaves the checkout open for writing to a turn that
             // is running now: read what is revoked before it is gone.
-            let was_code = discussion_scope::scope_of(conn, &discussion_id)?
+            let was_code = discussion_scope::scope_of(conn, &discussion_id, &withheld)?
                 .and_then(|scope| scope.grants.into_iter().find(|grant| grant.id == grant_id))
                 .is_some_and(|grant| grant.access == ScopeAccess::Code);
             discussion_scope::revoke(
@@ -250,7 +269,7 @@ pub async fn revoke(
             if was_code {
                 crate::db::orchestration::end_campaigns_the_room_lost(conn, &discussion_id)?;
             }
-            let scope = discussion_scope::scope_of(conn, &discussion_id)?
+            let scope = discussion_scope::scope_of(conn, &discussion_id, &withheld)?
                 .ok_or_else(|| ScopeError::NotFound("discussion not found".into()))?;
             Ok((scope, was_code))
         })
@@ -273,19 +292,30 @@ async fn decide(
     approve: Option<ScopeAccess>,
 ) -> Reply<DiscussionScope> {
     let decided_by = human(&state).await;
+    let settings = file_tool_settings(&state).await;
     let room = discussion_id.clone();
     match state
         .db
         .with_conn(move |conn| {
+            let withheld =
+                discussion_scope::agents_without_file_tools(conn, &discussion_id, &settings);
             let before = code_projects(conn, &discussion_id)?;
-            discussion_scope::decide(conn, &discussion_id, &request_id, approve, &decided_by)?;
+            discussion_scope::decide(
+                conn,
+                &discussion_id,
+                &request_id,
+                approve,
+                &decided_by,
+                &withheld,
+            )?;
             let lost = lost_code(conn, &discussion_id, &before)?;
             if lost {
                 crate::db::orchestration::end_campaigns_the_room_lost(conn, &discussion_id)?;
             }
-            let scope = discussion_scope::scope_of(conn, &discussion_id)?.ok_or_else(|| {
-                anyhow::Error::from(ScopeError::NotFound("discussion not found".into()))
-            })?;
+            let scope =
+                discussion_scope::scope_of(conn, &discussion_id, &withheld)?.ok_or_else(|| {
+                    anyhow::Error::from(ScopeError::NotFound("discussion not found".into()))
+                })?;
             Ok((scope, lost))
         })
         .await
@@ -316,7 +346,8 @@ pub async fn approve(
             .db
             .with_read_conn(move |conn| {
                 Ok(
-                    discussion_scope::scope_of(conn, &discussion)?.and_then(|scope| {
+                    // The requests only: no agent's code access is read here.
+                    discussion_scope::scope_of(conn, &discussion, &[])?.and_then(|scope| {
                         scope
                             .requests
                             .into_iter()
@@ -398,15 +429,16 @@ pub async fn file_request(
     let asker = bridge
         .as_ref()
         .map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(caller));
-    let asked_by = requested_by.clone();
-    let reply_room = discussion_id.clone();
+    let settings = file_tool_settings(&state).await;
     match state
         .db
         .with_conn(move |conn| {
+            let withheld =
+                discussion_scope::agents_without_file_tools(conn, &discussion_id, &settings);
             // An unknown name is filed like a known one: the reply never says
             // whether a project the token cannot read exists.
             let project_id = discussion_scope::resolve_project(conn, &request.project)?;
-            discussion_scope::file_request_as(
+            let (outcome, level) = discussion_scope::file_request_as(
                 conn,
                 asker.as_ref(),
                 &discussion_id,
@@ -415,23 +447,26 @@ pub async fn file_request(
                 request.access,
                 &request.reason,
                 &requested_by,
-            )
+                &withheld,
+            )?;
+            // KT-1492: the room's trust level granted it; what the asker does next.
+            let next = match (&outcome, level) {
+                (Filed::New(request) | Filed::AlreadyPending(request), Some(_)) => {
+                    Some(discussion_scope::trust_grant_next(
+                        conn,
+                        &discussion_id,
+                        request.granted_access.unwrap_or(request.access),
+                        &requested_by,
+                        &withheld,
+                    ))
+                }
+                _ => None,
+            };
+            Ok((outcome, next))
         })
         .await
     {
-        Ok((Filed::New(request) | Filed::AlreadyPending(request), Some(_))) => {
-            // KT-1492: the room's trust level granted it; the journal says so.
-            let granted = request.granted_access.unwrap_or(request.access);
-            let (room, asker) = (reply_room, asked_by.clone());
-            let next = state
-                .db
-                .with_read_conn(move |conn| {
-                    Ok(discussion_scope::trust_grant_next(
-                        conn, &room, granted, &asker,
-                    ))
-                })
-                .await
-                .unwrap_or("Granted by this room's trust level and journalled. The grant shows in the room; continue.");
+        Ok((Filed::New(request) | Filed::AlreadyPending(request), Some(next))) => {
             let reply = filed("granted_by_trust", Some(request), next);
             (StatusCode::OK, Json(ApiResponse::ok(reply)))
         }
@@ -440,12 +475,12 @@ pub async fn file_request(
                 Filed::New(request) => filed(
                     "pending",
                     Some(request),
-                    "A human decides in the room. Do not wait or retry: continue with what you can do; the decision shows up in the room.",
+                    "Kronn already shows an approval card in the room. Do not send a kronn-question or retry. Continue only with actions you already have permission for.",
                 ),
                 Filed::AlreadyPending(request) => filed(
                     "already_pending",
                     Some(request),
-                    "This request already waits for a human. Do not file it again.",
+                    "This request already waits for a human. Do not file it again or send a kronn-question.",
                 ),
                 Filed::AlreadyGranted => filed(
                     "already_granted",
@@ -574,6 +609,10 @@ pub async fn revoke_workflow_scope(
 }
 
 #[cfg(test)]
+#[path = "discussion_scope_file_tools_tests.rs"]
+mod file_tools_tests;
+
+#[cfg(test)]
 mod code_revoke_tests {
     use super::*;
     use crate::core::config::default_config;
@@ -649,6 +688,7 @@ mod code_revoke_tests {
                     access,
                     ScopeGrantSource::Link,
                     "romu",
+                    &[],
                 )?
                 .id)
             })
@@ -694,7 +734,7 @@ mod code_revoke_tests {
         assert_eq!(status, "Cancelled");
         let scope = state
             .db
-            .with_read_conn(|conn| discussion_scope::scope_of(conn, "room"))
+            .with_read_conn(|conn| discussion_scope::scope_of(conn, "room", &[]))
             .await
             .unwrap()
             .unwrap();
