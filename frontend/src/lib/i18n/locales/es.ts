@@ -288,6 +288,7 @@ const es: TranslationDict = {
   "modelCatalog.lastChecked": "Última comprobación: {0}",
   "modelCatalog.answered": "Respondió a una llamada: {0}",
   "modelCatalog.notInCatalog": "Ausente del catálogo cargado",
+  "modelCatalog.notInCatalogHint": "Ausente del catálogo cargado: se conserva el valor. Elige otro o vuelve a comprobar el catálogo.",
   "modelCatalog.keepConfigured": "Se conserva el valor configurado. Comprueba el catálogo o elige un reemplazo explícitamente.",
   "modelCatalog.loadError": "No se puede cargar el catálogo de modelos. La configuración existente no ha cambiado.",
   "modelCatalog.reload": "Actualizar los catálogos de modelos",

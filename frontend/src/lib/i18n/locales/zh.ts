@@ -290,6 +290,7 @@ const zh: TranslationDict = {
   "modelCatalog.lastChecked": "上次检查：{0}",
   "modelCatalog.answered": "已响应调用：{0}",
   "modelCatalog.notInCatalog": "不在已加载的目录中",
+  "modelCatalog.notInCatalogHint": "不在已加载的目录中：已保留该值。请选择其他值或重新检查目录。",
   "modelCatalog.keepConfigured": "已保留配置值。请重新检查目录或明确选择替代模型。",
   "modelCatalog.loadError": "无法加载模型目录。现有设置保持不变。",
   "modelCatalog.reload": "刷新模型目录",

@@ -288,6 +288,7 @@ const en: TranslationDict = {
   "modelCatalog.lastChecked": "Last checked: {0}",
   "modelCatalog.answered": "Answered a call: {0}",
   "modelCatalog.notInCatalog": "Not in loaded catalog",
+  "modelCatalog.notInCatalogHint": "Not in the loaded catalog: the value is kept. Choose another one or recheck the catalog.",
   "modelCatalog.keepConfigured": "Configured value retained. Recheck the catalog or choose a replacement explicitly.",
   "modelCatalog.loadError": "Unable to load the model catalog. Existing settings are unchanged.",
   "modelCatalog.reload": "Refresh model catalogs",

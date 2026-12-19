@@ -41,7 +41,10 @@ describe('ModelCatalogPicker', () => {
       reasoningEffort="operator-mode" onReasoningChange={modeChange} />);
     await act(async () => {});
     const effort = screen.getByRole('combobox', { name: 'wiz.reasoningEffort' });
-    expect(effort).toHaveValue('operator-mode — modelCatalog.notInCatalog');
+    // The field keeps the value and a short marker; the explanation shows under it.
+    expect(effort).toHaveValue('⚠ operator-mode');
+    expect(effort).toHaveAccessibleDescription('modelCatalog.notInCatalogHint');
+    expect(screen.getAllByText('modelCatalog.notInCatalogHint')).toHaveLength(1);
     fireEvent.focus(effort);
     expect(screen.getByRole('option', { name: /operator-mode/ })).toBeDisabled();
     expect(screen.getByRole('option', { name: 'xhigh' })).toBeEnabled();
@@ -55,6 +58,27 @@ describe('ModelCatalogPicker', () => {
     await act(async () => {});
     expect(screen.getByRole('combobox', { name: 'wiz.model' })).toHaveAttribute('placeholder', 'same-id');
     expect(screen.getByRole('combobox', { name: 'wiz.reasoningEffort' })).toHaveAttribute('placeholder', 'minimal');
+  });
+
+  // KT-2325 — « xhigh — Absent du catalogue chargé » was cut in a 213 px field and
+  // readable only on hover.
+  it('marks a saved model absent from the catalog and explains it under the field', async () => {
+    render(<ModelCatalogPicker agent="Custom" connectionId="one" value="legacy-model" onChange={vi.fn()}
+      reasoningEffort="xhigh" onReasoningChange={vi.fn()} />);
+    await act(async () => {});
+    const model = screen.getByRole('combobox', { name: 'wiz.model' });
+    expect(model).toHaveValue('⚠ legacy-model');
+    expect(model).toHaveAccessibleDescription('modelCatalog.notInCatalogHint');
+    fireEvent.focus(model);
+    expect(screen.getByRole('option', { name: /legacy-model/ })).toBeDisabled();
+  });
+
+  it('shows no catalog hint while both values are listed', async () => {
+    render(<ModelCatalogPicker agent="Custom" connectionId="one" value="same-id" onChange={vi.fn()}
+      reasoningEffort="xhigh" onReasoningChange={vi.fn()} />);
+    await act(async () => {});
+    expect(screen.getByRole('combobox', { name: 'wiz.reasoningEffort' })).toHaveValue('xhigh');
+    expect(screen.queryByText('modelCatalog.notInCatalogHint')).toBeNull();
   });
 
   it('disables editing both values while the caller saves', async () => {

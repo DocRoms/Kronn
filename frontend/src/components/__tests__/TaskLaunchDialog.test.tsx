@@ -170,7 +170,7 @@ describe('TaskLaunchDialog', () => {
     fireEvent.focus(model);
     fireEvent.change(model, { target: { value: 'legacy-override' } });
     fireEvent.keyDown(model, { key: 'Enter' });
-    expect(model).toHaveValue('legacy-override — modelCatalog.notInCatalog');
+    expect(model).toHaveValue('⚠ legacy-override');
 
     fireEvent.click(screen.getByRole('button', { name: 'orch.config.agent' }));
     const search = screen.getByRole('searchbox', { name: 'agentPicker.search' });
@@ -640,7 +640,7 @@ describe('TaskLaunchDialog', () => {
     const props = renderDialog({ campaign: historicalCampaign });
     const model = screen.getByRole('combobox', { name: 'wiz.model' });
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('modelCatalog.loadError'));
-    expect(model).toHaveValue('historical-override — modelCatalog.notInCatalog');
+    expect(model).toHaveValue('⚠ historical-override');
 
     fireEvent.click(screen.getByRole('button', { name: 'orch.launch' }));
     await waitFor(() => expect(props.onLaunched).toHaveBeenCalled());

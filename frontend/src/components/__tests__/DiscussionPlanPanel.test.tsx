@@ -799,7 +799,7 @@ describe('DiscussionPlanPanel', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: 'Build the panel' }))[0]);
     fireEvent.click(await screen.findByTestId('orch-exec-reassign'));
     const dialog = screen.getByRole('dialog', { name: 'orch.exec.reassign' });
-    expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('saved-override — modelCatalog.notInCatalog');
+    expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('⚠ saved-override');
 
     fireEvent.click(await within(dialog).findByRole('button', { name: 'orch.config.agent' }));
     const search = screen.getByRole('searchbox', { name: 'agentPicker.search' });
@@ -858,7 +858,7 @@ describe('DiscussionPlanPanel', () => {
     fireEvent.click(await screen.findByTestId('orch-exec-reassign'));
     const dialog = screen.getByRole('dialog', { name: 'orch.exec.reassign' });
     expect(dialog.querySelector('label label')).toBeNull();
-    expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('saved-override — modelCatalog.notInCatalog');
+    expect(within(dialog).getByRole('combobox', { name: 'wiz.model' })).toHaveValue('⚠ saved-override');
 
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'orch.exec.reassign' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'orch.exec.reassign' }));

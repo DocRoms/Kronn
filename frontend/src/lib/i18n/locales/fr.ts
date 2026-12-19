@@ -288,6 +288,7 @@ const fr: TranslationDict = {
   "modelCatalog.lastChecked": "Dernière vérification : {0}",
   "modelCatalog.answered": "A répondu à un appel : {0}",
   "modelCatalog.notInCatalog": "Absent du catalogue chargé",
+  "modelCatalog.notInCatalogHint": "Absent du catalogue chargé : la valeur est conservée. Choisissez-en une autre ou revérifiez le catalogue.",
   "modelCatalog.keepConfigured": "Valeur configurée conservée. Revérifiez le catalogue ou choisissez explicitement un remplacement.",
   "modelCatalog.loadError": "Impossible de charger le catalogue de modèles. Les réglages existants sont conservés.",
   "modelCatalog.reload": "Actualiser les catalogues de modèles",

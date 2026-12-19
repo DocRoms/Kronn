@@ -131,18 +131,21 @@ export function hasDecisionModel(snapshot: ModelCatalogSnapshot | null | undefin
 
 /** Options for a model picker. `chat` (the tiers) lists chat models;
  *  `decision` (the Decision slot) lists decision models only. */
+/** A model option; `notInCatalog` marks the saved value the catalog does not list. */
+export type CatalogModelOption = SearchableSelectOption & { notInCatalog?: boolean };
+
 export function catalogModelOptions(
   target: ModelCatalogView | undefined,
   configured: string,
   t: (key: string, ...args: (string | number)[]) => string,
   observedCost: (model: string) => string,
   kind: 'chat' | 'decision' = 'chat',
-): SearchableSelectOption[] {
+): CatalogModelOption[] {
   const listed = (target?.models ?? [])
     .filter(model => model.runtime_target_id === target?.runtime_target_id);
   const fits = (capabilities: readonly string[]) =>
     kind === 'chat' ? isChatCapable(capabilities) : isDecisionCapable(capabilities);
-  const options = listed
+  const options: CatalogModelOption[] = listed
     .filter(model => fits(model.capabilities))
     .map(model => {
       const unavailable = model.availability === 'unavailable';
@@ -195,6 +198,7 @@ export function catalogModelOptions(
       keywords: configured,
       description: t('modelCatalog.keepConfigured'),
       disabled: true,
+      notInCatalog: true,
     });
   }
   return options;

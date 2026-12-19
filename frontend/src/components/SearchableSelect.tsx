@@ -36,6 +36,8 @@ interface SearchableSelectProps {
    *  list does not carry — never just a fixed set of detected values. */
   allowCustomValue?: boolean;
   customValueHint?: string;
+  /** Id of the hint shown under the field, read with it. */
+  describedBy?: string;
 }
 
 // Mirrors the CSS cap: min(420px, 50vh). The gap is the menu's offset from
@@ -68,6 +70,7 @@ export function SearchableSelect({
   dataModelTier,
   allowCustomValue = false,
   customValueHint,
+  describedBy,
 }: SearchableSelectProps) {
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -208,6 +211,7 @@ export function SearchableSelect({
           aria-label={label}
           aria-expanded={open}
           aria-controls={listId}
+          aria-describedby={describedBy}
           aria-activedescendant={open && displayedOptions[resolvedActiveIndex]
             ? `${listId}-${resolvedActiveIndex}`
             : undefined}
