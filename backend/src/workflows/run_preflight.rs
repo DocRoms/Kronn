@@ -15,7 +15,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::models::{AgentType, AgentsConfig, StepType, Workflow, WorkflowRun, WorkflowStep};
 use crate::AppState;

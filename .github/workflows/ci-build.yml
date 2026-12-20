@@ -102,8 +102,13 @@ jobs:
       # Clippy type-checks the crate: a separate check step compiled the
       # backend and the Tauri tree a second time for nothing.
       # desktop/src-tauri/clippy.toml holds the desktop to the spawn rule.
+      # `-- -D warnings` reaches the desktop crate only; RUSTFLAGS also fails
+      # a warning of the backend crates built for it (KT-2551). Registry
+      # crates keep their lints capped.
       - name: cargo clippy — desktop crate
         working-directory: desktop/src-tauri
+        env:
+          RUSTFLAGS: -D warnings
         run: cargo clippy --locked -- -D warnings
 
 

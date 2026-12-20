@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use crate::models::{AgentType, TaskExecutionStatus, WorkerCommitHooks};
+use crate::models::{AgentType, WorkerCommitHooks};
 
 /// How long before the limit the first warning (`Near`) is due.
 const NEAR_LEAD: Duration = Duration::from_secs(30 * 60);

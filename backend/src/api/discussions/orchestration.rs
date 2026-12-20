@@ -3148,9 +3148,8 @@ mod debate_context_tests {
         assert!(ctx.contains("omitted"), "a total drop went unannounced");
     }
 }
-/// KT-2103 — whether a debate participant runs unconfined: the decision of a room
-/// turn (level of (room, agent), the switch lifting only where no human set one).
-/// A native agent's switch is its enable, and an HTTP agent keeps its switch.
+/// [`debate_access`]'s verdict alone, for the tests that read only that.
+#[cfg(all(test, feature = "full-tests"))]
 pub(crate) fn debate_full_access(
     conn: &rusqlite::Connection,
     discussion_id: &str,
@@ -3170,9 +3169,12 @@ pub(crate) fn debate_full_access(
     .map(|(full, _)| full)
 }
 
-/// [`debate_full_access`], and for a confined Claude Code or Codex turn the
-/// room decision the runner confines it with, its registered projects read
-/// (Argon N1): a debate turn is held like a room turn on its own repository.
+/// KT-2103 — whether a debate participant runs unconfined: the decision of a room
+/// turn (level of (room, agent), the switch lifting only where no human set one).
+/// A native agent's switch is its enable, and an HTTP agent keeps its switch.
+/// For a confined Claude Code or Codex turn, also the room decision the runner
+/// confines it with, its registered projects read (Argon N1): a debate turn is
+/// held like a room turn on its own repository.
 pub(crate) fn debate_access(
     conn: &rusqlite::Connection,
     discussion_id: &str,

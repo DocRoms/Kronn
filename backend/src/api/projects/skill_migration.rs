@@ -3,7 +3,7 @@
 //! Kronn's database — the alignment baselines and the read-only references that
 //! name a skill by path — so they follow the skill to its new place.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use axum::{
     extract::{Path as AxumPath, State},
