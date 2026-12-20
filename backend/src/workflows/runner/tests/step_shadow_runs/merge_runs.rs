@@ -299,6 +299,50 @@ async fn a_fabricated_verdict_is_refused_and_the_principals_output_stands() {
     }
 }
 
+/// KT-1960, KT-1947 — the agents review a pull request in the worktree an Exec
+/// step of the run made and printed: a point verified there is an evidence,
+/// read from what the runner stores for that step (its envelope), and a point
+/// of the main execution resting on its own word stays, unmarked.
+#[tokio::test]
+async fn a_merge_resolves_its_evidence_in_the_worktree_a_step_of_the_run_printed() {
+    let provenance = serde_json::json!({"points": [
+        {"id": "p1", "summary": "SQL injection", "found_by": ["main", "shadow:local"],
+         "verdict": "kept", "verified": true, "evidence": "main"},
+        {"id": "p2", "summary": "the pull request's new handler",
+         "found_by": ["shadow:other"], "verdict": "kept", "verified": true,
+         "evidence": "pr_only.rs:4"}
+    ]});
+    let fx = merged_fixture(
+        "proj-merge-worktree",
+        condense_with(&provenance.to_string()),
+    )
+    .await;
+    let beside = tempfile::tempdir().unwrap();
+    let tree = beside.path().canonicalize().unwrap().join("pr-42");
+    git_in(
+        &fx.work_dir,
+        &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
+    )
+    .await;
+    std::fs::write(tree.join("pr_only.rs"), "fn line() {}\n".repeat(5)).unwrap();
+    assert!(!fx.work_dir.join("pr_only.rs").exists());
+    let mut wf = merged_workflow(&fx, Some(merge()));
+    wf.steps
+        .insert(1, exec_step("setup", "echo", &[tree.to_str().unwrap()]));
+
+    let run = fx.run(&wf, "run-merge-worktree").await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let setup = &result_of(&run, "setup").output;
+    assert!(setup.contains("---STEP_OUTPUT---"), "{setup}");
+    let report = comparison(&fx, "run-merge-worktree").await.merge.unwrap();
+    assert_eq!(report.status, MergeStatus::Merged, "{report:?}");
+    assert_eq!(result_of(&run, "review").output, MERGED_REVIEW);
+    let main_point = &report.points[0];
+    assert!(!main_point.verified, "{main_point:?}");
+    assert!(main_point.reason.is_some(), "{main_point:?}");
+    assert!(report.points[1].verified, "{:?}", report.points[1]);
+}
+
 #[tokio::test]
 async fn an_agreement_with_no_point_is_a_valid_merge_when_stated() {
     let provenance = r#"{"points":[],"agreement":"every execution reports nothing to fix"}"#;
