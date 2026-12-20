@@ -8733,3 +8733,31 @@
   gap: var(--kr-sp-2);
   margin-top: var(--kr-sp-4);
 }
+
+/* KT-2559 — readiness warnings: advisory, apart from the blockers' error frame. */
+.wf-warn-panel {
+  margin: var(--kr-sp-3) 0;
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.35);
+  border-radius: var(--kr-r-md);
+  background: rgba(var(--kr-warning-rgb), 0.06);
+  font-size: var(--kr-fs-sm);
+  line-height: 1.45;
+}
+.wf-warn-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--kr-warning-ink);
+  font-size: var(--kr-fs-base);
+}
+.wf-warn-list { margin: 0; padding: 0; list-style: none; }
+.wf-warn-item { padding: var(--kr-sp-2) 0; border-top: 1px solid var(--kr-border-light); }
+.wf-warn-item:first-child { margin-top: var(--kr-sp-2); }
+.wf-warn-where { margin-left: var(--kr-sp-2); color: var(--kr-text-tertiary); }
+.wf-warn-steps,
+.wf-warn-fix,
+.wf-warn-detail p { margin: var(--kr-sp-1) 0 0; color: var(--kr-text-secondary); }
+.wf-warn-fix-label { color: var(--kr-text-primary); font-weight: 600; }
+.wf-warn-detail summary { cursor: pointer; color: var(--kr-text-tertiary); }

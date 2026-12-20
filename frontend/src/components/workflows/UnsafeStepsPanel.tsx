@@ -19,6 +19,7 @@ import { useConfirm } from '../ui/useConfirm';
 import '../QuickExecActivation.css';
 import type { DisabledSubWorkflow, QuickExec, UnsafeExecStep, Workflow, WorkflowBlocker, WorkflowReadiness } from '../../types/generated';
 import { isStrongDeclined } from '../../lib/strongConfirm';
+import { ReadinessWarnings } from './ReadinessWarnings';
 
 interface UnsafeStepsPanelProps {
   workflow: Workflow;
@@ -203,7 +204,11 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
     elsewhere.set(blocker.workflow_id, entry);
   }
 
-  if (issues.length === 0 && local.length === 0 && elsewhere.size === 0) return null;
+  // KT-2559 — design warnings never block: shown apart, even with no blocker.
+  const warnings = (
+    <ReadinessWarnings workflowId={workflow.id} warnings={readiness?.warnings ?? []} />
+  );
+  if (issues.length === 0 && local.length === 0 && elsewhere.size === 0) return warnings;
 
   // KT-1695 — a Quick Exec several steps use is listed once, with its steps.
   const quickExecGroups = groupQuickExecBlockers(local);
@@ -295,6 +300,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
   };
 
   return (
+    <>
     <section
       className="wf-unsafe-panel"
       role="alert"
@@ -573,5 +579,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
         </div>
       )}
     </section>
+    {warnings}
+    </>
   );
 }
