@@ -2441,13 +2441,40 @@ async fn transport_failure(base: &str, timeout: Duration) -> (String, usize) {
     (message, failure.attempts)
 }
 
+/// Asserts `message` opens with `head`, then names each attempt's cause in
+/// order. The waits are left out: a loaded machine makes them vary.
+fn assert_attempts(message: &str, head: &str, causes: &[&str]) {
+    let mut rest = message
+        .strip_prefix(head)
+        .unwrap_or_else(|| panic!("{head} missing: {message}"));
+    for (index, cause) in causes.iter().enumerate() {
+        let named = format!("attempt {}: {cause} after ", index + 1);
+        let at = rest
+            .find(&named)
+            .unwrap_or_else(|| panic!("{named} missing: {message}"));
+        rest = &rest[at + named.len()..];
+    }
+}
+
+#[test]
+fn a_wait_is_spoken_in_tenths_then_seconds_then_minutes() {
+    for (waited, spoken) in [
+        (Duration::from_millis(40), "0.0 s"),
+        (Duration::from_millis(1_500), "1.5 s"),
+        (Duration::from_secs(12), "12 s"),
+        (Duration::from_secs(125), "2 min 5 s"),
+    ] {
+        assert_eq!(spoken_wait(waited), spoken);
+    }
+}
+
 #[tokio::test]
 async fn a_request_the_server_holds_ends_on_kronns_own_timeout_without_a_retry() {
     let base = peer(Peer::Stall).await;
     let (message, attempts) = transport_failure(&base, Duration::from_millis(300)).await;
     assert_eq!(attempts, 1, "{message}");
     let expected = format!(
-        "LiteLLM request to {base} ended without an answer: Kronn's own request timeout ended it after 0."
+        "LiteLLM request to {base} ended without an answer: Kronn's own request timeout ended it after "
     );
     assert!(message.starts_with(&expected), "{message}");
 }
@@ -2457,12 +2484,11 @@ async fn a_connection_the_server_resets_is_named_a_reset_not_unreachable() {
     let base = peer(Peer::Reset).await;
     let (message, attempts) = transport_failure(&base, Duration::from_secs(30)).await;
     assert_eq!(attempts, HTTP_PROVIDER_MAX_ATTEMPTS, "{message}");
-    let expected = format!(
-        "LiteLLM request to {base} ended without an answer after 3 attempts: \
-         attempt 1: the server reset the connection after 0."
+    assert_attempts(
+        &message,
+        &format!("LiteLLM request to {base} ended without an answer after 3 attempts: "),
+        &["the server reset the connection"; 3],
     );
-    assert!(message.starts_with(&expected), "{message}");
-    assert!(message.contains("; attempt 3: "), "{message}");
 }
 
 #[tokio::test]
@@ -2472,11 +2498,11 @@ async fn a_refused_connection_is_still_unreachable() {
     drop(closed);
     let (message, attempts) = transport_failure(&base, Duration::from_secs(30)).await;
     assert_eq!(attempts, HTTP_PROVIDER_MAX_ATTEMPTS, "{message}");
-    let expected = format!(
-        "LiteLLM unreachable at {base} after 3 attempts: \
-         attempt 1: the connection was refused after 0."
+    assert_attempts(
+        &message,
+        &format!("LiteLLM unreachable at {base} after 3 attempts: "),
+        &["the connection was refused"; 3],
     );
-    assert!(message.starts_with(&expected), "{message}");
 }
 
 #[tokio::test]
@@ -2498,13 +2524,13 @@ async fn a_server_that_answered_once_is_not_reported_unreachable() {
     let (message, attempts) = transport_failure(&base, Duration::from_secs(30)).await;
     assert_eq!(attempts, HTTP_PROVIDER_MAX_ATTEMPTS, "{message}");
     assert!(!message.contains("unreachable"), "{message}");
-    let expected = format!(
-        "LiteLLM request to {base} ended without an answer after 3 attempts: \
-         attempt 1: the server answered HTTP 503 Service Unavailable after 0."
-    );
-    assert!(message.starts_with(&expected), "{message}");
-    assert!(
-        message.contains("; attempt 2: the connection was refused after 0."),
-        "{message}"
+    assert_attempts(
+        &message,
+        &format!("LiteLLM request to {base} ended without an answer after 3 attempts: "),
+        &[
+            "the server answered HTTP 503 Service Unavailable",
+            "the connection was refused",
+            "the connection was refused",
+        ],
     );
 }
