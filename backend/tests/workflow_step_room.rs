@@ -68,6 +68,8 @@ while [ ! -e "$KT793_DIR/release-$n" ] && [ $i -lt 12000 ]; do
   sleep 0.01
   i=$((i + 1))
 done
+# As the real CLI streams it: the answer as a text delta, then the result.
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"orchestrated"}}}'
 printf '%s\n' '{"type":"result","subtype":"success","result":"orchestrated"}'
 "#;
 
