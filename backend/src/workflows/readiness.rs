@@ -287,6 +287,7 @@ fn walk_all(
         root,
         path: Vec::new(),
         checked: Vec::new(),
+        visited: Vec::new(),
         blockers: Vec::new(),
         warnings: Vec::new(),
         full_access_refusals: HashMap::new(),
@@ -294,7 +295,7 @@ fn walk_all(
         decision_model_saved: None,
         approval,
     };
-    walk.visit(root);
+    walk.visit(root, root.project_id.clone());
     finish(root, walk.checked, walk.blockers, walk.warnings)
 }
 
@@ -334,6 +335,9 @@ struct Walk<'a, 'b> {
     root: &'a Workflow,
     path: Vec<String>,
     checked: Vec<String>,
+    /// KT-2223 — each workflow with the project it runs for: a child reached
+    /// under two projects is checked under both.
+    visited: Vec<(String, Option<String>)>,
     blockers: Vec<WorkflowBlocker>,
     warnings: Vec<WorkflowWarning>,
     /// Each agent's setting is read once per check, as the runner reads it.
@@ -699,12 +703,15 @@ impl Walk<'_, '_> {
 
     /// KT-2339 — a SubWorkflow foreach in a scheduled workflow whose runs get
     /// no git worktree fails every time.
-    fn foreach_worktree_blocker(&mut self, wf: &Workflow) {
+    fn foreach_worktree_blocker(&mut self, wf: &Workflow, project: Option<&str>) {
         use super::sub_workflow_step::MissingWorktree;
         if !self.triggered && !super::sub_workflow_step::foreach_check_applies(wf) {
             return;
         }
-        let Some((step, missing)) = super::sub_workflow_step::foreach_without_worktree(wf) else {
+        let has_project = project.is_some() || wf.project_scope.is_some();
+        let Some((step, missing)) =
+            super::sub_workflow_step::foreach_without_worktree_in(wf, has_project)
+        else {
             return;
         };
         let (reason, why, action) = match missing {
@@ -721,7 +728,7 @@ impl Walk<'_, '_> {
                  isolation » gives it no worktree.",
             ),
         };
-        self.blockers.push(WorkflowBlocker {
+        self.push_once(WorkflowBlocker {
             workflow_id: wf.id.clone(),
             workflow_name: wf.name.clone(),
             step: Some(step.name.clone()),
@@ -805,41 +812,62 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn visit(&mut self, wf: &Workflow) {
-        // A child reached twice (diamond) is reported once.
-        if self.checked.contains(&wf.id) {
+    /// `project`: the one `wf` runs for, resolved down the chain as the run does.
+    fn visit(&mut self, wf: &Workflow, project: Option<String>) {
+        // A child reached twice (diamond) is reported once per project it runs for.
+        let context = (wf.id.clone(), project.clone());
+        if self.visited.contains(&context) {
             return;
         }
-        self.checked.push(wf.id.clone());
-        self.approval_blocker(wf);
+        self.visited.push(context);
+        let first = !self.checked.contains(&wf.id);
+        if first {
+            self.checked.push(wf.id.clone());
+            self.approval_blocker(wf);
+        }
         // The workflow at the top of its own run: a nested one runs in its caller's worktree.
         if self.path.is_empty() {
-            self.foreach_worktree_blocker(wf);
+            self.foreach_worktree_blocker(wf, project.as_deref());
         }
-        if wf.id == self.root.id {
-            self.foreach_parent_warnings(wf);
-        }
-        self.warnings
-            .extend(doctrine_warnings::warnings(wf, self.apis));
-        for (chain, on_failure) in [(&wf.steps, false), (&wf.on_failure, true)] {
-            for step in chain {
-                self.blockers.extend(step_blockers(wf, step, on_failure));
-                self.quick_exec_blockers(wf, step, on_failure);
-                self.full_access_blockers(wf, step, on_failure);
-                self.decision_blockers(wf, step, on_failure);
-                self.connection_blockers(wf, step, on_failure);
+        if first {
+            if wf.id == self.root.id {
+                self.foreach_parent_warnings(wf);
+            }
+            self.warnings
+                .extend(doctrine_warnings::warnings(wf, self.apis));
+            for (chain, on_failure) in [(&wf.steps, false), (&wf.on_failure, true)] {
+                for step in chain {
+                    self.blockers.extend(step_blockers(wf, step, on_failure));
+                    self.quick_exec_blockers(wf, step, on_failure);
+                    self.full_access_blockers(wf, step, on_failure);
+                    self.decision_blockers(wf, step, on_failure);
+                    self.connection_blockers(wf, step, on_failure);
+                }
             }
         }
         self.path.push(wf.id.clone());
         for (chain, on_failure) in [(&wf.steps, false), (&wf.on_failure, true)] {
             for step in chain {
-                self.child(wf, step, on_failure);
+                self.child(wf, step, on_failure, project.as_deref());
             }
         }
         self.path.pop();
     }
 
-    fn child(&mut self, wf: &Workflow, step: &WorkflowStep, on_failure: bool) {
+    /// A blocker of a workflow seen under several projects is listed once.
+    fn push_once(&mut self, blocker: WorkflowBlocker) {
+        if !self.blockers.contains(&blocker) {
+            self.blockers.push(blocker);
+        }
+    }
+
+    fn child(
+        &mut self,
+        wf: &Workflow,
+        step: &WorkflowStep,
+        on_failure: bool,
+        project: Option<&str>,
+    ) {
         let nested = match step.step_type {
             StepType::SubWorkflow => true,
             StepType::TriggerWorkflow => false,
@@ -874,7 +902,7 @@ impl Walk<'_, '_> {
                 format!("Sub-workflow cycle: {} → {target}.", self.path.join(" → ")),
                 "Point the SubWorkflow step at a workflow that does not call this one back.",
             );
-            self.blockers.push(cycle);
+            self.push_once(cycle);
             return;
         }
         let Some(child) = self.lookup(target).cloned() else {
@@ -883,7 +911,7 @@ impl Walk<'_, '_> {
                 format!("The workflow `{target}` this step calls does not exist."),
                 "Point the step at an existing workflow id (workflow_list).",
             );
-            self.blockers.push(missing);
+            self.push_once(missing);
             return;
         };
         // KT-2339 — a disabled child stops every run at this step, or the
@@ -909,12 +937,12 @@ impl Walk<'_, '_> {
                 name: child.name.clone(),
                 step: step.name.clone(),
             });
-            self.blockers.push(disabled);
+            self.push_once(disabled);
         }
         // KT-2223 — the foreach refuses this child when the step starts.
         if nested
             && super::sub_workflow_step::is_foreach(step)
-            && super::sub_workflow_step::pinned_to_another_project(&child, wf.project_id.as_deref())
+            && super::sub_workflow_step::pinned_to_another_project(&child, project)
         {
             let mut pinned = blocker(
                 WorkflowBlockerKind::MisconfiguredStep,
@@ -927,14 +955,17 @@ impl Walk<'_, '_> {
                  `project_scope` so it allows this workflow's project (workflow_update).",
             );
             pinned.reason = Some(FOREACH_CHILD_OTHER_PROJECT_REASON.into());
-            self.blockers.push(pinned);
+            self.push_once(pinned);
         }
+        // As the run resolves it: a nested child, or a triggered launch with this
+        // run's project as its context.
+        let child_project = super::sub_workflow_step::child_project_id(&child, project);
         if !nested {
             // A triggered run is its own chain: its blockers count, but it
-            // starts a fresh nesting path; `checked` bounds trigger loops.
+            // starts a fresh nesting path; `visited` bounds trigger loops.
             let outer = std::mem::take(&mut self.path);
             let was_triggered = std::mem::replace(&mut self.triggered, true);
-            self.visit(&child);
+            self.visit(&child, child_project);
             self.triggered = was_triggered;
             self.path = outer;
             return;
@@ -949,10 +980,10 @@ impl Walk<'_, '_> {
                 ),
                 "Flatten the sub-workflow chain.",
             );
-            self.blockers.push(deep);
+            self.push_once(deep);
             return;
         }
-        self.visit(&child);
+        self.visit(&child, child_project);
     }
 }
 
