@@ -92,7 +92,8 @@ host needs an out-of-band push capability.
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
 persists the OFFER high-water mark (`awareness_offered_upto`, migration 106).
-The bridge stages that value at emission, commits it on the model's next tool
+The bridge stages that value when a wait emits it (a ride-along on another
+tool's result stages nothing), commits it on the model's next tool
 call, and echoes it back as `ack_awareness_upto`; only then does the acked
 cursor (`user_catchup_cursor`) advance, clamped to the offer — so a cancelled
 call, a bridge crash, an oversized or racing ack can only cause a bounded

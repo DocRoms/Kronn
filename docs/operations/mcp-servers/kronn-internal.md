@@ -1418,6 +1418,17 @@ a read cursor: a concurrent peer message can have landed immediately before the
 write. A fresh join seeds the cursor from the bounded `recent_messages` already
 returned to the agent; a legacy binding without a cursor replays from the start
 rather than risking a silent skip.
+
+Room turns can also ride along on any other Kronn tool result as
+`kronn_room` (`attention_required` for turns addressed to this session,
+`context` for the rest). A ride-along is information only: it never stages
+or commits the read cursor and never acknowledges awareness. A host runs its
+sub-agents on the same bridge, so the result may reach a sub-agent instead of
+the CLI that joined the room; the CLI's next `disc_wait_for_peer` delivers
+the same turns again. The bridge only remembers, in memory, what a
+ride-along showed, so a turn rides along once.
+[src: file: backend/scripts/disc-introspection-mcp.py:7267-7271#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:11560-11568#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:13248-13256#SharedBridgeKeepsAddressedTurnsTests]
 `withheld_by_routing` separately reports how many newer peer turns were omitted
 because they target another identity; their content stays private, but cursor
 movement is no longer silent or indistinguishable from transport loss.
