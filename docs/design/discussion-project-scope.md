@@ -242,7 +242,11 @@ request) and builds a plan (`agents/room_reach.rs`):
   outside its working directories is refused (which project, granted or not, how
   to ask) instead of CLI advice such as `/add-dir` or editing
   `docs/linked-repos.md`. Kronn cannot rewrite the CLI's own refusal text, so
-  this explanation is part of the agent's instructions.
+  this explanation is part of the agent's instructions. Below full access, a
+  sandboxed agent (Claude Code, or Codex in Kronn's profile) is also told that
+  the agent instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`…) stay
+  read-only in any letter case, in its own project and in each `code` grant
+  (KT-2545): its sandbox refuses `claude.md` too, and the agent can say why.
 - **Who edits a `code` grant** (KT-2102): the room's scope carries
   `code_access`, the decision of `effective_access` for each agent of the room
   (its agent, then its participants) as its next launch would run on this host.
