@@ -118,6 +118,22 @@ pub fn pinned_to_another_project(child: &Workflow, parent_project_id: Option<&st
     child_project_id(child, parent_project_id).as_deref() != parent_project_id
 }
 
+/// Whether `step` runs its sub-workflow once per item of a file, as the run reads it.
+pub fn is_foreach(step: &WorkflowStep) -> bool {
+    step.sub_workflow_foreach_file
+        .as_deref()
+        .is_some_and(|file| !file.trim().is_empty())
+}
+
+/// KT-2223 — why a foreach refuses a child pinned to another project; the
+/// readiness check gives the same reason before a run.
+pub fn foreach_pinned_refusal(child_name: &str) -> String {
+    format!(
+        "Sub-workflow « {child_name} » is pinned to another project: a foreach child shares \
+         the parent's worktree, so it must run in the parent's project."
+    )
+}
+
 /// Every mapped name must be a launch variable of the child.
 pub fn undeclared_mapping_error(step: &WorkflowStep, child: &Workflow) -> Option<String> {
     let mut names: Vec<_> = step.sub_workflow_variables.keys().collect();
@@ -1247,14 +1263,7 @@ async fn execute_foreach(
         return fail(step, start, error);
     }
     if pinned_to_another_project(&child_wf, launch.parent_project_id) {
-        return fail(
-            step,
-            start,
-            format!(
-                "Sub-workflow « {} » is pinned to another project: a foreach child shares the parent's worktree, so it must run in the parent's project.",
-                child_wf.name
-            ),
-        );
+        return fail(step, start, foreach_pinned_refusal(&child_wf.name));
     }
 
     // A2 resume reconciliation — three sources, trusted in this order:

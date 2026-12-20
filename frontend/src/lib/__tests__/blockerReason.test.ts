@@ -10,3 +10,12 @@ describe('blockerReasonKey — native step agents', () => {
     for (const locale of ['fr', 'en', 'es', 'zh'] as const) expect(t(locale, key), locale).not.toBe(key);
   });
 });
+
+// KT-2223 — a foreach whose sub-workflow runs in another project blocks the workflow.
+describe('blockerReasonKey — foreach child in another project', () => {
+  it('words it in every locale', () => {
+    const key = blockerReasonKey('sub_workflow_foreach_child_other_project', 'misconfigured_step');
+    expect(key).toBe('wf.blockerReason.sub_workflow_foreach_child_other_project');
+    for (const locale of ['fr', 'en', 'es', 'zh'] as const) expect(t(locale, key), locale).not.toBe(key);
+  });
+});

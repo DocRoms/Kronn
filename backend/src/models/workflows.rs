@@ -3167,6 +3167,9 @@ pub enum WorkflowWarningKind {
     DuplicatedExecScript,
     /// An Exec runs `gh`/`curl` against a service that has a configured plugin.
     ExecBypassesPlugin,
+    /// KT-2223 — a workflow runs this one as a SubWorkflow foreach from another
+    /// project: its runs fail at that step.
+    ForeachParentInOtherProject,
 }
 
 /// An advisory finding: the workflow can still start, but it was built against

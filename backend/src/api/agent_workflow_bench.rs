@@ -82,6 +82,7 @@ fn score(workflow: &Workflow, apis: &[ConfiguredApi]) -> ChainScore {
         match warning.kind {
             crate::models::WorkflowWarningKind::ExecBypassesPlugin => score.exec_bypasses += 1,
             crate::models::WorkflowWarningKind::DuplicatedExecScript => score.copied_scripts += 1,
+            crate::models::WorkflowWarningKind::ForeachParentInOtherProject => {}
         }
     }
     score

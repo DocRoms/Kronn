@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::{ExecScriptFile, WorkflowSafety, WorkflowTrigger};
+use crate::models::{ExecScriptFile, WorkflowSafety, WorkflowTrigger, WorkflowWarningKind};
 
 fn workflow(id: &str, steps: Vec<WorkflowStep>, on_failure: Vec<WorkflowStep>) -> Workflow {
     Workflow {
@@ -937,4 +937,132 @@ fn a_disabled_sub_workflow_is_a_blocker() {
     child.enabled = true;
     let enabled = HashMap::from([(child.id.clone(), child)]);
     assert!(!reasons(&assess(&root, &enabled)).contains(&"sub_workflow_child_disabled"));
+}
+
+fn in_project(mut wf: Workflow, project: &str) -> Workflow {
+    wf.project_id = Some(project.into());
+    wf
+}
+
+/// KT-2223 — a foreach whose sub-workflow runs in another project is refused
+/// when the step starts: readiness says so first, with the run's reason.
+#[test]
+fn a_foreach_child_pinned_to_another_project_is_a_blocker() {
+    let child = in_project(
+        workflow("child", vec![agent_stdin_step("review")], vec![]),
+        "p2",
+    );
+    let workflows = HashMap::from([(child.id.clone(), child.clone())]);
+    let root = in_project(
+        workflow("root", vec![foreach_step("review_each", "child")], vec![]),
+        "p1",
+    );
+    let readiness = assess(&root, &workflows);
+    assert!(!readiness.ready);
+    let blocker = readiness
+        .blockers
+        .iter()
+        .find(|b| b.reason.as_deref() == Some(FOREACH_CHILD_OTHER_PROJECT_REASON))
+        .expect("the foreach is a blocker");
+    assert_eq!(blocker.workflow_id, "root");
+    assert_eq!(blocker.step.as_deref(), Some("review_each"));
+    assert!(
+        blocker
+            .message
+            .starts_with(&crate::workflows::sub_workflow_step::foreach_pinned_refusal(&child.name)),
+        "{}",
+        blocker.message
+    );
+    assert!(
+        blocker.action.contains("project_scope"),
+        "{}",
+        blocker.action
+    );
+
+    // A single (non-foreach) child runs in its own project: nothing to refuse.
+    let single = in_project(
+        workflow("single", vec![sub("review_one", "child")], vec![]),
+        "p1",
+    );
+    assert!(!reasons(&assess(&single, &workflows)).contains(&FOREACH_CHILD_OTHER_PROJECT_REASON));
+}
+
+/// A child in the parent's project, by its own project or by a scope that
+/// allows the parent's, runs there: no blocker.
+#[test]
+fn a_foreach_child_that_runs_in_its_parents_project_is_no_blocker() {
+    let root = in_project(
+        workflow("root", vec![foreach_step("review_each", "child")], vec![]),
+        "p1",
+    );
+    let same = in_project(
+        workflow("child", vec![agent_stdin_step("review")], vec![]),
+        "p1",
+    );
+    let mut scoped = in_project(same.clone(), "p2");
+    scoped.project_scope = Some(crate::models::WorkflowProjectScope::Projects {
+        project_ids: vec!["p1".into()],
+    });
+    let mut unpinned = same.clone();
+    unpinned.project_id = None;
+    for child in [same, scoped, unpinned] {
+        let workflows = HashMap::from([(child.id.clone(), child)]);
+        let readiness = assess(&root, &workflows);
+        let found = reasons(&readiness);
+        assert!(
+            !found.contains(&FOREACH_CHILD_OTHER_PROJECT_REASON),
+            "{found:?}"
+        );
+    }
+}
+
+/// A child moved to another project warns about each foreach parent it
+/// breaks: the readiness a save returns names that parent.
+#[test]
+fn moving_a_foreach_child_to_another_project_warns_about_its_parent() {
+    let parent = in_project(
+        workflow("parent", vec![foreach_step("review_each", "child")], vec![]),
+        "p1",
+    );
+    let unrelated = in_project(
+        workflow(
+            "other",
+            vec![foreach_step("review_each", "elsewhere")],
+            vec![],
+        ),
+        "p1",
+    );
+    let echo = WorkflowStep {
+        name: "review".into(),
+        step_type: StepType::Exec,
+        exec_command: Some("bash".into()),
+        exec_args: vec!["-c".into(), "echo ok".into()],
+        ..Default::default()
+    };
+    let child = in_project(workflow("child", vec![echo], vec![]), "p1");
+    let mut workflows = HashMap::from([
+        (parent.id.clone(), parent.clone()),
+        (unrelated.id.clone(), unrelated),
+        (child.id.clone(), child.clone()),
+    ]);
+    assert!(assess(&child, &workflows).warnings.is_empty());
+
+    let moved = in_project(child, "p2");
+    workflows.insert(moved.id.clone(), moved.clone());
+    let readiness = assess(&moved, &workflows);
+    let warning = readiness
+        .warnings
+        .iter()
+        .find(|w| w.kind == WorkflowWarningKind::ForeachParentInOtherProject)
+        .expect("the parent is named");
+    assert_eq!(warning.workflow_id, "parent");
+    assert_eq!(warning.steps, vec!["review_each".to_string()]);
+    assert!(
+        warning.message.contains(&parent.name),
+        "{}",
+        warning.message
+    );
+    assert_eq!(readiness.warnings.len(), 1, "{:?}", readiness.warnings);
+    // The moved child itself can still start.
+    assert!(readiness.ready, "{:?}", readiness.blockers);
 }
