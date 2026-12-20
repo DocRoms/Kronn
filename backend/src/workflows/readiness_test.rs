@@ -1066,3 +1066,96 @@ fn moving_a_foreach_child_to_another_project_warns_about_its_parent() {
     // The moved child itself can still start.
     assert!(readiness.ready, "{:?}", readiness.blockers);
 }
+
+/// KT-2223 — a nested workflow is checked for the project it runs for, as the
+/// run resolves it down the chain, not for the one it is saved with.
+#[test]
+fn a_nested_foreach_is_checked_for_the_project_its_workflow_runs_for() {
+    let blocked = |root: &Workflow, workflows: &HashMap<String, Workflow>| {
+        let readiness = assess(root, workflows);
+        readiness
+            .blockers
+            .iter()
+            .filter(|b| b.reason.as_deref() == Some(FOREACH_CHILD_OTHER_PROJECT_REASON))
+            .map(|b| b.workflow_id.clone())
+            .collect::<Vec<_>>()
+    };
+    let leaf = |project: &str| {
+        in_project(
+            workflow("leaf", vec![agent_stdin_step("review")], vec![]),
+            project,
+        )
+    };
+    let root = in_project(workflow("root", vec![sub("plan", "middle")], vec![]), "p1");
+
+    // The middle has no project: it runs for the root's, which the leaf shares.
+    let middle = workflow("middle", vec![foreach_step("each", "leaf")], vec![]);
+    let workflows = HashMap::from([
+        (middle.id.clone(), middle),
+        ("leaf".to_string(), leaf("p1")),
+    ]);
+    assert!(blocked(&root, &workflows).is_empty());
+
+    // Saved on p2 but serving p1, the middle runs for p1: a leaf pinned to p2 is refused.
+    let mut middle = in_project(
+        workflow("middle", vec![foreach_step("each", "leaf")], vec![]),
+        "p2",
+    );
+    middle.project_scope = Some(crate::models::WorkflowProjectScope::Projects {
+        project_ids: vec!["p1".into()],
+    });
+    let workflows = HashMap::from([
+        (middle.id.clone(), middle),
+        ("leaf".to_string(), leaf("p2")),
+    ]);
+    assert_eq!(blocked(&root, &workflows), vec!["middle".to_string()]);
+}
+
+/// A workflow reached under two projects is checked under both: the second
+/// one is not hidden by the first visit, and its other findings stay single.
+#[test]
+fn a_workflow_reached_under_two_projects_is_checked_under_both() {
+    let leaf = in_project(
+        workflow("leaf", vec![agent_stdin_step("review")], vec![]),
+        "p2",
+    );
+    let middle = workflow(
+        "middle",
+        vec![agent_stdin_step("prep"), foreach_step("each", "leaf")],
+        vec![],
+    );
+    let other = in_project(workflow("other", vec![sub("via", "middle")], vec![]), "p2");
+    // `other` comes first: the middle is first seen running for p2, where the leaf fits.
+    let root = in_project(
+        workflow(
+            "root",
+            vec![sub("first", "other"), sub("then", "middle")],
+            vec![],
+        ),
+        "p1",
+    );
+    let workflows = HashMap::from([
+        (leaf.id.clone(), leaf),
+        (middle.id.clone(), middle.clone()),
+        (other.id.clone(), other),
+    ]);
+    let readiness = assess(&root, &workflows);
+    let pinned: Vec<_> = readiness
+        .blockers
+        .iter()
+        .filter(|b| b.reason.as_deref() == Some(FOREACH_CHILD_OTHER_PROJECT_REASON))
+        .collect();
+    assert_eq!(pinned.len(), 1, "{:?}", readiness.blockers);
+    assert_eq!(pinned[0].workflow_id, "middle");
+
+    let approvals = |readiness: &WorkflowReadiness| {
+        readiness
+            .blockers
+            .iter()
+            .filter(|b| b.workflow_id == "middle" && b.kind == WorkflowBlockerKind::HumanApproval)
+            .count()
+    };
+    let alone = approvals(&assess(&middle, &workflows));
+    assert!(alone > 0);
+    assert_eq!(approvals(&readiness), alone);
+}
