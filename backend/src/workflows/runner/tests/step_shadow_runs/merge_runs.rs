@@ -10,7 +10,9 @@
 
 use super::*;
 use crate::models::ShadowMerge;
-use crate::workflows::shadow_merge::{MergeStatus, PointVerdict, PROVENANCE_BEGIN, PROVENANCE_END};
+use crate::workflows::shadow_merge::{
+    MergeNote, MergeStatus, PointVerdict, PROVENANCE_BEGIN, PROVENANCE_END,
+};
 
 const MAIN_REVIEW: &str = "MAIN: SQL injection in login.rs:12";
 const LOCAL_REVIEW: &str =
@@ -286,6 +288,13 @@ async fn a_fabricated_verdict_is_refused_and_the_principals_output_stands() {
             note.contains("main execution's output stands"),
             "{name}: {note}"
         );
+        // KT-2498: the same note as a code the interface words.
+        let code = report.note_code.clone().expect("a coded note");
+        assert!(
+            matches!(code, MergeNote::Refused { .. }),
+            "{name}: {code:?}"
+        );
+        assert_eq!(code.to_string(), note, "{name}");
         assert!(report.merged_output.is_empty(), "{name}");
     }
 }

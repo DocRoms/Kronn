@@ -6,8 +6,8 @@
 import { labelNamesAnotherModel } from './shadowNaming';
 import { AGENT_LABELS } from './constants';
 import type {
-  ExecutionIdentity, MergeStatus, ShadowExecution, ShadowMerge, ShadowMergeReport, ShadowStatus, StepShadow, StepShadowComparison,
-  WorkflowRun, WorkflowStep,
+  EvidenceFault, ExecutionIdentity, MergeNote, MergeRefusal, MergeStatus, ShadowExecution, ShadowMerge, ShadowMergeReport,
+  ShadowStatus, StepShadow, StepShadowComparison, WorkflowRun, WorkflowStep,
 } from '../types/generated';
 
 /** The variant of a normal run; a run of the retired workflow-level shadow reads `shadow`. */
@@ -411,6 +411,74 @@ export function mergeTally(report: ShadowMergeReport): MergeTally {
     return { execution, raised: mine.length + left, inResult: mine.length, alone: mine.filter(found => found.size === 1).length, dropped: left };
   });
   return { rows, result: finders.size, alone: [...finders.values()].filter(found => found.size === 1).length, dropped };
+}
+
+/**
+ * KT-2498 — the merge's note in the interface's language, from its code. A
+ * report stored before the code, or a code this interface does not word yet,
+ * shows the server's English `note`.
+ */
+export function mergeNoteText(report: Pick<ShadowMergeReport, 'note' | 'note_code'>, t: Translate): string {
+  const worded = report.note_code ? noteWords(report.note_code, t) : null;
+  return worded ?? report.note ?? '';
+}
+
+function noteWords(note: MergeNote, t: Translate): string | null {
+  switch (note.code) {
+    case 'no_shadow_output': return t('wf.shadow.merge.note.noShadowOutput');
+    case 'condense_timed_out': return t('wf.shadow.merge.note.condenseTimedOut', note.secs);
+    case 'condense_failed': return t('wf.shadow.merge.note.condenseFailed', note.detail);
+    case 'refused': {
+      const why = refusalWords(note.refusal, t);
+      return why == null ? null : t('wf.shadow.merge.note.refused', why);
+    }
+    case 'agreement': return t('wf.shadow.merge.note.agreement', note.statement);
+    default: return unworded(note);
+  }
+}
+
+function refusalWords(refusal: MergeRefusal, t: Translate): string | null {
+  const unresolved = (key: string, point: string, fault: EvidenceFault) => {
+    const why = faultWords(fault, t);
+    return why == null ? null : t(key, point, why);
+  };
+  switch (refusal.code) {
+    case 'no_provenance': return t('wf.shadow.merge.refusal.noProvenance');
+    case 'provenance_not_closed': return t('wf.shadow.merge.refusal.provenanceNotClosed');
+    case 'invalid_provenance': return t('wf.shadow.merge.refusal.invalidProvenance', refusal.detail);
+    case 'no_result': return t('wf.shadow.merge.refusal.noResult');
+    case 'no_finder': return t('wf.shadow.merge.refusal.noFinder', refusal.point);
+    case 'verified_on_execution_only': return t('wf.shadow.merge.refusal.verifiedOnExecutionOnly', refusal.point);
+    case 'verified_unresolved': return unresolved('wf.shadow.merge.refusal.verifiedUnresolved', refusal.point, refusal.fault);
+    case 'shadow_only_unverified': return t('wf.shadow.merge.refusal.shadowOnlyUnverified', refusal.point);
+    case 'kept_unresolved': return unresolved('wf.shadow.merge.refusal.keptUnresolved', refusal.point, refusal.fault);
+    case 'dropped_in_result': return t('wf.shadow.merge.refusal.droppedInResult', refusal.point);
+    case 'no_point_listed': return t('wf.shadow.merge.refusal.noPointListed');
+    case 'no_point_kept': return t('wf.shadow.merge.refusal.noPointKept');
+    default: return unworded(refusal);
+  }
+}
+
+function faultWords(fault: EvidenceFault, t: Translate): string | null {
+  switch (fault.code) {
+    case 'no_evidence': return t('wf.shadow.merge.fault.noEvidence');
+    case 'prose_only': return t('wf.shadow.merge.fault.proseOnly');
+    case 'missing_step_output': return t('wf.shadow.merge.fault.missingStepOutput', fault.reference);
+    case 'outside_tree': return t('wf.shadow.merge.fault.outsideTree', fault.path);
+    case 'missing_file': return t('wf.shadow.merge.fault.missingFile', fault.path);
+    case 'may_hold_secrets': return t('wf.shadow.merge.fault.mayHoldSecrets', fault.path);
+    case 'not_a_file': return t('wf.shadow.merge.fault.notAFile', fault.path);
+    case 'too_large': return t('wf.shadow.merge.fault.tooLarge', fault.path);
+    case 'unreadable': return t('wf.shadow.merge.fault.unreadable', fault.path);
+    case 'line_outside': return t('wf.shadow.merge.fault.lineOutside', fault.path, fault.line, fault.lines);
+    default: return unworded(fault);
+  }
+}
+
+/** A code a newer server sent: tsc fails here when a Rust variant is not worded above. */
+function unworded(code: never): null {
+  void code;
+  return null;
 }
 
 /** The longest wait the backend accepts, in minutes. */

@@ -1,6 +1,69 @@
 import { describe, expect, it } from 'vitest';
-import { ANSWER_CUT_NOTE, comparableOutput, hasOutput, isCutAnswer, fieldValue, mergeTally, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
-import type { ShadowExecution, ShadowMergeReport, StepResult, StepShadowComparison } from '../../types/generated';
+import { ANSWER_CUT_NOTE, comparableOutput, hasOutput, isCutAnswer, fieldValue, mergeNoteText, mergeTally, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
+import type { EvidenceFault, MergeNote, MergeRefusal, ShadowExecution, ShadowMergeReport, StepResult, StepShadowComparison } from '../../types/generated';
+import { dictionaries } from '../i18n/testing';
+
+describe('the merge note in the interface language (KT-2498)', () => {
+  type Locale = keyof typeof dictionaries;
+  const translator = (locale: Locale) => (key: string, ...args: (string | number)[]) => {
+    let text = dictionaries[locale][key as keyof typeof dictionaries[Locale]] as string | undefined ?? key;
+    args.forEach((arg, index) => { text = text.split(`{${index}}`).join(String(arg)); });
+    return text;
+  };
+  const ENGLISH = 'The merged result was not published (point `p3` is marked verified but its evidence does not resolve: `src/gone.rs` does not exist): the main execution\'s output stands';
+  const seen: MergeNote = {
+    code: 'refused',
+    refusal: { code: 'verified_unresolved', point: 'p3', fault: { code: 'missing_file', path: 'src/gone.rs' } },
+  };
+
+  it('words the refusal seen on a real run in fr, es and zh, with its values', () => {
+    const fr = mergeNoteText({ note: ENGLISH, note_code: seen }, translator('fr'));
+    expect(fr).toBe('Le résultat fusionné n\'a pas été publié (le point `p3` est marqué vérifié, mais sa preuve ne se résout pas : `src/gone.rs` n\'existe pas) : la sortie de l\'exécution principale est conservée.');
+    const es = mergeNoteText({ note: ENGLISH, note_code: seen }, translator('es'));
+    expect(es).toContain('no se publicó');
+    expect(es).toContain('`src/gone.rs` no existe');
+    const zh = mergeNoteText({ note: ENGLISH, note_code: seen }, translator('zh'));
+    expect(zh).toContain('合并结果未发布');
+    expect(zh).toContain('`p3`');
+  });
+
+  const FAULTS: EvidenceFault[] = [
+    { code: 'no_evidence' }, { code: 'prose_only' }, { code: 'missing_step_output', reference: 'steps.x.output' },
+    { code: 'outside_tree', path: 'a' }, { code: 'missing_file', path: 'a' }, { code: 'may_hold_secrets', path: 'a' },
+    { code: 'not_a_file', path: 'a' }, { code: 'too_large', path: 'a' }, { code: 'unreadable', path: 'a' },
+    { code: 'line_outside', path: 'a', line: 9, lines: 5 },
+  ];
+  const REFUSALS: MergeRefusal[] = [
+    { code: 'no_provenance' }, { code: 'provenance_not_closed' }, { code: 'invalid_provenance', detail: 'EOF' },
+    { code: 'no_result' }, { code: 'no_finder', point: 'p1' }, { code: 'verified_on_execution_only', point: 'p1' },
+    ...FAULTS.map((fault): MergeRefusal => ({ code: 'verified_unresolved', point: 'p1', fault })),
+    { code: 'shadow_only_unverified', point: 'p1' },
+    ...FAULTS.map((fault): MergeRefusal => ({ code: 'kept_unresolved', point: 'p1', fault })),
+    { code: 'dropped_in_result', point: 'p1' }, { code: 'no_point_listed' }, { code: 'no_point_kept' },
+  ];
+  const NOTES: MergeNote[] = [
+    { code: 'no_shadow_output' }, { code: 'condense_timed_out', secs: 900 }, { code: 'condense_failed', detail: 'quota' },
+    { code: 'agreement', statement: 'nothing to fix' },
+    ...REFUSALS.map((refusal): MergeNote => ({ code: 'refused', refusal })),
+  ];
+
+  it('writes every code from the locale files, never a raw key, never the English note', () => {
+    for (const locale of ['fr', 'en', 'es', 'zh'] as const) {
+      for (const note_code of NOTES) {
+        const text = mergeNoteText({ note: 'ENGLISH NOTE', note_code }, translator(locale));
+        expect(text, `${locale} ${JSON.stringify(note_code)}`).not.toMatch(/wf\.shadow\.merge\.|ENGLISH NOTE|\{\d\}/);
+      }
+    }
+  });
+
+  it('shows the English note of a report stored before the code, or of a code not worded yet', () => {
+    const fr = translator('fr');
+    expect(mergeNoteText({ note: ENGLISH }, fr)).toBe(ENGLISH);
+    const newer = { code: 'refused', refusal: { code: 'from_a_newer_server' } } as unknown as MergeNote;
+    expect(mergeNoteText({ note: ENGLISH, note_code: newer }, fr)).toBe(ENGLISH);
+    expect(mergeNoteText({}, fr)).toBe('');
+  });
+});
 
 describe('shadow outputs compared field by field (key order ignored)', () => {
   const main = '{"data":{"pr":2084,"verdict":"approve","blockers":[{"path":"a.ts","line":3}]},"status":"OK"}';

@@ -146,6 +146,210 @@ pub struct ExecutionContribution {
     pub dropped_unverified: u32,
 }
 
+/// Why a point's evidence does not resolve (KT-2498): a code the interface
+/// words; its `Display` is the English sentence kept in `note`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "code", rename_all = "snake_case")]
+#[ts(export)]
+pub enum EvidenceFault {
+    NoEvidence,
+    /// No `path:line` and no step output: prose alone.
+    ProseOnly,
+    MissingStepOutput {
+        reference: String,
+    },
+    OutsideTree {
+        path: String,
+    },
+    MissingFile {
+        path: String,
+    },
+    MayHoldSecrets {
+        path: String,
+    },
+    NotAFile {
+        path: String,
+    },
+    TooLarge {
+        path: String,
+    },
+    Unreadable {
+        path: String,
+    },
+    LineOutside {
+        path: String,
+        line: u64,
+        lines: u64,
+    },
+}
+
+impl std::fmt::Display for EvidenceFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoEvidence => write!(f, "it gives no evidence"),
+            Self::ProseOnly => write!(
+                f,
+                "it cites no `path:line` and no step output (prose alone proves nothing)"
+            ),
+            Self::MissingStepOutput { reference } => {
+                write!(f, "the step output `{reference}` does not exist")
+            }
+            Self::OutsideTree { path } => write!(f, "`{path}` is outside the working directory"),
+            Self::MissingFile { path } => write!(f, "`{path}` does not exist"),
+            Self::MayHoldSecrets { path } => {
+                write!(f, "`{path}` may hold secrets: no line of it is an evidence")
+            }
+            Self::NotAFile { path } => write!(f, "`{path}` is not a file"),
+            Self::TooLarge { path } => write!(f, "`{path}` is too large to count its lines"),
+            Self::Unreadable { path } => write!(f, "`{path}` cannot be read"),
+            Self::LineOutside { path, line, lines } => {
+                write!(f, "`{path}:{line}` is not inside the file ({lines} lines)")
+            }
+        }
+    }
+}
+
+/// Why the condense pass's answer is refused (KT-2498).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "code", rename_all = "snake_case")]
+#[ts(export)]
+pub enum MergeRefusal {
+    NoProvenance,
+    ProvenanceNotClosed,
+    /// `detail` is the JSON parser's error, as received.
+    InvalidProvenance {
+        detail: String,
+    },
+    NoResult,
+    NoFinder {
+        point: String,
+    },
+    VerifiedOnExecutionOnly {
+        point: String,
+    },
+    VerifiedUnresolved {
+        point: String,
+        fault: EvidenceFault,
+    },
+    ShadowOnlyUnverified {
+        point: String,
+    },
+    KeptUnresolved {
+        point: String,
+        fault: EvidenceFault,
+    },
+    DroppedInResult {
+        point: String,
+    },
+    NoPointListed,
+    NoPointKept,
+}
+
+impl std::fmt::Display for MergeRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoProvenance => write!(f, "the condense pass wrote no provenance block"),
+            Self::ProvenanceNotClosed => write!(f, "the provenance block is not closed"),
+            Self::InvalidProvenance { detail } => {
+                write!(f, "the provenance block is not valid: {detail}")
+            }
+            Self::NoResult => write!(f, "the condense pass wrote no result"),
+            Self::NoFinder { point } => {
+                write!(f, "point `{point}` names no execution that found it")
+            }
+            Self::VerifiedOnExecutionOnly { point } => write!(
+                f,
+                "point `{point}` is marked verified but its evidence cites only an execution, not the code or a step output"
+            ),
+            Self::VerifiedUnresolved { point, fault } => write!(
+                f,
+                "point `{point}` is marked verified but its evidence does not resolve: {fault}"
+            ),
+            Self::ShadowOnlyUnverified { point } => write!(
+                f,
+                "point `{point}` comes only from a shadow and is kept without a verification"
+            ),
+            Self::KeptUnresolved { point, fault } => write!(
+                f,
+                "point `{point}` is kept on an evidence that does not resolve: {fault}"
+            ),
+            Self::DroppedInResult { point } => write!(
+                f,
+                "point `{point}` was dropped as unverified yet appears in the result"
+            ),
+            Self::NoPointListed => write!(
+                f,
+                "the condense pass listed no point and did not state that the executions agree"
+            ),
+            Self::NoPointKept => write!(
+                f,
+                "the condense pass kept no point and did not state that the executions agree"
+            ),
+        }
+    }
+}
+
+/// The report's note as a code and its values (KT-2498): the interface words
+/// it in its own language; `note` keeps the English sentence for agents, logs
+/// and the reports stored before the code existed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "code", rename_all = "snake_case")]
+#[ts(export)]
+pub enum MergeNote {
+    /// No selected shadow finished with an output.
+    NoShadowOutput,
+    CondenseTimedOut {
+        secs: u64,
+    },
+    /// `detail` is the condense pass's output, as received.
+    CondenseFailed {
+        detail: String,
+    },
+    Refused {
+        refusal: MergeRefusal,
+    },
+    /// No point is kept and the condense pass states why.
+    Agreement {
+        statement: String,
+    },
+}
+
+impl std::fmt::Display for MergeNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const STANDS: &str = "the main execution's output stands";
+        match self {
+            Self::NoShadowOutput => {
+                write!(f, "No selected shadow finished with an output: {STANDS}")
+            }
+            Self::CondenseTimedOut { secs } => {
+                write!(f, "The condense pass was stopped after {secs} s: {STANDS}")
+            }
+            Self::CondenseFailed { detail } => {
+                write!(f, "The condense pass failed ({detail}): {STANDS}")
+            }
+            Self::Refused { refusal } => {
+                write!(
+                    f,
+                    "The merged result was not published ({refusal}): {STANDS}"
+                )
+            }
+            Self::Agreement { statement } => write!(
+                f,
+                "No point is kept; the condense pass states that the executions agree: {statement}"
+            ),
+        }
+    }
+}
+
+/// A code this build cannot read leaves the report readable, with its English note.
+fn lenient_note_code<'de, D>(deserializer: D) -> Result<Option<MergeNote>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
 /// The merge of one step, as the run view shows it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
@@ -166,10 +370,15 @@ pub struct ShadowMergeReport {
     pub points: Vec<MergePoint>,
     #[serde(default)]
     pub contributions: Vec<ExecutionContribution>,
-    /// Why the main output stayed, or anything the reader should know.
+    /// Why the main output stayed, or anything the reader should know, in
+    /// English.
     #[serde(default)]
     #[ts(optional)]
     pub note: Option<String>,
+    /// The same note as a code; absent from the reports stored before it.
+    #[serde(default, deserialize_with = "lenient_note_code")]
+    #[ts(optional)]
+    pub note_code: Option<MergeNote>,
     /// The condense pass's own spend: hosted tokens the merge cost.
     #[serde(default)]
     #[ts(optional)]
@@ -186,6 +395,13 @@ pub struct ShadowMergeReport {
     /// The merged result: the step's output when `status` is `merged`.
     #[serde(default)]
     pub merged_output: String,
+}
+
+impl ShadowMergeReport {
+    fn set_note(&mut self, note: MergeNote) {
+        self.note = Some(note.to_string());
+        self.note_code = Some(note);
+    }
 }
 
 // ─── Waiting for the shadows ────────────────────────────────────────────────
@@ -403,23 +619,25 @@ fn normalized(text: &str) -> String {
 }
 
 /// Splits the condense pass's answer into its provenance block and its result.
-fn split_answer(output: &str) -> Result<(Provenance, String), String> {
+fn split_answer(output: &str) -> Result<(Provenance, String), MergeRefusal> {
     let begin = output
         .find(PROVENANCE_BEGIN)
-        .ok_or("the condense pass wrote no provenance block")?;
+        .ok_or(MergeRefusal::NoProvenance)?;
     let after = begin + PROVENANCE_BEGIN.len();
     let end = output[after..]
         .find(PROVENANCE_END)
         .map(|offset| after + offset)
-        .ok_or("the provenance block is not closed")?;
+        .ok_or(MergeRefusal::ProvenanceNotClosed)?;
     let raw = output[after..end]
         .trim()
         .trim_start_matches("```json")
         .trim_start_matches("```")
         .trim_end_matches("```")
         .trim();
-    let provenance: Provenance = serde_json::from_str(raw)
-        .map_err(|error| format!("the provenance block is not valid: {error}"))?;
+    let provenance: Provenance =
+        serde_json::from_str(raw).map_err(|error| MergeRefusal::InvalidProvenance {
+            detail: error.to_string(),
+        })?;
     let merged = format!(
         "{}{}",
         &output[..begin],
@@ -644,7 +862,7 @@ fn check_file_line(
     path: &str,
     line: usize,
     end: Option<usize>,
-) -> Result<(), String> {
+) -> Result<(), EvidenceFault> {
     // Refused before any lookup: whether a file outside exists is not told.
     let escapes = Path::new(path).components().any(|part| {
         !matches!(
@@ -653,7 +871,9 @@ fn check_file_line(
         )
     });
     if escapes {
-        return Err(format!("`{path}` is outside the working directory"));
+        return Err(EvidenceFault::OutsideTree {
+            path: path.to_string(),
+        });
     }
     let mut refusal = None;
     for root in roots {
@@ -664,7 +884,9 @@ fn check_file_line(
             Err(None) => {}
         }
     }
-    Err(refusal.unwrap_or_else(|| format!("`{path}` does not exist")))
+    Err(refusal.unwrap_or_else(|| EvidenceFault::MissingFile {
+        path: path.to_string(),
+    }))
 }
 
 /// `Err(None)`: this root does not hold the file.
@@ -673,7 +895,7 @@ fn check_file_line_in(
     path: &str,
     line: usize,
     end: Option<usize>,
-) -> Result<(), Option<String>> {
+) -> Result<(), Option<EvidenceFault>> {
     use crate::core::anti_halluc::{resolve_in_root, secret_line_refusal, Jailed};
     let rel = Path::new(path);
     let Jailed::Inside(file) = resolve_in_root(root, rel) else {
@@ -681,18 +903,26 @@ fn check_file_line_in(
     };
     let last = end.unwrap_or(line);
     if secret_line_refusal(root, rel, &file, Some((line, last))).is_some() {
-        return Err(Some(format!(
-            "`{path}` may hold secrets: no line of it is an evidence"
-        )));
+        return Err(Some(EvidenceFault::MayHoldSecrets {
+            path: path.to_string(),
+        }));
     }
     let meta = std::fs::symlink_metadata(&file).map_err(|_| None)?;
     if !meta.is_file() {
-        return Err(Some(format!("`{path}` is not a file")));
+        return Err(Some(EvidenceFault::NotAFile {
+            path: path.to_string(),
+        }));
     }
     if meta.len() > EVIDENCE_FILE_CAP_BYTES {
-        return Err(Some(format!("`{path}` is too large to count its lines")));
+        return Err(Some(EvidenceFault::TooLarge {
+            path: path.to_string(),
+        }));
     }
-    let unreadable = || Some(format!("`{path}` cannot be read"));
+    let unreadable = || {
+        Some(EvidenceFault::Unreadable {
+            path: path.to_string(),
+        })
+    };
     let real_root = root.canonicalize().map_err(|_| unreadable())?;
     let inside = file.strip_prefix(&real_root).map_err(|_| unreadable())?;
     let bytes = crate::core::rooted_io::read_capped(&real_root, inside, EVIDENCE_FILE_CAP_BYTES)
@@ -700,9 +930,11 @@ fn check_file_line_in(
     let newlines = bytes.iter().filter(|byte| **byte == b'\n').count();
     let lines = newlines + usize::from(bytes.last().is_some_and(|byte| *byte != b'\n'));
     if line == 0 || last < line || last > lines {
-        return Err(Some(format!(
-            "`{path}:{line}` is not inside the file ({lines} lines)"
-        )));
+        return Err(Some(EvidenceFault::LineOutside {
+            path: path.to_string(),
+            line: line as u64,
+            lines: lines as u64,
+        }));
     }
     Ok(())
 }
@@ -710,7 +942,7 @@ fn check_file_line_in(
 /// Resolves what an evidence cites. Every `path:line` and every step-output
 /// reference it carries must exist; prose around them is not checked, and prose
 /// alone resolves to nothing.
-fn resolve_evidence(evidence: &str, scope: &EvidenceScope) -> Result<Citations, String> {
+fn resolve_evidence(evidence: &str, scope: &EvidenceScope) -> Result<Citations, EvidenceFault> {
     let mut found = Citations::default();
     for word in citation_words(evidence) {
         if scope.tokens.iter().any(|token| token == word) {
@@ -720,7 +952,9 @@ fn resolve_evidence(evidence: &str, scope: &EvidenceScope) -> Result<Citations, 
                 !value.is_null() && value.as_str().is_none_or(|text| !text.trim().is_empty())
             });
             if !present {
-                return Err(format!("the step output `{word}` does not exist"));
+                return Err(EvidenceFault::MissingStepOutput {
+                    reference: word.to_string(),
+                });
             }
             found.grounded += 1;
         } else if let Some((path, line, end)) = file_citation(word) {
@@ -729,16 +963,14 @@ fn resolve_evidence(evidence: &str, scope: &EvidenceScope) -> Result<Citations, 
         }
     }
     if found.grounded + found.executions == 0 {
-        return Err(
-            "it cites no `path:line` and no step output (prose alone proves nothing)".to_string(),
-        );
+        return Err(EvidenceFault::ProseOnly);
     }
     Ok(found)
 }
 
 /// The checked answer: the points, the result and the agreement stated when no
 /// point is kept; or the points read and why the answer is refused.
-type Checked = Result<(Vec<MergePoint>, String, Option<String>), (Vec<MergePoint>, String)>;
+type Checked = Result<(Vec<MergePoint>, String, Option<String>), (Vec<MergePoint>, MergeRefusal)>;
 
 /// What the condense pass answered, held to its contract: the provenance names
 /// only the executions it was given; every kept point cites an evidence that
@@ -793,7 +1025,7 @@ fn check_answer(output: &str, tokens: &[String], scope: &EvidenceScope) -> Check
             .sort_by_key(|token| tokens.iter().position(|known| known == token));
     }
     if merged.is_empty() {
-        return Err((points, "the condense pass wrote no result".to_string()));
+        return Err((points, MergeRefusal::NoResult));
     }
     let merged_text = normalized(&merged);
     for index in 0..points.len() {
@@ -802,13 +1034,15 @@ fn check_answer(output: &str, tokens: &[String], scope: &EvidenceScope) -> Check
         if point.verdict == PointVerdict::Kept && point.found_by.is_empty() {
             return Err((
                 points.clone(),
-                format!("point `{}` names no execution that found it", point.id),
+                MergeRefusal::NoFinder {
+                    point: point.id.clone(),
+                },
             ));
         }
         let evidence = point.evidence.as_deref().unwrap_or("").trim();
         // Verified is a claim about the evidence: it holds only if it opens.
         let resolved = if evidence.is_empty() {
-            Err("it gives no evidence".to_string())
+            Err(EvidenceFault::NoEvidence)
         } else {
             resolve_evidence(evidence, scope)
         };
@@ -823,19 +1057,18 @@ fn check_answer(output: &str, tokens: &[String], scope: &EvidenceScope) -> Check
                 Ok(_) => {
                     return Err((
                         points.clone(),
-                        format!(
-                            "point `{}` is marked verified but its evidence cites only an execution, not the code or a step output",
-                            point.id
-                        ),
+                        MergeRefusal::VerifiedOnExecutionOnly {
+                            point: point.id.clone(),
+                        },
                     ))
                 }
-                Err(why) => {
+                Err(fault) => {
                     return Err((
                         points.clone(),
-                        format!(
-                            "point `{}` is marked verified but its evidence does not resolve: {why}",
-                            point.id
-                        ),
+                        MergeRefusal::VerifiedUnresolved {
+                            point: point.id.clone(),
+                            fault: fault.clone(),
+                        },
                     ))
                 }
             }
@@ -845,19 +1078,18 @@ fn check_answer(output: &str, tokens: &[String], scope: &EvidenceScope) -> Check
                 if !by_main && (!point.verified || evidence.is_empty()) {
                     return Err((
                         points.clone(),
-                        format!(
-                            "point `{}` comes only from a shadow and is kept without a verification",
-                            point.id
-                        ),
+                        MergeRefusal::ShadowOnlyUnverified {
+                            point: point.id.clone(),
+                        },
                     ));
                 }
-                if let Err(why) = resolved {
+                if let Err(fault) = resolved {
                     return Err((
                         points.clone(),
-                        format!(
-                            "point `{}` is kept on an evidence that does not resolve: {why}",
-                            point.id
-                        ),
+                        MergeRefusal::KeptUnresolved {
+                            point: point.id.clone(),
+                            fault,
+                        },
                     ));
                 }
             }
@@ -866,10 +1098,9 @@ fn check_answer(output: &str, tokens: &[String], scope: &EvidenceScope) -> Check
                 if text.len() >= 8 && merged_text.contains(&text) {
                     return Err((
                         points.clone(),
-                        format!(
-                            "point `{}` was dropped as unverified yet appears in the result",
-                            point.id
-                        ),
+                        MergeRefusal::DroppedInResult {
+                            point: point.id.clone(),
+                        },
                     ));
                 }
             }
@@ -897,16 +1128,8 @@ fn check_answer(output: &str, tokens: &[String], scope: &EvidenceScope) -> Check
     // condense pass states that the executions agree there is nothing to report.
     match agreement {
         Some(statement) => Ok((points, merged, Some(statement))),
-        None if points.is_empty() => Err((
-            points,
-            "the condense pass listed no point and did not state that the executions agree"
-                .to_string(),
-        )),
-        None => Err((
-            points,
-            "the condense pass kept no point and did not state that the executions agree"
-                .to_string(),
-        )),
+        None if points.is_empty() => Err((points, MergeRefusal::NoPointListed)),
+        None => Err((points, MergeRefusal::NoPointKept)),
     }
 }
 
@@ -1010,10 +1233,7 @@ pub async fn merge_step(
     report.missing = gathered.missing;
     if gathered.contributors.is_empty() {
         report.status = MergeStatus::Skipped;
-        report.note = Some(
-            "No selected shadow finished with an output: the main execution's output stands"
-                .to_string(),
-        );
+        report.set_note(MergeNote::NoShadowOutput);
         report.duration_ms = Some(started.elapsed().as_millis() as u64);
         save(
             state,
@@ -1107,9 +1327,7 @@ pub async fn merge_step(
     let condensed = match answered {
         Err(_) => {
             report.status = MergeStatus::Failed;
-            report.note = Some(format!(
-                "The condense pass was stopped after {limit} s: the main execution's output stands"
-            ));
+            report.set_note(MergeNote::CondenseTimedOut { secs: limit });
             save(
                 state,
                 &run.id,
@@ -1130,10 +1348,9 @@ pub async fn merge_step(
     report.model = model;
     if !matches!(condensed.result.status, RunStatus::Success) {
         report.status = MergeStatus::Failed;
-        report.note = Some(format!(
-            "The condense pass failed ({}): the main execution's output stands",
-            cut_to(condensed.result.output.trim(), 300)
-        ));
+        report.set_note(MergeNote::CondenseFailed {
+            detail: cut_to(condensed.result.output.trim(), 300),
+        });
         keep_main_row(state, &run.id, index, outcome).await;
         outcome.result.tokens_used = Some(outcome.result.tokens_used.unwrap_or(0) + spent_tokens);
         save(
@@ -1161,13 +1378,11 @@ pub async fn merge_step(
         tokens: &tokens,
     };
     match check_answer(&condensed.result.output, &tokens, &scope) {
-        Err((points, reason)) => {
+        Err((points, refusal)) => {
             report.contributions = contributions(&tokens, &points);
             report.points = points;
             report.status = MergeStatus::Rejected;
-            report.note = Some(format!(
-                "The merged result was not published ({reason}): the main execution's output stands"
-            ));
+            report.set_note(MergeNote::Refused { refusal });
             keep_main_row(state, &run.id, index, outcome).await;
             outcome.result.tokens_used =
                 Some(outcome.result.tokens_used.unwrap_or(0) + spent_tokens);
@@ -1178,9 +1393,9 @@ pub async fn merge_step(
             report.points = points;
             report.status = MergeStatus::Merged;
             report.merged_output = merged.clone();
-            report.note = agreement.map(|statement| {
-                format!("No point is kept; the condense pass states that the executions agree: {statement}")
-            });
+            if let Some(statement) = agreement {
+                report.set_note(MergeNote::Agreement { statement });
+            }
             // The merged result is what the rest of the workflow reads, and the
             // signals of the step are read from it.
             outcome.result.output = merged;
@@ -1238,8 +1453,10 @@ mod tests {
         }
     }
 
+    type CheckedText = Result<(Vec<MergePoint>, String, Option<String>), (Vec<MergePoint>, String)>;
+
     impl Env {
-        fn check(&self, output: &str) -> Checked {
+        fn checked(&self, output: &str) -> Checked {
             let roots = [self.dir.path().to_path_buf()];
             let scope = EvidenceScope {
                 roots: &roots,
@@ -1247,6 +1464,12 @@ mod tests {
                 tokens: &self.tokens,
             };
             check_answer(output, &self.tokens, &scope)
+        }
+
+        /// The refusal as the English note words it.
+        fn check(&self, output: &str) -> CheckedText {
+            self.checked(output)
+                .map_err(|(points, refusal)| (points, refusal.to_string()))
         }
     }
 
@@ -1322,7 +1545,9 @@ mod tests {
         let roots = repo.roots(&steps, &ctx);
         assert_eq!(roots.len(), 2, "{roots:?}");
         assert_eq!(check_file_line(&roots, "only.rs", 5, None), Ok(()));
-        let past = check_file_line(&roots, "only.rs", 6, None).unwrap_err();
+        let past = check_file_line(&roots, "only.rs", 6, None)
+            .unwrap_err()
+            .to_string();
         assert!(past.contains("not inside the file (5 lines)"), "{past}");
         // The agents worked in the worktree: its version of a file the
         // checkout also holds is an evidence, and the refusal names the
@@ -1330,7 +1555,9 @@ mod tests {
         std::fs::write(repo.checkout.join("both.rs"), "line\n").unwrap();
         std::fs::write(repo.named.join("both.rs"), "line\n".repeat(3)).unwrap();
         assert_eq!(check_file_line(&roots, "both.rs", 3, None), Ok(()));
-        let past = check_file_line(&roots, "both.rs", 4, None).unwrap_err();
+        let past = check_file_line(&roots, "both.rs", 4, None)
+            .unwrap_err()
+            .to_string();
         assert!(past.contains("(1 lines)"), "{past}");
     }
 
@@ -1362,7 +1589,9 @@ mod tests {
             ctx.set_step_output("setup", &output);
             let roots = repo.roots(&[step("setup", kind)], &ctx);
             assert_eq!(roots, vec![repo.checkout.clone()], "{case}");
-            let refused = check_file_line(&roots, "only.rs", 1, None).unwrap_err();
+            let refused = check_file_line(&roots, "only.rs", 1, None)
+                .unwrap_err()
+                .to_string();
             assert!(refused.contains("does not exist"), "{case}: {refused}");
         }
         // A stale record: the folder was removed and made again by hand.
@@ -1396,7 +1625,11 @@ mod tests {
         let big = std::fs::File::create(root.join("big.txt")).unwrap();
         big.set_len(EVIDENCE_FILE_CAP_BYTES + 1).unwrap();
         let roots = [root.to_path_buf()];
-        let refused = |path: &str| check_file_line(&roots, path, 1, None).unwrap_err();
+        let refused = |path: &str| {
+            check_file_line(&roots, path, 1, None)
+                .unwrap_err()
+                .to_string()
+        };
         // A link out of the tree answers the same whether its target exists.
         assert_eq!(refused("to-present"), "`to-present` does not exist");
         assert_eq!(refused("to-absent"), "`to-absent` does not exist");
@@ -1671,5 +1904,63 @@ mod tests {
     #[test]
     fn an_execution_cannot_pass_for_a_placeholder() {
         assert_eq!(inert("a {{steps.x.data}} b"), "a { {steps.x.data}} b");
+    }
+
+    #[test]
+    fn a_refusal_is_a_code_with_its_values_beside_the_english_note() {
+        // KT-2498: the case seen on a real run, a verified point on a missing file.
+        let text = answer(
+            r#"[{"id":"p3","summary":"s","found_by":["main"],"verdict":"kept","verified":true,"evidence":"src/gone.rs:4"}]"#,
+            "Result.",
+        );
+        let (_, refusal) = env().checked(&text).unwrap_err();
+        let fault = EvidenceFault::MissingFile {
+            path: "src/gone.rs".into(),
+        };
+        assert_eq!(
+            refusal,
+            MergeRefusal::VerifiedUnresolved {
+                point: "p3".into(),
+                fault,
+            }
+        );
+        let mut report = ShadowMergeReport::default();
+        report.set_note(MergeNote::Refused { refusal });
+        assert_eq!(
+            report.note.as_deref(),
+            Some("The merged result was not published (point `p3` is marked verified but its evidence does not resolve: `src/gone.rs` does not exist): the main execution's output stands")
+        );
+        let stored = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            stored["note_code"],
+            serde_json::json!({"code": "refused", "refusal": {
+                "code": "verified_unresolved", "point": "p3",
+                "fault": {"code": "missing_file", "path": "src/gone.rs"},
+            }})
+        );
+        let read: ShadowMergeReport = serde_json::from_value(stored).unwrap();
+        assert_eq!(read.note_code, report.note_code);
+    }
+
+    #[test]
+    fn a_report_stored_without_a_known_code_keeps_its_english_note() {
+        for code in [
+            serde_json::Value::Null,
+            serde_json::json!({"code": "from_a_newer_build"}),
+        ] {
+            let stored = serde_json::json!({
+                "status": "rejected",
+                "note": "The merged result was not published (x): the main execution's output stands",
+                "note_code": code,
+            });
+            let read: ShadowMergeReport = serde_json::from_value(stored).unwrap();
+            assert_eq!(read.status, MergeStatus::Rejected, "{code}");
+            assert!(read.note.unwrap().contains("not published"), "{code}");
+            assert_eq!(read.note_code, None, "{code}");
+        }
+        let before: ShadowMergeReport =
+            serde_json::from_str(r#"{"status":"skipped","note":"No selected shadow"}"#).unwrap();
+        assert_eq!(before.note.as_deref(), Some("No selected shadow"));
+        assert_eq!(before.note_code, None);
     }
 }

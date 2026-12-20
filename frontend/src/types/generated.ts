@@ -5470,6 +5470,12 @@ export type EvidenceCheck = { reference: string, status: string, fabricated: boo
  */
 doc_provenance?: SourceProvenance, };
 
+/**
+ * Why a point's evidence does not resolve (KT-2498): a code the interface
+ * words; its `Display` is the English sentence kept in `note`.
+ */
+export type EvidenceFault = { "code": "no_evidence" } | { "code": "prose_only" } | { "code": "missing_step_output", reference: string, } | { "code": "outside_tree", path: string, } | { "code": "missing_file", path: string, } | { "code": "may_hold_secrets", path: string, } | { "code": "not_a_file", path: string, } | { "code": "too_large", path: string, } | { "code": "unreadable", path: string, } | { "code": "line_outside", path: string, line: number, lines: number, };
+
 export type EvidenceKind = "citation" | "path_reference";
 
 /**
@@ -7710,6 +7716,13 @@ export type MergeFileDiff = { path: string,
 outcome: WriteOutcome | null, imported_sections: number, diff: string, };
 
 /**
+ * The report's note as a code and its values (KT-2498): the interface words
+ * it in its own language; `note` keeps the English sentence for agents, logs
+ * and the reports stored before the code existed.
+ */
+export type MergeNote = { "code": "no_shadow_output" } | { "code": "condense_timed_out", secs: number, } | { "code": "condense_failed", detail: string, } | { "code": "refused", refusal: MergeRefusal, } | { "code": "agreement", statement: string, };
+
+/**
  * One point of an execution's output (a finding, a claim) and what became of
  * it: which executions found it, whether it was verified, why it was dropped.
  */
@@ -7731,6 +7744,11 @@ evidence?: string,
  * Why it was dropped or calibrated.
  */
 reason?: string, duplicate_of?: string, };
+
+/**
+ * Why the condense pass's answer is refused (KT-2498).
+ */
+export type MergeRefusal = { "code": "no_provenance" } | { "code": "provenance_not_closed" } | { "code": "invalid_provenance", detail: string, } | { "code": "no_result" } | { "code": "no_finder", point: string, } | { "code": "verified_on_execution_only", point: string, } | { "code": "verified_unresolved", point: string, fault: EvidenceFault, } | { "code": "shadow_only_unverified", point: string, } | { "code": "kept_unresolved", point: string, fault: EvidenceFault, } | { "code": "dropped_in_result", point: string, } | { "code": "no_point_listed" } | { "code": "no_point_kept" };
 
 /**
  * How a merge stands.
@@ -12205,9 +12223,14 @@ contributors: Array<string>,
  */
 missing: Array<MissingShadow>, timeout_secs: number, points: Array<MergePoint>, contributions: Array<ExecutionContribution>,
 /**
- * Why the main output stayed, or anything the reader should know.
+ * Why the main output stayed, or anything the reader should know, in
+ * English.
  */
 note?: string,
+/**
+ * The same note as a code; absent from the reports stored before it.
+ */
+note_code?: MergeNote,
 /**
  * The condense pass's own spend: hosted tokens the merge cost.
  */

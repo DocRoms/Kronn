@@ -138,9 +138,12 @@
         "zh": []
       },
       "allow": {
-        "en": ["main execution"],
+        "en": ["main execution", "the executions agree", "no execution that found it", "only an execution"],
         "fr": [
           "exécution principale",
+          "les exécutions concordent",
+          "aucune exécution qui",
+          "qu'une exécution",
           "commande de lancement",
           "Ce lancement",
           "Lancement à approuver",
