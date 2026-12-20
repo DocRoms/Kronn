@@ -275,6 +275,21 @@ describe('StepShadowCompare — the merged step (KT-1544)', () => {
     expect(screen.queryByTestId('wf-shadow-merge-vs-review')).toBeNull();
   });
 
+  it('words the refusal note in the interface language from its code (KT-2498)', async () => {
+    vi.mocked(workflowsApi.stepShadows).mockResolvedValue([
+      merged({
+        status: 'rejected', merged_output: '',
+        note: 'The merged result was not published (point `p2` was dropped as unverified yet appears in the result): the main execution\'s output stands',
+        note_code: { code: 'refused', refusal: { code: 'dropped_in_result', point: 'p2' } },
+      }),
+    ]);
+    renderCompare();
+    const note = await screen.findByTestId('wf-shadow-merge-note-review');
+    expect(note.textContent).toContain('n\'a pas été publié');
+    expect(note.textContent).toContain('`p2`');
+    expect(note.textContent).not.toContain('not published');
+  });
+
   it('keeps refreshing while the merge waits for the shadows', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.mocked(workflowsApi.stepShadows)
