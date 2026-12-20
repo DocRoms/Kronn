@@ -34390,6 +34390,412 @@ async fn a_second_undelivered_end_after_a_resume_stays_parked_across_a_restart()
     assert_eq!(dispatches, 2, "no boot may relaunch the parked worker");
 }
 
+async fn escalated_next_action(db: &std::sync::Arc<Database>, exec_id: &str) -> CompactNextAction {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| Ok(compact_next_action(&execution_detail(conn, &id)?)))
+        .await
+        .unwrap()
+        .expect("a next action")
+}
+
+/// KT-1708 — a restart escalates a worker parked after an undelivered end;
+/// `/resume` then wakes that same worker once, in its room and worktree, as it
+/// did before the restart, and `next_action` names that call.
+#[tokio::test]
+async fn an_escalated_undelivered_worker_resumes_once_on_the_same_worker() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let parked = undelivered_native_worker(&db, repo.path(), "escalated-undelivered").await;
+    let report =
+        reconcile_at_boot_with_agents(&recovery_test_state(&db), &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let escalated = exec_of(&db, &parked.id).await;
+    assert_eq!(escalated.status, TaskExecutionStatus::Escalated);
+    assert!(!recovery_of(&db, &parked.id).await.pending);
+    let next = escalated_next_action(&db, &parked.id).await;
+    assert_eq!(next.tool, Some("task_exec_resume"), "{}", next.reason);
+
+    let Json(resumed) =
+        resume_execution(State(recovery_test_state(&db)), Path(parked.id.clone())).await;
+    assert!(
+        resumed.success,
+        "escalated resume refused: {:?}",
+        resumed.error
+    );
+    let working = exec_of(&db, &parked.id).await;
+    assert_eq!(working.status, TaskExecutionStatus::Working);
+    assert_eq!(working.sub_discussion_id, parked.sub_discussion_id);
+    assert_ne!(working.dispatch_job_id, escalated.dispatch_job_id);
+    let used = recovery_of(&db, &parked.id).await;
+    assert_eq!(used.recovery_action, ExecutionRecoveryAction::ResumeWorker);
+    assert!(!used.pending, "the resume used the re-armed decision");
+
+    let Json(replay) =
+        resume_execution(State(recovery_test_state(&db)), Path(parked.id.clone())).await;
+    assert!(!replay.success, "a replay wakes nobody");
+    assert_eq!(
+        exec_of(&db, &parked.id).await.dispatch_job_id,
+        working.dispatch_job_id
+    );
+}
+
+/// KT-1708 — any other escalation is refused with a typed code that names the
+/// call that works, and `next_action` names the same one.
+#[tokio::test]
+async fn an_escalation_that_parks_no_worker_refuses_resume_with_the_call_that_works() {
+    for (action, reason, next_tool) in [
+        ("await_human", "activity_timeout", "task_exec_reassign"),
+        (
+            "await_human",
+            "quota_exhausted:claude_code",
+            "task_exec_reassign",
+        ),
+        (
+            "block_missing_workspace",
+            "the managed task worktree is missing",
+            "task_exec_cancel",
+        ),
+    ] {
+        let repo = init_repo();
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let (task_ref, parent_id, _) = seed(&db, repo.path()).await;
+        let execution = provision_single_task_execution(
+            &db,
+            ProvisionInput {
+                task_reference: task_ref,
+                parent_discussion_id: parent_id,
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some(format!("escalated-{action}-{reason}")),
+            },
+        )
+        .await
+        .unwrap();
+        let id = execution.id.clone();
+        db.with_conn(move |conn| {
+            crate::db::orchestration::transition_execution(
+                conn,
+                &id,
+                TaskExecutionStatus::Escalated,
+                &backend_actor(),
+                serde_json::json!({ "reason": reason }),
+            )?;
+            let now = chrono::Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO task_execution_recovery (
+                     task_execution_id, recovery_action, recovery_reason, last_activity_at,
+                     human_wait_started_at, assignment_generation, pending, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?4, 0, 0, ?4)
+                 ON CONFLICT(task_execution_id) DO UPDATE SET
+                     recovery_action = excluded.recovery_action,
+                     recovery_reason = excluded.recovery_reason, pending = 0",
+                rusqlite::params![id, action, reason, now],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let Json(refused) =
+            resume_execution(State(recovery_test_state(&db)), Path(execution.id.clone())).await;
+        assert!(!refused.success, "{reason}");
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("execution_escalated"),
+            "{reason}: {:?}",
+            refused.error
+        );
+        assert_eq!(
+            refused.error_params.get("next_tool").map(String::as_str),
+            Some(next_tool),
+            "{reason}"
+        );
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains(next_tool)),
+            "{:?}",
+            refused.error
+        );
+        assert_eq!(
+            exec_of(&db, &execution.id).await.status,
+            TaskExecutionStatus::Escalated
+        );
+        let next = escalated_next_action(&db, &execution.id).await;
+        assert_eq!(next.tool, Some(next_tool), "{reason}: {}", next.reason);
+    }
+}
+
+/// The dispatches of `child` that can still deliver.
+async fn live_dispatches(db: &std::sync::Arc<Database>, child: &str) -> Vec<String> {
+    let child = child.to_string();
+    db.with_conn(move |conn| {
+        let mut statement = conn.prepare(
+            "SELECT id FROM agent_dispatch_jobs WHERE discussion_id = ?1 \
+             AND status IN ('Pending', 'Running')",
+        )?;
+        let ids = statement
+            .query_map([child], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
+    })
+    .await
+    .unwrap()
+}
+
+/// What a refused resume must leave as it was: the journal, the reconciliation
+/// events, the dispatches and the decision.
+async fn escalation_footprint(
+    db: &std::sync::Arc<Database>,
+    execution: &TaskExecution,
+) -> (i64, i64, i64, String, bool, String) {
+    let (id, child) = (
+        execution.id.clone(),
+        execution.sub_discussion_id.clone().unwrap(),
+    );
+    db.with_conn(move |conn| {
+        let count = |sql: &str, key: &str| -> rusqlite::Result<i64> {
+            conn.query_row(sql, [key], |row| row.get(0))
+        };
+        let recovery =
+            crate::db::orchestration::get_execution_recovery(conn, &id)?.context("recovery row")?;
+        Ok((
+            count(
+                "SELECT COUNT(*) FROM task_execution_events WHERE task_execution_id = ?1",
+                &id,
+            )?,
+            count(
+                "SELECT COUNT(*) FROM orchestration_reconciliation_events WHERE subject_id = ?1",
+                &id,
+            )?,
+            count(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE discussion_id = ?1",
+                &child,
+            )?,
+            recovery.recovery_action.as_str().to_string(),
+            recovery.pending,
+            recovery.updated_at.to_rfc3339(),
+        ))
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-1708 (#1104) — an escalated worker whose dispatch is still Pending or
+/// Running, or already over, comes back Working on exactly one live dispatch.
+#[tokio::test]
+async fn an_escalated_worker_resumes_on_exactly_one_live_dispatch() {
+    for held in ["Pending", "Running", "Completed"] {
+        let repo = init_repo();
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let parked = undelivered_native_worker(&db, repo.path(), &format!("one-live-{held}")).await;
+        let report =
+            reconcile_at_boot_with_agents(&recovery_test_state(&db), &[AgentType::ClaudeCode])
+                .await;
+        assert!(report.errors.is_empty(), "{held}: {:?}", report.errors);
+        let escalated = exec_of(&db, &parked.id).await;
+        assert_eq!(escalated.status, TaskExecutionStatus::Escalated, "{held}");
+        let dispatch = escalated.dispatch_job_id.clone().unwrap();
+        if held != "Completed" {
+            let (id, running) = (dispatch.clone(), held == "Running");
+            db.with_conn(move |conn| {
+                conn.execute(
+                    "UPDATE agent_dispatch_jobs SET status = 'Pending' WHERE id = ?1",
+                    [&id],
+                )?;
+                if running {
+                    crate::db::agent_dispatch::claim(conn, &id)?.context("the dispatch runs")?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+
+        let Json(resumed) =
+            resume_execution(State(recovery_test_state(&db)), Path(parked.id.clone())).await;
+        assert!(resumed.success, "{held}: {:?}", resumed.error);
+        let working = exec_of(&db, &parked.id).await;
+        assert_eq!(working.status, TaskExecutionStatus::Working, "{held}");
+        let live = live_dispatches(&db, working.sub_discussion_id.as_deref().unwrap()).await;
+        assert_eq!(live.len(), 1, "{held}: {live:?}");
+        assert_eq!(working.dispatch_job_id.as_ref(), live.first(), "{held}");
+        if held != "Completed" {
+            assert_eq!(live[0], dispatch, "{held}: the live dispatch is kept");
+        }
+    }
+}
+
+/// An escalated worker whose dispatch ended twice in a row without a
+/// delivery, the second time on `reason`.
+async fn escalated_after_two_undelivered_ends(
+    db: &std::sync::Arc<Database>,
+    repo: &Path,
+    key: &str,
+    reason: &'static str,
+) -> TaskExecution {
+    let working = worker_before_restart(db, repo, key, Some(true)).await;
+    let second = working.dispatch_job_id.clone().unwrap();
+    db.with_conn(move |conn| {
+        crate::db::agent_dispatch::mark_failed(conn, &second, "the worker failed again")?;
+        crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
+            conn,
+            &second,
+            reason,
+            &backend_actor(),
+        )?
+        .context("the second end parks the execution")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let report =
+        reconcile_at_boot_with_agents(&recovery_test_state(db), &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let escalated = exec_of(db, &working.id).await;
+    assert_eq!(escalated.status, TaskExecutionStatus::Escalated);
+    escalated
+}
+
+/// KT-1708 review — past two ends without a delivery the status advises a
+/// reassignment, and `/resume` follows it: refused with the call to make, and
+/// nothing written.
+#[tokio::test]
+async fn an_escalated_worker_that_ended_twice_undelivered_is_not_resumed() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let escalated = escalated_after_two_undelivered_ends(
+        &db,
+        repo.path(),
+        "escalated-twice",
+        "worker_failed_without_delivery",
+    )
+    .await;
+    let next = escalated_next_action(&db, &escalated.id).await;
+    assert_eq!(next.tool, Some("task_exec_reassign"), "{}", next.reason);
+    let before = escalation_footprint(&db, &escalated).await;
+
+    let Json(refused) =
+        resume_execution(State(recovery_test_state(&db)), Path(escalated.id.clone())).await;
+    assert!(!refused.success);
+    assert_eq!(
+        refused.error_code.as_deref(),
+        Some("execution_escalated"),
+        "{:?}",
+        refused.error
+    );
+    assert_eq!(
+        refused.error_params.get("next_tool").map(String::as_str),
+        Some("task_exec_reassign")
+    );
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("twice in a row")),
+        "{:?}",
+        refused.error
+    );
+    let after = exec_of(&db, &escalated.id).await;
+    assert_eq!(after.status, TaskExecutionStatus::Escalated);
+    assert_eq!(after.dispatch_job_id, escalated.dispatch_job_id);
+    assert_eq!(escalation_footprint(&db, &escalated).await, before);
+}
+
+/// KT-1708 review — a worker whose stalled dispatch left processes carries the
+/// same warning escalated as parked `Interrupted`: stop them first.
+#[tokio::test]
+async fn an_escalated_stall_with_processes_left_keeps_the_stop_them_first_warning() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let (task_ref, parent_id, _) = seed(&db, repo.path()).await;
+    let execution = provision_single_task_execution(
+        &db,
+        ProvisionInput {
+            task_reference: task_ref,
+            parent_discussion_id: parent_id,
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("escalated-processes-left".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let dispatch = execution.dispatch_job_id.clone().unwrap();
+    db.with_conn(move |conn| {
+        crate::db::agent_dispatch::mark_failed(conn, &dispatch, "stalled")?;
+        crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
+            conn,
+            &dispatch,
+            crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON,
+            &backend_actor(),
+        )?
+        .context("the stall parks the execution")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let parked = escalated_next_action(&db, &execution.id).await;
+    assert_eq!(parked.tool, Some("task_exec_resume"), "{}", parked.reason);
+    assert!(
+        parked.reason.contains("stop them first"),
+        "{}",
+        parked.reason
+    );
+
+    let report =
+        reconcile_at_boot_with_agents(&recovery_test_state(&db), &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Escalated
+    );
+    let escalated = escalated_next_action(&db, &execution.id).await;
+    assert_eq!(
+        escalated.tool,
+        Some("task_exec_resume"),
+        "{}",
+        escalated.reason
+    );
+    assert!(
+        escalated
+            .reason
+            .contains("left processes Kronn could not stop")
+            && escalated.reason.contains("stop them first"),
+        "{}",
+        escalated.reason
+    );
+
+    // Past two ends the advice is a reassignment, with the same warning when a
+    // later stall left processes (a stall is not counted as the worker's end).
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let twice = escalated_after_two_undelivered_ends(
+        &db,
+        repo.path(),
+        "escalated-processes-left-twice",
+        "worker_failed_without_delivery",
+    )
+    .await;
+    let id = twice.id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_execution_recovery SET recovery_reason = ?2 WHERE task_execution_id = ?1",
+            rusqlite::params![
+                id,
+                crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let next = escalated_next_action(&db, &twice.id).await;
+    assert_eq!(next.tool, Some("task_exec_reassign"), "{}", next.reason);
+    assert!(next.reason.contains("stop them first"), "{}", next.reason);
+}
+
 /// KT-2118 review — a restart retires the dispatch a finished execution owns, not
 /// a human follow-up that runs in its child room.
 #[tokio::test]
