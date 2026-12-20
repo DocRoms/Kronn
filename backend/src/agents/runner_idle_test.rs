@@ -2376,3 +2376,105 @@ async fn http_progress_restarts_the_deadline_when_the_headers_come() {
     drain(&mut running).await;
     assert!(running.child.wait().await.unwrap().success());
 }
+
+// ─── KT-2462 — a transport failure names what ended it ───
+
+/// What a raw-socket provider does with each request it reads.
+#[derive(Clone, Copy)]
+enum Peer {
+    /// Keeps the connection open and never answers.
+    Stall,
+    /// Resets the connection.
+    Reset,
+}
+
+async fn peer(mode: Peer) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            let (mut read, write) = stream.into_split();
+            read_request(&mut read).await;
+            let stream = read.reunite(write).expect("same stream");
+            match mode {
+                Peer::Stall => held.push(stream),
+                Peer::Reset => {
+                    stream.set_zero_linger().expect("zero linger");
+                    drop(stream);
+                }
+            }
+        }
+    });
+    base
+}
+
+/// The run's failure message after every attempt on `base` failed, and the
+/// number of attempts.
+async fn transport_failure(base: &str, timeout: Duration) -> (String, usize) {
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let stderr = Arc::new(Mutex::new(Vec::new()));
+    let body = serde_json::json!({ "model": "m", "stream": false });
+    let failure = send_http_agent_request(
+        &client,
+        &format!("{base}/v1/chat/completions"),
+        &body,
+        Some("sk-kt-2462"),
+        "LiteLLM",
+        1,
+        HTTP_PROVIDER_MAX_ATTEMPTS,
+        true,
+        &stderr,
+        HTTP_IDLE,
+        None,
+    )
+    .await
+    .expect_err("the request fails");
+    let message = format_provider_failure("LiteLLM", base, &failure, "");
+    for secret in ["sk-kt-2462", "/v1/chat/completions"] {
+        assert!(!message.contains(secret), "{message}");
+    }
+    (message, failure.attempts)
+}
+
+#[tokio::test]
+async fn a_request_the_server_holds_ends_on_kronns_own_timeout_without_a_retry() {
+    let base = peer(Peer::Stall).await;
+    let (message, attempts) = transport_failure(&base, Duration::from_millis(300)).await;
+    assert_eq!(attempts, 1, "{message}");
+    let expected = format!(
+        "LiteLLM request to {base} ended without an answer: Kronn's own request timeout ended it after 0."
+    );
+    assert!(message.starts_with(&expected), "{message}");
+}
+
+#[tokio::test]
+async fn a_connection_the_server_resets_is_named_a_reset_not_unreachable() {
+    let base = peer(Peer::Reset).await;
+    let (message, attempts) = transport_failure(&base, Duration::from_secs(30)).await;
+    assert_eq!(attempts, HTTP_PROVIDER_MAX_ATTEMPTS, "{message}");
+    let expected = format!(
+        "LiteLLM request to {base} ended without an answer after 3 attempts: \
+         attempt 1: the server reset the connection after 0."
+    );
+    assert!(message.starts_with(&expected), "{message}");
+    assert!(message.contains("; attempt 3: "), "{message}");
+}
+
+#[tokio::test]
+async fn a_refused_connection_is_still_unreachable() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let (message, attempts) = transport_failure(&base, Duration::from_secs(30)).await;
+    assert_eq!(attempts, HTTP_PROVIDER_MAX_ATTEMPTS, "{message}");
+    let expected = format!(
+        "LiteLLM unreachable at {base} after 3 attempts: \
+         attempt 1: the connection was refused after 0."
+    );
+    assert!(message.starts_with(&expected), "{message}");
+}

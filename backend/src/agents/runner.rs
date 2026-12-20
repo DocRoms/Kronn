@@ -10387,6 +10387,166 @@ pub struct HttpProviderFailure {
     pub status: Option<reqwest::StatusCode>,
     pub detail: String,
     pub attempts: usize,
+    /// KT-2462 — false only when no attempt opened a connection: the one case
+    /// worded « unreachable ».
+    pub connected: bool,
+}
+
+/// KT-2462 — the words of a transport failure after the server took the
+/// connection. Streaming tells it apart from an unreachable server by them.
+pub const UNANSWERED_REQUEST: &str = "ended without an answer";
+
+/// A transport failure longer than this is not retried: a retry would repeat
+/// the same wait before failing the same way (KT-2462).
+const TRANSPORT_RETRY_MAX_WAIT: Duration = Duration::from_secs(30);
+
+/// What ended one transport attempt, read from reqwest's error and its sources.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TransportCause {
+    Refused,
+    Dns,
+    ConnectTimeout,
+    Connect,
+    Timeout,
+    BodyWrite,
+    Reset,
+    Closed,
+    Other,
+}
+
+impl TransportCause {
+    fn of(error: &reqwest::Error) -> Self {
+        use std::io::ErrorKind;
+        let mut kinds = Vec::new();
+        let mut text = String::new();
+        let mut source = std::error::Error::source(error);
+        while let Some(cause) = source {
+            if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+                kinds.push(io.kind());
+            }
+            text.push_str(&cause.to_string().to_ascii_lowercase());
+            text.push('\n');
+            source = cause.source();
+        }
+        let has = |kind: ErrorKind| kinds.contains(&kind);
+        let says = |needle: &str| text.contains(needle);
+        if error.is_connect() {
+            if error.is_timeout() {
+                Self::ConnectTimeout
+            } else if has(ErrorKind::ConnectionRefused) || says("connection refused") {
+                Self::Refused
+            } else if says("dns error") || says("failed to lookup address") {
+                Self::Dns
+            } else {
+                Self::Connect
+            }
+        } else if error.is_timeout() {
+            Self::Timeout
+        } else if says("error writing a body") {
+            Self::BodyWrite
+        } else if has(ErrorKind::ConnectionReset) || says("connection reset") {
+            Self::Reset
+        } else if has(ErrorKind::BrokenPipe)
+            || has(ErrorKind::ConnectionAborted)
+            || has(ErrorKind::UnexpectedEof)
+            || says("connection closed")
+        {
+            Self::Closed
+        } else {
+            Self::Other
+        }
+    }
+
+    fn connected(self) -> bool {
+        !matches!(
+            self,
+            Self::Refused | Self::Dns | Self::ConnectTimeout | Self::Connect
+        )
+    }
+
+    fn says(self) -> &'static str {
+        match self {
+            Self::Refused => "the connection was refused",
+            Self::Dns => "the host name did not resolve",
+            Self::ConnectTimeout => "Kronn's connect timeout ended it",
+            Self::Connect => "no connection could be made",
+            Self::Timeout => "Kronn's own request timeout ended it",
+            Self::BodyWrite => "Kronn could not finish sending the request",
+            Self::Reset => "the server reset the connection",
+            Self::Closed => "the server closed the connection",
+            Self::Other => "the transport failed",
+        }
+    }
+}
+
+/// One failed transport attempt: what ended it, after how long, and reqwest's
+/// error chain without the URL.
+struct TransportAttempt {
+    number: usize,
+    cause: TransportCause,
+    waited: Duration,
+    chain: String,
+}
+
+impl TransportAttempt {
+    fn new(number: usize, error: reqwest::Error, waited: Duration) -> Self {
+        let cause = TransportCause::of(&error);
+        let error = error.without_url();
+        let mut chain = error.to_string();
+        let mut source = std::error::Error::source(&error);
+        while let Some(next) = source {
+            chain.push_str(": ");
+            chain.push_str(&next.to_string());
+            source = next.source();
+        }
+        Self {
+            number,
+            cause,
+            waited,
+            chain,
+        }
+    }
+
+    fn retryable(&self) -> bool {
+        self.cause != TransportCause::Timeout && self.waited < TRANSPORT_RETRY_MAX_WAIT
+    }
+}
+
+fn spoken_wait(waited: Duration) -> String {
+    let secs = waited.as_secs();
+    if secs < 10 {
+        format!("{:.1} s", waited.as_secs_f64())
+    } else if secs < 120 {
+        format!("{secs} s")
+    } else {
+        format!("{} min {} s", secs / 60, secs % 60)
+    }
+}
+
+/// Each attempt's cause and wait, with its error chain when it differs from
+/// the attempt before.
+fn transport_failure_detail(attempts: &[TransportAttempt]) -> String {
+    let numbered = attempts.len() > 1;
+    let mut previous: Option<&str> = None;
+    let mut parts = Vec::with_capacity(attempts.len());
+    for attempt in attempts {
+        let mut part = if numbered {
+            format!("attempt {}: ", attempt.number)
+        } else {
+            String::new()
+        };
+        part.push_str(&format!(
+            "{} after {}",
+            attempt.cause.says(),
+            spoken_wait(attempt.waited)
+        ));
+        if previous != Some(attempt.chain.as_str()) {
+            part.push_str(&format!(" ({})", attempt.chain));
+        }
+        previous = Some(attempt.chain.as_str());
+        parts.push(part);
+    }
+    parts.join("; ")
 }
 
 fn is_permanent_provider_failure(detail: &str) -> bool {
@@ -10607,11 +10767,13 @@ async fn send_http_agent_request(
     // request's own total timeout bounds it.
     let first_token_within = body["stream"].as_bool().unwrap_or(true).then_some(idle);
     let mut attempt = first_attempt;
+    let mut transport_failures = Vec::new();
     loop {
         // Each attempt has its own first-token bound: the bubble shows it.
         if let Some(progress) = progress {
             progress.request_sent(first_token_within);
         }
+        let started = std::time::Instant::now();
         let mut request = client.post(url).json(body);
         if let Some(key) = auth_key {
             request = request.bearer_auth(key);
@@ -10635,6 +10797,7 @@ async fn send_http_agent_request(
                             "without ever sending a first token",
                         ),
                         attempts: attempt,
+                        connected: true,
                     });
                 }
             },
@@ -10679,16 +10842,24 @@ async fn send_http_agent_request(
                     status: Some(status),
                     detail,
                     attempts: attempt,
+                    connected: true,
                 });
             }
             Err(error) => {
-                let detail = error.to_string();
-                if retry_allowed && attempt < max_attempts {
+                let failed = TransportAttempt::new(attempt, error, started.elapsed());
+                let retry = retry_allowed && attempt < max_attempts && failed.retryable();
+                let label = format!(
+                    "{} after {}",
+                    failed.cause.says(),
+                    spoken_wait(failed.waited)
+                );
+                transport_failures.push(failed);
+                if retry {
                     let delay = provider_retry_delay(attempt);
                     push_provider_retry_trace(
                         stderr,
                         format!(
-                            "{backend} attempt {attempt}/{max_attempts} failed (transport error); retrying attempt {}/{} in {} ms",
+                            "{backend} attempt {attempt}/{max_attempts} failed ({label}); retrying attempt {}/{} in {} ms",
                             attempt + 1,
                             max_attempts,
                             delay.as_millis()
@@ -10704,8 +10875,11 @@ async fn send_http_agent_request(
                 super::http_diagnostics::record_failure(stderr, None);
                 return Err(HttpProviderFailure {
                     status: None,
-                    detail,
+                    detail: transport_failure_detail(&transport_failures),
                     attempts: attempt,
+                    connected: transport_failures
+                        .iter()
+                        .any(|failed| failed.cause.connected()),
                 });
             }
         }
@@ -10732,6 +10906,10 @@ fn format_provider_failure(
         // "unreachable" would send the operator to the network when the server
         // answered the connection and then said nothing.
         None if idle_watchdog::is_stall_reason(&failure.detail) => failure.detail.clone(),
+        None if failure.connected => format!(
+            "{backend} request to {base} {UNANSWERED_REQUEST}{attempts}: {}",
+            failure.detail
+        ),
         None => format!(
             "{backend} unreachable at {base}{attempts}: {}",
             failure.detail

@@ -6409,6 +6409,7 @@ fn structured_output_detection_requires_an_explicit_error_message() {
             status: Some(reqwest::StatusCode::from_u16(status).unwrap()),
             detail: detail.into(),
             attempts: 1,
+            connected: true,
         };
         assert_eq!(rejects_structured_output(&failure), expected, "{detail}");
     }
