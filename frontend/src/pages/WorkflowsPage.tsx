@@ -459,9 +459,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   // KT-2127 — the attention center opens the review on one workflow: `#review=<id>`.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const reviewFocus = useMemo(() => reviewTargetFromHash(window.location.hash), [addressToken]);
-  // The lines shown are approved through the editor's own save, a human's
-  // update of each owner workflow; they are re-read first so what was shown is
-  // exactly what is approved.
+  // KT-2152 — the lines shown are approved in one request, one code for the
+  // list; the server approves them only if they are still exactly those shown.
   const approveShown = async (lines: PendingApprovalLine[], ids: string[]) => {
     try {
       if (await approveShownLines(lines, ids) === 'changed') {

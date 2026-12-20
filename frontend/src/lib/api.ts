@@ -1,4 +1,4 @@
-import type { AcceptAuditStepResponse, ActivateQuickExecBatchLine, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, LiftQuickExecBinaryBlockRequest, QuickExecBinaryBlock, QuickExecPendingApproval } from '../types/generated';
+import type { AcceptAuditStepResponse, ActivateQuickExecBatchLine, ApproveWorkflowLinesRequest, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, LiftQuickExecBinaryBlockRequest, QuickExecBinaryBlock, QuickExecPendingApproval } from '../types/generated';
 import type { BriefingDetectedDoc, BriefingDocsAnswers, BriefingProjectAnswers, BriefingProjectRules, CrossAuditEstimate, LinkedRepoDocStatus, SavedBriefing } from '../types/generated';
 import type { ActivityOverview, WorkerConnectivity, WorkersConfig } from '../types/generated';
 import type { PublishRequest, PublishResult, RoomPublication } from '../types/generated';
@@ -3108,6 +3108,8 @@ export const workflows = {
   autoDisabled: () => api<AutoDisabledWorkflow[]>('GET', '/workflows/auto-disabled'),
   /** KT-1037 — a human enables one workflow or several after review. */
   reenable: (ids: string[]) => api<Workflow[]>('POST', '/workflows/reenable', { ids }),
+  /** KT-2152 — approves the lines the review showed and enables `ids`, under one strong confirmation. */
+  approveLines: (req: ApproveWorkflowLinesRequest) => api<Workflow[]>('POST', '/workflows/approve-lines', req),
   delete: (id: string) => api<void>('DELETE', `/workflows/${id}`),
   trigger: (id: string) => api<WorkflowRun>('POST', `/workflows/${id}/trigger`),
   promoteShadow: (id: string, req: PromoteShadowRequest) => api<Workflow>('POST', `/workflows/${id}/shadow/promote`, req),

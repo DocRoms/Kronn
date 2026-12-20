@@ -1866,6 +1866,18 @@ Every automatic disable is recorded on the workflow (reason, who, when, a
 short summary; migration 223) and listed on the Automations page for review;
 `GET /api/workflows/auto-disabled` and `POST /api/workflows/reenable` are
 human-only (a bridge token is refused), and a human enable clears the record.
+The review approves the Exec lines it shows and enables their workflows in one
+request, `POST /api/workflows/approve-lines` (KT-2152): one strong confirmation
+covers the whole list (a code is good once per 30 s step, so one save per
+workflow made the owner wait 30 s each). The handler checks the list against
+the review before it asks for the code, so a list that moved spends none, then
+checks it again in the one immediate transaction that writes: a line gone or
+changed, or a new waiting line in a named workflow, refuses the whole list with
+`changed_meanwhile` and nothing is approved or enabled. Each workflow is saved
+as the human save of `PUT /api/workflows/{id}` with the proof given
+(`prepare_update` then `write_prepared`), so every rule of that save applies.
+An agent-marked request is refused, and a bridge token is refused before the
+code it carries is spent (`PERSON_ONLY_ROUTES`).
 
 Invalidation acts on the stored workflow, for future runs; a run in flight
 is covered by revision pinning (KT-1096, migration 227,
