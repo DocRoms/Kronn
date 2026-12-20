@@ -865,6 +865,65 @@ fn only_a_workflow_that_runs_on_its_own_is_checked_for_a_foreach_worktree() {
     assert_eq!(blocker.workflow_id, "manual");
 }
 
+/// KT-2564 — the same workflow reached as a SubWorkflow, then launched by a
+/// TriggerWorkflow step: the nested visit must not hide the standalone check
+/// a triggered run needs.
+#[test]
+fn a_workflow_reached_nested_then_triggered_keeps_its_standalone_check() {
+    let leaf = workflow("leaf", vec![agent_stdin_step("review")], vec![]);
+    let scheduled_child = scheduled(
+        workflow("both", vec![foreach_step("review_each", "leaf")], vec![]),
+        Some("p1"),
+    );
+    let mut root = workflow(
+        "root",
+        vec![sub("nested", "both"), trigger("launch", "both")],
+        vec![],
+    );
+    root.project_id = Some("p1".into());
+    let workflows = HashMap::from([
+        (leaf.id.clone(), leaf),
+        (scheduled_child.id.clone(), scheduled_child),
+    ]);
+    let readiness = assess(&root, &workflows);
+    let blocker = readiness
+        .blockers
+        .iter()
+        .find(|b| b.reason.as_deref() == Some("sub_workflow_foreach_needs_worktree"))
+        .expect("the triggered run needs its own worktree");
+    assert_eq!(blocker.workflow_id, "both");
+}
+
+/// KT-2564 — a triggered launch is refused as `resolve_run_project` refuses
+/// it: a multi-project workflow with no home project, out of scope here.
+#[test]
+fn a_triggered_launch_the_project_scope_refuses_is_a_blocker() {
+    let mut child = workflow("child", vec![], vec![]);
+    child.project_scope = Some(crate::models::WorkflowProjectScope::Projects {
+        project_ids: vec!["p2".into()],
+    });
+    let mut root = workflow("root", vec![trigger("launch", "child")], vec![]);
+    root.project_id = Some("p1".into());
+    let workflows = HashMap::from([(child.id.clone(), child.clone())]);
+    let readiness = assess(&root, &workflows);
+    let refused = readiness
+        .blockers
+        .iter()
+        .find(|b| b.message.contains("serves several projects"))
+        .expect("the launch is refused");
+    assert_eq!(refused.step.as_deref(), Some("launch"));
+    assert_eq!(refused.workflow_id, "root");
+
+    child.project_scope = Some(crate::models::WorkflowProjectScope::Projects {
+        project_ids: vec!["p1".into()],
+    });
+    let allowed = assess(&root, &HashMap::from([(child.id.clone(), child)]));
+    assert!(allowed
+        .blockers
+        .iter()
+        .all(|b| !b.message.contains("serves several projects")));
+}
+
 /// S5 — a scheduled workflow with no project gets no worktree: the fix is a
 /// project, never « Require isolation » alone.
 #[test]

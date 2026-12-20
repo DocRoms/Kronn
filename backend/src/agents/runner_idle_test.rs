@@ -2505,6 +2505,71 @@ async fn a_refused_connection_is_still_unreachable() {
     );
 }
 
+/// KT-2564 — transport failures first, then a final HTTP status: the message
+/// keeps the status, names the earlier causes, and leaves the provider's body
+/// whole for `provider_error_message`.
+#[tokio::test]
+async fn a_final_status_after_transport_failures_names_the_earlier_causes() {
+    const BODY: &str = r#"{"error":{"message":"Model not found"}}"#;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let (mut read, write) = stream.into_split();
+        read_request(&mut read).await;
+        let stream = read.reunite(write).expect("same stream");
+        stream.set_zero_linger().expect("zero linger");
+        drop(stream);
+        let (stream, _) = listener.accept().await.expect("accept");
+        let (mut read, mut write) = stream.into_split();
+        read_request(&mut read).await;
+        let _ = write
+            .write_all(
+                format!(
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{BODY}",
+                    BODY.len()
+                )
+                .as_bytes(),
+            )
+            .await;
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let stderr = Arc::new(Mutex::new(Vec::new()));
+    let failure = send_http_agent_request(
+        &client,
+        &format!("{base}/v1/chat/completions"),
+        &serde_json::json!({ "model": "m", "stream": false }),
+        None,
+        "LiteLLM",
+        1,
+        HTTP_PROVIDER_MAX_ATTEMPTS,
+        true,
+        &stderr,
+        HTTP_IDLE,
+        None,
+    )
+    .await
+    .expect_err("the request fails");
+    let message = format_provider_failure("LiteLLM", &base, &failure, "");
+    assert!(
+        message.starts_with("LiteLLM error 404 Not Found after 2 attempts: Earlier attempts: attempt 1: the server reset the connection after "),
+        "{message}"
+    );
+    assert!(!message.contains("unreachable"), "{message}");
+    assert!(
+        message.ends_with(&format!(" Provider response: {BODY}")),
+        "{message}"
+    );
+    assert_eq!(failure.detail, BODY);
+    assert_eq!(
+        provider_error_message(&failure.detail).as_deref(),
+        Some("model not found")
+    );
+}
+
 #[tokio::test]
 async fn a_server_that_answered_once_is_not_reported_unreachable() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

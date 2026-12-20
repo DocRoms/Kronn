@@ -6410,6 +6410,7 @@ fn structured_output_detection_requires_an_explicit_error_message() {
             detail: detail.into(),
             attempts: 1,
             connected: true,
+            earlier: String::new(),
         };
         assert_eq!(rejects_structured_output(&failure), expected, "{detail}");
     }
