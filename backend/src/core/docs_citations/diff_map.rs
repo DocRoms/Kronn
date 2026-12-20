@@ -125,7 +125,9 @@ pub(super) struct DiffMap<'a> {
     root: &'a Path,
     base: &'a str,
     to_worktree: bool,
-    files: HashMap<PathBuf, FileMap>,
+    files: HashMap<(String, PathBuf), FileMap>,
+    /// Commits touching a file between `base` and `HEAD`, newest first.
+    history: HashMap<PathBuf, Vec<String>>,
 }
 
 impl<'a> DiffMap<'a> {
@@ -135,6 +137,7 @@ impl<'a> DiffMap<'a> {
             base,
             to_worktree: false,
             files: HashMap::new(),
+            history: HashMap::new(),
         }
     }
 
@@ -148,7 +151,13 @@ impl<'a> DiffMap<'a> {
     }
 
     fn file(&mut self, file: &Path) -> Result<&FileMap, String> {
-        if !self.files.contains_key(file) {
+        let from = self.base.to_string();
+        self.file_from(&from, file)
+    }
+
+    fn file_from(&mut self, from: &str, file: &Path) -> Result<&FileMap, String> {
+        let key = (from.to_string(), file.to_path_buf());
+        if !self.files.contains_key(&key) {
             // KT-1595: no textconv, external diff or other program the configuration
             // names runs; a worker's worktree is read through its registered repository.
             let mut args: Vec<&OsStr> = [
@@ -162,7 +171,7 @@ impl<'a> DiffMap<'a> {
             ]
             .map(OsStr::new)
             .to_vec();
-            args.push(OsStr::new(self.base));
+            args.push(OsStr::new(from));
             if !self.to_worktree {
                 args.push(OsStr::new("HEAD"));
             }
@@ -170,12 +179,73 @@ impl<'a> DiffMap<'a> {
             let output = crate::core::lane_git::git_output_without_drivers(self.root, &args, &[]);
             let stdout = output.ok_or_else(|| {
                 let target = if self.to_worktree { "" } else { " HEAD" };
-                format!("git diff {}{target} failed", self.base)
+                format!("git diff {from}{target} failed")
             })?;
             let parsed = FileMap::parse(&String::from_utf8_lossy(&stdout))?;
-            self.files.insert(file.to_path_buf(), parsed);
+            self.files.insert(key.clone(), parsed);
         }
-        Ok(&self.files[file])
+        Ok(&self.files[&key])
+    }
+
+    /// The newest commit after `base` at which `file` still held the cited
+    /// `old` range naming `anchor`: where the citation was last anchored. A
+    /// citation re-anchored on an earlier run is in that commit's lines, not
+    /// in `base`'s (KT-2565). `None`: no such commit, map from `base`.
+    fn anchored_at(&mut self, file: &Path, old: (usize, usize), anchor: &str) -> Option<String> {
+        if self.to_worktree {
+            return None;
+        }
+        if !self.history.contains_key(file) {
+            let range = format!("{}..HEAD", self.base);
+            let args: Vec<&OsStr> = [
+                "--literal-pathspecs",
+                "log",
+                "--format=%H",
+                "--max-count=200",
+                "--no-color",
+                range.as_str(),
+                "--",
+            ]
+            .map(OsStr::new)
+            .into_iter()
+            .chain([file.as_os_str()])
+            .collect();
+            let out = crate::core::lane_git::git_output_without_drivers(self.root, &args, &[]);
+            let commits = out
+                .map(|o| {
+                    String::from_utf8_lossy(&o)
+                        .lines()
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.history.insert(file.to_path_buf(), commits);
+        }
+        let commits = self.history[file].clone();
+        commits.into_iter().find(|commit| {
+            let spec = format!("{commit}:{}", file.to_string_lossy());
+            let args = [OsStr::new("show"), OsStr::new(&spec)];
+            crate::core::lane_git::git_output_without_drivers(self.root, &args, &[])
+                .map(|blob| String::from_utf8_lossy(&blob).into_owned())
+                .is_some_and(|text| {
+                    old.1 <= text.lines().count()
+                        && crate::core::anti_halluc::anchor_miss_in(&text, old, anchor).is_none()
+                })
+        })
+    }
+
+    /// [`Self::span`] from the commit the citation was last anchored at, when
+    /// that is not `base`.
+    pub(super) fn anchored_span(
+        &mut self,
+        file: &Path,
+        old: (usize, usize),
+        anchor: &str,
+    ) -> Result<Option<(usize, usize)>, String> {
+        match self.anchored_at(file, old, anchor) {
+            Some(commit) => Ok(self.file_from(&commit, file)?.span(old)),
+            None => self.span(file, old),
+        }
     }
 
     pub(super) fn span(
