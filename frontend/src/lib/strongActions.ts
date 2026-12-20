@@ -156,6 +156,14 @@ function elevationKey(body: unknown): string {
     : 'strongConfirm.do.dockerElevationDiscussion';
 }
 
+/** KT-2152 — the review's shown lines, and whether the same code enables their workflows. */
+function workflowLinesKey(body: unknown): string {
+  const ids = field(body, 'ids');
+  return Array.isArray(ids) && ids.length > 0
+    ? 'strongConfirm.do.workflowApproveLinesEnable'
+    : 'strongConfirm.do.workflowApproveLines';
+}
+
 const RULES: readonly Rule[] = [
   { method: 'POST', pattern: '/api/config/recovery/set', key: 'strongConfirm.do.recoverySet', reason: 'secret' },
   { method: 'GET', pattern: '/api/config/export', key: 'strongConfirm.do.configExport', reason: 'secret' },
@@ -198,6 +206,7 @@ const RULES: readonly Rule[] = [
   { method: 'POST', pattern: '/api/workflows/bundle/human', key: 'strongConfirm.do.workflowApprove', reason: 'approval' },
   { method: 'PUT', pattern: '/api/workflows/{id}', key: 'strongConfirm.do.workflowApprove', reason: 'approval' },
   { method: 'PATCH', pattern: '/api/workflows/{id}/step', key: 'strongConfirm.do.workflowApprove', reason: 'approval' },
+  { method: 'POST', pattern: '/api/workflows/approve-lines', key: workflowLinesKey, reason: 'approval' },
   { method: 'POST', pattern: '/api/human-credentials/enrol', key: 'strongConfirm.do.credentialEnrol', reason: 'credential' },
   { method: 'POST', pattern: '/api/human-credentials/revoke', key: 'strongConfirm.do.credentialRevoke', reason: 'credential' },
   { method: 'POST', pattern: '/api/human-credentials/rotate', key: 'strongConfirm.do.credentialRotate', reason: 'credential' },

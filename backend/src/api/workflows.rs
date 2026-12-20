@@ -3445,6 +3445,246 @@ pub async fn reenable_as_human(
     Json(ApiResponse::ok(enabled))
 }
 
+/// What `approve-lines` answers when the lines waiting for approval are no
+/// longer the ones shown (KT-2152): nothing was approved or enabled.
+pub const APPROVAL_LIST_CHANGED: &str = "Nothing was approved or enabled: the lines waiting \
+     for approval changed since they were shown. Review them again.";
+
+/// Why an agent cannot approve the lines the review shows.
+pub const AGENT_APPROVE_REFUSAL: &str = "Approving Exec lines is a human decision: ask the \
+     user to review them in Kronn (Automation).";
+
+fn approval_list_changed() -> ApiResponse<Vec<Workflow>> {
+    ApiResponse::err_coded(ApiErrorCode::ChangedMeanwhile, APPROVAL_LIST_CHANGED)
+}
+
+/// `POST /api/workflows/approve-lines` — KT-2152: a human approves the exact
+/// Exec lines the review showed, across workflows, with one strong
+/// confirmation, then enables `ids`. Human only, as `reenable` is; the proof
+/// is the one `PUT /api/workflows/{id}` asks for an approval, asked once the
+/// list is found still shown, so a list that moved spends no code.
+pub async fn approve_lines(
+    State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
+    strong: crate::api::strong_confirm::Strong,
+    Json(req): Json<ApproveWorkflowLinesRequest>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if crate::core::bridge_token::agent_authored(&bridge, &marker) {
+        return Json(ApiResponse::<Vec<Workflow>>::err(AGENT_APPROVE_REFUSAL)).into_response();
+    }
+    if let Err(why) = check_approval_request(&req) {
+        return Json(ApiResponse::<Vec<Workflow>>::err_coded(
+            ApiErrorCode::Validation,
+            why,
+        ))
+        .into_response();
+    }
+    let shown = req.clone();
+    let still_shown = state
+        .db
+        .with_read_conn(move |conn| Ok(shown_lines_match(&approval_review(conn)?, &shown)))
+        .await;
+    match still_shown {
+        Ok(true) => {}
+        Ok(false) => return Json(approval_list_changed()).into_response(),
+        Err(e) => {
+            return Json(ApiResponse::<Vec<Workflow>>::err(format!("DB error: {e}")))
+                .into_response()
+        }
+    }
+    if let Err(refused) = strong.require(&state).await {
+        return refused;
+    }
+    Json(approve_shown_lines(state, req).await).into_response()
+}
+
+/// A request names at least one line, and each line and workflow once.
+fn check_approval_request(req: &ApproveWorkflowLinesRequest) -> Result<(), String> {
+    if req.lines.is_empty() {
+        return Err(
+            "No line to approve: enable the workflows with POST /api/workflows/reenable.".into(),
+        );
+    }
+    let mut hashes = std::collections::HashSet::new();
+    if let Some(line) = req
+        .lines
+        .iter()
+        .find(|line| !hashes.insert(line.approval_hash.as_str()))
+    {
+        return Err(format!("Line {} is listed twice.", line.approval_hash));
+    }
+    let mut ids = std::collections::HashSet::new();
+    if let Some(id) = req.ids.iter().find(|id| !ids.insert(id.as_str())) {
+        return Err(format!("Workflow {id} is listed twice."));
+    }
+    Ok(())
+}
+
+/// Whether `req` names exactly what the review shows now: each line still
+/// waits as shown (workflow, step, chain), and no workflow it names, by a line
+/// or in `ids`, waits on a line it leaves out, its sub-workflows' included.
+pub fn shown_lines_match(
+    review: &[AutoDisabledWorkflow],
+    req: &ApproveWorkflowLinesRequest,
+) -> bool {
+    let live: std::collections::HashMap<&str, &PendingApprovalLine> = review
+        .iter()
+        .flat_map(|item| &item.pending_lines)
+        .map(|line| (line.approval_hash.as_str(), line))
+        .collect();
+    let as_shown = req.lines.iter().all(|shown| {
+        live.get(shown.approval_hash.as_str()).is_some_and(|line| {
+            line.workflow_id == shown.workflow_id
+                && line.step == shown.step
+                && line.on_failure == shown.on_failure
+        })
+    });
+    let hashes: std::collections::HashSet<&str> = req
+        .lines
+        .iter()
+        .map(|line| line.approval_hash.as_str())
+        .collect();
+    let named = |id: &str| {
+        req.ids.iter().any(|named| named == id) || req.lines.iter().any(|l| l.workflow_id == id)
+    };
+    as_shown
+        && review.iter().filter(|item| named(&item.id)).all(|item| {
+            item.pending_lines
+                .iter()
+                .all(|line| hashes.contains(line.approval_hash.as_str()))
+        })
+}
+
+/// The approval once proven. Each workflow named is prepared as the human save
+/// of `PUT /api/workflows/{id}` that ticks the shown lines' steps (and enables
+/// it when in `ids`); one IMMEDIATE transaction then checks the lines are still
+/// those shown and each workflow still as read, and writes them all or none.
+async fn approve_shown_lines(
+    state: AppState,
+    req: ApproveWorkflowLinesRequest,
+) -> ApiResponse<Vec<Workflow>> {
+    // `ids` first, in their order (a sub-workflow before its parent).
+    let mut order = req.ids.clone();
+    for line in &req.lines {
+        if !order.contains(&line.workflow_id) {
+            order.push(line.workflow_id.clone());
+        }
+    }
+    let read_ids = order.clone();
+    let read = state
+        .db
+        .with_conn(move |conn| {
+            read_ids
+                .iter()
+                .map(|id| {
+                    Ok((
+                        crate::db::workflows::get_workflow(conn, id)?,
+                        crate::db::workflows::written_revision(conn, id)?,
+                    ))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()
+        })
+        .await;
+    let read = match read {
+        Ok(read) => read,
+        Err(e) => return ApiResponse::err(format!("DB error: {e}")),
+    };
+    let mut prepared = Vec::with_capacity(order.len());
+    for (id, stored) in order.into_iter().zip(read) {
+        let (Some(stored), Some(revision)) = stored else {
+            return approval_list_changed();
+        };
+        let mine: Vec<&ShownApprovalLine> = req
+            .lines
+            .iter()
+            .filter(|line| line.workflow_id == id)
+            .collect();
+        let tick = |chain: &[WorkflowStep], on_failure: bool| {
+            let mut chain = chain.to_vec();
+            for line in mine.iter().filter(|line| line.on_failure == on_failure) {
+                // The step readiness read the line from: the first of that name.
+                if let Some(step) = chain.iter_mut().find(|step| step.name == line.step) {
+                    step.exec_unmodelled_args_approved = Some(true);
+                }
+            }
+            chain
+        };
+        let mut request: UpdateWorkflowRequest = match serde_json::from_value(serde_json::json!({}))
+        {
+            Ok(request) => request,
+            Err(e) => return ApiResponse::err(e.to_string()),
+        };
+        if mine.iter().any(|line| !line.on_failure) {
+            request.steps = Some(tick(&stored.steps, false));
+        }
+        if mine.iter().any(|line| line.on_failure) {
+            request.on_failure = Some(tick(&stored.on_failure, true));
+        }
+        if req.ids.contains(&id) {
+            request.enabled = Some(true);
+        }
+        match prepare_update(
+            state.clone(),
+            id.clone(),
+            request,
+            WorkflowWriter::Human,
+            None,
+            true,
+        )
+        .await
+        {
+            Ok(update) => prepared.push((update, revision)),
+            Err(refused) => {
+                // The code and its values stay: the interface words the refusal.
+                let mut answer = ApiResponse::err(format!(
+                    "Nothing was approved or enabled: workflow {id}: {}",
+                    refused.error.unwrap_or_default()
+                ))
+                .with_error_subject(id);
+                answer.error_code = refused.error_code;
+                answer.error_params = refused.error_params;
+                return answer;
+            }
+        }
+    }
+    let shown = req.clone();
+    let outcome = state
+        .db
+        .with_conn(move |conn| {
+            let tx = rusqlite::Transaction::new_unchecked(
+                conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            if !shown_lines_match(&approval_review(&tx)?, &shown) {
+                return Ok(None);
+            }
+            let mut written = Vec::with_capacity(prepared.len());
+            for (update, revision) in prepared {
+                let saved = write_prepared(
+                    &tx,
+                    update.updated,
+                    update.writer,
+                    update.unproved_human,
+                    Some(revision),
+                )?;
+                match saved {
+                    (Some(true), workflow) => written.push(workflow),
+                    _ => return Ok(None),
+                }
+            }
+            tx.commit()?;
+            Ok(Some(written))
+        })
+        .await;
+    match outcome {
+        Ok(Some(written)) => ApiResponse::ok(written),
+        Ok(None) => approval_list_changed(),
+        Err(e) => ApiResponse::err(format!("DB error: {e}")),
+    }
+}
+
 /// Why an agent cannot resume a disabled workflow's run.
 pub const AGENT_RESUME_REFUSAL: &str = "This workflow is disabled, so its run can only \
      be resumed by a human: ask the user to review the workflow and resume it from Kronn.";
@@ -4509,6 +4749,10 @@ mod run_output_tests;
 mod step_patch_tests;
 
 #[cfg(all(test, feature = "full-tests"))]
+#[path = "workflow_approve_lines_tests.rs"]
+mod approve_lines_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
 #[path = "workflow_examples_tests.rs"]
 mod examples_tests;
 
@@ -4527,7 +4771,7 @@ mod agent_launch_tests;
 async fn update_written(
     state: AppState,
     id: String,
-    mut req: UpdateWorkflowRequest,
+    req: UpdateWorkflowRequest,
     writer: WorkflowWriter,
     label: Option<String>,
     // A step PATCH's base: the save is refused if any written column changed.
@@ -4537,492 +4781,23 @@ async fn update_written(
     // refused, so no in-process caller replaces a mark unproved.
     replacement_proven: bool,
 ) -> Json<ApiResponse<Workflow>> {
-    let wf_id = id.clone();
-    let existing = match state
-        .db
-        .with_conn(move |conn| crate::db::workflows::get_workflow(conn, &wf_id))
-        .await
-    {
-        Ok(Some(wf)) => wf,
-        Ok(None) => {
-            return Json(ApiResponse::err_coded(
-                ApiErrorCode::NotFound,
-                "Workflow not found",
-            ))
-        }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+    let PreparedUpdate {
+        updated,
+        writer,
+        unproved_human,
+        was_enabled,
+        auto_disable_summary,
+    } = match prepare_update(state.clone(), id, req, writer, label, replacement_proven).await {
+        Ok(prepared) => prepared,
+        Err(refused) => return Json(refused),
     };
-    if writer == WorkflowWriter::Agent && req.enabled == Some(true) && !existing.enabled {
-        return Json(ApiResponse::err(AGENT_ENABLE_REFUSAL));
-    }
-    if writer == WorkflowWriter::Agent
-        && req
-            .retention
-            .is_some_and(|retention| retention != existing.retention)
-    {
-        return Json(ApiResponse::err(AGENT_RETENTION_REFUSAL));
-    }
-    // The owner's browser is human-only like the shadows: sent back as stored,
-    // it is kept; set or moved onto another step, it is refused.
-    if writer == WorkflowWriter::Agent {
-        let granted = |steps: &Option<Vec<WorkflowStep>>, stored: &[WorkflowStep]| {
-            steps
-                .as_ref()
-                .is_some_and(|steps| grants_owner_browser(steps, stored))
-        };
-        if granted(&req.steps, &existing.steps) || granted(&req.on_failure, &existing.on_failure) {
-            return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
-        }
-    }
-    // Shadows are human-only: an agent that sends the steps back with the
-    // shadows it read keeps them, one that sets or changes them is refused.
-    if writer == WorkflowWriter::Agent {
-        let changed = |steps: &Option<Vec<WorkflowStep>>, stored: &[WorkflowStep]| {
-            steps.as_ref().is_some_and(|steps| {
-                steps.iter().any(|step| {
-                    (!step.shadows.is_empty() || step.shadow_merge.is_some()) && {
-                        let mut kept = vec![step.clone()];
-                        crate::workflows::shadow::keep_stored_shadows(&mut kept, stored);
-                        kept[0].shadows != step.shadows || kept[0].shadow_merge != step.shadow_merge
-                    }
-                })
-            })
-        };
-        if changed(&req.steps, &existing.steps) || changed(&req.on_failure, &existing.on_failure) {
-            return Json(ApiResponse::err(AGENT_SHADOW_REFUSAL));
-        }
-    }
-    // An agent's change to what an enabled workflow executes would run under
-    // the human's earlier activation: compared below, it disables the workflow.
-    let agent_guard = (writer == WorkflowWriter::Agent && existing.enabled)
-        .then(|| execution_fingerprint(&existing));
-    // A browser step's prompt can cite other steps (`{{previous_step.output}}`,
-    // `{{steps.X.*}}`) and the workflow's variables: in a workflow that holds
-    // one, an agent changes nothing that runs, or it would write the browser's
-    // instructions through them.
-    let browser_guard = (writer == WorkflowWriter::Agent && holds_owner_browser(&existing))
-        .then(|| execution_fingerprint(&existing));
-    if let Some(steps) = req.steps.as_mut() {
-        drop_foreign_fields(steps);
-    }
-    if let Some(on_failure) = req.on_failure.as_mut() {
-        drop_foreign_fields(on_failure);
-    }
-    if writer == WorkflowWriter::Agent {
-        if let Some(steps) = req.steps.as_mut() {
-            keep_human_approvals(steps, &existing.steps);
-            crate::workflows::shadow::keep_stored_shadows(steps, &existing.steps);
-        }
-        if let Some(on_failure) = req.on_failure.as_mut() {
-            keep_human_approvals(on_failure, &existing.on_failure);
-            crate::workflows::shadow::keep_stored_shadows(on_failure, &existing.on_failure);
-        }
-    }
-    // KT-2212 rounds 15-17: a human's new approval of a step (or of a level's
-    // mark) is the approval `/activate` gives, so it needs the strong proof the
-    // route asked for; decided on this
-    // read, the one the write goes through. The routes answer it as a 403.
-    if writer == WorkflowWriter::Human && !replacement_proven {
-        let approves = req
-            .steps
-            .as_deref()
-            .is_some_and(|steps| approval_needs_proof(&existing.steps, steps))
-            || req
-                .on_failure
-                .as_deref()
-                .is_some_and(|steps| approval_needs_proof(&existing.on_failure, steps));
-        if approves {
-            return Json(ApiResponse::err_coded(
-                ApiErrorCode::StrongConfirmationRequired,
-                APPROVAL_NEEDS_PROOF,
-            ));
-        }
-    }
-    if let Some(steps) = req.steps.as_mut() {
-        mark_line_writers_among(steps, &existing.steps, &existing.on_failure, writer);
-        clear_stale_approvals(steps);
-    }
-    if let Some(on_failure) = req.on_failure.as_mut() {
-        mark_line_writers_among(on_failure, &existing.on_failure, &existing.steps, writer);
-        clear_stale_approvals(on_failure);
-    }
-
-    if req.steps.is_some() || req.on_failure.is_some() {
-        let project_id = req
-            .project_id
-            .clone()
-            .unwrap_or_else(|| existing.project_id.clone());
-        let mut steps = req.steps.clone().unwrap_or_default();
-        let mut on_failure = req.on_failure.clone().unwrap_or_default();
-        let keep_resource_refs = req
-            .project_scope
-            .clone()
-            .unwrap_or_else(|| existing.project_scope.clone())
-            .is_some();
-        if let Err(e) = resolve_saved_references(
-            &state,
-            project_id,
-            &mut steps,
-            &mut on_failure,
-            keep_resource_refs,
-        )
-        .await
-        {
-            return Json(ApiResponse::err(e));
-        }
-        if req.steps.is_some() {
-            req.steps = Some(steps);
-        }
-        if req.on_failure.is_some() {
-            req.on_failure = Some(on_failure);
-        }
-    }
-    if let Some(scope) = req.project_scope.clone() {
-        if let Err(e) = validate_project_scope_db(&state, scope).await {
-            return Json(ApiResponse::err(e));
-        }
-    }
-    // Child targets are re-read only when what they depend on changes, so a
-    // rename or a pin never fails on a target deleted since.
-    let child_launches_changed =
-        req.steps.is_some() || req.on_failure.is_some() || req.variables.is_some();
-    if let Some(ref steps) = req.steps {
-        if steps.len() > 20 {
-            return Json(ApiResponse::err(format!(
-                "Too many steps ({}, max 20)",
-                steps.len()
-            )));
-        }
-        if let Err(errors) = crate::workflows::template::validate_step_references(steps) {
-            return Json(ApiResponse::err(format!(
-                "Références d'étapes invalides :\n- {}",
-                errors.join("\n- ")
-            )));
-        }
-    }
-    if let Some(ref name) = req.name {
-        if name.len() > 200 {
-            return Json(ApiResponse::err("Workflow name too long (max 200 chars)"));
-        }
-    }
-    if let Some(ref variables) = req.variables {
-        if let Err(e) = crate::models::validate_prompt_variables(variables) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-    if let Some(ref trigger) = req.trigger {
-        if let Err(e) = crate::workflows::trigger::validate_trigger(trigger) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-
-    // `guards` follows the same opt-in semantics as `safety`: if the
-    // caller doesn't include it in the patch, the existing value is
-    // preserved. Set to `Some(WorkflowGuards::default())` to clear
-    // overrides and fall back to backend defaults.
-    if let Some(ref new_guards) = req.guards {
-        if let Err(e) = validate_guards(new_guards) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-    if let Some(Some(ref retention)) = req.retention {
-        if let Err(e) = validate_retention(retention) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-    if let Some(steps) = req.steps.as_deref() {
-        if let Err(e) = validate_shadows(steps) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-    if let Some(on_failure) = req.on_failure.as_deref() {
-        if let Err(e) = validate_shadows(on_failure) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-    if let Err(e) = validate_connection_pairs(
-        &state,
-        req.steps.as_deref().unwrap_or_default(),
-        req.on_failure.as_deref().unwrap_or_default(),
-    )
-    .await
-    {
-        return Json(ApiResponse::err(e));
-    }
-
-    if let Some(ref new_artifacts) = req.artifacts {
-        if let Err(e) = validate_artifact_specs(new_artifacts) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-
-    if let Some(ref new_on_failure) = req.on_failure {
-        if let Err(e) = validate_on_failure_steps(new_on_failure) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-
-    if let Some(ref new_allowlist) = req.exec_allowlist {
-        if let Err(e) = validate_exec_allowlist(new_allowlist) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-
-    // Validate Exec steps against the EFFECTIVE allowlist (the patch's
-    // allowlist if provided, else the existing one).
-    let effective_allowlist = req
-        .exec_allowlist
-        .as_ref()
-        .unwrap_or(&existing.exec_allowlist);
-    let stored_unsafe = kept_lines(&existing.steps, &existing.on_failure);
-    let effective_project = match &req.project_id {
-        Some(patch) => patch.clone(),
-        None => existing.project_id.clone(),
-    };
-    let exec_ceiling = exec_ceiling_for(&state, effective_project.as_deref()).await;
-    if let Some(ref new_steps) = req.steps {
-        if let Err(e) = validate_exec_steps_under(
-            new_steps,
-            effective_allowlist,
-            &stored_unsafe,
-            false,
-            exec_ceiling,
-        ) {
-            return Json(ApiResponse::err(e));
-        }
-        if let Err(e) = validate_json_data_steps(new_steps) {
-            return Json(ApiResponse::err(e));
-        }
-        if let Err(e) = validate_required_fields_per_type(new_steps) {
-            return Json(ApiResponse::err(e));
-        }
-        // 2026-06-11 Phase 1 — SubWorkflow graph (cycle incl. self via `id`).
-        if let Err(e) = validate_sub_workflow_graph_db(&state, &id, new_steps).await {
-            return Json(ApiResponse::err(e));
-        }
-    }
-    if let Some(ref new_on_failure) = req.on_failure {
-        if let Err(e) = validate_exec_steps_under(
-            new_on_failure,
-            effective_allowlist,
-            &stored_unsafe,
-            true,
-            exec_ceiling,
-        ) {
-            return Json(ApiResponse::err(e));
-        }
-        if let Err(e) = validate_json_data_steps(new_on_failure) {
-            return Json(ApiResponse::err(e));
-        }
-        if let Err(e) = validate_required_fields_per_type(new_on_failure) {
-            return Json(ApiResponse::err(e));
-        }
-    }
-
-    let scripts_need_check =
-        req.steps.is_some() || req.on_failure.is_some() || req.project_id.is_some();
-    let mut steps = req.steps.unwrap_or_else(|| existing.steps.clone());
-    let mut on_failure = req
-        .on_failure
-        .unwrap_or_else(|| existing.on_failure.clone());
-    let mut used_step_ids = std::collections::HashSet::new();
-    normalize_step_ids(&mut steps, Some(&existing.steps), &mut used_step_ids);
-    normalize_step_ids(
-        &mut on_failure,
-        Some(&existing.on_failure),
-        &mut used_step_ids,
-    );
-    if scripts_need_check {
-        let project_id = req
-            .project_id
-            .clone()
-            .unwrap_or_else(|| existing.project_id.clone());
-        if let Err(e) = pin_exec_script_files(
-            &state,
-            project_id,
-            (&mut steps, &existing.steps),
-            (&mut on_failure, &existing.on_failure),
-            writer,
-        )
-        .await
-        {
-            return Json(ApiResponse::err(e));
-        }
-    }
-
-    // A human save that proved nothing may only write approvals still stored.
-    let unproved_human = writer == WorkflowWriter::Human && !replacement_proven;
-    let refs_changed = req.refs.is_some() || req.project_id.is_some();
-    let mut updated = Workflow {
-        refs: req.refs.unwrap_or(existing.refs),
-        retention: req.retention.unwrap_or(existing.retention),
-        id: existing.id,
-        name: req.name.unwrap_or(existing.name),
-        project_id: req.project_id.unwrap_or(existing.project_id),
-        trigger: req.trigger.unwrap_or(existing.trigger),
-        steps,
-        actions: req.actions.unwrap_or(existing.actions),
-        safety: req.safety.unwrap_or(existing.safety),
-        workspace_config: req.workspace_config.or(existing.workspace_config),
-        concurrency_limit: req.concurrency_limit.or(existing.concurrency_limit),
-        concurrency_key: match req.concurrency_key {
-            Some(key) => crate::workflows::concurrency::normalize_key(key),
-            None => existing.concurrency_key,
-        },
-        guards: req.guards.or(existing.guards),
-        artifacts: req.artifacts.unwrap_or(existing.artifacts),
-        on_failure,
-        exec_allowlist: req.exec_allowlist.unwrap_or(existing.exec_allowlist),
-        variables: req.variables.unwrap_or(existing.variables),
-        enabled: req.enabled.unwrap_or(existing.enabled),
-        pinned: req.pinned.unwrap_or(existing.pinned),
-        project_scope: req.project_scope.unwrap_or(existing.project_scope),
-        created_at: existing.created_at,
-        updated_at: Utc::now(),
-    };
-    if browser_guard.is_some_and(|before| before != execution_fingerprint(&updated)) {
-        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
-    }
-    let was_enabled = agent_guard.is_some();
-    let mut auto_disable_summary = None;
-    if let Some(before) = agent_guard {
-        let after = execution_fingerprint(&updated);
-        if before != after {
-            updated.enabled = false;
-            let changed: Vec<&str> = before
-                .as_object()
-                .into_iter()
-                .flatten()
-                .filter(|(key, value)| after.get(key.as_str()) != Some(*value))
-                .map(|(key, _)| key.as_str())
-                .collect();
-            let by = label.clone().unwrap_or_else(|| AN_AGENT.to_string());
-            auto_disable_summary = Some((
-                by.clone(),
-                format!("{} changed by {by}", changed.join(", ")),
-            ));
-        }
-    }
-
-    if let Err(e) = crate::workflows::concurrency::validate_key(
-        updated.concurrency_key.as_deref(),
-        updated.concurrency_limit,
-        &updated.variables,
-    ) {
-        return Json(ApiResponse::err(e));
-    }
-    if let Err(e) = validate_child_variable_mappings(&updated.steps, &updated.variables)
-        .and_then(|()| validate_child_variable_mappings(&updated.on_failure, &updated.variables))
-    {
-        return Json(ApiResponse::err(e));
-    }
-    if child_launches_changed {
-        if let Err(e) = validate_child_targets_db(&state, &updated.id, &updated).await {
-            return Json(ApiResponse::err(e));
-        }
-    }
-    if let Err(e) = validate_sub_workflow_foreach_concurrency(
-        &updated.steps,
-        updated.concurrency_limit,
-        updated.concurrency_key.as_deref(),
-        updated.workspace_config.as_ref(),
-    ) {
-        return Json(ApiResponse::err(e));
-    }
-    if let Err(e) = validate_workspace_config(updated.workspace_config.as_ref()) {
-        return Json(ApiResponse::err(e));
-    }
-    if let Some(refusal) = foreach_worktree_refusal(&updated) {
-        return Json(refusal);
-    }
-    if let Err(e) = validate_refs(
-        &state,
-        &updated.refs,
-        &updated.steps,
-        &updated.on_failure,
-        updated.project_id.clone(),
-        refs_changed,
-    )
-    .await
-    {
-        return Json(ApiResponse::err(e));
-    }
-    if let Err(e) = validate_saved_quick_exec_refs(
-        &state,
-        &updated.steps,
-        &updated.exec_allowlist,
-        updated.project_id.as_deref(),
-    )
-    .await
-    {
-        return Json(ApiResponse::err(e));
-    }
-    if let Err(e) = validate_saved_quick_exec_refs(
-        &state,
-        &updated.on_failure,
-        &updated.exec_allowlist,
-        updated.project_id.as_deref(),
-    )
-    .await
-    {
-        return Json(ApiResponse::err(e));
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     before_write_hook::pause(&updated.id).await;
     let w = updated.clone();
-    // A human turning it on has reviewed it: the record of why Kronn turned
-    // it off goes.
-    let clear_record = updated.enabled && writer == WorkflowWriter::Human;
     let by_agent = writer == WorkflowWriter::Agent;
     match state
         .db
-        .with_conn(move |conn| {
-            let mut w = w;
-            // Checked on the write connection right before the UPDATE, so no
-            // other save can land between the comparison and the write.
-            if let Some(expected) = expected_revision {
-                match crate::db::workflows::written_revision(conn, &w.id)? {
-                    None => return Ok((Some(false), w)),
-                    Some(current) if current != expected => return Ok((None, w)),
-                    Some(_) => {}
-                }
-            }
-            // Same connection, same moment: a level approval this save would
-            // retain is re-read, never copied over one that was withdrawn.
-            if let Some(current) = crate::db::workflows::get_workflow(conn, &w.id)? {
-                keep_only_live_trust_marks(&mut w.steps, &current.steps);
-                keep_only_live_trust_marks(&mut w.on_failure, &current.on_failure);
-                // KT-2212 round 17: an approval withdrawn since the read (a
-                // revoke) is not written back, and one a level gave since stays
-                // the level's. An agent's save keeps only the human approvals
-                // stored now; a human's unproved save that still sends a
-                // withdrawn one is refused as a change since its read.
-                if by_agent {
-                    keep_human_approvals(&mut w.steps, &current.steps);
-                    keep_human_approvals(&mut w.on_failure, &current.on_failure);
-                }
-                if by_agent || unproved_human {
-                    keep_level_marks_as_stored(&mut w.steps, &current.steps);
-                    keep_level_marks_as_stored(&mut w.on_failure, &current.on_failure);
-                }
-                if unproved_human
-                    && (approval_needs_proof(&current.steps, &w.steps)
-                        || approval_needs_proof(&current.on_failure, &w.on_failure))
-                {
-                    return Ok((None, w));
-                }
-            }
-            let saved = if by_agent {
-                crate::db::workflows::update_workflow_as_agent(conn, &w)?
-            } else {
-                crate::db::workflows::update_workflow(conn, &w)?
-            };
-            if saved && clear_record {
-                crate::db::workflows::clear_auto_disabled(conn, &w.id)?;
-            }
-            Ok((Some(saved), w))
-        })
+        .with_conn(move |conn| write_prepared(conn, w, writer, unproved_human, expected_revision))
         .await
     {
         Ok((None, _)) => Json(ApiResponse::err_coded(
@@ -5075,6 +4850,527 @@ async fn update_written(
         )),
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
     }
+}
+
+/// A save checked against every rule and built from the stored workflow, not
+/// yet written.
+struct PreparedUpdate {
+    updated: Workflow,
+    writer: WorkflowWriter,
+    /// A human's save that proved nothing: it may only write approvals still stored.
+    unproved_human: bool,
+    was_enabled: bool,
+    auto_disable_summary: Option<(String, String)>,
+}
+
+/// Every check of a save, and the workflow it would write; nothing is
+/// written. `Err` is the refusal to answer.
+#[allow(clippy::result_large_err)] // the refusal is the response
+async fn prepare_update(
+    state: AppState,
+    id: String,
+    mut req: UpdateWorkflowRequest,
+    writer: WorkflowWriter,
+    label: Option<String>,
+    replacement_proven: bool,
+) -> Result<PreparedUpdate, ApiResponse<Workflow>> {
+    let wf_id = id.clone();
+    let existing = match state
+        .db
+        .with_conn(move |conn| crate::db::workflows::get_workflow(conn, &wf_id))
+        .await
+    {
+        Ok(Some(wf)) => wf,
+        Ok(None) => {
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::NotFound,
+                "Workflow not found",
+            ))
+        }
+        Err(e) => return Err(ApiResponse::err(format!("DB error: {}", e))),
+    };
+    if writer == WorkflowWriter::Agent && req.enabled == Some(true) && !existing.enabled {
+        return Err(ApiResponse::err(AGENT_ENABLE_REFUSAL));
+    }
+    if writer == WorkflowWriter::Agent
+        && req
+            .retention
+            .is_some_and(|retention| retention != existing.retention)
+    {
+        return Err(ApiResponse::err(AGENT_RETENTION_REFUSAL));
+    }
+    // The owner's browser is human-only like the shadows: sent back as stored,
+    // it is kept; set or moved onto another step, it is refused.
+    if writer == WorkflowWriter::Agent {
+        let granted = |steps: &Option<Vec<WorkflowStep>>, stored: &[WorkflowStep]| {
+            steps
+                .as_ref()
+                .is_some_and(|steps| grants_owner_browser(steps, stored))
+        };
+        if granted(&req.steps, &existing.steps) || granted(&req.on_failure, &existing.on_failure) {
+            return Err(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+        }
+    }
+    // Shadows are human-only: an agent that sends the steps back with the
+    // shadows it read keeps them, one that sets or changes them is refused.
+    if writer == WorkflowWriter::Agent {
+        let changed = |steps: &Option<Vec<WorkflowStep>>, stored: &[WorkflowStep]| {
+            steps.as_ref().is_some_and(|steps| {
+                steps.iter().any(|step| {
+                    (!step.shadows.is_empty() || step.shadow_merge.is_some()) && {
+                        let mut kept = vec![step.clone()];
+                        crate::workflows::shadow::keep_stored_shadows(&mut kept, stored);
+                        kept[0].shadows != step.shadows || kept[0].shadow_merge != step.shadow_merge
+                    }
+                })
+            })
+        };
+        if changed(&req.steps, &existing.steps) || changed(&req.on_failure, &existing.on_failure) {
+            return Err(ApiResponse::err(AGENT_SHADOW_REFUSAL));
+        }
+    }
+    // An agent's change to what an enabled workflow executes would run under
+    // the human's earlier activation: compared below, it disables the workflow.
+    let agent_guard = (writer == WorkflowWriter::Agent && existing.enabled)
+        .then(|| execution_fingerprint(&existing));
+    // A browser step's prompt can cite other steps (`{{previous_step.output}}`,
+    // `{{steps.X.*}}`) and the workflow's variables: in a workflow that holds
+    // one, an agent changes nothing that runs, or it would write the browser's
+    // instructions through them.
+    let browser_guard = (writer == WorkflowWriter::Agent && holds_owner_browser(&existing))
+        .then(|| execution_fingerprint(&existing));
+    if let Some(steps) = req.steps.as_mut() {
+        drop_foreign_fields(steps);
+    }
+    if let Some(on_failure) = req.on_failure.as_mut() {
+        drop_foreign_fields(on_failure);
+    }
+    if writer == WorkflowWriter::Agent {
+        if let Some(steps) = req.steps.as_mut() {
+            keep_human_approvals(steps, &existing.steps);
+            crate::workflows::shadow::keep_stored_shadows(steps, &existing.steps);
+        }
+        if let Some(on_failure) = req.on_failure.as_mut() {
+            keep_human_approvals(on_failure, &existing.on_failure);
+            crate::workflows::shadow::keep_stored_shadows(on_failure, &existing.on_failure);
+        }
+    }
+    // KT-2212 rounds 15-17: a human's new approval of a step (or of a level's
+    // mark) is the approval `/activate` gives, so it needs the strong proof the
+    // route asked for; decided on this
+    // read, the one the write goes through. The routes answer it as a 403.
+    if writer == WorkflowWriter::Human && !replacement_proven {
+        let approves = req
+            .steps
+            .as_deref()
+            .is_some_and(|steps| approval_needs_proof(&existing.steps, steps))
+            || req
+                .on_failure
+                .as_deref()
+                .is_some_and(|steps| approval_needs_proof(&existing.on_failure, steps));
+        if approves {
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::StrongConfirmationRequired,
+                APPROVAL_NEEDS_PROOF,
+            ));
+        }
+    }
+    if let Some(steps) = req.steps.as_mut() {
+        mark_line_writers_among(steps, &existing.steps, &existing.on_failure, writer);
+        clear_stale_approvals(steps);
+    }
+    if let Some(on_failure) = req.on_failure.as_mut() {
+        mark_line_writers_among(on_failure, &existing.on_failure, &existing.steps, writer);
+        clear_stale_approvals(on_failure);
+    }
+
+    if req.steps.is_some() || req.on_failure.is_some() {
+        let project_id = req
+            .project_id
+            .clone()
+            .unwrap_or_else(|| existing.project_id.clone());
+        let mut steps = req.steps.clone().unwrap_or_default();
+        let mut on_failure = req.on_failure.clone().unwrap_or_default();
+        let keep_resource_refs = req
+            .project_scope
+            .clone()
+            .unwrap_or_else(|| existing.project_scope.clone())
+            .is_some();
+        if let Err(e) = resolve_saved_references(
+            &state,
+            project_id,
+            &mut steps,
+            &mut on_failure,
+            keep_resource_refs,
+        )
+        .await
+        {
+            return Err(ApiResponse::err(e));
+        }
+        if req.steps.is_some() {
+            req.steps = Some(steps);
+        }
+        if req.on_failure.is_some() {
+            req.on_failure = Some(on_failure);
+        }
+    }
+    if let Some(scope) = req.project_scope.clone() {
+        if let Err(e) = validate_project_scope_db(&state, scope).await {
+            return Err(ApiResponse::err(e));
+        }
+    }
+    // Child targets are re-read only when what they depend on changes, so a
+    // rename or a pin never fails on a target deleted since.
+    let child_launches_changed =
+        req.steps.is_some() || req.on_failure.is_some() || req.variables.is_some();
+    if let Some(ref steps) = req.steps {
+        if steps.len() > 20 {
+            return Err(ApiResponse::err(format!(
+                "Too many steps ({}, max 20)",
+                steps.len()
+            )));
+        }
+        if let Err(errors) = crate::workflows::template::validate_step_references(steps) {
+            return Err(ApiResponse::err(format!(
+                "Références d'étapes invalides :\n- {}",
+                errors.join("\n- ")
+            )));
+        }
+    }
+    if let Some(ref name) = req.name {
+        if name.len() > 200 {
+            return Err(ApiResponse::err("Workflow name too long (max 200 chars)"));
+        }
+    }
+    if let Some(ref variables) = req.variables {
+        if let Err(e) = crate::models::validate_prompt_variables(variables) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+    if let Some(ref trigger) = req.trigger {
+        if let Err(e) = crate::workflows::trigger::validate_trigger(trigger) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+
+    // `guards` follows the same opt-in semantics as `safety`: if the
+    // caller doesn't include it in the patch, the existing value is
+    // preserved. Set to `Some(WorkflowGuards::default())` to clear
+    // overrides and fall back to backend defaults.
+    if let Some(ref new_guards) = req.guards {
+        if let Err(e) = validate_guards(new_guards) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+    if let Some(Some(ref retention)) = req.retention {
+        if let Err(e) = validate_retention(retention) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+    if let Some(steps) = req.steps.as_deref() {
+        if let Err(e) = validate_shadows(steps) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+    if let Some(on_failure) = req.on_failure.as_deref() {
+        if let Err(e) = validate_shadows(on_failure) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+    if let Err(e) = validate_connection_pairs(
+        &state,
+        req.steps.as_deref().unwrap_or_default(),
+        req.on_failure.as_deref().unwrap_or_default(),
+    )
+    .await
+    {
+        return Err(ApiResponse::err(e));
+    }
+
+    if let Some(ref new_artifacts) = req.artifacts {
+        if let Err(e) = validate_artifact_specs(new_artifacts) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+
+    if let Some(ref new_on_failure) = req.on_failure {
+        if let Err(e) = validate_on_failure_steps(new_on_failure) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+
+    if let Some(ref new_allowlist) = req.exec_allowlist {
+        if let Err(e) = validate_exec_allowlist(new_allowlist) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+
+    // Validate Exec steps against the EFFECTIVE allowlist (the patch's
+    // allowlist if provided, else the existing one).
+    let effective_allowlist = req
+        .exec_allowlist
+        .as_ref()
+        .unwrap_or(&existing.exec_allowlist);
+    let stored_unsafe = kept_lines(&existing.steps, &existing.on_failure);
+    let effective_project = match &req.project_id {
+        Some(patch) => patch.clone(),
+        None => existing.project_id.clone(),
+    };
+    let exec_ceiling = exec_ceiling_for(&state, effective_project.as_deref()).await;
+    if let Some(ref new_steps) = req.steps {
+        if let Err(e) = validate_exec_steps_under(
+            new_steps,
+            effective_allowlist,
+            &stored_unsafe,
+            false,
+            exec_ceiling,
+        ) {
+            return Err(ApiResponse::err(e));
+        }
+        if let Err(e) = validate_json_data_steps(new_steps) {
+            return Err(ApiResponse::err(e));
+        }
+        if let Err(e) = validate_required_fields_per_type(new_steps) {
+            return Err(ApiResponse::err(e));
+        }
+        // 2026-06-11 Phase 1 — SubWorkflow graph (cycle incl. self via `id`).
+        if let Err(e) = validate_sub_workflow_graph_db(&state, &id, new_steps).await {
+            return Err(ApiResponse::err(e));
+        }
+    }
+    if let Some(ref new_on_failure) = req.on_failure {
+        if let Err(e) = validate_exec_steps_under(
+            new_on_failure,
+            effective_allowlist,
+            &stored_unsafe,
+            true,
+            exec_ceiling,
+        ) {
+            return Err(ApiResponse::err(e));
+        }
+        if let Err(e) = validate_json_data_steps(new_on_failure) {
+            return Err(ApiResponse::err(e));
+        }
+        if let Err(e) = validate_required_fields_per_type(new_on_failure) {
+            return Err(ApiResponse::err(e));
+        }
+    }
+
+    let scripts_need_check =
+        req.steps.is_some() || req.on_failure.is_some() || req.project_id.is_some();
+    let mut steps = req.steps.unwrap_or_else(|| existing.steps.clone());
+    let mut on_failure = req
+        .on_failure
+        .unwrap_or_else(|| existing.on_failure.clone());
+    let mut used_step_ids = std::collections::HashSet::new();
+    normalize_step_ids(&mut steps, Some(&existing.steps), &mut used_step_ids);
+    normalize_step_ids(
+        &mut on_failure,
+        Some(&existing.on_failure),
+        &mut used_step_ids,
+    );
+    if scripts_need_check {
+        let project_id = req
+            .project_id
+            .clone()
+            .unwrap_or_else(|| existing.project_id.clone());
+        if let Err(e) = pin_exec_script_files(
+            &state,
+            project_id,
+            (&mut steps, &existing.steps),
+            (&mut on_failure, &existing.on_failure),
+            writer,
+        )
+        .await
+        {
+            return Err(ApiResponse::err(e));
+        }
+    }
+
+    // A human save that proved nothing may only write approvals still stored.
+    let unproved_human = writer == WorkflowWriter::Human && !replacement_proven;
+    let refs_changed = req.refs.is_some() || req.project_id.is_some();
+    let mut updated = Workflow {
+        refs: req.refs.unwrap_or(existing.refs),
+        retention: req.retention.unwrap_or(existing.retention),
+        id: existing.id,
+        name: req.name.unwrap_or(existing.name),
+        project_id: req.project_id.unwrap_or(existing.project_id),
+        trigger: req.trigger.unwrap_or(existing.trigger),
+        steps,
+        actions: req.actions.unwrap_or(existing.actions),
+        safety: req.safety.unwrap_or(existing.safety),
+        workspace_config: req.workspace_config.or(existing.workspace_config),
+        concurrency_limit: req.concurrency_limit.or(existing.concurrency_limit),
+        concurrency_key: match req.concurrency_key {
+            Some(key) => crate::workflows::concurrency::normalize_key(key),
+            None => existing.concurrency_key,
+        },
+        guards: req.guards.or(existing.guards),
+        artifacts: req.artifacts.unwrap_or(existing.artifacts),
+        on_failure,
+        exec_allowlist: req.exec_allowlist.unwrap_or(existing.exec_allowlist),
+        variables: req.variables.unwrap_or(existing.variables),
+        enabled: req.enabled.unwrap_or(existing.enabled),
+        pinned: req.pinned.unwrap_or(existing.pinned),
+        project_scope: req.project_scope.unwrap_or(existing.project_scope),
+        created_at: existing.created_at,
+        updated_at: Utc::now(),
+    };
+    if browser_guard.is_some_and(|before| before != execution_fingerprint(&updated)) {
+        return Err(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+    }
+    let was_enabled = agent_guard.is_some();
+    let mut auto_disable_summary = None;
+    if let Some(before) = agent_guard {
+        let after = execution_fingerprint(&updated);
+        if before != after {
+            updated.enabled = false;
+            let changed: Vec<&str> = before
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(key, value)| after.get(key.as_str()) != Some(*value))
+                .map(|(key, _)| key.as_str())
+                .collect();
+            let by = label.clone().unwrap_or_else(|| AN_AGENT.to_string());
+            auto_disable_summary = Some((
+                by.clone(),
+                format!("{} changed by {by}", changed.join(", ")),
+            ));
+        }
+    }
+
+    if let Err(e) = crate::workflows::concurrency::validate_key(
+        updated.concurrency_key.as_deref(),
+        updated.concurrency_limit,
+        &updated.variables,
+    ) {
+        return Err(ApiResponse::err(e));
+    }
+    if let Err(e) = validate_child_variable_mappings(&updated.steps, &updated.variables)
+        .and_then(|()| validate_child_variable_mappings(&updated.on_failure, &updated.variables))
+    {
+        return Err(ApiResponse::err(e));
+    }
+    if child_launches_changed {
+        if let Err(e) = validate_child_targets_db(&state, &updated.id, &updated).await {
+            return Err(ApiResponse::err(e));
+        }
+    }
+    if let Err(e) = validate_sub_workflow_foreach_concurrency(
+        &updated.steps,
+        updated.concurrency_limit,
+        updated.concurrency_key.as_deref(),
+        updated.workspace_config.as_ref(),
+    ) {
+        return Err(ApiResponse::err(e));
+    }
+    if let Err(e) = validate_workspace_config(updated.workspace_config.as_ref()) {
+        return Err(ApiResponse::err(e));
+    }
+    if let Some(refusal) = foreach_worktree_refusal(&updated) {
+        return Err(refusal);
+    }
+    if let Err(e) = validate_refs(
+        &state,
+        &updated.refs,
+        &updated.steps,
+        &updated.on_failure,
+        updated.project_id.clone(),
+        refs_changed,
+    )
+    .await
+    {
+        return Err(ApiResponse::err(e));
+    }
+    if let Err(e) = validate_saved_quick_exec_refs(
+        &state,
+        &updated.steps,
+        &updated.exec_allowlist,
+        updated.project_id.as_deref(),
+    )
+    .await
+    {
+        return Err(ApiResponse::err(e));
+    }
+    if let Err(e) = validate_saved_quick_exec_refs(
+        &state,
+        &updated.on_failure,
+        &updated.exec_allowlist,
+        updated.project_id.as_deref(),
+    )
+    .await
+    {
+        return Err(ApiResponse::err(e));
+    }
+
+    Ok(PreparedUpdate {
+        updated,
+        writer,
+        unproved_human,
+        was_enabled,
+        auto_disable_summary,
+    })
+}
+
+/// The write of a prepared save on the write connection, inside the caller's
+/// transaction if any: `(None, _)` when the workflow changed since its read,
+/// `(Some(false), _)` when it is gone.
+fn write_prepared(
+    conn: &rusqlite::Connection,
+    mut w: Workflow,
+    writer: WorkflowWriter,
+    unproved_human: bool,
+    expected_revision: Option<Vec<rusqlite::types::Value>>,
+) -> anyhow::Result<(Option<bool>, Workflow)> {
+    // A human turning it on has reviewed it: the record of why Kronn turned
+    // it off goes.
+    let clear_record = w.enabled && writer == WorkflowWriter::Human;
+    let by_agent = writer == WorkflowWriter::Agent;
+    // Checked on the write connection right before the UPDATE, so no
+    // other save can land between the comparison and the write.
+    if let Some(expected) = expected_revision {
+        match crate::db::workflows::written_revision(conn, &w.id)? {
+            None => return Ok((Some(false), w)),
+            Some(current) if current != expected => return Ok((None, w)),
+            Some(_) => {}
+        }
+    }
+    // Same connection, same moment: a level approval this save would
+    // retain is re-read, never copied over one that was withdrawn.
+    if let Some(current) = crate::db::workflows::get_workflow(conn, &w.id)? {
+        keep_only_live_trust_marks(&mut w.steps, &current.steps);
+        keep_only_live_trust_marks(&mut w.on_failure, &current.on_failure);
+        // KT-2212 round 17: an approval withdrawn since the read (a
+        // revoke) is not written back, and one a level gave since stays
+        // the level's. An agent's save keeps only the human approvals
+        // stored now; a human's unproved save that still sends a
+        // withdrawn one is refused as a change since its read.
+        if by_agent {
+            keep_human_approvals(&mut w.steps, &current.steps);
+            keep_human_approvals(&mut w.on_failure, &current.on_failure);
+        }
+        if by_agent || unproved_human {
+            keep_level_marks_as_stored(&mut w.steps, &current.steps);
+            keep_level_marks_as_stored(&mut w.on_failure, &current.on_failure);
+        }
+        if unproved_human
+            && (approval_needs_proof(&current.steps, &w.steps)
+                || approval_needs_proof(&current.on_failure, &w.on_failure))
+        {
+            return Ok((None, w));
+        }
+    }
+    let saved = if by_agent {
+        crate::db::workflows::update_workflow_as_agent(conn, &w)?
+    } else {
+        crate::db::workflows::update_workflow(conn, &w)?
+    };
+    if saved && clear_record {
+        crate::db::workflows::clear_auto_disabled(conn, &w.id)?;
+    }
+    Ok((Some(saved), w))
 }
 
 fn normalize_step_ids(

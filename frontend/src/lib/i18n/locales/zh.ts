@@ -9745,6 +9745,8 @@ const zh: TranslationDict = {
   "strongConfirm.do.repositoryApprove": "为{0}批准仓库资源",
   "strongConfirm.do.publishRequests": "推送选中的分支并创建 PR",
   "strongConfirm.do.workflowApprove": "保存含已批准步骤的工作流",
+  "strongConfirm.do.workflowApproveLines": "批准待审批的工作流行",
+  "strongConfirm.do.workflowApproveLinesEnable": "批准待审批的工作流行并重新启用这些工作流",
   "strongConfirm.do.credentialEnrol": "创建发布凭据",
   "strongConfirm.do.credentialRevoke": "撤销发布凭据",
   "strongConfirm.do.credentialRotate": "更新发布凭据",

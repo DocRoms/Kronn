@@ -141,6 +141,9 @@ pub const CONDITIONAL: &[(&str, &str)] = &[
     // (KT-2212 round 17).
     ("POST", "/api/workflows"),
     ("POST", "/api/workflows/bundle/human"),
+    // KT-2152 — the review's shown lines across workflows, one proof for the
+    // list, asked once the handler finds the list still the one shown.
+    ("POST", "/api/workflows/approve-lines"),
     // A holder renewing its own grant asks nothing; an administering rotation
     // hands back another grant's secret, which is a mint (KT-1534).
     ("POST", "/api/human-credentials/rotate"),

@@ -4877,6 +4877,125 @@ async fn every_human_approval_of_an_agents_step_asks_for_the_proof() {
     assert!(asks(status, &answer), "{status} {answer}");
 }
 
+/// A workflow Kronn disabled on its own after an agent's edit.
+async fn disabled_by_kronn(harness: &Harness, id: &str) {
+    let id = id.to_owned();
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            let mut wf = kronn::db::workflows::get_workflow(conn, &id)?.unwrap();
+            wf.enabled = false;
+            kronn::db::workflows::update_workflow(conn, &wf)?;
+            kronn::db::workflows::mark_auto_disabled(
+                conn,
+                &id,
+                kronn::models::AutoDisableReason::AgentEdit,
+                "Codex",
+                "steps changed by Codex",
+            )
+        })
+        .await
+        .unwrap();
+}
+
+/// Whether workflow `id`'s step is approved, and the workflow enabled.
+async fn approved_and_enabled(harness: &Harness, id: &str) -> (bool, bool) {
+    let (status, got) = harness
+        .send(req("GET", &format!("/api/workflows/{id}"), None))
+        .await;
+    assert_eq!(status, 200, "{got}");
+    (
+        got["data"]["steps"][0]["exec_unmodelled_args_approved"] == true,
+        got["data"]["enabled"] == true,
+    )
+}
+
+/// KT-2152 — the review approves the lines it shows across several workflows
+/// and enables them with one code (a code is good once per 30 s step, so one
+/// per workflow made the owner wait 30 s each). Without the code, or from an
+/// agent, nothing is approved; a list that moved since it was shown is refused
+/// before any code is asked.
+#[tokio::test]
+async fn approving_the_shown_lines_of_several_workflows_takes_one_proof() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "approving_the_shown_lines_of_several_workflows_takes_one_proof",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let first = agent_written_workflow(&harness, false).await;
+    let second = agent_written_workflow(&harness, false).await;
+    for id in [&first, &second] {
+        disabled_by_kronn(&harness, id).await;
+    }
+    let (status, review) = harness
+        .send(req("GET", "/api/workflows/auto-disabled", None))
+        .await;
+    assert_eq!(status, 200, "{review}");
+    let lines: Vec<Value> = review["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["id"] == first.as_str() || item["id"] == second.as_str())
+        .flat_map(|item| item["pending_lines"].as_array().unwrap().clone())
+        .map(|line| {
+            json!({
+                "workflow_id": line["workflow_id"], "step": line["step"],
+                "on_failure": line["on_failure"], "approval_hash": line["approval_hash"],
+            })
+        })
+        .collect();
+    assert_eq!(lines.len(), 2, "{review}");
+    let path = "/api/workflows/approve-lines";
+    let body = json!({ "lines": lines, "ids": [&first, &second] });
+
+    // Without the code: asked, nothing approved.
+    let (status, answer) = harness.send(req("POST", path, Some(body.clone()))).await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    // An agent is refused even with a code.
+    let (_, answer) = harness
+        .send(
+            req("POST", path, Some(body.clone()))
+                .agent()
+                .code(&harness.codes[0]),
+        )
+        .await;
+    assert_eq!(answer["success"], false, "{answer}");
+    // A list that leaves a waiting line out is refused before the code is asked.
+    let partial = json!({ "lines": [&lines[0]], "ids": [&first, &second] });
+    let (status, answer) = harness.send(req("POST", path, Some(partial))).await;
+    assert_eq!(
+        answer["error_code"], "changed_meanwhile",
+        "{status} {answer}"
+    );
+    for id in [&first, &second] {
+        assert_eq!(approved_and_enabled(&harness, id).await, (false, false));
+    }
+
+    // One code approves the lines of both workflows and enables them.
+    let (status, answer) = harness
+        .send(req("POST", path, Some(body)).code(&harness.codes[1]))
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    for id in [&first, &second] {
+        assert_eq!(approved_and_enabled(&harness, id).await, (true, true));
+    }
+    let journal = harness
+        .state
+        .db
+        .with_conn(|conn| kronn::db::trust::audit_entries(conn, 50))
+        .await
+        .unwrap();
+    let spent: Vec<_> = journal
+        .iter()
+        .filter(|line| line.event == "proof" && line.subject.contains(path))
+        .collect();
+    assert_eq!(spent.len(), 1, "one proof for the list: {journal:?}");
+}
+
 /// The first failure step of workflow `id`, as a read returns it.
 async fn failure_step(harness: &Harness, id: &str) -> Value {
     let (status, got) = harness

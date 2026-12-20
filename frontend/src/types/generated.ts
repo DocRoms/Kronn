@@ -1025,6 +1025,16 @@ export type ApproveLaunchRequest = { digest: string, };
 
 export type ApproveProjectRepositoryResourceRequest = { kind: ProjectRepositoryResourceKind, id: string, };
 
+/**
+ * `POST /api/workflows/approve-lines` body (KT-2152): the exact lines the
+ * review showed, approved with one strong confirmation, then `ids` enabled.
+ */
+export type ApproveWorkflowLinesRequest = { lines: Array<ShownApprovalLine>, 
+/**
+ * Enabled once the lines are approved; a sub-workflow before its parent.
+ */
+ids: Array<string>, };
+
 export type ArtifactBundle = { kind: string, version: number, exported_at: string, artifact: ArtifactBundlePage, referenced_artifacts: Array<ArtifactBundlePage>, referenced_workflows: Array<Workflow>, referenced_quick_prompts: Array<QuickPrompt>, referenced_quick_apis: Array<QuickApi>, referenced_quick_execs: Array<QuickExec>,
 /**
  * KT-1446 — custom skills the bundled workflows and Quick Prompts name.
@@ -8709,8 +8719,8 @@ self_alias: string | null, cli_ordinal: number | null, };
 
 /**
  * One Exec line awaiting a human's approval, read from the readiness verdict.
- * The step's one approval covers its lines; it is given through the ordinary
- * workflow update of `workflow_id`.
+ * The step's one approval covers its lines; the review gives it through
+ * `POST /api/workflows/approve-lines`, the human save of `workflow_id`.
  */
 export type PendingApprovalLine = {
 /**
@@ -12263,6 +12273,11 @@ export type SharedRun = { id: string, kind: SharedRunKind, source_id: string, pr
 export type SharedRunKind = "quick_prompt" | "quick_api" | "quick_exec" | "workflow" | "media";
 
 export type SharedRunStatus = "preflight_failed" | "queued" | "running" | "success" | "failed" | "cancelled" | "timeout";
+
+/**
+ * A pending line as the review showed it, named by its `approval_hash`.
+ */
+export type ShownApprovalLine = { workflow_id: string, step: string, on_failure: boolean, approval_hash: string, };
 
 /**
  * One gone path the stale block listed, in its doc's section.

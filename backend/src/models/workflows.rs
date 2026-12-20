@@ -104,8 +104,8 @@ pub struct DisabledSubWorkflow {
 }
 
 /// One Exec line awaiting a human's approval, read from the readiness verdict.
-/// The step's one approval covers its lines; it is given through the ordinary
-/// workflow update of `workflow_id`.
+/// The step's one approval covers its lines; the review gives it through
+/// `POST /api/workflows/approve-lines`, the human save of `workflow_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PendingApprovalLine {
@@ -127,6 +127,27 @@ pub struct PendingApprovalLine {
 #[derive(Debug, Clone, Deserialize, TS)]
 #[ts(export)]
 pub struct ReenableWorkflowsRequest {
+    pub ids: Vec<String>,
+}
+
+/// A pending line as the review showed it, named by its `approval_hash`.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct ShownApprovalLine {
+    pub workflow_id: String,
+    pub step: String,
+    pub on_failure: bool,
+    pub approval_hash: String,
+}
+
+/// `POST /api/workflows/approve-lines` body (KT-2152): the exact lines the
+/// review showed, approved with one strong confirmation, then `ids` enabled.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct ApproveWorkflowLinesRequest {
+    pub lines: Vec<ShownApprovalLine>,
+    /// Enabled once the lines are approved; a sub-workflow before its parent.
+    #[serde(default)]
     pub ids: Vec<String>,
 }
 

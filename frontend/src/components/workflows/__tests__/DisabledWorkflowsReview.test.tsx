@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { AutoDisabledWorkflow } from '../../../types/generated';
+import type { AutoDisabledWorkflow, PendingApprovalLine } from '../../../types/generated';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 
-const api = vi.hoisted(() => ({ autoDisabled: vi.fn(), reenable: vi.fn(), get: vi.fn(), update: vi.fn() }));
+const api = vi.hoisted(() => ({ autoDisabled: vi.fn(), reenable: vi.fn(), get: vi.fn(), update: vi.fn(), approveLines: vi.fn() }));
 vi.mock('../../../lib/api', () => ({ workflows: api }));
 vi.mock('../../../lib/I18nContext', () => ({
   useT: () => ({
@@ -101,6 +102,48 @@ describe('DisabledWorkflowsReview (KT-2324)', () => {
     fireEvent.click(screen.getByTestId('auto-disabled-require-isolation'));
     expect(await screen.findByRole('status')).toHaveTextContent('refusal.subWorkflowForeachNeedsWorktree|review_each');
     expect(api.reenable).not.toHaveBeenCalled();
+  });
+
+  // KT-2152 — « Tout réactiver » over lines of several workflows: one request,
+  // so one strong-confirmation code, not one per workflow.
+  it('approves every shown line and enables the workflows in one request', async () => {
+    const pending = (workflow_id: string, approval_hash: string): PendingApprovalLine => ({
+      workflow_id, workflow_name: workflow_id, sub_workflow: false, step: 'plan', on_failure: false,
+      phase: 'main', line: 'terraform plan {{x}}', approval_hash,
+    });
+    const items = [
+      imported('wf-a', 'A', { pending_lines: [pending('wf-a', 'h-a')] }),
+      imported('wf-b', 'B', { pending_lines: [pending('wf-b', 'h-b')] }),
+      imported('wf-c', 'C', { pending_lines: [pending('wf-c', 'h-c')] }),
+    ];
+    api.autoDisabled.mockResolvedValue(items);
+    api.approveLines.mockResolvedValue([]);
+    render(<DisabledWorkflowsReview workflowIds={['wf-a', 'wf-b', 'wf-c']} banner={count => `banner|${count}`} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.reenableAll' }));
+    fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.approveAll|3' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'wf.autoDisabled.approveAll|3' }));
+    await waitFor(() => expect(api.approveLines).toHaveBeenCalledTimes(1));
+    expect(api.approveLines.mock.calls[0][0].lines.map((l: { approval_hash: string }) => l.approval_hash)).toEqual(['h-a', 'h-b', 'h-c']);
+    expect(api.approveLines.mock.calls[0][0].ids).toEqual(['wf-a', 'wf-b', 'wf-c']);
+    expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.approvedToast|3');
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.reenable).not.toHaveBeenCalled();
+  });
+
+  it('says the lines changed when the server refuses the list it was shown', async () => {
+    const line: PendingApprovalLine = {
+      workflow_id: 'wf-a', workflow_name: 'A', sub_workflow: false, step: 'plan', on_failure: false,
+      phase: 'main', line: 'terraform plan {{x}}', approval_hash: 'h-a',
+    };
+    api.autoDisabled.mockResolvedValue([imported('wf-a', 'A', { pending_lines: [line] })]);
+    api.approveLines.mockRejectedValue(new ApiRequestError('moved', 'changed_meanwhile'));
+    render(<DisabledWorkflowsReview workflowIds={['wf-a']} banner={count => `banner|${count}`} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    fireEvent.click(screen.getByText('wf.autoDisabled.approveAndReenable|1'));
+    expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.changed');
+    expect(api.approveLines).toHaveBeenCalledTimes(1);
   });
 
   it('shows nothing when none of its workflows is disabled', async () => {
