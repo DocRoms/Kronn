@@ -910,4 +910,54 @@ describe('a SubWorkflow foreach without a worktree', () => {
     fireEvent.click(await screen.findByText('wf.autoDisabled.attachProject'));
     expect(onAttachProject).toHaveBeenCalledTimes(1);
   });
+
+  // KT-2559 — a design warning is shown with no blocker at all, apart from the
+  // blockers' alert, with the step it names and a localised remedy.
+  describe('readiness warnings', () => {
+    const warning = {
+      workflow_id: 'wf-1', workflow_name: 'PR review', steps: ['check', 'recheck'],
+      kind: 'unreachable_signal', message: 'Step `check` branches on DONE', action: 'Branch on a signal the step emits',
+    };
+    const verdict = (blockers: WorkflowBlocker[], warnings = [warning]) => ({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: blockers.length === 0,
+      blockers, warnings, human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '',
+    }) as unknown as WorkflowReadiness;
+
+    it('shows a warning alone, as a status and not as an alert', async () => {
+      unsafeSteps.mockResolvedValue([]);
+      readiness.mockResolvedValue(verdict([]));
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      const panel = await screen.findByTestId('readiness-warnings');
+      expect(panel.getAttribute('role')).toBe('status');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(panel.textContent).toContain('wf.warnings.unreachable_signal.title');
+      expect(panel.textContent).toContain('wf.warnings.steps|check, recheck');
+      expect(panel.textContent).toContain('wf.warnings.unreachable_signal.fix');
+    });
+
+    it('names the workflow that raised a warning when it is not the one shown', async () => {
+      unsafeSteps.mockResolvedValue([]);
+      readiness.mockResolvedValue(verdict([], [{ ...warning, workflow_id: 'wf-parent', workflow_name: 'Parent' }]));
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      expect((await screen.findByTestId('readiness-warnings')).textContent).toContain('wf.warnings.inWorkflow|Parent');
+    });
+
+    it('keeps the blockers in their alert and the warnings beside it', async () => {
+      unsafeSteps.mockResolvedValue([fixable]);
+      readiness.mockResolvedValue(verdict([]));
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      const alert = await screen.findByRole('alert');
+      const warnings = await screen.findByTestId('readiness-warnings');
+      expect(alert.contains(warnings)).toBe(false);
+    });
+
+    it('falls back to the server text for a kind this version does not know', async () => {
+      unsafeSteps.mockResolvedValue([]);
+      readiness.mockResolvedValue(verdict([], [{ ...warning, kind: 'future_kind' }]));
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      const panel = await screen.findByTestId('readiness-warnings');
+      expect(panel.textContent).toContain('Step `check` branches on DONE');
+      expect(panel.textContent).toContain('Branch on a signal the step emits');
+    });
+  });
 });

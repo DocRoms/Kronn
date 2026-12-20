@@ -2453,6 +2453,24 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     }
   });
 
+  it('shows the readiness warnings of the saved workflow in the editor (KT-2559)', async () => {
+    mockWorkflowsApi.list.mockResolvedValue([labSummary()]);
+    mockWorkflowsApi.get.mockResolvedValue(labWorkflow());
+    mockWorkflowsApi.listRuns.mockResolvedValue([]);
+    mockWorkflowsApi.countRuns.mockResolvedValue(0);
+    mockWorkflowsApi.readiness.mockResolvedValue({
+      workflow_id: 'wf-lab', workflow_name: 'Lab', enabled: true, ready: true, blockers: [],
+      warnings: [{ workflow_id: 'wf-lab', workflow_name: 'Lab', steps: ['check'], kind: 'unreachable_signal', message: 'm', action: 'a' }],
+      human_approval_count: 0, checked_workflow_ids: ['wf-lab'], summary: '',
+    });
+    await wrap(
+      <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
+        selection={{ tab: 'workflows', resourceId: 'wf-lab', runId: null, editor: 'edit' }} />,
+    );
+    await waitFor(() => expect(screen.getByDisplayValue(labWorkflow().name)).toBeInTheDocument());
+    expect(await screen.findByTestId('readiness-warnings')).toBeInTheDocument();
+  });
+
   it('opens the edit wizard on the shadow settings when the address carries #shadow', async () => {
     mockWorkflowsApi.list.mockResolvedValue([labSummary()]);
     mockWorkflowsApi.get.mockResolvedValue(labWorkflow());

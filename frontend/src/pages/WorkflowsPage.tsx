@@ -16,6 +16,7 @@ import type { ExternalApiConnectionView } from '../lib/api';
 import { localizedRefusal, userError } from '../lib/userError';
 import { requireIsolationAndEnable } from '../lib/workflowIsolation';
 import { useApi } from '../hooks/useApi';
+import { WorkflowReadinessWarnings } from '../components/workflows/ReadinessWarnings';
 import { usePollWhileVisible } from '../hooks/usePollWhileVisible';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type {
@@ -3572,6 +3573,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       )}
 
       {/* Edit wizard */}
+      {editingWorkflow && <WorkflowReadinessWarnings workflow={editingWorkflow} />}
       {editingWorkflow && (
         <WorkflowWizard
           key={editingWorkflow.id}
