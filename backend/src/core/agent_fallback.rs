@@ -1070,17 +1070,49 @@ pub fn stop_notice_in(
     lang: crate::core::room_lang::RoomLang,
 ) -> String {
     let reason = match trigger {
-        Trigger::RateLimit => lang.pick("limite de débit atteinte", trigger.reason()),
-        Trigger::QuotaExhausted => lang.pick("quota épuisé", trigger.reason()),
-        Trigger::Outage => lang.pick("fournisseur indisponible", trigger.reason()),
-        Trigger::NotAuthenticated => lang.pick("non authentifié", trigger.reason()),
+        Trigger::RateLimit => lang.pick(
+            "limite de débit atteinte",
+            trigger.reason(),
+            "límite de tasa alcanzado",
+            "已达到速率限制",
+        ),
+        Trigger::QuotaExhausted => lang.pick(
+            "quota épuisé",
+            trigger.reason(),
+            "cuota agotada",
+            "配额已用尽",
+        ),
+        Trigger::Outage => lang.pick(
+            "fournisseur indisponible",
+            trigger.reason(),
+            "proveedor no disponible",
+            "提供商不可用",
+        ),
+        Trigger::NotAuthenticated => lang.pick(
+            "non authentifié",
+            trigger.reason(),
+            "sin autenticar",
+            "未认证",
+        ),
         Trigger::LaunchRefused => lang.pick(
             "ne peut pas être lancé comme worker de tâche",
             trigger.reason(),
+            "no se puede lanzar como worker de tarea",
+            "无法作为任务 worker 启动",
         ),
-        Trigger::LaunchUnavailable => lang.pick("indisponible au lancement", trigger.reason()),
+        Trigger::LaunchUnavailable => lang.pick(
+            "indisponible au lancement",
+            trigger.reason(),
+            "no disponible al lanzarse",
+            "启动时不可用",
+        ),
     };
-    let none = lang.pick("aucun agent de repli", "no fallback");
+    let none = lang.pick(
+        "aucun agent de repli",
+        "no fallback",
+        "ningún agente de respaldo",
+        "无回退代理",
+    );
     format!("{}: {reason} → {none} ({why})", display_name(failing))
 }
 

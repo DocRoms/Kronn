@@ -3746,10 +3746,12 @@ impl KronnToolExecutor {
             if let Ok(Some((mode, room_lang))) = room {
                 lang = room_lang;
                 if mode == crate::core::worktree::REVIEW_WORKSPACE_MODE || mode == "Isolated" {
-                    return match lang {
-                        RoomLang::Fr => format!("refusé : le worktree {mode} est introuvable ou n'a pas pu être vérifié. Restaurez le worktree ou rouvrez la discussion. Le checkout principal n'a pas été utilisé."),
-                        RoomLang::En => format!("refused: the {mode} worktree is missing or could not be verified. Restore the worktree or reopen the discussion. The main checkout was not used."),
-                    };
+                    return lang.pick(
+format!("refusé : le worktree {mode} est introuvable ou n'a pas pu être vérifié. Restaurez le worktree ou rouvrez la discussion. Le checkout principal n'a pas été utilisé."),
+format!("refused: the {mode} worktree is missing or could not be verified. Restore the worktree or reopen the discussion. The main checkout was not used."),
+format!("rechazado: el worktree {mode} no se encuentra o no se pudo verificar. Restaura el worktree o vuelve a abrir la discusión. No se usó el checkout principal."),
+format!("已拒绝：{mode} 工作树不存在或无法验证。请恢复该工作树或重新打开讨论。未使用主检出目录。"),
+);
                 }
             }
         }
@@ -3823,18 +3825,20 @@ impl KronnToolExecutor {
         if let Some(lang) = refused_in {
             return fail(
                 call,
-                match lang {
-                    crate::core::room_lang::RoomLang::Fr => format!(
+                lang.pick(
+format!(
                         "refusé : `{title}` appartient à un autre projet (ou à aucun). Un agent ne \
                          lit que dans le projet de sa propre discussion — ce que vous lisez est \
                          envoyé à l'hébergeur de ce modèle."
                     ),
-                    crate::core::room_lang::RoomLang::En => format!(
+format!(
                         "refused: `{title}` belongs to another project (or none). An agent reads only \
                          within the project of its own discussion — what you read is sent to whoever \
                          hosts this model."
                     ),
-                },
+format!("rechazado: `{title}` pertenece a otro proyecto (o a ninguno). Un agente solo lee dentro del proyecto de su propia discusión: lo que lees se envía a quien aloja este modelo."),
+format!("已拒绝：`{title}` 属于另一个项目（或不属于任何项目）。代理只能在其所属讨论的项目内读取——您读取的内容会发送给托管此模型的一方。"),
+),
             );
         }
         // Keep the tail: the recent exchange is what a reader needs, and the whole
@@ -3972,7 +3976,7 @@ impl KronnToolExecutor {
                 if let Some(retry) = roots.sibling_retry_path(call) {
                     let mut outcome = fail(call, lang.pick(
                         "Les chemins parents sont refusés. Réessayez avec le chemin absolu de kronn_retry_path. Utilisez des chemins absolus pour les autres projets ouverts.",
-                        "Parent paths are refused. Retry with the absolute path in kronn_retry_path. Use absolute paths for other opened projects.",
+                        "Parent paths are refused. Retry with the absolute path in kronn_retry_path. Use absolute paths for other opened projects.", "Las rutas padre se rechazan. Reintenta con la ruta absoluta de kronn_retry_path. Usa rutas absolutas para los demás proyectos abiertos.", "父路径会被拒绝。请使用 kronn_retry_path 中的绝对路径重试。其他已打开的项目请使用绝对路径。",
                     ));
                     outcome.content["kronn_retry_path"] = json!(retry);
                     return outcome;
@@ -3999,7 +4003,7 @@ impl KronnToolExecutor {
                 {
                     return fail(call, self.room_lang().await.pick(
                         "Les pièces jointes de la discussion sont en lecture seule : copiez leur contenu dans un autre fichier de l'espace de travail pour le modifier.",
-                        "Discussion attachments are read-only; copy the content to a separate workspace file to edit it.",
+                        "Discussion attachments are read-only; copy the content to a separate workspace file to edit it.", "Los adjuntos de la discusión son de solo lectura: copia su contenido en otro archivo del espacio de trabajo para modificarlo.", "讨论附件为只读：请将其内容复制到工作区中的另一个文件后再修改。",
                     ));
                 }
             }

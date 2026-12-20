@@ -370,8 +370,8 @@ impl Refusal {
     /// KT-2513 — the refusal in the room's language: the room's tool trace shows
     /// it, and the agent reads it.
     pub fn message_in(&self, lang: crate::core::room_lang::RoomLang) -> String {
-        let (fr, en) = match self {
-            Refusal::UnsupportedScheme(url) => (
+        match self {
+Refusal::UnsupportedScheme(url) => lang.pick(
                 format!(
                     "refusé : seules les URL http et https peuvent être récupérées (reçu `{url}`). \
                      Les fichiers locaux se lisent avec read_file, dans l'espace de travail."
@@ -380,8 +380,16 @@ impl Refusal {
                     "refused: only http and https URLs can be fetched (got `{url}`). \
                      Local files are read with read_file, inside the workspace."
                 ),
+                format!(
+                    "rechazado: solo se pueden recuperar URL http y https (se recibió `{url}`). \
+                     Los archivos locales se leen con read_file, dentro del espacio de trabajo."
+                ),
+                format!(
+                    "已拒绝：只能获取 http 和 https URL（收到 `{url}`）。本地文件请在工作区内用 \
+                     read_file 读取。"
+                ),
             ),
-            Refusal::PrivateAddress(host) => (
+Refusal::PrivateAddress(host) => lang.pick(
                 format!(
                     "refusé : `{host}` pointe vers une adresse privée ou locale. Kronn émet \
                      cette requête depuis le serveur : elle atteindrait un hôte interne que \
@@ -392,8 +400,17 @@ impl Refusal {
                      Kronn issues this request from the server, so an internal host \
                      would be reachable that you could not reach yourself."
                 ),
+                format!(
+                    "rechazado: `{host}` apunta a una dirección privada o local. Kronn emite \
+                     esta petición desde el servidor: alcanzaría un host interno que tú no \
+                     podrías alcanzar."
+                ),
+                format!(
+                    "已拒绝：`{host}` 指向私有或本地地址。Kronn 从服务器发出此请求，\
+                     它会访问到您自己无法访问的内部主机。"
+                ),
             ),
-            Refusal::OutsideWorkspace(path) => (
+Refusal::OutsideWorkspace(path) => lang.pick(
                 format!(
                     "refusé : `{path}` est hors de l'espace de travail de cette discussion. \
                      Les chemins sont relatifs à sa racine ; `..` et les chemins absolus ne \
@@ -404,8 +421,17 @@ impl Refusal {
                      Paths are relative to the workspace root; `..` and absolute \
                      paths cannot leave it."
                 ),
+                format!(
+                    "rechazado: `{path}` está fuera del espacio de trabajo de esta discusión. \
+                     Las rutas son relativas a su raíz; `..` y las rutas absolutas no pueden \
+                     salir de él."
+                ),
+                format!(
+                    "已拒绝：`{path}` 在此讨论的工作区之外。路径相对于工作区根目录；\
+                     `..` 和绝对路径都无法离开它。"
+                ),
             ),
-            Refusal::ProtectedGitPointer(path) => (
+Refusal::ProtectedGitPointer(path) => lang.pick(
                 format!(
                     "refusé : `{path}` est le pointeur de dépôt de ce worktree. Kronn y lance git \
                      pour vous (task_exec_commit, git_commit…) ; aucun worker ne l'écrit."
@@ -414,8 +440,17 @@ impl Refusal {
                     "refused: `{path}` is the repository pointer of this worktree. Kronn runs git \
                      in it for you (task_exec_commit, git_commit…); it is never written by a worker."
                 ),
+                format!(
+                    "rechazado: `{path}` es el puntero de repositorio de este worktree. Kronn \
+                     ejecuta git en él por ti (task_exec_commit, git_commit…); ningún worker \
+                     lo escribe."
+                ),
+                format!(
+                    "已拒绝：`{path}` 是此工作树的仓库指针。Kronn 会替您在其中运行 git\
+                     （task_exec_commit、git_commit…）；任何 worker 都不会写入它。"
+                ),
             ),
-            Refusal::OutsideRoots(path) => (
+Refusal::OutsideRoots(path) => lang.pick(
                 format!(
                     "refusé : `{path}` est hors des projets que cette discussion vous ouvre. Les \
                      chemins sont relatifs à votre projet ; un chemin absolu ne fonctionne que \
@@ -427,8 +462,18 @@ impl Refusal {
                      relative to your project; an absolute path works only inside a project granted \
                      to the room (call `room_scope` to ask for one)."
                 ),
+                format!(
+                    "rechazado: `{path}` está fuera de los proyectos que esta discusión te abre. \
+                     Las rutas son relativas a tu proyecto; una ruta absoluta solo funciona \
+                     dentro de un proyecto concedido a la discusión (llama a `room_scope` para \
+                     pedir uno)."
+                ),
+                format!(
+                    "已拒绝：`{path}` 不在此讨论为您开放的项目之内。路径相对于您的项目；\
+                     绝对路径只在授予此讨论的项目中有效（调用 `room_scope` 申请一个）。"
+                ),
             ),
-            Refusal::ReadOnlyRoot(path) => (
+Refusal::ReadOnlyRoot(path) => lang.pick(
                 format!(
                     "refusé : `{path}` est dans un projet ouvert en lecture seule pour vous : seul \
                      un accès `code` vous permet de le modifier. Demandez-le via `room_scope` \
@@ -438,8 +483,17 @@ impl Refusal {
                     "refused: `{path}` is in a project opened read-only for you: only a `code` \
                      grant lets you edit it. Request it via `room_scope` (project, access=code, reason)."
                 ),
+                format!(
+                    "rechazado: `{path}` está en un proyecto abierto en solo lectura para ti: \
+                     solo un acceso `code` te permite modificarlo. Pídelo con `room_scope` \
+                     (project, access=code, reason)."
+                ),
+                format!(
+                    "已拒绝：`{path}` 位于对您只读开放的项目中：只有 `code` 授权才能修改它。\
+                     请通过 `room_scope` 申请（project, access=code, reason）。"
+                ),
             ),
-            Refusal::SecretFile(path) => (
+Refusal::SecretFile(path) => lang.pick(
                 format!(
                     "refusé : `{path}` contient des identifiants : ces outils ne le lisent ni ne \
                      l'écrivent jamais."
@@ -448,12 +502,19 @@ impl Refusal {
                     "refused: `{path}` holds credentials: it is never read or written through \
                      these tools."
                 ),
+                format!(
+                    "rechazado: `{path}` contiene credenciales: estas herramientas nunca lo \
+                     leen ni lo escriben."
+                ),
+                format!("已拒绝：`{path}` 包含凭据：这些工具从不读取或写入它。"),
             ),
-            Refusal::KronnData(path) => (
+Refusal::KronnData(path) => lang.pick(
                 format!("refusé : `{path}` fait partie des données de Kronn, fermées à tout agent."),
                 format!("refused: `{path}` is Kronn's own data, closed to every agent."),
+                format!("rechazado: `{path}` forma parte de los datos de Kronn, cerrados a todo agente."),
+                format!("已拒绝：`{path}` 属于 Kronn 自身的数据，对所有代理关闭。"),
             ),
-            Refusal::ClosedPath(path) => (
+Refusal::ClosedPath(path) => lang.pick(
                 format!(
                     "refusé : `{path}` est lu par Git, un gestionnaire de hooks, un éditeur ou un \
                      agent en dehors de cet outil (hooks, configuration Git, réglages d'agent, \
@@ -464,8 +525,17 @@ impl Refusal {
                      outside this tool (hooks, Git config, agent settings, instruction files): \
                      leave it to the human."
                 ),
+                format!(
+                    "rechazado: `{path}` lo lee Git, un gestor de hooks, un editor o un agente \
+                     fuera de esta herramienta (hooks, configuración de Git, ajustes de agente, \
+                     archivos de instrucciones): déjalo a la persona."
+                ),
+                format!(
+                    "已拒绝：`{path}` 会在此工具之外被 Git、hook 管理器、编辑器或代理读取\
+                     （hook、Git 配置、代理设置、指令文件）：请交给人工处理。"
+                ),
             ),
-            Refusal::NoWorkspace => (
+Refusal::NoWorkspace => lang.pick(
                 "refusé : cette discussion n'est rattachée à aucun dossier — ni projet ni \
                  espace de travail —, il n'y a donc rien à lire ni à écrire. Rattachez-la à un \
                  projet pour lui en donner un."
@@ -474,9 +544,15 @@ impl Refusal {
                  directory — it has no project and no workspace — so there is nothing to \
                  read from or write to. Attach it to a project to give it one."
                     .to_string(),
+                "rechazado: esta discusión no está vinculada a ninguna carpeta (ni proyecto \
+                 ni espacio de trabajo), así que no hay nada que leer ni escribir. Vincúlala \
+                 a un proyecto para darle una."
+                    .to_string(),
+                "已拒绝：此讨论未关联任何目录（既无项目也无工作区），因此没有可读写的内容。\
+                 请将其关联到一个项目。"
+                    .to_string(),
             ),
-        };
-        lang.pick(&fr, &en).to_string()
+        }
     }
 }
 

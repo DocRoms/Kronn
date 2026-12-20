@@ -271,6 +271,7 @@ fn worker_brief_leaves_citation_only_conflicts_to_the_integration() {
                     "that is your own gate",
                     "Do not re-anchor the citations of docs you did not edit",
                 ),
+                RoomLang::Es | RoomLang::Zh => unreachable!("the loop reads fr and en"),
             };
             let (shift, broken_for_good) = match lang {
                 RoomLang::Fr => (
@@ -281,6 +282,7 @@ fn worker_brief_leaves_citation_only_conflicts_to_the_integration() {
                     "your code shift only moved",
                     "A citation your change breaks for good",
                 ),
+                RoomLang::Es | RoomLang::Zh => unreachable!("the loop reads fr and en"),
             };
             for needle in [heading, own_gate, not_target, shift, broken_for_good] {
                 assert!(brief.contains(needle), "missing `{needle}`: {brief}");

@@ -68,7 +68,7 @@ fn the_conventions_section_of_a_front_end_repository_names_its_tools_and_rules()
     );
     let profile = detect_toolchains(dir.path());
 
-    let section = section(dir.path(), &profile, false);
+    let section = section(dir.path(), &profile, RoomLang::En);
 
     assert!(section.starts_with("## Project conventions\n"), "{section}");
     assert!(section.contains("- yarn at `.`"), "{section}");
@@ -79,11 +79,13 @@ fn the_conventions_section_of_a_front_end_repository_names_its_tools_and_rules()
         section.contains("Run `make test` before you commit."),
         "{section}"
     );
-    let french = super::section(dir.path(), &profile, true);
+    let french = super::section(dir.path(), &profile, RoomLang::Fr);
     assert!(
         french.contains("règles du projet pour un agent : lisez `AGENTS.md`"),
         "{french}"
     );
+    assert!(super::section(dir.path(), &profile, RoomLang::Es).contains("lee primero `AGENTS.md`"));
+    assert!(super::section(dir.path(), &profile, RoomLang::Zh).contains("请先阅读 `AGENTS.md`"));
 }
 
 #[test]
@@ -163,8 +165,8 @@ fn the_commit_format_of_the_history_is_in_the_conventions_section() {
     put(dir.path(), "composer.json", "{}");
     let profile = detect_toolchains(dir.path());
 
-    let en = section(dir.path(), &profile, false);
-    let fr = section(dir.path(), &profile, true);
+    let en = section(dir.path(), &profile, RoomLang::En);
+    let fr = section(dir.path(), &profile, RoomLang::Fr);
 
     assert!(
         en.contains("- commit format: the history writes `type(scope): subject`"),

@@ -3987,11 +3987,12 @@ pub(super) async fn make_agent_stream_inner(
         match prepared {
             Ok(dir) => workspace_path = Some(dir.to_string_lossy().into_owned()),
             Err(error) => {
-                let content = if disc.language == "fr" {
-                    format!("Impossible de préparer le dossier de cette discussion : {error}")
-                } else {
-                    format!("Unable to prepare this discussion's working directory: {error}")
-                };
+                let content = crate::core::room_lang::RoomLang::from_code(&disc.language).pick(
+                    format!("Impossible de préparer le dossier de cette discussion : {error}"),
+                    format!("Unable to prepare this discussion's working directory: {error}"),
+                    format!("No se pudo preparar la carpeta de esta discusión: {error}"),
+                    format!("无法准备此讨论的工作目录：{error}"),
+                );
                 let mut message = crate::api::orchestration::orchestrator_message(
                     Uuid::new_v4().to_string(),
                     content.clone(),

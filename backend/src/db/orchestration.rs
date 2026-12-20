@@ -4504,7 +4504,7 @@ fn validation_timeout_fix(action: ExecutionRecoveryAction, lang: RoomLang) -> &'
             "Relancez les validations sur le même candidat (`task_exec_resume`), ou renvoyez le \
              travail au worker avec un motif (`task_exec_review` avec `request_changes`).",
             "Rerun the validations on the same candidate (`task_exec_resume`), or send the work \
-             back to the worker with a reason (`task_exec_review` with `request_changes`).",
+             back to the worker with a reason (`task_exec_review` with `request_changes`).", "Vuelve a lanzar las validaciones sobre el mismo candidato (`task_exec_resume`), o devuelve el trabajo al worker con un motivo (`task_exec_review` con `request_changes`).", "在同一候选上重新运行验证（`task_exec_resume`），或附上理由将工作退回给 worker（`task_exec_review` 配合 `request_changes`）。",
         ),
         ExecutionRecoveryAction::RebuildCandidate => lang.pick(
             "Reconstruisez le candidat sur la pointe de la branche cible et relancez toutes les \
@@ -4512,13 +4512,13 @@ fn validation_timeout_fix(action: ExecutionRecoveryAction, lang: RoomLang) -> &'
              (`task_exec_review` avec `request_changes`).",
             "Rebuild the candidate on the target branch's tip and rerun every validation \
              (`task_exec_resume`), or send the work back to the worker with a reason \
-             (`task_exec_review` with `request_changes`).",
+             (`task_exec_review` with `request_changes`).", "Reconstruye el candidato sobre la punta de la rama de destino y vuelve a lanzar todas las validaciones (`task_exec_resume`), o devuelve el trabajo al worker con un motivo (`task_exec_review` con `request_changes`).", "在目标分支的最新提交上重建候选并重新运行全部验证（`task_exec_resume`），或附上理由将工作退回给 worker（`task_exec_review` 配合 `request_changes`）。",
         ),
         _ => lang.pick(
             "Appliquez la décision de reprise enregistrée (`task_exec_resume`), ou renvoyez le \
              travail au worker avec un motif (`task_exec_review` avec `request_changes`).",
             "Apply the stored recovery decision (`task_exec_resume`), or send the work back to \
-             the worker with a reason (`task_exec_review` with `request_changes`).",
+             the worker with a reason (`task_exec_review` with `request_changes`).", "Aplica la decisión de reanudación registrada (`task_exec_resume`), o devuelve el trabajo al worker con un motivo (`task_exec_review` con `request_changes`).", "应用已记录的恢复决定（`task_exec_resume`），或附上理由将工作退回给 worker（`task_exec_review` 配合 `request_changes`）。",
         ),
     }
 }
@@ -4532,7 +4532,14 @@ fn validation_timeout_output_tail(output: &str, lang: RoomLang) -> String {
     let start = lines.len().saturating_sub(VALIDATION_TIMEOUT_OUTPUT_LINES);
     let tail = lines[start..].join("\n");
     if tail.trim().is_empty() {
-        return lang.pick("(aucune sortie)", "(no output)").to_string();
+        return lang
+            .pick(
+                "(aucune sortie)",
+                "(no output)",
+                "(sin salida)",
+                "（无输出）",
+            )
+            .to_string();
     }
     crate::api::orchestration::fenced_output(&tail, lang)
 }
@@ -4576,8 +4583,8 @@ fn announce_validation_timeout(
     let (limit, ceiling) = (hold.limit_secs, hold.ceiling_secs);
     let output = validation_timeout_output_tail(hold.output, lang);
     let campaign = run.kind == OrchestrationRunKind::Campaign;
-    let body = match lang {
-        RoomLang::Fr => format!(
+    let body = lang.pick(
+        format!(
             "L'exécution `{exec_id}` (**{title}**) est approuvée, mais la validation `{command}` \
              de son candidat d'intégration a atteint sa limite de temps après {limit} s \
              (plafond {ceiling} s) avant de finir.\n\n\
@@ -4586,7 +4593,7 @@ fn announce_validation_timeout(
              la branche cible.\n\n\
              Dernières lignes de la sortie :\n\n{output}"
         ),
-        RoomLang::En => format!(
+        format!(
             "Execution `{exec_id}` (**{title}**) is approved, but the validation `{command}` of \
              its integration candidate hit its time limit after {limit}s (ceiling {ceiling}s) \
              before it finished.\n\n\
@@ -4595,59 +4602,87 @@ fn announce_validation_timeout(
              nothing into the target branch.\n\n\
              Last lines of the output:\n\n{output}"
         ),
-    };
-    let rerun = match (action, lang) {
-        (ExecutionRecoveryAction::RunValidations, RoomLang::Fr) => {
+        format!(
+            "La ejecución `{exec_id}` (**{title}**) está aprobada, pero la validación `{command}` \
+             de su candidato de integración alcanzó su límite de tiempo tras {limit} s \
+             (tope {ceiling} s) antes de terminar.\n\n\
+             Kronn no ha devuelto el trabajo al worker y no ha relanzado ningún worker. La \
+             ejecución está en `Interrupted` y espera tu decisión; Kronn no ha integrado nada \
+             en la rama de destino.\n\n\
+             Últimas líneas de la salida:\n\n{output}"
+        ),
+        format!(
+            "执行 `{exec_id}`（**{title}**）已获批准，但其集成候选的验证 `{command}` \
+             在 {limit} 秒后（上限 {ceiling} 秒）达到时间限制，未能完成。\n\n\
+             Kronn 没有把工作退回给 worker，也没有重新启动任何 worker。该执行处于 \
+             `Interrupted` 状态，等待您的决定；Kronn 没有向目标分支集成任何内容。\n\n\
+             输出的最后几行：\n\n{output}"
+        ),
+    );
+    let rerun = match action {
+        ExecutionRecoveryAction::RunValidations => lang.pick(
             "relancer les validations sur ce même candidat, sans nouvelle livraison : \
              `task_exec_resume` ; une validation déjà passée sur ce candidat n'est pas rejouée. \
              Si la branche cible a avancé d'ici là, la reprise reconstruit le candidat sur sa \
-             pointe et rejoue toutes les validations."
-        }
-        (ExecutionRecoveryAction::RunValidations, RoomLang::En) => {
+             pointe et rejoue toutes les validations.",
             "rerun the validations on this same candidate, with no new delivery: \
              `task_exec_resume`; a validation that already passed on this candidate is not run \
              again. If the target branch has moved by then, the resume rebuilds the candidate \
-             on its tip and reruns every validation."
-        }
-        (ExecutionRecoveryAction::RebuildCandidate, RoomLang::Fr) => {
+             on its tip and reruns every validation.",
+            "volver a lanzar las validaciones sobre este mismo candidato, sin nueva entrega: \
+             `task_exec_resume`; una validación ya superada en este candidato no se repite. \
+             Si la rama de destino ha avanzado entretanto, la reanudación reconstruye el \
+             candidato sobre su punta y repite todas las validaciones.",
+            "在同一候选上重新运行验证，无需新的交付：`task_exec_resume`；在此候选上已通过的验证不会重跑。\
+             如果届时目标分支已前进，恢复操作会在其最新提交上重建候选并重跑全部验证。",
+        ),
+        ExecutionRecoveryAction::RebuildCandidate => lang.pick(
             "la branche cible a avancé pendant la validation : `task_exec_resume` reconstruit le \
-             candidat sur sa pointe et rejoue toutes les validations, sans nouvelle livraison."
-        }
-        (ExecutionRecoveryAction::RebuildCandidate, RoomLang::En) => {
+             candidat sur sa pointe et rejoue toutes les validations, sans nouvelle livraison.",
             "the target branch moved during the validation: `task_exec_resume` rebuilds the \
-             candidate on its tip and reruns every validation, with no new delivery."
-        }
-        (_, RoomLang::Fr) => {
+             candidate on its tip and reruns every validation, with no new delivery.",
+            "la rama de destino avanzó durante la validación: `task_exec_resume` reconstruye el \
+             candidato sobre su punta y repite todas las validaciones, sin nueva entrega.",
+            "验证期间目标分支已前进：`task_exec_resume` 会在其最新提交上重建候选并重跑全部验证，无需新的交付。",
+        ),
+        _ => lang.pick(
             "`task_exec_resume` applique la décision de reprise enregistrée (voir \
-             `task_exec_status`), sans nouvelle livraison."
-        }
-        (_, RoomLang::En) => {
+             `task_exec_status`), sans nouvelle livraison.",
             "`task_exec_resume` applies the stored recovery decision (see `task_exec_status`), \
-             with no new delivery."
-        }
+             with no new delivery.",
+            "`task_exec_resume` aplica la decisión de reanudación registrada (consulta \
+             `task_exec_status`), sin nueva entrega.",
+            "`task_exec_resume` 会应用已记录的恢复决定（参见 `task_exec_status`），无需新的交付。",
+        ),
     };
-    let limit_setting = match (campaign, lang) {
-        (false, RoomLang::Fr) => {
-            "la limite se règle par validation (`timeout_secs`, `task_exec_reassign` avec \
-             `validations`) sous le plafond de Paramètres > Workers ou des réglages du projet."
-        }
-        (false, RoomLang::En) => {
-            "the limit is set per validation (`timeout_secs`, `task_exec_reassign` with \
-             `validations`) under the ceiling of Settings > Workers or the project's settings."
-        }
-        (true, RoomLang::Fr) => {
+    let limit_setting = if campaign {
+        lang.pick(
             "la limite se règle par validation (`timeout_secs`) dans la politique de la \
              campagne, sous le plafond de Paramètres > Workers ou des réglages du projet ; \
-             `task_exec_reassign` avec `validations` est refusé pour une exécution de campagne."
-        }
-        (true, RoomLang::En) => {
+             `task_exec_reassign` avec `validations` est refusé pour une exécution de campagne.",
             "the limit is set per validation (`timeout_secs`) in the campaign's policy, under \
              the ceiling of Settings > Workers or the project's settings; `task_exec_reassign` \
-             with `validations` is refused for an execution of a campaign."
-        }
+             with `validations` is refused for an execution of a campaign.",
+            "el límite se ajusta por validación (`timeout_secs`) en la política de la campaña, \
+             bajo el tope de Ajustes > Workers o de los ajustes del proyecto; \
+             `task_exec_reassign` con `validations` se rechaza para una ejecución de campaña.",
+            "时间限制按验证在活动策略中设置（`timeout_secs`），不超过 设置 > Workers 或项目设置中的上限；\
+             对活动中的执行，带 `validations` 的 `task_exec_reassign` 会被拒绝。",
+        )
+    } else {
+        lang.pick(
+            "la limite se règle par validation (`timeout_secs`, `task_exec_reassign` avec \
+             `validations`) sous le plafond de Paramètres > Workers ou des réglages du projet.",
+            "the limit is set per validation (`timeout_secs`, `task_exec_reassign` with \
+             `validations`) under the ceiling of Settings > Workers or the project's settings.",
+            "el límite se ajusta por validación (`timeout_secs`, `task_exec_reassign` con \
+             `validations`) bajo el tope de Ajustes > Workers o de los ajustes del proyecto.",
+            "时间限制按验证设置（`timeout_secs`，`task_exec_reassign` 配合 `validations`），\
+             不超过 设置 > Workers 或项目设置中的上限。",
+        )
     };
-    let next = match lang {
-        RoomLang::Fr => format!(
+    let next = lang.pick(
+        format!(
             "**Deux choix :**\n\
              - {rerun}\n\
              - renvoyer le travail au worker avec un motif : `task_exec_review` avec \
@@ -4656,7 +4691,7 @@ fn announce_validation_timeout(
              Si la machine était chargée (builds concurrents), attendez qu'elle se libère avant \
              de relancer ; {limit_setting}"
         ),
-        RoomLang::En => format!(
+        format!(
             "**Two choices:**\n\
              - {rerun}\n\
              - send the work back to the worker with a reason: `task_exec_review` with \
@@ -4665,17 +4700,35 @@ fn announce_validation_timeout(
              If the machine was loaded (concurrent builds), wait for it to free up before \
              rerunning; {limit_setting}"
         ),
-    };
+        format!(
+            "**Dos opciones:**\n\
+             - {rerun}\n\
+             - devolver el trabajo al worker con un motivo: `task_exec_review` con \
+             `request_changes` y ese motivo como `comment`; el worker recibe el comando y su \
+             salida.\n\n\
+             Si la máquina estaba cargada (builds simultáneos), espera a que se libere antes \
+             de relanzar; {limit_setting}"
+        ),
+        format!(
+            "**两种选择：**\n\
+             - {rerun}\n\
+             - 附上理由将工作退回给 worker：使用 `task_exec_review` 配合 \
+             `request_changes`，并把理由写在 `comment` 中；worker 会收到该命令及其输出。\n\n\
+             如果当时机器负载较高（并发构建），请等它空闲后再重新运行；{limit_setting}"
+        ),
+    );
     let headline = lang.pick(
         "Validation arrêtée par sa limite de temps",
         "Validation stopped by its time limit",
+        "Validación detenida por su límite de tiempo",
+        "验证因时间限制被停止",
     );
-    let highlight = match lang {
-        RoomLang::Fr => {
-            format!("{reference} est approuvée ; une validation a atteint sa limite de temps.")
-        }
-        RoomLang::En => format!("{reference} is approved; a validation hit its time limit."),
-    };
+    let highlight = lang.pick(
+        format!("{reference} est approuvée ; une validation a atteint sa limite de temps."),
+        format!("{reference} is approved; a validation hit its time limit."),
+        format!("{reference} está aprobada; una validación alcanzó su límite de tiempo."),
+        format!("{reference} 已获批准；有一项验证达到了时间限制。"),
+    );
     let message = DiscussionMessage {
         id: format!("orch-integration-refused:{exec_id}:{occurrence}"),
         role: MessageRole::User,
@@ -4723,18 +4776,18 @@ fn announce_validation_timeout(
                 lang.pick(
                     "validation arrêtée par sa limite de temps",
                     "validation stopped by its time limit"
-                )
+                , "validación detenida por su límite de tiempo", "验证因时间限制被停止")
             ),
             highlight: &highlight,
             impact: lang.pick(
                 "La branche cible n'avance pas tant que vous n'avez pas relancé les validations \
                  ou renvoyé le travail.",
                 "The target branch does not advance until you rerun the validations or send the \
-                 work back.",
+                 work back.", "La rama de destino no avanza hasta que vuelvas a lanzar las validaciones o devuelvas el trabajo.", "在您重新运行验证或退回工作之前，目标分支不会前进。",
             ),
             action_required: crate::db::discussion_important::ImportantAction::owed(
                 validation_timeout_fix(action, lang),
-                lang.pick("Humain", "Human"),
+                lang.pick("Humain", "Human", "Persona", "人工"),
             ),
             references: crate::db::discussion_important::ImportantReferences {
                 task_ref: Some(reference.clone()),
@@ -4784,105 +4837,208 @@ fn announce_integration_refusal(
     // KT-2239 — a reason or a fix can quote a validation command or its output.
     let redact = crate::core::redact::redact_stored_text;
     let (reason, fix) = (redact(reason), redact(fix));
-    let (headline, body, next, highlight) = match (parked, lang) {
-        (_, RoomLang::Fr) if landed => (
-            "Tâche non clôturée",
-            format!(
-                "L'exécution `{exec_id}` (**{title}**) est appliquée sur la branche cible, \
-                 mais sa tâche n'a pas pu être clôturée : {reason}\n\n\
-                 Elle est `Interrupted` ; la branche cible porte déjà le commit approuvé."
+    let (headline, body, next, highlight) = if landed {
+        (
+            lang.pick(
+                "Tâche non clôturée",
+                "Task not closed",
+                "Tarea no cerrada",
+                "任务未关闭",
             ),
-            "Puis relancez avec `task_exec_resume` : Kronn clôt l'exécution sans redéplacer \
-             la branche cible.",
-            format!("{reference} est intégrée mais sa tâche reste ouverte."),
-        ),
-        (_, RoomLang::En) if landed => (
-            "Task not closed",
-            format!(
-                "Execution `{exec_id}` (**{title}**) is applied to the target branch, but \
-                 its task could not be closed: {reason}\n\n\
-                 It is `Interrupted`; the target branch already carries the approved commit."
+            lang.pick(
+                format!(
+                    "L'exécution `{exec_id}` (**{title}**) est appliquée sur la branche cible, \
+                     mais sa tâche n'a pas pu être clôturée : {reason}\n\n\
+                     Elle est `Interrupted` ; la branche cible porte déjà le commit approuvé."
+                ),
+                format!(
+                    "Execution `{exec_id}` (**{title}**) is applied to the target branch, but \
+                     its task could not be closed: {reason}\n\n\
+                     It is `Interrupted`; the target branch already carries the approved commit."
+                ),
+                format!(
+                    "La ejecución `{exec_id}` (**{title}**) está aplicada en la rama de destino, \
+                     pero su tarea no se pudo cerrar: {reason}\n\n\
+                     Está en `Interrupted`; la rama de destino ya lleva el commit aprobado."
+                ),
+                format!(
+                    "执行 `{exec_id}`（**{title}**）已应用到目标分支，但其任务无法关闭：{reason}\n\n\
+                     它处于 `Interrupted`；目标分支已包含获批准的提交。"
+                ),
             ),
-            "Then resume with `task_exec_resume`: Kronn closes the execution without moving \
-             the target branch again.",
-            format!("{reference} is integrated but its task stays open."),
-        ),
-        (TaskExecutionStatus::ChangesRequested, RoomLang::Fr) => (
-            "Conflit de fusion",
-            format!("L’intégration de **{title}** est suspendue. {reason}\n\nLe worker HTTP ne peut pas fusionner les branches. La branche cible est intacte et le worktree est conservé."),
-            "La nouvelle livraison devra être vérifiée.",
-            format!("{reference} nécessite un worker capable de résoudre le conflit Git."),
-        ),
-        (TaskExecutionStatus::ChangesRequested, RoomLang::En) => (
-            "Merge conflict",
-            format!("Integration of **{title}** is on hold. {reason}\n\nThe HTTP worker cannot merge branches. The target is unchanged and the worktree is preserved."),
-            "Review the new delivery before integration.",
-            format!("{reference} needs a worker able to resolve the Git conflict."),
-        ),
-        (TaskExecutionStatus::Blocked, RoomLang::Fr) => (
-            "Intégration suspendue",
-            format!(
-                "L'exécution `{exec_id}` (**{title}**) est validée, mais n'a pas pu être \
-                 appliquée sur la branche cible : {reason}\n\n\
-                 Elle est mise en attente (`Blocked`) ; la branche cible n'a pas bougé."
+            lang.pick(
+                "Puis relancez avec `task_exec_resume` : Kronn clôt l'exécution sans redéplacer \
+                 la branche cible.",
+                "Then resume with `task_exec_resume`: Kronn closes the execution without moving \
+                 the target branch again.",
+                "Luego reanuda con `task_exec_resume`: Kronn cierra la ejecución sin volver a \
+                 mover la rama de destino.",
+                "然后用 `task_exec_resume` 恢复：Kronn 会关闭该执行，而不再移动目标分支。",
             ),
-            "Puis relancez avec `task_exec_resume` : Kronn revérifie la branche cible et \
-             reconstruit le candidat si elle a avancé.",
-            format!("{reference} est validée mais n'est pas appliquée."),
-        ),
-        (TaskExecutionStatus::Blocked, RoomLang::En) => (
-            "Integration suspended",
-            format!(
-                "Execution `{exec_id}` (**{title}**) is validated, but could not be applied \
-                 to the target branch: {reason}\n\n\
-                 It is put on hold (`Blocked`); the target branch did not move."
+            lang.pick(
+                format!("{reference} est intégrée mais sa tâche reste ouverte."),
+                format!("{reference} is integrated but its task stays open."),
+                format!("{reference} está integrada, pero su tarea sigue abierta."),
+                format!("{reference} 已集成，但其任务仍处于打开状态。"),
             ),
-            "Then resume with `task_exec_resume`: Kronn re-checks the target branch and \
-             rebuilds the candidate if it advanced.",
-            format!("{reference} is validated but not applied."),
-        ),
-        (TaskExecutionStatus::Interrupted, RoomLang::Fr) => (
-            "Intégration interrompue",
-            format!(
-                "L'exécution `{exec_id}` (**{title}**) n'a pas pu construire son candidat \
-                 d'intégration : {reason}\n\n\
-                 Elle est `Interrupted` ; la branche cible n'a pas bougé."
+        )
+    } else {
+        match parked {
+            TaskExecutionStatus::ChangesRequested => (
+                lang.pick(
+                    "Conflit de fusion",
+                    "Merge conflict",
+                    "Conflicto de fusión",
+                    "合并冲突",
+                ),
+                lang.pick(
+                    format!("L’intégration de **{title}** est suspendue. {reason}\n\nLe worker HTTP ne peut pas fusionner les branches. La branche cible est intacte et le worktree est conservé."),
+                    format!("Integration of **{title}** is on hold. {reason}\n\nThe HTTP worker cannot merge branches. The target is unchanged and the worktree is preserved."),
+                    format!("La integración de **{title}** está en espera. {reason}\n\nEl worker HTTP no puede fusionar ramas. La rama de destino está intacta y el worktree se conserva."),
+                    format!("**{title}** 的集成已暂停。{reason}\n\nHTTP worker 无法合并分支。目标分支保持不变，工作树已保留。"),
+                ),
+                lang.pick(
+                    "La nouvelle livraison devra être vérifiée.",
+                    "Review the new delivery before integration.",
+                    "Revisa la nueva entrega antes de la integración.",
+                    "集成前请审查新的交付。",
+                ),
+                lang.pick(
+                    format!("{reference} nécessite un worker capable de résoudre le conflit Git."),
+                    format!("{reference} needs a worker able to resolve the Git conflict."),
+                    format!("{reference} necesita un worker capaz de resolver el conflicto de Git."),
+                    format!("{reference} 需要一个能够解决 Git 冲突的 worker。"),
+                ),
             ),
-            "Puis relancez avec `task_exec_resume` : le candidat est reconstruit sur la \
-             pointe réelle de la branche cible.",
-            format!("{reference} est approuvée mais son intégration est interrompue."),
-        ),
-        (TaskExecutionStatus::Interrupted, RoomLang::En) => (
-            "Integration interrupted",
-            format!(
-                "Execution `{exec_id}` (**{title}**) could not build its integration \
-                 candidate: {reason}\n\n\
-                 It is `Interrupted`; the target branch did not move."
+            TaskExecutionStatus::Blocked => (
+                lang.pick(
+                    "Intégration suspendue",
+                    "Integration suspended",
+                    "Integración suspendida",
+                    "集成已暂停",
+                ),
+                lang.pick(
+                    format!(
+                        "L'exécution `{exec_id}` (**{title}**) est validée, mais n'a pas pu être \
+                         appliquée sur la branche cible : {reason}\n\n\
+                         Elle est mise en attente (`Blocked`) ; la branche cible n'a pas bougé."
+                    ),
+                    format!(
+                        "Execution `{exec_id}` (**{title}**) is validated, but could not be applied \
+                         to the target branch: {reason}\n\n\
+                         It is put on hold (`Blocked`); the target branch did not move."
+                    ),
+                    format!(
+                        "La ejecución `{exec_id}` (**{title}**) está validada, pero no se pudo \
+                         aplicar en la rama de destino: {reason}\n\n\
+                         Queda en espera (`Blocked`); la rama de destino no se ha movido."
+                    ),
+                    format!(
+                        "执行 `{exec_id}`（**{title}**）已通过验证，但无法应用到目标分支：{reason}\n\n\
+                         它已被搁置（`Blocked`）；目标分支没有变化。"
+                    ),
+                ),
+                lang.pick(
+                    "Puis relancez avec `task_exec_resume` : Kronn revérifie la branche cible et \
+                     reconstruit le candidat si elle a avancé.",
+                    "Then resume with `task_exec_resume`: Kronn re-checks the target branch and \
+                     rebuilds the candidate if it advanced.",
+                    "Luego reanuda con `task_exec_resume`: Kronn vuelve a comprobar la rama de \
+                     destino y reconstruye el candidato si ha avanzado.",
+                    "然后用 `task_exec_resume` 恢复：Kronn 会重新检查目标分支，若其已前进则重建候选。",
+                ),
+                lang.pick(
+                    format!("{reference} est validée mais n'est pas appliquée."),
+                    format!("{reference} is validated but not applied."),
+                    format!("{reference} está validada, pero no aplicada."),
+                    format!("{reference} 已通过验证，但尚未应用。"),
+                ),
             ),
-            "Then resume with `task_exec_resume`: the candidate is rebuilt on the real tip \
-             of the target branch.",
-            format!("{reference} is approved but its integration is interrupted."),
-        ),
-        (_, RoomLang::Fr) => (
-            "Intégration bloquée",
-            format!(
-                "L'exécution `{exec_id}` (**{title}**) est approuvée, mais son intégration \
-                 n'a pas pu démarrer : {reason}"
+            TaskExecutionStatus::Interrupted => (
+                lang.pick(
+                    "Intégration interrompue",
+                    "Integration interrupted",
+                    "Integración interrumpida",
+                    "集成已中断",
+                ),
+                lang.pick(
+                    format!(
+                        "L'exécution `{exec_id}` (**{title}**) n'a pas pu construire son candidat \
+                         d'intégration : {reason}\n\n\
+                         Elle est `Interrupted` ; la branche cible n'a pas bougé."
+                    ),
+                    format!(
+                        "Execution `{exec_id}` (**{title}**) could not build its integration \
+                         candidate: {reason}\n\n\
+                         It is `Interrupted`; the target branch did not move."
+                    ),
+                    format!(
+                        "La ejecución `{exec_id}` (**{title}**) no pudo construir su candidato \
+                         de integración: {reason}\n\n\
+                         Está en `Interrupted`; la rama de destino no se ha movido."
+                    ),
+                    format!(
+                        "执行 `{exec_id}`（**{title}**）无法构建其集成候选：{reason}\n\n\
+                         它处于 `Interrupted`；目标分支没有变化。"
+                    ),
+                ),
+                lang.pick(
+                    "Puis relancez avec `task_exec_resume` : le candidat est reconstruit sur la \
+                     pointe réelle de la branche cible.",
+                    "Then resume with `task_exec_resume`: the candidate is rebuilt on the real tip \
+                     of the target branch.",
+                    "Luego reanuda con `task_exec_resume`: el candidato se reconstruye sobre la \
+                     punta real de la rama de destino.",
+                    "然后用 `task_exec_resume` 恢复：候选会在目标分支的实际最新提交上重建。",
+                ),
+                lang.pick(
+                    format!("{reference} est approuvée mais son intégration est interrompue."),
+                    format!("{reference} is approved but its integration is interrupted."),
+                    format!("{reference} está aprobada, pero su integración está interrumpida."),
+                    format!("{reference} 已获批准，但其集成已中断。"),
+                ),
             ),
-            "Puis relancez l'intégration (`task_exec_resume` ou nouvelle approbation) : \
-             l'approbation reste acquise.",
-            format!("{reference} est approuvée mais n'est pas intégrée."),
-        ),
-        (_, RoomLang::En) => (
-            "Integration blocked",
-            format!(
-                "Execution `{exec_id}` (**{title}**) is approved, but its integration \
-                 could not start: {reason}"
+            _ => (
+                lang.pick(
+                    "Intégration bloquée",
+                    "Integration blocked",
+                    "Integración bloqueada",
+                    "集成受阻",
+                ),
+                lang.pick(
+                    format!(
+                        "L'exécution `{exec_id}` (**{title}**) est approuvée, mais son intégration \
+                         n'a pas pu démarrer : {reason}"
+                    ),
+                    format!(
+                        "Execution `{exec_id}` (**{title}**) is approved, but its integration \
+                         could not start: {reason}"
+                    ),
+                    format!(
+                        "La ejecución `{exec_id}` (**{title}**) está aprobada, pero su integración \
+                         no pudo empezar: {reason}"
+                    ),
+                    format!(
+                        "执行 `{exec_id}`（**{title}**）已获批准，但其集成无法开始：{reason}"
+                    ),
+                ),
+                lang.pick(
+                    "Puis relancez l'intégration (`task_exec_resume` ou nouvelle approbation) : \
+                     l'approbation reste acquise.",
+                    "Then restart the integration (`task_exec_resume` or a new approval): the \
+                     approval stays acquired.",
+                    "Luego relanza la integración (`task_exec_resume` o una nueva aprobación): \
+                     la aprobación se mantiene.",
+                    "然后重新启动集成（`task_exec_resume` 或重新批准）：已有的批准依然有效。",
+                ),
+                lang.pick(
+                    format!("{reference} est approuvée mais n'est pas intégrée."),
+                    format!("{reference} is approved but not integrated."),
+                    format!("{reference} está aprobada, pero no integrada."),
+                    format!("{reference} 已获批准，但尚未集成。"),
+                ),
             ),
-            "Then restart the integration (`task_exec_resume` or a new approval): the \
-             approval stays acquired.",
-            format!("{reference} is approved but not integrated."),
-        ),
+        }
     };
     let message = DiscussionMessage {
         id: format!("orch-integration-refused:{exec_id}:{occurrence}"),
@@ -4890,7 +5046,7 @@ fn announce_integration_refusal(
         channel: MessageChannel::Main,
         content: format!(
             "**{headline} — {reference}**\n\n{body}\n\n**{}** {fix} {next}",
-            lang.pick("Correctif :", "Fix:")
+            lang.pick("Correctif :", "Fix:", "Corrección:", "修复：")
         ),
         agent_type: None,
         timestamp: now,
@@ -4931,23 +5087,32 @@ fn announce_integration_refusal(
             dedup_key: &format!("orch.integration.refused.{exec_id}.{occurrence}"),
             title: &format!(
                 "{reference} — {}",
-                lang.pick("intégration bloquée", "integration blocked")
+                lang.pick(
+                    "intégration bloquée",
+                    "integration blocked",
+                    "integración bloqueada",
+                    "集成受阻"
+                )
             ),
             highlight: &highlight,
             impact: if landed {
                 lang.pick(
                     "La tâche reste ouverte tant que la cause n'est pas corrigée.",
                     "The task stays open until the cause is fixed.",
+                    "La tarea sigue abierta mientras la causa no se corrija.",
+                    "在原因修复之前，该任务保持打开。",
                 )
             } else {
                 lang.pick(
                     "La branche cible n'avance pas tant que la cause n'est pas corrigée.",
                     "The target branch does not advance until the cause is fixed.",
+                    "La rama de destino no avanza mientras la causa no se corrija.",
+                    "在原因修复之前，目标分支不会前进。",
                 )
             },
             action_required: crate::db::discussion_important::ImportantAction::owed(
                 &fix,
-                lang.pick("Humain", "Human"),
+                lang.pick("Humain", "Human", "Persona", "人工"),
             ),
             references: crate::db::discussion_important::ImportantReferences {
                 task_ref: Some(reference.clone()),
@@ -5069,16 +5234,16 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
         "key": key,
         "question": lang.pick(
             "Autoriser Docker pour les validations d'intégration ?",
-            "Allow Docker for the integration validations?",
+            "Allow Docker for the integration validations?", "¿Permitir Docker para las validaciones de integración?", "是否允许集成验证使用 Docker？",
         ),
         "context": lang.pick(
             "Une validation passe par Docker, que le bac à sable des validations garde fermé. Le socket Docker donne les droits de l'hôte : n'accordez que si vous faites confiance aux validations de ce projet. Après un accord, l'intégration reprend seule.",
-            "A validation goes through Docker, which the validation sandbox keeps closed. The Docker socket carries the host's rights: grant it only if you trust this project's validations. Once granted, the integration resumes on its own.",
+            "A validation goes through Docker, which the validation sandbox keeps closed. The Docker socket carries the host's rights: grant it only if you trust this project's validations. Once granted, the integration resumes on its own.", "Una validación pasa por Docker, que el sandbox de las validaciones mantiene cerrado. El socket de Docker da los derechos del host: concédelo solo si confías en las validaciones de este proyecto. Tras un acuerdo, la integración se reanuda sola.", "有一项验证需要使用 Docker，而验证沙箱默认将其关闭。Docker 套接字拥有主机的权限：仅当您信任此项目的验证时才授予。授予后，集成会自动继续。",
         ),
         "options": [
-            {"id": "deny", "label": lang.pick("Refuser", "Refuse")},
-            {"id": "discussion", "label": lang.pick("Autoriser pour cette discussion", "Allow for this discussion")},
-            {"id": "project", "label": lang.pick("Autoriser pour le projet", "Allow for the project")},
+            {"id": "deny", "label": lang.pick("Refuser", "Refuse", "Rechazar", "拒绝")},
+            {"id": "discussion", "label": lang.pick("Autoriser pour cette discussion", "Allow for this discussion", "Permitir para esta discusión", "对此讨论允许")},
+            {"id": "project", "label": lang.pick("Autoriser pour le projet", "Allow for the project", "Permitir para el proyecto", "对该项目允许")},
         ],
     });
     let message = DiscussionMessage {
@@ -5089,7 +5254,9 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
             "**{}**\n\n```kronn-question\n{}\n```",
             lang.pick(
                 "Élévation demandée — Docker",
-                "Elevation requested — Docker"
+                "Elevation requested — Docker",
+                "Elevación solicitada — Docker",
+                "已请求提升权限 — Docker"
             ),
             serde_json::to_string(&card)?
         ),
@@ -6349,25 +6516,33 @@ pub fn commit_review_checkpoint(
                         "orch.review.changes.{}.{}",
                         input.exec_id, input.attempt_no
                     ),
-                    title: &match lang {
-                        RoomLang::Fr => format!(
+                    title: &lang.pick(
+format!(
                             "{reference} — changements demandés (tour {})",
                             input.attempt_no
                         ),
-                        RoomLang::En => format!(
+format!(
                             "{reference} — changes requested (round {})",
                             input.attempt_no
                         ),
-                    },
+format!(
+                            "{reference} — cambios solicitados (ronda {})",
+                            input.attempt_no
+                        ),
+format!(
+                            "{reference} — 已请求修改（第 {} 轮）",
+                            input.attempt_no
+                        ),
+),
                     highlight: lang.pick(
                         "La revue a renvoyé le tour livré : il ne passe pas en l'état.",
-                        "The review sent the delivered round back: it does not pass as is.",
+                        "The review sent the delivered round back: it does not pass as is.", "La revisión devolvió la ronda entregada: no pasa tal como está.", "审查退回了已交付的这一轮：按现状无法通过。",
                     ),
                     impact: lang.pick(
                         "La livraison n'est pas intégrée ; le worktree et la sous-discussion \
                          restent ouverts pour la correction.",
                         "The delivery is not integrated; the worktree and the sub-discussion \
-                         stay open for the fix.",
+                         stay open for the fix.", "La entrega no se integra; el worktree y la subdiscusión siguen abiertos para la corrección.", "该交付未被集成；工作树和子讨论保持打开以便修复。",
                     ),
                     // Somebody owes something here, and it is not a human.
                     action_required: crate::db::discussion_important::ImportantAction::owed(
@@ -6375,7 +6550,7 @@ pub fn commit_review_checkpoint(
                             "Corriger les points de revue dans ce worktree, puis re-livrer via \
                              `task_exec_deliver`",
                             "Fix the review points in this worktree, then re-deliver through \
-                             `task_exec_deliver`",
+                             `task_exec_deliver`", "Corregir los puntos de revisión en este worktree y volver a entregar con `task_exec_deliver`", "在此工作树中修复审查意见，然后通过 `task_exec_deliver` 重新交付",
                         ),
                         "Worker",
                     ),
@@ -6569,6 +6744,8 @@ pub fn commit_integration_rework(
         let fix = lang.pick(
             "Réaffectez cette tâche à un worker disposant de Git avec `task_exec_reassign`.",
             "Reassign this task to a worker with Git access using `task_exec_reassign`.",
+            "Reasigna esta tarea a un worker con acceso a Git con `task_exec_reassign`.",
+            "请使用 `task_exec_reassign` 将此任务重新分配给可使用 Git 的 worker。",
         );
         record_execution_event(
             &tx,
@@ -6633,26 +6810,24 @@ pub fn commit_integration_rework(
             dedup_key: &format!("orch.integration.rework.{}.{next_attempt}", input.exec_id),
             title: &format!(
                 "{reference} — {}",
-                lang.pick("renvoyé par l'intégration", "sent back by the integration")
+                lang.pick("renvoyé par l'intégration", "sent back by the integration", "devuelto por la integración", "被集成退回")
             ),
-            highlight: &match lang {
-                RoomLang::Fr => {
-                    format!("La livraison approuvée n'a pas passé l'intégration : {reason_line}")
-                }
-                RoomLang::En => {
-                    format!("The approved delivery did not pass the integration: {reason_line}")
-                }
-            },
+            highlight: &lang.pick(
+format!("La livraison approuvée n'a pas passé l'intégration : {reason_line}"),
+format!("The approved delivery did not pass the integration: {reason_line}"),
+format!("La entrega aprobada no pasó la integración: {reason_line}"),
+format!("已批准的交付未能通过集成：{reason_line}"),
+),
             impact: lang.pick(
                 "La livraison n'est pas intégrée ; le worktree et la sous-discussion \
                  restent ouverts pour la correction.",
                 "The delivery is not integrated; the worktree and the sub-discussion \
-                 stay open for the fix.",
+                 stay open for the fix.", "La entrega no se integra; el worktree y la subdiscusión siguen abiertos para la corrección.", "该交付未被集成；工作树和子讨论保持打开以便修复。",
             ),
             action_required: crate::db::discussion_important::ImportantAction::owed(
                 lang.pick(
                     "Corriger dans ce worktree, puis re-livrer via `task_exec_deliver`",
-                    "Fix in this worktree, then re-deliver through `task_exec_deliver`",
+                    "Fix in this worktree, then re-deliver through `task_exec_deliver`", "Corregir en este worktree y volver a entregar con `task_exec_deliver`", "在此工作树中修复，然后通过 `task_exec_deliver` 重新交付",
                 ),
                 "Worker",
             ),
@@ -6688,30 +6863,37 @@ pub fn commit_integration_rework(
                     lang.pick(
                         "intégration renvoyée au worker",
                         "integration sent back to the worker"
-                    )
+                    , "integración devuelta al worker", "集成已退回给 worker")
                 ),
-                highlight: &match lang {
-                    RoomLang::Fr => format!(
+                highlight: &lang.pick(
+format!(
                         "{reference} est approuvée mais l'intégration l'a renvoyée au worker : \
                          {reason_line}"
                     ),
-                    RoomLang::En => format!(
+format!(
                         "{reference} is approved but the integration sent it back to the \
                          worker: {reason_line}"
                     ),
-                },
+format!(
+                        "{reference} está aprobada, pero la integración la devolvió al \
+                         worker: {reason_line}"
+                    ),
+format!(
+                        "{reference} 已获批准，但集成将其退回给了 worker：{reason_line}"
+                    ),
+),
                 impact: lang.pick(
                     "La branche cible n'avance pas ; le worker est relancé avec la sortie \
                      de l'échec.",
                     "The target branch does not advance; the worker is relaunched with the \
-                     failure output.",
+                     failure output.", "La rama de destino no avanza; el worker se relanza con la salida del fallo.", "目标分支不会前进；worker 会带着失败输出重新启动。",
                 ),
                 action_required: crate::db::discussion_important::ImportantAction::owed(
                     lang.pick(
                         "Attendre la re-livraison ; si l'échec ne vient pas de la livraison, \
                          relancer les mêmes validations avec `task_exec_resume`",
                         "Wait for the re-delivery; if the failure does not come from the \
-                         delivery, rerun the same validations with `task_exec_resume`",
+                         delivery, rerun the same validations with `task_exec_resume`", "Esperar la nueva entrega; si el fallo no viene de la entrega, volver a lanzar las mismas validaciones con `task_exec_resume`", "等待重新交付；如果失败并非由交付引起，请用 `task_exec_resume` 重新运行相同的验证",
                     ),
                     "Principal",
                 ),
@@ -7305,6 +7487,8 @@ fn publish_campaign_park_card(
             .pick(
                 "Campagne en attente d'une décision humaine",
                 "Campaign waiting for a human decision",
+                "Campaña a la espera de una decisión humana",
+                "活动正在等待人工决定",
             )
             .to_string(),
     };
@@ -7314,51 +7498,91 @@ fn publish_campaign_park_card(
         .take(300)
         .map(|c| if c == '`' { '\'' } else { c })
         .collect();
-    let (what_fr, what_en, action_fr, action_en) = match cause {
+    let (what, action) = match cause {
         CampaignParkCause::FailedExecution => (
-            "une exécution enfant a échoué",
-            "a child execution failed",
-            "Décider si la campagne peut continuer, puis la relancer",
-            "Decide whether the campaign may continue, then resume it",
+            lang.pick(
+                "une exécution enfant a échoué",
+                "a child execution failed",
+                "una ejecución hija falló",
+                "一个子执行失败了",
+            ),
+            lang.pick(
+                "Décider si la campagne peut continuer, puis la relancer",
+                "Decide whether the campaign may continue, then resume it",
+                "Decidir si la campaña puede continuar y luego reanudarla",
+                "决定活动能否继续，然后恢复它",
+            ),
         ),
         CampaignParkCause::ChildDecision => (
-            "une exécution enfant attend une décision humaine",
-            "a child execution is waiting on a human decision",
-            "Trancher la décision de l'exécution enfant, puis relancer la campagne",
-            "Settle the child execution's decision, then resume the campaign",
+            lang.pick(
+                "une exécution enfant attend une décision humaine",
+                "a child execution is waiting on a human decision",
+                "una ejecución hija espera una decisión humana",
+                "一个子执行正在等待人工决定",
+            ),
+            lang.pick(
+                "Trancher la décision de l'exécution enfant, puis relancer la campagne",
+                "Settle the child execution's decision, then resume the campaign",
+                "Resolver la decisión de la ejecución hija y luego reanudar la campaña",
+                "对子执行做出决定，然后恢复活动",
+            ),
         ),
         CampaignParkCause::LaunchFailed => (
-            "le lancement automatique de la tâche suivante a échoué",
-            "the automatic launch of the next task failed",
-            "Corriger la cause de l'échec de lancement, puis relancer la campagne",
-            "Fix the cause of the launch failure, then resume the campaign",
+            lang.pick(
+                "le lancement automatique de la tâche suivante a échoué",
+                "the automatic launch of the next task failed",
+                "el lanzamiento automático de la siguiente tarea falló",
+                "下一个任务的自动启动失败了",
+            ),
+            lang.pick(
+                "Corriger la cause de l'échec de lancement, puis relancer la campagne",
+                "Fix the cause of the launch failure, then resume the campaign",
+                "Corregir la causa del fallo de lanzamiento y luego reanudar la campaña",
+                "修复启动失败的原因，然后恢复活动",
+            ),
         ),
         CampaignParkCause::PlanBlocked => (
-            "aucune tâche n'est lançable et le plan n'est pas terminé",
-            "no task is launchable and the plan is not complete",
-            "Corriger le plan (tâches bloquées ou dépendances), puis relancer la campagne",
-            "Correct the plan (blocked tasks or dependencies), then resume the campaign",
+            lang.pick(
+                "aucune tâche n'est lançable et le plan n'est pas terminé",
+                "no task is launchable and the plan is not complete",
+                "ninguna tarea se puede lanzar y el plan no está terminado",
+                "没有可启动的任务，且计划尚未完成",
+            ),
+            lang.pick(
+                "Corriger le plan (tâches bloquées ou dépendances), puis relancer la campagne",
+                "Correct the plan (blocked tasks or dependencies), then resume the campaign",
+                "Corregir el plan (tareas bloqueadas o dependencias) y luego reanudar la campaña",
+                "修正计划（受阻的任务或依赖关系），然后恢复活动",
+            ),
         ),
     };
-    let content = match lang {
-        RoomLang::Fr => format!(
-            "**{title}**\n\nLa campagne est en pause : {what_fr}. Elle n'enchaînera pas seule.\n\nRaison : `{detail}`"
+    let content = lang.pick(
+format!(
+            "**{title}**\n\nLa campagne est en pause : {what}. Elle n'enchaînera pas seule.\n\nRaison : `{detail}`"
         ),
-        RoomLang::En => format!(
-            "**{title}**\n\nThe campaign is paused: {what_en}. It will not chain on its own.\n\nReason: `{detail}`"
+format!(
+            "**{title}**\n\nThe campaign is paused: {what}. It will not chain on its own.\n\nReason: `{detail}`"
         ),
-    };
-    let highlight = match (&reference, lang) {
-        (Some(reference), RoomLang::Fr) => {
-            format!("{reference} — la campagne attend une décision humaine.")
-        }
-        (Some(reference), RoomLang::En) => {
-            format!("{reference} — the campaign is waiting for a human decision.")
-        }
-        (None, _) => lang
+format!(
+            "**{title}**\n\nLa campaña está en pausa: {what}. No encadenará por sí sola.\n\nMotivo: `{detail}`"
+        ),
+format!(
+            "**{title}**\n\n活动已暂停：{what}。它不会自行继续。\n\n原因：`{detail}`"
+        ),
+);
+    let highlight = match &reference {
+        Some(reference) => lang.pick(
+            format!("{reference} — la campagne attend une décision humaine."),
+            format!("{reference} — the campaign is waiting for a human decision."),
+            format!("{reference} — la campaña espera una decisión humana."),
+            format!("{reference} — 活动正在等待人工决定。"),
+        ),
+        None => lang
             .pick(
                 "La campagne attend une décision humaine.",
                 "The campaign is waiting for a human decision.",
+                "La campaña espera una decisión humana.",
+                "活动正在等待人工决定。",
             )
             .to_string(),
     };
@@ -7433,10 +7657,12 @@ fn publish_campaign_park_card(
             impact: lang.pick(
                 "Aucune tâche de cette campagne n'avance tant qu'un humain n'a pas tranché.",
                 "No task of this campaign advances until a human decides.",
+                "Ninguna tarea de esta campaña avanza hasta que una persona decida.",
+                "在有人做出决定之前，此活动的任务都不会推进。",
             ),
             action_required: crate::db::discussion_important::ImportantAction::owed(
-                lang.pick(action_fr, action_en),
-                lang.pick("Humain", "Human"),
+                action,
+                lang.pick("Humain", "Human", "Persona", "人工"),
             ),
             references: crate::db::discussion_important::ImportantReferences {
                 task_ref: reference,
@@ -7562,50 +7788,66 @@ fn publish_campaign_gate_card(
     let (side, content, category, highlight, impact, action) = match gate {
         CampaignGate::AwaitingHuman => (
             "awaiting",
-            match lang {
-                RoomLang::Fr => format!(
+            lang.pick(
+format!(
                     "**Campagne en attente d'une décision humaine — {reference}**\n\n                 L'exécution `{exec_id}` (**{title}**) a été escaladée : le budget de revue                  automatique est épuisé. La campagne est en pause et n'enchaînera pas seule."
                 ),
-                RoomLang::En => format!(
+format!(
                     "**Campaign waiting for a human decision — {reference}**\n\nExecution `{exec_id}` (**{title}**) was escalated: the automatic review budget is exhausted. The campaign is paused and will not chain on its own."
                 ),
-            },
+format!(
+                    "**Campaña a la espera de una decisión humana — {reference}**\n\nLa ejecución `{exec_id}` (**{title}**) fue escalada: el presupuesto de revisión automática se agotó. La campaña está en pausa y no encadenará por sí sola."
+                ),
+format!(
+                    "**活动正在等待人工决定 — {reference}**\n\n执行 `{exec_id}`（**{title}**）已被升级：自动审查预算已用完。活动已暂停，不会自行继续。"
+                ),
+),
             crate::db::discussion_important::ImportantCategory::HumanActionRequired,
-            match lang {
-                RoomLang::Fr => format!("{reference} — la campagne attend une décision humaine."),
-                RoomLang::En => format!("{reference} — the campaign is waiting for a human decision."),
-            },
+            lang.pick(
+format!("{reference} — la campagne attend une décision humaine."),
+format!("{reference} — the campaign is waiting for a human decision."),
+format!("{reference} — la campaña espera una decisión humana."),
+format!("{reference} — 活动正在等待人工决定。"),
+),
             lang.pick(
                 "Aucune tâche de cette campagne n'avance tant que l'escalade n'est pas tranchée.",
-                "No task of this campaign advances until the escalation is settled.",
+                "No task of this campaign advances until the escalation is settled.", "Ninguna tarea de esta campaña avanza hasta que se resuelva la escalada.", "在升级事项解决之前，此活动的任务都不会推进。",
             )
             .to_string(),
             crate::db::discussion_important::ImportantAction::owed(
                 lang.pick(
                     "Trancher l'escalade, puis relancer la campagne",
-                    "Settle the escalation, then resume the campaign",
+                    "Settle the escalation, then resume the campaign", "Resolver la escalada y luego reanudar la campaña", "解决升级事项，然后恢复活动",
                 ),
-                lang.pick("Humain", "Human"),
+                lang.pick("Humain", "Human", "Persona", "人工"),
             ),
         ),
         CampaignGate::Resumed => (
             "resumed",
-            match lang {
-                RoomLang::Fr => format!(
+            lang.pick(
+format!(
                     "**Campagne relancée — {reference}**\n\n                 Plus aucune exécution escaladée : la campagne repasse en `Running` et                  poursuit avec la prochaine tâche prête."
                 ),
-                RoomLang::En => format!(
+format!(
                     "**Campaign resumed — {reference}**\n\nNo escalated execution remains: the campaign goes back to `Running` and continues with the next ready task."
                 ),
-            },
+format!(
+                    "**Campaña reanudada — {reference}**\n\nNo queda ninguna ejecución escalada: la campaña vuelve a `Running` y continúa con la siguiente tarea lista."
+                ),
+format!(
+                    "**活动已恢复 — {reference}**\n\n已没有被升级的执行：活动回到 `Running`，并继续下一个就绪的任务。"
+                ),
+),
             crate::db::discussion_important::ImportantCategory::Decision,
-            match lang {
-                RoomLang::Fr => format!("{reference} — la campagne repart, l'escalade est levée."),
-                RoomLang::En => format!("{reference} — the campaign resumes, the escalation is lifted."),
-            },
+            lang.pick(
+format!("{reference} — la campagne repart, l'escalade est levée."),
+format!("{reference} — the campaign resumes, the escalation is lifted."),
+format!("{reference} — la campaña se reanuda, la escalada se levanta."),
+format!("{reference} — 活动已恢复，升级已解除。"),
+),
             lang.pick(
                 "Les tâches prêtes de la campagne peuvent de nouveau être lancées.",
-                "The campaign's ready tasks can be launched again.",
+                "The campaign's ready tasks can be launched again.", "Las tareas listas de la campaña pueden volver a lanzarse.", "活动中就绪的任务可以重新启动。",
             )
             .to_string(),
             crate::db::discussion_important::ImportantAction::none(),
@@ -7902,8 +8144,8 @@ fn notify_principal_of_terminal(
     };
     let lang = RoomLang::from_code(&principal.language);
     let status = terminal.as_str();
-    let content = match lang {
-        RoomLang::Fr => {
+    let content = lang.pick(
+        {
             let child_link = child
                 .as_deref()
                 .map(|id| format!(" Sous-discussion : `{id}`."))
@@ -7914,8 +8156,8 @@ fn notify_principal_of_terminal(
                  Relisez l'état de la campagne et poursuivez avec la prochaine tâche prête ; \
                  n'enchaînez pas si une décision humaine est signalée."
             )
-        }
-        RoomLang::En => {
+        },
+        {
             let child_link = child
                 .as_deref()
                 .map(|id| format!(" Sub-discussion: `{id}`."))
@@ -7926,8 +8168,31 @@ fn notify_principal_of_terminal(
                  Re-read the campaign state and continue with the next ready task; \
                  do not chain if a human decision is flagged."
             )
-        }
-    };
+        },
+        {
+            let child_link = child
+                .as_deref()
+                .map(|id| format!(" Subdiscusión: `{id}`."))
+                .unwrap_or_default();
+            format!(
+                "**Evento de orquestación — {reference}**\n\n\
+                 La ejecución `{exec_id}` (**{title}**) ahora está en `{status}`.{child_link} \
+                 Vuelve a leer el estado de la campaña y continúa con la siguiente tarea lista; \
+                 no encadenes si se señala una decisión humana."
+            )
+        },
+        {
+            let child_link = child
+                .as_deref()
+                .map(|id| format!(" 子讨论：`{id}`。"))
+                .unwrap_or_default();
+            format!(
+                "**编排事件 — {reference}**\n\n\
+                 执行 `{exec_id}`（**{title}**）现在处于 `{status}`。{child_link}\
+                 请重新读取活动状态并继续下一个就绪的任务；如果标记了人工决定，请不要继续推进。"
+            )
+        },
+    );
     let message = DiscussionMessage {
         id: format!("orch-principal-terminal:{exec_id}:{}", terminal.as_str()),
         role: MessageRole::User,
@@ -7972,10 +8237,12 @@ fn notify_principal_of_terminal(
     }
     // Failed/cancelled execution is a blocking steering event. Its card and
     // source notification remain in the same transaction.
-    let highlight = match lang {
-        RoomLang::Fr => format!("{reference} — exécution terminée en `{status}`."),
-        RoomLang::En => format!("{reference} — execution ended as `{status}`."),
-    };
+    let highlight = lang.pick(
+        format!("{reference} — exécution terminée en `{status}`."),
+        format!("{reference} — execution ended as `{status}`."),
+        format!("{reference} — ejecución terminada en `{status}`."),
+        format!("{reference} — 执行以 `{status}` 结束。"),
+    );
     crate::db::discussion_important::publish_steering_card(
         conn,
         &parent,
@@ -7988,6 +8255,8 @@ fn notify_principal_of_terminal(
             impact: lang.pick(
                 "La tâche n'a pas abouti ; la suite de la campagne dépend d'une décision.",
                 "The task did not succeed; the rest of the campaign depends on a decision.",
+                "La tarea no tuvo éxito; la continuación de la campaña depende de una decisión.",
+                "该任务未成功；活动的后续取决于一项决定。",
             ),
             // A terminal transition is a fact, not an obligation. What follows
             // it may be one, and that card is minted by whatever produces it.
@@ -8765,19 +9034,30 @@ pub fn dod_readopted_notice(lang: RoomLang, dod: &[crate::models::PlanningDodIte
         .collect::<Vec<_>>()
         .join("\n");
     let count = dod.len();
-    match lang {
-        RoomLang::Fr => format!(
+    lang.pick(
+format!(
             "**Definition of Done modifiée**\n\nLe principal a modifié la DoD de la tâche après \
              le lancement. Cette exécution a adopté la nouvelle DoD : `task_exec_deliver` attend \
              exactement {count} assertion(s) `dod_status`, dans cet ordre (le brief initial est \
              périmé) :\n\n{items}"
         ),
-        RoomLang::En => format!(
+format!(
             "**Definition of Done changed**\n\nThe principal edited the task's DoD after launch. \
              This execution adopted the new DoD: `task_exec_deliver` expects exactly {count} \
              `dod_status` assertion(s), in this order (the original brief is out of date):\n\n{items}"
         ),
-    }
+format!(
+            "**Definition of Done modificada**\n\nEl principal modificó la DoD de la tarea después \
+             del lanzamiento. Esta ejecución adoptó la nueva DoD: `task_exec_deliver` espera \
+             exactamente {count} aserción(es) `dod_status`, en este orden (el brief inicial está \
+             desactualizado):\n\n{items}"
+        ),
+format!(
+            "**Definition of Done 已修改**\n\n主代理在启动后修改了该任务的 DoD。此执行已采用新的 \
+             DoD：`task_exec_deliver` 恰好需要 {count} 条 `dod_status` 断言，并按此顺序（最初的 \
+             brief 已过时）：\n\n{items}"
+        ),
+)
 }
 
 /// Journal what the launch-time toolchain smoke check found (KT-1246). The
@@ -10055,79 +10335,121 @@ fn notify_principal_of_timeout(
         .map(|id| {
             format!(
                 " {} `{id}`.",
-                lang.pick("Sous-discussion :", "Sub-discussion:")
+                lang.pick(
+                    "Sous-discussion :",
+                    "Sub-discussion:",
+                    "Subdiscusión:",
+                    "子讨论："
+                )
             )
         })
         .unwrap_or_default();
     let minutes = timeout_secs.map(|seconds| (seconds + 59) / 60);
     let since = minutes
-        .map(|minutes| match lang {
-            RoomLang::Fr => format!(" depuis {minutes} min"),
-            RoomLang::En => format!(" for {minutes} min"),
+        .map(|minutes| {
+            lang.pick(
+                format!(" depuis {minutes} min"),
+                format!(" for {minutes} min"),
+                format!(" desde hace {minutes} min"),
+                format!("（已 {minutes} 分钟）"),
+            )
         })
         .unwrap_or_default();
-    let (label, body) = match (kind, lang) {
-        (ExecutionTimeoutKind::Activity, RoomLang::Fr) => (
+    let (label, body) = match kind {
+        ExecutionTimeoutKind::Activity => (
             "activity_timeout",
-            format!(
-                "Le worker n'a produit aucune activité (appel d'outil, message, commit ou \
-                 livraison){since} : l'exécution est passée en `Interrupted` (origine `Working`), \
-                 `resume_worker`. Le worktree et la branche sont conservés. Décidez :\n\n\
-                 1. **Reprendre le même worker** — `task_exec_resume` ;\n\
-                 2. **Réaffecter à un autre worker** — `task_exec_reassign` ;\n\
-                 3. **Reprendre la main** — `task_exec_reassign` vers votre propre session CLI."
+            lang.pick(
+                format!(
+                    "Le worker n'a produit aucune activité (appel d'outil, message, commit ou \
+                     livraison){since} : l'exécution est passée en `Interrupted` (origine `Working`), \
+                     `resume_worker`. Le worktree et la branche sont conservés. Décidez :\n\n\
+                     1. **Reprendre le même worker** — `task_exec_resume` ;\n\
+                     2. **Réaffecter à un autre worker** — `task_exec_reassign` ;\n\
+                     3. **Reprendre la main** — `task_exec_reassign` vers votre propre session CLI."
+                ),
+                format!(
+                    "The worker produced no activity (tool call, message, commit or \
+                     delivery){since}: the execution moved to `Interrupted` (origin `Working`), \
+                     `resume_worker`. The worktree and the branch are kept. Decide:\n\n\
+                     1. **Resume the same worker** — `task_exec_resume`;\n\
+                     2. **Reassign to another worker** — `task_exec_reassign`;\n\
+                     3. **Take over** — `task_exec_reassign` to your own CLI session."
+                ),
+                format!(
+                    "El worker no produjo ninguna actividad (llamada a herramienta, mensaje, commit \
+                     o entrega){since}: la ejecución pasó a `Interrupted` (origen `Working`), \
+                     `resume_worker`. El worktree y la rama se conservan. Decide:\n\n\
+                     1. **Reanudar el mismo worker** — `task_exec_resume`;\n\
+                     2. **Reasignar a otro worker** — `task_exec_reassign`;\n\
+                     3. **Tomar el control** — `task_exec_reassign` hacia tu propia sesión CLI."
+                ),
+                format!(
+                    "worker 没有产生任何活动（工具调用、消息、提交或交付）{since}：该执行已转为 \
+                     `Interrupted`（来源 `Working`），`resume_worker`。工作树和分支均已保留。请决定：\n\n\
+                     1. **恢复同一个 worker** — `task_exec_resume`；\n\
+                     2. **重新分配给另一个 worker** — `task_exec_reassign`；\n\
+                     3. **接手** — 用 `task_exec_reassign` 转给您自己的 CLI 会话。"
+                ),
             ),
         ),
-        (ExecutionTimeoutKind::Activity, RoomLang::En) => (
-            "activity_timeout",
-            format!(
-                "The worker produced no activity (tool call, message, commit or \
-                 delivery){since}: the execution moved to `Interrupted` (origin `Working`), \
-                 `resume_worker`. The worktree and the branch are kept. Decide:\n\n\
-                 1. **Resume the same worker** — `task_exec_resume`;\n\
-                 2. **Reassign to another worker** — `task_exec_reassign`;\n\
-                 3. **Take over** — `task_exec_reassign` to your own CLI session."
-            ),
-        ),
-        (ExecutionTimeoutKind::ReviewWait, RoomLang::Fr) => (
+        ExecutionTimeoutKind::ReviewWait => (
             "review_wait_timeout",
-            format!(
-                "Une livraison attend votre revue{since} sans décision. Rien n'a été approuvé, rejeté \
-                 ni annulé : l'exécution reste en `AwaitingReview`, la livraison, le worktree \
-                 et la branche sont intacts. Relisez-la puis appelez `task_exec_review` \
-                 (approuver ou demander des changements), ou `task_exec_reassign` / \
-                 `task_exec_cancel` si le travail doit être repris."
+            lang.pick(
+                format!(
+                    "Une livraison attend votre revue{since} sans décision. Rien n'a été approuvé, rejeté \
+                     ni annulé : l'exécution reste en `AwaitingReview`, la livraison, le worktree \
+                     et la branche sont intacts. Relisez-la puis appelez `task_exec_review` \
+                     (approuver ou demander des changements), ou `task_exec_reassign` / \
+                     `task_exec_cancel` si le travail doit être repris."
+                ),
+                format!(
+                    "A delivery has been waiting for your review{since} without a decision. \
+                     Nothing was approved, rejected or cancelled: the execution stays in \
+                     `AwaitingReview`, the delivery, the worktree and the branch are intact. Read \
+                     it again then call `task_exec_review` (approve or request changes), or \
+                     `task_exec_reassign` / `task_exec_cancel` if the work must be taken over."
+                ),
+                format!(
+                    "Una entrega espera tu revisión{since} sin decisión. No se ha aprobado, \
+                     rechazado ni cancelado nada: la ejecución sigue en `AwaitingReview`, la \
+                     entrega, el worktree y la rama están intactos. Vuelve a leerla y luego llama \
+                     a `task_exec_review` (aprobar o pedir cambios), o a `task_exec_reassign` / \
+                     `task_exec_cancel` si hay que retomar el trabajo."
+                ),
+                format!(
+                    "有一个交付正在等待您的审查{since}，尚无决定。没有任何内容被批准、拒绝或取消：\
+                     该执行仍处于 `AwaitingReview`，交付、工作树和分支均完好。请重新阅读后调用 \
+                     `task_exec_review`（批准或请求修改），如需接手该工作，可使用 \
+                     `task_exec_reassign` / `task_exec_cancel`。"
+                ),
             ),
         ),
-        (ExecutionTimeoutKind::ReviewWait, RoomLang::En) => (
-            "review_wait_timeout",
-            format!(
-                "A delivery has been waiting for your review{since} without a decision. \
-                 Nothing was approved, rejected or cancelled: the execution stays in \
-                 `AwaitingReview`, the delivery, the worktree and the branch are intact. Read \
-                 it again then call `task_exec_review` (approve or request changes), or \
-                 `task_exec_reassign` / `task_exec_cancel` if the work must be taken over."
-            ),
-        ),
-        (ExecutionTimeoutKind::TotalDuration, RoomLang::Fr) => (
+        ExecutionTimeoutKind::TotalDuration => (
             "total_duration_timeout",
-            "La durée totale impartie au run est dépassée alors qu'une livraison attend votre \
-             revue. Rien n'a été approuvé, rejeté ni annulé : l'exécution reste en \
-             `AwaitingReview`, la livraison, le worktree et la branche sont intacts. Relisez-la \
-             puis appelez `task_exec_review` (approuver ou demander des changements), ou \
-             `task_exec_reassign` / `task_exec_cancel` si le travail doit être repris."
-                .to_string(),
+            lang.pick(
+                "La durée totale impartie au run est dépassée alors qu'une livraison attend votre \
+                 revue. Rien n'a été approuvé, rejeté ni annulé : l'exécution reste en \
+                 `AwaitingReview`, la livraison, le worktree et la branche sont intacts. Relisez-la \
+                 puis appelez `task_exec_review` (approuver ou demander des changements), ou \
+                 `task_exec_reassign` / `task_exec_cancel` si le travail doit être repris.",
+                "The total duration allotted to the run is exceeded while a delivery is waiting \
+                 for your review. Nothing was approved, rejected or cancelled: the execution stays \
+                 in `AwaitingReview`, the delivery, the worktree and the branch are intact. Read it \
+                 again then call `task_exec_review` (approve or request changes), or \
+                 `task_exec_reassign` / `task_exec_cancel` if the work must be taken over.",
+                "Se superó la duración total asignada a la ejecución mientras una entrega espera \
+                 tu revisión. No se ha aprobado, rechazado ni cancelado nada: la ejecución sigue \
+                 en `AwaitingReview`, la entrega, el worktree y la rama están intactos. Vuelve a \
+                 leerla y luego llama a `task_exec_review` (aprobar o pedir cambios), o a \
+                 `task_exec_reassign` / `task_exec_cancel` si hay que retomar el trabajo.",
+                "运行的总时长已超出，而一个交付仍在等待您的审查。没有任何内容被批准、拒绝或取消：\
+                 该执行仍处于 `AwaitingReview`，交付、工作树和分支均完好。请重新阅读后调用 \
+                 `task_exec_review`（批准或请求修改），如需接手该工作，可使用 \
+                 `task_exec_reassign` / `task_exec_cancel`。",
+            )
+            .to_string(),
         ),
-        (ExecutionTimeoutKind::TotalDuration, RoomLang::En) => (
-            "total_duration_timeout",
-            "The total duration allotted to the run is exceeded while a delivery is waiting \
-             for your review. Nothing was approved, rejected or cancelled: the execution stays \
-             in `AwaitingReview`, the delivery, the worktree and the branch are intact. Read it \
-             again then call `task_exec_review` (approve or request changes), or \
-             `task_exec_reassign` / `task_exec_cancel` if the work must be taken over."
-                .to_string(),
-        ),
-        (ExecutionTimeoutKind::QueueWait, lang) => {
+        ExecutionTimeoutKind::QueueWait => {
             let (reason, position) = queue_wait_state(conn, exec_id)?;
             let reason = reason.unwrap_or_else(|| "concurrency_limit_or_scheduler".to_string());
             let position = position
@@ -10135,8 +10457,8 @@ fn notify_principal_of_timeout(
                 .unwrap_or_else(|| "n/a".to_string());
             (
                 "queue_wait_timeout",
-                match lang {
-                    RoomLang::Fr => format!(
+                lang.pick(
+format!(
                         "L'exécution attend son tour de worker{since} (raison : `{reason}`, \
                          position : {position}). Ce n'est pas un silence : rien n'est interrompu, \
                          l'exécution reste `Working` et démarrera dès qu'un créneau se libère. \
@@ -10145,7 +10467,7 @@ fn notify_principal_of_timeout(
                          2. **Libérer un créneau** — terminez ou annulez une autre exécution ;\n\
                          3. **Reprendre la main** — `task_exec_reassign` vers votre propre session CLI."
                     ),
-                    RoomLang::En => format!(
+format!(
                         "The execution has been waiting for its worker's turn{since} (reason: \
                          `{reason}`, position: {position}). This is not silence: nothing is \
                          interrupted, the execution stays `Working` and starts as soon as a slot \
@@ -10154,7 +10476,24 @@ fn notify_principal_of_timeout(
                          2. **Free a slot** — finish or cancel another execution;\n\
                          3. **Take over** — `task_exec_reassign` to your own CLI session."
                     ),
-                },
+format!(
+                        "La ejecución espera su turno de worker{since} (motivo: `{reason}`, \
+                         posición: {position}). No es un silencio: nada se interrumpe, la \
+                         ejecución sigue en `Working` y empezará en cuanto se libere un hueco. \
+                         Decide:\n\n\
+                         1. **Esperar** — nada que hacer;\n\
+                         2. **Liberar un hueco** — termina o cancela otra ejecución;\n\
+                         3. **Tomar el control** — `task_exec_reassign` hacia tu propia sesión CLI."
+                    ),
+format!(
+                        "该执行正在等待 worker 的轮次{since}（原因：`{reason}`，位置：{position}）。\
+                         这不是静默：没有任何中断，执行保持 `Working`，一旦有空位就会启动。\
+                         请决定：\n\n\
+                         1. **继续等待** — 无需操作；\n\
+                         2. **腾出空位** — 完成或取消另一个执行；\n\
+                         3. **接手** — 用 `task_exec_reassign` 转给您自己的 CLI 会话。"
+                    ),
+),
             )
         }
         _ => return Ok(()),
@@ -10166,16 +10505,24 @@ fn notify_principal_of_timeout(
         ),
         role: MessageRole::User,
         channel: MessageChannel::Main,
-        content: match lang {
-            RoomLang::Fr => format!(
+        content: lang.pick(
+            format!(
                 "**Événement d'orchestration — {reference}**\n\n\
                  L'exécution `{exec_id}` (**{title}**) demande une décision.{child_link} {body}"
             ),
-            RoomLang::En => format!(
+            format!(
                 "**Orchestration event — {reference}**\n\n\
                  Execution `{exec_id}` (**{title}**) needs a decision.{child_link} {body}"
             ),
-        },
+            format!(
+                "**Evento de orquestación — {reference}**\n\n\
+                 La ejecución `{exec_id}` (**{title}**) necesita una decisión.{child_link} {body}"
+            ),
+            format!(
+                "**编排事件 — {reference}**\n\n\
+                 执行 `{exec_id}`（**{title}**）需要一项决定。{child_link} {body}"
+            ),
+        ),
         agent_type: None,
         timestamp: Utc::now(),
         tokens_used: 0,

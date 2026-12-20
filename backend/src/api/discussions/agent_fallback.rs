@@ -1236,7 +1236,12 @@ async fn post_stop(state: &AppState, job: &AgentDispatchJob, plan: &Plan, why: &
                 .await
                 .unwrap_or_default();
             let content = fallback::stop_notice_in(&plan.failing, plan.trigger, why, lang);
-            let prefix = lang.pick("Exécution du worker de tâche", "Task worker execution");
+            let prefix = lang.pick(
+                "Exécution du worker de tâche",
+                "Task worker execution",
+                "Ejecución del worker de tarea",
+                "任务 worker 执行",
+            );
             posts.push((
                 parent_room.clone(),
                 crate::api::orchestration::orchestrator_message(

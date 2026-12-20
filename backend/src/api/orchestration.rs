@@ -1560,14 +1560,20 @@ pub fn fallback_dispatch_wait_reason(
         let bound = RUNTIME_UNAVAILABLE_MAX_DEFERRALS;
         // KT-2021 — held beside a previous session: the runtime is not the cause.
         if let Some(previous) = previous_session_of_hold(detail.trim()) {
-            return match lang {
-                RoomLang::Fr => format!(
+            return lang.pick(
+format!(
                     "une session précédente de ce worker (dispatch `{previous}`) est en cours d'arrêt ; Kronn réessaie avec un délai croissant ({deferrals}/{bound} essais) puis s'arrête"
                 ),
-                RoomLang::En => format!(
+format!(
                     "a previous session of this worker (dispatch `{previous}`) is being stopped; Kronn retries with a growing delay ({deferrals}/{bound} tries), then stops"
                 ),
-            };
+format!(
+                    "una sesión anterior de este worker (dispatch `{previous}`) se está deteniendo; Kronn reintenta con un plazo creciente ({deferrals}/{bound} intentos) y luego se detiene"
+                ),
+format!(
+                    "此 worker 的上一个会话（dispatch `{previous}`）正在停止；Kronn 会以递增的间隔重试（{deferrals}/{bound} 次），然后停止"
+                ),
+);
         }
         // The reason as the runtime gave it: it is what an operator needs, and
         // the longest of them (the native ACP refusal) is about 230 characters.
@@ -1576,20 +1582,26 @@ pub fn fallback_dispatch_wait_reason(
             .chars()
             .take(LAUNCH_REFUSAL_DETAIL_CHARS)
             .collect();
-        return match lang {
-            RoomLang::Fr => format!(
+        return lang.pick(
+format!(
                 "le runtime `{provider}` n'a pas pu démarrer ({detail}) ; Kronn réessaie avec un délai croissant ({deferrals}/{bound} essais) puis s'arrête"
             ),
-            RoomLang::En => format!(
+format!(
                 "the `{provider}` runtime could not start ({detail}); Kronn retries with a growing delay ({deferrals}/{bound} tries), then stops"
             ),
-        };
+format!(
+                "el runtime `{provider}` no pudo iniciarse ({detail}); Kronn reintenta con un plazo creciente ({deferrals}/{bound} intentos) y luego se detiene"
+            ),
+format!(
+                "运行时 `{provider}` 无法启动（{detail}）；Kronn 会以递增的间隔重试（{deferrals}/{bound} 次），然后停止"
+            ),
+);
     }
     if last_error.starts_with("audit_running") {
         return lang
             .pick(
                 "un audit du projet écrit dans docs/ : le worker démarre à la fin de l'audit",
-                "an audit of the project is writing docs/: the worker starts when it ends",
+                "an audit of the project is writing docs/: the worker starts when it ends", "una auditoría del proyecto está escribiendo docs/: el worker empieza cuando termine", "项目审计正在写入 docs/：审计结束后 worker 才会启动",
             )
             .to_string();
     }
@@ -1601,26 +1613,38 @@ pub fn fallback_dispatch_wait_reason(
             .and_then(serde_json::Value::as_i64)
             .unwrap_or(wait.task_workers_running);
         let running = wait.task_workers_running;
-        return match lang {
-            RoomLang::Fr => format!(
+        return lang.pick(
+format!(
                 "tous les emplacements de workers locaux sont pris ({running}/{cap}) ; il démarre dès qu'un se libère"
             ),
-            RoomLang::En => format!(
+format!(
                 "every local task-worker slot is taken ({running}/{cap}); it starts as soon as one frees"
             ),
-        };
+format!(
+                "todos los huecos de workers locales están ocupados ({running}/{cap}); empieza en cuanto se libere uno"
+            ),
+format!(
+                "本地任务 worker 的所有名额都已占用（{running}/{cap}）；一旦有空位就会启动"
+            ),
+);
     }
     if let Some(cap) = limits.get(provider).and_then(serde_json::Value::as_i64) {
         if wait.provider_running >= cap {
             let running = wait.provider_running;
-            return match lang {
-                RoomLang::Fr => format!(
+            return lang.pick(
+format!(
                     "`{provider}` fait déjà tourner {running} dispatch(es) sur {cap} autorisé(s) ; il démarre à la fin de l'un d'eux"
                 ),
-                RoomLang::En => format!(
+format!(
                     "`{provider}` already runs {running} dispatch(es) of {cap} allowed; it starts when one ends"
                 ),
-            };
+format!(
+                    "`{provider}` ya ejecuta {running} dispatch(es) de {cap} permitido(s); empieza cuando termine uno"
+                ),
+format!(
+                    "`{provider}` 已在运行 {running} 个 dispatch（上限 {cap}）；其中一个结束后就会启动"
+                ),
+);
         }
     }
     if wait.available_at > now {
@@ -1628,19 +1652,25 @@ pub fn fallback_dispatch_wait_reason(
             .pick(
                 "il attend la fin d'un délai de reprise",
                 "it is waiting out a retry delay",
+                "espera a que termine un plazo de reintento",
+                "正在等待重试间隔结束",
             )
             .to_string();
     }
     if wait.waiting_ahead > 0 {
         let ahead = wait.waiting_ahead;
-        return match lang {
-            RoomLang::Fr => format!("{ahead} worker(s) plus ancien(s) attendent devant lui"),
-            RoomLang::En => format!("{ahead} older task worker(s) are queued ahead of it"),
-        };
+        return lang.pick(
+            format!("{ahead} worker(s) plus ancien(s) attendent devant lui"),
+            format!("{ahead} older task worker(s) are queued ahead of it"),
+            format!("{ahead} worker(s) más antiguo(s) esperan delante de él"),
+            format!("前面还有 {ahead} 个更早的任务 worker 在排队"),
+        );
     }
     lang.pick(
         "aucune cause enregistrée : le dispatcher ne l'a pas encore pris",
         "no cause recorded: the dispatcher has not claimed it yet",
+        "no hay ninguna causa registrada: el dispatcher aún no lo ha tomado",
+        "没有记录到原因：调度器尚未领取它",
     )
     .to_string()
 }
@@ -1693,16 +1723,24 @@ pub async fn notify_waiting_fallback_dispatches(state: &AppState) -> Vec<String>
         let lang = room_lang(&state.db, &wait.parent_discussion_id).await;
         let minutes = (now - wait.waiting_since).num_minutes().max(0);
         let reason = fallback_dispatch_wait_reason(&wait, &limits, now, lang);
-        let content = match lang {
-            RoomLang::Fr => format!(
+        let content = lang.pick(
+format!(
                 "**Repli quota — le worker n'a pas démarré**\n\nL'exécution `{}` a basculé sur `{}` mais son dispatch `{}` attend depuis {minutes} min sans avoir démarré : {reason}.",
                 wait.execution_id, wait.provider, wait.dispatch_id
             ),
-            RoomLang::En => format!(
+format!(
                 "**Quota fallback — the worker has not started**\n\nExecution `{}` moved to `{}` but its dispatch `{}` has been waiting {minutes} min without starting: {reason}.",
                 wait.execution_id, wait.provider, wait.dispatch_id
             ),
-        };
+format!(
+                "**Respaldo por cuota — el worker no se ha iniciado**\n\nLa ejecución `{}` pasó a `{}`, pero su dispatch `{}` lleva {minutes} min esperando sin iniciarse: {reason}.",
+                wait.execution_id, wait.provider, wait.dispatch_id
+            ),
+format!(
+                "**配额回退 — worker 尚未启动**\n\n执行 `{}` 已切换到 `{}`，但其 dispatch `{}` 已等待 {minutes} 分钟仍未启动：{reason}。",
+                wait.execution_id, wait.provider, wait.dispatch_id
+            ),
+);
         let message = orchestrator_message(message_id.clone(), content);
         let room = wait.parent_discussion_id.clone();
         let posted = state
@@ -1778,14 +1816,20 @@ pub async fn resume_quota_escalation_after_probe(
     let refused = execution.dispatch_job_id.as_deref().unwrap_or(execution_id);
     let message = orchestrator_message(
         quota_resumed_message_id(refused),
-        match lang {
-            RoomLang::Fr => format!(
+        lang.pick(
+format!(
                 "**Quota rétabli — worker relancé**\n\nLe provider `{provider}` répond de nouveau : Kronn a relancé l'exécution `{execution_id}` sur le même worker, dans sa sous-discussion et son worktree existants. Plus aucune action humaine n'est requise pour cette escalade."
             ),
-            RoomLang::En => format!(
+format!(
                 "**Quota back — worker resumed**\n\nProvider `{provider}` answers again: Kronn resumed execution `{execution_id}` on the same worker, in its existing child discussion and worktree. No human action is required for that escalation any more."
             ),
-        },
+format!(
+                "**Cuota restablecida — worker reanudado**\n\nEl proveedor `{provider}` vuelve a responder: Kronn reanudó la ejecución `{execution_id}` en el mismo worker, en su subdiscusión y su worktree existentes. Esta escalada ya no requiere ninguna acción humana."
+            ),
+format!(
+                "**配额已恢复 — worker 已恢复运行**\n\n提供商 `{provider}` 再次响应：Kronn 已在同一个 worker 上恢复执行 `{execution_id}`，沿用其现有的子讨论和工作树。此升级不再需要任何人工操作。"
+            ),
+),
     );
     let room = execution.parent_discussion_id.clone();
     if let Err(error) = state
@@ -2122,12 +2166,11 @@ fn settle_watchdog_escalation(
         });
         (survivors, lane)
     });
-    let (fr, en) = stall_notice(job_id, stall.clone(), true);
     post_watchdog_notice(conn, job_id, |conn| {
         let lang = crate::db::discussions::room_lang(conn, room);
         let notice = orchestrator_message(
             format!("agent-dispatch-watchdog:{job_id}"),
-            lang.pick(&fr, &en).to_string(),
+            stall_notice(lang, job_id, stall.clone(), true),
         );
         crate::db::discussions::insert_message(conn, room, &notice)?;
         Ok(())
@@ -2171,29 +2214,33 @@ fn settle_watchdog_escalation(
 /// KT-2118 — the processes a stall left, and their worker's lane (worktree, branch).
 type StallLeft<'a> = (&'a [u32], Option<(String, String)>);
 
-/// KT-2118 — the room's notice of an escalated dispatch (fr, en). Without
-/// `retry` it does not end on « retry or reassign »: a parked line that forbids
-/// the resume follows it.
-fn stall_notice(job_id: &str, stall: Option<StallLeft<'_>>, retry: bool) -> (String, String) {
-    let (fr_end, en_end) = stall_notice_end(retry);
+/// KT-2118 — the room's notice of an escalated dispatch. Without `retry` it
+/// does not end on « retry or reassign »: a parked line that forbids the resume
+/// follows it.
+fn stall_notice(lang: RoomLang, job_id: &str, stall: Option<StallLeft<'_>>, retry: bool) -> String {
+    let end = stall_notice_end(lang, retry);
     match stall {
-        Some((survivors, lane)) => watchdog_stall_notice(job_id, survivors, lane, retry),
-        None => (
-            format!("**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider{fr_end}"),
-            format!("**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider{en_end}"),
+        Some((survivors, lane)) => watchdog_stall_notice(lang, job_id, survivors, lane, retry),
+        None => lang.pick(
+            format!("**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider{end}"),
+            format!("**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider{end}"),
+            format!("**Se requiere intervención humana — agente bloqueado**\n\nEl dispatch `{job_id}` ya no tiene ningún proceso vivo tras su único relanzamiento automático. Kronn no volverá a relanzarlo a ciegas. Comprueba el proveedor{end}"),
+            format!("**需要人工介入 — 代理卡住**\n\ndispatch `{job_id}` 在唯一一次自动重试后已没有存活的进程。Kronn 不会再盲目重试它。请检查提供商{end}"),
         ),
     }
 }
 
-/// KT-2118 — the last words of a stall notice (fr, en).
-fn stall_notice_end(retry: bool) -> (&'static str, &'static str) {
+/// KT-2118 — the last words of a stall notice.
+fn stall_notice_end(lang: RoomLang, retry: bool) -> &'static str {
     if retry {
-        (
+        lang.pick(
             ", puis relancez ou réaffectez explicitement.",
             ", then explicitly retry or reassign.",
+            ", y luego relanza o reasigna explícitamente.",
+            "，然后明确地重试或重新分配。",
         )
     } else {
-        (".", ".")
+        lang.pick(".", ".", ".", "。")
     }
 }
 
@@ -2211,37 +2258,40 @@ fn parked_stall_notice(
     let stop_first = stall.is_some();
     // KT-2115 item 29 — the same bound as `compact_next_action`.
     let no_more_resume = ends >= 2;
-    let (fr, en) = stall_notice(job_id, stall, !no_more_resume);
-    let parked_line = match lang {
-        RoomLang::Fr => {
-            let stop = if stop_first {
-                " Arrêtez d'abord les processus ci-dessus : tant qu'ils vivent, Kronn retient toute relance."
-            } else {
-                ""
-            };
-            let next = if no_more_resume {
-                format!(" Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne la reprenez plus. Réaffectez-la (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`).")
-            } else {
-                " Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."
-                    .to_string()
-            };
-            format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`.{stop}{next}")
-        }
-        RoomLang::En => {
-            let stop = if stop_first {
-                " Stop the processes above first: while they live, Kronn holds any relaunch."
-            } else {
-                ""
-            };
-            let next = if no_more_resume {
-                format!(" This worker ended {ends} times in a row without delivering since its last delivery or reassignment: do not resume it again. Reassign it (`task_exec_reassign`, whose `reason` tells the new worker what blocked it) or cancel it (`task_exec_cancel`).")
-            } else {
-                " Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`).".to_string()
-            };
-            format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`.{stop}{next}")
-        }
+    let notice = stall_notice(lang, job_id, stall, !no_more_resume);
+    let stop = if stop_first {
+        lang.pick(
+            " Arrêtez d'abord les processus ci-dessus : tant qu'ils vivent, Kronn retient toute relance.",
+            " Stop the processes above first: while they live, Kronn holds any relaunch.",
+            " Detén primero los procesos anteriores: mientras vivan, Kronn retiene cualquier relanzamiento.",
+            "请先停止上述进程：只要它们还在运行，Kronn 就会暂缓任何重新启动。",
+        )
+    } else {
+        ""
     };
-    format!("{}\n\n{parked_line}", lang.pick(&fr, &en))
+    let next = if no_more_resume {
+        lang.pick(
+            format!(" Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne la reprenez plus. Réaffectez-la (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`)."),
+            format!(" This worker ended {ends} times in a row without delivering since its last delivery or reassignment: do not resume it again. Reassign it (`task_exec_reassign`, whose `reason` tells the new worker what blocked it) or cancel it (`task_exec_cancel`)."),
+            format!(" Este worker terminó {ends} veces seguidas sin entregar desde su última entrega o reasignación: no la reanudes más. Reasígnala (`task_exec_reassign`, cuyo campo `reason` dice al nuevo worker qué la bloqueó) o cancélala (`task_exec_cancel`)."),
+            format!("自上次交付或重新分配以来，此 worker 已连续 {ends} 次结束而没有交付：不要再恢复它。请重新分配（`task_exec_reassign`，其 `reason` 字段会告诉新的 worker 是什么阻碍了它）或取消它（`task_exec_cancel`）。"),
+        )
+    } else {
+        lang.pick(
+            " Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`).",
+            " Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`).",
+            " Reanúdala (`task_exec_resume`) o reasígnala (`task_exec_reassign`).",
+            "请恢复它（`task_exec_resume`）或重新分配它（`task_exec_reassign`）。",
+        )
+        .to_string()
+    };
+    let parked_line = lang.pick(
+        format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`.{stop}{next}"),
+        format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`.{stop}{next}"),
+        format!("La ejecución `{execution}` de la tarea `{task}` ahora está en `Interrupted` en lugar de seguir falsamente en `Working`.{stop}{next}"),
+        format!("任务 `{task}` 的执行 `{execution}` 现在处于 `Interrupted`，而不再错误地保持 `Working`。{stop}{next}"),
+    );
+    format!("{notice}\n\n{parked_line}")
 }
 
 /// KT-2118 — a notice is best effort: one that cannot be posted is rolled back
@@ -2303,40 +2353,55 @@ fn watchdog_stall_lane(
 /// processes left: which ones, in which lane, and how to find and stop them.
 /// `retry` as in `stall_notice`.
 pub fn watchdog_stall_notice(
+    lang: RoomLang,
     job_id: &str,
     survivors: &[u32],
     lane: Option<(String, String)>,
     retry: bool,
-) -> (String, String) {
-    let (fr_end, en_end) = stall_notice_end(retry);
-    let (fr_lane, en_lane) = match lane {
-        Some((path, branch)) => (
+) -> String {
+    let end = stall_notice_end(lang, retry);
+    let lane = match lane {
+        Some((path, branch)) => lang.pick(
             format!(" dans le worktree `{path}` (branche `{branch}`)"),
             format!(" in worktree `{path}` (branch `{branch}`)"),
+            format!(" en el worktree `{path}` (rama `{branch}`)"),
+            format!("（工作树 `{path}`，分支 `{branch}`）"),
         ),
-        None => Default::default(),
+        None => String::new(),
     };
-    let (fr_left, en_left) = match survivors {
-        [] => (
-            "Kronn n'a pas pu tous les relever.".to_string(),
-            "Kronn could not list them all.".to_string(),
-        ),
+    let left = match survivors {
+        [] => lang
+            .pick(
+                "Kronn n'a pas pu tous les relever.",
+                "Kronn could not list them all.",
+                "Kronn no pudo listarlos todos.",
+                "Kronn 无法全部列出它们。",
+            )
+            .to_string(),
         pids => {
             let pids = pids.iter().map(|pid| format!("`{pid}`"));
             let pids = pids.collect::<Vec<_>>().join(", ");
-            (
+            lang.pick(
                 format!("Encore en vie après SIGKILL : {pids}."),
                 format!("Still alive after SIGKILL: {pids}."),
+                format!("Aún vivos tras SIGKILL: {pids}."),
+                format!("SIGKILL 之后仍存活：{pids}。"),
             )
         }
     };
     let tag = format!("{}={job_id}", crate::core::dispatch_reaper::DISPATCH_ENV);
-    (
+    lang.pick(
         format!(
-            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de flux, mais après {WATCHDOG_STOP_PASSES} arrêts Kronn ne peut pas vérifier que les processus lancés par son worker{fr_lane} sont arrêtés. {fr_left} Ils portent `{tag}` dans leur environnement : `ps ewwax | grep {job_id}` les liste. Kronn ne relancera pas ce dispatch. Arrêtez ces processus, au besoin avec d'autres droits{fr_end}"
+            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de flux, mais après {WATCHDOG_STOP_PASSES} arrêts Kronn ne peut pas vérifier que les processus lancés par son worker{lane} sont arrêtés. {left} Ils portent `{tag}` dans leur environnement : `ps ewwax | grep {job_id}` les liste. Kronn ne relancera pas ce dispatch. Arrêtez ces processus, au besoin avec d'autres droits{end}"
         ),
         format!(
-            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no stream left, but after {WATCHDOG_STOP_PASSES} stops Kronn cannot verify that the processes its worker started{en_lane} are gone. {en_left} They carry `{tag}` in their environment: `ps ewwax | grep {job_id}` lists them. Kronn will not retry this dispatch. Stop those processes, with other rights if need be{en_end}"
+            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no stream left, but after {WATCHDOG_STOP_PASSES} stops Kronn cannot verify that the processes its worker started{lane} are gone. {left} They carry `{tag}` in their environment: `ps ewwax | grep {job_id}` lists them. Kronn will not retry this dispatch. Stop those processes, with other rights if need be{end}"
+        ),
+        format!(
+            "**Se requiere intervención humana — agente bloqueado**\n\nEl dispatch `{job_id}` ya no tiene flujo, pero tras {WATCHDOG_STOP_PASSES} paradas Kronn no puede verificar que los procesos que lanzó su worker{lane} se hayan detenido. {left} Llevan `{tag}` en su entorno: `ps ewwax | grep {job_id}` los lista. Kronn no relanzará este dispatch. Detén esos procesos, con otros permisos si hace falta{end}"
+        ),
+        format!(
+            "**需要人工介入 — 代理卡住**\n\ndispatch `{job_id}` 已没有输出流，但经过 {WATCHDOG_STOP_PASSES} 次停止后，Kronn 仍无法确认其 worker 启动的进程{lane}已经结束。{left}它们的环境中带有 `{tag}`：`ps ewwax | grep {job_id}` 可以列出它们。Kronn 不会重试此 dispatch。请停止这些进程，必要时使用其他权限{end}"
         ),
     )
 }
@@ -2755,18 +2820,27 @@ pub fn background_resume_failure_notice(lang: RoomLang, exec_id: &str, error: &s
     } else {
         error.to_string()
     };
-    match lang {
-        RoomLang::Fr => format!(
+    lang.pick(
+format!(
             "⚠️ La reprise de l'exécution `{exec_id}`, acceptée puis poursuivie en arrière-plan, \
              a échoué : {error}. `task_exec_status` montre cette cause \
              (`last_background_resume`) ; corrigez-la avant de rappeler `task_exec_resume`."
         ),
-        RoomLang::En => format!(
+format!(
             "⚠️ The resume of execution `{exec_id}`, accepted then run in the background, \
              failed: {error}. `task_exec_status` shows this cause (`last_background_resume`); \
              fix it before calling `task_exec_resume` again."
         ),
-    }
+format!(
+            "⚠️ La reanudación de la ejecución `{exec_id}`, aceptada y luego continuada en segundo plano, \
+             falló: {error}. `task_exec_status` muestra esta causa (`last_background_resume`); \
+             corrígela antes de volver a llamar a `task_exec_resume`."
+        ),
+format!(
+            "⚠️ 执行 `{exec_id}` 的恢复已被接受并在后台继续，但失败了：{error}。\
+             `task_exec_status` 会显示此原因（`last_background_resume`）；请先修复，再调用 `task_exec_resume`。"
+        ),
+)
 }
 
 /// KT-2225 — journal the outcome of a resume nobody waits for any more, and tell
@@ -3330,14 +3404,14 @@ pub fn handoff_notice_in(
     // KT-1408 — an earlier generation the execution time limit stopped: the
     // handoff names how long it ran and the WIP checkpoint it left, and never
     // claims "no work has been recorded" over a commit that holds it.
-    let limit_note = tx.zip(execution_id).and_then(|(tx, exec_id)| {
-        crate::api::worker_time_limit::handoff_note(tx, exec_id, lang == RoomLang::Fr)
-    });
+    let limit_note = tx
+        .zip(execution_id)
+        .and_then(|(tx, exec_id)| crate::api::worker_time_limit::handoff_note(tx, exec_id, lang));
     let Some(limit_note) = limit_note else {
         let base = handoff_notice_base_in(lang, kind, has_delivered, generation, tx, execution_id);
         // KT-2037 — the agent that runs now may have another limit than the brief states.
         return match tx.zip(execution_id).and_then(|(tx, exec_id)| {
-            crate::api::worker_time_limit::run_budget_line(tx, exec_id, lang == RoomLang::Fr)
+            crate::api::worker_time_limit::run_budget_line(tx, exec_id, lang)
         }) {
             Some(budget) => format!("{base}\n\n{budget}"),
             None => base,
@@ -3348,9 +3422,19 @@ pub fn handoff_notice_in(
         return format!("{base}\n\n{limit_note}");
     }
     let suffix = generation
-        .map(|number| format!(" — {} {number}", lang.pick("génération", "generation")))
+        .map(|number| {
+            format!(
+                " — {} {number}",
+                lang.pick("génération", "generation", "generación", "代")
+            )
+        })
         .unwrap_or_default();
-    let title = lang.pick("Reprenez la tâche", "Resume the task");
+    let title = lang.pick(
+        "Reprenez la tâche",
+        "Resume the task",
+        "Retoma la tarea",
+        "恢复任务",
+    );
     format!("**{title}{suffix}**\n\n{limit_note}")
 }
 
@@ -3362,58 +3446,144 @@ fn handoff_notice_base_in(
     tx: Option<&rusqlite::Connection>,
     execution_id: Option<&str>,
 ) -> String {
-    if lang == RoomLang::En {
-        return handoff_notice_en(kind, has_delivered, generation, tx, execution_id);
-    }
     let suffix = match generation {
-        Some(number) => format!(" — génération {number}"),
+        Some(number) => lang.pick(
+            format!(" — génération {number}"),
+            format!(" — generation {number}"),
+            format!(" — generación {number}"),
+            format!(" — 第 {number} 代"),
+        ),
         None => String::new(),
     };
     if has_delivered {
-        format!(
-            "**Reprise{suffix}**\n\n\
-             Reprenez exactement l'étape inachevée dans ce même worktree. \
-             L'historique, les manifests, les constats et les SHA déjà persistés \
-             restent autoritatifs ; ne rejouez pas une action déjà prouvée."
-        )
-    } else {
-        let git_status = match (tx, execution_id) {
-            (Some(tx), Some(exec_id)) => Some(check_dirty_files_for_handoff(tx, exec_id)),
-            _ => None,
-        };
-
-        match git_status {
-            Some(GitStatusForHandoff::Dirty(file_count)) if kind == WorkerToolKind::Cli => {
+        return lang.pick(
+            format!(
+                "**Reprise{suffix}**\n\n\
+                 Reprenez exactement l'étape inachevée dans ce même worktree. \
+                 L'historique, les manifests, les constats et les SHA déjà persistés \
+                 restent autoritatifs ; ne rejouez pas une action déjà prouvée."
+            ),
+            format!(
+                "**Resume{suffix}**\n\n\
+                 Resume exactly the unfinished step in this same worktree. \
+                 The history, the manifests, the findings and the SHAs already persisted \
+                 remain authoritative; do not replay an action already proven."
+            ),
+            format!(
+                "**Reanudación{suffix}**\n\n\
+                 Retoma exactamente el paso inacabado en este mismo worktree. \
+                 El historial, los manifiestos, los hallazgos y los SHA ya persistidos \
+                 siguen siendo la referencia; no repitas una acción ya demostrada."
+            ),
+            format!(
+                "**恢复{suffix}**\n\n\
+                 请在同一个工作树中准确地继续未完成的步骤。\
+                 历史记录、清单、发现的问题以及已保存的 SHA 仍具权威性；不要重做已被证明的操作。"
+            ),
+        );
+    }
+    let git_status = match (tx, execution_id) {
+        (Some(tx), Some(exec_id)) => Some(check_dirty_files_for_handoff(tx, exec_id)),
+        _ => None,
+    };
+    match git_status {
+        Some(GitStatusForHandoff::Dirty(file_count)) if kind == WorkerToolKind::Cli => {
+            let plural = if file_count == 1 { "" } else { "s" };
+            lang.pick(
                 format!(
                     "**Démarrez la tâche{suffix}**\n\n\
-                     Du travail non commité vous attend dans ce worktree ({file_count} fichier{}).\n\
+                     Du travail non commité vous attend dans ce worktree ({file_count} fichier{plural}).\n\
                      Relisez son diff (`git diff`), complétez, puis committez comme votre brief \
                      l'indique, avec un message qui explique le contexte — ce que la génération \
                      précédente laissait inachevé et pourquoi vous le terminez. Ensuite livrez avec \
-                     `task_exec_deliver`.",
-                    if file_count == 1 { "" } else { "s" }
-                )
-            }
-            Some(GitStatusForHandoff::Dirty(file_count)) => {
+                     `task_exec_deliver`."
+                ),
+                format!(
+                    "**Start the task{suffix}**\n\n\
+                     Uncommitted work is waiting for you in this worktree ({file_count} file{plural}).\n\
+                     Read its diff (`git diff`), complete it, then commit as your brief says, with a \
+                     message that explains the context — what the previous generation left unfinished \
+                     and why you are finishing it. Then deliver with `task_exec_deliver`."
+                ),
+                format!(
+                    "**Empieza la tarea{suffix}**\n\n\
+                     Hay trabajo sin commit esperándote en este worktree ({file_count} archivo{plural}).\n\
+                     Revisa su diff (`git diff`), complétalo y haz commit como indica tu brief, con un \
+                     mensaje que explique el contexto — lo que la generación anterior dejó sin terminar \
+                     y por qué lo terminas. Después entrega con `task_exec_deliver`."
+                ),
+                format!(
+                    "**开始任务{suffix}**\n\n\
+                     此工作树中有未提交的工作等着您（{file_count} 个文件）。\n\
+                     请查看其 diff（`git diff`），补全后按 brief 的要求提交，提交信息要说明背景 — \
+                     上一代留下了什么未完成以及您为何要完成它。然后用 `task_exec_deliver` 交付。"
+                ),
+            )
+        }
+        Some(GitStatusForHandoff::Dirty(file_count)) => {
+            let plural = if file_count == 1 { "" } else { "s" };
+            lang.pick(
                 format!(
                     "**Démarrez la tâche{suffix}**\n\n\
-                     Du travail non commité vous attend dans ce worktree ({file_count} fichier{}).\n\
+                     Du travail non commité vous attend dans ce worktree ({file_count} fichier{plural}).\n\
                      Relisez le `git_diff` de ce qui précède, complétez, puis utilisez l'outil de commit déclaré \
                      (`task_exec_commit` pour un host CLI, `git_commit` pour un agent HTTP) avec un message \
                      qui explique le contexte — ce que la génération précédente laissait inachevé et \
-                     pourquoi vous le terminez. Ensuite livrez avec `task_exec_deliver`.",
-                    if file_count == 1 { "" } else { "s" }
-                )
-            }
-            Some(GitStatusForHandoff::InspectionFailed) => {
+                     pourquoi vous le terminez. Ensuite livrez avec `task_exec_deliver`."
+                ),
                 format!(
-                    "**Démarrez la tâche{suffix}**\n\n\
-                     L'inspection du worktree n'a pas pu vérifier complètement son état. \
-                     Vérifiez d'abord avec `git status` et `git diff` si du travail vous attend : \
-                     relisez les changements, complétez si besoin, puis procédez en conséquence."
-                )
-            }
-            _ if kind == WorkerToolKind::Cli => format!(
+                    "**Start the task{suffix}**\n\n\
+                     Uncommitted work is waiting for you in this worktree ({file_count} file{plural}).\n\
+                     Read the `git_diff` of what precedes, complete it, then use the declared commit tool \
+                     (`task_exec_commit` for a CLI host, `git_commit` for an HTTP agent) with a message \
+                     that explains the context — what the previous generation left unfinished and \
+                     why you are finishing it. Then deliver with `task_exec_deliver`."
+                ),
+                format!(
+                    "**Empieza la tarea{suffix}**\n\n\
+                     Hay trabajo sin commit esperándote en este worktree ({file_count} archivo{plural}).\n\
+                     Revisa el `git_diff` de lo anterior, complétalo y luego usa la herramienta de commit \
+                     declarada (`task_exec_commit` para un host CLI, `git_commit` para un agente HTTP) con un \
+                     mensaje que explique el contexto — lo que la generación anterior dejó sin terminar y \
+                     por qué lo terminas. Después entrega con `task_exec_deliver`."
+                ),
+                format!(
+                    "**开始任务{suffix}**\n\n\
+                     此工作树中有未提交的工作等着您（{file_count} 个文件）。\n\
+                     请查看前面内容的 `git_diff`，补全后使用声明的提交工具（CLI 宿主用 `task_exec_commit`，\
+                     HTTP 代理用 `git_commit`），提交信息要说明背景 — 上一代留下了什么未完成以及您为何要完成它。\
+                     然后用 `task_exec_deliver` 交付。"
+                ),
+            )
+        }
+        Some(GitStatusForHandoff::InspectionFailed) => lang.pick(
+            format!(
+                "**Démarrez la tâche{suffix}**\n\n\
+                 L'inspection du worktree n'a pas pu vérifier complètement son état. \
+                 Vérifiez d'abord avec `git status` et `git diff` si du travail vous attend : \
+                 relisez les changements, complétez si besoin, puis procédez en conséquence."
+            ),
+            format!(
+                "**Start the task{suffix}**\n\n\
+                 The worktree inspection could not fully verify its state. \
+                 First check with `git status` and `git diff` whether work is waiting for you: \
+                 read the changes, complete them if needed, then proceed accordingly."
+            ),
+            format!(
+                "**Empieza la tarea{suffix}**\n\n\
+                 La inspección del worktree no pudo verificar del todo su estado. \
+                 Comprueba primero con `git status` y `git diff` si hay trabajo esperándote: \
+                 revisa los cambios, complétalos si hace falta y actúa en consecuencia."
+            ),
+            format!(
+                "**开始任务{suffix}**\n\n\
+                 工作树检查未能完全确认其状态。\
+                 请先用 `git status` 和 `git diff` 检查是否有工作等着您：\
+                 查看这些改动，必要时补全，然后相应地继续。"
+            ),
+        ),
+        _ if kind == WorkerToolKind::Cli => lang.pick(
+            format!(
                 "**Démarrez la tâche{suffix}**\n\n\
                  Aucun travail n'a encore été enregistré pour cette exécution : \
                  pas de livraison, rien à reprendre.\n\n\
@@ -3422,90 +3592,73 @@ fn handoff_notice_base_in(
                  lire ou réécrire le fichier entier —, committez comme votre brief l'indique, \
                  puis livrez avec `task_exec_deliver`."
             ),
-            _ => {
-                // Either no database context (None) or Clean status
-                format!(
-                    "**Démarrez la tâche{suffix}**\n\n\
-                     Aucun travail n'a encore été enregistré pour cette exécution : \
-                     pas de livraison, rien à reprendre.\n\n\
-                     Le chemin le plus court : `search_text` pour trouver l'endroit, \
-                     `read_file` avec `offset` et `limit` pour lire cette seule région, \
-                     `edit_file` pour remplacer exactement ce passage — jamais besoin de \
-                     lire ou réécrire le fichier entier —, l'outil de commit déclaré \
-                     (`task_exec_commit` ou `git_commit`), puis livrez avec \
-                     `task_exec_deliver`."
-                )
-            }
-        }
-    }
-}
-
-/// [`handoff_notice_in`] for an English room.
-fn handoff_notice_en(
-    kind: WorkerToolKind,
-    has_delivered: bool,
-    generation: Option<u32>,
-    tx: Option<&rusqlite::Connection>,
-    execution_id: Option<&str>,
-) -> String {
-    let suffix = match generation {
-        Some(number) => format!(" — generation {number}"),
-        None => String::new(),
-    };
-    if has_delivered {
-        return format!(
-            "**Resume{suffix}**\n\n\
-             Resume exactly the unfinished step in this same worktree. \
-             The history, the manifests, the findings and the SHAs already persisted \
-             remain authoritative; do not replay an action already proven."
-        );
-    }
-    let git_status = match (tx, execution_id) {
-        (Some(tx), Some(exec_id)) => Some(check_dirty_files_for_handoff(tx, exec_id)),
-        _ => None,
-    };
-    match git_status {
-        Some(GitStatusForHandoff::Dirty(file_count)) if kind == WorkerToolKind::Cli => format!(
-            "**Start the task{suffix}**\n\n\
-             Uncommitted work is waiting for you in this worktree ({file_count} file{}).\n\
-             Read its diff (`git diff`), complete it, then commit as your brief says, with a \
-             message that explains the context — what the previous generation left unfinished \
-             and why you are finishing it. Then deliver with `task_exec_deliver`.",
-            if file_count == 1 { "" } else { "s" }
+            format!(
+                "**Start the task{suffix}**\n\n\
+                 No work has been recorded yet for this execution: \
+                 no delivery, nothing to resume.\n\n\
+                 The shortest path: find the spot with your CLI's native tools, read that region \
+                 only, edit exactly that passage — never any need to read or rewrite the whole \
+                 file —, commit as your brief says, then deliver with `task_exec_deliver`."
+            ),
+            format!(
+                "**Empieza la tarea{suffix}**\n\n\
+                 Todavía no se ha registrado ningún trabajo para esta ejecución: \
+                 ninguna entrega, nada que retomar.\n\n\
+                 El camino más corto: encuentra el lugar con las herramientas nativas de tu CLI, lee \
+                 solo esa región, edita exactamente ese pasaje — nunca hace falta leer ni reescribir \
+                 el archivo entero —, haz commit como indica tu brief y luego entrega con \
+                 `task_exec_deliver`."
+            ),
+            format!(
+                "**开始任务{suffix}**\n\n\
+                 此执行尚未记录任何工作：没有交付，没有可恢复的内容。\n\n\
+                 最短路径：用您 CLI 的原生工具找到位置，只读取该区域，只编辑那一段 — \
+                 从不需要读取或重写整个文件 —，按 brief 的要求提交，然后用 `task_exec_deliver` 交付。"
+            ),
         ),
-        Some(GitStatusForHandoff::Dirty(file_count)) => format!(
-            "**Start the task{suffix}**\n\n\
-             Uncommitted work is waiting for you in this worktree ({file_count} file{}).\n\
-             Read the `git_diff` of what precedes, complete it, then use the declared commit tool \
-             (`task_exec_commit` for a CLI host, `git_commit` for an HTTP agent) with a message \
-             that explains the context — what the previous generation left unfinished and \
-             why you are finishing it. Then deliver with `task_exec_deliver`.",
-            if file_count == 1 { "" } else { "s" }
-        ),
-        Some(GitStatusForHandoff::InspectionFailed) => format!(
-            "**Start the task{suffix}**\n\n\
-             The worktree inspection could not fully verify its state. \
-             First check with `git status` and `git diff` whether work is waiting for you: \
-             read the changes, complete them if needed, then proceed accordingly."
-        ),
-        _ if kind == WorkerToolKind::Cli => format!(
-            "**Start the task{suffix}**\n\n\
-             No work has been recorded yet for this execution: \
-             no delivery, nothing to resume.\n\n\
-             The shortest path: find the spot with your CLI's native tools, read that region \
-             only, edit exactly that passage — never any need to read or rewrite the whole \
-             file —, commit as your brief says, then deliver with `task_exec_deliver`."
-        ),
-        _ => format!(
-            "**Start the task{suffix}**\n\n\
-             No work has been recorded yet for this execution: \
-             no delivery, nothing to resume.\n\n\
-             The shortest path: `search_text` to find the spot, \
-             `read_file` with `offset` and `limit` to read that region only, \
-             `edit_file` to replace exactly that passage — never any need to \
-             read or rewrite the whole file —, the declared commit tool \
-             (`task_exec_commit` or `git_commit`), then deliver with \
-             `task_exec_deliver`."
+        // Either no database context (None) or Clean status
+        _ => lang.pick(
+            format!(
+                "**Démarrez la tâche{suffix}**\n\n\
+                 Aucun travail n'a encore été enregistré pour cette exécution : \
+                 pas de livraison, rien à reprendre.\n\n\
+                 Le chemin le plus court : `search_text` pour trouver l'endroit, \
+                 `read_file` avec `offset` et `limit` pour lire cette seule région, \
+                 `edit_file` pour remplacer exactement ce passage — jamais besoin de \
+                 lire ou réécrire le fichier entier —, l'outil de commit déclaré \
+                 (`task_exec_commit` ou `git_commit`), puis livrez avec \
+                 `task_exec_deliver`."
+            ),
+            format!(
+                "**Start the task{suffix}**\n\n\
+                 No work has been recorded yet for this execution: \
+                 no delivery, nothing to resume.\n\n\
+                 The shortest path: `search_text` to find the spot, \
+                 `read_file` with `offset` and `limit` to read that region only, \
+                 `edit_file` to replace exactly that passage — never any need to \
+                 read or rewrite the whole file —, the declared commit tool \
+                 (`task_exec_commit` or `git_commit`), then deliver with \
+                 `task_exec_deliver`."
+            ),
+            format!(
+                "**Empieza la tarea{suffix}**\n\n\
+                 Todavía no se ha registrado ningún trabajo para esta ejecución: \
+                 ninguna entrega, nada que retomar.\n\n\
+                 El camino más corto: `search_text` para encontrar el lugar, \
+                 `read_file` con `offset` y `limit` para leer solo esa región, \
+                 `edit_file` para sustituir exactamente ese pasaje — nunca hace falta \
+                 leer ni reescribir el archivo entero —, la herramienta de commit declarada \
+                 (`task_exec_commit` o `git_commit`), y luego entrega con \
+                 `task_exec_deliver`."
+            ),
+            format!(
+                "**开始任务{suffix}**\n\n\
+                 此执行尚未记录任何工作：没有交付，没有可恢复的内容。\n\n\
+                 最短路径：用 `search_text` 找到位置，用带 `offset` 和 `limit` 的 `read_file` \
+                 只读取该区域，用 `edit_file` 准确替换那一段 — 从不需要读取或重写整个文件 —，\
+                 使用声明的提交工具（`task_exec_commit` 或 `git_commit`），然后用 \
+                 `task_exec_deliver` 交付。"
+            ),
         ),
     }
 }
@@ -3861,20 +4014,31 @@ async fn wake_principal_for_review(
         if !exists {
             let message = orchestrator_message(
                 message_id,
-                match RoomLang::from_code(&principal.language) {
-                    RoomLang::Fr => format!(
+                RoomLang::from_code(&principal.language).pick(
+format!(
                         "**Revue à reprendre après redémarrage**\n\n\
                          L'exécution `{id}` possède déjà une livraison durable. Relisez le manifeste, \
                          les constats et les SHA persistés puis rendez la décision de revue ; ne demandez \
                          pas au worker de rejouer son travail."
                     ),
-                    RoomLang::En => format!(
+format!(
                         "**Review to resume after restart**\n\n\
                          Execution `{id}` already has a durable delivery. Read the manifest, \
                          the findings and the persisted SHAs again, then give the review decision; \
                          do not ask the worker to replay its work."
                     ),
-                },
+format!(
+                        "**Revisión que retomar tras el reinicio**\n\n\
+                         La ejecución `{id}` ya tiene una entrega duradera. Vuelve a leer el manifiesto, \
+                         los hallazgos y los SHA persistidos y luego da la decisión de revisión; no pidas \
+                         al worker que repita su trabajo."
+                    ),
+format!(
+                        "**重启后待继续的审查**\n\n\
+                         执行 `{id}` 已有持久保存的交付。请重新阅读清单、发现的问题和已保存的 SHA，\
+                         然后给出审查决定；不要让 worker 重做其工作。"
+                    ),
+),
             );
             crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
                 &tx,
@@ -5377,46 +5541,51 @@ pub struct ReanchoredScope {
 }
 
 fn reanchored_scope_note(scope: &ReanchoredScope, lang: RoomLang) -> String {
-    let target = |scope: &TaskWorkerScope| match (scope, lang) {
-        (
-            TaskWorkerScope::PrelocalizedEdit {
-                start_line,
-                end_line,
-                ..
-            },
-            RoomLang::Fr,
-        ) => format!("la plage inclusive `{start_line}..={end_line}`"),
-        (
-            TaskWorkerScope::PrelocalizedEdit {
-                start_line,
-                end_line,
-                ..
-            },
-            RoomLang::En,
-        ) => format!("the inclusive range `{start_line}..={end_line}`"),
-        (TaskWorkerScope::PrelocalizedInsertAfter { anchor_line, .. }, RoomLang::Fr) => {
-            format!("l'insertion après la ligne `{anchor_line}`")
-        }
-        (TaskWorkerScope::PrelocalizedInsertAfter { anchor_line, .. }, RoomLang::En) => {
-            format!("the insertion after line `{anchor_line}`")
-        }
+    let target = |scope: &TaskWorkerScope| match scope {
+        TaskWorkerScope::PrelocalizedEdit {
+            start_line,
+            end_line,
+            ..
+        } => lang.pick(
+            format!("la plage inclusive `{start_line}..={end_line}`"),
+            format!("the inclusive range `{start_line}..={end_line}`"),
+            format!("el rango inclusivo `{start_line}..={end_line}`"),
+            format!("闭区间 `{start_line}..={end_line}`"),
+        ),
+        TaskWorkerScope::PrelocalizedInsertAfter { anchor_line, .. } => lang.pick(
+            format!("l'insertion après la ligne `{anchor_line}`"),
+            format!("the insertion after line `{anchor_line}`"),
+            format!("la inserción tras la línea `{anchor_line}`"),
+            format!("在第 `{anchor_line}` 行之后插入"),
+        ),
     };
     let path = worker_scope_path(&scope.current);
     let (current, original) = (target(&scope.current), target(&scope.original));
-    match lang {
-        RoomLang::Fr => format!(
+    lang.pick(
+        format!(
             "\n\n## Cible prélocalisée réancrée\n\
              `{path}` a changé depuis le lancement : la cible est maintenant {current} \
              (au lancement : {original}). Les outils imposent cette nouvelle cible ; ne vous \
              fiez pas aux numéros de ligne du brief initial."
         ),
-        RoomLang::En => format!(
+        format!(
             "\n\n## Prelocalized target re-anchored\n\
              `{path}` changed since launch: the target is now {current} \
              (at launch: {original}). The tools enforce this new target; do not rely on the \
              line numbers of the initial brief."
         ),
-    }
+        format!(
+            "\n\n## Objetivo prelocalizado reanclado\n\
+             `{path}` cambió desde el lanzamiento: el objetivo ahora es {current} \
+             (en el lanzamiento: {original}). Las herramientas imponen este nuevo objetivo; no te \
+             fíes de los números de línea del brief inicial."
+        ),
+        format!(
+            "\n\n## 预定位目标已重新锚定\n\
+             `{path}` 自启动以来已变化：目标现在是{current}（启动时：{original}）。\
+             工具会强制使用这个新目标；不要依赖初始 brief 中的行号。"
+        ),
+    )
 }
 
 /// Re-anchor a prelocalized execution before another worker round reads its
@@ -9441,10 +9610,12 @@ pub fn fenced_output(output: &str, lang: RoomLang) -> String {
         let head: String = output.chars().take(REWORK_OUTPUT_HEAD).collect();
         let tail: String = output.chars().skip(total - tail_len).collect();
         let omitted = total - REWORK_OUTPUT_LIMIT;
-        match lang {
-            RoomLang::Fr => format!("{head}\n[… {omitted} caractères omis]\n{tail}"),
-            RoomLang::En => format!("{head}\n[… {omitted} characters omitted]\n{tail}"),
-        }
+        lang.pick(
+            format!("{head}\n[… {omitted} caractères omis]\n{tail}"),
+            format!("{head}\n[… {omitted} characters omitted]\n{tail}"),
+            format!("{head}\n[… {omitted} caracteres omitidos]\n{tail}"),
+            format!("{head}\n[… 已省略 {omitted} 个字符]\n{tail}"),
+        )
     } else {
         output.to_string()
     };
@@ -9628,7 +9799,7 @@ pub fn rework_evidence(report: &ReworkReport, lang: RoomLang) -> String {
     let Some(failure) = &report.failure else {
         return format!(
             "**{}** {}",
-            lang.pick("Cause :", "Cause:"),
+            lang.pick("Cause :", "Cause:", "Causa:", "原因："),
             redact_stored_text(&report.reason)
         );
     };
@@ -9643,20 +9814,27 @@ pub fn rework_evidence(report: &ReworkReport, lang: RoomLang) -> String {
         .unwrap_or_else(|| match timeout {
             // KT-2239 — no advice: a timeout is sent back only by the principal's
             // choice, and the hold names the choices itself.
-            Some((limit, ceiling)) => match lang {
-                RoomLang::Fr => format!(
+            Some((limit, ceiling)) => lang.pick(
+format!(
                     "aucun : arrêtée par la limite de temps après {limit} s (plafond \
                      {ceiling} s, réglage : Paramètres > Workers ou les réglages du projet)."
                 ),
-                RoomLang::En => format!(
+format!(
                     "none: stopped by the time limit after {limit}s (ceiling {ceiling}s, \
                      setting: Settings > Workers or the project's settings)."
                 ),
-            },
+format!(
+                    "ninguno: detenido por el límite de tiempo tras {limit} s (tope {ceiling} s, \
+                     ajuste: Ajustes > Workers o los ajustes del proyecto)."
+                ),
+format!(
+                    "无：在 {limit} 秒后因时间限制被停止（上限 {ceiling} 秒，设置：设置 > Workers 或项目设置）。"
+                ),
+),
             None => lang
                 .pick(
                     "aucun (le processus n'a pas abouti)",
-                    "none (the process did not complete)",
+                    "none (the process did not complete)", "ninguno (el proceso no terminó)", "无（进程未完成）",
                 )
                 .to_string(),
         });
@@ -9664,6 +9842,8 @@ pub fn rework_evidence(report: &ReworkReport, lang: RoomLang) -> String {
         lang.pick(
             "_(la commande n'a rien affiché)_",
             "_(the command printed nothing)_",
+            "_(el comando no mostró nada)_",
+            "_（该命令没有输出）_",
         )
         .to_string()
     } else {
@@ -9671,14 +9851,14 @@ pub fn rework_evidence(report: &ReworkReport, lang: RoomLang) -> String {
     };
     // KT-2239 — a room transcript is kept and sent to models: a command can carry a credential.
     let command = redact_stored_text(&failure.command);
-    match lang {
-        RoomLang::Fr => format!(
+    lang.pick(
+        format!(
             "**Commande :** `{command}`\n**Code de sortie :** {code}\n\n**Sortie :**\n{output}"
         ),
-        RoomLang::En => {
-            format!("**Command:** `{command}`\n**Exit code:** {code}\n\n**Output:**\n{output}")
-        }
-    }
+        format!("**Command:** `{command}`\n**Exit code:** {code}\n\n**Output:**\n{output}"),
+        format!("**Comando:** `{command}`\n**Código de salida:** {code}\n\n**Salida:**\n{output}"),
+        format!("**命令：** `{command}`\n**退出码：** {code}\n\n**输出：**\n{output}"),
+    )
 }
 
 /// What the worker reads in its own room when the integration sends its approved
@@ -9696,46 +9876,77 @@ fn build_integration_rework_message(
     // KT-2239 — the reason quotes the command (`validation failed: <command>`).
     let reason = crate::core::redact::redact_stored_text(&report.reason);
     let evidence = rework_evidence(report, lang);
-    let content = match lang {
-        RoomLang::Fr => {
-            let way_forward = match (&report.failure, target_branch) {
-                (Some(_), _) => "Reproduisez l'échec, corrigez-le **dans ce worktree**".to_string(),
-                (None, Some(target)) => format!(
-                    "Corrigez la cause ci-dessus **dans ce worktree** (pour un conflit : intégrez \
-                     `{target}` dans votre branche et résolvez-le)"
-                ),
-                (None, None) => "Corrigez la cause ci-dessus **dans ce worktree**".to_string(),
-            };
-            format!(
-                "**Intégration refusée — {task_reference} : {task_title}**\n\n\
-                 Votre livraison a été approuvée, mais l'intégration protégée l'a renvoyée : \
-                 {reason}. La branche cible n'a pas bougé.\n\n\
-                 {evidence}\n\n\
-                 {way_forward} (il est conservé, comme cette sous-discussion), puis re-livrez un \
-                 nouveau DeliveryManifest via `task_exec_deliver`. Si l'échec ne vient pas de votre \
-                 changement, dites-le dans le résumé de votre livraison."
+    let way_forward = match (&report.failure, target_branch) {
+        (Some(_), _) => lang
+            .pick(
+                "Reproduisez l'échec, corrigez-le **dans ce worktree**",
+                "Reproduce the failure, fix it **in this worktree**",
+                "Reproduce el fallo y corrígelo **en este worktree**",
+                "复现该失败，并**在此工作树中**修复",
             )
-        }
-        RoomLang::En => {
-            let way_forward = match (&report.failure, target_branch) {
-                (Some(_), _) => "Reproduce the failure, fix it **in this worktree**".to_string(),
-                (None, Some(target)) => format!(
-                    "Fix the cause above **in this worktree** (for a conflict: integrate \
-                     `{target}` into your branch and resolve it)"
-                ),
-                (None, None) => "Fix the cause above **in this worktree**".to_string(),
-            };
+            .to_string(),
+        (None, Some(target)) => lang.pick(
             format!(
-                "**Integration refused — {task_reference}: {task_title}**\n\n\
-                 Your delivery was approved, but the protected integration sent it back: \
-                 {reason}. The target branch did not move.\n\n\
-                 {evidence}\n\n\
-                 {way_forward} (it is kept, like this sub-discussion), then re-deliver a new \
-                 DeliveryManifest through `task_exec_deliver`. If the failure does not come from \
-                 your change, say so in your delivery summary."
+                "Corrigez la cause ci-dessus **dans ce worktree** (pour un conflit : intégrez \
+                 `{target}` dans votre branche et résolvez-le)"
+            ),
+            format!(
+                "Fix the cause above **in this worktree** (for a conflict: integrate \
+                 `{target}` into your branch and resolve it)"
+            ),
+            format!(
+                "Corrige la causa anterior **en este worktree** (para un conflicto: integra \
+                 `{target}` en tu rama y resuélvelo)"
+            ),
+            format!(
+                "**在此工作树中**修复上述原因（如果是冲突：将 `{target}` 集成到您的分支并解决它）"
+            ),
+        ),
+        (None, None) => lang
+            .pick(
+                "Corrigez la cause ci-dessus **dans ce worktree**",
+                "Fix the cause above **in this worktree**",
+                "Corrige la causa anterior **en este worktree**",
+                "**在此工作树中**修复上述原因",
             )
-        }
+            .to_string(),
     };
+    let content = lang.pick(
+        format!(
+            "**Intégration refusée — {task_reference} : {task_title}**\n\n\
+             Votre livraison a été approuvée, mais l'intégration protégée l'a renvoyée : \
+             {reason}. La branche cible n'a pas bougé.\n\n\
+             {evidence}\n\n\
+             {way_forward} (il est conservé, comme cette sous-discussion), puis re-livrez un \
+             nouveau DeliveryManifest via `task_exec_deliver`. Si l'échec ne vient pas de votre \
+             changement, dites-le dans le résumé de votre livraison."
+        ),
+        format!(
+            "**Integration refused — {task_reference}: {task_title}**\n\n\
+             Your delivery was approved, but the protected integration sent it back: \
+             {reason}. The target branch did not move.\n\n\
+             {evidence}\n\n\
+             {way_forward} (it is kept, like this sub-discussion), then re-deliver a new \
+             DeliveryManifest through `task_exec_deliver`. If the failure does not come from \
+             your change, say so in your delivery summary."
+        ),
+        format!(
+            "**Integración rechazada — {task_reference}: {task_title}**\n\n\
+             Tu entrega fue aprobada, pero la integración protegida la devolvió: \
+             {reason}. La rama de destino no se movió.\n\n\
+             {evidence}\n\n\
+             {way_forward} (se conserva, como esta subdiscusión), y luego vuelve a entregar un \
+             nuevo DeliveryManifest con `task_exec_deliver`. Si el fallo no viene de tu \
+             cambio, dilo en el resumen de tu entrega."
+        ),
+        format!(
+            "**集成被拒绝 — {task_reference}：{task_title}**\n\n\
+             您的交付已获批准，但受保护的集成将其退回：{reason}。目标分支没有变化。\n\n\
+             {evidence}\n\n\
+             {way_forward}（工作树会保留，此子讨论也一样），然后通过 `task_exec_deliver` \
+             重新交付新的 DeliveryManifest。如果失败并非由您的改动引起，请在交付摘要中说明。"
+        ),
+    );
     orchestrator_message(
         format!("orch-integration-rework:{exec_id}:{next_attempt}"),
         content,
@@ -9757,8 +9968,8 @@ fn build_integration_rework_notice(
     // KT-2239 — the reason quotes the command (`validation failed: <command>`).
     let reason = crate::core::redact::redact_stored_text(&report.reason);
     let evidence = rework_evidence(report, lang);
-    let content = match lang {
-        RoomLang::Fr => format!(
+    let content = lang.pick(
+format!(
             "**Intégration renvoyée au worker — {task_reference}**\n\n\
              L'exécution `{exec_id}` (**{task_title}**) était approuvée, mais l'intégration l'a \
              renvoyée : {reason}. La branche cible n'a pas bougé.\n\n\
@@ -9771,7 +9982,7 @@ fn build_integration_rework_notice(
              mêmes validations sur le même candidat, sans nouvelle livraison, avec \
              `task_exec_resume`."
         ),
-        RoomLang::En => format!(
+format!(
             "**Integration sent back to the worker — {task_reference}**\n\n\
              Execution `{exec_id}` (**{task_title}**) was approved, but the integration sent it \
              back: {reason}. The target branch did not move.\n\n\
@@ -9784,7 +9995,29 @@ fn build_integration_rework_notice(
              same validations on the same candidate, with no new delivery, using \
              `task_exec_resume`."
         ),
-    };
+format!(
+            "**Integración devuelta al worker — {task_reference}**\n\n\
+             La ejecución `{exec_id}` (**{task_title}**) fue aprobada, pero la integración la \
+             devolvió: {reason}. La rama de destino no se movió.\n\n\
+             {evidence}\n\n\
+             El worker se relanza con esta salida en la subdiscusión \
+             `{child_discussion_id}` (intento {next_attempt}). Dos casos:\n\
+             - el fallo viene de la entrega: espera la nueva entrega y luego revísala \
+             de nuevo con `task_exec_review`;\n\
+             - el fallo no viene de la entrega (test inestable, entorno): vuelve a lanzar las \
+             mismas validaciones sobre el mismo candidato, sin nueva entrega, con \
+             `task_exec_resume`."
+        ),
+format!(
+            "**集成已退回给 worker — {task_reference}**\n\n\
+             执行 `{exec_id}`（**{task_title}**）已获批准，但集成将其退回：{reason}。目标分支没有变化。\n\n\
+             {evidence}\n\n\
+             worker 会带着此输出在子讨论 `{child_discussion_id}` 中重新启动（第 {next_attempt} 次尝试）。两种情况：\n\
+             - 失败来自交付：等待重新交付，然后用 `task_exec_review` 再次审查；\n\
+             - 失败并非来自交付（不稳定的测试、环境问题）：使用 `task_exec_resume` \
+             在同一候选上重新运行相同的验证，无需新的交付。"
+        ),
+);
     orchestrator_message(
         format!("orch-integration-reworked:{exec_id}:{next_attempt}"),
         content,
@@ -11609,20 +11842,31 @@ pub async fn accept_worker_offer_and_attach(
         let generation = recovery.assignment_generation;
         let reason = &recovery.recovery_reason;
         let lang = room_lang(db, &reassignment.0.parent_discussion_id).await;
-        let mut content = match lang {
-            RoomLang::Fr => format!(
+        let mut content = lang.pick(
+format!(
                 "**Réassignation acceptée — génération {generation}**\n\n\
                  Reprenez exactement l'étape inachevée. Cette sous-discussion, son worktree, \
                  les manifests, constats, revues et SHA existants restent la source de vérité. \
                  Motif : {reason}"
             ),
-            RoomLang::En => format!(
+format!(
                 "**Reassignment accepted — generation {generation}**\n\n\
                  Resume exactly the unfinished step. This sub-discussion, its worktree, \
                  the existing manifests, findings, reviews and SHAs remain the source of \
                  truth. Reason: {reason}"
             ),
-        };
+format!(
+                "**Reasignación aceptada — generación {generation}**\n\n\
+                 Retoma exactamente el paso inacabado. Esta subdiscusión, su worktree, \
+                 los manifiestos, hallazgos, revisiones y SHA existentes siguen siendo la fuente de \
+                 verdad. Motivo: {reason}"
+            ),
+format!(
+                "**重新分配已接受 — 第 {generation} 代**\n\n\
+                 请准确地继续未完成的步骤。此子讨论、其工作树、现有的清单、发现的问题、审查和 SHA \
+                 仍是事实依据。原因：{reason}"
+            ),
+);
         // KT-2146 — the session may take over from another kind of worker: it
         // gets the brief of a CLI session, which replaces the pinned one.
         if let Some((task, workspace)) = &reassignment.2 {
@@ -11643,7 +11887,7 @@ pub async fn accept_worker_offer_and_attach(
                 "\n\n---\n\nVotre brief, écrit pour une session CLI : il remplace le brief épinglé \
                  de cette sous-discussion si celui-ci a été écrit pour un autre worker.\n\n",
                 "\n\n---\n\nYour brief, written for a CLI session: it replaces the pinned brief \
-                 of this sub-discussion if that one was written for another worker.\n\n",
+                 of this sub-discussion if that one was written for another worker.\n\n", "\n\n---\n\nTu brief, escrito para una sesión CLI: sustituye al brief fijado de esta subdiscusión si este se escribió para otro worker.\n\n", "\n\n---\n\n您的 brief 是为 CLI 会话编写的：如果此子讨论置顶的 brief 是为另一个 worker 编写的，它将取而代之。\n\n",
             ));
             content.push_str(&brief.content);
         }
@@ -14250,6 +14494,8 @@ fn build_review_findings_message(
         lang.pick(
             "_(aucun point structuré — voir le commentaire)_",
             "_(no structured point — see the comment)_",
+            "_(ningún punto estructurado — consulta el comentario)_",
+            "_（没有结构化要点 — 请参见评论）_",
         )
         .to_string()
     } else {
@@ -14267,38 +14513,49 @@ fn build_review_findings_message(
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let mut content = match lang {
-        RoomLang::Fr => {
-            let comment = if comment.is_empty() {
-                "_(voir les points ci-dessous)_"
-            } else {
-                comment
-            };
-            format!(
-                "**Changements demandés — revue du tour livré**\n\n\
-                 Le principal a renvoyé votre travail avec `request_changes`. Corrigez les points \
-                 ci-dessous **dans ce worktree** (il est conservé, comme cette sous-discussion), \
-                 puis re-livrez un nouveau DeliveryManifest via `task_exec_deliver`.\n\n\
-                 ## Commentaire\n{comment}\n\n\
-                 ## Points à traiter\n{findings}"
-            )
-        }
-        RoomLang::En => {
-            let comment = if comment.is_empty() {
-                "_(see the points below)_"
-            } else {
-                comment
-            };
-            format!(
-                "**Changes requested — review of the delivered round**\n\n\
-                 The principal sent your work back with `request_changes`. Fix the points \
-                 below **in this worktree** (it is kept, like this sub-discussion), \
-                 then re-deliver a new DeliveryManifest through `task_exec_deliver`.\n\n\
-                 ## Comment\n{comment}\n\n\
-                 ## Points to address\n{findings}"
-            )
-        }
+    let comment = if comment.is_empty() {
+        lang.pick(
+            "_(voir les points ci-dessous)_",
+            "_(see the points below)_",
+            "_(consulta los puntos de abajo)_",
+            "_（请参见下面的要点）_",
+        )
+    } else {
+        comment
     };
+    let mut content = lang.pick(
+        format!(
+            "**Changements demandés — revue du tour livré**\n\n\
+             Le principal a renvoyé votre travail avec `request_changes`. Corrigez les points \
+             ci-dessous **dans ce worktree** (il est conservé, comme cette sous-discussion), \
+             puis re-livrez un nouveau DeliveryManifest via `task_exec_deliver`.\n\n\
+             ## Commentaire\n{comment}\n\n\
+             ## Points à traiter\n{findings}"
+        ),
+        format!(
+            "**Changes requested — review of the delivered round**\n\n\
+             The principal sent your work back with `request_changes`. Fix the points \
+             below **in this worktree** (it is kept, like this sub-discussion), \
+             then re-deliver a new DeliveryManifest through `task_exec_deliver`.\n\n\
+             ## Comment\n{comment}\n\n\
+             ## Points to address\n{findings}"
+        ),
+        format!(
+            "**Cambios solicitados — revisión de la ronda entregada**\n\n\
+             El principal devolvió tu trabajo con `request_changes`. Corrige los puntos \
+             de abajo **en este worktree** (se conserva, como esta subdiscusión), \
+             y luego vuelve a entregar un nuevo DeliveryManifest con `task_exec_deliver`.\n\n\
+             ## Comentario\n{comment}\n\n\
+             ## Puntos que resolver\n{findings}"
+        ),
+        format!(
+            "**已请求修改 — 已交付轮次的审查**\n\n\
+             主代理已用 `request_changes` 退回您的工作。请**在此工作树中**修复下面的要点\
+             （工作树会保留，此子讨论也一样），然后通过 `task_exec_deliver` 重新交付新的 DeliveryManifest。\n\n\
+             ## 评论\n{comment}\n\n\
+             ## 需要处理的要点\n{findings}"
+        ),
+    );
     // KT-2125 — the items the next delivery must evidence, the current DoD (a
     // request_changes adopts it), in the order `dod_status` takes them.
     if !dod.is_empty() {
@@ -14309,16 +14566,24 @@ fn build_review_findings_message(
             .collect::<Vec<_>>()
             .join("\n");
         let count = dod.len();
-        content.push_str(&match lang {
-            RoomLang::Fr => format!(
+        content.push_str(&lang.pick(
+format!(
                 "\n\n## Definition of Done à livrer\n\nVotre prochain `task_exec_deliver` doit \
                  contenir exactement {count} assertion(s) `dod_status`, dans cet ordre :\n\n{items}"
             ),
-            RoomLang::En => format!(
+format!(
                 "\n\n## Definition of Done to evidence\n\nYour next `task_exec_deliver` must \
                  carry exactly {count} `dod_status` assertion(s), in this order:\n\n{items}"
             ),
-        });
+format!(
+                "\n\n## Definition of Done que demostrar\n\nTu próximo `task_exec_deliver` debe \
+                 llevar exactamente {count} aserción(es) `dod_status`, en este orden:\n\n{items}"
+            ),
+format!(
+                "\n\n## 需要举证的 Definition of Done\n\n您下一次的 `task_exec_deliver` 必须恰好包含 \
+                 {count} 条 `dod_status` 断言，并按此顺序：\n\n{items}"
+            ),
+));
     }
     orchestrator_message(
         format!("orch-review-findings:{exec_id}:{attempt_no}"),
@@ -15167,9 +15432,9 @@ fn native_worker_brief_content(
             crate::api::worker_time_limit::global_limit(&agent, hosted, local),
             agent == AgentType::Ollama,
             can_run_shell,
-            lang == RoomLang::Fr,
+            lang,
         );
-        content = insert_before_tests(content, &section);
+        content = insert_before_tests(content, &section, lang);
     }
     brief_for_agent(content, execution.worker_agent_type.as_deref(), lang)
 }
@@ -15264,31 +15529,37 @@ pub fn toolchain_brief_section_in(
     };
     let cargo = has(|kind| kind == ToolchainKind::Cargo);
     let node = has(|kind| matches!(kind, ToolchainKind::Node(_)));
-    let en = lang == RoomLang::En;
     let line = |label: &str, capability: &Capability| {
         format!(
             "- {label}{} {} — {}\n",
-            lang.pick(" :", ":"),
+            lang.pick(" :", ":", ":", "："),
             if capability.available {
-                lang.pick("✅ disponible", "✅ available")
+                lang.pick("✅ disponible", "✅ available", "✅ disponible", "✅ 可用")
             } else {
-                lang.pick("❌ indisponible", "❌ unavailable")
+                lang.pick(
+                    "❌ indisponible",
+                    "❌ unavailable",
+                    "❌ no disponible",
+                    "❌ 不可用",
+                )
             },
             capability.reason
         )
     };
-    let mut out = String::from(if en {
-        "## Test capabilities (verified at launch)\n"
-    } else {
-        "## Capacités de test (vérifiées au lancement)\n"
-    });
+    let mut out = String::from(lang.pick(
+        "## Capacités de test (vérifiées au lancement)\n",
+        "## Test capabilities (verified at launch)\n",
+        "## Capacidades de prueba (verificadas al lanzar)\n",
+        "## 测试能力（启动时已验证）\n",
+    ));
     if cargo {
         out.push_str(&line(
-            if en {
-                "Rust tests (`cargo`)"
-            } else {
-                "Tests Rust (`cargo`)"
-            },
+            lang.pick(
+                "Tests Rust (`cargo`)",
+                "Rust tests (`cargo`)",
+                "Pruebas de Rust (`cargo`)",
+                "Rust 测试（`cargo`）",
+            ),
             &toolchain.rust_tests,
         ));
     }
@@ -15297,92 +15568,124 @@ pub fn toolchain_brief_section_in(
     let vitest_line = node && !toolchain.frontend_tests.is_not_applicable();
     if vitest_line {
         out.push_str(&line(
-            if en {
-                "Frontend tests (`vitest`)"
-            } else {
-                "Tests frontend (`vitest`)"
-            },
+            lang.pick(
+                "Tests frontend (`vitest`)",
+                "Frontend tests (`vitest`)",
+                "Pruebas de frontend (`vitest`)",
+                "前端测试（`vitest`）",
+            ),
             &toolchain.frontend_tests,
         ));
     }
     out.push_str(&line(
-        if en {
-            "Loopback port binding"
-        } else {
-            "Binding de port loopback"
-        },
+        lang.pick(
+            "Binding de port loopback",
+            "Loopback port binding",
+            "Enlace de puerto loopback",
+            "回环端口绑定",
+        ),
         &toolchain.port_binding,
     ));
-    let ports = match (en, node) {
-        (true, true) => {
-            "`$KRONN_PORT` for a backend and `$VITE_DEV_PORT` for a front-end dev server (Vite \
-             proxies to `$KRONN_VITE_BACKEND_URL`)"
-        }
-        (false, true) => {
+    let ports = if node {
+        lang.pick(
             "`$KRONN_PORT` pour un backend et `$VITE_DEV_PORT` pour un serveur de dev front \
-             (Vite proxifie vers `$KRONN_VITE_BACKEND_URL`)"
-        }
-        (_, false) => "`$KRONN_PORT`",
-    };
-    out.push_str(&if en {
-        format!(
-            "Servers: anything you start (an API, a dev server, a preview) listens on a port of \
-             your environment: {ports}. Never listen on a default port (3140, 5173, 3000, \
-             8080…): those belong to the host's own services, and you would hijack them and the \
-             other workers. What you start stops with your turn: Kronn ends every process \
-             launched by your session when the dispatch finishes.\n"
+             (Vite proxifie vers `$KRONN_VITE_BACKEND_URL`)",
+            "`$KRONN_PORT` for a backend and `$VITE_DEV_PORT` for a front-end dev server (Vite \
+             proxies to `$KRONN_VITE_BACKEND_URL`)",
+            "`$KRONN_PORT` para un backend y `$VITE_DEV_PORT` para un servidor de desarrollo \
+             frontend (Vite hace de proxy hacia `$KRONN_VITE_BACKEND_URL`)",
+            "后端用 `$KRONN_PORT`，前端开发服务器用 `$VITE_DEV_PORT`（Vite 代理到 \
+             `$KRONN_VITE_BACKEND_URL`）",
         )
     } else {
+        "`$KRONN_PORT`"
+    };
+    out.push_str(&lang.pick(
         format!(
             "Serveurs : tout ce que vous démarrez (une API, un serveur de dev, une prévisualisation) \
              écoute sur un port de votre environnement : {ports}. N'écoutez jamais sur un port par \
              défaut (3140, 5173, 3000, 8080…) : ils sont ceux des services de l'hôte, et vous les \
              détourneriez, avec les autres workers. Ce que vous démarrez s'arrête avec votre tour : \
              Kronn termine tout processus lancé par votre session quand le dispatch finit.\n"
-        )
-    });
+        ),
+        format!(
+            "Servers: anything you start (an API, a dev server, a preview) listens on a port of \
+             your environment: {ports}. Never listen on a default port (3140, 5173, 3000, \
+             8080…): those belong to the host's own services, and you would hijack them and the \
+             other workers. What you start stops with your turn: Kronn ends every process \
+             launched by your session when the dispatch finishes.\n"
+        ),
+        format!(
+            "Servidores: todo lo que inicies (una API, un servidor de desarrollo, una vista previa) \
+             escucha en un puerto de tu entorno: {ports}. Nunca escuches en un puerto por defecto \
+             (3140, 5173, 3000, 8080…): son los de los servicios del host, y los secuestrarías, a \
+             ellos y a los demás workers. Lo que inicies se detiene con tu turno: Kronn termina \
+             todo proceso lanzado por tu sesión cuando el dispatch acaba.\n"
+        ),
+        format!(
+            "服务器：您启动的任何东西（API、开发服务器、预览）都监听您环境中的端口：{ports}。\
+             切勿监听默认端口（3140、5173、3000、8080…）：它们属于主机自己的服务，您会劫持它们以及其他 \
+             worker。您启动的内容会随您的轮次结束而停止：dispatch 结束时，Kronn 会终止您的会话启动的所有进程。\n"
+        ),
+    ));
     if cargo {
-        out.push_str(if en {
-            "A binary your build produces runs from your lane's target (`$CARGO_TARGET_DIR/debug`).\n"
-        } else {
+        out.push_str(lang.pick(
             "Un binaire que votre build produit se lance depuis la cible de votre lane \
-             (`$CARGO_TARGET_DIR/debug`).\n"
-        });
+             (`$CARGO_TARGET_DIR/debug`).\n",
+            "A binary your build produces runs from your lane's target (`$CARGO_TARGET_DIR/debug`).\n",
+            "Un binario que produzca tu build se ejecuta desde el target de tu lane \
+             (`$CARGO_TARGET_DIR/debug`).\n",
+            "您的构建生成的二进制文件从您 lane 的 target 目录运行（`$CARGO_TARGET_DIR/debug`）。\n",
+        ));
     }
     if vitest_line {
-        out.push_str(if en {
-            "Vite and vitest run as they are (`vitest run`, `vite --port $VITE_DEV_PORT`): your \
-             lane's `node_modules` is a writable folder, Vite writes its config bundle there. If \
-             you see `EPERM` on `node_modules/.vite-temp`, run again with \
-             `--configLoader native`.\n"
-        } else {
+        out.push_str(lang.pick(
             "Vite et vitest se lancent tels quels (`vitest run`, `vite --port $VITE_DEV_PORT`) : \
              le `node_modules` de votre lane est un dossier inscriptible, Vite y écrit son bundle de \
              configuration. Si vous voyez `EPERM` sur `node_modules/.vite-temp`, relancez avec \
-             `--configLoader native`.\n"
-        });
+             `--configLoader native`.\n",
+            "Vite and vitest run as they are (`vitest run`, `vite --port $VITE_DEV_PORT`): your \
+             lane's `node_modules` is a writable folder, Vite writes its config bundle there. If \
+             you see `EPERM` on `node_modules/.vite-temp`, run again with \
+             `--configLoader native`.\n",
+            "Vite y vitest se ejecutan tal cual (`vitest run`, `vite --port $VITE_DEV_PORT`): \
+             el `node_modules` de tu lane es una carpeta con permiso de escritura, Vite escribe allí \
+             su bundle de configuración. Si ves `EPERM` en `node_modules/.vite-temp`, vuelve a \
+             ejecutar con `--configLoader native`.\n",
+            "Vite 和 vitest 按原样运行（`vitest run`、`vite --port $VITE_DEV_PORT`）：您 lane 的 \
+             `node_modules` 是可写目录，Vite 会在其中写入配置包。如果在 `node_modules/.vite-temp` \
+             上看到 `EPERM`，请加上 `--configLoader native` 重新运行。\n",
+        ));
     }
-    out.push_str(if en {
-        "Run only what is ✅. A ❌ validation is never asserted: report it `skipped` with the \
-         reason above, the principal will run it. `tests_executed` states explicitly whether at \
-         least one test actually ran and which.\n"
-    } else {
+    out.push_str(lang.pick(
         "Lancez uniquement ce qui est ✅. Une validation ❌ ne s'affirme jamais : reportez-la \
          `skipped` avec la raison ci-dessus, le principal l'exécutera. `tests_executed` dit \
-         explicitement si au moins un test a réellement tourné et lesquels.\n"
-    });
+         explicitement si au moins un test a réellement tourné et lesquels.\n",
+        "Run only what is ✅. A ❌ validation is never asserted: report it `skipped` with the \
+         reason above, the principal will run it. `tests_executed` states explicitly whether at \
+         least one test actually ran and which.\n",
+        "Ejecuta solo lo que esté ✅. Una validación ❌ nunca se afirma: repórtala como \
+         `skipped` con el motivo anterior, el principal la ejecutará. `tests_executed` indica \
+         explícitamente si al menos una prueba se ejecutó de verdad y cuáles.\n",
+        "只运行标记为 ✅ 的内容。标记为 ❌ 的验证绝不能声称已通过：请以上述原因将其报告为 \
+         `skipped`，主代理会执行它。`tests_executed` 明确说明是否真的至少运行了一个测试，以及是哪些。\n",
+    ));
     // The checks above cover Rust and vitest only. A project's own test commands
     // are not "unavailable": they are simply not probed.
     if profile.is_some() {
-        out.push_str(if en {
-            "This check covers only the tests listed above. For any other toolchain, run the \
-             project's own test commands (see Project conventions): they are not unavailable, \
-             just not probed here.\n"
-        } else {
+        out.push_str(lang.pick(
             "Cette vérification ne couvre que les tests listés ci-dessus. Pour toute autre \
              chaîne d'outils, lancez les commandes de test propres au projet (voir Conventions du \
-             projet) : elles ne sont pas indisponibles, simplement non sondées ici.\n"
-        });
+             projet) : elles ne sont pas indisponibles, simplement non sondées ici.\n",
+            "This check covers only the tests listed above. For any other toolchain, run the \
+             project's own test commands (see Project conventions): they are not unavailable, \
+             just not probed here.\n",
+            "Esta comprobación solo cubre las pruebas listadas arriba. Para cualquier otra \
+             cadena de herramientas, ejecuta los comandos de prueba propios del proyecto (consulta \
+             Convenciones del proyecto): no están no disponibles, simplemente no se sondean aquí.\n",
+            "此检查只涵盖上面列出的测试。对于任何其他工具链，请运行项目自己的测试命令（参见“项目约定”）：\
+             它们并非不可用，只是这里没有探测。\n",
+        ));
     }
     out.push('\n');
     out
@@ -15395,21 +15698,25 @@ pub fn brief_for_agent(content: String, agent_type: Option<&str>, lang: RoomLang
     if agent_type != Some("Codex") {
         return content;
     }
-    let (heading, replacement) = if lang == RoomLang::En {
-        (
-            "## Integrate the target branch\n",
-            "## Integrate the target branch\n\
-             Your sandbox cannot write this worktree's git directory: the principal integrates \
-             the target branch into your branch when it is needed, you do not merge.\n\n",
-        )
-    } else {
-        (
-            "## Intégrer la branche cible\n",
-            "## Intégrer la branche cible\n\
-             Votre sandbox ne peut pas écrire le dossier git de ce worktree : le principal intègre \
-             la branche cible dans votre branche quand c'est nécessaire, vous ne fusionnez pas.\n\n",
-        )
-    };
+    let heading = lang.pick(
+        "## Intégrer la branche cible\n",
+        "## Integrate the target branch\n",
+        "## Integrar la rama de destino\n",
+        "## 集成目标分支\n",
+    );
+    let replacement = lang.pick(
+        "## Intégrer la branche cible\n\
+         Votre sandbox ne peut pas écrire le dossier git de ce worktree : le principal intègre \
+         la branche cible dans votre branche quand c'est nécessaire, vous ne fusionnez pas.\n\n",
+        "## Integrate the target branch\n\
+         Your sandbox cannot write this worktree's git directory: the principal integrates \
+         the target branch into your branch when it is needed, you do not merge.\n\n",
+        "## Integrar la rama de destino\n\
+         Tu sandbox no puede escribir el directorio git de este worktree: el principal integra \
+         la rama de destino en tu rama cuando hace falta, tú no fusionas.\n\n",
+        "## 集成目标分支\n\
+         您的沙箱无法写入此工作树的 git 目录：需要时由主代理把目标分支集成到您的分支，您不需要合并。\n\n",
+    );
     let Some(start) = content.find(heading) else {
         return content;
     };
@@ -15440,13 +15747,15 @@ fn insert_toolchain_section_in(
     insert_before_tests(
         content,
         &toolchain_brief_section_in(toolchain, profile, lang),
+        lang,
     )
 }
 
 /// Put `section` right before the brief's `## Tests` section. The last heading
 /// is Kronn's own: a task description may carry one earlier.
-fn insert_before_tests(content: String, section: &str) -> String {
-    match content.rfind("## Tests\n") {
+fn insert_before_tests(content: String, section: &str, lang: RoomLang) -> String {
+    let heading = lang.pick("## Tests\n", "## Tests\n", "## Pruebas\n", "## 测试\n");
+    match content.rfind(heading) {
         Some(at) => format!("{}{section}{}", &content[..at], &content[at..]),
         None => format!("{content}\n\n{section}"),
     }
@@ -16092,13 +16401,24 @@ impl WarmStall {
 
 /// The last finished step of an orphaned warm-up, as a line names it.
 fn last_finished_words(lang: RoomLang, step: Option<crate::models::WarmingStepKind>) -> String {
-    match (lang, step) {
-        (RoomLang::Fr, Some(step)) => {
-            format!("dernière étape terminée : `{}`", warming_step_name(step))
+    match step {
+        Some(step) => {
+            let step = warming_step_name(step);
+            lang.pick(
+                format!("dernière étape terminée : `{step}`"),
+                format!("last finished step: `{step}`"),
+                format!("último paso terminado: `{step}`"),
+                format!("最后完成的步骤：`{step}`"),
+            )
         }
-        (RoomLang::Fr, None) => "aucune étape terminée".to_string(),
-        (RoomLang::En, Some(step)) => format!("last finished step: `{}`", warming_step_name(step)),
-        (RoomLang::En, None) => "no step finished yet".to_string(),
+        None => lang
+            .pick(
+                "aucune étape terminée",
+                "no step finished yet",
+                "ningún paso terminado todavía",
+                "尚无完成的步骤",
+            )
+            .to_string(),
     }
 }
 
@@ -16202,16 +16522,23 @@ pub fn warm_stall_notice(
                 warm_span(stalled),
                 warm_span(bound),
             );
-            match lang {
-                RoomLang::Fr => format!(
+            lang.pick(
+format!(
                     "le préchauffage de la lane est bloqué à l'étape `{step}` (aucun progrès \
                      depuis {stalled}, au-delà de sa borne de {bound})"
                 ),
-                RoomLang::En => format!(
+format!(
                     "the lane warm-up is stuck on step `{step}` (no progress for {stalled}, \
                      past its bound of {bound})"
                 ),
-            }
+format!(
+                    "el calentamiento de la lane está atascado en el paso `{step}` (sin avance desde hace {stalled}, \
+                     más allá de su límite de {bound})"
+                ),
+format!(
+                    "lane 预热卡在步骤 `{step}`（已 {stalled} 没有进展，超过其上限 {bound}）"
+                ),
+)
         }
         WarmStall::Orphaned {
             warming_for,
@@ -16221,32 +16548,53 @@ pub fn warm_stall_notice(
                 warm_span(warming_for),
                 last_finished_words(lang, last_finished),
             );
-            match lang {
-                RoomLang::Fr => format!(
+            lang.pick(
+format!(
                     "le préchauffage de la lane n'a plus de superviseur actif dans ce backend \
                      (en préchauffage depuis {warming_for} ; {last})"
                 ),
-                RoomLang::En => format!(
+format!(
                     "the lane warm-up has no live supervisor in this backend any more (warming \
                      for {warming_for}; {last})"
                 ),
-            }
+format!(
+                    "el calentamiento de la lane ya no tiene supervisor vivo en este backend (calentando \
+                     desde hace {warming_for}; {last})"
+                ),
+format!(
+                    "lane 预热在此后端中已没有存活的监督者（已预热 {warming_for}；{last}）"
+                ),
+)
         }
     };
-    match (lang, outcome) {
-        (RoomLang::Fr, WarmStallOutcome::ColdDispatch) => format!(
-            "⚠️ {reference} : {what}. Il est abandonné : le worker démarre sur une lane froide."
+    match outcome {
+        WarmStallOutcome::ColdDispatch => lang.pick(
+            format!(
+                "⚠️ {reference} : {what}. Il est abandonné : le worker démarre sur une lane froide."
+            ),
+            format!(
+                "⚠️ {reference}: {what}. It was given up on: the worker starts on a cold lane."
+            ),
+            format!("⚠️ {reference}: {what}. Se abandona: el worker empieza en una lane fría."),
+            format!("⚠️ {reference}：{what}。已放弃预热：worker 将在未预热的 lane 上启动。"),
         ),
-        (RoomLang::Fr, WarmStallOutcome::Parked) => format!(
-            "⚠️ {reference} : {what}. L'exécution est mise en `Interrupted` : \
-             `task_exec_resume` relance le préchauffage, `task_exec_cancel` l'annule."
-        ),
-        (RoomLang::En, WarmStallOutcome::ColdDispatch) => {
-            format!("⚠️ {reference}: {what}. It was given up on: the worker starts on a cold lane.")
-        }
-        (RoomLang::En, WarmStallOutcome::Parked) => format!(
-            "⚠️ {reference}: {what}. The execution is parked `Interrupted`: \
-             `task_exec_resume` warms the lane again, `task_exec_cancel` cancels it."
+        WarmStallOutcome::Parked => lang.pick(
+            format!(
+                "⚠️ {reference} : {what}. L'exécution est mise en `Interrupted` : \
+                 `task_exec_resume` relance le préchauffage, `task_exec_cancel` l'annule."
+            ),
+            format!(
+                "⚠️ {reference}: {what}. The execution is parked `Interrupted`: \
+                 `task_exec_resume` warms the lane again, `task_exec_cancel` cancels it."
+            ),
+            format!(
+                "⚠️ {reference}: {what}. La ejecución queda en `Interrupted`: \
+                 `task_exec_resume` vuelve a calentar la lane, `task_exec_cancel` la cancela."
+            ),
+            format!(
+                "⚠️ {reference}：{what}。该执行已置为 `Interrupted`：\
+                 `task_exec_resume` 会重新预热 lane，`task_exec_cancel` 会取消它。"
+            ),
         ),
     }
 }
@@ -16432,34 +16780,38 @@ pub fn warm_failure_notice(
     record: &crate::core::task_worker_lane_warm::WarmStartRecord,
 ) -> Option<String> {
     use crate::core::task_worker_lane_warm::FirstBuild;
-    let fr = lang == RoomLang::Fr;
     let cause = |build: &FirstBuild| -> Option<String> {
         match build {
             FirstBuild::Failed { detail, .. } => Some(clip_warm_failure_cause(detail)),
             FirstBuild::NotWarmable { reason } => Some(clip_warm_failure_cause(reason)),
             FirstBuild::TimedOut { duration_ms } => {
                 let minutes = duration_ms / 60_000;
-                Some(if fr {
-                    format!("délai dépassé après {minutes} min")
-                } else {
-                    format!("timed out after {minutes} min")
-                })
+                Some(lang.pick(
+                    format!("délai dépassé après {minutes} min"),
+                    format!("timed out after {minutes} min"),
+                    format!("tiempo agotado tras {minutes} min"),
+                    format!("{minutes} 分钟后超时"),
+                ))
             }
             // KT-2226 — the step that stalled, which may be no build at all.
             FirstBuild::Stalled { step, duration_ms } => {
                 let step = warming_step_name(*step);
                 let span = warm_span(std::time::Duration::from_millis(*duration_ms));
-                Some(if fr {
+                Some(lang.pick(
                     format!(
                         "l'étape `{step}` n'a fait aucun progrès pendant {span}, au-delà de sa \
                          borne : le préchauffage est abandonné"
-                    )
-                } else {
+                    ),
                     format!(
                         "step `{step}` made no progress for {span}, past its bound: the warm-up \
                          was given up on"
-                    )
-                })
+                    ),
+                    format!(
+                        "el paso `{step}` no avanzó durante {span}, más allá de su límite: se \
+                         abandona el calentamiento"
+                    ),
+                    format!("步骤 `{step}` 在 {span} 内没有任何进展，超过其上限：已放弃预热"),
+                ))
             }
             // KT-2260 — the launch fails instead: no worker to tell.
             FirstBuild::Succeeded { .. }
@@ -16480,77 +16832,95 @@ pub fn warm_failure_notice(
         .iter()
         .filter_map(|unit| cause(&unit.build).map(|why| (unit.path.clone(), why)))
         .collect();
-    let all_cold_tail = if fr {
+    let all_cold_tail = lang.pick(
         "Le worker démarre sur une lane froide : sa première compilation (plusieurs dizaines \
-         de minutes) aura lieu pendant son tour."
-    } else {
+         de minutes) aura lieu pendant son tour.",
         "The worker starts on a cold lane: its first build (tens of minutes) runs during its \
-         turn."
-    };
+         turn.",
+        "El worker empieza en una lane fría: su primera compilación (varias decenas de \
+         minutos) tendrá lugar durante su turno.",
+        "worker 将在未预热的 lane 上启动：其首次构建（数十分钟）会在它的轮次中进行。",
+    );
     let warm: Vec<&str> = units
         .iter()
         .filter(|unit| unit.is_warm())
         .map(|unit| unit.path.as_str())
         .collect();
+    let failed = |why: &str| {
+        lang.pick(
+            format!("⚠️ préchauffage échoué : {why}\n\n{all_cold_tail}"),
+            format!("⚠️ warm-up failed: {why}\n\n{all_cold_tail}"),
+            format!("⚠️ calentamiento fallido: {why}\n\n{all_cold_tail}"),
+            format!("⚠️ 预热失败：{why}\n\n{all_cold_tail}"),
+        )
+    };
     match (cold.as_slice(), warm.is_empty()) {
         // No root entry says why: the aggregate does, as before per-root records.
-        ([], _) => {
-            let why = cause(&record.first_build)?;
-            Some(if fr {
-                format!("⚠️ préchauffage échoué : {why}\n\n{all_cold_tail}")
-            } else {
-                format!("⚠️ warm-up failed: {why}\n\n{all_cold_tail}")
-            })
-        }
+        ([], _) => Some(failed(&cause(&record.first_build)?)),
         // One unit, and it is cold: the whole lane is.
-        ([(_, why)], true) if units.len() == 1 => Some(if fr {
-            format!("⚠️ préchauffage échoué : {why}\n\n{all_cold_tail}")
-        } else {
-            format!("⚠️ warm-up failed: {why}\n\n{all_cold_tail}")
-        }),
+        ([(_, why)], true) if units.len() == 1 => Some(failed(why)),
         _ => {
             let mut lines = Vec::new();
             for unit in &units {
-                let line = if let Some((_, why)) = cold.iter().find(|(path, _)| *path == unit.path)
-                {
-                    if fr {
-                        format!("- `{}` : froide — {why}", unit.path)
-                    } else {
-                        format!("- `{}`: cold — {why}", unit.path)
-                    }
+                let path = &unit.path;
+                let line = if let Some((_, why)) = cold.iter().find(|(cold, _)| cold == path) {
+                    lang.pick(
+                        format!("- `{path}` : froide — {why}"),
+                        format!("- `{path}`: cold — {why}"),
+                        format!("- `{path}`: fría — {why}"),
+                        format!("- `{path}`：未预热 — {why}"),
+                    )
                 } else if unit.is_warm() {
-                    if fr {
-                        format!("- `{}` : chaude", unit.path)
-                    } else {
-                        format!("- `{}`: warm", unit.path)
-                    }
+                    lang.pick(
+                        format!("- `{path}` : chaude"),
+                        format!("- `{path}`: warm"),
+                        format!("- `{path}`: caliente"),
+                        format!("- `{path}`：已预热"),
+                    )
                 } else {
                     let why = match &unit.build {
                         FirstBuild::Skipped { reason } => clip_warm_failure_cause(reason),
                         _ => String::new(),
                     };
-                    if fr {
-                        format!("- `{}` : non préchauffée — {why}", unit.path)
-                    } else {
-                        format!("- `{}`: not warmed — {why}", unit.path)
-                    }
+                    lang.pick(
+                        format!("- `{path}` : non préchauffée — {why}"),
+                        format!("- `{path}`: not warmed — {why}"),
+                        format!("- `{path}`: sin calentar — {why}"),
+                        format!("- `{path}`：未进行预热 — {why}"),
+                    )
                 };
                 lines.push(line);
             }
             let list = lines.join("\n");
-            Some(match (fr, warm.is_empty()) {
-                (true, true) => format!("⚠️ préchauffage échoué :\n{list}\n\n{all_cold_tail}"),
-                (false, true) => format!("⚠️ warm-up failed:\n{list}\n\n{all_cold_tail}"),
-                (true, false) => format!(
-                    "⚠️ préchauffage partiel :\n{list}\n\nLe worker démarre avec les racines \
-                     chaudes prêtes ; seule une racine froide compile depuis zéro (plusieurs \
-                     dizaines de minutes) si son tour la construit."
-                ),
-                (false, false) => format!(
-                    "⚠️ warm-up partial:\n{list}\n\nThe worker starts with the warm roots ready; \
-                     only a cold root compiles from scratch (tens of minutes) if its turn builds \
-                     it."
-                ),
+            Some(if warm.is_empty() {
+                lang.pick(
+                    format!("⚠️ préchauffage échoué :\n{list}\n\n{all_cold_tail}"),
+                    format!("⚠️ warm-up failed:\n{list}\n\n{all_cold_tail}"),
+                    format!("⚠️ calentamiento fallido:\n{list}\n\n{all_cold_tail}"),
+                    format!("⚠️ 预热失败：\n{list}\n\n{all_cold_tail}"),
+                )
+            } else {
+                lang.pick(
+                    format!(
+                        "⚠️ préchauffage partiel :\n{list}\n\nLe worker démarre avec les racines \
+                         chaudes prêtes ; seule une racine froide compile depuis zéro (plusieurs \
+                         dizaines de minutes) si son tour la construit."
+                    ),
+                    format!(
+                        "⚠️ warm-up partial:\n{list}\n\nThe worker starts with the warm roots ready; \
+                         only a cold root compiles from scratch (tens of minutes) if its turn builds \
+                         it."
+                    ),
+                    format!(
+                        "⚠️ calentamiento parcial:\n{list}\n\nEl worker empieza con las raíces \
+                         calientes listas; solo una raíz fría compila desde cero (varias decenas \
+                         de minutos) si su turno la construye."
+                    ),
+                    format!(
+                        "⚠️ 部分预热：\n{list}\n\nworker 启动时已预热的根目录已就绪；\
+                         只有未预热的根目录在其轮次需要构建时才会从头编译（数十分钟）。"
+                    ),
+                )
             })
         }
     }
@@ -16707,28 +17077,43 @@ pub fn build_attach_notice(
     worker_alias: Option<&str>,
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let content = match lang {
-        RoomLang::Fr => {
-            let who = worker_alias
-                .map(|a| format!("La session worker `{a}`"))
-                .unwrap_or_else(|| "La session worker".to_string());
-            format!(
-                "{who} a accepté **{task_reference} : {task_title}** comme worker de la \
-                 sous-discussion `{child_discussion_id}`. Elle reste présente dans cette room \
-                 principale ; son rôle worker est limité à cette exécution."
+    let who = match worker_alias {
+        Some(a) => lang.pick(
+            format!("La session worker `{a}`"),
+            format!("The worker session `{a}`"),
+            format!("La sesión worker `{a}`"),
+            format!("worker 会话 `{a}`"),
+        ),
+        None => lang
+            .pick(
+                "La session worker",
+                "The worker session",
+                "La sesión worker",
+                "worker 会话",
             )
-        }
-        RoomLang::En => {
-            let who = worker_alias
-                .map(|a| format!("The worker session `{a}`"))
-                .unwrap_or_else(|| "The worker session".to_string());
-            format!(
-                "{who} accepted **{task_reference}: {task_title}** as worker of the \
-                 sub-discussion `{child_discussion_id}`. It stays present in this main room; \
-                 its worker role is limited to this execution."
-            )
-        }
+            .to_string(),
     };
+    let content = lang.pick(
+        format!(
+            "{who} a accepté **{task_reference} : {task_title}** comme worker de la \
+             sous-discussion `{child_discussion_id}`. Elle reste présente dans cette room \
+             principale ; son rôle worker est limité à cette exécution."
+        ),
+        format!(
+            "{who} accepted **{task_reference}: {task_title}** as worker of the \
+             sub-discussion `{child_discussion_id}`. It stays present in this main room; \
+             its worker role is limited to this execution."
+        ),
+        format!(
+            "{who} aceptó **{task_reference}: {task_title}** como worker de la \
+             subdiscusión `{child_discussion_id}`. Sigue presente en esta discusión \
+             principal; su papel de worker se limita a esta ejecución."
+        ),
+        format!(
+            "{who}已接受 **{task_reference}：{task_title}**，作为子讨论 `{child_discussion_id}` \
+             的 worker。它仍留在此主讨论中；其 worker 角色仅限于此执行。"
+        ),
+    );
     orchestrator_message(format!("orch-attach:{exec_id}:{attempt_no}"), content)
 }
 
@@ -16748,8 +17133,8 @@ pub fn build_review_request_message(
     provider_changes: &[crate::db::orchestration::ProviderChange],
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let mut content = match lang {
-        RoomLang::Fr => format!(
+    let mut content = lang.pick(
+format!(
             "**Revue demandée — {task_reference} : {task_title}**\n\n\
              Le worker a livré son travail (HEAD `{head_sha}`) dans la sous-discussion \
              `{child_discussion_id}` et soumis un DeliveryManifest. Décidez via \
@@ -16759,7 +17144,7 @@ pub fn build_review_request_message(
              - `request_changes` — renvoyé au worker avec un `comment` actionnable.\n\n\
              Résumé du worker : {summary}"
         ),
-        RoomLang::En => format!(
+format!(
             "**Review requested — {task_reference}: {task_title}**\n\n\
              The worker delivered its work (HEAD `{head_sha}`) in the sub-discussion \
              `{child_discussion_id}` and submitted a DeliveryManifest. Decide through \
@@ -16769,13 +17154,31 @@ pub fn build_review_request_message(
              - `request_changes` — sent back to the worker with an actionable `comment`.\n\n\
              Worker summary: {summary}"
         ),
-    };
+format!(
+            "**Revisión solicitada — {task_reference}: {task_title}**\n\n\
+             El worker entregó su trabajo (HEAD `{head_sha}`) en la subdiscusión \
+             `{child_discussion_id}` y envió un DeliveryManifest. Decide con \
+             `task_exec_review`:\n\
+             - `approve` — el trabajo se integra (se rechaza si HEAD se movió desde la \
+             entrega — el manifiesto fija el estado exacto revisado);\n\
+             - `request_changes` — se devuelve al worker con un `comment` accionable.\n\n\
+             Resumen del worker: {summary}"
+        ),
+format!(
+            "**已请求审查 — {task_reference}：{task_title}**\n\n\
+             worker 已在子讨论 `{child_discussion_id}` 中交付其工作（HEAD `{head_sha}`），并提交了 \
+             DeliveryManifest。请通过 `task_exec_review` 做出决定：\n\
+             - `approve` — 集成该工作（如果交付后 HEAD 发生了偏移则会被拒绝 — 清单固定了所审查的确切状态）；\n\
+             - `request_changes` — 附上可执行的 `comment` 退回给 worker。\n\n\
+             worker 摘要：{summary}"
+        ),
+);
     // KT-1564 — a delivery made after a provider switch says so where the
     // reviewer decides, not only in the report written once it is accepted.
     for change in provider_changes {
         let reason = change.reason.trim();
-        content.push_str(&match lang {
-            RoomLang::Fr => format!(
+        content.push_str(&lang.pick(
+            format!(
                 "\n\n⚠️ Repli de provider : l'exécution est passée de `{}` à `{}` ({}).",
                 change.from,
                 change.to,
@@ -16785,7 +17188,7 @@ pub fn build_review_request_message(
                     reason
                 }
             ),
-            RoomLang::En => format!(
+            format!(
                 "\n\n⚠️ Provider fallback: the execution moved from `{}` to `{}` ({}).",
                 change.from,
                 change.to,
@@ -16795,7 +17198,27 @@ pub fn build_review_request_message(
                     reason
                 }
             ),
-        });
+            format!(
+                "\n\n⚠️ Respaldo de proveedor: la ejecución pasó de `{}` a `{}` ({}).",
+                change.from,
+                change.to,
+                if reason.is_empty() {
+                    "ningún motivo registrado"
+                } else {
+                    reason
+                }
+            ),
+            format!(
+                "\n\n⚠️ 提供商回退：该执行已从 `{}` 切换到 `{}`（{}）。",
+                change.from,
+                change.to,
+                if reason.is_empty() {
+                    "未记录原因"
+                } else {
+                    reason
+                }
+            ),
+        ));
     }
     orchestrator_message(
         format!("orch-review-request:{exec_id}:{attempt_no}"),
@@ -16829,17 +17252,25 @@ pub fn delivery_lint_gate_warning(
     if linted {
         return None;
     }
-    Some(match lang {
-        RoomLang::Fr => "⚠️ Gate de lint : cette livraison touche du Rust mais aucune validation \
+    Some(lang.pick(
+"⚠️ Gate de lint : cette livraison touche du Rust mais aucune validation \
              `clippy --all-targets` au statut `pass` n'y figure. Le gate de la CI est `cargo \
              clippy --all-targets -- -D warnings` (`--lib` ou `--lib --tests` ne lintent pas \
              `tests/`) : lancez-le avant d'approuver."
             .to_string(),
-        RoomLang::En => "⚠️ Lint gate: this delivery touches Rust but lists no passing \
+"⚠️ Lint gate: this delivery touches Rust but lists no passing \
              `clippy --all-targets` validation. The CI gate is `cargo clippy --all-targets -- -D \
              warnings` (`--lib` or `--lib --tests` do not lint `tests/`): run it before approving."
             .to_string(),
-    })
+"⚠️ Control de lint: esta entrega toca Rust, pero no incluye ninguna validación \
+             `clippy --all-targets` superada. El control de la CI es `cargo clippy --all-targets -- -D \
+             warnings` (`--lib` o `--lib --tests` no analizan `tests/`): ejecútalo antes de aprobar."
+            .to_string(),
+"⚠️ Lint 检查：此交付修改了 Rust 代码，但没有列出已通过的 `clippy --all-targets` 验证。\
+             CI 检查是 `cargo clippy --all-targets -- -D warnings`（`--lib` 或 `--lib --tests` \
+             不会检查 `tests/`）：请在批准前运行它。"
+            .to_string(),
+))
 }
 
 /// The escalation solicitation posted to the PRINCIPAL in the parent room when the review budget
@@ -16857,8 +17288,8 @@ pub fn build_escalation_message(
     child_discussion_id: &str,
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let content = match lang {
-        RoomLang::Fr => format!(
+    let content = lang.pick(
+        format!(
             "**Escalade — budget de revue épuisé ({review_rounds}/{max_review_rounds}) — \
              {task_reference} : {task_title}**\n\n\
              Le worker vient de recevoir `request_changes` et le nombre de tours de revue \
@@ -16872,7 +17303,7 @@ pub fn build_escalation_message(
              renvoie les points au worker ;\n\
              - basculer sur un worker natif, ou abandonner l'exécution."
         ),
-        RoomLang::En => format!(
+        format!(
             "**Escalation — review budget exhausted ({review_rounds}/{max_review_rounds}) — \
              {task_reference}: {task_title}**\n\n\
              The worker has just received `request_changes` and the number of allowed review \
@@ -16885,7 +17316,30 @@ pub fn build_escalation_message(
              findings back to the worker;\n\
              - switch to a native worker, or abandon the execution."
         ),
-    };
+        format!(
+            "**Escalada — presupuesto de revisión agotado ({review_rounds}/{max_review_rounds}) — \
+             {task_reference}: {task_title}**\n\n\
+             El worker acaba de recibir `request_changes` y se alcanzó el número de rondas de \
+             revisión permitidas. La ejecución está en pausa en `Escalated`: **no** se volverá a \
+             ofrecer automáticamente — se requiere una **decisión humana**. Opciones:\n\
+             - tomar el control de la subdiscusión `{child_discussion_id}` (guiar al worker \
+             directamente);\n\
+             - ampliar el límite de rondas de esta ejecución: `task_exec_reassign` con \
+             `extend_review_rounds` (rondas que añadir, o `unlimited`) lo aumenta y devuelve los \
+             hallazgos al worker;\n\
+             - cambiar a un worker nativo, o abandonar la ejecución."
+        ),
+        format!(
+            "**升级 — 审查预算已用完（{review_rounds}/{max_review_rounds}）— \
+             {task_reference}：{task_title}**\n\n\
+             worker 刚收到 `request_changes`，且已达到允许的审查轮数。该执行已暂停在 `Escalated`：\
+             它**不会**被自动重新分配 — 需要**人工决定**。选项：\n\
+             - 接手子讨论 `{child_discussion_id}`（直接指导 worker）；\n\
+             - 扩展此执行的轮数上限：使用 `task_exec_reassign` 配合 `extend_review_rounds` \
+             （要增加的轮数，或 `unlimited`）提高上限，并把发现的问题交还给 worker；\n\
+             - 改用原生 worker，或放弃该执行。"
+        ),
+    );
     orchestrator_message(format!("orch-escalation:{exec_id}:{attempt_no}"), content)
 }
 
@@ -16900,8 +17354,8 @@ fn build_token_budget_escalation_message(
     child_discussion_id: &str,
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let content = match lang {
-        RoomLang::Fr => format!(
+    let content = lang.pick(
+format!(
             "**Escalade — budget de tokens de la campagne épuisé — \
              {task_reference} : {task_title}**\n\n\
              Le worker vient de recevoir `request_changes`, mais le budget de tokens de la \
@@ -16912,7 +17366,7 @@ fn build_token_budget_escalation_message(
              directement) ;\n\
              - abandonner l'exécution."
         ),
-        RoomLang::En => format!(
+format!(
             "**Escalation — campaign token budget exhausted — {task_reference}: {task_title}**\n\n\
              The worker has just received `request_changes`, but the campaign's token budget is \
              spent: no further attempt is scheduled, whatever the review-round limit. The \
@@ -16921,19 +17375,29 @@ fn build_token_budget_escalation_message(
              - take over the sub-discussion `{child_discussion_id}` (fix it directly);\n\
              - abandon the execution."
         ),
-    };
+format!(
+            "**Escalada — presupuesto de tokens de la campaña agotado — {task_reference}: {task_title}**\n\n\
+             El worker acaba de recibir `request_changes`, pero el presupuesto de tokens de la campaña \
+             está gastado: no se programa ningún intento más, sea cual sea el límite de rondas de revisión. \
+             La ejecución está en pausa en `Escalated` (`token_budget_exhausted`) — se requiere una \
+             **decisión humana**. Opciones:\n\
+             - tomar el control de la subdiscusión `{child_discussion_id}` (corregirla directamente);\n\
+             - abandonar la ejecución."
+        ),
+format!(
+            "**升级 — 活动的 token 预算已用完 — {task_reference}：{task_title}**\n\n\
+             worker 刚收到 `request_changes`，但活动的 token 预算已耗尽：无论审查轮数上限如何，\
+             都不会再安排新的尝试。该执行已暂停在 `Escalated`（`token_budget_exhausted`）— \
+             需要**人工决定**。选项：\n\
+             - 接手子讨论 `{child_discussion_id}`（直接修复）；\n\
+             - 放弃该执行。"
+        ),
+);
     orchestrator_message(
         format!("orch-escalation-tokens:{exec_id}:{attempt_no}"),
         content,
     )
 }
-
-/// The validation gate of a project that builds with Cargo (Kronn's own CI gate).
-const RUST_GATE_EN: &str = "The default validations are fmt + clippy + targeted lib tests (`cargo test --lib <filter>`): the full suite is owned by the PR's CI, never by a local run. For a Rust change the lint gate is EXACTLY `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` (the CI gate: `--lib`, `--lib --tests` or a filtered output do not lint `tests/`); report each exit code in the evidence of its `tests` entry.";
-const RUST_GATE_FR: &str = "Les validations par défaut sont fmt + clippy + tests lib ciblés (`cargo test --lib <filtre>`) : la suite complète appartient à la CI de la PR, jamais à un run local. Pour un changement Rust, le gate de lint est EXACTEMENT `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` (le gate de la CI : `--lib`, `--lib --tests` ou une sortie filtrée ne lintent pas `tests/`) ; reportez le code de sortie de chacun dans la preuve de son entrée `tests`.";
-/// The gate of any other project: its own formatter, linter and tests.
-const GENERIC_GATE_EN: &str = "The default validations are the project's own formatter, linter and targeted tests (see the project conventions): the full suite is owned by the PR's CI, never by a local run. Report each command you ran and its exit code in the evidence of its `tests` entry.";
-const GENERIC_GATE_FR: &str = "Les validations par défaut sont le formateur, le linter et les tests ciblés propres au projet (voir les conventions du projet) : la suite complète appartient à la CI de la PR, jamais à un run local. Reportez chaque commande lancée et son code de sortie dans la preuve de son entrée `tests`.";
 
 /// Whether the project of the worktree signs its commits off (KT-1750): what the
 /// worker brief names, so it never asks for a trailer the project does not use.
@@ -16993,7 +17457,6 @@ pub fn worker_brief_markdown_in(
     worker_scope: Option<&TaskWorkerScope>,
     signoff: bool,
 ) -> String {
-    let fr = lang == RoomLang::Fr;
     let mediated_host_commit = can_run_shell && native_delivery_projection;
     // KT-1750 — the sign-off is named only where the project signs off.
     let commit_cmd = if signoff {
@@ -17011,130 +17474,214 @@ pub fn worker_brief_markdown_in(
     } else {
         "git commit --no-edit"
     };
-    let en_and_signoff = if signoff { " and the sign-off" } else { "" };
-    let fr_and_signoff = if signoff { " et le sign-off" } else { "" };
-    let fr_clean_commit = format!("Créez un commit propre avec `{commit_cmd}` avant la livraison.");
-    let en_clean_commit = format!("Create a clean commit with `{commit_cmd}` before delivery.");
-    let en_identity = if signoff {
-        "it signs with the repository's git identity"
+    let and_signoff = if signoff {
+        lang.pick(
+            " et le sign-off",
+            " and the sign-off",
+            " y el sign-off",
+            "，并附上 sign-off",
+        )
     } else {
-        "it commits as the repository's git identity, without a sign-off (this project does not use one)"
+        ""
     };
-    let fr_identity = if signoff {
-        "il signe avec l'identité git du dépôt"
+    let identity = if signoff {
+        lang.pick(
+            "il signe avec l'identité git du dépôt",
+            "it signs with the repository's git identity",
+            "firma con la identidad git del repositorio",
+            "它使用仓库的 git 身份签名",
+        )
     } else {
-        "il commite avec l'identité git du dépôt, sans sign-off (ce projet n'en utilise pas)"
+        lang.pick(
+            "il commite avec l'identité git du dépôt, sans sign-off (ce projet n'en utilise pas)",
+            "it commits as the repository's git identity, without a sign-off (this project does not use one)",
+            "hace commit con la identidad git del repositorio, sin sign-off (este proyecto no \
+             lo usa)",
+            "它以仓库的 git 身份提交，不带 sign-off（此项目不使用 sign-off）",
+        )
     };
     // A joined CLI retains the room tools exposed by the regular bridge. Spawned
     // native workers and HTTP workers receive their narrower task/workspace
     // surfaces, so their briefs must request a relay instead of naming a tool
     // they cannot call.
     let has_room_publication = can_run_shell && !native_delivery_projection;
-    let human_arbitration = if has_room_publication && !fr {
-        "## Human arbitration and parent milestones\n\
-         - A normal implementation choice, compatible with the objective and the DoD, is the \
-           worker's to make. A product decision that changes the need, the scope or a user \
-           trade-off is reserved to the human.\n\
-         - Before asking for a product decision, call `disc_question_list` and reuse any \
-           applicable durable human answer; do not ask again for an arbitration already made.\n\
-         - Without an applicable answer, publish through `disc_append` a closed `kronn-question` \
-           card with `\"version\":1` (a number), a stable key and the blocking question. Then read \
-           that key back with `disc_question_list` to verify it was recorded.\n\
-         - Meanwhile, pause only the affected scope and continue with independent work only. \
-           Neither the worker nor the principal ever decides in the human's place.\n\n"
-            .to_string()
-    } else if !has_room_publication && !fr {
-        "## Human arbitration and parent milestones\n\
-         - A normal implementation choice, compatible with the objective and the DoD, is the \
-           worker's to make. A product decision that changes the need, the scope or a user \
-           trade-off is reserved to the human.\n\
-         - This surface declares neither `disc_question_list` nor `disc_append`. Reuse any \
-           durable human answer provided in the context; without an applicable answer, state \
-           the exact blocker and ask the principal to relay a valid `kronn-question` card.\n\
-         - While waiting for the durable answer, pause only the affected scope. Neither the \
-           worker nor the principal ever decides in the human's place.\n\n"
-            .to_string()
-    } else if has_room_publication {
-        "## Arbitrages humains et jalons parent\n\
-         - Un choix normal d'implémentation, compatible avec l'objectif et la DoD, relève du worker. \
-           Une décision produit qui change le besoin, le périmètre ou un compromis utilisateur est \
-           réservée à l'humain.\n\
-         - Avant de solliciter une décision produit, appelez `disc_question_list` et réutilisez une \
-           réponse humaine durable applicable ; ne redemandez pas un arbitrage déjà tranché.\n\
-         - Sans réponse applicable, publiez via `disc_append` une carte fermée `kronn-question` \
-           avec `\"version\":1` (nombre), une clé stable et la question bloquante. Relisez ensuite \
-           cette clé avec `disc_question_list` pour vérifier l'enregistrement.\n\
-         - En attendant, mettez en pause ce seul périmètre et poursuivez uniquement le travail indépendant. \
-           Ni le worker ni le principal ne décide jamais à la place de l'humain.\n\n"
-            .to_string()
+    let human_arbitration = if has_room_publication {
+        lang.pick(
+            "## Arbitrages humains et jalons parent\n\
+             - Un choix normal d'implémentation, compatible avec l'objectif et la DoD, relève du worker. \
+               Une décision produit qui change le besoin, le périmètre ou un compromis utilisateur est \
+               réservée à l'humain.\n\
+             - Avant de solliciter une décision produit, appelez `disc_question_list` et réutilisez une \
+               réponse humaine durable applicable ; ne redemandez pas un arbitrage déjà tranché.\n\
+             - Sans réponse applicable, publiez via `disc_append` une carte fermée `kronn-question` \
+               avec `\"version\":1` (nombre), une clé stable et la question bloquante. Relisez ensuite \
+               cette clé avec `disc_question_list` pour vérifier l'enregistrement.\n\
+             - En attendant, mettez en pause ce seul périmètre et poursuivez uniquement le travail indépendant. \
+               Ni le worker ni le principal ne décide jamais à la place de l'humain.\n\n",
+            "## Human arbitration and parent milestones\n\
+             - A normal implementation choice, compatible with the objective and the DoD, is the \
+               worker's to make. A product decision that changes the need, the scope or a user \
+               trade-off is reserved to the human.\n\
+             - Before asking for a product decision, call `disc_question_list` and reuse any \
+               applicable durable human answer; do not ask again for an arbitration already made.\n\
+             - Without an applicable answer, publish through `disc_append` a closed `kronn-question` \
+               card with `\"version\":1` (a number), a stable key and the blocking question. Then read \
+               that key back with `disc_question_list` to verify it was recorded.\n\
+             - Meanwhile, pause only the affected scope and continue with independent work only. \
+               Neither the worker nor the principal ever decides in the human's place.\n\n",
+            "## Arbitraje humano e hitos de la discusión padre\n\
+             - Una elección normal de implementación, compatible con el objetivo y la DoD, le \
+               corresponde al worker. Una decisión de producto que cambia la necesidad, el alcance \
+               o un compromiso del usuario está reservada al humano.\n\
+             - Antes de pedir una decisión de producto, llama a `disc_question_list` y reutiliza \
+               cualquier respuesta humana duradera aplicable; no vuelvas a pedir un arbitraje ya \
+               tomado.\n\
+             - Sin respuesta aplicable, publica mediante `disc_append` una tarjeta cerrada \
+               `kronn-question` con `\"version\":1` (un número), una clave estable y la pregunta \
+               bloqueante. Después vuelve a leer esa clave con `disc_question_list` para comprobar \
+               que se registró.\n\
+             - Mientras tanto, pausa solo el alcance afectado y continúa únicamente con el trabajo \
+               independiente. Ni el worker ni el principal deciden nunca en lugar del humano.\n\n",
+            "## 人工裁决与父讨论里程碑\n\
+             - 与目标和 DoD 相符的常规实现选择由 worker 决定。改变需求、范围或用户取舍的产品决策\
+               保留给人工。\n\
+             - 在请求产品决策之前，请调用 `disc_question_list` 并复用任何适用的持久人工回答；不要\
+               重复请求已经做出的裁决。\n\
+             - 如果没有适用的回答，请通过 `disc_append` 发布一张封闭的 `kronn-question` 卡片，其中\
+               包含 `\"version\":1`（数字）、一个稳定的键和阻塞问题。然后用 `disc_question_list` \
+               读回该键，确认它已被记录。\n\
+             - 在此期间，只暂停受影响的范围，只继续独立的工作。worker 和主代理都绝不能代替人工\
+               做决定。\n\n",
+        )
     } else {
-        "## Arbitrages humains et jalons parent\n\
-         - Un choix normal d'implémentation, compatible avec l'objectif et la DoD, relève du worker. \
-           Une décision produit qui change le besoin, le périmètre ou un compromis utilisateur est \
-           réservée à l'humain.\n\
-         - Cette surface ne déclare pas `disc_question_list` ni `disc_append`. Réutilisez toute \
-           réponse humaine durable fournie dans le contexte ; sans réponse applicable, indiquez le \
-           blocker exact et demandez au principal de relayer une carte `kronn-question` valide.\n\
-         - En attendant la réponse durable, mettez en pause ce seul périmètre. Ni le worker ni le principal \
-           ne décide jamais à la place de l'humain.\n\n"
-            .to_string()
+        lang.pick(
+            "## Arbitrages humains et jalons parent\n\
+             - Un choix normal d'implémentation, compatible avec l'objectif et la DoD, relève du worker. \
+               Une décision produit qui change le besoin, le périmètre ou un compromis utilisateur est \
+               réservée à l'humain.\n\
+             - Cette surface ne déclare pas `disc_question_list` ni `disc_append`. Réutilisez toute \
+               réponse humaine durable fournie dans le contexte ; sans réponse applicable, indiquez le \
+               blocker exact et demandez au principal de relayer une carte `kronn-question` valide.\n\
+             - En attendant la réponse durable, mettez en pause ce seul périmètre. Ni le worker ni le principal \
+               ne décide jamais à la place de l'humain.\n\n",
+            "## Human arbitration and parent milestones\n\
+             - A normal implementation choice, compatible with the objective and the DoD, is the \
+               worker's to make. A product decision that changes the need, the scope or a user \
+               trade-off is reserved to the human.\n\
+             - This surface declares neither `disc_question_list` nor `disc_append`. Reuse any \
+               durable human answer provided in the context; without an applicable answer, state \
+               the exact blocker and ask the principal to relay a valid `kronn-question` card.\n\
+             - While waiting for the durable answer, pause only the affected scope. Neither the \
+               worker nor the principal ever decides in the human's place.\n\n",
+            "## Arbitraje humano e hitos de la discusión padre\n\
+             - Una elección normal de implementación, compatible con el objetivo y la DoD, le \
+               corresponde al worker. Una decisión de producto que cambia la necesidad, el alcance \
+               o un compromiso del usuario está reservada al humano.\n\
+             - Las herramientas de esta sesión no incluyen `disc_question_list` ni `disc_append`. \
+               Reutiliza cualquier respuesta humana duradera proporcionada en el contexto; sin \
+               respuesta aplicable, indica el bloqueo exacto y pide al principal que transmita una \
+               tarjeta `kronn-question` válida.\n\
+             - Mientras esperas la respuesta duradera, pausa solo el alcance afectado. Ni el worker \
+               ni el principal deciden nunca en lugar del humano.\n\n",
+            "## 人工裁决与父讨论里程碑\n\
+             - 与目标和 DoD 相符的常规实现选择由 worker 决定。改变需求、范围或用户取舍的产品决策\
+               保留给人工。\n\
+             - 本会话的工具中既没有 `disc_question_list`，也没有 `disc_append`。请复用上下文中提供\
+               的任何持久人工回答；如果没有适用的回答，请说明确切的阻塞点，并请主代理转发一张有效的 \
+               `kronn-question` 卡片。\n\
+             - 在等待持久回答期间，只暂停受影响的范围。worker 和主代理都绝不能代替人工做决定。\n\n",
+        )
     };
     // `disc_append` accepts an explicit `disc_id` (backend/scripts/disc-introspection-mcp.py:5122),
     // so a joined CLI can target the real parent via `task_exec_status`'s `parent_discussion_id`.
     // `disc_question_list` truly is bound-only (backend/scripts/disc-introspection-mcp.py:4298-4309).
     // Native/HTTP workers declare neither tool.
-    let parent_milestones = if has_room_publication && !fr {
-        "## Factual parent milestones\n\
-         `disc_append` targets by default the sub-discussion this session was re-attached to \
-         on acceptance, but accepts an explicit `disc_id`: call `task_exec_status` to get \
-         `parent_discussion_id`, the real and authorized id of the parent room, and publish a \
-         factual milestone there directly (notable progress, blocker, result) when there is one \
-         — no automatic or systematic mirroring. `disc_question_list` stays bound to this \
-         sub-discussion whatever argument is passed: it never gives access to the questions \
-         pending in the parent room. The milestones already visible without any action from you \
-         remain the attachment recorded by the orchestrator on acceptance and, after a valid \
-         DeliveryManifest, the review request it creates; they are not the only possible \
-         milestones. If a human decision must reach the parent room and you cannot or must not \
-         publish it yourself, explicitly ask the principal to relay it.\n\n"
-            .to_string()
-    } else if !fr {
-        "## Factual parent milestones\n\
-         This surface declares no message publication tool (neither `disc_append` nor \
-         `disc_question_list`). The only automatic parent milestones are the attachment recorded \
-         by the orchestrator and, after a valid DeliveryManifest, the review request. For any \
-         other notable verified fact (progress, blocker, result), report it in your available \
-         output and ask the principal to relay it to the parent room, not only for a human \
-         decision; no automatic visibility or guaranteed delivery, no automatic mirroring, no \
-         invented tool.\n\n"
-            .to_string()
-    } else if has_room_publication {
-        "## Jalons parent factuels\n\
-         `disc_append` cible par défaut la sous-discussion où cette session a été rebranchée \
-         à l'acceptation, mais accepte un `disc_id` explicite : appelez `task_exec_status` pour \
-         obtenir `parent_discussion_id`, l'identifiant réel et autorisé de la room parente, et \
-         publiez-y directement un jalon factuel (avancement notable, blocker, résultat) quand \
-         c'en est un — pas de miroir automatique ni systématique. `disc_question_list` reste \
-         borné à cette seule sous-discussion quel que soit l'argument passé : il ne donne jamais \
-         accès aux questions en attente dans la room parente. Les jalons déjà visibles sans \
-         action de votre part restent l'attachement enregistré par l'orchestrateur à l'acceptation \
-         et, après un DeliveryManifest validé, la demande de revue qu'il crée ; ce ne sont pas \
-         les seuls jalons possibles. Si une décision humaine doit atteindre la room parente et \
-         que vous ne pouvez ou ne devez pas la publier vous-même, demandez explicitement au principal \
-         de relayer.\n\n"
-            .to_string()
+    let parent_milestones = if has_room_publication {
+        lang.pick(
+            "## Jalons parent factuels\n\
+             `disc_append` cible par défaut la sous-discussion où cette session a été rebranchée \
+             à l'acceptation, mais accepte un `disc_id` explicite : appelez `task_exec_status` pour \
+             obtenir `parent_discussion_id`, l'identifiant réel et autorisé de la room parente, et \
+             publiez-y directement un jalon factuel (avancement notable, blocker, résultat) quand \
+             c'en est un — pas de miroir automatique ni systématique. `disc_question_list` reste \
+             borné à cette seule sous-discussion quel que soit l'argument passé : il ne donne jamais \
+             accès aux questions en attente dans la room parente. Les jalons déjà visibles sans \
+             action de votre part restent l'attachement enregistré par l'orchestrateur à l'acceptation \
+             et, après un DeliveryManifest validé, la demande de revue qu'il crée ; ce ne sont pas \
+             les seuls jalons possibles. Si une décision humaine doit atteindre la room parente et \
+             que vous ne pouvez ou ne devez pas la publier vous-même, demandez explicitement au principal \
+             de relayer.\n\n",
+            "## Factual parent milestones\n\
+             `disc_append` targets by default the sub-discussion this session was re-attached to \
+             on acceptance, but accepts an explicit `disc_id`: call `task_exec_status` to get \
+             `parent_discussion_id`, the real and authorized id of the parent room, and publish a \
+             factual milestone there directly (notable progress, blocker, result) when there is one \
+             — no automatic or systematic mirroring. `disc_question_list` stays bound to this \
+             sub-discussion whatever argument is passed: it never gives access to the questions \
+             pending in the parent room. The milestones already visible without any action from you \
+             remain the attachment recorded by the orchestrator on acceptance and, after a valid \
+             DeliveryManifest, the review request it creates; they are not the only possible \
+             milestones. If a human decision must reach the parent room and you cannot or must not \
+             publish it yourself, explicitly ask the principal to relay it.\n\n",
+            "## Hitos factuales en la discusión padre\n\
+             `disc_append` apunta por defecto a la subdiscusión a la que se volvió a conectar esta \
+             sesión al aceptarla, pero acepta un `disc_id` explícito: llama a `task_exec_status` \
+             para obtener `parent_discussion_id`, el id real y autorizado de la discusión padre, y \
+             publica allí directamente un hito factual (avance notable, bloqueo, resultado) cuando \
+             lo haya — sin réplica automática ni sistemática. `disc_question_list` sigue limitado a \
+             esta subdiscusión sea cual sea el argumento que se pase: nunca da acceso a las \
+             preguntas pendientes en la discusión padre. Los hitos ya visibles sin ninguna acción \
+             por tu parte siguen siendo el vínculo que registra el orquestador al aceptar y, tras \
+             un DeliveryManifest válido, la solicitud de revisión que crea; no son los únicos hitos \
+             posibles. Si una decisión humana debe llegar a la discusión padre y no puedes o no \
+             debes publicarla tú mismo, pide explícitamente al principal que la transmita.\n\n",
+            "## 父讨论中的事实性里程碑\n\
+             `disc_append` 默认指向本会话在接受时重新挂接到的子讨论，但也接受显式的 `disc_id`：请\
+             调用 `task_exec_status` 获取 `parent_discussion_id`（父讨论真实且经授权的 id），并在有\
+             事实性里程碑（显著进展、阻塞、结果）时直接发布到那里 — 不做自动或系统性的镜像。无论\
+             传入什么参数，`disc_question_list` 都只绑定到此子讨论：它永远无法访问父讨论中待处理的\
+             问题。无需您采取任何操作即可看到的里程碑，仍然是编排器在接受时记录的挂接，以及在有效的 \
+             DeliveryManifest 之后它创建的审查请求；但它们并不是仅有的里程碑。如果某个人工决策必须\
+             传达到父讨论，而您不能或不应自己发布，请明确要求主代理代为转发。\n\n",
+        )
     } else {
-        "## Jalons parent factuels\n\
-         Cette surface ne déclare aucun outil de publication de message (ni `disc_append` \
-         ni `disc_question_list`). Les seuls jalons parent automatiques sont l'attachement \
-         enregistré par l'orchestrateur et, après un DeliveryManifest validé, la demande de \
-         revue. Pour tout autre fait vérifié notable (avancement, blocker, résultat), \
-         signalez-le dans votre sortie disponible et demandez au principal de le relayer vers la \
-         room parente, pas seulement pour une décision humaine ; ni visibilité automatique \
-         ni livraison garantie, pas de miroir automatique, ni d'outil inventé.\n\n"
-            .to_string()
+        lang.pick(
+            "## Jalons parent factuels\n\
+             Cette surface ne déclare aucun outil de publication de message (ni `disc_append` \
+             ni `disc_question_list`). Les seuls jalons parent automatiques sont l'attachement \
+             enregistré par l'orchestrateur et, après un DeliveryManifest validé, la demande de \
+             revue. Pour tout autre fait vérifié notable (avancement, blocker, résultat), \
+             signalez-le dans votre sortie disponible et demandez au principal de le relayer vers la \
+             room parente, pas seulement pour une décision humaine ; ni visibilité automatique \
+             ni livraison garantie, pas de miroir automatique, ni d'outil inventé.\n\n",
+            "## Factual parent milestones\n\
+             This surface declares no message publication tool (neither `disc_append` nor \
+             `disc_question_list`). The only automatic parent milestones are the attachment recorded \
+             by the orchestrator and, after a valid DeliveryManifest, the review request. For any \
+             other notable verified fact (progress, blocker, result), report it in your available \
+             output and ask the principal to relay it to the parent room, not only for a human \
+             decision; no automatic visibility or guaranteed delivery, no automatic mirroring, no \
+             invented tool.\n\n",
+            "## Hitos factuales en la discusión padre\n\
+             Las herramientas de esta sesión no incluyen ninguna de publicación de mensajes (ni \
+             `disc_append` ni `disc_question_list`). Los únicos hitos automáticos en la discusión \
+             padre son el vínculo que registra el orquestador y, tras un DeliveryManifest válido, \
+             la solicitud de revisión. Para cualquier otro hecho verificado notable (avance, \
+             bloqueo, resultado), indícalo en tu salida disponible y pide al principal que lo \
+             transmita a la discusión padre, no solo para una decisión humana; sin visibilidad \
+             automática ni envío garantizado, sin réplica automática, sin herramientas \
+             inventadas.\n\n",
+            "## 父讨论中的事实性里程碑\n\
+             本会话的工具中没有任何消息发布工具（既没有 `disc_append`，也没有 \
+             `disc_question_list`）。父讨论仅有的自动里程碑是编排器记录的挂接，以及在有效的 \
+             DeliveryManifest 之后的审查请求。对于其他任何值得注意的已验证事实（进展、阻塞、结果），\
+             请在您可用的输出中报告，并请主代理将其转发到父讨论，而不仅限于人工决策；没有自动可见性，\
+             也不保证送达，没有自动镜像，也不要虚构工具。\n\n",
+        )
     };
     let dod = if dod.is_empty() {
-        lang.pick("_(aucune)_", "_(none)_").to_string()
+        lang.pick("_(aucune)_", "_(none)_", "_(ninguna)_", "_（无）_")
+            .to_string()
     } else {
         // KT-1254 — a live check is made by the principal AFTER integration:
         // the worker declares it unmet (`met: false`) with what it could not prove.
@@ -17145,6 +17692,10 @@ pub fn worker_brief_markdown_in(
                      prouvez pas, déclarez `met: false` et dites ce qui reste à vérifier)_",
                     " _(live check made by the principal AFTER integration: do not prove \
                      it, declare `met: false` and say what remains to be verified)_",
+                    " _(comprobación en vivo por el principal DESPUÉS de la integración: no la \
+                     demuestres, declara `met: false` y di qué queda por verificar)_",
+                    " _（由主代理在集成之后进行实时检查：不要自行证明，声明 `met: false` 并说明\
+                     还有什么需要验证）_",
                 )
             } else {
                 ""
@@ -17176,58 +17727,96 @@ pub fn worker_brief_markdown_in(
                     start_line,
                     end_line,
                 } => (
-                    if fr {
+                    lang.pick(
                         format!(
                             "- Fichier : `{path}`\n- Plage inclusive : `{start_line}..={end_line}`"
-                        )
-                    } else {
-                        format!("- File: `{path}`\n- Inclusive range: `{start_line}..={end_line}`")
-                    },
+                        ),
+                        format!("- File: `{path}`\n- Inclusive range: `{start_line}..={end_line}`"),
+                        format!(
+                            "- Archivo: `{path}`\n- Rango inclusivo: `{start_line}..={end_line}`"
+                        ),
+                        format!("- 文件：`{path}`\n- 闭区间范围：`{start_line}..={end_line}`"),
+                    ),
                     "edit_lines",
                     lang.pick(
                         "remplacer uniquement la plage gelée",
                         "replace only the frozen range",
+                        "reemplazar solo el rango congelado",
+                        "只替换冻结的范围",
                     ),
                 ),
                 TaskWorkerScope::PrelocalizedInsertAfter { path, anchor_line } => (
-                    if fr {
+                    lang.pick(
                         format!(
                             "- Fichier : `{path}`\n- Insertion après la ligne d'ancre : `{anchor_line}`"
-                        )
-                    } else {
+                        ),
                         format!(
                             "- File: `{path}`\n- Insertion after the anchor line: `{anchor_line}`"
-                        )
-                    },
+                        ),
+                        format!(
+                            "- Archivo: `{path}`\n- Inserción después de la línea de anclaje: \
+                             `{anchor_line}`"
+                        ),
+                        format!("- 文件：`{path}`\n- 在锚点行之后插入：`{anchor_line}`"),
+                    ),
                     "insert_after_line",
                     lang.pick(
                         "fournir uniquement le nouveau texte ; l'ancre est préservée mécaniquement",
                         "provide only the new text; the anchor is preserved mechanically",
+                        "proporcionar solo el texto nuevo; el ancla se conserva mecánicamente",
+                        "只提供新文本；锚点行会被机械地保留",
                     ),
                 ),
             };
-            let delivery = match (native_delivery_projection, fr) {
-                (true, true) => {
+            let delivery = if native_delivery_projection {
+                lang.pick(
                     "Dans `task_exec_deliver`, fournissez uniquement `tests`, `dod_status` dans l'ordre, \
                      `docs`, `migrations`, `risks`, `limitations` et `summary`. Kronn injecte les \
-                     identifiants, le SHA et l'inventaire depuis le worktree réel."
-                }
-                (true, false) => {
+                     identifiants, le SHA et l'inventaire depuis le worktree réel.",
                     "In `task_exec_deliver`, provide only `tests`, `dod_status` in order, `docs`, \
                      `migrations`, `risks`, `limitations` and `summary`. Kronn injects the ids, the \
-                     SHA and the inventory from the real worktree."
-                }
-                (false, true) => {
+                     SHA and the inventory from the real worktree.",
+                    "En `task_exec_deliver`, proporciona solo `tests`, `dod_status` en orden, `docs`, \
+                     `migrations`, `risks`, `limitations` y `summary`. Kronn inyecta los \
+                     identificadores, el SHA y el inventario desde el worktree real.",
+                    "在 `task_exec_deliver` 中，只需提供 `tests`、按顺序排列的 `dod_status`、`docs`、\
+                     `migrations`、`risks`、`limitations` 和 `summary`。Kronn 会从真实的工作树中注入\
+                     各个标识符、SHA 和清单。",
+                )
+            } else {
+                lang.pick(
                     "Dans `task_exec_deliver`, remplis le DeliveryManifest v1 complet selon le schéma \
-                     déclaré par l'outil."
-                }
-                (false, false) => {
+                     déclaré par l'outil.",
                     "In `task_exec_deliver`, fill in the complete DeliveryManifest v1 according to \
-                     the schema the tool declares."
-                }
+                     the schema the tool declares.",
+                    "En `task_exec_deliver`, rellena el DeliveryManifest v1 completo según el esquema \
+                     que declara la herramienta.",
+                    "在 `task_exec_deliver` 中，请按照该工具声明的 schema 填写完整的 \
+                     DeliveryManifest v1。",
+                )
             };
-            if !fr {
-                return format!(
+            return lang.pick(
+                format!(
+                    "# {task_reference} — {task_title}\n\n\
+                     ## Objectif\n{objective}\n\n\
+                     ## Definition of Done\n{dod}\n\n\
+                     ## Cible mécanique prélocalisée\n{target}\n\n\
+                     ## Protocole borné\n\
+                     1. Appelez l'unique `read_file` contraint.\n\
+                     2. Kronn retire définitivement les outils de lecture ; appelez l'unique \
+                        `{mutation_tool}` avec le `content_sha256` reçu pour {mutation_instruction}.\n\
+                     3. Appelez `git_commit` avec ce seul fichier.\n\
+                     4. Appelez `task_exec_deliver`.\n\n\
+                     Ne cherchez pas ailleurs, ne relisez pas et n'élargissez jamais la cible. Kronn expose \
+                     un seul `read_file` contraint. Si la fenêtre ne suffit pas, indiquez le \
+                     blocker exact : aucun octet ne doit être deviné. Vous n'avez pas de shell : \
+                     n'affirmez aucune validation exécutée ; reportez-la `skipped` avec la commande \
+                     que le principal devra lancer. Pas de push, merge ou force-push.\n\n\
+                     {delivery}\n\n\
+                     Commencez maintenant avec `read_file` ; le worktree neuf et la cible sont déjà \
+                     établis, il n'y a rien à inventorier."
+                ),
+                format!(
                     "# {task_reference} — {task_title}\n\n\
                      ## Objective\n{objective}\n\n\
                      ## Definition of Done\n{dod}\n\n\
@@ -17246,27 +17835,46 @@ pub fn worker_brief_markdown_in(
                      {delivery}\n\n\
                      Start now with `read_file`; the fresh worktree and the target are already \
                      established, there is nothing to inventory."
-                );
-            }
-            return format!(
-                "# {task_reference} — {task_title}\n\n\
-                 ## Objectif\n{objective}\n\n\
-                 ## Definition of Done\n{dod}\n\n\
-                 ## Cible mécanique prélocalisée\n{target}\n\n\
-                 ## Protocole borné\n\
-                 1. Appelez l'unique `read_file` contraint.\n\
-                 2. Kronn retire définitivement les outils de lecture ; appelez l'unique \
-                    `{mutation_tool}` avec le `content_sha256` reçu pour {mutation_instruction}.\n\
-                 3. Appelez `git_commit` avec ce seul fichier.\n\
-                 4. Appelez `task_exec_deliver`.\n\n\
-                 Ne cherchez pas ailleurs, ne relisez pas et n'élargissez jamais la cible. Kronn expose \
-                 un seul `read_file` contraint. Si la fenêtre ne suffit pas, indiquez le \
-                 blocker exact : aucun octet ne doit être deviné. Vous n'avez pas de shell : \
-                 n'affirmez aucune validation exécutée ; reportez-la `skipped` avec la commande \
-                 que le principal devra lancer. Pas de push, merge ou force-push.\n\n\
-                 {delivery}\n\n\
-                 Commencez maintenant avec `read_file` ; le worktree neuf et la cible sont déjà \
-                 établis, il n'y a rien à inventorier."
+                ),
+                format!(
+                    "# {task_reference} — {task_title}\n\n\
+                     ## Objetivo\n{objective}\n\n\
+                     ## Definition of Done\n{dod}\n\n\
+                     ## Destino mecánico prelocalizado\n{target}\n\n\
+                     ## Protocolo acotado\n\
+                     1. Llama al único `read_file` restringido.\n\
+                     2. Kronn retira definitivamente las herramientas de lectura; llama al único \
+                        `{mutation_tool}` con el `content_sha256` recibido para \
+                        {mutation_instruction}.\n\
+                     3. Llama a `git_commit` con ese único archivo.\n\
+                     4. Llama a `task_exec_deliver`.\n\n\
+                     No busques en otro sitio, no vuelvas a leer y nunca amplíes el destino. Kronn \
+                     expone un único `read_file` restringido. Si la ventana no basta, indica el \
+                     bloqueo exacto: no se debe adivinar ni un solo byte. No tienes shell: no \
+                     afirmes que se ejecutó ninguna validación; repórtala como `skipped` con el \
+                     comando que el principal tendrá que ejecutar. Sin push, merge ni force-push.\n\n\
+                     {delivery}\n\n\
+                     Empieza ya con `read_file`; el worktree nuevo y el destino ya están \
+                     establecidos, no hay nada que inventariar."
+                ),
+                format!(
+                    "# {task_reference} — {task_title}\n\n\
+                     ## 目标\n{objective}\n\n\
+                     ## Definition of Done\n{dod}\n\n\
+                     ## 预定位的机械修改位置\n{target}\n\n\
+                     ## 受限流程\n\
+                     1. 调用唯一一个受约束的 `read_file`。\n\
+                     2. Kronn 会永久移除读取工具；用收到的 `content_sha256` 调用唯一的 \
+                        `{mutation_tool}`，{mutation_instruction}。\n\
+                     3. 只用这一个文件调用 `git_commit`。\n\
+                     4. 调用 `task_exec_deliver`。\n\n\
+                     不要在别处搜索，不要重新读取，也绝不要扩大修改范围。Kronn 只提供一个受约束的 \
+                     `read_file`。如果窗口不够，请说明确切的阻塞点：不能猜测任何一个字节。您没有 \
+                     shell：不要声称运行过任何验证；请将其报告为 `skipped`，并附上主代理需要运行的\
+                     命令。不要 push、merge 或 force-push。\n\n\
+                     {delivery}\n\n\
+                     现在就从 `read_file` 开始；全新的工作树和修改位置都已确定，没有需要清点的状态。"
+                ),
             );
         }
     }
@@ -17284,156 +17892,177 @@ pub fn worker_brief_markdown_in(
     let cargo_gate = toolchains
         .iter()
         .any(|root| root.kind == crate::core::project_toolchains::ToolchainKind::Cargo);
-    let tests = if can_run_shell && !fr {
-        format!(
-            "Run the **targeted** tests that cover your change and report each result \
-         (`pass`/`fail`/`skipped` + non-empty evidence) in `tests`. A `pass` without a \
-         verifiable command or output is refused.\n\
-         {gate} The long \
-         validations persisted by the principal are run by Kronn at integration, after the \
-         review: do not replay them in full. The shell tool \
-         cuts a command at the per-command cap of Settings > Workers (60 min by default). A cold \
-         test-profile build can take many minutes: run it in the foreground and pass the Bash \
-         tool an explicit `timeout` up to that cap, never cut it short and never restart it in \
-         a loop. Never end your turn while a command runs in the background, and never start \
-         one to wait for it later: your process ends as soon as you hand the turn back, takes \
-         the build with it, and the execution ends without a delivery; if you must background \
-         a command, wait for it in the same turn. Chain it all in the same turn: targeted \
-         tests, commit, then `task_exec_deliver`.",
-            gate = if cargo_gate {
-                RUST_GATE_EN
-            } else {
-                GENERIC_GATE_EN
-            }
-        )
-    } else if !fr {
-        "You have no shell: never claim to have run `cargo`, `pnpm`, `make` or any other \
-         command. You may write the tests that are needed, then report the commands the \
-         principal must run with `status: skipped` and a non-empty reason. The principal will \
-         run these validations before approval and attach its evidence to the \
-         `ReviewDecision`."
-            .to_string()
-    } else if can_run_shell {
-        format!(
-            "Lancez les tests **ciblés** qui couvrent votre changement et reportez chaque résultat \
-         (`pass`/`fail`/`skipped` + preuve non vide) dans `tests`. Un `pass` sans \
-         commande ou sortie vérifiable est refusé.\n\
-         {gate} Les validations longues persistées par le principal sont \
-         jouées par Kronn à l'intégration, après la revue : ne les rejouez pas en entier. \
-         L'outil shell coupe une commande au plafond par commande de Settings > Workers \
-         (60 min par défaut). Un build à froid du profil de test peut durer de nombreuses \
-         minutes : lancez-le au premier plan en passant à l'outil Bash un `timeout` explicite \
-         jusqu'à ce plafond, ne l'interrompez jamais et ne le relancez pas en boucle. Ne \
-         terminez jamais votre tour pendant qu'une commande tourne en arrière-plan et n'en lancez \
-         jamais une pour l'attendre plus tard : votre processus s'arrête dès que vous rendez la \
-         main, emporte le build, et l'exécution finit sans livraison ; si vous devez mettre une \
-         commande en arrière-plan, attendez sa fin dans le même tour. Enchaînez dans le même \
-         tour : tests ciblés, commit, puis `task_exec_deliver`.",
-            gate = if cargo_gate {
-                RUST_GATE_FR
-            } else {
-                GENERIC_GATE_FR
-            }
+    let tests = if can_run_shell {
+        // The gate of a project that builds with Cargo is Kronn's own CI gate; any
+        // other project's is its own formatter, linter and tests.
+        let gate = if cargo_gate {
+            lang.pick(
+                "Les validations par défaut sont fmt + clippy + tests lib ciblés (`cargo test --lib \
+                 <filtre>`) : la suite complète appartient à la CI de la PR, jamais à un run local. \
+                 Pour un changement Rust, le gate de lint est EXACTEMENT `cargo fmt --check` et \
+                 `cargo clippy --all-targets -- -D warnings` (le gate de la CI : `--lib`, `--lib \
+                 --tests` ou une sortie filtrée ne lintent pas `tests/`) ; reportez le code de \
+                 sortie de chacun dans la preuve de son entrée `tests`.",
+                "The default validations are fmt + clippy + targeted lib tests (`cargo test --lib \
+                 <filter>`): the full suite is owned by the PR's CI, never by a local run. For a \
+                 Rust change the lint gate is EXACTLY `cargo fmt --check` and `cargo clippy \
+                 --all-targets -- -D warnings` (the CI gate: `--lib`, `--lib --tests` or a filtered \
+                 output do not lint `tests/`); report each exit code in the evidence of its `tests` \
+                 entry.",
+                "Las validaciones por defecto son fmt + clippy + pruebas lib específicas (`cargo \
+                 test --lib <filtro>`): la suite completa corresponde a la CI de la PR, nunca a una \
+                 ejecución local. Para un cambio en Rust, el gate de lint es EXACTAMENTE `cargo fmt \
+                 --check` y `cargo clippy --all-targets -- -D warnings` (el gate de la CI: `--lib`, \
+                 `--lib --tests` o una salida filtrada no analizan `tests/`); reporta el código de \
+                 salida de cada uno en la evidencia de su entrada `tests`.",
+                "默认验证为 fmt + clippy + 针对性的 lib 测试（`cargo test --lib <过滤条件>`）：完整\
+                 测试套件由 PR 的 CI 负责，绝不在本地运行。对于 Rust 改动，lint 检查严格为 \
+                 `cargo fmt --check` 和 `cargo clippy --all-targets -- -D warnings`（即 CI 的检查：\
+                 `--lib`、`--lib --tests` 或过滤后的输出都不会检查 `tests/`）；请在每条 `tests` \
+                 条目的证据中报告各自的退出码。",
+            )
+        } else {
+            lang.pick(
+                "Les validations par défaut sont le formateur, le linter et les tests ciblés propres \
+                 au projet (voir les conventions du projet) : la suite complète appartient à la CI de \
+                 la PR, jamais à un run local. Reportez chaque commande lancée et son code de sortie \
+                 dans la preuve de son entrée `tests`.",
+                "The default validations are the project's own formatter, linter and targeted tests \
+                 (see the project conventions): the full suite is owned by the PR's CI, never by a \
+                 local run. Report each command you ran and its exit code in the evidence of its \
+                 `tests` entry.",
+                "Las validaciones por defecto son el formateador, el linter y las pruebas específicas \
+                 propios del proyecto (consulta las convenciones del proyecto): la suite completa \
+                 corresponde a la CI de la PR, nunca a una ejecución local. Reporta cada comando que \
+                 ejecutes y su código de salida en la evidencia de su entrada `tests`.",
+                "默认验证为项目自己的格式化工具、linter 和针对性测试（参见项目约定）：完整测试套件由 \
+                 PR 的 CI 负责，绝不在本地运行。请在对应 `tests` 条目的证据中报告您运行的每条命令及其\
+                 退出码。",
+            )
+        };
+        lang.pick(
+            format!(
+                "Lancez les tests **ciblés** qui couvrent votre changement et reportez chaque résultat \
+             (`pass`/`fail`/`skipped` + preuve non vide) dans `tests`. Un `pass` sans \
+             commande ou sortie vérifiable est refusé.\n\
+             {gate} Les validations longues persistées par le principal sont \
+             jouées par Kronn à l'intégration, après la revue : ne les rejouez pas en entier. \
+             L'outil shell coupe une commande au plafond par commande de Settings > Workers \
+             (60 min par défaut). Un build à froid du profil de test peut durer de nombreuses \
+             minutes : lancez-le au premier plan en passant à l'outil Bash un `timeout` explicite \
+             jusqu'à ce plafond, ne l'interrompez jamais et ne le relancez pas en boucle. Ne \
+             terminez jamais votre tour pendant qu'une commande tourne en arrière-plan et n'en lancez \
+             jamais une pour l'attendre plus tard : votre processus s'arrête dès que vous rendez la \
+             main, emporte le build, et l'exécution finit sans livraison ; si vous devez mettre une \
+             commande en arrière-plan, attendez sa fin dans le même tour. Enchaînez dans le même \
+             tour : tests ciblés, commit, puis `task_exec_deliver`."
+            ),
+            format!(
+                "Run the **targeted** tests that cover your change and report each result \
+             (`pass`/`fail`/`skipped` + non-empty evidence) in `tests`. A `pass` without a \
+             verifiable command or output is refused.\n\
+             {gate} The long \
+             validations persisted by the principal are run by Kronn at integration, after the \
+             review: do not replay them in full. The shell tool \
+             cuts a command at the per-command cap of Settings > Workers (60 min by default). A cold \
+             test-profile build can take many minutes: run it in the foreground and pass the Bash \
+             tool an explicit `timeout` up to that cap, never cut it short and never restart it in \
+             a loop. Never end your turn while a command runs in the background, and never start \
+             one to wait for it later: your process ends as soon as you hand the turn back, takes \
+             the build with it, and the execution ends without a delivery; if you must background \
+             a command, wait for it in the same turn. Chain it all in the same turn: targeted \
+             tests, commit, then `task_exec_deliver`."
+            ),
+            format!(
+                "Ejecuta las pruebas **específicas** que cubren tu cambio y reporta cada resultado \
+                 (`pass`/`fail`/`skipped` + evidencia no vacía) en `tests`. Un `pass` sin un comando \
+                 o una salida verificable se rechaza.\n\
+                 {gate} Las validaciones largas que el principal ha persistido las ejecuta Kronn en \
+                 la integración, después de la revisión: no las vuelvas a ejecutar completas. La \
+                 herramienta de shell corta un comando al alcanzar el límite por comando de \
+                 Ajustes > Workers (60 min por defecto). Un build en frío del perfil de pruebas \
+                 puede tardar muchos minutos: ejecútalo en primer plano y pasa a la herramienta \
+                 Bash un `timeout` explícito de hasta ese límite; nunca lo interrumpas ni lo \
+                 relances en bucle. Nunca termines tu turno mientras un comando se ejecuta en \
+                 segundo plano, y nunca lances uno para esperarlo más tarde: tu proceso termina en \
+                 cuanto devuelves el turno, se lleva el build consigo y la ejecución termina sin \
+                 entrega; si tienes que poner un comando en segundo plano, espéralo en el mismo \
+                 turno. Encadénalo todo en el mismo turno: pruebas específicas, commit y luego \
+                 `task_exec_deliver`."
+            ),
+            format!(
+                "运行覆盖您改动的**针对性**测试，并在 `tests` 中报告每个结果（`pass`/`fail`/`skipped` \
+                 + 非空证据）。没有可验证命令或输出的 `pass` 会被拒绝。\n\
+                 {gate}主代理持久化的长时间验证由 Kronn 在审查之后的集成阶段运行：不要完整重跑它们。\
+                 shell 工具会在“设置 > Workers”中的单条命令上限（默认 60 分钟）处截断命令。测试配置的\
+                 冷构建可能需要很多分钟：请在前台运行它，并给 Bash 工具传入不超过该上限的显式 \
+                 `timeout`，绝不要提前中断它，也不要循环重启它。绝不要在命令仍在后台运行时结束您的\
+                 轮次，也绝不要启动一个命令留待稍后等待：一旦您交还轮次，您的进程就会结束，构建也随之\
+                 终止，执行会在没有交付的情况下结束；如果必须把命令放到后台，请在同一轮次内等待它完成。\
+                 在同一轮次内依次完成：针对性测试、提交，然后 `task_exec_deliver`。"
+            ),
         )
     } else {
-        "Vous n'avez pas de shell : n'affirmez jamais avoir exécuté `cargo`, `pnpm`, `make` \
-         ou une autre commande. Vous pouvez écrire les tests nécessaires, puis reportez les \
-         commandes que le principal doit exécuter avec `status: skipped` et une raison \
-         non vide. Le principal exécutera ces validations avant l'approbation et joindra \
-         sa preuve au `ReviewDecision`."
-            .to_string()
+        lang.pick(
+            "Vous n'avez pas de shell : n'affirmez jamais avoir exécuté `cargo`, `pnpm`, `make` \
+             ou une autre commande. Vous pouvez écrire les tests nécessaires, puis reportez les \
+             commandes que le principal doit exécuter avec `status: skipped` et une raison \
+             non vide. Le principal exécutera ces validations avant l'approbation et joindra \
+             sa preuve au `ReviewDecision`.",
+            "You have no shell: never claim to have run `cargo`, `pnpm`, `make` or any other \
+             command. You may write the tests that are needed, then report the commands the \
+             principal must run with `status: skipped` and a non-empty reason. The principal will \
+             run these validations before approval and attach its evidence to the \
+             `ReviewDecision`.",
+            "No tienes shell: nunca afirmes haber ejecutado `cargo`, `pnpm`, `make` ni ningún \
+             otro comando. Puedes escribir las pruebas necesarias y luego reportar los comandos \
+             que el principal debe ejecutar con `status: skipped` y un motivo no vacío. El \
+             principal ejecutará estas validaciones antes de la aprobación y adjuntará su \
+             evidencia al `ReviewDecision`.",
+            "您没有 shell：绝不要声称运行过 `cargo`、`pnpm`、`make` 或任何其他命令。您可以编写所需\
+             的测试，然后用 `status: skipped` 和非空原因报告主代理必须运行的命令。主代理会在批准前\
+             运行这些验证，并将其证据附加到 `ReviewDecision` 中。",
+        )
+        .to_string()
     };
-    let french_scope = match worker_scope {
+    let commit_hint = if mediated_host_commit {
+        lang.pick(
+            "Ne lancez pas `git commit` dans le shell : appelez `task_exec_commit` avec \
+             uniquement les fichiers explicites et le message. Kronn possède seul \
+             l'accès Git administratif.",
+            "Do not run `git commit` in the shell: call `task_exec_commit` with only \
+             the explicit files and the message. Kronn alone owns administrative Git \
+             access.",
+            "No ejecutes `git commit` en el shell: llama a `task_exec_commit` solo con los \
+             archivos explícitos y el mensaje. Solo Kronn tiene el acceso administrativo a Git.",
+            "不要在 shell 中运行 `git commit`：请只用明确列出的文件和提交信息调用 \
+             `task_exec_commit`。只有 Kronn 拥有 Git 的管理权限。",
+        )
+        .to_string()
+    } else {
+        lang.pick(
+            format!("Créez un commit propre avec `{commit_cmd}` avant la livraison."),
+            format!("Create a clean commit with `{commit_cmd}` before delivery."),
+            format!("Crea un commit limpio con `{commit_cmd}` antes de la entrega."),
+            format!("交付前请用 `{commit_cmd}` 创建一个干净的提交。"),
+        )
+    };
+    let (method, first_action, mechanical_scope) = match worker_scope {
         Some(TaskWorkerScope::PrelocalizedEdit {
             path,
             start_line,
             end_line,
         }) => (
-            format!(
-                "Cette exécution est mécaniquement prélocalisée. Kronn expose d'abord un seul \
-                 `read_file` contraint à la fenêtre gelée autour de `{path}:{start_line}-{end_line}`, \
-                 puis retire définitivement les outils de lecture et expose uniquement `edit_lines` \
-                 sur cette même plage. Ne cherchez pas ailleurs, ne relisez pas, et ne changez ni le \
-                 fichier ni la plage. Si la fenêtre ne suffit pas à produire \
-                 une édition sûre, indiquez le blocker exact : Kronn rendra la main au principal. \
-                 Après une édition acceptée, committez puis livrez."
-            ),
-            "Premier appel : utilisez l'unique `read_file` déclaré avec ses arguments déjà \
-             contraints. Au tour suivant, appelez immédiatement l'unique `edit_lines` déclaré \
-             avec le `content_sha256` frais reçu."
-                .to_string(),
-            format!(
-                "## Cible mécanique prélocalisée\n- Fichier : `{path}`\n- Plage inclusive : \
-                 `{start_line}..={end_line}`\n- La cible est persistée et ne peut pas être \
-                 élargie par le worker ; le hash vient de la lecture réelle du worktree.\n\n"
-            ),
-        ),
-        Some(TaskWorkerScope::PrelocalizedInsertAfter { path, anchor_line }) => (
-            format!(
-                "Cette exécution est mécaniquement prélocalisée pour une insertion. Kronn expose \
-                 d'abord un seul `read_file` contraint à la fenêtre gelée autour de \
-                 `{path}:{anchor_line}`, puis retire définitivement les outils de lecture et \
-                 expose uniquement `insert_after_line` sur cette ancre. Ne cherchez pas ailleurs, \
-                 ne relisez pas et ne changez ni le fichier ni l'ancre. L'outil préserve \
-                 mécaniquement la ligne d'ancre : fournissez uniquement le texte à ajouter. Si la \
-                 fenêtre ne suffit pas à produire une insertion sûre, indiquez le blocker exact. \
-                 Après une insertion acceptée, committez puis livrez."
-            ),
-            "Premier appel : utilisez l'unique `read_file` déclaré avec ses arguments déjà \
-             contraints. Au tour suivant, appelez immédiatement l'unique `insert_after_line` \
-             déclaré avec le `content_sha256` frais reçu et uniquement le texte à ajouter."
-                .to_string(),
-            format!(
-                "## Cible mécanique prélocalisée\n- Fichier : `{path}`\n- Insertion après \
-                 la ligne d'ancre : `{anchor_line}`\n- La cible est persistée, la ligne d'ancre \
-                 est conservée mécaniquement et le hash vient de la lecture réelle du worktree.\n\n"
-            ),
-        ),
-        None if can_run_shell => (
-            format!(
-                "Utilisez les outils natifs de votre CLI (recherche, lecture ciblée, édition et shell). \
-                 Cherchez d'abord le symbole cité dans l'objectif, lisez seulement la région utile, \
-                 puis éditez dès que vous savez quoi changer. Exécutez les tests ciblés (section Tests). {}",
-                if mediated_host_commit {
-                    "Ne lancez pas `git commit` dans le shell : appelez `task_exec_commit` avec \
-                     uniquement les fichiers explicites et le message. Kronn possède seul \
-                     l'accès Git administratif."
-                } else {
-                    &fr_clean_commit
-                }
-            ),
-            "Cherchez le symbole cité dans l'objectif avec les outils natifs de votre CLI, \
-             lisez uniquement la région trouvée, puis implémentez."
-                .to_string(),
-            String::new(),
-        ),
-        None => (
-            "Le chemin le plus court, quelle que soit la taille du fichier : \
-             `search_text` pour trouver l'endroit exact (fichier + ligne), \
-             `read_file` avec `offset` et `limit` pour lire cette seule région, \
-             `edit_lines` avec `start_line`, `end_line` et le `content_sha256` reçu \
-             pour remplacer cette plage sans recopier une ancre, puis `git_commit`, \
-             puis livrez. Si le hash a dérivé, relisez : Kronn refuse la mutation. \
-             Dès que vous savez quoi changer, faites l'édition : relire une région déjà \
-             lue ne produit rien de neuf."
-                .to_string(),
-            "Premier appel : `search_text` sur le symbole cité dans l'objectif. \
-             Puis lisez UNIQUEMENT la région trouvée, et faites l'édition avec \
-             `edit_lines` dès que vous savez quoi changer — lire le fichier en continu, \
-             tranche après tranche, consomme votre tour sans rien produire."
-                .to_string(),
-            String::new(),
-        ),
-    };
-    let (method, first_action, mechanical_scope) = if fr {
-        french_scope
-    } else {
-        match worker_scope {
-            Some(TaskWorkerScope::PrelocalizedEdit {
-                path,
-                start_line,
-                end_line,
-            }) => (
+            lang.pick(
+                format!(
+                    "Cette exécution est mécaniquement prélocalisée. Kronn expose d'abord un seul \
+                     `read_file` contraint à la fenêtre gelée autour de `{path}:{start_line}-{end_line}`, \
+                     puis retire définitivement les outils de lecture et expose uniquement `edit_lines` \
+                     sur cette même plage. Ne cherchez pas ailleurs, ne relisez pas, et ne changez ni le \
+                     fichier ni la plage. Si la fenêtre ne suffit pas à produire \
+                     une édition sûre, indiquez le blocker exact : Kronn rendra la main au principal. \
+                     Après une édition acceptée, committez puis livrez."
+                ),
                 format!(
                     "This execution is mechanically prelocalized. Kronn first exposes a single \
                      `read_file` constrained to the frozen window around `{path}:{start_line}-{end_line}`, \
@@ -17443,17 +18072,72 @@ pub fn worker_brief_markdown_in(
                      a safe edit, state the exact blocker: Kronn will hand control back to the \
                      principal. After an accepted edit, commit then deliver."
                 ),
+                format!(
+                    "Esta ejecución está prelocalizada mecánicamente. Kronn expone primero un único \
+                     `read_file` restringido a la ventana congelada alrededor de \
+                     `{path}:{start_line}-{end_line}`, luego retira definitivamente las herramientas \
+                     de lectura y expone solo `edit_lines` sobre ese mismo rango. No busques en otro \
+                     sitio, no vuelvas a leer y no cambies ni el archivo ni el rango. Si la ventana no \
+                     basta para producir una edición segura, indica el bloqueo exacto: Kronn devolverá \
+                     el control al principal. Tras una edición aceptada, haz commit y luego entrega."
+                ),
+                format!(
+                    "此执行已被机械地预定位。Kronn 先提供一个仅限于 `{path}:{start_line}-{end_line}` \
+                     周围冻结窗口的 `read_file`，然后永久移除读取工具，只在同一范围上提供 \
+                     `edit_lines`。不要在别处搜索，不要重新读取，也不要更改文件或范围。如果窗口不足以\
+                     做出安全的编辑，请说明确切的阻塞点：Kronn 会把控制权交还给主代理。编辑被接受后，\
+                     先提交再交付。"
+                ),
+            ),
+            lang.pick(
+                "Premier appel : utilisez l'unique `read_file` déclaré avec ses arguments déjà \
+                 contraints. Au tour suivant, appelez immédiatement l'unique `edit_lines` déclaré \
+                 avec le `content_sha256` frais reçu.",
                 "First call: use the single declared `read_file` with its already constrained \
                  arguments. On the next turn, immediately call the single declared `edit_lines` \
-                 with the fresh `content_sha256` received."
-                    .to_string(),
+                 with the fresh `content_sha256` received.",
+                "Primera llamada: usa el único `read_file` declarado con sus argumentos ya \
+                 restringidos. En el turno siguiente, llama de inmediato al único `edit_lines` \
+                 declarado con el `content_sha256` recién recibido.",
+                "第一次调用：使用唯一声明的 `read_file`，其参数已受约束。下一轮立即用刚收到的 \
+                 `content_sha256` 调用唯一声明的 `edit_lines`。",
+            )
+            .to_string(),
+            lang.pick(
+                format!(
+                    "## Cible mécanique prélocalisée\n- Fichier : `{path}`\n- Plage inclusive : \
+                     `{start_line}..={end_line}`\n- La cible est persistée et ne peut pas être \
+                     élargie par le worker ; le hash vient de la lecture réelle du worktree.\n\n"
+                ),
                 format!(
                     "## Prelocalized mechanical target\n- File: `{path}`\n- Inclusive range: \
                      `{start_line}..={end_line}`\n- The target is persisted and cannot be \
                      widened by the worker; the hash comes from the real read of the worktree.\n\n"
                 ),
+                format!(
+                    "## Destino mecánico prelocalizado\n- Archivo: `{path}`\n- Rango inclusivo: \
+                     `{start_line}..={end_line}`\n- El destino está persistido y el worker no puede \
+                     ampliarlo; el hash procede de la lectura real del worktree.\n\n"
+                ),
+                format!(
+                    "## 预定位的机械修改位置\n- 文件：`{path}`\n- 闭区间范围：\
+                     `{start_line}..={end_line}`\n- 修改位置已持久化，worker 无法扩大它；哈希来自对\
+                     工作树的真实读取。\n\n"
+                ),
             ),
-            Some(TaskWorkerScope::PrelocalizedInsertAfter { path, anchor_line }) => (
+        ),
+        Some(TaskWorkerScope::PrelocalizedInsertAfter { path, anchor_line }) => (
+            lang.pick(
+                format!(
+                    "Cette exécution est mécaniquement prélocalisée pour une insertion. Kronn expose \
+                     d'abord un seul `read_file` contraint à la fenêtre gelée autour de \
+                     `{path}:{anchor_line}`, puis retire définitivement les outils de lecture et \
+                     expose uniquement `insert_after_line` sur cette ancre. Ne cherchez pas ailleurs, \
+                     ne relisez pas et ne changez ni le fichier ni l'ancre. L'outil préserve \
+                     mécaniquement la ligne d'ancre : fournissez uniquement le texte à ajouter. Si la \
+                     fenêtre ne suffit pas à produire une insertion sûre, indiquez le blocker exact. \
+                     Après une insertion acceptée, committez puis livrez."
+                ),
                 format!(
                     "This execution is mechanically prelocalized for an insertion. Kronn first \
                      exposes a single `read_file` constrained to the frozen window around \
@@ -17464,38 +18148,112 @@ pub fn worker_brief_markdown_in(
                      window is not enough to produce a safe insertion, state the exact blocker. \
                      After an accepted insertion, commit then deliver."
                 ),
+                format!(
+                    "Esta ejecución está prelocalizada mecánicamente para una inserción. Kronn expone \
+                     primero un único `read_file` restringido a la ventana congelada alrededor de \
+                     `{path}:{anchor_line}`, luego retira definitivamente las herramientas de lectura \
+                     y expone solo `insert_after_line` sobre esa ancla. No busques en otro sitio, no \
+                     vuelvas a leer y no cambies ni el archivo ni el ancla. La herramienta conserva \
+                     mecánicamente la línea de anclaje: proporciona solo el texto que añadir. Si la \
+                     ventana no basta para producir una inserción segura, indica el bloqueo exacto. \
+                     Tras una inserción aceptada, haz commit y luego entrega."
+                ),
+                format!(
+                    "此执行已被机械地预定位，用于一次插入。Kronn 先提供一个仅限于 \
+                     `{path}:{anchor_line}` 周围冻结窗口的 `read_file`，然后永久移除读取工具，只在该\
+                     锚点上提供 `insert_after_line`。不要在别处搜索，不要重新读取，也不要更改文件或\
+                     锚点。该工具会机械地保留锚点行：只需提供要添加的文本。如果窗口不足以做出安全的\
+                     插入，请说明确切的阻塞点。插入被接受后，先提交再交付。"
+                ),
+            ),
+            lang.pick(
+                "Premier appel : utilisez l'unique `read_file` déclaré avec ses arguments déjà \
+                 contraints. Au tour suivant, appelez immédiatement l'unique `insert_after_line` \
+                 déclaré avec le `content_sha256` frais reçu et uniquement le texte à ajouter.",
                 "First call: use the single declared `read_file` with its already constrained \
                  arguments. On the next turn, immediately call the single declared \
                  `insert_after_line` with the fresh `content_sha256` received and only the text \
-                 to add."
-                    .to_string(),
+                 to add.",
+                "Primera llamada: usa el único `read_file` declarado con sus argumentos ya \
+                 restringidos. En el turno siguiente, llama de inmediato al único \
+                 `insert_after_line` declarado con el `content_sha256` recién recibido y solo el \
+                 texto que añadir.",
+                "第一次调用：使用唯一声明的 `read_file`，其参数已受约束。下一轮立即用刚收到的 \
+                 `content_sha256` 和要添加的文本（仅此而已）调用唯一声明的 `insert_after_line`。",
+            )
+            .to_string(),
+            lang.pick(
+                format!(
+                    "## Cible mécanique prélocalisée\n- Fichier : `{path}`\n- Insertion après \
+                     la ligne d'ancre : `{anchor_line}`\n- La cible est persistée, la ligne d'ancre \
+                     est conservée mécaniquement et le hash vient de la lecture réelle du worktree.\n\n"
+                ),
                 format!(
                     "## Prelocalized mechanical target\n- File: `{path}`\n- Insertion after \
                      the anchor line: `{anchor_line}`\n- The target is persisted, the anchor line \
                      is preserved mechanically and the hash comes from the real read of the \
                      worktree.\n\n"
                 ),
+                format!(
+                    "## Destino mecánico prelocalizado\n- Archivo: `{path}`\n- Inserción después de \
+                     la línea de anclaje: `{anchor_line}`\n- El destino está persistido, la línea de \
+                     anclaje se conserva mecánicamente y el hash procede de la lectura real del \
+                     worktree.\n\n"
+                ),
+                format!(
+                    "## 预定位的机械修改位置\n- 文件：`{path}`\n- 在锚点行之后插入：\
+                     `{anchor_line}`\n- 修改位置已持久化，锚点行会被机械地保留，哈希来自对工作树的\
+                     真实读取。\n\n"
+                ),
             ),
-            None if can_run_shell => (
+        ),
+        None if can_run_shell => (
+            lang.pick(
+                format!(
+                    "Utilisez les outils natifs de votre CLI (recherche, lecture ciblée, édition et shell). \
+                     Cherchez d'abord le symbole cité dans l'objectif, lisez seulement la région utile, \
+                     puis éditez dès que vous savez quoi changer. Exécutez les tests ciblés (section Tests). {commit_hint}"
+                ),
                 format!(
                     "Use your CLI's native tools (search, targeted reading, editing and shell). \
                      First search for the symbol cited in the objective, read only the useful \
                      region, then edit as soon as you know what to change. Run the targeted tests \
-                     (Tests section). {}",
-                    if mediated_host_commit {
-                        "Do not run `git commit` in the shell: call `task_exec_commit` with only \
-                         the explicit files and the message. Kronn alone owns administrative Git \
-                         access."
-                    } else {
-                        &en_clean_commit
-                    }
+                     (Tests section). {commit_hint}"
                 ),
-                "Search for the symbol cited in the objective with your CLI's native tools, \
-                 read only the region found, then implement."
-                    .to_string(),
-                String::new(),
+                format!(
+                    "Usa las herramientas nativas de tu CLI (búsqueda, lectura específica, edición y \
+                     shell). Busca primero el símbolo citado en el objetivo, lee solo la región útil y \
+                     luego edita en cuanto sepas qué cambiar. Ejecuta las pruebas específicas (sección \
+                     Pruebas). {commit_hint}"
+                ),
+                format!(
+                    "使用您 CLI 的原生工具（搜索、定向阅读、编辑和 shell）。先搜索目标中提到的符号，只\
+                     读取有用的区域，一旦知道要改什么就立即编辑。运行针对性测试（见“测试”部分）。\
+                     {commit_hint}"
+                ),
             ),
-            None => (
+            lang.pick(
+                "Cherchez le symbole cité dans l'objectif avec les outils natifs de votre CLI, \
+                 lisez uniquement la région trouvée, puis implémentez.",
+                "Search for the symbol cited in the objective with your CLI's native tools, \
+                 read only the region found, then implement.",
+                "Busca el símbolo citado en el objetivo con las herramientas nativas de tu CLI, \
+                 lee solo la región encontrada y luego implementa.",
+                "用您 CLI 的原生工具搜索目标中提到的符号，只读取找到的区域，然后实现。",
+            )
+            .to_string(),
+            String::new(),
+        ),
+        None => (
+            lang.pick(
+                "Le chemin le plus court, quelle que soit la taille du fichier : \
+                 `search_text` pour trouver l'endroit exact (fichier + ligne), \
+                 `read_file` avec `offset` et `limit` pour lire cette seule région, \
+                 `edit_lines` avec `start_line`, `end_line` et le `content_sha256` reçu \
+                 pour remplacer cette plage sans recopier une ancre, puis `git_commit`, \
+                 puis livrez. Si le hash a dérivé, relisez : Kronn refuse la mutation. \
+                 Dès que vous savez quoi changer, faites l'édition : relire une région déjà \
+                 lue ne produit rien de neuf.",
                 "The shortest path, whatever the size of the file: \
                  `search_text` to find the exact spot (file + line), \
                  `read_file` with `offset` and `limit` to read that region only, \
@@ -17503,94 +18261,184 @@ pub fn worker_brief_markdown_in(
                  to replace that range without copying an anchor, then `git_commit`, \
                  then deliver. If the hash drifted, re-read: Kronn refuses the mutation. \
                  As soon as you know what to change, make the edit: re-reading a region \
-                 already read produces nothing new."
-                    .to_string(),
+                 already read produces nothing new.",
+                "El camino más corto, sea cual sea el tamaño del archivo: `search_text` para \
+                 encontrar el lugar exacto (archivo + línea), `read_file` con `offset` y `limit` \
+                 para leer solo esa región, `edit_lines` con `start_line`, `end_line` y el \
+                 `content_sha256` recibido para reemplazar ese rango sin copiar un ancla, luego \
+                 `git_commit` y después entrega. Si el hash ha cambiado, vuelve a leer: Kronn \
+                 rechaza la mutación. En cuanto sepas qué cambiar, haz la edición: volver a leer \
+                 una región ya leída no aporta nada nuevo.",
+                "无论文件多大，最短路径都是：用 `search_text` 找到确切位置（文件 + 行），用带 \
+                 `offset` 和 `limit` 的 `read_file` 只读取该区域，用带 `start_line`、`end_line` 和\
+                 收到的 `content_sha256` 的 `edit_lines` 替换该范围而无需复制锚点，然后 \
+                 `git_commit`，再交付。如果哈希已变化，请重新读取：Kronn 会拒绝该修改。一旦知道要\
+                 改什么就进行编辑：重新读取已读过的区域不会带来任何新内容。",
+            )
+            .to_string(),
+            lang.pick(
+                "Premier appel : `search_text` sur le symbole cité dans l'objectif. \
+                 Puis lisez UNIQUEMENT la région trouvée, et faites l'édition avec \
+                 `edit_lines` dès que vous savez quoi changer — lire le fichier en continu, \
+                 tranche après tranche, consomme votre tour sans rien produire.",
                 "First call: `search_text` on the symbol cited in the objective. \
                  Then read ONLY the region found, and make the edit with \
                  `edit_lines` as soon as you know what to change — reading the file \
-                 continuously, slice after slice, burns your turn without producing anything."
-                    .to_string(),
-                String::new(),
+                 continuously, slice after slice, burns your turn without producing anything.",
+                "Primera llamada: `search_text` sobre el símbolo citado en el objetivo. Luego \
+                 lee SOLO la región encontrada y haz la edición con `edit_lines` en cuanto sepas \
+                 qué cambiar — leer el archivo de forma continua, fragmento tras fragmento, \
+                 consume tu turno sin producir nada.",
+                "第一次调用：对目标中提到的符号执行 `search_text`。然后**只**读取找到的区域，一旦\
+                 知道要改什么就用 `edit_lines` 进行编辑 — 一段接一段地连续读取文件只会耗尽您的轮次\
+                 而毫无产出。",
+            )
+            .to_string(),
+            String::new(),
+        ),
+    };
+    let delivery_format = if !native_delivery_projection {
+        lang.pick(
+            format!(
+                "Champs requis :\n\
+                 - `version` : `\"1\"`\n\
+                 - `task_ref` : `{task_reference}`\n\
+                 - `head_sha` : le HEAD exact livré (SHA du dernier commit de la branche)\n\
+                 - `files_touched` : liste de `{{ path, kind: added|modified|deleted }}`\n\
+                 - `tests` : liste de `{{ name, status: pass|fail|skipped, evidence }}`\n\
+                 - `dod_status` : un `{{ dod_id, met, evidence }}` par item de la DoD\n\
+                 - `docs`, `migrations`, `risks`, `limitations` : listes (mettez `[]` explicitement si sans objet)\n\
+                 - `summary` : résumé court des changements"
             ),
-        }
-    };
-    let delivery_format = if !native_delivery_projection && !fr {
-        format!(
-            "Required fields:\n\
-             - `version`: `\"1\"`\n\
-             - `task_ref`: `{task_reference}`\n\
-             - `head_sha`: the exact HEAD delivered (SHA of the branch's last commit)\n\
-             - `files_touched`: list of `{{ path, kind: added|modified|deleted }}`\n\
-             - `tests`: list of `{{ name, status: pass|fail|skipped, evidence }}`\n\
-             - `dod_status`: one `{{ dod_id, met, evidence }}` per DoD item\n\
-             - `docs`, `migrations`, `risks`, `limitations`: lists (put `[]` explicitly if not applicable)\n\
-             - `summary`: short summary of the changes"
+            format!(
+                "Required fields:\n\
+                 - `version`: `\"1\"`\n\
+                 - `task_ref`: `{task_reference}`\n\
+                 - `head_sha`: the exact HEAD delivered (SHA of the branch's last commit)\n\
+                 - `files_touched`: list of `{{ path, kind: added|modified|deleted }}`\n\
+                 - `tests`: list of `{{ name, status: pass|fail|skipped, evidence }}`\n\
+                 - `dod_status`: one `{{ dod_id, met, evidence }}` per DoD item\n\
+                 - `docs`, `migrations`, `risks`, `limitations`: lists (put `[]` explicitly if not applicable)\n\
+                 - `summary`: short summary of the changes"
+            ),
+            format!(
+                "Campos obligatorios:\n\
+                 - `version`: `\"1\"`\n\
+                 - `task_ref`: `{task_reference}`\n\
+                 - `head_sha`: el HEAD exacto entregado (SHA del último commit de la rama)\n\
+                 - `files_touched`: lista de `{{ path, kind: added|modified|deleted }}`\n\
+                 - `tests`: lista de `{{ name, status: pass|fail|skipped, evidence }}`\n\
+                 - `dod_status`: un `{{ dod_id, met, evidence }}` por elemento de la DoD\n\
+                 - `docs`, `migrations`, `risks`, `limitations`: listas (pon `[]` explícitamente \
+                 si no aplica)\n\
+                 - `summary`: resumen breve de los cambios"
+            ),
+            format!(
+                "必填字段：\n\
+                 - `version`：`\"1\"`\n\
+                 - `task_ref`：`{task_reference}`\n\
+                 - `head_sha`：交付的确切 HEAD（分支最后一个提交的 SHA）\n\
+                 - `files_touched`：`{{ path, kind: added|modified|deleted }}` 的列表\n\
+                 - `tests`：`{{ name, status: pass|fail|skipped, evidence }}` 的列表\n\
+                 - `dod_status`：每个 DoD 项一个 `{{ dod_id, met, evidence }}`\n\
+                 - `docs`、`migrations`、`risks`、`limitations`：列表（不适用时请显式写 `[]`）\n\
+                 - `summary`：改动的简短摘要"
+            ),
         )
-    } else if !fr {
-        "You provide only the following semantic assertions:\n\
-         - `tests`: list of `{ name, status: pass|fail|skipped, evidence }`\n\
-         - `dod_status`: exactly one `{ met, evidence }` per DoD item, in the order above\n\
-         - `docs`, `migrations`, `risks`, `limitations`: lists (put `[]` explicitly if not applicable)\n\
-         - `summary`: short summary of the changes\n\
-         - `tests_executed`: `{ executed: bool, which: [commands] }` — mandatory; \
-           `{ executed: false, which: [] }` if no test actually ran\n\
-         Do not invent or copy any UUID, SHA or inventory: after authorization, Kronn itself injects `version`, `task_ref`, `head_sha`, `files_touched` and each `dod_id` from the task and the exact worktree."
-            .to_string()
-    } else if !native_delivery_projection {
-        format!(
-            "Champs requis :\n\
-             - `version` : `\"1\"`\n\
-             - `task_ref` : `{task_reference}`\n\
-             - `head_sha` : le HEAD exact livré (SHA du dernier commit de la branche)\n\
-             - `files_touched` : liste de `{{ path, kind: added|modified|deleted }}`\n\
-             - `tests` : liste de `{{ name, status: pass|fail|skipped, evidence }}`\n\
-             - `dod_status` : un `{{ dod_id, met, evidence }}` par item de la DoD\n\
+    } else {
+        lang.pick(
+            "Vous fournissez uniquement les assertions sémantiques suivantes :\n\
+             - `tests` : liste de `{ name, status: pass|fail|skipped, evidence }`\n\
+             - `dod_status` : exactement un `{ met, evidence }` par item de la DoD, dans l'ordre ci-dessus\n\
              - `docs`, `migrations`, `risks`, `limitations` : listes (mettez `[]` explicitement si sans objet)\n\
-             - `summary` : résumé court des changements"
+             - `summary` : résumé court des changements\n\
+             - `tests_executed` : `{ executed: bool, which: [commandes] }` — obligatoire ; \
+               `{ executed: false, which: [] }` si aucun test n'a réellement tourné\n\
+             N'inventez et ne recopiez aucun UUID, SHA ou inventaire : après autorisation, Kronn injecte lui-même `version`, `task_ref`, `head_sha`, `files_touched` et chaque `dod_id` depuis la tâche et le worktree exact.",
+            "You provide only the following semantic assertions:\n\
+             - `tests`: list of `{ name, status: pass|fail|skipped, evidence }`\n\
+             - `dod_status`: exactly one `{ met, evidence }` per DoD item, in the order above\n\
+             - `docs`, `migrations`, `risks`, `limitations`: lists (put `[]` explicitly if not applicable)\n\
+             - `summary`: short summary of the changes\n\
+             - `tests_executed`: `{ executed: bool, which: [commands] }` — mandatory; \
+               `{ executed: false, which: [] }` if no test actually ran\n\
+             Do not invent or copy any UUID, SHA or inventory: after authorization, Kronn itself injects `version`, `task_ref`, `head_sha`, `files_touched` and each `dod_id` from the task and the exact worktree.",
+            "Solo proporcionas las siguientes aserciones semánticas:\n\
+             - `tests`: lista de `{ name, status: pass|fail|skipped, evidence }`\n\
+             - `dod_status`: exactamente un `{ met, evidence }` por elemento de la DoD, en el \
+               orden de arriba\n\
+             - `docs`, `migrations`, `risks`, `limitations`: listas (pon `[]` explícitamente si \
+               no aplica)\n\
+             - `summary`: resumen breve de los cambios\n\
+             - `tests_executed`: `{ executed: bool, which: [comandos] }` — obligatorio; \
+               `{ executed: false, which: [] }` si no se ejecutó realmente ninguna prueba\n\
+             No inventes ni copies ningún UUID, SHA o inventario: tras la autorización, el propio \
+             Kronn inyecta `version`, `task_ref`, `head_sha`, `files_touched` y cada `dod_id` a \
+             partir de la tarea y del worktree exacto.",
+            "您只需提供以下语义断言：\n\
+             - `tests`：`{ name, status: pass|fail|skipped, evidence }` 的列表\n\
+             - `dod_status`：每个 DoD 项恰好一个 `{ met, evidence }`，按上面的顺序排列\n\
+             - `docs`、`migrations`、`risks`、`limitations`：列表（不适用时请显式写 `[]`）\n\
+             - `summary`：改动的简短摘要\n\
+             - `tests_executed`：`{ executed: bool, which: [命令] }` — 必填；如果没有真正运行任何\
+               测试，则为 `{ executed: false, which: [] }`\n\
+             不要编造或复制任何 UUID、SHA 或清单：获得授权后，Kronn 会根据任务和确切的工作树自行注入 \
+             `version`、`task_ref`、`head_sha`、`files_touched` 以及每个 `dod_id`。",
         )
-    } else {
-        "Vous fournissez uniquement les assertions sémantiques suivantes :\n\
-         - `tests` : liste de `{ name, status: pass|fail|skipped, evidence }`\n\
-         - `dod_status` : exactement un `{ met, evidence }` par item de la DoD, dans l'ordre ci-dessus\n\
-         - `docs`, `migrations`, `risks`, `limitations` : listes (mettez `[]` explicitement si sans objet)\n\
-         - `summary` : résumé court des changements\n\
-         - `tests_executed` : `{ executed: bool, which: [commandes] }` — obligatoire ; \
-           `{ executed: false, which: [] }` si aucun test n'a réellement tourné\n\
-         N'inventez et ne recopiez aucun UUID, SHA ou inventaire : après autorisation, Kronn injecte lui-même `version`, `task_ref`, `head_sha`, `files_touched` et chaque `dod_id` depuis la tâche et le worktree exact."
-            .to_string()
+        .to_string()
     };
-    let commit_boundary = if !fr && mediated_host_commit {
-        "Before delivery, call `task_exec_commit` with only the relative paths actually \
-         modified and a concise message. Do not use `git commit` in the shell: the shared \
-         objects and refs are deliberately outside your sandbox."
-            .to_string()
-    } else if !fr && can_run_shell {
-        format!(
-            "Create a clean commit in this worktree before delivery, with `{commit_cmd}`: \
-             {en_identity}. Never write an identity trailer \
-             (`Signed-off-by`, `Co-Authored-By`…) by hand: Kronn refuses the delivery if a \
-             trailer does not match that identity."
+    let commit_boundary = if mediated_host_commit {
+        lang.pick(
+            "Avant la livraison, appelez `task_exec_commit` avec les seuls chemins relatifs réellement \
+             modifiés et un message concis. N'utilisez pas `git commit` dans le shell : les objets et \
+             refs partagés restent volontairement hors de votre sandbox.",
+            "Before delivery, call `task_exec_commit` with only the relative paths actually \
+             modified and a concise message. Do not use `git commit` in the shell: the shared \
+             objects and refs are deliberately outside your sandbox.",
+            "Antes de la entrega, llama a `task_exec_commit` solo con las rutas relativas \
+             realmente modificadas y un mensaje conciso. No uses `git commit` en el shell: los \
+             objetos y refs compartidos quedan deliberadamente fuera de tu sandbox.",
+            "交付前，请只用实际修改过的相对路径和一条简洁的提交信息调用 `task_exec_commit`。不要在 \
+             shell 中使用 `git commit`：共享的对象和 refs 被有意放在您的沙箱之外。",
         )
-    } else if !fr {
-        "Before delivery, call `git_commit` with only the relative paths actually \
-         modified and a concise message."
-            .to_string()
-    } else if mediated_host_commit {
-        "Avant la livraison, appelez `task_exec_commit` avec les seuls chemins relatifs réellement \
-         modifiés et un message concis. N'utilisez pas `git commit` dans le shell : les objets et \
-         refs partagés restent volontairement hors de votre sandbox."
-            .to_string()
+        .to_string()
     } else if can_run_shell {
-        format!(
-            "Créez un commit propre dans ce worktree avant la livraison, avec `{commit_cmd}` : \
-             {fr_identity}. N'écrivez jamais de trailer d'identité \
-             (`Signed-off-by`, `Co-Authored-By`…) à la main : Kronn refuse la livraison si un \
-             trailer ne correspond pas à cette identité."
+        lang.pick(
+            format!(
+                "Créez un commit propre dans ce worktree avant la livraison, avec `{commit_cmd}` : \
+                 {identity}. N'écrivez jamais de trailer d'identité \
+                 (`Signed-off-by`, `Co-Authored-By`…) à la main : Kronn refuse la livraison si un \
+                 trailer ne correspond pas à cette identité."
+            ),
+            format!(
+                "Create a clean commit in this worktree before delivery, with `{commit_cmd}`: \
+                 {identity}. Never write an identity trailer \
+                 (`Signed-off-by`, `Co-Authored-By`…) by hand: Kronn refuses the delivery if a \
+                 trailer does not match that identity."
+            ),
+            format!(
+                "Crea un commit limpio en este worktree antes de la entrega, con `{commit_cmd}`: \
+                 {identity}. Nunca escribas a mano un trailer de identidad (`Signed-off-by`, \
+                 `Co-Authored-By`…): Kronn rechaza la entrega si un trailer no coincide con esa \
+                 identidad."
+            ),
+            format!(
+                "交付前，请用 `{commit_cmd}` 在此工作树中创建一个干净的提交：{identity}。绝不要手动\
+                 编写身份 trailer（`Signed-off-by`、`Co-Authored-By`…）：如果某个 trailer 与该身份\
+                 不符，Kronn 会拒绝交付。"
+            ),
         )
     } else {
-        "Avant la livraison, appelez `git_commit` avec les seuls chemins relatifs réellement \
-         modifiés et un message concis."
-            .to_string()
+        lang.pick(
+            "Avant la livraison, appelez `git_commit` avec les seuls chemins relatifs réellement \
+             modifiés et un message concis.",
+            "Before delivery, call `git_commit` with only the relative paths actually \
+             modified and a concise message.",
+            "Antes de la entrega, llama a `git_commit` solo con las rutas relativas realmente \
+             modificadas y un mensaje conciso.",
+            "交付前，请只用实际修改过的相对路径和一条简洁的提交信息调用 `git_commit`。",
+        )
+        .to_string()
     };
     // The one merge a worker is allowed: bringing the target branch INTO its own
     // branch when the principal asks. A worker that meets git's refusal of a
@@ -17599,105 +18447,174 @@ pub fn worker_brief_markdown_in(
     // integration (KT-854).
     // KT-1408 — only a spawned CLI worker reads `time_limit` in the results of
     // the mediated tools; a worker that commits itself has neither of them.
-    let time_limit_rule = match (mediated_host_commit, fr) {
-        (false, _) => "",
-        (true, false) => {
-            "- The execution has a time limit. Commit as you go; when it nears, the `time_limit` \
-             in the results of `task_exec_status` and `task_exec_commit` moves to `stage: near`, \
-             then `imminent`, with a `notice` — then commit and deliver at once. Uncommitted \
-             work at the limit is only checkpointed (WIP), never delivered.\n"
-        }
-        (true, true) => {
+    let time_limit_rule = if mediated_host_commit {
+        lang.pick(
             "- L'exécution a une limite de temps. Commitez au fil de l'eau ; quand elle approche, \
              le `time_limit` des résultats de `task_exec_status` et `task_exec_commit` passe à \
              `stage: near`, puis `imminent`, avec un `notice` — commitez et livrez alors sans \
              attendre. Le travail non commité à la limite est seulement sauvegardé (WIP), jamais \
-             livré.\n"
-        }
+             livré.\n",
+            "- The execution has a time limit. Commit as you go; when it nears, the `time_limit` \
+             in the results of `task_exec_status` and `task_exec_commit` moves to `stage: near`, \
+             then `imminent`, with a `notice` — then commit and deliver at once. Uncommitted \
+             work at the limit is only checkpointed (WIP), never delivered.\n",
+            "- La ejecución tiene un límite de tiempo. Haz commit sobre la marcha; cuando se \
+             acerque, el `time_limit` de los resultados de `task_exec_status` y `task_exec_commit` \
+             pasa a `stage: near` y luego a `imminent`, con un `notice` — entonces haz commit y \
+             entrega de inmediato. El trabajo sin commit al llegar al límite solo se guarda como \
+             checkpoint (WIP), nunca se entrega.\n",
+            "- 此执行有时间限制。请边做边提交；当限制临近时，`task_exec_status` 和 \
+             `task_exec_commit` 结果中的 `time_limit` 会变为 `stage: near`，然后变为 `imminent`，\
+             并附带一个 `notice` — 此时请立即提交并交付。到达限制时未提交的工作只会被保存为检查点\
+             （WIP），绝不会被交付。\n",
+        )
+    } else {
+        ""
     };
     // KT-1992 — an empty manifest is refused. Only a worker Kronn launched is
     // parked when its turn ends; a joined CLI session has to say so itself.
-    let empty_delivery_rule = match (fr, native_delivery_projection) {
-        (false, true) => {
-            " If you cannot do the task, do not deliver: a manifest with no commit of your own \
-             (bringing the target branch in, by a merge or a rebase, is not one) and no DoD item \
-             met is refused. End your turn with one paragraph saying what blocks you; Kronn \
-             parks the execution and tells the principal."
-        }
-        (false, false) => {
-            " If you cannot do the task, do not deliver: a manifest with no commit of your own \
-             (bringing the target branch in, by a merge or a rebase, is not one) and no DoD item \
-             met is refused. Tell the principal what blocks you instead."
-        }
-        (true, true) => {
+    let empty_delivery_rule = if native_delivery_projection {
+        lang.pick(
             " Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit de votre part \
              (intégrer la branche cible, par une fusion ou un rebase, n'en est pas un) et sans aucun \
              item de DoD atteint est refusé. Terminez votre tour par un paragraphe qui dit ce \
-             qui vous bloque ; Kronn met l'exécution en attente et prévient le principal."
-        }
-        (true, false) => {
+             qui vous bloque ; Kronn met l'exécution en attente et prévient le principal.",
+            " If you cannot do the task, do not deliver: a manifest with no commit of your own \
+             (bringing the target branch in, by a merge or a rebase, is not one) and no DoD item \
+             met is refused. End your turn with one paragraph saying what blocks you; Kronn \
+             parks the execution and tells the principal.",
+            " Si no puedes hacer la tarea, no entregues: se rechaza un manifiesto sin ningún \
+             commit propio (traer la rama de destino, por un merge o un rebase, no cuenta) y sin \
+             ningún elemento de la DoD cumplido. Termina tu turno con un párrafo que diga qué te \
+             bloquea; Kronn deja la ejecución en espera y avisa al principal.",
+            "如果您无法完成任务，请不要交付：既没有您自己的提交（通过 merge 或 rebase 引入目标分支\
+             不算），也没有满足任何 DoD 项的清单会被拒绝。请在结束轮次时用一段话说明是什么阻塞了您；\
+             Kronn 会挂起该执行并通知主代理。",
+        )
+    } else {
+        lang.pick(
             " Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit de votre part \
              (intégrer la branche cible, par une fusion ou un rebase, n'en est pas un) et sans aucun \
-             item de DoD atteint est refusé. Dites plutôt au principal ce qui vous bloque."
-        }
+             item de DoD atteint est refusé. Dites plutôt au principal ce qui vous bloque.",
+            " If you cannot do the task, do not deliver: a manifest with no commit of your own \
+             (bringing the target branch in, by a merge or a rebase, is not one) and no DoD item \
+             met is refused. Tell the principal what blocks you instead.",
+            " Si no puedes hacer la tarea, no entregues: se rechaza un manifiesto sin ningún \
+             commit propio (traer la rama de destino, por un merge o un rebase, no cuenta) y sin \
+             ningún elemento de la DoD cumplido. En su lugar, dile al principal qué te bloquea.",
+            "如果您无法完成任务，请不要交付：既没有您自己的提交（通过 merge 或 rebase 引入目标分支\
+             不算），也没有满足任何 DoD 项的清单会被拒绝。请改为告诉主代理是什么阻塞了您。",
+        )
     };
     let target_integration = if !can_run_shell {
         String::new()
-    } else if !fr && mediated_host_commit {
-        format!(
-            "## Integrate the target branch\n\
-             When the principal asks you to integrate the target branch into your branch, it is the \
-             only merge allowed (it goes in that direction: target → your branch, never the reverse).\n\
-             1. Run `git merge --no-commit --no-ff <target>` in your worktree.\n\
-             2. In case of a conflict, resolve it in the files.\n\
-             3. Call `task_exec_commit` with the resolved files and a message: Kronn completes \
-                the merge with both parents{en_and_signoff}. Without a conflict, name at least one \
-                file the merge brings in or that you modify.\n\
-             Never delete `.git/MERGE_HEAD` and run neither `git merge --abort` nor `git reset` \
-             to re-commit by hand: a single-parent commit makes the target's files appear as \
-             \"added by both sides\" at integration. If `task_exec_commit` refuses (unresolved \
-             conflicts, foreign indexed path), it changed nothing: fix it then call it again.\n\n"
-        )
-    } else if !fr {
-        format!(
-            "## Integrate the target branch\n\
-             When the principal asks you to integrate the target branch into your branch, it is the \
-             only merge allowed (it goes in that direction: target → your branch, never the reverse).\n\
-             1. Run `{merge_cmd} <target>` in your worktree.\n\
-             2. In case of a conflict, resolve it, `git add` the resolved files, then finish with \
-                `{finish_merge_cmd}` — with no path and no `-m`: git refuses a path-limited \
-                commit during a merge.\n\
-             Never delete `.git/MERGE_HEAD` to re-commit by hand: a single-parent commit makes the \
-             target's files appear as \"added by both sides\" at integration.\n\n"
-        )
     } else if mediated_host_commit {
-        format!(
-            "## Intégrer la branche cible\n\
-             Quand le principal vous demande d'intégrer la branche cible dans votre branche, c'est le \
-             seul merge permis (il va dans ce sens : cible → votre branche, jamais l'inverse).\n\
-             1. Lancez `git merge --no-commit --no-ff <cible>` dans votre worktree.\n\
-             2. En cas de conflit, résolvez-le dans les fichiers.\n\
-             3. Appelez `task_exec_commit` avec les fichiers résolus et un message : Kronn termine \
-                la fusion avec ses deux parents{fr_and_signoff}. Sans conflit, nommez au moins un \
-                fichier que la fusion apporte ou que vous modifiez.\n\
-             N'effacez jamais `.git/MERGE_HEAD` et ne lancez ni `git merge --abort` ni `git reset` \
-             pour recommiter à la main : un commit à un seul parent fait apparaître les fichiers de \
-             la cible comme « ajoutés des deux côtés » à l'intégration. Si `task_exec_commit` \
-             refuse (conflits non résolus, chemin indexé étranger), il n'a rien changé : corrigez \
-             puis rappelez-le.\n\n"
+        lang.pick(
+            format!(
+                "## Intégrer la branche cible\n\
+                 Quand le principal vous demande d'intégrer la branche cible dans votre branche, c'est le \
+                 seul merge permis (il va dans ce sens : cible → votre branche, jamais l'inverse).\n\
+                 1. Lancez `git merge --no-commit --no-ff <cible>` dans votre worktree.\n\
+                 2. En cas de conflit, résolvez-le dans les fichiers.\n\
+                 3. Appelez `task_exec_commit` avec les fichiers résolus et un message : Kronn termine \
+                    la fusion avec ses deux parents{and_signoff}. Sans conflit, nommez au moins un \
+                    fichier que la fusion apporte ou que vous modifiez.\n\
+                 N'effacez jamais `.git/MERGE_HEAD` et ne lancez ni `git merge --abort` ni `git reset` \
+                 pour recommiter à la main : un commit à un seul parent fait apparaître les fichiers de \
+                 la cible comme « ajoutés des deux côtés » à l'intégration. Si `task_exec_commit` \
+                 refuse (conflits non résolus, chemin indexé étranger), il n'a rien changé : corrigez \
+                 puis rappelez-le.\n\n"
+            ),
+            format!(
+                "## Integrate the target branch\n\
+                 When the principal asks you to integrate the target branch into your branch, it is the \
+                 only merge allowed (it goes in that direction: target → your branch, never the reverse).\n\
+                 1. Run `git merge --no-commit --no-ff <target>` in your worktree.\n\
+                 2. In case of a conflict, resolve it in the files.\n\
+                 3. Call `task_exec_commit` with the resolved files and a message: Kronn completes \
+                    the merge with both parents{and_signoff}. Without a conflict, name at least one \
+                    file the merge brings in or that you modify.\n\
+                 Never delete `.git/MERGE_HEAD` and run neither `git merge --abort` nor `git reset` \
+                 to re-commit by hand: a single-parent commit makes the target's files appear as \
+                 \"added by both sides\" at integration. If `task_exec_commit` refuses (unresolved \
+                 conflicts, foreign indexed path), it changed nothing: fix it then call it again.\n\n"
+            ),
+            format!(
+                "## Integrar la rama de destino\n\
+                 Cuando el principal te pida integrar la rama de destino en tu rama, es el único \
+                 merge permitido (va en ese sentido: destino → tu rama, nunca al revés).\n\
+                 1. Ejecuta `git merge --no-commit --no-ff <destino>` en tu worktree.\n\
+                 2. Si hay un conflicto, resuélvelo en los archivos.\n\
+                 3. Llama a `task_exec_commit` con los archivos resueltos y un mensaje: Kronn \
+                    completa el merge con sus dos padres{and_signoff}. Sin conflicto, nombra al \
+                    menos un archivo que el merge aporte o que modifiques.\n\
+                 Nunca borres `.git/MERGE_HEAD` ni ejecutes `git merge --abort` o `git reset` para \
+                 volver a hacer el commit a mano: un commit con un solo padre hace que los archivos \
+                 del destino aparezcan como «añadidos por ambos lados» en la integración. Si \
+                 `task_exec_commit` se niega (conflictos sin resolver, ruta indexada ajena), no ha \
+                 cambiado nada: corrígelo y vuelve a llamarlo.\n\n"
+            ),
+            format!(
+                "## 集成目标分支\n\
+                 当主代理要求您把目标分支集成到您的分支时，这是唯一允许的 merge（方向是：目标分支 → \
+                 您的分支，绝不反过来）。\n\
+                 1. 在您的工作树中运行 `git merge --no-commit --no-ff <目标分支>`。\n\
+                 2. 如有冲突，请在文件中解决。\n\
+                 3. 用已解决的文件和一条提交信息调用 `task_exec_commit`：Kronn 会用两个父提交完成\
+                    合并{and_signoff}。没有冲突时，请至少指明一个由 merge 引入或由您修改的文件。\n\
+                 绝不要删除 `.git/MERGE_HEAD`，也不要运行 `git merge --abort` 或 `git reset` 来手动\
+                 重新提交：只有一个父提交的提交会让目标分支的文件在集成时显示为“双方都添加”。如果 \
+                 `task_exec_commit` 拒绝（冲突未解决、存在外来的已暂存路径），它不会做任何更改：请\
+                 修正后再次调用。\n\n"
+            ),
         )
     } else {
-        format!(
-            "## Intégrer la branche cible\n\
-             Quand le principal vous demande d'intégrer la branche cible dans votre branche, c'est le \
-             seul merge permis (il va dans ce sens : cible → votre branche, jamais l'inverse).\n\
-             1. Lancez `{merge_cmd} <cible>` dans votre worktree.\n\
-             2. En cas de conflit, résolvez-le, `git add` les fichiers résolus, puis terminez avec \
-                `{finish_merge_cmd}` — sans chemin ni `-m` : git refuse un commit limité à des \
-                chemins pendant une fusion.\n\
-             N'effacez jamais `.git/MERGE_HEAD` pour recommiter à la main : un commit à un seul \
-             parent fait apparaître les fichiers de la cible comme « ajoutés des deux côtés » à \
-             l'intégration.\n\n"
+        lang.pick(
+            format!(
+                "## Intégrer la branche cible\n\
+                 Quand le principal vous demande d'intégrer la branche cible dans votre branche, c'est le \
+                 seul merge permis (il va dans ce sens : cible → votre branche, jamais l'inverse).\n\
+                 1. Lancez `{merge_cmd} <cible>` dans votre worktree.\n\
+                 2. En cas de conflit, résolvez-le, `git add` les fichiers résolus, puis terminez avec \
+                    `{finish_merge_cmd}` — sans chemin ni `-m` : git refuse un commit limité à des \
+                    chemins pendant une fusion.\n\
+                 N'effacez jamais `.git/MERGE_HEAD` pour recommiter à la main : un commit à un seul \
+                 parent fait apparaître les fichiers de la cible comme « ajoutés des deux côtés » à \
+                 l'intégration.\n\n"
+            ),
+            format!(
+                "## Integrate the target branch\n\
+                 When the principal asks you to integrate the target branch into your branch, it is the \
+                 only merge allowed (it goes in that direction: target → your branch, never the reverse).\n\
+                 1. Run `{merge_cmd} <target>` in your worktree.\n\
+                 2. In case of a conflict, resolve it, `git add` the resolved files, then finish with \
+                    `{finish_merge_cmd}` — with no path and no `-m`: git refuses a path-limited \
+                    commit during a merge.\n\
+                 Never delete `.git/MERGE_HEAD` to re-commit by hand: a single-parent commit makes the \
+                 target's files appear as \"added by both sides\" at integration.\n\n"
+            ),
+            format!(
+                "## Integrar la rama de destino\n\
+                 Cuando el principal te pida integrar la rama de destino en tu rama, es el único \
+                 merge permitido (va en ese sentido: destino → tu rama, nunca al revés).\n\
+                 1. Ejecuta `{merge_cmd} <destino>` en tu worktree.\n\
+                 2. Si hay un conflicto, resuélvelo, haz `git add` de los archivos resueltos y \
+                    termina con `{finish_merge_cmd}` — sin ruta y sin `-m`: git rechaza un commit \
+                    limitado a rutas durante un merge.\n\
+                 Nunca borres `.git/MERGE_HEAD` para volver a hacer el commit a mano: un commit con \
+                 un solo padre hace que los archivos del destino aparezcan como «añadidos por ambos \
+                 lados» en la integración.\n\n"
+            ),
+            format!(
+                "## 集成目标分支\n\
+                 当主代理要求您把目标分支集成到您的分支时，这是唯一允许的 merge（方向是：目标分支 → \
+                 您的分支，绝不反过来）。\n\
+                 1. 在您的工作树中运行 `{merge_cmd} <目标分支>`。\n\
+                 2. 如有冲突，请解决冲突，对已解决的文件执行 `git add`，然后用 `{finish_merge_cmd}` \
+                    完成 — 不带路径，也不带 `-m`：merge 期间 git 会拒绝限定路径的提交。\n\
+                 绝不要为了手动重新提交而删除 `.git/MERGE_HEAD`：只有一个父提交的提交会让目标分支的\
+                 文件在集成时显示为“双方都添加”。\n\n"
+            ),
         )
     };
     // KT-1669 — a lane re-anchors only the citations its own gate reads; the
@@ -17705,24 +18622,40 @@ pub fn worker_brief_markdown_in(
     // KT-1747 — only for a project whose docs carry `[src:]` citations.
     let citations = if !crate::core::brief_conventions::has_doc_citations(worktree_dir) {
         ""
-    } else if !fr {
-        "## Doc citations\n\
-         Keep the `[src:]` citations of the docs you edit resolving: that is your own \
-         gate. Do not re-anchor the citations of docs you did not edit, nor the anchors a merge \
-         of the target moved. The integration re-anchors every citation your code shift only \
-         moved, in any doc, and takes the target's side when the only conflict is citation line \
-         numbers, without sending your work back. A citation your change breaks for good (its \
-         symbol removed or renamed) is yours to fix: the integration sends it back with the \
-         exact list.\n\n"
     } else {
-        "## Citations de documentation\n\
-         Gardez résolubles les citations `[src:]` des docs que vous modifiez : c'est votre \
-         propre porte. Ne ré-ancrez pas les citations des docs que vous n'avez pas modifiés, ni les \
-         ancres qu'une fusion de la cible a déplacées. L'intégration ré-ancre toute citation que \
-         votre décalage de code a seulement déplacée, dans n'importe quel doc, et prend le côté de \
-         la cible quand le seul conflit porte sur des numéros de ligne de citations, sans vous \
-         renvoyer votre travail. Une citation que votre changement casse pour de bon (symbole \
-         supprimé ou renommé) est à vous : l'intégration vous la renvoie avec la liste exacte.\n\n"
+        lang.pick(
+            "## Citations de documentation\n\
+             Gardez résolubles les citations `[src:]` des docs que vous modifiez : c'est votre \
+             propre porte. Ne ré-ancrez pas les citations des docs que vous n'avez pas modifiés, ni les \
+             ancres qu'une fusion de la cible a déplacées. L'intégration ré-ancre toute citation que \
+             votre décalage de code a seulement déplacée, dans n'importe quel doc, et prend le côté de \
+             la cible quand le seul conflit porte sur des numéros de ligne de citations, sans vous \
+             renvoyer votre travail. Une citation que votre changement casse pour de bon (symbole \
+             supprimé ou renommé) est à vous : l'intégration vous la renvoie avec la liste exacte.\n\n",
+            "## Doc citations\n\
+             Keep the `[src:]` citations of the docs you edit resolving: that is your own \
+             gate. Do not re-anchor the citations of docs you did not edit, nor the anchors a merge \
+             of the target moved. The integration re-anchors every citation your code shift only \
+             moved, in any doc, and takes the target's side when the only conflict is citation line \
+             numbers, without sending your work back. A citation your change breaks for good (its \
+             symbol removed or renamed) is yours to fix: the integration sends it back with the \
+             exact list.\n\n",
+            "## Citas de la documentación\n\
+             Mantén resolubles las citas `[src:]` de los documentos que edites: es tu propio \
+             control. No vuelvas a anclar las citas de los documentos que no editaste, ni los \
+             anclajes que movió un merge del destino. La integración vuelve a anclar toda cita \
+             que tu desplazamiento de código solo movió, en cualquier documento, y toma el lado \
+             del destino cuando el único conflicto son números de línea de citas, sin devolverte \
+             el trabajo. Una cita que tu cambio rompe definitivamente (su símbolo eliminado o \
+             renombrado) te toca corregirla a ti: la integración te la devuelve con la lista \
+             exacta.\n\n",
+            "## 文档引用\n\
+             请让您编辑的文档中的 `[src:]` 引用保持可解析：这是您自己的检查关口。不要重新锚定您\
+             没有编辑的文档中的引用，也不要重新锚定目标分支的 merge 移动过的锚点。集成会重新锚定\
+             任何仅因您的代码位移而移动的引用（无论在哪个文档中），并且当唯一的冲突是引用行号时\
+             采用目标分支一方，而不会把您的工作退回。被您的改动彻底破坏的引用（其符号被删除或\
+             重命名）需要由您修复：集成会附上确切列表将其退回给您。\n\n",
+        )
     };
     // Screen captures are asked of a project that has a web UI, not of every one.
     let ui_captures = if crate::core::brief_conventions::has_web_ui(worktree_dir, &toolchains) {
@@ -17730,9 +18663,54 @@ pub fn worker_brief_markdown_in(
     } else {
         ""
     };
-    let conventions = crate::core::brief_conventions::section(worktree_dir, &toolchains, fr);
-    if !fr {
-        return format!(
+    let conventions = crate::core::brief_conventions::section(worktree_dir, &toolchains, lang);
+    lang.pick(
+        format!(
+            "# {reference} — {title}\n\n\
+             ## Objectif\n{objective}\n\n\
+             ## Definition of Done\n{dod}\n\n\
+             {human_arbitration}\
+             {parent_milestones}\
+             ## Décisions & périmètre\n\
+             Le périmètre exact de cette tâche EST la Definition of Done ci-dessus : \
+             ne touchez que ce qui la satisfait, ne débordez ni sur d'autres tâches ni \
+             sur des fichiers non liés. Les décisions de conception applicables sont \
+             celles déjà consignées dans l'objectif et les documents de conception \
+             liés — respectez-les, ne les rejouez pas.\n\n\
+             ## Méthode\n\
+             {method}\n\n\
+             {mechanical_scope}\
+             ## Contraintes\n\
+             - Travaillez UNIQUEMENT dans ce worktree ; ne touchez jamais un autre checkout.\n\
+             - Pas de `git push`, pas de force-push, pas de merge vers la cible : l'intégration \
+             protégée est faite par Kronn APRÈS revue.\n\
+             - Restez dans le périmètre de la DoD.\n\
+             {time_limit_rule}\n\
+             {target_integration}\
+             {citations}{ui_captures}{conventions}\
+             ## Tests\n\
+             {tests}\n\n\
+             ## Workspace\n\
+             - Branche : `{branch}`\n\
+             - Worktree : `{worktree}`\n\
+             - Base épinglée : `{base}`\n\n\
+             ## Format de livraison\n\
+             {commit_boundary}\n\
+             Quand la DoD est satisfaite, soumettez un **DeliveryManifest v1** via \
+             l'outil `task_exec_deliver` (le corps est validé ; un manifeste non \
+             conforme est refusé, pas silencieusement accepté).{empty_delivery_rule}\n\
+             {delivery_format}\n\
+             Ne signalez « prêt à la revue » qu'APRÈS cette soumission : c'est elle \
+             qui réveille l'agent principal pour la revue.\n\n\
+             ## Commencez maintenant\n\
+             Ce worktree est neuf : il n'y a AUCUN état à inventorier, c'est établi. \
+             {first_action}",
+            reference = task_reference,
+            title = task_title,
+            worktree = worktree_path,
+            base = base_sha,
+        ),
+        format!(
             "# {task_reference} — {task_title}\n\n\
              ## Objective\n{objective}\n\n\
              ## Definition of Done\n{dod}\n\n\
@@ -17771,65 +18749,84 @@ pub fn worker_brief_markdown_in(
              ## Start now\n\
              This worktree is fresh: there is NO state to inventory, that is established. \
              {first_action}"
-        );
-    }
-    format!(
-        "# {reference} — {title}\n\n\
-         ## Objectif\n{objective}\n\n\
-         ## Definition of Done\n{dod}\n\n\
-         {human_arbitration}\
-         {parent_milestones}\
-         ## Décisions & périmètre\n\
-         Le périmètre exact de cette tâche EST la Definition of Done ci-dessus : \
-         ne touchez que ce qui la satisfait, ne débordez ni sur d'autres tâches ni \
-         sur des fichiers non liés. Les décisions de conception applicables sont \
-         celles déjà consignées dans l'objectif et les documents de conception \
-         liés — respectez-les, ne les rejouez pas.\n\n\
-         ## Méthode\n\
-         {method}\n\n\
-         {mechanical_scope}\
-         ## Contraintes\n\
-         - Travaillez UNIQUEMENT dans ce worktree ; ne touchez jamais un autre checkout.\n\
-         - Pas de `git push`, pas de force-push, pas de merge vers la cible : l'intégration \
-         protégée est faite par Kronn APRÈS revue.\n\
-         - Restez dans le périmètre de la DoD.\n\
-         {time_limit_rule}\n\
-         {target_integration}\
-         {citations}{ui_captures}{conventions}\
-         ## Tests\n\
-         {tests}\n\n\
-         ## Workspace\n\
-         - Branche : `{branch}`\n\
-         - Worktree : `{worktree}`\n\
-         - Base épinglée : `{base}`\n\n\
-         ## Format de livraison\n\
-         {commit_boundary}\n\
-         Quand la DoD est satisfaite, soumettez un **DeliveryManifest v1** via \
-         l'outil `task_exec_deliver` (le corps est validé ; un manifeste non \
-         conforme est refusé, pas silencieusement accepté).{empty_delivery_rule}\n\
-         {delivery_format}\n\
-         Ne signalez « prêt à la revue » qu'APRÈS cette soumission : c'est elle \
-         qui réveille l'agent principal pour la revue.\n\n\
-         ## Commencez maintenant\n\
-         Ce worktree est neuf : il n'y a AUCUN état à inventorier, c'est établi. \
-         {first_action}",
-        reference = task_reference,
-        title = task_title,
-        objective = objective,
-        dod = dod,
-        tests = tests,
-        method = method,
-        mechanical_scope = mechanical_scope,
-        human_arbitration = human_arbitration,
-        parent_milestones = parent_milestones,
-        target_integration = target_integration,
-        citations = citations,
-        delivery_format = delivery_format,
-        commit_boundary = commit_boundary,
-        first_action = first_action,
-        branch = branch,
-        worktree = worktree_path,
-        base = base_sha,
+        ),
+        format!(
+            "# {task_reference} — {task_title}\n\n\
+             ## Objetivo\n{objective}\n\n\
+             ## Definition of Done\n{dod}\n\n\
+             {human_arbitration}\
+             {parent_milestones}\
+             ## Decisiones y alcance\n\
+             El alcance exacto de esta tarea ES la Definition of Done de arriba: toca solo lo que \
+             la satisface, no te extiendas a otras tareas ni a archivos no relacionados. Las \
+             decisiones de diseño aplicables son las ya registradas en el objetivo y en los \
+             documentos de diseño vinculados — respétalas, no las vuelvas a debatir.\n\n\
+             ## Método\n\
+             {method}\n\n\
+             {mechanical_scope}\
+             ## Restricciones\n\
+             - Trabaja SOLO en este worktree; nunca toques otro checkout.\n\
+             - Nada de `git push`, ni force-push, ni merge hacia el destino: la integración \
+             protegida la hace Kronn DESPUÉS de la revisión.\n\
+             - Mantente dentro del alcance de la DoD.\n\
+             {time_limit_rule}\n\
+             {target_integration}\
+             {citations}{ui_captures}{conventions}\
+             ## Pruebas\n\
+             {tests}\n\n\
+             ## Entorno de trabajo\n\
+             - Rama: `{branch}`\n\
+             - Worktree: `{worktree_path}`\n\
+             - Base fijada: `{base_sha}`\n\n\
+             ## Formato de entrega\n\
+             {commit_boundary}\n\
+             Cuando la DoD se cumpla, envía un **DeliveryManifest v1** mediante la herramienta \
+             `task_exec_deliver` (el cuerpo se valida; un manifiesto no conforme se rechaza, no \
+             se acepta en silencio).{empty_delivery_rule}\n\
+             {delivery_format}\n\
+             Indica «listo para revisión» solo DESPUÉS de ese envío: es lo que despierta al \
+             agente principal para la revisión.\n\n\
+             ## Empieza ya\n\
+             Este worktree es nuevo: NO hay ningún estado que inventariar, eso está establecido. \
+             {first_action}"
+        ),
+        format!(
+            "# {task_reference} — {task_title}\n\n\
+             ## 目标\n{objective}\n\n\
+             ## Definition of Done\n{dod}\n\n\
+             {human_arbitration}\
+             {parent_milestones}\
+             ## 决策与范围\n\
+             此任务的确切范围**就是**上面的 Definition of Done：只改动满足它所需的内容，不要扩展到\
+             其他任务或无关文件。适用的设计决策是目标和关联设计文档中已经记录的决策 — 请遵守它们，\
+             不要重新讨论。\n\n\
+             ## 方法\n\
+             {method}\n\n\
+             {mechanical_scope}\
+             ## 约束\n\
+             - **只**在此工作树中工作；绝不要触碰其他检出。\n\
+             - 不要 `git push`，不要 force-push，也不要合并到目标分支：受保护的集成由 Kronn 在审查\
+             **之后**完成。\n\
+             - 保持在 DoD 的范围内。\n\
+             {time_limit_rule}\n\
+             {target_integration}\
+             {citations}{ui_captures}{conventions}\
+             ## 测试\n\
+             {tests}\n\n\
+             ## 工作环境\n\
+             - 分支：`{branch}`\n\
+             - 工作树：`{worktree_path}`\n\
+             - 固定基线：`{base_sha}`\n\n\
+             ## 交付格式\n\
+             {commit_boundary}\n\
+             当 DoD 满足时，请通过 `task_exec_deliver` 工具递交一个 **DeliveryManifest v1**（请求体\
+             会被校验；不合规的清单会被拒绝，而不是被静默接受）。{empty_delivery_rule}\n\
+             {delivery_format}\n\
+             只有在这次递交**之后**才报告“可以审查”：正是这次递交唤醒主代理进行审查。\n\n\
+             ## 现在开始\n\
+             此工作树是全新的：**没有**任何需要清点的状态，这一点已经确定。\
+             {first_action}"
+        ),
     )
 }
 
@@ -17846,16 +18843,23 @@ async fn room_lang(db: &Database, parent_discussion_id: &str) -> RoomLang {
 /// commits carry the global git identity, a personal one on a repository that may
 /// not be personal.
 pub fn global_commit_identity_notice(lang: RoomLang, email: &str) -> String {
-    match lang {
-        RoomLang::Fr => format!(
+    lang.pick(
+format!(
             "**Identité de commit à régler** — Ce projet n'a pas d'identité de commit : Kronn \
              utilise {email}. Réglez-la dans la carte du projet."
         ),
-        RoomLang::En => format!(
+format!(
             "**Commit identity to set** — This project has no commit identity: Kronn uses \
              {email}. Set it in the project card."
         ),
-    }
+format!(
+            "**Identidad de commit por definir** — Este proyecto no tiene identidad de commit: Kronn usa \
+             {email}. Defínela en la tarjeta del proyecto."
+        ),
+format!(
+            "**需要设置提交身份** — 此项目没有提交身份：Kronn 使用 {email}。请在项目卡片中设置。"
+        ),
+)
 }
 
 /// Tell the worker room and the principal room, once per execution, that its
@@ -17940,8 +18944,8 @@ pub fn build_control_offer_message(
     child_discussion_id: &str,
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let content = match lang {
-        RoomLang::Fr => format!(
+    let content = lang.pick(
+        format!(
             "**Offre de prise en charge — {task_reference} : {task_title}**\n\n\
              Une tâche vous est proposée comme worker. Pour l'accepter sans quitter cette \
              room principale, appelez :\n\n\
@@ -17950,7 +18954,7 @@ pub fn build_control_offer_message(
              - Ceci est une offre de contrôle, pas encore le brief de travail : le brief \
              est renvoyé directement par l'acceptation et conservé dans la sous-discussion."
         ),
-        RoomLang::En => format!(
+        format!(
             "**Takeover offer — {task_reference}: {task_title}**\n\n\
              A task is offered to you as worker. To accept it without leaving this \
              main room, call:\n\n\
@@ -17959,7 +18963,23 @@ pub fn build_control_offer_message(
              - This is a control offer, not yet the work brief: the brief is returned \
              directly by the acceptance and kept in the sub-discussion."
         ),
-    };
+        format!(
+            "**Oferta de toma de control — {task_reference}: {task_title}**\n\n\
+             Se te ofrece una tarea como worker. Para aceptarla sin salir de esta \
+             discusión principal, llama a:\n\n\
+             `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})`\n\n\
+             - Subdiscusión: `{child_discussion_id}`\n\
+             - Esto es una oferta de control, todavía no el brief de trabajo: el brief \
+             lo devuelve directamente la aceptación y se conserva en la subdiscusión."
+        ),
+        format!(
+            "**接手邀请 — {task_reference}：{task_title}**\n\n\
+             有一个任务邀请您作为 worker 承担。要在不离开此主讨论的情况下接受，请调用：\n\n\
+             `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})`\n\n\
+             - 子讨论：`{child_discussion_id}`\n\
+             - 这是一个控制邀请，还不是工作 brief：brief 会在接受后直接返回，并保存在子讨论中。"
+        ),
+    );
     DiscussionMessage {
         id: format!("orch-offer:{exec_id}:{attempt_no}"),
         role: MessageRole::User,
@@ -20964,18 +21984,27 @@ pub async fn cancel_execution(
 fn rejected_delivery_note(before: &TaskExecution, lang: RoomLang) -> Option<String> {
     (before.status == TaskExecutionStatus::AwaitingReview).then(|| {
         let attempt = before.attempt_no;
-        match lang {
-            RoomLang::Fr => format!(
+        lang.pick(
+            format!(
                 "\n\n## Livraison rejetée\n\nLa livraison de la tentative {attempt} attendait une \
                  revue ; cette réaffectation l'a rejetée. Elle reste dans l'historique : produisez \
                  et livrez une nouvelle tentative."
             ),
-            RoomLang::En => format!(
+            format!(
                 "\n\n## Delivery rejected\n\nThe delivery of attempt {attempt} was waiting for a \
                  review; this reassignment rejected it. It stays in the history: produce and \
                  deliver a new attempt."
             ),
-        }
+            format!(
+                "\n\n## Entrega rechazada\n\nLa entrega del intento {attempt} esperaba una \
+                 revisión; esta reasignación la rechazó. Queda en el historial: produce y \
+                 entrega un nuevo intento."
+            ),
+            format!(
+                "\n\n## 交付已被拒绝\n\n第 {attempt} 次尝试的交付正在等待审查；\
+                 此次重新分配拒绝了它。它保留在历史记录中：请完成并交付新的尝试。"
+            ),
+        )
     })
 }
 
@@ -21361,13 +22390,13 @@ pub async fn reassign_native_execution_for_dispatch(
                     "\n\nLe brief épinglé de cette sous-discussion a été réécrit pour ce worker : \
                      il remplace la version écrite pour le worker précédent.",
                     "\n\nThe pinned brief of this sub-discussion was rewritten for this worker: \
-                     it replaces the version written for the previous worker.",
+                     it replaces the version written for the previous worker.", "\n\nEl brief fijado de esta subdiscusión se reescribió para este worker: sustituye a la versión escrita para el worker anterior.", "\n\n此子讨论置顶的 brief 已为该 worker 重写：它取代了为上一个 worker 编写的版本。",
                 ));
             }
             if !persisted_reason.trim().is_empty() {
                 handoff.push_str(lang.pick(
                     "\n\n## Consigne du principal pour cette réaffectation\n\n",
-                    "\n\n## Principal's instruction for this reassignment\n\n",
+                    "\n\n## Principal's instruction for this reassignment\n\n", "\n\n## Instrucción del principal para esta reasignación\n\n", "\n\n## 主代理对本次重新分配的指示\n\n",
                 ));
                 handoff.push_str(persisted_reason.trim());
             }
@@ -21604,23 +22633,35 @@ pub async fn reassign_execution(
                             let generation = recovery.assignment_generation;
                             let offer_id = &offer.id;
                             let rejected = rejected_note.as_deref().unwrap_or_default();
-                            match crate::db::discussions::room_lang(
+                            crate::db::discussions::room_lang(
                                 &tx,
                                 &current.parent_discussion_id,
-                            ) {
-                                RoomLang::Fr => format!(
+                            ).pick(
+format!(
                                     "**Offre de réassignation — génération {generation}**\n\n\
                                      Acceptez avec `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})`. \
                                      Vous reprendrez la même sous-discussion, le même worktree, les manifests, \
                                      constats et SHA déjà persistés ; aucun travail validé ne doit être rejoué.{rejected}"
                                 ),
-                                RoomLang::En => format!(
+format!(
                                     "**Reassignment offer — generation {generation}**\n\n\
                                      Accept with `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})`. \
                                      You will take over the same sub-discussion, the same worktree, the manifests, \
                                      findings and SHAs already persisted; no validated work must be replayed.{rejected}"
                                 ),
-                            }
+format!(
+                                    "**Oferta de reasignación — generación {generation}**\n\n\
+                                     Acepta con `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})`. \
+                                     Retomarás la misma subdiscusión, el mismo worktree, los manifiestos, \
+                                     hallazgos y SHA ya persistidos; no hay que repetir ningún trabajo validado.{rejected}"
+                                ),
+format!(
+                                    "**重新分配邀请 — 第 {generation} 代**\n\n\
+                                     请用 `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})` 接受。\
+                                     您将接手同一个子讨论、同一个工作树，以及已保存的清单、发现的问题和 SHA；\
+                                     无需重做任何已验证的工作。{rejected}"
+                                ),
+)
                         },
                     );
                     let target = MessageTarget::cli(provider, session_id);
@@ -25991,7 +27032,8 @@ pub mod tests {
     #[test]
     fn a_stall_with_processes_left_names_them_and_their_lane() {
         let lane = Some(("/w/kt-1".to_string(), "kronn/kt-1".to_string()));
-        let (fr, en) = watchdog_stall_notice("j-1", &[4242, 4243], lane, true);
+        let notice = |lang| watchdog_stall_notice(lang, "j-1", &[4242, 4243], lane.clone(), true);
+        let (fr, en) = (notice(RoomLang::Fr), notice(RoomLang::En));
         for (notice, alive) in [
             (&fr, "en vie après SIGKILL : "),
             (&en, "alive after SIGKILL: "),
@@ -26007,7 +27049,10 @@ pub mod tests {
                 assert!(notice.contains(expected), "{expected} missing: {notice}");
             }
         }
-        let (fr, en) = watchdog_stall_notice("j-1", &[], None, true);
+        let (fr, en) = (
+            watchdog_stall_notice(RoomLang::Fr, "j-1", &[], None, true),
+            watchdog_stall_notice(RoomLang::En, "j-1", &[], None, true),
+        );
         assert!(
             fr.contains("son worker sont arrêtés. Kronn n'a pas pu tous les relever."),
             "{fr}"
@@ -26059,6 +27104,40 @@ pub mod tests {
                     "{twice}"
                 );
             }
+        }
+    }
+
+    // KT-2500 — a Spanish or a Chinese room reads the stall and parked notices
+    // in its language, with the same commands and ids.
+    #[test]
+    fn a_spanish_and_a_chinese_room_read_the_stall_notice_in_their_language() {
+        let lane = Some(("/w/kt-1".to_string(), "kronn/kt-1".to_string()));
+        let left: &[u32] = &[4242];
+        let english = parked_stall_notice(
+            RoomLang::En,
+            "j-1",
+            Some((left, lane.clone())),
+            "e-1",
+            "t-1",
+            2,
+        );
+        for (lang, words) in [
+            (
+                RoomLang::Es,
+                ["Se requiere intervención humana", "no la reanudes más"],
+            ),
+            (RoomLang::Zh, ["需要人工介入", "不要再恢复它"]),
+        ] {
+            let notice =
+                parked_stall_notice(lang, "j-1", Some((left, lane.clone())), "e-1", "t-1", 2);
+            assert_ne!(notice, english);
+            for said in words
+                .iter()
+                .chain(&["`j-1`", "`4242`", "`e-1`", "`task_exec_reassign`"])
+            {
+                assert!(notice.contains(said), "{said} missing: {notice}");
+            }
+            assert!(!notice.contains("Human intervention"), "{notice}");
         }
     }
 
@@ -26138,8 +27217,13 @@ pub mod tests {
     #[test]
     fn a_tests_heading_in_the_objective_does_not_take_the_inserted_section() {
         let brief = "## Objective\n## Tests\nmine\n\n## Tests\nkronn\n".to_string();
-        let out = insert_before_tests(brief, "SECTION\n");
+        let out = insert_before_tests(brief, "SECTION\n", RoomLang::En);
         assert!(out.ends_with("SECTION\n## Tests\nkronn\n"), "{out}");
+        // KT-2500 — a Spanish or Chinese brief names its own heading.
+        let out = insert_before_tests("## Pruebas\nkronn\n".into(), "SECCIÓN\n", RoomLang::Es);
+        assert!(out.starts_with("SECCIÓN\n## Pruebas\n"), "{out}");
+        let out = insert_before_tests("## 测试\nkronn\n".into(), "部分\n", RoomLang::Zh);
+        assert!(out.starts_with("部分\n## 测试\n"), "{out}");
     }
     use std::time::Duration;
     use tokio::sync::RwLock;

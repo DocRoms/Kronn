@@ -379,6 +379,30 @@ fn the_english_room_text_names_the_pr_as_the_card_does() {
     );
 }
 
+#[test]
+fn a_spanish_and_a_chinese_room_read_the_publication_in_their_language() {
+    // KT-2500: the line above the card and the result line, not English.
+    assert_eq!(
+        card_heading(RoomLang::Es),
+        "Listo para publicar: una PR por repositorio"
+    );
+    assert_eq!(card_heading(RoomLang::Zh), "准备发布：每个仓库一个 PR");
+    let url = Some("https://github.com/o/docs-api/pull/7");
+    assert_eq!(
+        result_line(RoomLang::Es, &published("opened", url, "main")),
+        "- **docs-api** `docs/doc-42`: PR abierta hacia `main` — https://github.com/o/docs-api/pull/7"
+    );
+    assert_eq!(
+        result_line(RoomLang::Zh, &published("pushed_only", None, "unsupported_forge")),
+        "- **docs-api** `docs/doc-42`： 分支已推送；该代码托管平台既不是 GitHub 也不是 GitLab，请在该平台上创建 PR"
+    );
+    let english = result_line(RoomLang::En, &published("failed", None, "push_refused"));
+    for lang in [RoomLang::Es, RoomLang::Zh] {
+        let line = result_line(lang, &published("failed", None, "push_refused"));
+        assert_ne!(line, english);
+    }
+}
+
 /// `repository_with_branch`'s repository as a GitHub one: its origin reads as
 /// github.com, on a host that never resolves, while its pushes still reach the
 /// local bare repository.
@@ -467,7 +491,7 @@ fn every_row_left_unpublished_reads_why_in_words() {
         "not_listed",
         "tip_changed",
     ];
-    for lang in [RoomLang::Fr, RoomLang::En] {
+    for lang in [RoomLang::Fr, RoomLang::En, RoomLang::Es, RoomLang::Zh] {
         let lines: HashSet<String> = codes
             .iter()
             .map(|code| {
