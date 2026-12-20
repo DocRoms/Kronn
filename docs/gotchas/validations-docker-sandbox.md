@@ -74,10 +74,21 @@ permitted`.
 
 A test that talks to a local server therefore passes in the worker's run, on
 Linux and in CI, then fails at integration on macOS. Such a test belongs in CI
-or in the worker's run, not in a macOS validation gate. On Linux, bubblewrap
+or in the worker's run, not in a macOS validation gate: name only the ticket's
+modules in a gate filter, or add `--skip <module>`. On Linux, bubblewrap
 gives the sandbox its own network namespace (`--unshare-net`), with a private
 loopback, so the same test passes there.
 [src: file: backend/src/core/task_worker_sandbox.rs:502-544#bubblewrap_args_hiding]
+
+When it is selected anyway, the worker can do nothing about it (KT-2251). A
+red `cargo test` or `cargo nextest` gate whose every failing test says the
+sandbox refused its loopback socket (a refused `bind`, or a connection to
+`127.0.0.1`, `[::1]` or `localhost` refused or unreachable) is held as an
+environment cause, never sent back to the worker. The hold names those tests
+and says to keep them out of the gate. A real failure next to them, or more
+failures than the stored output explains one by one, keeps the gate the
+worker's. With full access no sandbox runs the gate, and the rule is off.
+[src: file: backend/src/api/orchestration.rs:10802-10838#loopback_refused_tests]
 
 Kronn's own autoCode dry runs, which call a loopback stub, probe a loopback
 connect once and skip with an explicit message where it is refused.

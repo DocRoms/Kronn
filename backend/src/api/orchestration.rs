@@ -10630,6 +10630,16 @@ pub fn environment_cause_held(
             .chain(podman)
             .any(|refusal| line.contains(refusal))
     }) else {
+        // KT-2251 — a red run whose every failure is a loopback socket the lane
+        // sandbox refused never reached the delivery's code: the host keeps it.
+        if test_failed && !matches!(access, ValidationsAccess::Full) {
+            if let Some(tests) = loopback_refused_tests(&failure.output) {
+                return Some(EnvironmentCause {
+                    fix: loopback_refusal_fix(&tests),
+                    docker_elevation: false,
+                });
+            }
+        }
         return lane_environment_cause(failure.exit_code, &tail, test_failed);
     };
     if test_failed {
@@ -10727,6 +10737,116 @@ fn make_reported_127(line: &str) -> bool {
             .next()
             .is_some_and(|next| next.is_ascii_digit())
     })
+}
+
+/// KT-2251 — the hosts a test's mock server listens on (lower-cased).
+const LOOPBACK_HOSTS: &[&str] = &["127.0.0.1", "[::1]", "localhost"];
+
+/// KT-2251 — how a refused or unreachable connection reads (lower-cased).
+const CONNECT_REFUSALS: &[&str] = &[
+    "connection refused",
+    "operation not permitted",
+    "error sending request",
+    "error trying to connect",
+    "tcp connect error",
+    "failed to connect",
+    "unreachable",
+];
+
+/// KT-2251 — whether a failed test's block says the sandbox refused its loopback
+/// socket: a refused `bind`, or a connection to a loopback host that failed.
+fn is_loopback_refusal(block: &str) -> bool {
+    let block = block.to_ascii_lowercase();
+    let bind_refused = block.contains("bind")
+        && [
+            "operation not permitted",
+            "permission denied",
+            "permissiondenied",
+        ]
+        .iter()
+        .any(|refusal| block.contains(refusal));
+    let connect_refused = LOOPBACK_HOSTS.iter().any(|host| block.contains(host))
+        && CONNECT_REFUSALS
+            .iter()
+            .any(|refusal| block.contains(refusal));
+    bind_refused || connect_refused
+}
+
+/// The test a failure block of a stored summary opens: libtest's
+/// `---- <test> stdout ----`, or nextest's `FAIL [ 0.1s] <binary> <test>`.
+fn failed_test_heading(line: &str) -> Option<String> {
+    if let Some(heading) = line
+        .strip_prefix("---- ")
+        .and_then(|rest| rest.strip_suffix(" ----"))
+    {
+        let name = heading
+            .strip_suffix(" stdout")
+            .or_else(|| heading.strip_suffix(" stderr"))
+            .unwrap_or(heading);
+        return Some(name.to_string());
+    }
+    let (label, rest) = line.split_once(" [")?;
+    let status = !label.is_empty()
+        && label
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' ');
+    let (_, name) = rest.split_once("] ").filter(|_| status)?;
+    name.rsplit(' ').next().map(str::to_string)
+}
+
+/// KT-2251 — the failed tests of a red libtest or nextest run whose every
+/// failure is a loopback socket the lane sandbox refused, read from the summary
+/// a validation stores. `None` as soon as one failure says anything else, or
+/// when the summary cannot show why each test failed (a cut output, more
+/// failures than failure blocks).
+pub fn loopback_refused_tests(output: &str) -> Option<Vec<String>> {
+    if output.contains("PARTIAL OUTPUT") {
+        return None;
+    }
+    let failing: usize = output
+        .lines()
+        .find(|line| line.starts_with("Failed — "))?
+        .split(" — ")
+        .find_map(|part| part.strip_suffix(" failing"))?
+        .trim()
+        .parse()
+        .ok()?;
+    let (_, details) = output.split_once("\nfailure details:\n")?;
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    for line in details.lines().map(str::trim) {
+        if line == "… truncated" {
+            return None;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("test result:") || lower.starts_with("summary [") {
+            break;
+        }
+        match failed_test_heading(line) {
+            Some(name) => blocks.push((name, String::new())),
+            None => {
+                if let Some((_, text)) = blocks.last_mut() {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
+        }
+    }
+    let proven = failing > 0
+        && blocks.len() == failing
+        && blocks.iter().all(|(_, text)| is_loopback_refusal(text));
+    proven.then(|| blocks.into_iter().map(|(name, _)| name).collect())
+}
+
+/// KT-2251 — the fix of a gate that failed only on refused loopback sockets.
+fn loopback_refusal_fix(tests: &[String]) -> String {
+    let named = tests
+        .iter()
+        .map(|test| format!("`{test}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{named} n'ont échoué que parce que le bac à sable de la lane refuse leurs sockets loopback (un serveur de test sur 127.0.0.1, ::1 ou localhost). Ce n'est pas une erreur du code livré, et le worker n'y peut rien. Ne gardez dans le filtre de la validation que les modules du ticket, ou ajoutez `--skip <module>` pour ces tests (`task_exec_reassign` avec `validations`), puis reprenez l'intégration."
+    )
 }
 
 /// KT-1753 — a failure the lane's environment caused, for any project: the
@@ -10897,6 +11017,14 @@ pub fn first_error_line(text: &str) -> String {
 /// KT-2224 — the hold reason of a validation that never reached the worker's
 /// code: the command and the first line of its output that says why.
 pub fn validation_environment_hold_reason(failure: &ValidationFailure) -> String {
+    // KT-2251 — the command ran: the hold names the tests the sandbox stopped.
+    if let Some(tests) = loopback_refused_tests(&failure.output) {
+        return format!(
+            "validation environment: `{}` failed only on loopback sockets the lane sandbox refused ({})",
+            failure.command,
+            tests.join(", ")
+        );
+    }
     format!(
         "validation environment: `{}` could not run ({})",
         failure.command,

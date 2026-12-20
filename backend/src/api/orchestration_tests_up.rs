@@ -4643,6 +4643,157 @@ fn a_red_nextest_run_never_reads_as_the_environment() {
     assert!(environment_cause(Sandbox, None, &failure(Some(1), other)).is_some());
 }
 
+/// KT-2251 — the libtest output of a gate (`cargo test … --lib`) whose
+/// failing tests are the KT-2209 ones: each called its mock server on
+/// 127.0.0.1, which the lane sandbox refused.
+fn kt2251_cargo_test_output(failures: &[(&str, &str)]) -> String {
+    use crate::core::quick_exec::{summarise, QuickExecStatus, Summariser};
+    let mut stdout = format!("\nrunning {} tests\n", failures.len() + 40);
+    for (name, _) in failures {
+        stdout.push_str(&format!("test {name} ... FAILED\n"));
+    }
+    stdout.push_str("\nfailures:\n\n");
+    for (name, message) in failures {
+        stdout.push_str(&format!(
+            "---- {name} stdout ----\n\nthread '{name}' panicked at src/agents/runner.rs:812:14:\n{message}\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\n"
+        ));
+    }
+    stdout.push_str("\nfailures:\n");
+    for (name, _) in failures {
+        stdout.push_str(&format!("    {name}\n"));
+    }
+    stdout.push_str(&format!(
+        "\ntest result: FAILED. 40 passed; {} failed; 0 ignored; 0 measured; 9000 filtered out; finished in 4.20s\n",
+        failures.len()
+    ));
+    summarise(
+        Summariser::CargoTest,
+        &stdout,
+        "error: test failed, to rerun pass `--lib`\n",
+        QuickExecStatus::Failed,
+        true,
+    )
+    .summary
+}
+
+const KT2251_UNREACHABLE: &str = "LiteLLM unreachable at http://127.0.0.1:64230 after 3 attempts: error sending request for url (http://127.0.0.1:64230/v1/chat/completions)";
+
+/// KT-2251 — a gate that fails only because the lane sandbox refuses loopback
+/// is the host's: it names the tests and how to keep them out of the gate.
+#[test]
+fn a_gate_that_fails_only_on_loopback_refusals_is_held_as_the_environment() {
+    use crate::models::ValidationsAccess::{Docker, Full, Sandbox};
+    let kt2209 = kt2251_cargo_test_output(&[
+        ("agents::runner::tests::litellm_stream_retries", KT2251_UNREACHABLE),
+        ("agents::runner::tests::litellm_usage_is_recorded", KT2251_UNREACHABLE),
+        (
+            "agents::runner::tests::batch_mock_server_binds",
+            "Failed to bind an OS port for a mock server.: Os { code: 1, kind: PermissionDenied, message: \"Operation not permitted\" }",
+        ),
+    ]);
+    let failure = ValidationFailure {
+        command: "cargo test --manifest-path backend/Cargo.toml --lib -- batch qp_run".into(),
+        exit_code: Some(101),
+        output: kt2209.clone(),
+    };
+    for access in [Sandbox, Docker] {
+        let cause = environment_cause(access, None, &failure)
+            .unwrap_or_else(|| panic!("{access:?}: loopback refusals are the host's: {kt2209}"));
+        assert!(!cause.docker_elevation);
+        for said in [
+            "`agents::runner::tests::litellm_stream_retries`",
+            "`agents::runner::tests::batch_mock_server_binds`",
+            "loopback",
+            "--skip <module>",
+        ] {
+            assert!(cause.fix.contains(said), "{said} missing: {}", cause.fix);
+        }
+    }
+    let reason = validation_environment_hold_reason(&failure);
+    assert!(
+        reason.contains("loopback")
+            && reason.contains("agents::runner::tests::litellm_usage_is_recorded"),
+        "{reason}"
+    );
+    // On the host nothing refuses loopback: the same failures are the code's.
+    assert!(environment_cause(Full, None, &failure).is_none());
+
+    // nextest prints the same failures in its own blocks.
+    let stderr = format!(
+        "    Starting 3 tests across 1 binary\n\
+        \x20       FAIL [   0.310s] kronn agents::runner::tests::litellm_stream_retries\n\
+        \x20 stderr ───\n\
+        \x20   thread 'agents::runner::tests::litellm_stream_retries' panicked at src/agents/runner.rs:812:14:\n\
+        \x20   {KT2251_UNREACHABLE}\n\n\
+        \x20       PASS [   0.020s] kronn agents::runner::tests::parses\n\
+        ────────────\n\
+        \x20    Summary [   0.400s] 2 tests run: 1 passed, 1 failed, 0 skipped\n\
+        \x20       FAIL [   0.310s] kronn agents::runner::tests::litellm_stream_retries\n\
+        error: test run failed\n"
+    );
+    let nextest = crate::core::quick_exec::summarise(
+        crate::core::quick_exec::Summariser::CargoNextest,
+        "",
+        &stderr,
+        crate::core::quick_exec::QuickExecStatus::Failed,
+        true,
+    )
+    .summary;
+    assert_eq!(
+        loopback_refused_tests(&nextest),
+        Some(vec![
+            "agents::runner::tests::litellm_stream_retries".to_string()
+        ]),
+        "{nextest}"
+    );
+}
+
+/// KT-2251 — a real failure next to loopback refusals, or failures the summary
+/// does not explain one by one, stay the worker's.
+#[test]
+fn a_gate_with_one_real_failure_next_to_loopback_refusals_stays_the_workers() {
+    use crate::models::ValidationsAccess::Sandbox;
+    let mixed = kt2251_cargo_test_output(&[
+        (
+            "agents::runner::tests::litellm_stream_retries",
+            KT2251_UNREACHABLE,
+        ),
+        (
+            "agents::runner::tests::usage_is_summed",
+            "assertion `left == right` failed\n  left: 3\n right: 4",
+        ),
+    ]);
+    // Four loopback refusals: the summary explains three, the fourth is unproven.
+    let unexplained = kt2251_cargo_test_output(&[
+        ("a::one", KT2251_UNREACHABLE),
+        ("a::two", KT2251_UNREACHABLE),
+        ("a::three", KT2251_UNREACHABLE),
+        ("a::four", KT2251_UNREACHABLE),
+    ]);
+    // A loopback host in a test's assertion is not a refused socket.
+    let asserted = kt2251_cargo_test_output(&[(
+        "a::url",
+        "assertion `left == right` failed\n  left: \"http://127.0.0.1:8080\"\n right: \"http://localhost:8080\"",
+    )]);
+    for output in [mixed, unexplained, asserted] {
+        let failure = ValidationFailure {
+            command: "cargo test --lib".into(),
+            exit_code: Some(101),
+            output,
+        };
+        assert!(
+            loopback_refused_tests(&failure.output).is_none(),
+            "{}",
+            failure.output
+        );
+        assert!(
+            environment_cause(Sandbox, None, &failure).is_none(),
+            "a real red validation stays the worker's: {}",
+            failure.output
+        );
+    }
+}
+
 /// The launch of a directory no test registered stays the plain one, and a
 /// registered mechanism is the one the confinement is built from.
 #[test]
