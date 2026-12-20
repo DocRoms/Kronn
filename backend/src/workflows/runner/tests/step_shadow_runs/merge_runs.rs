@@ -419,6 +419,55 @@ async fn with_no_shadow_finished_the_main_output_stands() {
     );
 }
 
+/// What the runner logs while it runs, as text.
+#[derive(Clone, Default)]
+struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logged {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logged {
+    type Writer = Logged;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// KT-1938 — a step with a merge that fails before its agent starts records
+/// its failure and says in the log why no merge ran.
+#[tokio::test]
+async fn a_step_that_fails_before_it_starts_says_why_it_did_not_merge() {
+    let logged = Logged::default();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer(logged.clone())
+            .finish(),
+    );
+    let fx = merged_fixture("proj-merge-unstarted", faithful_condense()).await;
+    let mut wf = merged_workflow(&fx, Some(merge()));
+    wf.steps[1].room_id = Some("no-such-room".into());
+    let run = fx.run(&wf, "run-merge-unstarted").await;
+    let review = result_of(&run, "review");
+    assert_eq!(review.status, RunStatus::Failed, "{review:?}");
+    assert!(review.output.contains("no-such-room"), "{}", review.output);
+    let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.contains("no merge:"))
+        .unwrap_or_else(|| panic!("no line says why no merge ran:\n{text}"));
+    assert!(line.contains("the step failed before it started"), "{line}");
+    assert!(line.contains("run-merge-unstarted"), "{line}");
+}
+
 #[tokio::test]
 async fn a_condense_pass_that_fails_leaves_the_main_output() {
     let mut fx = merged_fixture("proj-merge-failed", faithful_condense()).await;
