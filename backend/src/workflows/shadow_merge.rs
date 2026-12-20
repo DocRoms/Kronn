@@ -742,8 +742,8 @@ const EVIDENCE_FILE_CAP_BYTES: u64 = crate::core::anti_halluc::LINE_COUNT_SIZE_C
 const MAX_RUN_WORKTREES: usize = 8;
 
 /// The linked worktrees of the project's repository that an Exec step of this
-/// run printed as its output (a `setup` step that checks a pull request out
-/// beside the checkout, KT-1960). The repository's own registry decides
+/// run printed as its whole stdout (a `setup` step that checks a pull request
+/// out beside the checkout, KT-1960). The repository's own registry decides
 /// (`.git/worktrees/<id>/gitdir`), never the candidate's `.git` pointer: a
 /// directory that only claims to be a worktree is not one, and a worktree no
 /// step of the run named stays out, whatever branch it holds.
@@ -757,7 +757,8 @@ fn run_worktrees(
         if !matches!(step.step_type, crate::models::StepType::Exec) {
             continue;
         }
-        let Some(value) = ctx.resolve_value(&format!("steps.{}.output", step.name)) else {
+        // An Exec step's output is its envelope: what it printed is `data.stdout`.
+        let Some(value) = ctx.resolve_value(&format!("steps.{}.data.stdout", step.name)) else {
             continue;
         };
         let Some(printed) = value.as_str().map(str::trim) else {
@@ -1535,11 +1536,34 @@ mod tests {
         }
     }
 
+    /// What the runner stores for an Exec step that printed `stdout`: its
+    /// summary, then the envelope whose `data.stdout` holds what it printed.
+    fn exec_output(stdout: &str) -> String {
+        exec_streams(stdout, "")
+    }
+
+    fn exec_streams(stdout: &str, stderr: &str) -> String {
+        let envelope = serde_json::json!({
+            "data": {
+                "exit_code": 0, "stdout": stdout, "stderr": stderr, "stdout_truncated": false,
+                "stderr_truncated": false, "stdout_file": null, "duration_ms": 5,
+            },
+            "status": "OK",
+            "summary": "exit 0 — 5 ms",
+        });
+        format!(
+            "exit 0 — 5 ms\n\n---STEP_OUTPUT---\n{envelope}\n---END_STEP_OUTPUT---\n[SIGNAL: OK]\n[SIGNAL: exit_0]"
+        )
+    }
+
     #[test]
     fn a_citation_resolves_in_a_worktree_an_exec_step_of_the_run_named() {
         let repo = repo();
         let mut ctx = TemplateContext::new();
-        ctx.set_step_output("setup", &format!("{}\n", repo.named.display()));
+        ctx.set_step_output(
+            "setup",
+            &exec_output(&format!("{}\n", repo.named.display())),
+        );
         let steps = [step("setup", "Exec")];
         let roots = repo.roots(&steps, &ctx);
         assert_eq!(roots.len(), 2, "{roots:?}");
@@ -1568,19 +1592,33 @@ mod tests {
         std::fs::write(stray.join("only.rs"), "line\n".repeat(5)).unwrap();
         // A folder that points at a real worktree's git directory is not one.
         std::fs::copy(repo.named.join(".git"), stray.join(".git")).unwrap();
-        let cases: [(&str, &str, String); 4] = [
-            ("nothing named", "Exec", "done".into()),
+        let cases: [(&str, &str, String); 5] = [
+            ("nothing named", "Exec", exec_output("done")),
             // The agent's own word is not the run's setup.
             (
                 "named by an agent",
                 "Agent",
                 repo.named.display().to_string(),
             ),
-            ("not a worktree", "Exec", stray.display().to_string()),
+            (
+                "not a worktree",
+                "Exec",
+                exec_output(&stray.display().to_string()),
+            ),
             (
                 "two lines",
                 "Exec",
-                format!("{}\n{}", repo.named.display(), repo.unrelated.display()),
+                exec_output(&format!(
+                    "{}\n{}",
+                    repo.named.display(),
+                    repo.unrelated.display()
+                )),
+            ),
+            // The path in the summary or the error stream is not what it printed.
+            (
+                "outside stdout",
+                "Exec",
+                exec_streams("", &repo.named.display().to_string()),
             ),
         ];
         for (case, kind, output) in cases {
@@ -1598,13 +1636,13 @@ mod tests {
         std::fs::create_dir_all(&repo.unrelated).unwrap();
         std::fs::write(repo.unrelated.join("only.rs"), "line\n".repeat(5)).unwrap();
         let mut ctx = TemplateContext::new();
-        ctx.set_step_output("setup", &repo.unrelated.display().to_string());
+        ctx.set_step_output("setup", &exec_output(&repo.unrelated.display().to_string()));
         let roots = repo.roots(&[step("setup", "Exec")], &ctx);
         assert_eq!(roots, vec![repo.checkout.clone()], "a stale record");
         // Naming one worktree opens that one, not its neighbour.
         std::fs::write(repo.unrelated.join("lane.rs"), "line\n").unwrap();
         let mut ctx = TemplateContext::new();
-        ctx.set_step_output("setup", &repo.named.display().to_string());
+        ctx.set_step_output("setup", &exec_output(&repo.named.display().to_string()));
         let roots = repo.roots(&[step("setup", "Exec")], &ctx);
         assert!(check_file_line(&roots, "lane.rs", 1, None).is_err());
     }
