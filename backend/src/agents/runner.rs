@@ -10390,6 +10390,9 @@ pub struct HttpProviderFailure {
     /// KT-2462 — false only when no attempt opened a connection: the one case
     /// worded « unreachable ».
     pub connected: bool,
+    /// KT-2564 — the transport and HTTP failures of the attempts before a final
+    /// status, numbered; empty when the last attempt was the first.
+    pub earlier: String,
 }
 
 /// KT-2462 — the words of a transport failure after the server took the
@@ -10529,7 +10532,10 @@ fn spoken_wait(waited: Duration) -> String {
 /// Each attempt's cause and wait, with its error chain when it differs from
 /// the attempt before.
 fn transport_failure_detail(attempts: &[TransportAttempt]) -> String {
-    let numbered = attempts.len() > 1;
+    describe_attempts(attempts, attempts.len() > 1)
+}
+
+fn describe_attempts(attempts: &[TransportAttempt], numbered: bool) -> String {
     let mut previous: Option<&str> = None;
     let mut parts = Vec::with_capacity(attempts.len());
     for attempt in attempts {
@@ -10801,6 +10807,7 @@ async fn send_http_agent_request(
                         ),
                         attempts: attempt,
                         connected: true,
+                        earlier: String::new(),
                     });
                 }
             },
@@ -10854,6 +10861,7 @@ async fn send_http_agent_request(
                     detail,
                     attempts: attempt,
                     connected: true,
+                    earlier: describe_attempts(&attempt_failures, true),
                 });
             }
             Err(error) => {
@@ -10891,6 +10899,7 @@ async fn send_http_agent_request(
                     connected: attempt_failures
                         .iter()
                         .any(|failed| failed.cause.connected()),
+                    earlier: String::new(),
                 });
             }
         }
@@ -10909,10 +10918,18 @@ fn format_provider_failure(
         String::new()
     };
     match failure.status {
-        Some(status) => format!(
-            "{backend} error {status}{attempts}:{suffix} Provider response: {}",
-            failure.detail
-        ),
+        Some(status) => {
+            // The provider's body stays last and intact: callers parse it.
+            let earlier = if failure.earlier.is_empty() {
+                String::new()
+            } else {
+                format!(" Earlier attempts: {}.", failure.earlier)
+            };
+            format!(
+                "{backend} error {status}{attempts}:{suffix}{earlier} Provider response: {}",
+                failure.detail
+            )
+        }
         // Already a complete sentence that says what Kronn did. Calling this
         // "unreachable" would send the operator to the network when the server
         // answered the connection and then said nothing.

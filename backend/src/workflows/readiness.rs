@@ -335,9 +335,9 @@ struct Walk<'a, 'b> {
     root: &'a Workflow,
     path: Vec<String>,
     checked: Vec<String>,
-    /// KT-2223 — each workflow with the project it runs for: a child reached
-    /// under two projects is checked under both.
-    visited: Vec<(String, Option<String>)>,
+    /// KT-2223 — each workflow with the project it runs for, and whether it is
+    /// the top of a run: a child reached under two projects is checked under both.
+    visited: Vec<(String, Option<String>, bool)>,
     blockers: Vec<WorkflowBlocker>,
     warnings: Vec<WorkflowWarning>,
     /// Each agent's setting is read once per check, as the runner reads it.
@@ -814,8 +814,10 @@ impl Walk<'_, '_> {
 
     /// `project`: the one `wf` runs for, resolved down the chain as the run does.
     fn visit(&mut self, wf: &Workflow, project: Option<String>) {
-        // A child reached twice (diamond) is reported once per project it runs for.
-        let context = (wf.id.clone(), project.clone());
+        // A child reached twice (diamond) is reported once per project it runs for,
+        // and once as a run of its own: a nested visit skips the checks only a
+        // standalone run needs, so it must not hide a later triggered one.
+        let context = (wf.id.clone(), project.clone(), self.path.is_empty());
         if self.visited.contains(&context) {
             return;
         }
@@ -957,10 +959,30 @@ impl Walk<'_, '_> {
             pinned.reason = Some(FOREACH_CHILD_OTHER_PROJECT_REASON.into());
             self.push_once(pinned);
         }
-        // As the run resolves it: a nested child, or a triggered launch with this
-        // run's project as its context.
-        let child_project = super::sub_workflow_step::child_project_id(&child, project);
         if !nested {
+            // A triggered launch resolves its project as a manual one does, with
+            // this run's project as its context: the step fails when it refuses.
+            let launch = crate::core::launch_context::LaunchContext {
+                project_id: project.map(str::to_string),
+                ..Default::default()
+            };
+            let child_project = match super::project_scope::resolve_run_project(&child, &launch) {
+                Ok(resolved) => resolved,
+                Err(refusal) => {
+                    let refused = blocker(
+                        WorkflowBlockerKind::MisconfiguredStep,
+                        format!(
+                            "Step « {} » triggers « {} », but its launch is refused: {refusal}",
+                            step.name, child.name
+                        ),
+                        "Give the triggered workflow a project of its own, or let its \
+                             `project_scope` allow the project this workflow runs for \
+                             (workflow_update).",
+                    );
+                    self.push_once(refused);
+                    return;
+                }
+            };
             // A triggered run is its own chain: its blockers count, but it
             // starts a fresh nesting path; `visited` bounds trigger loops.
             let outer = std::mem::take(&mut self.path);
@@ -970,6 +992,8 @@ impl Walk<'_, '_> {
             self.path = outer;
             return;
         }
+        // As the run resolves it for a nested child.
+        let child_project = super::sub_workflow_step::child_project_id(&child, project);
         if self.path.len() >= crate::api::workflows::MAX_SUBWORKFLOW_DEPTH {
             let deep = blocker(
                 WorkflowBlockerKind::ChildCycle,
