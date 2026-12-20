@@ -10412,6 +10412,8 @@ enum TransportCause {
     Reset,
     Closed,
     Other,
+    /// The server answered with this status, and the attempt was retried.
+    Answered(reqwest::StatusCode),
 }
 
 impl TransportCause {
@@ -10464,23 +10466,24 @@ impl TransportCause {
         )
     }
 
-    fn says(self) -> &'static str {
+    fn says(self) -> String {
         match self {
-            Self::Refused => "the connection was refused",
-            Self::Dns => "the host name did not resolve",
-            Self::ConnectTimeout => "Kronn's connect timeout ended it",
-            Self::Connect => "no connection could be made",
-            Self::Timeout => "Kronn's own request timeout ended it",
-            Self::BodyWrite => "Kronn could not finish sending the request",
-            Self::Reset => "the server reset the connection",
-            Self::Closed => "the server closed the connection",
-            Self::Other => "the transport failed",
+            Self::Refused => "the connection was refused".into(),
+            Self::Dns => "the host name did not resolve".into(),
+            Self::ConnectTimeout => "Kronn's connect timeout ended it".into(),
+            Self::Connect => "no connection could be made".into(),
+            Self::Timeout => "Kronn's own request timeout ended it".into(),
+            Self::BodyWrite => "Kronn could not finish sending the request".into(),
+            Self::Reset => "the server reset the connection".into(),
+            Self::Closed => "the server closed the connection".into(),
+            Self::Other => "the transport failed".into(),
+            Self::Answered(status) => format!("the server answered HTTP {status}"),
         }
     }
 }
 
-/// One failed transport attempt: what ended it, after how long, and reqwest's
-/// error chain without the URL.
+/// One failed attempt: what ended it, after how long, and reqwest's error
+/// chain without the URL (empty when the server answered).
 struct TransportAttempt {
     number: usize,
     cause: TransportCause,
@@ -10540,10 +10543,10 @@ fn transport_failure_detail(attempts: &[TransportAttempt]) -> String {
             attempt.cause.says(),
             spoken_wait(attempt.waited)
         ));
-        if previous != Some(attempt.chain.as_str()) {
+        if !attempt.chain.is_empty() && previous != Some(attempt.chain.as_str()) {
             part.push_str(&format!(" ({})", attempt.chain));
+            previous = Some(attempt.chain.as_str());
         }
-        previous = Some(attempt.chain.as_str());
         parts.push(part);
     }
     parts.join("; ")
@@ -10767,7 +10770,7 @@ async fn send_http_agent_request(
     // request's own total timeout bounds it.
     let first_token_within = body["stream"].as_bool().unwrap_or(true).then_some(idle);
     let mut attempt = first_attempt;
-    let mut transport_failures = Vec::new();
+    let mut attempt_failures = Vec::new();
     loop {
         // Each attempt has its own first-token bound: the bubble shows it.
         if let Some(progress) = progress {
@@ -10819,6 +10822,14 @@ async fn send_http_agent_request(
                     && attempt < max_attempts
                     && is_transient_provider_failure(Some(status), &detail)
                 {
+                    // KT-2462 — kept so a later refusal is not reported as a
+                    // server that never answered.
+                    attempt_failures.push(TransportAttempt {
+                        number: attempt,
+                        cause: TransportCause::Answered(status),
+                        waited: started.elapsed(),
+                        chain: String::new(),
+                    });
                     let delay = provider_retry_delay(attempt);
                     push_provider_retry_trace(
                         stderr,
@@ -10853,7 +10864,7 @@ async fn send_http_agent_request(
                     failed.cause.says(),
                     spoken_wait(failed.waited)
                 );
-                transport_failures.push(failed);
+                attempt_failures.push(failed);
                 if retry {
                     let delay = provider_retry_delay(attempt);
                     push_provider_retry_trace(
@@ -10875,9 +10886,9 @@ async fn send_http_agent_request(
                 super::http_diagnostics::record_failure(stderr, None);
                 return Err(HttpProviderFailure {
                     status: None,
-                    detail: transport_failure_detail(&transport_failures),
+                    detail: transport_failure_detail(&attempt_failures),
                     attempts: attempt,
-                    connected: transport_failures
+                    connected: attempt_failures
                         .iter()
                         .any(|failed| failed.cause.connected()),
                 });

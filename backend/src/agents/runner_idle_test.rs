@@ -2478,3 +2478,33 @@ async fn a_refused_connection_is_still_unreachable() {
     );
     assert!(message.starts_with(&expected), "{message}");
 }
+
+#[tokio::test]
+async fn a_server_that_answered_once_is_not_reported_unreachable() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        // Closed before the answer: every later attempt is refused.
+        drop(listener);
+        let (mut read, mut write) = stream.into_split();
+        read_request(&mut read).await;
+        let _ = write
+            .write_all(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+    });
+    let (message, attempts) = transport_failure(&base, Duration::from_secs(30)).await;
+    assert_eq!(attempts, HTTP_PROVIDER_MAX_ATTEMPTS, "{message}");
+    assert!(!message.contains("unreachable"), "{message}");
+    let expected = format!(
+        "LiteLLM request to {base} ended without an answer after 3 attempts: \
+         attempt 1: the server answered HTTP 503 Service Unavailable after 0."
+    );
+    assert!(message.starts_with(&expected), "{message}");
+    assert!(
+        message.contains("; attempt 2: the connection was refused after 0."),
+        "{message}"
+    );
+}

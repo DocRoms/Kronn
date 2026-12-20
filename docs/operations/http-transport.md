@@ -121,7 +121,9 @@ ended it, after how long, and the transport error chain without the URL. A
 refused connection, a host name that did not resolve or a connect timeout reads
 « unreachable ». Kronn's own request timeout, a reset or a server closing the
 connection reads « ended without an answer », and the discussion card then does
-not send the reader to check the network. A transport failure ended by Kronn's
+not send the reader to check the network. A retried HTTP answer (503, 429…) is
+listed among those attempts with its status, so a server that answered once is
+never reported unreachable. A transport failure ended by Kronn's
 request timeout, or one that came after 30 s or more, is not retried: a retry
 would wait as long again (KT-2462).
 
