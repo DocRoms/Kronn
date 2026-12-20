@@ -1007,6 +1007,8 @@ fn native_command(
         audit_run: launch.audit_run_id.as_deref(),
         bridge_token: launch.bridge_token.as_deref(),
         api_key: family.provider_key_env().zip(launch.api_key.as_deref()),
+        // A native runtime never starts Claude Code's sandbox.
+        sandbox_sockets: false,
     };
     // Native runtimes are refused inside WSL, so the backend URL is the plain one.
     let backend_url = launch.discussion_id.is_some().then(|| {

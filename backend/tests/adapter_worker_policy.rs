@@ -40,11 +40,14 @@ impl Drop for Environment {
 #[tokio::test(flavor = "current_thread")]
 async fn default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries() {
     let dir = tempfile::tempdir().unwrap();
-    for name in ["bin", "host", "host-bin", "data", "project"] {
+    // KT-2487 — deep as a run or lane worktree on every host: its
+    // `.kronn/tmp` is longer than a socket path allows.
+    let deep = "project-in-a-folder-whose-name-is-as-long-as-a-run-worktree--0f8e2c4a-91d3";
+    for name in ["bin", "host", "host-bin", "data", deep] {
         std::fs::create_dir(dir.path().join(name)).unwrap();
     }
     let bin = dir.path().join("bin");
-    let project = dir.path().join("project");
+    let project = dir.path().join(deep);
     let linked = dir.path().join("linked repo");
     let initialized = kronn::core::cmd::git_cmd()
         .arg("init")
@@ -107,6 +110,7 @@ esac
     let base = kronn::core::config::default_config();
     let mut failures = Vec::new();
     let mut count = 0;
+    let mut short_tmpdirs = 0;
     for (agent, switch) in [
         (AgentType::ClaudeCode, "KRONN_ACP_ADAPTER_CLAUDE"),
         (AgentType::Codex, "KRONN_ACP_ADAPTER_CODEX"),
@@ -333,10 +337,31 @@ esac
                     observed[1] == "fixture-discussion",
                     "discussion context missing",
                 );
+                // KT-2487 — only Claude Code's own sandbox, whose sockets need a
+                // short path, may move them out of a deep worktree.
+                let sandbox_sockets = agent == AgentType::ClaudeCode
+                    && args.windows(2).any(|pair| {
+                        pair[0] == "--settings"
+                            && serde_json::from_str::<serde_json::Value>(pair[1])
+                                .is_ok_and(|settings| settings["sandbox"]["enabled"] == true)
+                    });
                 check(
-                    observed[2] == project.join(".kronn/tmp").to_string_lossy(),
-                    "temporary files escape worktree",
+                    observed[2]
+                        == kronn::core::child_env::agent_tmpdir(&project, sandbox_sockets)
+                            .to_string_lossy(),
+                    "temporary files escape the agent's own temporary directory",
                 );
+                check(
+                    sandbox_sockets || observed[2] == project.join(".kronn/tmp").to_string_lossy(),
+                    "temporary files left the project volume without a sandbox socket",
+                );
+                if sandbox_sockets {
+                    short_tmpdirs += 1;
+                    check(
+                        observed[2].len() <= kronn::core::child_env::AGENT_TMPDIR_MAX_BYTES,
+                        "Claude Code's sandbox sockets got no short TMPDIR",
+                    );
+                }
                 if worker {
                     check(
                         observed[0] == serde_json::to_string(&context).unwrap(),
@@ -460,5 +485,14 @@ esac
         }
     }
     assert_eq!(count, 22);
+    assert!(
+        short_tmpdirs > 0,
+        "no launch started Claude Code's own sandbox"
+    );
+    // The short folder lies outside the test's own temp dir.
+    let short = kronn::core::child_env::agent_tmpdir(&project, true);
+    if !short.starts_with(dir.path()) {
+        std::fs::remove_dir_all(&short).unwrap();
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

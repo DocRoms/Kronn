@@ -41,6 +41,23 @@ after the temp allows (KT-2451). `--strict-config` rejects unsupported Codex set
 [Claude sandbox](https://code.claude.com/docs/en/sandboxing)
 [Codex permissions](https://learn.chatgpt.com/docs/permissions)
 
+An agent's `TMPDIR` (and `TEMP`, `TMP`) is `<work dir>/.kronn/tmp`, on the
+project's filesystem, so a rename from a temp file into the work tree never
+crosses devices (EXDEV on a Docker bind mount), however deep the work directory
+(`another_launch_in_a_deep_worktree_keeps_its_tmpdir_on_the_project_volume`).
+One launch differs (KT-2487): Claude Code with its own sandbox binds its bridge
+sockets there, and a Unix socket path holds 104 bytes on macOS, 108 on Linux. In
+a run or lane worktree the path was longer, the sandbox did not start ("Failed to
+create bridge sockets") and every Bash command was refused. When
+`<work dir>/.kronn/tmp` passes 60 bytes, such a launch gets
+`/tmp/kronn-<uid>/<16 hex digits of its path>` instead, as `/tmp` resolves, on
+macOS, Linux and in the container. The user's folder is owner-only, and refused
+when another user made it, opened it to others or replaced it with a link; one
+folder per work directory keeps agents apart. The cost, for that launch only:
+where `/tmp` is not on the project's filesystem, a rename from it into the work
+tree crosses devices, and a tool with no copy fallback fails there
+(`an_agent_in_a_deep_worktree_gets_a_tmpdir_its_sandbox_sockets_fit_in`).
+
 Claude's effective settings can still list a linked repository as writable due
 to `--add-dir`; `denyWrite` and `Edit` deny rules take precedence. The principal's
 host probe confirmed that Python, Write and shell redirection were all refused.
