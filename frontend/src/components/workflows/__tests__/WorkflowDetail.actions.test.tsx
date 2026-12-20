@@ -305,10 +305,25 @@ describe('WorkflowDetail — header actions', () => {
     expect(onToggleEnabled).toHaveBeenCalledWith(true);
   });
 
-  it('enabled workflow: no chip, no Activer button', () => {
-    renderDetail({ workflow: mkWorkflow({ enabled: true }), onToggleEnabled: vi.fn() });
+  // KT-2476 — an enabled Cron kept firing with no way to stop it from its page.
+  it('enabled Cron workflow: shows its state and a Disable that says the trigger stops', () => {
+    const onToggleEnabled = vi.fn();
+    renderDetail({
+      workflow: mkWorkflow({ enabled: true, trigger: { type: 'Cron', schedule: '*/5 * * * *' } as unknown as WorkflowTrigger }),
+      onToggleEnabled,
+    });
+    expect(screen.getByText('wf.enabledChip')).toBeInTheDocument();
     expect(screen.queryByText(/wf\.disabledChip/)).toBeNull();
     expect(screen.queryByText('wf.enableNow')).toBeNull();
+    const disable = screen.getByRole('button', { name: 'wf.disableNow' });
+    expect(disable).toHaveAttribute('title', 'wf.disableScheduledHint');
+    fireEvent.click(disable);
+    expect(onToggleEnabled).toHaveBeenCalledWith(false);
+  });
+
+  it('enabled manual workflow: Disable says it can no longer be launched', () => {
+    renderDetail({ workflow: mkWorkflow({ enabled: true }), onToggleEnabled: vi.fn() });
+    expect(screen.getByRole('button', { name: 'wf.disableNow' })).toHaveAttribute('title', 'wf.disableHint');
   });
 
   it('disables the launch button when the workflow is disabled', () => {

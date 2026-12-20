@@ -2021,7 +2021,9 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
             #{workflow.id.slice(0, 8)}
           </button>
         )}
-        status={!workflow.enabled && <StatusBadge tone="neutral">{t('wf.disabledChip')}</StatusBadge>}
+        status={workflow.enabled
+          ? <StatusBadge tone="success">{t('wf.enabledChip')}</StatusBadge>
+          : <StatusBadge tone="neutral">{t('wf.disabledChip')}</StatusBadge>}
         description={<>
           <WorkflowAccessChip workflowId={workflow.id} open={accessOpen} onOpen={sidePanel.details.onToggle} />
           <ShadowStatusButton steps={workflow.steps} projects={projects} onOpen={() => onEdit('shadow')} t={t} />
@@ -2044,12 +2046,21 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         )}
         secondaryActions={[
           <Button key="edit" icon={<Settings />} onClick={() => onEdit()}>{t('wf.edit')}</Button>,
-          // 0.8.11 UX — a disabled workflow's launch is inert: the way out sits beside it.
-          !workflow.enabled && onToggleEnabled && (
+          // The on/off switch sits beside Launch: a disabled launch is inert, and a
+          // Cron that keeps firing must be stoppable from its own page (KT-2476).
+          onToggleEnabled && (workflow.enabled ? (
+            <Button
+              key="disable"
+              onClick={() => onToggleEnabled(false)}
+              title={t(workflow.trigger.type === 'Manual' ? 'wf.disableHint' : 'wf.disableScheduledHint')}
+            >
+              {t('wf.disableNow')}
+            </Button>
+          ) : (
             <Button key="enable" onClick={() => onToggleEnabled(true)} title={t('wf.launchDisabledHint')}>
               {t('wf.enableNow')}
             </Button>
-          ),
+          )),
         ]}
         details={sidePanel.details}
         menu={{
