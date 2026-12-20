@@ -8702,6 +8702,8 @@
 .wf-shadow-merge-result { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--kr-accent-border); border-radius: var(--kr-r-sm); background: var(--kr-accent-bg); font-size: var(--kr-fs-xs); min-width: 0; }
 .wf-shadow-merge-result[data-status="rejected"], .wf-shadow-merge-result[data-status="failed"] { border-color: var(--kr-error); background: var(--kr-bg-surface); }
 .wf-shadow-merge-result[data-status="skipped"] { border-color: var(--kr-warning); background: var(--kr-bg-surface); }
+/* KT-2498 — a point id or a path the merge note names, as the shadow help shows code. */
+.wf-shadow-merge-result code { padding: 0 4px; border-radius: var(--kr-r-sm); background: var(--kr-bg-code); font-family: var(--kr-font-mono); overflow-wrap: anywhere; }
 .wf-shadow-merge-status { margin: 4px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .wf-shadow-merge-list { list-style: none; margin: 4px 0; padding: 0; display: grid; gap: 4px; }
 .wf-shadow-merge-list li { overflow-wrap: anywhere; }

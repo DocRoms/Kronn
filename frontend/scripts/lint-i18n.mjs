@@ -213,6 +213,8 @@ const PLAIN_COUNT_ALLOWLIST = [
     'readiness.reason.login_unverified', 'access.agent.setLevel', 'wf.shadow.rows.mergeTip', 'fallback.loop',
     'access.agent.fullOnly', 'access.restricted.nativeRefused', 'access.projects.readEdit.every_project',
     'access.projects.readEdit.every_project_tools', 'access.projects.readEdit.container', 'access.projects.readEdit.unconfined',
+    'wf.shadow.merge.refusal.noFinder', 'wf.shadow.merge.refusal.shadowOnlyUnverified',
+    'wf.shadow.merge.fault.missingStepOutput', 'wf.shadow.merge.fault.missingFile',
   ]],
   ['no counted noun: "{0} in progress" follows the number with a word that ends in "s"', [
     'activity.bell.labelRunning',
