@@ -1228,6 +1228,27 @@ fn pending_line_text(step: &WorkflowStep, phase: &str) -> String {
     }
 }
 
+/// KT-2152 — the identity of a line waiting for approval: its workflow, step,
+/// chain, phase and the line's structure (step type, program, each argument,
+/// pinned scripts), never its printed text, so two lines that print alike
+/// never share it.
+pub fn approval_hash(owner_id: &str, step: &WorkflowStep, on_failure: bool, phase: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let identity = crate::api::workflows::line_identities(step)
+        .into_iter()
+        .find(|(key, _)| key == phase)
+        .map(|(_, identity)| identity)
+        .unwrap_or_default();
+    let digest = Sha256::digest(
+        format!(
+            "{owner_id}\0{}\0{on_failure}\0{phase}\0{identity}",
+            step.name
+        )
+        .as_bytes(),
+    );
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The lines of `readiness` that wait for a human, read from its own
 /// `human_approval` blockers so the list cannot drift from what blocks a run,
 /// and the approvals the editor alone can give.
@@ -1236,7 +1257,6 @@ pub fn pending_approval_lines(
     readiness: &WorkflowReadiness,
     workflows: &HashMap<String, Workflow>,
 ) -> (Vec<crate::models::PendingApprovalLine>, u32) {
-    use sha2::{Digest, Sha256};
     let mut lines: Vec<crate::models::PendingApprovalLine> = Vec::new();
     let mut human = 0u32;
     for blocker in readiness
@@ -1267,14 +1287,7 @@ pub fn pending_approval_lines(
             continue;
         };
         let line = pending_line_text(step, phase);
-        let digest = Sha256::digest(
-            format!(
-                "{}\0{step_name}\0{}\0{phase}\0{line}",
-                owner.id, blocker.on_failure
-            )
-            .as_bytes(),
-        );
-        let approval_hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let approval_hash = approval_hash(&owner.id, step, blocker.on_failure, phase);
         if lines.iter().any(|l| l.approval_hash == approval_hash) {
             continue;
         }

@@ -518,6 +518,45 @@ impl Strong {
     }
 }
 
+/// What a grant meets on a route whose proof is the code itself (KT-2152).
+const CODE_ONLY: &str = "this action takes the confirmation code itself, in the X-Kronn-Confirm header of the request it confirms: a grant names a route, not what the request approves, so none is accepted here";
+
+impl Strong {
+    /// [`require`](Self::require) for a route whose proof must be the code
+    /// itself, sent with the request it confirms (KT-2152): the code is single
+    /// use, so it is spent on that one request and the selection it names. A
+    /// grant is bound to a method and a path only: one presented here is
+    /// burnt, journalled and refused. `object` names the selection in the
+    /// journal (no content, no code).
+    pub async fn require_code(&self, state: &AppState, object: &str) -> Result<(), Response> {
+        let binding = Binding {
+            channel: self.channel,
+            route: strong::route_label(&self.method, &self.pattern),
+            object: object.to_owned(),
+        };
+        if let Some(grant) = self.presented.grant.as_deref() {
+            if !self.trusted {
+                return Err(local_or_token_required(STRANGERS_CODE));
+            }
+            strong::consume(grant, "", now_secs());
+            journal(
+                state,
+                TrustProofKind::Grant,
+                Some(Refusal::new(TrustProofRefusal::Invalid)),
+                binding,
+                "refused (a grant, on a route that takes the code itself)",
+            )
+            .await;
+            return Err(required(CODE_ONLY));
+        }
+        if self.proven || !enrolled().await? {
+            return Ok(());
+        }
+        let target = strong::target_of(&self.method, &self.path);
+        spend(state, &self.presented, binding, &target, self.trusted).await
+    }
+}
+
 /// Whether a strong confirmation is enrolled, for a handler that must word a
 /// refusal by it. An unreadable record is the refusal to return.
 pub async fn is_enrolled() -> Result<bool, Response> {

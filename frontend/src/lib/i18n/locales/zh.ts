@@ -9882,6 +9882,8 @@ const zh: TranslationDict = {
   "refusal.exportKeepUnknown": "导出被要求保留的内容不是此文件中的通知 URL：未导出任何内容。",
   "refusal.exportKeepChanged": "已勾选的通知 URL 在显示后已更改（其步骤在此期间被修改）：文件已重新屏蔽它。请检查这些 URL 并重新勾选。",
   "refusal.exportKeepForbidden": "只有用户本人可以在导出窗口中选择在导出里保留通知 URL：未导出任何内容。",
+  "refusal.approvalStepAmbiguous": "未批准也未重新启用任何内容：工作流「{0}」中有多个名为「{1}」的步骤，无法分辨所显示的是哪一行。请在工作流编辑器中重命名这些步骤。",
+  "refusal.approvalNeedsEditor": "未批准也未重新启用任何内容：工作流「{0}」的步骤「{1}」还会运行一个待批准的脚本，只有工作流编辑器可以批准它。请在编辑器中批准该步骤。",
   "refusal.giveBackUnproven": "尚未在该联系人自己的地址联系到对方。邀请码是公开的，因此只有在本 Kronn 联系到该邀请码中的地址后，才会恢复这些讨论。请等待对方上线后重试。",
   "refusal.messageOriginUnknown": "此共享讨论中的消息早于 Kronn 0.15.4：无法确定作者，因此无法编辑。",
   "refusal.roomNotShared": "主持方尚未与您共享此讨论。请让对方与您共享此讨论。",

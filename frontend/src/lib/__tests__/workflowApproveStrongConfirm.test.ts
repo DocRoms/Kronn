@@ -95,3 +95,33 @@ describe('replacing a level approval on a step asks for the strong confirmation'
     expect(currentStrongPrompt()).toBeNull();
   });
 });
+
+// KT-2152 — the review's approval takes the code itself, spent on the one
+// request that names the lines: a grant would be bound to the route only.
+describe('approving the lines the review shows takes the code itself', () => {
+  it('sends the code with the very request it confirms, never a grant', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json({
+        success: false, error: 'this action needs the strong confirmation', error_code: 'strong_confirmation_required',
+      }, 403))
+      .mockResolvedValueOnce(json({ success: true, data: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const body = {
+      lines: [{ workflow_id: 'wf1', step: 'plan', on_failure: false, approval_hash: 'h1' }],
+      ids: ['wf1'],
+    };
+
+    const pending = workflows.approveLines(body);
+
+    await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+    currentStrongPrompt()!.answer('123456');
+    expect(await pending).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retry = fetchMock.mock.calls[1];
+    expect(String(retry[0])).toContain('/api/workflows/approve-lines');
+    const headers = retry[1].headers as Record<string, string>;
+    expect(headers['X-Kronn-Confirm']).toBe('123456');
+    expect(headers['X-Kronn-Grant']).toBeUndefined();
+    expect(JSON.parse(retry[1].body as string)).toEqual(body);
+  });
+});

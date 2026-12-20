@@ -359,6 +359,14 @@ pub enum ApiErrorCode {
     /// KT-2329 — a bridge caller asked an export to keep a Notify URL: only
     /// the user chooses that, in the export dialog (→ 403).
     ExportKeepForbidden,
+    /// KT-2152 — two steps of a workflow share the name of a line the review
+    /// shows, so which one was shown cannot be told; `error_params` name the
+    /// `workflow` and the `step`.
+    ApprovalStepAmbiguous,
+    /// KT-2152 — a step the review would approve also runs a script waiting
+    /// for its own approval, which only the workflow editor gives;
+    /// `error_params` name the `workflow` and the `step`.
+    ApprovalNeedsEditor,
 }
 
 impl ApiErrorCode {
@@ -450,6 +458,8 @@ impl ApiErrorCode {
             ApiErrorCode::ExportKeepUnknown => "export_keep_unknown",
             ApiErrorCode::ExportKeepChanged => "export_keep_changed",
             ApiErrorCode::ExportKeepForbidden => "export_keep_forbidden",
+            ApiErrorCode::ApprovalStepAmbiguous => "approval_step_ambiguous",
+            ApiErrorCode::ApprovalNeedsEditor => "approval_needs_editor",
         }
     }
 }

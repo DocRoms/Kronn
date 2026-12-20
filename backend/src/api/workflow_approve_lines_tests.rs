@@ -209,3 +209,195 @@ async fn an_agent_cannot_approve_the_shown_lines() {
         assert!(!wf.enabled && !approved(&wf));
     }
 }
+
+/// Writes `edit` on the stored workflow `id`, as a change Kronn's saves would
+/// not make (a test only).
+async fn stored_edit(
+    state: &AppState,
+    id: &str,
+    edit: impl FnOnce(&mut Workflow) + Send + 'static,
+) {
+    let id = id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            let mut wf = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+            edit(&mut wf);
+            crate::db::workflows::update_workflow(conn, &wf)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// Two lines that print alike are not the same line: a shown line whose
+/// arguments were regrouped since keeps its text, not its identity, and is not
+/// approved.
+#[tokio::test]
+async fn a_line_that_prints_alike_but_changed_is_not_approved() {
+    let state = state();
+    let a = agent_workflow(&state, "a", false).await;
+    stored_edit(&state, &a.id, |wf| {
+        wf.steps[0].exec_args = vec!["show".into(), "plan".into(), "{{x}}".into()];
+    })
+    .await;
+    let before = review(&state).await;
+    let lines = shown(&before, &[&a.id]);
+    stored_edit(&state, &a.id, |wf| {
+        wf.steps[0].exec_args = vec!["show plan".into(), "{{x}}".into()];
+    })
+    .await;
+    let after = review(&state).await;
+    let text = |items: &[AutoDisabledWorkflow]| {
+        let item = items.iter().find(|item| item.id == a.id).unwrap();
+        (
+            item.pending_lines[0].line.clone(),
+            item.pending_lines[0].approval_hash.clone(),
+        )
+    };
+    let ((shown_text, shown_hash), (now_text, now_hash)) = (text(&before), text(&after));
+    assert_eq!(shown_text, now_text, "the two lines print alike");
+    assert_ne!(shown_hash, now_hash, "but are not the same line");
+
+    let answer = approve_shown_lines(state.clone(), request(lines, &[&a.id])).await;
+    assert_eq!(answer.error_code.as_deref(), Some("changed_meanwhile"));
+    let wf = stored(&state, &a.id).await;
+    assert!(!wf.enabled && !approved(&wf));
+}
+
+/// A line is never matched by its step's name alone: two steps sharing the
+/// name refuse the list, typed, rather than approve the first one.
+#[tokio::test]
+async fn two_steps_sharing_a_name_are_refused_not_guessed() {
+    let state = state();
+    let a = agent_workflow(&state, "a", false).await;
+    stored_edit(&state, &a.id, |wf| {
+        let mut twin = wf.steps[0].clone();
+        twin.id = None;
+        twin.exec_args = vec!["apply".into(), "{{x}}".into()];
+        wf.steps.push(twin);
+    })
+    .await;
+    let lines = shown(&review(&state).await, &[&a.id]);
+    assert!(!lines.is_empty());
+
+    let answer = approve_shown_lines(state.clone(), request(lines, &[&a.id])).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("approval_step_ambiguous")
+    );
+    assert_eq!(
+        answer.error_params.get("step").map(String::as_str),
+        Some("plan")
+    );
+    let wf = stored(&state, &a.id).await;
+    assert!(!wf.enabled && !approved(&wf));
+}
+
+/// The review never pins a script: a step that also waits on one is refused,
+/// typed, before any code is asked, and left to the editor.
+#[tokio::test]
+async fn a_step_waiting_on_a_script_pin_is_left_to_the_editor() {
+    let state = state();
+    let a = agent_workflow(&state, "a", false).await;
+    let b = agent_workflow(&state, "b", false).await;
+    stored_edit(&state, &b.id, |wf| {
+        wf.steps[0].exec_script_files = vec![ExecScriptFile {
+            path: "scripts/plan.sh".into(),
+            sha256: String::new(),
+        }];
+    })
+    .await;
+    let lines = shown(&review(&state).await, &[&a.id, &b.id]);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let body = request(lines.clone(), &[&a.id, &b.id]);
+
+    let response = approve_lines(
+        State(state.clone()),
+        None,
+        None,
+        crate::api::strong_confirm::Strong::without_proof("POST", "/api/workflows/approve-lines"),
+        Json(body.clone()),
+    )
+    .await;
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(answer["error_code"], "approval_needs_editor", "{answer}");
+    assert_eq!(answer["error_params"]["workflow"], "b", "{answer}");
+
+    // The transaction's own path refuses it the same way.
+    let answer = approve_shown_lines(state.clone(), body).await;
+    assert_eq!(answer.error_code.as_deref(), Some("approval_needs_editor"));
+    for id in [&a.id, &b.id] {
+        let wf = stored(&state, id).await;
+        assert!(!wf.enabled && !approved(&wf), "{id}");
+        assert!(wf.steps[0]
+            .exec_script_files
+            .iter()
+            .all(|f| f.sha256.is_empty()));
+    }
+}
+
+/// All or nothing after a write: the first workflow is written, the second
+/// changed between its read and its write; the first write is rolled back.
+#[tokio::test]
+async fn a_refused_second_write_rolls_back_the_first() {
+    let state = state();
+    let a = agent_workflow(&state, "a", false).await;
+    let b = agent_workflow(&state, "b", false).await;
+    let lines = shown(&review(&state).await, &[&a.id, &b.id]);
+    let (reached, resume) = before_write_hook::arm(&b.id);
+    let approving = tokio::spawn(approve_shown_lines(
+        state.clone(),
+        request(lines, &[&a.id, &b.id]),
+    ));
+    reached.notified().await;
+    // `b` changes, its lines do not: the list still matches, its revision not.
+    stored_edit(&state, &b.id, |wf| wf.name = "b (renamed)".into()).await;
+    resume.notify_one();
+    let answer = approving.await.unwrap();
+
+    assert_eq!(answer.error_code.as_deref(), Some("changed_meanwhile"));
+    for id in [&a.id, &b.id] {
+        let wf = stored(&state, id).await;
+        assert!(!wf.enabled && !approved(&wf), "{id}: nothing is applied");
+    }
+    let listed = review(&state).await;
+    assert!(
+        listed
+            .iter()
+            .any(|item| item.id == a.id && !item.pending_lines.is_empty()),
+        "the first workflow's record and lines stay"
+    );
+}
+
+/// The journal names what a proof was spent on: a digest of the selection and
+/// its counts, never a line; the same lines in another order are the same.
+#[test]
+fn the_selection_names_its_lines_and_workflows_by_digest_only() {
+    let line = |workflow: &str, hash: &str| ShownApprovalLine {
+        workflow_id: workflow.into(),
+        step: "plan".into(),
+        on_failure: false,
+        approval_hash: hash.into(),
+    };
+    let one = request(
+        vec![line("wf-a", "h1"), line("wf-b", "h2")],
+        &["wf-b", "wf-a"],
+    );
+    let same = request(
+        vec![line("wf-b", "h2"), line("wf-a", "h1")],
+        &["wf-a", "wf-b"],
+    );
+    let other = request(vec![line("wf-a", "h1")], &["wf-a"]);
+    let selection = approval_selection(&one);
+    assert_eq!(selection, approval_selection(&same));
+    assert_ne!(selection, approval_selection(&other));
+    assert!(selection.ends_with(" lines:2 workflows:2"), "{selection}");
+    assert!(
+        !selection.contains("h1") && !selection.contains("plan"),
+        "{selection}"
+    );
+}
