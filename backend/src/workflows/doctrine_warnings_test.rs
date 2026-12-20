@@ -186,3 +186,121 @@ fn warnings_never_block_and_the_summary_names_them() {
         .is_none());
     assert!(!clean.summary.contains("design warning"));
 }
+
+fn branching(mut step: WorkflowStep, values: &[&str]) -> WorkflowStep {
+    step.on_result = values
+        .iter()
+        .map(|value| crate::models::StepConditionRule {
+            contains: value.to_string(),
+            action: crate::models::ConditionAction::Stop,
+        })
+        .collect();
+    step
+}
+
+fn sub_workflow(name: &str, foreach: bool) -> WorkflowStep {
+    WorkflowStep {
+        name: name.into(),
+        step_type: StepType::SubWorkflow,
+        sub_workflow_id: Some("child".into()),
+        sub_workflow_foreach_file: foreach.then(|| ".kronn/tasks.json".into()),
+        ..Default::default()
+    }
+}
+
+fn unreachable(found: &[WorkflowWarning]) -> Vec<&WorkflowWarning> {
+    found
+        .iter()
+        .filter(|w| w.kind == WorkflowWarningKind::UnreachableSignal)
+        .collect()
+}
+
+/// KT-2482 — the « Review PR » rules that could never fire: a JSON fragment on
+/// a SubWorkflow, and a line an Exec script prints.
+#[test]
+fn a_rule_on_a_signal_the_step_never_emits_is_a_warning() {
+    let wf = workflow(vec![
+        branching(
+            sub_workflow("review_each", true),
+            &["\"status\":\"Failed\""],
+        ),
+        branching(
+            exec("skip_check", "bash", &["-c", "echo '· ticket: none'"]),
+            &["ticket: none", "exit_5"],
+        ),
+    ]);
+    let found = warnings(&wf, &[]);
+    let found = unreachable(&found);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0].steps, vec!["review_each"]);
+    assert!(
+        found[0].message.contains("`\"status\":\"Failed\"`"),
+        "{}",
+        found[0].message
+    );
+    assert!(
+        found[0].message.contains("SUBWF_FAILED"),
+        "{}",
+        found[0].message
+    );
+    assert_eq!(found[1].steps, vec!["skip_check"]);
+    assert!(
+        found[1].message.contains("`ticket: none`"),
+        "{}",
+        found[1].message
+    );
+    assert!(
+        !found[1].message.contains("exit_5`"),
+        "{}",
+        found[1].message
+    );
+    assert!(
+        found[1].action.contains("exit_<code>"),
+        "{}",
+        found[1].action
+    );
+}
+
+#[test]
+fn the_signals_a_step_emits_raise_no_warning() {
+    let wf = workflow(vec![
+        branching(
+            exec("tests", "bash", &["-c", "true"]),
+            &["OK", "ERROR", "killed", "exit_0", "exit_-1"],
+        ),
+        branching(
+            sub_workflow("each", true),
+            &["OK", "PARTIAL", "SUBWF_FAILED", "SKIPPED"],
+        ),
+        branching(sub_workflow("one", false), &["OK", "SUBWF_FAILED"]),
+        // An Agent is told in its prompt which signals to write.
+        branching(
+            WorkflowStep {
+                name: "review".into(),
+                ..Default::default()
+            },
+            &["NEEDS_CHANGES", "\"status\":\"Failed\""],
+        ),
+    ]);
+    assert!(unreachable(&warnings(&wf, &[])).is_empty());
+    // PARTIAL and SKIPPED come only from a foreach.
+    let single = workflow(vec![branching(sub_workflow("one", false), &["PARTIAL"])]);
+    assert_eq!(unreachable(&warnings(&single, &[])).len(), 1);
+    for value in ["exit_", "exit_x", "ok", " OK"] {
+        assert_eq!(
+            can_emit(&exec("e", "true", &[]), value),
+            Some(false),
+            "{value}"
+        );
+    }
+}
+
+/// Kept in step with what a foreach reports.
+#[test]
+fn every_signal_a_foreach_reports_is_reachable() {
+    let foreach = sub_workflow("each", true);
+    for (succeeded, failed) in [(2, 0), (1, 1), (0, 2)] {
+        let (_, signal) = crate::workflows::sub_workflow_step::aggregate_foreach(succeeded, failed);
+        assert_eq!(can_emit(&foreach, signal), Some(true), "{signal}");
+    }
+}

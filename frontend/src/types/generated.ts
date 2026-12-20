@@ -16045,7 +16045,7 @@ steps: Array<string>, kind: WorkflowWarningKind, message: string, action: string
 /**
  * A sign that a workflow drifts from the authoring doctrine (KT-1216).
  */
-export type WorkflowWarningKind = "duplicated_exec_script" | "exec_bypasses_plugin" | "foreach_parent_in_other_project";
+export type WorkflowWarningKind = "duplicated_exec_script" | "exec_bypasses_plugin" | "foreach_parent_in_other_project" | "unreachable_signal";
 
 export type WorkspaceConfig = { hooks: WorkspaceHooks,
 /**

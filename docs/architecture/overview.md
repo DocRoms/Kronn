@@ -434,6 +434,12 @@ pass (a frequent schedule adds no fire during the repeated hour).
   about each such parent (KT-2223).
   `[src: file: backend/src/workflows/trigger_workflow_step.rs:15-20#MAX_TRIGGER_CHAIN]`
 - **Conditional branching**: `on_result` rules per step — e.g. `{ contains: "NO_RESULTS", action: stop }`. Actions: `Stop`, `Skip`, `Goto(step_name)`.
+  A rule matches only a line that ends with `[SIGNAL: <contains>]` among the
+  output's last five. An Exec step ends with `OK|ERROR` and `exit_<code>|killed`
+  (a signal its script prints stays inside the JSON envelope), a SubWorkflow
+  step with `OK|SUBWF_FAILED` (a foreach adds `PARTIAL` and `SKIPPED`): readiness,
+  which a save returns, warns (`unreachable_signal`) about a rule of these two
+  step types that names another value (KT-2482).
 - **Per-step agent config**: optional `AgentSettings { model, reasoning_effort, max_tokens }` override.
 - **Stall detection**: configurable timeout — kill step if no agent output for N seconds.
 - **Retry**: exponential backoff for failed steps (`max_retries`, `backoff: exponential`).

@@ -3170,6 +3170,8 @@ pub enum WorkflowWarningKind {
     /// KT-2223 — a workflow runs this one as a SubWorkflow foreach from another
     /// project: its runs fail at that step.
     ForeachParentInOtherProject,
+    /// KT-2482 — an `on_result` rule names a signal its step never emits.
+    UnreachableSignal,
 }
 
 /// An advisory finding: the workflow can still start, but it was built against
