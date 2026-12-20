@@ -43,7 +43,7 @@ This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
 [src: file: frontend/src/lib/messageTargets.ts:131-147#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5236-5247#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5231-5242#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -87,7 +87,7 @@ host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1802-1871#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1230-1234#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7491-7522#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:12653-12660#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py:12670-12677#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -101,10 +101,10 @@ replay, never a skipped turn. Message revision events ride the same backlog.
 New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/105_user_turn_catchup.sql:12-23#user_catchup_cursor]
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
-[src: file: backend/src/api/disc_invite.rs:1531-1559#ack_awareness_upto]
-[src: file: backend/scripts/disc-introspection-mcp.py:3532-3541#_PENDING_AWARENESS_ACK_BY_DISC]
-[src: file: backend/scripts/disc-introspection-mcp.py:4043-4060#_ack_pending_read_cursors]
-[src: file: backend/scripts/disc-introspection-mcp.py:4085-4097#_stage_awareness_ack]
+[src: file: backend/src/api/disc_invite.rs:1515-1543#ack_awareness_upto]
+[src: file: backend/scripts/disc-introspection-mcp.py:3520-3529#_PENDING_AWARENESS_ACK_BY_DISC]
+[src: file: backend/scripts/disc-introspection-mcp.py:4031-4048#_ack_pending_read_cursors]
+[src: file: backend/scripts/disc-introspection-mcp.py:4073-4085#_stage_awareness_ack]
 [src: file: backend/src/db/discussion_sessions.rs:462-496#create_session]
 
 ## Queue, restart, and edit/resend
@@ -181,7 +181,7 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5236-5322#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5231-5317#_structured_message_targets]
 [src: file: backend/src/api/disc_source.rs:475-495#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
@@ -190,7 +190,7 @@ receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
 [src: file: backend/src/db/discussions.rs:1883-1902#insert_message_with_targets_and_dispatches]
-[src: file: backend/src/api/disc_invite.rs:1802-1821#addressed_to_caller]
+[src: file: backend/src/api/disc_invite.rs:1786-1805#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
 `message_cli_authors`. This is local routing provenance, not portable transcript
@@ -211,8 +211,8 @@ loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
 [src: file: backend/src/api/disc_source.rs:496-529#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:583-610#message_cli_author_target]
 [src: file: backend/src/api/disc_invite.rs:1779-1837#reply_target]
-[src: file: backend/src/api/disc_invite.rs:2137-2157#addressed_to_session]
-[src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:515-528#reply_target]
+[src: file: backend/src/api/disc_invite.rs:2259-2279#addressed_to_session]
+[src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:565-578#reply_target]
 
 A joined CLI or a workflow Agent step posting a report without a recipient
 does not start a native turn. Human messages retain the usual room default.
