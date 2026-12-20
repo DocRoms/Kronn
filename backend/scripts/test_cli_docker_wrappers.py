@@ -265,6 +265,9 @@ class E2eContainerWorkflowTests(unittest.TestCase):
         ).group("section")
         # Clippy type-checks the crate; a check step compiled it twice.
         self.assertIn("cargo clippy --locked -- -D warnings", desktop)
+        # KT-2551: `-- -D warnings` stops at the desktop crate; RUSTFLAGS
+        # fails a warning of the backend crates built for it.
+        self.assertIn("RUSTFLAGS: -D warnings", desktop)
         self.assertNotIn("cargo check", desktop)
         self.assertIn("CI_COMPILED_CACHE_HIT: ${{ needs.test-backend-build.outputs.compiled_cache_hit }}", workflow)
         self.assertIn("CI_COMPILED_CACHE_STATE: ${{ needs.test-backend-build.outputs.compiled_cache_state }}", workflow)

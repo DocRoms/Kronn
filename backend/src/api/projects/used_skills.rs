@@ -8,7 +8,6 @@
 //! the Kronn skills it lists are rendered, for the sync state the card shows.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use axum::{
     extract::{Path as AxumPath, Query, State},
@@ -218,6 +217,7 @@ mod tests {
     use super::*;
     use crate::core::repository_resources::{RepositoryLock, RepositoryLockResource};
     use crate::models::ProjectRepositoryResourceKind;
+    use std::path::Path;
 
     fn write_skill(root: &Path, relative_root: &str, slug: &str, name: &str, body: &str) {
         let dir = root.join(relative_root).join(slug);

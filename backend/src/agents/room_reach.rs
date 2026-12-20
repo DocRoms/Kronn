@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::db::discussion_scope::{ReachedProject, RoomReach};
 use crate::models::discussion_scope::{
-    edit_access, edit_access_with, CheckoutState, EditAccess, EditBlock, ScopeAccess,
+    edit_access_with, CheckoutState, EditAccess, EditBlock, ScopeAccess,
 };
 use crate::models::AgentType;
 
@@ -47,14 +47,14 @@ pub struct PlannedProject {
     pub project: ReachedProject,
     pub files: Files,
     /// Whether the agent can edit the project in this launch, and what stops
-    /// it: [`edit_access`] decides, the context block words it.
+    /// it: [`edit_access`](crate::models::discussion_scope::edit_access) decides, the context block words it.
     pub edit: EditAccess,
     /// The validated checkout behind `Files::ReadOnlyDir`: what the launch
     /// opens, instead of resolving the registered path a second time.
     pub checkout: Option<VerifiedCheckout>,
 }
 
-/// What [`edit_access`] is told about the checkout behind `files`.
+/// What [`edit_access`](crate::models::discussion_scope::edit_access) is told about the checkout behind `files`.
 fn checkout_state(files: Files) -> CheckoutState {
     match files {
         Files::ReadOnlyCodeRefused => CheckoutState::HooksAtRoot,
@@ -860,6 +860,7 @@ mod tests {
     use super::*;
     #[cfg(unix)] // used only by tests that need VerifiedCheckout::verify, refused on Windows
     use crate::agents::read_only_repos::{ReadOnlyRepos, ROOM_SETTINGS_MAX_BYTES};
+    use crate::models::discussion_scope::edit_access;
 
     /// KT-2451 — a Claude Code the host cannot sandbox edits no project: its
     /// block says so for every grant instead of opening the checkout in words.

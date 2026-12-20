@@ -25,12 +25,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::core::trust_proof::{self, Binding, Channel, ProofError};
-use crate::db::trust::{self, Refusal, TrustOrigin};
+use crate::db::trust::{self, TrustOrigin};
 use crate::models::{
     ApiErrorCode, ApiResponse, ClearAgentTrustRequest, ConfirmTrustProofRequest, EffectiveTrust,
     SetTrustRequest, TrustAuditEntry, TrustEnrolment, TrustLevel, TrustOverview, TrustProofKind,
-    TrustProofRefusal, TrustProofRequest, TrustProofView, TrustRecoveryCodes, TrustSandboxView,
-    TrustScope, TrustSetting,
+    TrustProofRequest, TrustProofView, TrustRecoveryCodes, TrustSandboxView, TrustScope,
+    TrustSetting,
 };
 use crate::AppState;
 

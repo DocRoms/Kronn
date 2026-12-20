@@ -1725,6 +1725,7 @@ fn build_probe_response(server_id: &str, checks: Vec<McpProbeCheck>) -> McpProbe
     }
 }
 
+#[cfg(all(test, feature = "full-tests"))]
 async fn probe_mcp_stdio(
     command: &str,
     args: &[String],
