@@ -628,8 +628,13 @@ fn marker_inner_at(line: &str, citation: &str) -> Option<usize> {
     })
 }
 
+/// One way to project a cited range from its old place to HEAD.
+type SpanStep<'c> =
+    dyn for<'d> Fn(&mut diff_map::DiffMap<'d>) -> Result<Option<(usize, usize)>, String> + 'c;
+
 fn reanchor_span(
     failure: &DocCitationFailure,
+    doc: Option<&Path>,
     root: &Path,
     diff: &mut Option<diff_map::DiffMap<'_>>,
 ) -> Result<Option<(usize, usize)>, String> {
@@ -641,21 +646,28 @@ fn reanchor_span(
     // range widened inside keeps its mapped end. The unique definition places
     // what the diff cannot, with no Git history at all.
     if let Some((path, Some(old), Some(anchor))) = file_citation_anchored(&failure.citation) {
-        let mapped = match diff
-            .as_mut()
-            .map(|mapper| mapper.anchored_span(Path::new(&path), old, &anchor))
-            .transpose()
-        {
-            Ok(mapped) => mapped.flatten(),
-            Err(_) if moved.placement().is_some() => None,
-            Err(error) => return Err(error),
+        let plausible = |span: Option<(usize, usize)>| {
+            // Mapping positions is not enough: the mapped range must still name
+            // the cited whole-word anchor under the verifier's exact rule.
+            span.filter(|span| anchor_miss(&root.join(&path), *span, &anchor).is_none())
         };
-        // Mapping positions is not enough: the mapped range must still name the
-        // cited whole-word anchor under the verifier's exact rule.
-        if let Some(mapped) = mapped {
-            if anchor_miss(&root.join(&path), mapped, &anchor).is_none() {
-                return Ok(Some(mapped));
-            }
+        let mut project = |step: &SpanStep<'_>| match diff.as_mut().map(step).transpose() {
+            Ok(mapped) => Ok(plausible(mapped.flatten())),
+            Err(_) if moved.placement().is_some() => Ok(None),
+            Err(error) => Err(error),
+        };
+        let from_base = project(&|mapper| mapper.span(Path::new(&path), old))?;
+        let from_origin = match doc {
+            Some(doc) => project(&|mapper| {
+                mapper.origin_span(doc, &failure.citation, Path::new(&path), old, &anchor)
+            })?,
+            None => None,
+        };
+        match (from_origin, from_base) {
+            // Two readings of the same numbers: guessing could cite a homonym.
+            (Some(origin), Some(base)) if origin != base => return Ok(None),
+            (Some(found), _) | (None, Some(found)) => return Ok(Some(found)),
+            (None, None) => {}
         }
     }
     Ok(moved.placement())
@@ -672,7 +684,7 @@ pub fn suggested_reanchors(
     let mut moves = Vec::new();
     let mut conflicts = BTreeSet::new();
     for failure in check_doc(text, root) {
-        let Some(span) = reanchor_span(&failure, root, &mut diff)? else {
+        let Some(span) = reanchor_span(&failure, None, root, &mut diff)? else {
             continue;
         };
         let Some((path, Some(from), Some(_))) = file_citation_anchored(&failure.citation) else {
@@ -775,7 +787,8 @@ pub fn reanchor_corpus(
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("cannot read {}: {error}", doc.display()))?;
         let mut diff = base.map(|base| diff_map::DiffMap::new(root, base));
-        let mut span_for = |failure: &DocCitationFailure| reanchor_span(failure, root, &mut diff);
+        let mut span_for =
+            |failure: &DocCitationFailure| reanchor_span(failure, Some(doc), root, &mut diff);
         let new = reanchor_doc(doc, &text, root, &mut span_for, &mut outcome)?;
         if new != text {
             std::fs::write(&path, new)
@@ -1990,6 +2003,47 @@ mod tests {
         assert_eq!(
             cited(root, "docs/a.md"),
             "Target [src: file: src/m.rs:99-102#target].\n"
+        );
+    }
+
+    #[test]
+    fn homonyms_in_between_commits_never_pull_the_citation_to_the_wrong_target() {
+        for mid in [0, 60] {
+            let tmp = anchored_repo();
+            let root = tmp.path();
+            write_source(root, 3, mid);
+            git_commit(root, "move a", &["src/m.rs"]);
+            write_source(root, 13, mid);
+            git_commit(root, "move b", &["src/m.rs"]);
+            anchor_docs(root, "all", "main");
+            let want = format!(
+                "Target [src: file: src/m.rs:{}-{}#target].\n",
+                17 + mid,
+                20 + mid
+            );
+            assert_eq!(cited(root, "docs/a.md"), want, "mid {mid}");
+        }
+    }
+
+    #[test]
+    fn a_prose_only_edit_of_the_citation_line_never_changes_which_range_is_followed() {
+        let tmp = anchored_repo();
+        let root = tmp.path();
+        write_source(root, 0, 60);
+        git_commit(root, "move 1", &["src/m.rs"]);
+        anchor_docs(root, "all", "main");
+        write_source(root, 10, 60);
+        git_commit(root, "move 2", &["src/m.rs"]);
+        std::fs::write(
+            root.join("docs/a.md"),
+            "Reworded target [src: file: src/m.rs:64-67#target].\n",
+        )
+        .unwrap();
+        git_commit(root, "prose", &["docs/a.md"]);
+        anchor_docs(root, "docs/a.md", "main");
+        assert_eq!(
+            cited(root, "docs/a.md"),
+            "Reworded target [src: file: src/m.rs:74-77#target].\n"
         );
     }
 }

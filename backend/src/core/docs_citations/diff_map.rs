@@ -126,8 +126,6 @@ pub(super) struct DiffMap<'a> {
     base: &'a str,
     to_worktree: bool,
     files: HashMap<(String, PathBuf), FileMap>,
-    /// Commits touching a file between `base` and `HEAD`, newest first.
-    history: HashMap<PathBuf, Vec<String>>,
 }
 
 impl<'a> DiffMap<'a> {
@@ -137,7 +135,6 @@ impl<'a> DiffMap<'a> {
             base,
             to_worktree: false,
             files: HashMap::new(),
-            history: HashMap::new(),
         }
     }
 
@@ -187,65 +184,57 @@ impl<'a> DiffMap<'a> {
         Ok(&self.files[&key])
     }
 
-    /// The newest commit after `base` at which `file` still held the cited
-    /// `old` range naming `anchor`: where the citation was last anchored. A
-    /// citation re-anchored on an earlier run is in that commit's lines, not
-    /// in `base`'s (KT-2565). `None`: no such commit, map from `base`.
-    fn anchored_at(&mut self, file: &Path, old: (usize, usize), anchor: &str) -> Option<String> {
-        if self.to_worktree {
-            return None;
-        }
-        if !self.history.contains_key(file) {
-            let range = format!("{}..HEAD", self.base);
-            let args: Vec<&OsStr> = [
-                "--literal-pathspecs",
-                "log",
-                "--format=%H",
-                "--max-count=200",
-                "--no-color",
-                range.as_str(),
-                "--",
-            ]
-            .map(OsStr::new)
-            .into_iter()
-            .chain([file.as_os_str()])
-            .collect();
-            let out = crate::core::lane_git::git_output_without_drivers(self.root, &args, &[]);
-            let commits = out
-                .map(|o| {
-                    String::from_utf8_lossy(&o)
-                        .lines()
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            self.history.insert(file.to_path_buf(), commits);
-        }
-        let commits = self.history[file].clone();
-        commits.into_iter().find(|commit| {
-            let spec = format!("{commit}:{}", file.to_string_lossy());
-            let args = [OsStr::new("show"), OsStr::new(&spec)];
-            crate::core::lane_git::git_output_without_drivers(self.root, &args, &[])
-                .map(|blob| String::from_utf8_lossy(&blob).into_owned())
-                .is_some_and(|text| {
-                    old.1 <= text.lines().count()
-                        && crate::core::anti_halluc::anchor_miss_in(&text, old, anchor).is_none()
-                })
-        })
-    }
-
-    /// [`Self::span`] from the commit the citation was last anchored at, when
-    /// that is not `base`.
-    pub(super) fn anchored_span(
+    /// Where `old` lands at `HEAD` when read from the commit that last wrote
+    /// this exact citation text into `doc`: its numbers refer to the source as
+    /// of that commit, not to `base` (KT-2565). `None` unless that commit comes
+    /// after `base` and the range still held `anchor` there; map from `base`.
+    pub(super) fn origin_span(
         &mut self,
+        doc: &Path,
+        citation: &str,
         file: &Path,
         old: (usize, usize),
         anchor: &str,
     ) -> Result<Option<(usize, usize)>, String> {
-        match self.anchored_at(file, old, anchor) {
-            Some(commit) => Ok(self.file_from(&commit, file)?.span(old)),
-            None => self.span(file, old),
+        if self.to_worktree {
+            return Ok(None);
         }
+        let range = format!("{}..HEAD", self.base);
+        let pickaxe = format!("-S{citation}");
+        let args: Vec<&OsStr> = [
+            "--literal-pathspecs",
+            "log",
+            "--format=%H",
+            "--max-count=1",
+            "--no-color",
+            pickaxe.as_str(),
+            range.as_str(),
+            "--",
+        ]
+        .map(OsStr::new)
+        .into_iter()
+        .chain([doc.as_os_str()])
+        .collect();
+        let Some(out) = crate::core::lane_git::git_output_without_drivers(self.root, &args, &[])
+        else {
+            return Ok(None);
+        };
+        let commit = String::from_utf8_lossy(&out).trim().to_string();
+        if commit.is_empty() {
+            return Ok(None);
+        }
+        let spec = format!("{commit}:{}", file.to_string_lossy());
+        let args = [OsStr::new("show"), OsStr::new(&spec)];
+        let held = crate::core::lane_git::git_output_without_drivers(self.root, &args, &[])
+            .map(|blob| String::from_utf8_lossy(&blob).into_owned())
+            .is_some_and(|text| {
+                old.1 <= text.lines().count()
+                    && crate::core::anti_halluc::anchor_miss_in(&text, old, anchor).is_none()
+            });
+        if !held {
+            return Ok(None);
+        }
+        Ok(self.file_from(&commit, file)?.span(old))
     }
 
     pub(super) fn span(
