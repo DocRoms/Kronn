@@ -2182,9 +2182,28 @@ button.disc-contact-open {
   opacity: 0.55;
 }
 
-.disc-msg-bubble[data-role="orchestrator"] .disc-msg-author-name,
-.disc-msg-bubble[data-role="orchestrator"] .disc-msg-author-kind {
+.disc-msg-bubble[data-role="orchestrator"] .disc-msg-author-name {
   color: rgb(var(--kr-purple-rgb));
+}
+
+/* KT-2502 — on the violet tint the shared faded and ghost tones fall under
+   4.5:1: the bubble's small texts take readable roles instead. */
+.disc-msg-bubble[data-role="orchestrator"] .disc-msg-author-kind {
+  color: var(--kr-text-secondary);
+  opacity: 1;
+}
+
+/* :where keeps the pill's hover and copied states above this rule. */
+:where(.disc-msg-bubble[data-role="orchestrator"]) .disc-id-pill {
+  color: var(--kr-text-tertiary);
+}
+
+.disc-msg-bubble[data-role="orchestrator"] .disc-msg-routing-label {
+  color: var(--kr-text-tertiary);
+}
+
+.disc-msg-bubble[data-role="orchestrator"] .disc-md a {
+  color: var(--kr-accent-ink);
 }
 
 .disc-msg-author-initials[data-kind="orchestrator"] {

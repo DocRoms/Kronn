@@ -469,10 +469,11 @@ describe('KT-1902 — the footer at 400 px', () => {
     const page = cssText(join(HERE, '..', '..', 'pages', 'DiscussionsPage.css'));
     // One class rule sizes both « · humain » and « · suivi automatisé ».
     expect(page).toMatch(/(?:^|\})\s*\.disc-msg-author-kind\s*\{[^}]*font-size:\s*var\(--kr-fs-xs\)[^}]*font-weight:\s*400[^}]*opacity:\s*0?\.55/);
-    // The orchestrator only recolours it, purple; it sets no size of its own.
+    // The orchestrator only recolours it, readable on its violet tint (KT-2502);
+    // it sets no size of its own.
     const orchestratorKind = page.match(/\.disc-msg-bubble\[data-role="orchestrator"\] \.disc-msg-author-kind\s*\{([^}]*)\}/);
     expect(orchestratorKind).not.toBeNull();
-    expect(orchestratorKind![1]).toMatch(/color:\s*rgb\(var\(--kr-purple-rgb\)\)/);
+    expect(orchestratorKind![1]).toMatch(/color:\s*var\(--kr-text-secondary\)/);
     expect(orchestratorKind![1]).not.toMatch(/font-size/);
 
     const human = renderBubble(message({ role: 'User', agent_type: null, author_pseudo: 'Sam' }));
