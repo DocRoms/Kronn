@@ -9834,6 +9834,71 @@ pub fn record_validation_run(
     })
 }
 
+/// KT-1727 — the event journalling the phases cargo printed for one validation run.
+pub const VALIDATION_BUILD_EVENT_ACTION: &str = "validation_build";
+
+/// Journal the compile and test phases of validation run `run_id` (KT-1727), so
+/// what a lot's validations cost can be compared with the next lot's.
+pub fn record_validation_build(
+    conn: &Connection,
+    exec_id: &str,
+    run_id: &str,
+    build: &crate::models::BuildMeasure,
+    actor: &OrchestrationActor,
+) -> Result<()> {
+    let mut changes = serde_json::to_value(build)?;
+    changes["validation_run_id"] = run_id.into();
+    record_execution_event(
+        conn,
+        exec_id,
+        VALIDATION_BUILD_EVENT_ACTION,
+        None,
+        None,
+        actor,
+        changes,
+    )
+}
+
+/// The journalled phases of an execution's validation runs, by run id.
+pub fn validation_builds(
+    conn: &Connection,
+    exec_id: &str,
+) -> Result<std::collections::HashMap<String, crate::models::BuildMeasure>> {
+    let mut stmt = conn.prepare(
+        "SELECT changes_json FROM task_execution_events \
+         WHERE task_execution_id = ?1 AND action = ?2 ORDER BY rowid ASC",
+    )?;
+    let rows = stmt
+        .query_map(params![exec_id, VALIDATION_BUILD_EVENT_ACTION], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut builds = std::collections::HashMap::new();
+    for changes in rows {
+        let value: serde_json::Value = serde_json::from_str(&changes)?;
+        let Some(run_id) = value["validation_run_id"].as_str().map(str::to_string) else {
+            continue;
+        };
+        builds.insert(run_id, serde_json::from_value(value)?);
+    }
+    Ok(builds)
+}
+
+/// KT-1727 — how long the execution's warm-ups waited for a slot of the host
+/// build gate, summed; `None` when no warm-up was journalled.
+pub fn lane_gate_wait_ms(conn: &Connection, exec_id: &str) -> Result<Option<u64>> {
+    let (records, waited): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(json_extract(changes_json, '$.queued_ms')), 0) \
+         FROM task_execution_events WHERE task_execution_id = ?1 AND action = ?2",
+        params![
+            exec_id,
+            crate::core::task_worker_lane_warm::WARM_START_EVENT_ACTION
+        ],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok((records > 0).then_some(waited.max(0) as u64))
+}
+
 /// A successful validation is immutable evidence for one exact candidate. A
 /// recovery may restart between two commands, so it must not append a second
 /// row for a command that already completed for that same candidate.

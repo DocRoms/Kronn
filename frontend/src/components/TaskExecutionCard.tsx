@@ -72,6 +72,21 @@ export function TaskExecutionCard({
   const rateLimitWait = detail.progress?.phase === 'queued'
     ? parseRateLimitWait(detail.progress.reason)
     : null;
+  // KT-1727 — where the build time went, to compare one lot with the next.
+  const buildTiming = detail.build_timing;
+  const latestBuild = buildTiming?.latest_validations;
+  const buildParts = [
+    buildTiming?.gate_wait_ms != null
+      && t('orch.exec.buildTiming.gateWait', formatWarmingStepDuration(buildTiming.gate_wait_ms)),
+    buildTiming?.first_test_result_ms != null
+      && t('orch.exec.buildTiming.firstTest', formatWarmingStepDuration(buildTiming.first_test_result_ms)),
+    latestBuild?.build_ms != null
+      && t('orch.exec.buildTiming.validationBuild', formatWarmingStepDuration(latestBuild.build_ms)),
+    latestBuild?.test_ms != null
+      && t('orch.exec.buildTiming.validationTests', formatWarmingStepDuration(latestBuild.test_ms)),
+    latestBuild && latestBuild.dependencies_compiled > 0
+      && tp('orch.exec.buildTiming.stale', latestBuild.dependencies_compiled),
+  ].filter((part): part is string => typeof part === 'string');
 
   return (
     <section className="orch-exec" data-testid="orch-exec-card">
@@ -192,6 +207,12 @@ export function TaskExecutionCard({
             </p>
           )}
         </div>
+      )}
+
+      {buildParts.length > 0 && (
+        <p className="orch-exec-build-timing" data-testid="orch-exec-build-timing">
+          {t('orch.exec.buildTiming', buildParts.join(' · '))}
+        </p>
       )}
 
       {failing.length > 0 && (

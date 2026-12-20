@@ -849,6 +849,7 @@
 .orch-exec-warming ul { display: grid; gap: 2px; margin: 0; padding: 0; color: var(--kr-text-secondary); font-family: var(--kr-font-mono); list-style: none; }
 .orch-exec-warming p { margin: 0; color: var(--kr-text-primary); font-family: var(--kr-font-mono); }
 .orch-exec-partial { display: block; color: var(--kr-warning); font-family: var(--kr-font-sans); }
+.orch-exec-build-timing { margin: 0; color: var(--kr-text-secondary); font-family: var(--kr-font-mono); font-size: var(--kr-fs-2xs); overflow-wrap: anywhere; }
 .orch-exec-failing,
 .orch-exec-queued,
 .orch-exec-recovery { overflow-wrap: anywhere; }

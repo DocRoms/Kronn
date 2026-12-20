@@ -179,7 +179,9 @@ impl Summariser {
     }
 }
 
-pub use crate::models::agent_jobs::{ArtifactRef, Diagnostic, QuickExecResult, QuickExecStatus};
+pub use crate::models::agent_jobs::{
+    ArtifactRef, BuildMeasure, Diagnostic, QuickExecResult, QuickExecStatus,
+};
 
 /// Why a spec was refused. Carried as a message rather than an enum because the
 /// caller shows it to a human who has to fix the spec.
@@ -868,14 +870,19 @@ async fn run_with(
     // KT-2044: `summarise` redacts both streams whole (up to the artifact cap
     // each), CPU work that stays off the async workers.
     let summariser = spec.summariser;
-    let extracted = tokio::task::spawn_blocking(move || {
-        summarise(
+    let (extracted, build) = tokio::task::spawn_blocking(move || {
+        // KT-1727: a collected payload is data, never read for cargo's lines.
+        let build = (summariser != Summariser::Collected)
+            .then(|| build_measure(&stdout_text, &stderr_text))
+            .flatten();
+        let extracted = summarise(
             summariser,
             &stdout_text,
             &stderr_text,
             status,
             findings_complete,
-        )
+        );
+        (extracted, build)
     })
     .await
     .context("summarising the output of a Quick Exec run")?;
@@ -896,6 +903,7 @@ async fn run_with(
         stdout_bytes: stdout_total,
         stderr_bytes: stderr_total,
         findings_complete,
+        build,
     })
 }
 
@@ -915,6 +923,7 @@ fn spawn_failure(binary: &str, error: &str, duration_ms: u64) -> QuickExecResult
         stdout_bytes: 0,
         stderr_bytes: 0,
         findings_complete: false,
+        build: None,
     }
 }
 
@@ -1337,6 +1346,103 @@ fn vitest_failure_blocks<'a>(stdout: &'a str, stderr: &'a str) -> Vec<Vec<&'a st
 /// `     Summary [   0.035s] 3 tests run: 2 passed, 1 failed, 0 skipped`.
 fn is_nextest_summary(line: &str) -> bool {
     line.starts_with("     Summary [")
+}
+
+/// KT-1727 — the compile and test phases of a cargo command, read from cargo's
+/// status lines and the test runners' summaries; `None` when it printed none.
+pub fn build_measure(stdout: &str, stderr: &str) -> Option<BuildMeasure> {
+    let (stdout, stderr) = (strip_ansi(stdout), strip_ansi(stderr));
+    let mut measure = BuildMeasure::default();
+    let mut seen = false;
+    let add = |total: &mut Option<u64>, ms: u64| *total = Some(total.unwrap_or(0) + ms);
+    for line in stderr.lines().chain(stdout.lines()) {
+        if let Some((status, rest)) = cargo_status(line) {
+            match status {
+                "Compiling" | "Checking" => {
+                    seen = true;
+                    if compiled_from_local_path(rest) {
+                        measure.local_crates_compiled += 1;
+                    } else {
+                        measure.dependencies_compiled += 1;
+                    }
+                }
+                "Finished" => {
+                    if let Some(ms) = rest.rsplit_once(" in ").and_then(|(_, at)| elapsed_ms(at)) {
+                        seen = true;
+                        add(&mut measure.build_ms, ms);
+                    }
+                }
+                // nextest's verdict: `Summary [  29.600s] 50 tests run: …`.
+                "Summary" => {
+                    let elapsed = rest
+                        .strip_prefix('[')
+                        .and_then(|rest| rest.split_once(']'))
+                        .and_then(|(at, _)| elapsed_ms(at));
+                    if let Some(ms) = elapsed {
+                        seen = true;
+                        add(&mut measure.test_ms, ms);
+                    }
+                }
+                _ => {}
+            }
+        } else if let Some(result) = line.strip_prefix("test result: ") {
+            // libtest, once per test binary: `… finished in 29.60s`.
+            if let Some(ms) = result
+                .rsplit_once("finished in ")
+                .and_then(|(_, at)| elapsed_ms(at))
+            {
+                seen = true;
+                add(&mut measure.test_ms, ms);
+            }
+        }
+    }
+    seen.then_some(measure)
+}
+
+/// A cargo status line, `   Compiling serde v1.0.0`: its word, right-aligned
+/// on 12 columns as cargo and nextest print it, and what follows.
+fn cargo_status(line: &str) -> Option<(&str, &str)> {
+    let (head, rest) = (line.get(..12)?, line.get(12..)?);
+    let rest = rest.strip_prefix(' ')?;
+    let word = head.trim_start();
+    (!word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic())).then_some((word, rest))
+}
+
+/// `kronn v0.1.0 (/repo/backend)` comes from a local path; a registry package
+/// names no source and a git one its URL.
+fn compiled_from_local_path(package: &str) -> bool {
+    let Some((_, source)) = package.split_once(" (") else {
+        return false;
+    };
+    let bytes = source.as_bytes();
+    source.starts_with('/')
+        || source.starts_with("\\\\")
+        || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+}
+
+/// `29.60s`, `41m 43s` or `1h 2m 3s` in milliseconds.
+fn elapsed_ms(text: &str) -> Option<u64> {
+    // `ms` before `s` and `m`: the first suffix that matches decides.
+    const UNITS: [(&str, f64); 4] = [
+        ("ms", 1.0),
+        ("s", 1_000.0),
+        ("m", 60_000.0),
+        ("h", 3_600_000.0),
+    ];
+    let mut total = 0.0_f64;
+    let mut parts = 0;
+    for part in text.split_whitespace() {
+        let (number, scale) = UNITS
+            .iter()
+            .find_map(|(unit, scale)| part.strip_suffix(unit).map(|number| (number, *scale)))?;
+        let number: f64 = number
+            .parse()
+            .ok()
+            .filter(|number: &f64| number.is_finite() && *number >= 0.0)?;
+        total += number * scale;
+        parts += 1;
+    }
+    (parts > 0).then(|| total.round() as u64)
 }
 
 /// A nextest status line, `        FAIL [   0.004s] my-crate::bin/name a::test`:

@@ -10850,25 +10850,13 @@ pub async fn run_pending_validations(
         // is (a Codex or a joined CLI worker never got the Claude launch's
         // stamp): the lane it creates here is Kronn's, so it is marked first.
         mark_lane_target_for_worker(exec_id, child).await;
-        let (code, duration, summary) =
-            run_one_validation_reaching(spec, child, reach.clone()).await;
+        let result = run_validation_measured(spec, child, reach.clone()).await;
         let id = exec_id.to_string();
         let spec = spec.clone();
         let command = spec.command.clone();
         let candidate = merge_sha.to_string();
-        let summary_for_db = summary.clone();
         let recorded = db
-            .with_conn(move |conn| {
-                crate::db::orchestration::record_validation_run(
-                    conn,
-                    &id,
-                    Some(&candidate),
-                    &spec,
-                    code,
-                    Some(duration),
-                    Some(&summary_for_db),
-                )
-            })
+            .with_conn(move |conn| record_validation_result(conn, &id, &candidate, &spec, &result))
             .await
             .map_err(|error| ProvisionError::Internal(error.to_string()))?;
         if !recorded.passed() {
@@ -10880,6 +10868,39 @@ pub async fn run_pending_validations(
         }
     }
     Ok(None)
+}
+
+/// Record a validation's verdict against `candidate`, and journal the phases
+/// cargo printed for it (KT-1727). The measure is best effort: losing it never
+/// fails the validation.
+pub fn record_validation_result(
+    conn: &rusqlite::Connection,
+    exec_id: &str,
+    candidate: &str,
+    spec: &crate::models::ValidationSpec,
+    result: &ValidationResult,
+) -> Result<crate::models::TaskExecutionValidationRun> {
+    let run = crate::db::orchestration::record_validation_run(
+        conn,
+        exec_id,
+        Some(candidate),
+        spec,
+        result.exit_code,
+        Some(result.duration_ms),
+        Some(&result.output),
+    )?;
+    if let Some(build) = &result.build {
+        if let Err(error) = crate::db::orchestration::record_validation_build(
+            conn,
+            exec_id,
+            &run.id,
+            build,
+            &backend_actor(),
+        ) {
+            tracing::warn!(execution_id = %exec_id, %error, "validation build measure not journaled");
+        }
+    }
+    Ok(run)
 }
 
 /// Run one declared validation inside the child worktree, through the same
@@ -10897,14 +10918,50 @@ pub async fn run_one_validation(
     run_one_validation_reaching(spec, cwd, ValidationReachLaunch::Sandbox).await
 }
 
-/// [`run_one_validation`] at the reach a human gave the run's project or
-/// discussion (KT-1433): the sandbox, the sandbox plus the Docker socket, or
-/// the backend's own rights.
+/// [`run_validation_measured`] without the phases cargo printed.
+#[cfg(any(test, feature = "test-support"))]
 async fn run_one_validation_reaching(
     spec: &crate::models::ValidationSpec,
     cwd: &std::path::Path,
     reach: ValidationReachLaunch,
 ) -> (Option<i32>, i64, String) {
+    run_validation_measured(spec, cwd, reach).await.into_parts()
+}
+
+/// One validation's verdict, time and output, with the phases cargo printed
+/// (KT-1727).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationResult {
+    pub exit_code: Option<i32>,
+    pub duration_ms: i64,
+    pub output: String,
+    pub build: Option<crate::models::BuildMeasure>,
+}
+
+impl ValidationResult {
+    /// A validation that never ran: no exit code, no time, no measure.
+    fn refused(output: String) -> Self {
+        Self {
+            exit_code: None,
+            duration_ms: 0,
+            output,
+            build: None,
+        }
+    }
+
+    pub fn into_parts(self) -> (Option<i32>, i64, String) {
+        (self.exit_code, self.duration_ms, self.output)
+    }
+}
+
+/// One validation at the reach a human gave the run's project or discussion
+/// (KT-1433): the sandbox, the sandbox plus the Docker socket, or the backend's
+/// own rights.
+async fn run_validation_measured(
+    spec: &crate::models::ValidationSpec,
+    cwd: &std::path::Path,
+    reach: ValidationReachLaunch,
+) -> ValidationResult {
     // Probing the launcher and provisioning the lane start a process and touch
     // the disk: off the async worker.
     let launch_cwd = cwd.to_path_buf();
@@ -10925,21 +10982,17 @@ async fn run_one_validation_reaching(
             &crate::core::trust_sandbox::protected_dirs(),
             cwd,
         ) {
-            return (
-                None,
-                0,
-                format!(
-                    "refused: `{arg}` would mount Kronn's data directory (or a directory containing it) \
-                     into a container; a validation a trust level reached Docker for never does"
-                ),
-            );
+            return ValidationResult::refused(format!(
+                "refused: `{arg}` would mount Kronn's data directory (or a directory containing it) \
+                 into a container; a validation a trust level reached Docker for never does"
+            ));
         }
     }
     match launch {
         Ok(launch) => run_one_validation_with(spec, cwd, &launch).await,
         // Recorded like any failed validation: recovery cannot advance the
         // candidate as though the command had run.
-        Err(reason) => (None, 0, format!("refused: {reason}")),
+        Err(reason) => ValidationResult::refused(format!("refused: {reason}")),
     }
 }
 
@@ -10982,12 +11035,12 @@ async fn run_one_validation_with(
     spec: &crate::models::ValidationSpec,
     cwd: &std::path::Path,
     launch: &ValidationLaunch,
-) -> (Option<i32>, i64, String) {
+) -> ValidationResult {
     let build_path = match validation_build_path(spec, cwd, launch).await {
         Ok(path) => path,
-        Err(reason) => return (None, 0, format!("refused: {reason}")),
+        Err(reason) => return ValidationResult::refused(format!("refused: {reason}")),
     };
-    run_one_validation_checked(
+    run_validation_checked_measured(
         spec,
         cwd,
         &build_path,
@@ -11350,7 +11403,20 @@ pub async fn run_one_validation_checked(
     launch: &ValidationLaunch,
     check_headroom: impl FnOnce(&std::path::Path) -> Result<(), String>,
 ) -> (Option<i32>, i64, String) {
-    run_one_validation_checked_with_runner(
+    run_validation_checked_measured(spec, cwd, build_path, launch, check_headroom)
+        .await
+        .into_parts()
+}
+
+/// [`run_one_validation_checked`] with the phases cargo printed.
+async fn run_validation_checked_measured(
+    spec: &crate::models::ValidationSpec,
+    cwd: &std::path::Path,
+    build_path: &std::path::Path,
+    launch: &ValidationLaunch,
+    check_headroom: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> ValidationResult {
+    run_validation_measured_with_runner(
         spec,
         cwd,
         build_path,
@@ -11416,14 +11482,31 @@ where
     F: FnOnce(crate::core::quick_exec::ValidatedSpec) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<crate::core::quick_exec::QuickExecResult>>,
 {
+    run_validation_measured_with_runner(spec, cwd, build_path, check_headroom, run)
+        .await
+        .into_parts()
+}
+
+/// [`run_one_validation_checked_with_runner`] with the phases cargo printed.
+pub async fn run_validation_measured_with_runner<F, Fut>(
+    spec: &crate::models::ValidationSpec,
+    cwd: &std::path::Path,
+    build_path: &std::path::Path,
+    check_headroom: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    run: F,
+) -> ValidationResult
+where
+    F: FnOnce(crate::core::quick_exec::ValidatedSpec) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<crate::core::quick_exec::QuickExecResult>>,
+{
     let mut parts = spec.command.split_whitespace();
     let Some(binary) = parts.next() else {
-        return (None, 0, "empty validation command".into());
+        return ValidationResult::refused("empty validation command".into());
     };
     if let Err(reason) = check_headroom(build_path) {
         // A low-space refusal is recorded like every other validation failure,
         // so recovery cannot advance the candidate as though the command ran.
-        return (None, 0, format!("refused: {reason}"));
+        return ValidationResult::refused(format!("refused: {reason}"));
     }
     use crate::core::quick_exec;
     // KT-2129: the owner's ceiling for the project this tree belongs to.
@@ -11462,12 +11545,12 @@ where
     ) {
         Ok(v) => v,
         // A refused command is a failed validation, never a silent skip.
-        Err(rejection) => return (None, 0, format!("refused: {rejection}")),
+        Err(rejection) => return ValidationResult::refused(format!("refused: {rejection}")),
     };
     let limit = validated.timeout_secs();
     let notice = legacy_timeout_notice.map(|notice| format!("{notice}\n"));
     let notice = notice.as_deref().unwrap_or("");
-    let (code, duration, summary) = match run(validated).await {
+    match run(validated).await {
         Ok(result) => {
             // KT-2129: only Quick Exec's own timed-out status writes the marker, and it
             // goes first, ahead of the clamp notice and of anything the command printed.
@@ -11482,15 +11565,15 @@ where
             } else {
                 String::new()
             };
-            (
-                result.exit_code,
-                result.duration_ms as i64,
-                format!("{head}{notice}{body}"),
-            )
+            ValidationResult {
+                exit_code: result.exit_code,
+                duration_ms: result.duration_ms as i64,
+                output: format!("{head}{notice}{body}"),
+                build: result.build,
+            }
         }
-        Err(e) => (None, 0, format!("{notice}validation could not run: {e}")),
-    };
-    (code, duration, summary)
+        Err(e) => ValidationResult::refused(format!("{notice}validation could not run: {e}")),
+    }
 }
 
 fn checkpoint_refusal_reason(reason: &StartTaskCheckpoint) -> String {
@@ -20166,6 +20249,8 @@ pub fn execution_detail(
             &|path| crate::db::discussion_workspaces::is_registered_managed_checkout(conn, path),
         ))
     });
+    let validation_runs = crate::db::orchestration::list_validation_runs(conn, exec_id)?;
+    let build_timing = execution_build_timing(conn, &lineage.execution, &validation_runs)?;
     Ok(crate::models::TaskExecutionDetail {
         lineage,
         target_branch: run.target_branch,
@@ -20173,7 +20258,7 @@ pub fn execution_detail(
         definition_of_done: task.definition_of_done,
         attempts: attempts.into_values().collect(),
         worker_sessions: crate::db::orchestration::list_worker_cli_sessions(conn, exec_id)?,
-        validation_runs: crate::db::orchestration::list_validation_runs(conn, exec_id)?,
+        validation_runs,
         recovery,
         last_delivery_refusal,
         undelivered_ends_in_a_row: crate::db::orchestration::undelivered_ends_in_a_row(
@@ -20195,7 +20280,53 @@ pub fn execution_detail(
             http,
         },
         progress,
+        build_timing,
     })
+}
+
+/// KT-1727 — where the execution's build time went: the warm-ups' wait for the
+/// host build gate, the first validation result that ran tests and the phases
+/// cargo printed for each validation. `None` when nothing was measured.
+pub fn execution_build_timing(
+    conn: &rusqlite::Connection,
+    execution: &TaskExecution,
+    runs: &[crate::models::TaskExecutionValidationRun],
+) -> Result<Option<crate::models::TaskExecutionBuildTiming>> {
+    let gate_wait_ms = crate::db::orchestration::lane_gate_wait_ms(conn, &execution.id)?;
+    let mut builds = crate::db::orchestration::validation_builds(conn, &execution.id)?;
+    let latest_candidate = execution
+        .candidate_merge_sha
+        .clone()
+        .or_else(|| runs.last().and_then(|run| run.candidate_merge_sha.clone()));
+    let mut timing = crate::models::TaskExecutionBuildTiming {
+        gate_wait_ms,
+        ..Default::default()
+    };
+    // Oldest first: the runs are listed in the order they were recorded.
+    for run in runs {
+        let Some(build) = builds.remove(&run.id) else {
+            continue;
+        };
+        if timing.first_test_result_ms.is_none() && build.test_ms.is_some() {
+            let after = (run.created_at - execution.created_at).num_milliseconds();
+            timing.first_test_result_ms = Some(after.max(0) as u64);
+        }
+        if run.candidate_merge_sha == latest_candidate {
+            timing
+                .latest_validations
+                .get_or_insert_with(Default::default)
+                .add(&build);
+        }
+        timing
+            .validations
+            .push(crate::models::TaskExecutionValidationBuild {
+                validation_run_id: run.id.clone(),
+                command: run.command.clone(),
+                build,
+            });
+    }
+    let measured = timing.gate_wait_ms.is_some() || !timing.validations.is_empty();
+    Ok(measured.then_some(timing))
 }
 
 /// The execution's progress, with the timing of its warming sub-steps (KT-1637)
@@ -24571,6 +24702,9 @@ pub struct TaskExecutionCompactStatus {
     /// when, the step it is on and since when. Absent once the worker runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warming: Option<String>,
+    /// KT-1727 — where the build time went, in one line ([`build_timing_line`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_timing: Option<String>,
     pub next_action: Option<CompactNextAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait: Option<ExecutionWaitOutcome>,
@@ -24759,6 +24893,50 @@ pub fn warming_step_name(step: crate::models::WarmingStepKind) -> String {
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))
         .unwrap_or_else(|| format!("{step:?}"))
+}
+
+/// `850 ms`, `12.4 s`, `6 min 48 s`: as the execution card shows a duration.
+fn step_duration(ms: u64) -> String {
+    match ms {
+        0..=999 => format!("{ms} ms"),
+        1_000..=59_999 => format!("{}.{} s", ms / 1_000, ms % 1_000 / 100),
+        _ => format!("{} min {} s", ms / 60_000, ms % 60_000 / 1_000),
+    }
+}
+
+/// KT-1727 — the execution's build timing in one line: the build gate wait, the
+/// first Kronn validation result and the latest candidate's validations.
+pub fn build_timing_line(timing: &crate::models::TaskExecutionBuildTiming) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(ms) = timing.gate_wait_ms {
+        parts.push(format!("gate wait {}", step_duration(ms)));
+    }
+    if let Some(ms) = timing.first_test_result_ms {
+        parts.push(format!(
+            "first Kronn validation result {} after launch",
+            step_duration(ms)
+        ));
+    }
+    if let Some(build) = &timing.latest_validations {
+        let mut phases = Vec::new();
+        if let Some(ms) = build.build_ms {
+            phases.push(format!("build {}", step_duration(ms)));
+        }
+        if let Some(ms) = build.test_ms {
+            phases.push(format!("tests {}", step_duration(ms)));
+        }
+        phases.push(format!(
+            "{} local + {} dependency crates compiled",
+            build.local_crates_compiled, build.dependencies_compiled
+        ));
+        let stale = if build.stale_target() {
+            " (stale target)"
+        } else {
+            ""
+        };
+        parts.push(format!("validations: {}{stale}", phases.join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// KT-2226 — what a `Provisioning` execution whose lane warms is doing, for the
@@ -25045,13 +25223,17 @@ pub fn compact_execution_status(
             .collect(),
         queued: task_worker_queue_reason(&detail.progress),
         warming: lane_warming_reason(&detail.progress, chrono::Utc::now()),
+        build_timing: detail.build_timing.as_ref().and_then(build_timing_line),
         next_action: compact_next_action(detail),
         wait,
     };
     while compact_status_chars(&compact) > COMPACT_STATUS_MAX_CHARS {
-        // The decision fields outrank the transcript names: drop those first.
+        // The decision fields outrank the transcript names and the timing:
+        // those go first.
         if !compact.worker_sessions.is_empty() {
             compact.worker_sessions.remove(0);
+        } else if compact.build_timing.is_some() {
+            compact.build_timing = None;
         } else if !compact.validations.is_empty() {
             compact.validations.remove(0);
         } else if let Some(error) = compact.last_error.take() {
@@ -29539,6 +29721,52 @@ pub mod tests {
         assert_eq!(journal().await.unwrap(), before);
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(report.interrupted, 0);
+    }
+
+    /// KT-1727 — the phases cargo printed travel with the validation's verdict
+    /// to the recording, and the clamp and timeout text stay as they were.
+    #[tokio::test]
+    async fn kt1727_a_validation_keeps_the_phases_cargo_printed() {
+        let cwd = tempfile::tempdir().unwrap();
+        let spec = ValidationSpec {
+            command: "cargo test --lib x".into(),
+            quick_exec_id: None,
+            timeout_secs: Some(5),
+        };
+        let build = crate::models::BuildMeasure {
+            build_ms: Some(1_500),
+            test_ms: Some(200),
+            local_crates_compiled: 1,
+            dependencies_compiled: 0,
+        };
+        let printed = build.clone();
+        let result = run_validation_measured_with_runner(
+            &spec,
+            cwd.path(),
+            cwd.path(),
+            |_| Ok(()),
+            move |_| async move {
+                Ok(crate::core::quick_exec::QuickExecResult {
+                    status: crate::core::quick_exec::QuickExecStatus::Passed,
+                    exit_code: Some(0),
+                    summary: "test result: ok".into(),
+                    failed_tests: vec![],
+                    diagnostics: vec![],
+                    artifact: None,
+                    duration_ms: 1_800,
+                    stdout_bytes: 0,
+                    stderr_bytes: 0,
+                    findings_complete: true,
+                    build: Some(printed),
+                })
+            },
+        )
+        .await;
+        assert_eq!(result.build, Some(build));
+        assert_eq!(
+            result.into_parts(),
+            (Some(0), 1_800, "test result: ok".to_string())
+        );
     }
 }
 

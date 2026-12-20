@@ -2255,6 +2255,30 @@ ratio: number | null, };
 export type BudgetVerdict = "ok" | "warn" | "rotate" | "unknown";
 
 /**
+ * KT-1727 — where a cargo command's time went, read from the lines cargo and
+ * the test runners print. Cargo prints nothing for a fresh package, so the
+ * counts are the packages it had to compile.
+ */
+export type BuildMeasure = {
+/**
+ * Cargo's `Finished … in <time>` lines, summed: the compile phase.
+ */
+build_ms?: number,
+/**
+ * The test runs' own times (libtest `finished in`, nextest `Summary`), summed.
+ */
+test_ms?: number,
+/**
+ * Packages compiled from a local path: the workspace and path dependencies.
+ */
+local_crates_compiled: number,
+/**
+ * Packages compiled from a registry or git. A target warm for this
+ * command compiles none: any is a stale, cold or unreused target.
+ */
+dependencies_compiled: number, };
+
+/**
  * One **child workflow** declared inside a bundle (2026-06-11). The
  * parent workflow's `SubWorkflow` step references it via
  * `sub_workflow_id: "@bundle:<bundle_id>"`; the server creates the
@@ -10110,7 +10134,12 @@ exit_code: number | null, summary: string, failed_tests: Array<string>, diagnost
  * False when a stream was truncated or never reached EOF: an empty list
  * drawn from a partial log is not evidence of no failures.
  */
-findings_complete: boolean, };
+findings_complete: boolean,
+/**
+ * KT-1727 — the compile and test phases cargo printed; absent when it
+ * printed none (another tool, a quiet or JSON-only run).
+ */
+build?: BuildMeasure, };
 
 /**
  * What a caller asks for. Every field is explicit — nothing is inherited from
@@ -13145,6 +13174,29 @@ export type TaskExecutionAuditEvent = { id: string, action: string, from_status:
 worker_stop: WorkerProcessStopSummary | null, };
 
 /**
+ * KT-1727 — where a task worker's build time went, to compare one lot with the
+ * next: the host build gate, the first test result and the validations.
+ */
+export type TaskExecutionBuildTiming = {
+/**
+ * How long the lane's warm-ups waited for a slot of the host build gate,
+ * summed; absent when no warm-up was journalled. Validations take no slot.
+ */
+gate_wait_ms?: number,
+/**
+ * From the launch to the first validation result that ran tests.
+ */
+first_test_result_ms?: number,
+/**
+ * The latest candidate's measured validations, summed.
+ */
+latest_validations?: BuildMeasure,
+/**
+ * Each measured validation run, oldest first.
+ */
+validations: Array<TaskExecutionValidationBuild>, };
+
+/**
  * One-call projection for the execution detail UI (KT-323). Durable state stays
  * sourced from the orchestration aggregate; task DoD, manifests, validations
  * and telemetry are joined here so clients never reconstruct lineage from chat.
@@ -13165,7 +13217,12 @@ worker_sessions: Array<TaskExecutionWorkerSession>, validation_runs: Array<TaskE
  * it has not worked since: the cause an escalation otherwise hides in the
  * worker's sub-discussion.
  */
-last_delivery_refusal?: string, usage: TaskExecutionUsage, progress: TaskExecutionProgress, };
+last_delivery_refusal?: string, usage: TaskExecutionUsage, progress: TaskExecutionProgress,
+/**
+ * KT-1727 — where the worker's build time went; absent when nothing was
+ * measured (no warm-up journalled, no validation that printed cargo's phases).
+ */
+build_timing?: TaskExecutionBuildTiming, };
 
 /**
  * One journaled transition (ADR §3; DoD-3).
@@ -13345,6 +13402,11 @@ in_app_cost_usd: number | null, in_app_cost_is_partial: boolean,
  * Why replies have no cost, when they do not (see `DiscussionTokenCost`).
  */
 in_app_cost_unknown_reasons: Array<string>, cli_traffic_tokens: number | null, cli_billable_tokens: number | null, cli_sessions: number, cli_sessions_measured: number, cli_sessions_unmeasured: number, http: TaskExecutionHttpUsage | null, };
+
+/**
+ * The phases cargo printed for one validation run (KT-1727).
+ */
+export type TaskExecutionValidationBuild = { validation_run_id: string, command: string, build: BuildMeasure, };
 
 /**
  * One recorded validation run (ADR §6). `exit_code` IS the verdict.

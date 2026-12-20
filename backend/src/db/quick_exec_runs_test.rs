@@ -35,6 +35,7 @@ fn result(status: QuickExecStatus, findings_complete: bool) -> QuickExecResult {
         stdout_bytes: 900,
         stderr_bytes: 0,
         findings_complete,
+        build: None,
     }
 }
 
