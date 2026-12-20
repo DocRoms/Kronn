@@ -230,10 +230,10 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   loading, transcribing; the strips that hold the message being written stay
   outside the slot. A new notice about a room is a row of the table and an
   entry in `ThreadNotices`, never a banner of its own.
-  `[src: file: frontend/src/lib/noticeSlot.ts:38#THREAD_NOTICES]`
-  `[src: file: frontend/src/lib/noticeSlot.ts:54#COMPOSER_NOTICES]`
+  `[src: file: frontend/src/lib/noticeSlot.ts:39#THREAD_NOTICES]`
+  `[src: file: frontend/src/lib/noticeSlot.ts:55#COMPOSER_NOTICES]`
   `[src: file: frontend/src/lib/noticeSlot.ts:64-72#rankNotices]`
-  `[src: file: frontend/src/components/NoticeSlot.tsx:25#NoticeSlot]`
+  `[src: file: frontend/src/components/NoticeSlot.tsx:26#NoticeSlot]`
   `[src: file: frontend/src/components/ThreadNotices.tsx:44#ThreadNotices]`
   `[src: file: frontend/src/components/ChatInput.tsx:1625#COMPOSER_NOTICES]`
 
@@ -692,7 +692,7 @@ native one) or a joined CLI session.
 `[src: file: frontend/src/components/ParticipantsStrip.tsx:48#ParticipantsStrip]`
 `[src: file: frontend/src/components/HeaderScrollLine.tsx:28#HeaderScrollLine]`
 `[src: file: frontend/src/components/ChatHeader.tsx:314-318#DiscussionAccessChip]`
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2022-2026#WorkflowAccessChip]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2022-2028#WorkflowAccessChip]`
 `[src: file: frontend/src/lib/stripOverflow.ts:5#measureStripOverflow]`
 `[src: file: frontend/src/lib/stripOverflow.ts:15#measureChipsOutOfView]`
 `[src: file: frontend/src/components/DiscParticipantsHeader.tsx:125-128#participantRole]`

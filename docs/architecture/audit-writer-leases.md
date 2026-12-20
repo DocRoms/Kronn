@@ -11,7 +11,7 @@ The guarded entry points include template install and reinstall, anti-hallucinat
 injection and redirector sync, documentation migration, and audit-state
 attestation and restoration.
 [src: file: backend/src/api/projects/template.rs:19-45#install_template]
-[src: file: backend/src/api/projects/template_reinstall.rs:606-634#reinstall_for]
+[src: file: backend/src/api/projects/template_reinstall.rs:600-628#reinstall_for]
 [src: file: backend/src/api/projects/anti_hallu_inject.rs:120-207#inject]
 [src: file: backend/src/api/projects/migrate.rs:66-110#migrate_docs]
 [src: file: backend/src/api/context_audit.rs:218-289#attest_project_documentation]
@@ -41,9 +41,9 @@ registered token. A dispatch already stopped by a writer cannot start afterward.
 Human audit validation is deliberately different: it takes the lease first but
 checks its completion gates before stopping validation agents. An unfinished
 validator remains active and the validation request fails.
-[src: file: backend/src/api/audit/validate.rs:313-348#validate_audit]
+[src: file: backend/src/api/audit/validate.rs:337-372#validate_audit]
 [src: file: backend/src/api/audit/validate.rs:523-527#validation_agent_active]
-[src: file: backend/src/api/audit/validate.rs:597-598#stop_validation_agents]
+[src: file: backend/src/api/audit/validate.rs:621-622#stop_validation_agents]
 
 Accepted template commits must be integrated into the current checkout before
 Full, Partial, or revalidation launches. The backend checks the merge branch
@@ -54,7 +54,7 @@ skip accepted commits pending integration.
 [src: file: backend/src/api/audit/full.rs:310-312#audit_launch_refusal]
 [src: file: backend/src/api/audit/full.rs:468-489#audit_launch_refusal]
 [src: file: backend/src/api/audit/drift.rs:295-297#audit_launch_refusal]
-[src: file: backend/src/api/audit/drift.rs:548-574#audit_launch_refusal]
+[src: file: backend/src/api/audit/drift.rs:549-575#audit_launch_refusal]
 [src: file: backend/src/api/audit/revalidate.rs:732-734#audit_launch_refusal]
 [src: file: backend/src/api/audit/revalidate.rs:809-822#audit_launch_refusal]
 [src: file: frontend/src/hooks/useTemplateMergeOffer.ts:28-93#useTemplateMergeOffer]

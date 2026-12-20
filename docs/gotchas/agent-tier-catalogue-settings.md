@@ -92,7 +92,7 @@ that distinction, including an existing historical identity assigned to another
 tier and a refusal for the explicitly configured unavailable model.
 [src: file: backend/tests/model_catalog_migration.rs:220-271#an_existing_historical_identity_keeps_its_other_tier_and_explicit_configuration]
 [src: file: backend/tests/model_catalog_migration.rs:273-332#one_configured_identity_can_still_resolve_multiple_explicit_tiers]
-[src: file: backend/src/agents/runner.rs:3727-3799#configured_model_flag]
+[src: file: backend/src/agents/runner.rs:3739-3811#configured_model_flag]
 
 Qualification on backend tree `189eb0f577ac44372ea5e85540ff5052321729e7`:
 the first five migration controls produced four failures on unchanged code;
@@ -130,8 +130,8 @@ model (KT-1994).
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:357#customModel]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2145-2176#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4094-4095#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2164-2195#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4102-4103#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -253,7 +253,7 @@ prompt, a change of agent, connection or tier is saved immediately and
 clears the previous model and reasoning overrides. Editing the text keeps
 the current header selection and its saved settings, including any token
 limit. Configure tier mappings in agent settings.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2145-2167#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2164-2186#changeQuickPromptAgent]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:161-180#handleSave]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:195-208#onTargetSelectionChange]
 
@@ -284,7 +284,7 @@ opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-486#renderAgentTierPicker]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1599-1631#changeStepAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2145-2176#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2164-2195#changeQuickPromptAgent]
 
 The creation wizard, full editor, inline inspector, pipeline and QP card receive
 the configured named targets. Their selectors display the saved explicit model

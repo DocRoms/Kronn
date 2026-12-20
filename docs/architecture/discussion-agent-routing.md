@@ -123,9 +123,9 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
 [src: file: backend/src/db/discussions.rs:1664-1684#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:4037-4039#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:4047-4049#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1338-1346#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4289-4544#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4299-4554#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1980-1988#resolved_targets]
@@ -163,14 +163,14 @@ reach the others; "parallel" keeps the fan-out above. A native reply's prose
 mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
 [src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
-[src: file: backend/src/db/discussions.rs:2133-2177#native_agents_scheduled_for_root_turn]
+[src: file: backend/src/db/discussions.rs:2143-2187#native_agents_scheduled_for_root_turn]
 [src: file: backend/src/api/discussions/crud.rs:722-734#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/api/discussions/crud.rs:1249-1253#attach_discussion_participants]
-[src: file: backend/src/api/discussions/streaming.rs:2900-3012#independent_sibling_notice]
-[src: file: backend/src/api/discussions/streaming.rs:2800-2855#discussion_at_dispatch_trigger]
-[src: file: backend/src/api/discussions/streaming.rs:2858-2893#thread_under_trigger]
-[src: file: backend/src/db/discussions.rs:2395-2419#already_scheduled]
+[src: file: backend/src/api/discussions/streaming.rs:2917-3029#independent_sibling_notice]
+[src: file: backend/src/api/discussions/streaming.rs:2817-2872#discussion_at_dispatch_trigger]
+[src: file: backend/src/api/discussions/streaming.rs:2875-2910#thread_under_trigger]
+[src: file: backend/src/db/discussions.rs:2405-2429#already_scheduled]
 
 ## Joined agent turn (MCP)
 
@@ -269,7 +269,7 @@ Two distinctions the reason must not blur, and does not:
   the untracked path alone changes nothing a room user sees — which is exactly how the
   second producer of the generic string survived the first fix. `strings` on the built
   binary, not a source grep, is what proved a second one existed.
-[src: file: backend/src/api/discussions/streaming.rs:1762-1807#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:2030-2046#finish_tracked_preflight]
+[src: file: backend/src/api/discussions/streaming.rs:1762-1807#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:2047-2063#finish_tracked_preflight]
 
 ## Exact model of a discussion (KT-1993)
 

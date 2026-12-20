@@ -38,18 +38,18 @@ counters through `AgentProcess`, which Full and partial audits consume. Each
 provider response contributes once, even when a stream repeats cumulative usage
 frames. Unreported usage stays unknown. Sums cover reported values only; they
 are not an independent billing reconciliation.
-[src: file: backend/src/agents/runner.rs:10313-10324#cached_prompt_tokens]
-[src: file: backend/src/agents/runner.rs:2128-2135#reported_usage_counters] [src: file: backend/src/agents/runner.rs:11671-11693#task_usage]
+[src: file: backend/src/agents/runner.rs:10333-10344#cached_prompt_tokens]
+[src: file: backend/src/agents/runner.rs:2130-2137#reported_usage_counters] [src: file: backend/src/agents/runner.rs:11880-11902#task_usage]
 A cost the provider reports itself (OpenRouter's `usage.cost`, requested with
 `usage.include` on OpenRouter only; Claude Code's `total_cost_usd`) is summed
 per response as integer micro-USD and exposed by `reported_cost_usd_micros`;
 `None` means unknown, never zero (KT-997). If any response of the run reported
 no cost, the sum is partial and the run's cost is `None` as well.
 [src: file: backend/src/agents/chat_codec.rs:162#cost_usd_micros]
-[src: file: backend/src/agents/runner.rs:9561-9567#request_provider_cost]
-[src: file: backend/src/agents/runner.rs:2125-2130#cost_incomplete]
+[src: file: backend/src/agents/runner.rs:9581-9587#request_provider_cost]
+[src: file: backend/src/agents/runner.rs:2127-2132#cost_incomplete]
 [src: file: backend/src/api/audit/full.rs:2263#reported_cost_usd_micros]
-[src: file: backend/src/api/audit/drift.rs:1320#reported_cost_usd_micros]
+[src: file: backend/src/api/audit/drift.rs:1392#reported_cost_usd_micros]
 
 Audit executors have a separate bounded policy: 64 calls per file mutation tool
 (`write_file`, `edit_file`, `edit_lines`, `insert_after_line`), 48 for
@@ -60,7 +60,7 @@ alongside the missing-output reason. Reaching a search ceiling alone does not
 fail an otherwise valid artifact (KT-951).
 [src: file: backend/src/agents/runner.rs:26-27#MAX_AUDIT_SEARCH_CALLS]
 [src: file: backend/src/agents/runner.rs:685-710#max_calls_for_tool]
-[src: file: backend/src/api/audit/validation.rs:194-234#with_http_diagnostics]
+[src: file: backend/src/api/audit/validation.rs:259-299#with_http_diagnostics]
 
 Hosted OpenAI-wire models (LiteLLM, NVIDIA, Custom, OpenRouter) send no
 `num_ctx`, so their context pressure is measured on a bounded step budget:
@@ -71,9 +71,9 @@ spent 1 500 000 cumulative input tokens (`KRONN_HTTP_AUDIT_STEP_INPUT_BUDGET`;
 the estimated prompt counts when the provider reports no usage). Tool results
 are not clamped on this wire, and discussion round caps still follow the
 advertised window (KT-998).
-[src: file: backend/src/agents/runner.rs:9573-9575#HOSTED_STEP_CTX_BUDGET]
-[src: file: backend/src/agents/runner.rs:9578-9580#HOSTED_AUDIT_STEP_INPUT_BUDGET]
-[src: file: backend/src/agents/runner.rs:13946-13961#audit_budget_spent]
+[src: file: backend/src/agents/runner.rs:9593-9595#HOSTED_STEP_CTX_BUDGET]
+[src: file: backend/src/agents/runner.rs:9598-9600#HOSTED_AUDIT_STEP_INPUT_BUDGET]
+[src: file: backend/src/agents/runner.rs:14155-14170#audit_budget_spent]
 
 Full audits check changed documents against the final documentary gate during
 each step. Comma-bundled file references (including a repeated `file:` prefix)
@@ -113,8 +113,8 @@ this diagnostic; provider response bodies and endpoint URLs are excluded.
 Partial files remain in place. This failure does not automatically retry the
 request after tool execution or replay that effect (KT-955).
 [src: file: backend/src/agents/http_diagnostics.rs:36-50#failure_summary]
-[src: file: backend/src/api/audit/validation.rs:194-234#with_http_diagnostics]
-[src: file: backend/src/agents/runner.rs:10359-10363#HTTP_PROVIDER_MAX_ATTEMPTS]
+[src: file: backend/src/api/audit/validation.rs:259-299#with_http_diagnostics]
+[src: file: backend/src/agents/runner.rs:10379-10383#HTTP_PROVIDER_MAX_ATTEMPTS]
 
 A request that fails before any HTTP status names, for each attempt, what
 ended it, after how long, and the transport error chain without the URL. A
@@ -245,8 +245,8 @@ behaviour is the same as for a joined CLI; see
   [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection]
   [src: file: backend/src/api/discussions/orchestration.rs:675-683#checked_launch_connection]
   [src: file: backend/src/api/discussions/orchestration.rs:1073-1081#checked_launch_connection]
-  [src: file: backend/src/workflows/steps.rs:1399-1439#resolve_step_connection]
-  [src: file: backend/src/workflows/steps.rs:1556-1609#preflight_workflow_launch]
+  [src: file: backend/src/workflows/steps.rs:1425-1465#resolve_step_connection]
+  [src: file: backend/src/workflows/steps.rs:1582-1635#preflight_workflow_launch]
 - **Mid-thread `@mention` autocomplete doesn't suggest connection aliases.**
   The composer's autocomplete only lists built-in agents; typing a
   connection's exact alias (e.g. `@groq`) still dispatches correctly — the
@@ -308,7 +308,7 @@ Ollama `/api/show` and LiteLLM `/model/info` may confirm vision for the exact
 model. A missing declaration never causes an image to be sent speculatively.
 [src: file: backend/src/agents/vision.rs:520-551#attach_to_chat_body]
 [src: file: backend/src/agents/vision.rs:145-169#ollama_show_vision]
-[src: file: backend/src/api/discussions/streaming.rs:3403-3444#http_context_images]
+[src: file: backend/src/api/discussions/streaming.rs:3420-3461#http_context_images]
 
 Every withheld image is named in the model's context with an explicit instruction
 not to describe its contents, and a way for the user to supply the information.
@@ -335,7 +335,7 @@ without a project. This exception grants no directory listing or writing rights;
 attachments are refused. Unrelated files outside the workspace keep the existing
 refusal. Images are never returned as lossy text by `read_file`.
 [src: file: backend/src/api/agent_tools.rs:3895-3927#read_attached_file]
-[src: file: backend/src/api/agent_workspace_tools.rs:1892-1936#read_attachment_payload]
+[src: file: backend/src/api/agent_workspace_tools.rs:1968-2012#read_attachment_payload]
 
 CLI agents retain the existing attachment prompt: an image's path and an
 instruction to inspect it with their own image/file tools before describing it.
