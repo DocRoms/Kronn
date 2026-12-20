@@ -21,6 +21,7 @@ fn reach(
         socket: socket.map(|path| Ok(std::path::PathBuf::from(path))),
         by_trust,
         docker_held,
+        lang: RoomLang::Fr,
     }
 }
 
