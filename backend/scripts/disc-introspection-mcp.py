@@ -7262,9 +7262,13 @@ def _wait_once(args):
     ))
     if isinstance(result, dict) and params.get("conversation_id"):
         _CONVERSATION_ID_DELIVERED[disc_id] = True
+    # KT-2563 — a ride-along may reach a sub-agent sharing this bridge, so it
+    # never moves the read cursor nor stages an awareness acknowledgement.
+    ride_along = bool(args.get("_ride_along"))
     if isinstance(result, dict):
         if result.get("messages"):
-            _stage_read_cursor(disc_id, result.get("latest_sort_order"))
+            if not ride_along:
+                _stage_read_cursor(disc_id, result.get("latest_sort_order"))
             delivered_message_ids = [
                 message.get("message_id")
                 for message in result["messages"]
@@ -7280,7 +7284,7 @@ def _wait_once(args):
                     + ". For one transcript message, pass its id as "
                     "`reply_to_message_id` when replying."
                 )
-        else:
+        elif not ride_along:
             _commit_read_cursor(disc_id, result.get("latest_sort_order"))
         withheld = result.get("withheld_by_routing")
         if isinstance(withheld, int) and withheld > 0:
@@ -7294,7 +7298,8 @@ def _wait_once(args):
             if isinstance(message, dict) and message.get("awareness")
         )
         if awareness_count:
-            _stage_awareness_ack(disc_id, result.get("awareness_delivered_upto"))
+            if not ride_along:
+                _stage_awareness_ack(disc_id, result.get("awareness_delivered_upto"))
             omitted = result.get("awareness_omitted") or 0
             hint = (
                 f"{awareness_count} message(s) flagged `awareness: true` are "
@@ -10323,7 +10328,8 @@ ROOM_WORK_PROTOCOL = (
     "A completed quiet wait is not an instruction to leave: take the next plan task or "
     "follow the existing worker with `task_exec_status`, never a duplicate launch. "
     "Use unbounded `disc_wait_for_peer()` only with no actionable work or execution to follow. "
-    "Read `attention_required` on any tool result immediately; `awareness` and "
+    "Read `attention_required` on any tool result immediately; it is not a read, so your next "
+    "wait delivers it again. `awareness` and "
     "`kronn_room.context` are context, not your turns. Answer addressed turns using the exact "
     "`reply_to_message_id` and CLI target, never a native fallback for an unreachable CLI. "
     "A wait moved to the background stays active until its terminal result: DO NOT start "
@@ -11543,32 +11549,23 @@ _LAST_ROOM_PEEK_AT = {"monotonic": None}
 # all of them to a `task_get` would bury the answer it asked for, so the batch
 # is capped and the rest is announced as `remaining`.
 #
-# The cap is applied in SORT ORDER, never by priority, and that is a
-# correctness constraint rather than a style choice: the read cursor is a
-# single position. Showing a late addressed turn while hiding an earlier one
-# would push the cursor past a message the agent never saw, and the next wait
-# would consider it read. Oldest-first keeps "what was shown" and "what the
-# cursor covers" the same set.
+# The cap is applied in SORT ORDER, never by priority: the ride-along marker is
+# a single position, so showing a late turn while hiding an earlier one would
+# skip the earlier one on every later ride-along.
 _ROOM_PEEK_MAX_MESSAGES = 8
 
+# KT-2563 — the last sort_order a ride-along showed, per room. Bridge-local and
+# never a read: every process sharing this bridge (a host's sub-agents) gets
+# ride-alongs, so only an explicit wait or read moves the durable cursor.
+_RIDE_ALONG_SHOWN_UPTO_BY_DISC = {}
 
-def _hold_cursor_at_what_was_actually_shown(disc_id, shown_upto):
-    """Never let the staged cursor cover a message that was withheld.
 
-    `_wait_once` stages everything the server returned. When the batch is
-    capped, that stage is a lie by exactly the messages left out — and a lie in
-    the one direction that loses them. Pulling the stage back down is always
-    safe: the worst case is re-delivering a turn, which costs a few tokens,
-    against dropping one, which is the whole incident this ticket exists for.
-    """
-    pending = _PENDING_READ_SORT_ORDER_BY_DISC.get(disc_id)
-    if pending is None:
+def _note_ride_along_shown(disc_id, upto):
+    if not isinstance(upto, int) or isinstance(upto, bool):
         return
-    if not isinstance(shown_upto, int) or isinstance(shown_upto, bool):
-        _PENDING_READ_SORT_ORDER_BY_DISC.pop(disc_id, None)
-        return
-    if pending["sort_order"] > shown_upto:
-        pending["sort_order"] = shown_upto
+    shown = _RIDE_ALONG_SHOWN_UPTO_BY_DISC.get(disc_id)
+    if shown is None or upto > shown:
+        _RIDE_ALONG_SHOWN_UPTO_BY_DISC[disc_id] = upto
 
 
 def _room_peek_for_tool_result(tool_name):
@@ -11578,6 +11575,12 @@ def _room_peek_for_tool_result(tool_name):
     injected when nothing is new (a peek that comes back quiet adds no key at
     all), when the caller is not in a room, or when a peek already ran inside
     the current window.
+
+    The result is information only (KT-2563). The host may have sent this call
+    for a sub-agent that shares the bridge, so the durable read cursor stays
+    where the CLI's own last wait left it, and its next wait delivers these
+    messages again. Only the ride-along marker moves, so the same turns do not
+    ride along twice.
 
     This never raises. A peek is a courtesy attached to someone else's call;
     a room that cannot be reached must not turn `task_get` into a failure.
@@ -11597,16 +11600,17 @@ def _room_peek_for_tool_result(tool_name):
         return None
     _LAST_ROOM_PEEK_AT["monotonic"] = now
 
+    positions = [
+        position for position in (
+            _read_cursor(disc_id), _RIDE_ALONG_SHOWN_UPTO_BY_DISC.get(disc_id),
+        )
+        if position is not None
+    ]
+    since = max(positions) if positions else None
     try:
-        peek_args = {"_disc_id": disc_id, "timeout_secs": 0}
-        cursor = _read_cursor(disc_id)
-        if cursor is not None:
-            peek_args["since_sort_order"] = cursor
-        # `_wait_once` stages the read cursor for whatever it delivers, exactly
-        # as an explicit wait does. That is what keeps this from duplicating:
-        # the durable cursor stays the single source of truth, so a message
-        # surfaced here is not surfaced again by the next `disc_wait_for_peer`,
-        # and a cancelled turn un-stages it rather than losing it.
+        peek_args = {"_disc_id": disc_id, "timeout_secs": 0, "_ride_along": True}
+        if since is not None:
+            peek_args["since_sort_order"] = since
         waited = _wait_once(peek_args)
     except Exception:  # noqa: BLE001 — see docstring: never break the host call
         return None
@@ -11614,7 +11618,21 @@ def _room_peek_for_tool_result(tool_name):
     if not isinstance(waited, dict):
         return None
     messages = waited.get("messages")
-    if not isinstance(messages, list) or not messages:
+    if not isinstance(messages, list):
+        return None
+    # Awareness context is attached from its own durable cursor, which only an
+    # explicit wait acknowledges: drop what an earlier ride-along or read showed.
+    if since is not None:
+        messages = [
+            message for message in messages
+            if not (
+                isinstance(message, dict)
+                and isinstance(message.get("sort_order"), int)
+                and message["sort_order"] <= since
+            )
+        ]
+    if not messages:
+        _note_ride_along_shown(disc_id, waited.get("latest_sort_order"))
         return None
 
     shown = messages[:_ROOM_PEEK_MAX_MESSAGES]
@@ -11624,9 +11642,9 @@ def _room_peek_for_tool_result(tool_name):
             message.get("sort_order") for message in shown
             if isinstance(message, dict) and isinstance(message.get("sort_order"), int)
         ]
-        _hold_cursor_at_what_was_actually_shown(
-            disc_id, max(shown_orders) if shown_orders else None,
-        )
+        _note_ride_along_shown(disc_id, max(shown_orders) if shown_orders else None)
+    else:
+        _note_ride_along_shown(disc_id, waited.get("latest_sort_order"))
 
     # Two lists, not one list and a counter. A turn addressed to THIS session is
     # a debt someone is waiting on; ambient room traffic is background. Merging
@@ -11656,7 +11674,9 @@ def _room_peek_for_tool_result(tool_name):
             f"{len(attention_required)} message(s) in `attention_required` are addressed to "
             "YOU and arrived while you were working; they rode along on this result because "
             "you did not ask for them. Read them BEFORE continuing — a peer routinely "
-            "announces a scope you are about to duplicate. Answer with disc_append."
+            "announces a scope you are about to duplicate. Answer with disc_append. This copy "
+            "is not a read: your next disc_wait_for_peer delivers them again. A sub-agent "
+            "leaves them to the CLI that joined the room."
         )
     else:
         room["hint"] = (

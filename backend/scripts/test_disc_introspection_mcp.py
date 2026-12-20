@@ -13141,22 +13141,24 @@ class RoomReachesTheAgentTests(unittest.TestCase):
         self.assertEqual(len(shown), self.mod._ROOM_PEEK_MAX_MESSAGES)
         self.assertEqual(room["unread"], 12)
         self.assertEqual(room["remaining"], 12 - self.mod._ROOM_PEEK_MAX_MESSAGES)
-        # Oldest-first, so "what was shown" and "what the cursor covers" are the
+        # Oldest-first, so "what was shown" and "what the marker covers" are the
         # same set — a single position cannot describe a batch with holes.
         self.assertEqual(shown[0]["sort_order"], 50)
         self.assertEqual(
-            self.mod._PENDING_READ_SORT_ORDER_BY_DISC["disc-374"]["sort_order"],
+            self.mod._RIDE_ALONG_SHOWN_UPTO_BY_DISC["disc-374"],
             shown[-1]["sort_order"],
-            "the cursor stops at the last message actually shown, not at the server's latest",
+            "the marker stops at the last message actually shown, not at the server's latest",
         )
+        # KT-2563 — and nothing is read: the next wait starts where it did.
+        self.assertNotIn("disc-374", self.mod._PENDING_READ_SORT_ORDER_BY_DISC)
+        self.assertEqual(self.mod._read_cursor("disc-374"), 49)
 
-    def test_the_peek_reads_from_the_durable_cursor_and_stages_what_it_shows(self):
-        """DoD-3 — one source of truth, so nothing is shown twice.
+    def test_the_peek_reads_from_the_durable_cursor_and_marks_nothing_read(self):
+        """KT-2563 — a ride-along is information, never a read.
 
         This one mocks the TRANSPORT rather than `_wait_once`: the staging it
-        asserts lives inside `_wait_once`, so stubbing that function would
-        have verified the mock instead of the mechanism. The first version of
-        this test did exactly that and passed for the wrong reason.
+        rules out lives inside `_wait_once`, so stubbing that function would
+        have verified the mock instead of the mechanism.
         """
         self.mod._set_read_cursor("disc-374", 41)
         urls = []
@@ -13181,15 +13183,11 @@ class RoomReachesTheAgentTests(unittest.TestCase):
         self.assertIn("since_sort_order=41", urls[0])
         self.assertIn("timeout_secs=0", urls[0])
 
-        # Staged, not committed: an interrupted turn replays what it showed
-        # instead of silently marking unread messages as read.
-        self.assertEqual(
-            self.mod._PENDING_READ_SORT_ORDER_BY_DISC["disc-374"]["sort_order"], 77,
-        )
-        self.assertEqual(
-            self.mod._read_cursor("disc-374"), 41,
-            "the committed cursor only moves on the NEXT tool call, not here",
-        )
+        # Neither staged nor committed: the caller may be a sub-agent sharing
+        # this bridge, and the CLI's next wait must still deliver the turn.
+        self.assertNotIn("disc-374", self.mod._PENDING_READ_SORT_ORDER_BY_DISC)
+        self.assertEqual(self.mod._read_cursor("disc-374"), 41)
+        self.assertEqual(self.mod._RIDE_ALONG_SHOWN_UPTO_BY_DISC["disc-374"], 77)
 
     def test_a_quiet_room_adds_nothing_at_all(self):
         """DoD-4 — silence must cost the caller nothing, not even a key."""
@@ -13245,6 +13243,119 @@ class RoomReachesTheAgentTests(unittest.TestCase):
         """Shapes callers already parse are never rewritten to carry a hint."""
         payload = self._call(data=["a", "b"], wait=lambda args: self._peer_turn())
         self.assertEqual(payload, ["a", "b"])
+
+
+class SharedBridgeKeepsAddressedTurnsTests(unittest.TestCase):
+    """KT-2563 — a sub-agent sharing the CLI's bridge cannot read its turns.
+
+    Seen on 20/12: a sub-agent's `workflow_update_step` results carried three
+    review messages addressed to the principal, the next call acknowledged
+    them, and the principal's own wait never returned them. Every call here
+    goes through `_handle`, like the host's, against a room that answers the
+    wait exactly as the server does: every message after `since_sort_order`.
+    """
+
+    DISC = "disc-2563"
+
+    def setUp(self):
+        self.mod = _load_module()
+        env = mock.patch.dict(os.environ, {"KRONN_DISCUSSION_ID": self.DISC}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        self.now = [1000.0]
+        for patch in (
+            mock.patch.object(self.mod.time, "monotonic", side_effect=lambda: self.now[0]),
+            mock.patch.object(self.mod, "_agent_type_for_session", lambda: "ClaudeCode"),
+            mock.patch.object(self.mod, "_session_id_for_caller", lambda: "sess-principal"),
+            mock.patch.object(self.mod, "_transport_in_worker", self._wait_endpoint),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.mod._set_read_cursor(self.DISC, 10)
+        self.room = [{
+            "message_id": "m-review", "sort_order": 11, "agent_type": "Codex",
+            "content": "KT-2223: the guard is missing", "addressed_to_caller": True,
+        }]
+        self.sinces = []
+        self.rid = 0
+
+    def _wait_endpoint(self, method, url, **kwargs):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        since = int(query.get("since_sort_order", ["-1"])[0])
+        self.sinces.append(since)
+        # A poll takes time: a quiet bounded wait then ends after one poll.
+        self.now[0] += 30
+        fresh = [dict(message) for message in self.room if message["sort_order"] > since]
+        latest = max([since] + [message["sort_order"] for message in self.room])
+        return {"success": True, "data": {
+            "timed_out": not fresh, "messages": fresh, "latest_sort_order": latest,
+        }}
+
+    def _call(self, tool, arguments=None, result=None):
+        self.rid += 1
+        handlers = {} if tool == "disc_wait_for_peer" else {tool: lambda args: dict(result or {"ok": True})}
+        with mock.patch.dict(self.mod.DISPATCH, handlers):
+            response = self.mod._handle({
+                "jsonrpc": "2.0", "id": self.rid, "method": "tools/call",
+                "params": {"name": tool, "arguments": arguments or {}},
+            })
+        return json.loads(response["result"]["content"][0]["text"])
+
+    def _sub_agent_calls(self, *tools):
+        """Calls spaced past the peek throttle, so each one can carry the room."""
+        results = []
+        for tool in tools:
+            self.now[0] += self.mod._ROOM_PEEK_MIN_INTERVAL_SECS + 1
+            results.append(self._call(tool))
+        return results
+
+    def test_a_turn_reaches_the_cli_wait_while_a_sub_agent_keeps_calling(self):
+        """DoD-1 — the ride-along went to the sub-agent; the wait still delivers."""
+        first, _, _ = self._sub_agent_calls(
+            "workflow_update_step", "workflow_update_step", "workflow_get",
+        )
+        self.assertEqual(
+            [m["message_id"] for m in first["kronn_room"]["attention_required"]], ["m-review"],
+        )
+
+        waited = self._call("disc_wait_for_peer", {"max_total_secs": 20})
+
+        self.assertEqual([m["message_id"] for m in waited["messages"]], ["m-review"])
+        self.assertEqual(self.sinces[-1], 10, "the CLI's wait reads from its own cursor")
+
+    def test_a_ride_along_marks_nothing_read_for_the_recipient(self):
+        """DoD-2 — only the recipient's explicit wait or read consumes a turn."""
+        carried, _ = self._sub_agent_calls("task_get", "task_get")
+        self.assertEqual(self.mod._read_cursor(self.DISC), 10)
+        self.assertIn("not a read", carried["kronn_room"]["hint"])
+
+        # An append's receipt counts peer turns from the read cursor: the
+        # principal is told the review is still unread.
+        appended = []
+
+        def http(method, path, body=None, **kwargs):
+            if path == "/api/disc/append":
+                appended.append(body)
+                return {"success": True, "data": {"appended": 1}}
+            return {"success": True, "data": {}}
+
+        with mock.patch.object(self.mod, "_http", side_effect=http):
+            self.mod.call_disc_append({"content": "lot 2 en cours", "wait_for_reply": False})
+        self.assertEqual(appended[0]["since_sort_order"], 10)
+
+        waited = self._call("disc_wait_for_peer", {"max_total_secs": 20})
+        self.assertEqual([m["message_id"] for m in waited["messages"]], ["m-review"])
+        # The explicit wait is a read: the next call acknowledges it.
+        self._call("task_get")
+        self.assertEqual(self.mod._read_cursor(self.DISC), 11)
+
+    def test_the_same_turn_rides_along_once(self):
+        """Not reading must not mean repeating it on every later result."""
+        first, second = self._sub_agent_calls("task_get", "task_get")
+        self.assertIn("kronn_room", first)
+        self.assertNotIn("kronn_room", second)
+        self.assertEqual(self.sinces, [10, 11])
+        self.assertEqual(self.mod._read_cursor(self.DISC), 10)
 
 
 class JoinedRoomWorkProtocolTests(unittest.TestCase):
