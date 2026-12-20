@@ -1626,8 +1626,8 @@ pub struct UserDispatchSpec<'a> {
     /// `peer:{msg}` scheme, so every non-orchestration caller stays unchanged.
     pub dedupe_key: Option<&'a str>,
     /// KT-2512 — the connection this dispatch runs on, from the target that
-    /// produced it. A human turn (send, revise) reads it; a peer turn still
-    /// matches its dispatches to its targets in order (KT-2515).
+    /// produced it. A peer dispatch that carries none matches its turn's
+    /// targets in order instead (KT-2515).
     pub connection_id: Option<&'a str>,
 }
 
@@ -1957,15 +1957,17 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
     if !dispatches.is_empty() {
         let empty_chain = Vec::new();
         let connections = dispatch_connections(targets, dispatches);
-        for (dispatch, connection_id) in dispatches.iter().zip(connections) {
-            // An explicit orchestration key wins; otherwise the historical
-            // caller-scoped `peer:` scheme is preserved verbatim.
+        for (dispatch, matched) in dispatches.iter().zip(connections) {
+            let connection_id = dispatch.connection_id.or(matched);
+            // An explicit orchestration key wins; otherwise the caller-scoped
+            // `peer:` key, which names the connection too (KT-2515).
             let dedupe_key = match dispatch.dedupe_key {
                 Some(explicit) => explicit.to_string(),
-                None => dispatch
-                    .agent_override
-                    .map(|agent| format!("peer:{}:{}", msg.id, format_agent_type(agent)))
-                    .unwrap_or_else(|| format!("peer:{}", msg.id)),
+                None => dispatch_dedupe_key(
+                    &format!("peer:{}", msg.id),
+                    dispatch.agent_override,
+                    connection_id,
+                ),
             };
             // KT-1539 — a burst of live appends wakes the room's agent once:
             // a wake-up already waiting for this responder absorbs this one.
@@ -1994,8 +1996,7 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
 
 /// The connection of each peer dispatch, read from the turn's typed targets.
 /// Targets are claimed in order, so two `Custom` targets of one turn keep their
-/// own. A human turn's dispatch carries its connection instead (KT-2515 moves
-/// the peer turn to it).
+/// own. A dispatch that carries its connection uses that one instead.
 fn dispatch_connections<'t>(
     targets: &'t [MessageTarget],
     dispatches: &[UserDispatchSpec<'_>],
@@ -2021,21 +2022,30 @@ fn dispatch_connections<'t>(
 }
 
 /// KT-2512 — a human turn's dispatch runs on the connection it carries, never
-/// on one matched from the turn's targets. Returns the dedupe key
-/// (`{prefix}[:{agent}[:{connection}]]`), so two connection agents of one turn
-/// keep a job each, and that connection.
+/// on one matched from the turn's targets. Returns its dedupe key and that
+/// connection.
 fn human_turn_dispatch<'d>(
     prefix: &str,
     dispatch: &UserDispatchSpec<'d>,
 ) -> (String, Option<&'d str>) {
-    let key = match (dispatch.agent_override, dispatch.connection_id) {
+    let key = dispatch_dedupe_key(prefix, dispatch.agent_override, dispatch.connection_id);
+    (key, dispatch.connection_id)
+}
+
+/// `{prefix}[:{agent}[:{connection}]]`: two connection agents of one turn keep
+/// a job each.
+fn dispatch_dedupe_key(
+    prefix: &str,
+    agent: Option<&AgentType>,
+    connection: Option<&str>,
+) -> String {
+    match (agent, connection) {
         (None, _) => prefix.to_string(),
         (Some(agent), None) => format!("{prefix}:{}", format_agent_type(agent)),
         (Some(agent), Some(connection)) => {
             format!("{prefix}:{}:{connection}", format_agent_type(agent))
         }
-    };
-    (key, dispatch.connection_id)
+    }
 }
 
 fn insert_message_with_targets_dispatches_and_cli_author(
