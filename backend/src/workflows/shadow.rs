@@ -503,24 +503,62 @@ pub fn registry_prefix(run_id: &str) -> String {
     format!("shadow:{run_id}:")
 }
 
-/// Waits until no shadow of `run_id` runs any more (KT-2197, KT-2489): each
-/// ends within its time budget, or at once when the run is cancelled.
-pub async fn wait_for_run_shadows(state: &AppState, run_id: &str) {
+/// How many shadows of `run_id` are still running: each leaves the registry
+/// when its task ends, after its last write.
+fn running_shadows(state: &AppState, run_id: &str) -> usize {
     let prefix = registry_prefix(run_id);
-    let running = || {
-        state.cancel_registry.lock().map_or(0, |registry| {
-            registry
-                .keys()
-                .filter(|key| key.starts_with(&prefix))
-                .count()
-        })
-    };
-    let shadows = running();
+    state.cancel_registry.lock().map_or(0, |registry| {
+        registry
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .count()
+    })
+}
+
+/// Waits until no shadow of `run_id` runs any more (KT-2197, KT-2489), or
+/// until `deadline`, the run's time limit: `false` when the limit came first.
+pub async fn wait_for_run_shadows_until(
+    state: &AppState,
+    run_id: &str,
+    deadline: tokio::time::Instant,
+) -> bool {
+    let shadows = running_shadows(state, run_id);
     if shadows == 0 {
-        return;
+        return true;
     }
     tracing::info!(run_id, shadows, "waiting for the run's shadows to end");
-    while running() > 0 {
+    while running_shadows(state, run_id) > 0 {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(super::shadow_merge::poll_interval()).await;
+    }
+    true
+}
+
+/// Stops every shadow of `run_id` still running and waits until their tasks
+/// have ended, so nothing of theirs runs or writes once this returns.
+pub async fn stop_run_shadows(state: &AppState, run_id: &str) {
+    let prefix = registry_prefix(run_id);
+    let tokens: Vec<tokio_util::sync::CancellationToken> =
+        state.cancel_registry.lock().map_or_else(
+            |_| Vec::new(),
+            |registry| {
+                registry
+                    .iter()
+                    .filter(|(key, _)| key.starts_with(&prefix))
+                    .map(|(_, token)| token.clone())
+                    .collect()
+            },
+        );
+    if tokens.is_empty() {
+        return;
+    }
+    tracing::info!(run_id, shadows = tokens.len(), "stopping the run's shadows");
+    for token in tokens {
+        token.cancel();
+    }
+    while running_shadows(state, run_id) > 0 {
         tokio::time::sleep(super::shadow_merge::poll_interval()).await;
     }
 }
@@ -685,6 +723,7 @@ async fn run_step_shadows(
                         index,
                         &failed_shadow,
                         started,
+                        run_cancel.is_cancelled(),
                     )
                     .await;
                 }
@@ -716,11 +755,17 @@ async fn settle_stopped(
     index: usize,
     shadow: &StepShadow,
     started: Instant,
+    cancelled: bool,
 ) {
     let mut row = blank_row(run, step, index, &shadow.id);
     row.label = shadow.display_label().to_string();
     row.status = ShadowStatus::Interrupted;
-    row.stopped = Some("Stopped with its run: the run was cancelled".into());
+    // A guard or the run's time limit stops a run without cancelling it.
+    row.stopped = Some(if cancelled {
+        "Stopped with its run: the run was cancelled".into()
+    } else {
+        "Stopped with its run: the run was stopped".into()
+    });
     row.duration_ms = Some(started.elapsed().as_millis() as u64);
     row.finished_at = Some(now());
     let _ = state
