@@ -46,7 +46,9 @@ function adminSecret(): string | null {
   }
 }
 
-test.describe.configure({ mode: 'serial' });
+// No retry: a second attempt starts from what the first left, and an enrolled
+// authenticator makes it skip, so a failure could read as skipped.
+test.describe.configure({ mode: 'serial', retries: 0 });
 
 test.describe('trust levels (KT-1492)', () => {
   let recovery: string[] = [];

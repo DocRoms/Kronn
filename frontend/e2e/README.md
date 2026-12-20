@@ -126,6 +126,21 @@ Sans cette variable, les canaris sont signalés comme `skipped`; les scénarios
 hermétiques couvrant le rendu, le routage MCP et les pièces jointes restent
 actifs dans `pnpm test:e2e`.
 
+### Specs gated by an environment variable (KT-2550)
+
+A skipped spec is not a covered one. What each gate needs, and whether the
+CI E2E job (`test-e2e` in `.github/workflows/ci-test.yml`) runs it:
+
+| Spec | Skips unless | On CI |
+|------|--------------|-------|
+| `trust-levels` | `KRONN_SANDBOX_DIR` or `KRONN_DATA_DIR` (reads the backend's `human-admin-secret`) | Runs: the job writes the backend's `KRONN_DATA_DIR` to `$GITHUB_ENV`. |
+| `routing-addresses` (project case) | `KRONN_REPOS_DIR` | Runs: the E2E step sets it. |
+| `important-publication-authority` | `KRONN_SANDBOX_DIR` | Not run: it needs its own backend from `scripts/e2e-sandbox-backend.sh` on ports other than 3140/5173, and its own Vite; `KRONN_SANDBOX_DIR` makes `playwright.config.ts` check that sandbox for the whole run. See the isolated run below. |
+| `audit-launch-smoke`, `codex-real-introspection`, `disc-cancel-recovery`, `disc-network-drop-resilience`, `docroms-attachment-real`, `per-agent-mcp-introspection` | `KRONN_REAL_AGENT_E2E=1` | Not run: real agent CLIs, credentials and billed tokens (canaries above). |
+| `disc-popup-attachment-real`, `project-scan-mcp-sync` | `CI` is unset | Not run: written for a developer's own backend, agent config folders and binaries. |
+| `kt-1684-captures`, `kt-2115-captures`, `kt-2212-captures`, `kt-2212-round11-captures`, `kt-2264-captures` | `CAPTURE_DIR` (and `CAPTURE_BACKEND` for KT-2212) | Not run: screenshot passes on demand, not tests. |
+| `media-generation-showcase` | `MEDIA_DISC_ID` | Not run: a capture pass over a discussion that already holds generated media. |
+
 ## Ajouter une nouvelle spec
 
 ```ts

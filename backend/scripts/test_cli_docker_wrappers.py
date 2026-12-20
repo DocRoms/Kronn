@@ -535,6 +535,15 @@ class E2eContainerWorkflowTests(unittest.TestCase):
         self.assertIn('if [ "$backend_ready" -ne 1 ]', workflow)
         self.assertIn('kill -0 "$(cat /tmp/backend.pid)"', workflow)
 
+    def test_e2e_hands_the_backend_data_dir_to_playwright(self):
+        # KT-2550: the access-level specs read the admin secret there, and a
+        # variable exported in one step never reaches the next one.
+        e2e = job_sections(CI_WORKFLOW.read_text())["test-e2e"]
+        self.assertIn('echo "KRONN_DATA_DIR=$KRONN_DATA_DIR" >> "$GITHUB_ENV"', e2e)
+        self.assertLess(
+            e2e.index('>> "$GITHUB_ENV"'), e2e.index("- name: Run E2E tests")
+        )
+
 
 class RustcOneAtATimeTests(unittest.TestCase):
     WRAPPER = ROOT / "scripts/ci/rustc_one_at_a_time.sh"
