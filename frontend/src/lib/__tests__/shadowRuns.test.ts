@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANSWER_CUT_NOTE, comparableOutput, hasOutput, isCutAnswer, fieldValue, mergeNoteParts, mergeTally, notePartsText, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
+import { ANSWER_CUT_NOTE, comparableOutput, hasOutput, isCutAnswer, fieldValue, mergeNoteParts, mergeTally, shadowReasonText, notePartsText, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
 import type { EvidenceFault, MergeNote, MergeRefusal, ShadowExecution, ShadowMergeReport, StepResult, StepShadowComparison } from '../../types/generated';
 import { dictionaries } from '../i18n/testing';
 
@@ -257,5 +257,26 @@ describe('readableFieldValue', () => {
     expect(readableFieldValue(execution, 'skills', {}, 'WRITTEN')).toBe('gone v2');
     expect(readableFieldValue(execution, 'agent', names, 'WRITTEN')).toBe('Claude Code');
     expect(readableFieldValue(ran('', []), 'prompt', names, 'WRITTEN')).toBe('');
+  });
+});
+
+describe('the reasons of a merged result in the interface language (KT-2560)', () => {
+  const t = (locale: keyof typeof dictionaries) => (key: string, ...args: (string | number)[]) => {
+    let text = dictionaries[locale][key as keyof typeof dictionaries[typeof locale]] as string | undefined ?? key;
+    args.forEach((arg, index) => { text = text.split(`{${index}}`).join(String(arg)); });
+    return text;
+  };
+
+  it('words a code, its detail and its wait in each language', () => {
+    expect(shadowReasonText('did_not_run', t('fr'))).toBe("n'a pas tourné dans ce run (hors de ses projets ou non échantillonnée)");
+    expect(shadowReasonText('still_running: 120', t('es'))).toBe('aún en curso cuando la fusión dejó de esperar (120 s)');
+    expect(shadowReasonText('failed: out of memory', t('en'))).toBe('failed: out of memory');
+    expect(shadowReasonText('unproven', t('zh'))).toBe('仅凭某次执行的说法被标为已验证：已保留，但未验证');
+  });
+
+  it('shows a text that is not a code as it is', () => {
+    expect(shadowReasonText('did not run in this run (outside its projects)', t('fr')))
+      .toBe('did not run in this run (outside its projects)');
+    expect(shadowReasonText('the agent wrote this', t('fr'))).toBe('the agent wrote this');
   });
 });

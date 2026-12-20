@@ -126,6 +126,8 @@ pub struct MergePoint {
 pub struct MissingShadow {
     pub shadow_id: String,
     pub label: String,
+    /// A code the UI translates, then `: <detail>` when there is one (the wait
+    /// for `still_running`, what stopped the shadow otherwise).
     pub reason: String,
 }
 
@@ -434,17 +436,13 @@ async fn rows_of(state: &AppState, run_id: &str, index: usize) -> Vec<StepShadow
 fn why_missing(row: &StepShadowRow, timeout_secs: u64) -> String {
     let stopped = row.stopped.clone().unwrap_or_default();
     match row.status {
-        ShadowStatus::Running => {
-            format!("still running when the merge stopped waiting ({timeout_secs} s)")
-        }
+        ShadowStatus::Running => format!("still_running: {timeout_secs}"),
         ShadowStatus::Failed if stopped.is_empty() => "failed".to_string(),
         ShadowStatus::Failed => format!("failed: {stopped}"),
-        ShadowStatus::Skipped => format!("not run: {stopped}"),
-        ShadowStatus::TimedOut => format!("stopped by its time budget: {stopped}"),
+        ShadowStatus::Skipped => format!("not_run: {stopped}"),
+        ShadowStatus::TimedOut => format!("time_budget: {stopped}"),
         ShadowStatus::Interrupted => format!("interrupted: {stopped}"),
-        ShadowStatus::Success | ShadowStatus::OverBudget => {
-            "finished with an empty output".to_string()
-        }
+        ShadowStatus::Success | ShadowStatus::OverBudget => "empty_output".to_string(),
     }
 }
 
@@ -482,7 +480,7 @@ async fn gather(
                 shadow_id: shadow.id.clone(),
                 label: shadow.display_label().to_string(),
                 reason: if shadow.enabled {
-                    "did not run in this run (outside its projects or not sampled)".to_string()
+                    "did_not_run".to_string()
                 } else {
                     "disabled".to_string()
                 },
@@ -1004,7 +1002,8 @@ async fn keep_main_row(state: &AppState, run_id: &str, index: usize, outcome: &S
 }
 
 /// Why a point of the main execution lost its verified mark.
-const UNPROVEN_MARK: &str = "marked verified on the word of an execution alone: kept, not verified";
+/// A code: the run view words it in the interface language.
+const UNPROVEN_MARK: &str = "unproven";
 
 fn check_answer(output: &str, tokens: &[String], scope: &EvidenceScope) -> Checked {
     let (provenance, merged) = match split_answer(output) {

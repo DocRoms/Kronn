@@ -13,7 +13,7 @@ import { diffLines } from '../../lib/qp-history-diff';
 import { formatDurationCompact } from '../../lib/kronnToolParser';
 import {
   clip, comparableOutput, compareIdentities, determinism, executionKey, fieldValue, formatCost, hasOutput,
-  mergeExecutionLabel, mergeNoteParts, mergeStatusKey, mergeTally, percent, readableFieldValue, readableOutput, shadowLabel, shadowStatusKey,
+  mergeExecutionLabel, mergeNoteParts, shadowReasonText, mergeStatusKey, mergeTally, percent, readableFieldValue, readableOutput, shadowLabel, shadowStatusKey,
   type IdentityField, type IdentityNames,
 } from '../../lib/shadowRuns';
 import type { MissingShadow, ShadowExecution, ShadowMergeReport, StepShadowComparison } from '../../types/generated';
@@ -138,7 +138,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
           <ul className="wf-shadow-merge-list">
             {merge.missing.map(missing => (
               <li key={missing.shadow_id} data-testid={`wf-shadow-merge-missing-${step}-${missing.shadow_id}`}>
-                <strong>{missingName(missing)}</strong> <span className="text-muted">— {missing.reason}</span>
+                <strong>{missingName(missing)}</strong> <span className="text-muted">— {shadowReasonText(missing.reason, t)}</span>
               </li>
             ))}
           </ul>
@@ -184,7 +184,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
                 <span className="wf-shadow-merge-verdict" data-verdict={point.verdict}>{t(`wf.shadow.merge.verdict.${point.verdict}`)}</span>
                 {' '}{point.summary}
                 <span className="text-muted"> · {t('wf.shadow.merge.run.foundBy', point.found_by.map(name).join(', ') || '—')}</span>
-                {(point.evidence || point.reason) && <span className="text-muted"> · {point.evidence || point.reason}</span>}
+                {(point.evidence || point.reason) && <span className="text-muted"> · {point.evidence || shadowReasonText(point.reason ?? '', t)}</span>}
               </li>
             ))}
           </ul>

@@ -224,8 +224,8 @@ pub fn brief_section(
         ),
         format!(
             "## Time limit\n\
-             This run may last {budget} min, counted from the start of your process (Config > \
-             Server > {setting}). Kronn then stops the process, and a command still running is \
+             This run may last {budget} min, counted from the start of your process (Settings › \
+             Agents and models › {setting}). Kronn then stops the process, and a command still running is \
              killed with it."
         ),
         format!(
@@ -639,40 +639,66 @@ pub struct LimitStop {
 
 impl LimitStop {
     /// What the stop left of the worker's work, as one sentence.
-    pub fn kept(&self, fr: bool) -> String {
+    pub fn kept(&self, lang: RoomLang) -> String {
         let files = self.files;
         if self.no_worktree {
-            return if fr {
-                "Ses commits sont conservés ; ce worker n'avait pas de worktree géré.".to_string()
-            } else {
-                "Its commits are kept; this worker had no managed worktree.".to_string()
-            };
+            return lang
+                .pick(
+                    "Ses commits sont conservés ; ce worker n'avait pas de worktree géré.",
+                    "Its commits are kept; this worker had no managed worktree.",
+                    "Sus commits se conservan; este worker no tenía un worktree gestionado.",
+                    "其提交已保留；该 worker 没有受管理的工作树。",
+                )
+                .to_string();
         }
         if self.unread {
-            return if fr {
-                "Ses commits sont conservés ; le worktree n'a pas pu être inspecté, des fichiers non commités peuvent y rester.".to_string()
-            } else {
-                "Its commits are kept; the worktree could not be inspected, so uncommitted files may remain in it.".to_string()
-            };
+            return lang
+                .pick(
+                    "Ses commits sont conservés ; le worktree n'a pas pu être inspecté, des fichiers non commités peuvent y rester.",
+                    "Its commits are kept; the worktree could not be inspected, so uncommitted files may remain in it.",
+                    "Sus commits se conservan; no se pudo inspeccionar el worktree, así que pueden quedar archivos sin commit.",
+                    "其提交已保留；无法检查工作树，其中可能仍有未提交的文件。",
+                )
+                .to_string();
         }
-        match (self.checkpoint_commit.as_deref(), files, fr) {
-            (Some(commit), _, false) => format!(
-                "Its commits are kept and its {files} uncommitted file(s) are saved in WIP \
-                 commit `{commit}`."
+        match (self.checkpoint_commit.as_deref(), files) {
+            (Some(commit), _) => lang.pick(
+                format!(
+                    "Ses commits sont conservés et ses {files} fichier(s) non commités sont dans le \
+                     commit WIP `{commit}`."
+                ),
+                format!(
+                    "Its commits are kept and its {files} uncommitted file(s) are saved in WIP \
+                     commit `{commit}`."
+                ),
+                format!(
+                    "Sus commits se conservan y sus {files} archivo(s) sin commit están en el \
+                     commit WIP `{commit}`."
+                ),
+                format!("其提交已保留，其 {files} 个未提交的文件已保存在 WIP 提交 `{commit}` 中。"),
             ),
-            (Some(commit), _, true) => format!(
-                "Ses commits sont conservés et ses {files} fichier(s) non commités sont dans le \
-                 commit WIP `{commit}`."
-            ),
-            (None, 0, false) => "Its commits are kept; the worktree was clean.".to_string(),
-            (None, 0, true) => "Ses commits sont conservés ; le worktree était propre.".to_string(),
-            (None, _, false) => format!(
-                "Its commits are kept; {files} uncommitted file(s) stayed in the worktree (no \
-                 WIP commit could be made)."
-            ),
-            (None, _, true) => format!(
-                "Ses commits sont conservés ; {files} fichier(s) non commités sont restés dans \
-                 le worktree."
+            (None, 0) => lang
+                .pick(
+                    "Ses commits sont conservés ; le worktree était propre.",
+                    "Its commits are kept; the worktree was clean.",
+                    "Sus commits se conservan; el worktree estaba limpio.",
+                    "其提交已保留；工作树是干净的。",
+                )
+                .to_string(),
+            (None, _) => lang.pick(
+                format!(
+                    "Ses commits sont conservés ; {files} fichier(s) non commités sont restés dans \
+                     le worktree."
+                ),
+                format!(
+                    "Its commits are kept; {files} uncommitted file(s) stayed in the worktree (no \
+                     WIP commit could be made)."
+                ),
+                format!(
+                    "Sus commits se conservan; {files} archivo(s) sin commit quedaron en el \
+                     worktree (no se pudo hacer un commit WIP)."
+                ),
+                format!("其提交已保留；{files} 个未提交的文件仍留在工作树中（无法创建 WIP 提交）。"),
             ),
         }
     }
@@ -734,7 +760,7 @@ pub fn stop_diagnostic(stop: &LimitStop) -> String {
              with a `reason` that says what was running when the output stopped.",
             minutes(stop.limit),
             minutes(stop.elapsed),
-            stop.kept(false),
+            stop.kept(RoomLang::En),
         );
     }
     format!(
@@ -745,7 +771,7 @@ pub fn stop_diagnostic(stop: &LimitStop) -> String {
          command not to run again.",
         minutes(stop.elapsed),
         minutes(stop.limit),
-        stop.kept(false),
+        stop.kept(RoomLang::En),
     )
 }
 

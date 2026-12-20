@@ -350,4 +350,99 @@ mod tests {
         let at = value.find("RoomLang::").unwrap();
         assert!(!is_pattern(value, at, at + "RoomLang::Fr".len()));
     }
+    /// The end of the parenthesised call whose `(` is at `open`.
+    fn paren_end(text: &[u8], open: usize) -> usize {
+        let (mut depth, mut index) = (0usize, open);
+        loop {
+            if starts_literal(text, index) {
+                index = literal_end(text, index);
+                continue;
+            }
+            if text[index..].starts_with(b"//") {
+                while text[index] != b'\n' {
+                    index += 1;
+                }
+                continue;
+            }
+            match text[index] {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return index + 1;
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+    }
+
+    /// KT-2560 — a room notice is a markdown title (`**…**`) the orchestrator
+    /// posts: written in French alone, it bypasses `RoomLang`. Every such
+    /// literal that reads French must sit inside a `pick`.
+    #[test]
+    fn no_room_notice_reads_french_outside_a_pick() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+        let mut files = Vec::new();
+        rust_files(&root, &mut files);
+        files.sort();
+        let french = |text: &str| {
+            text.chars().any(|c| "éèêàùçôîûœ".contains(c))
+                || [
+                    " le ", " la ", " les ", " des ", " une ", " est ", " sans ", " pour ",
+                ]
+                .iter()
+                .any(|word| text.contains(word))
+        };
+        // Known and not room notices: a prompt written for an agent, and an audit
+        // helper that picks its language by hand. Nothing else is exempt.
+        const EXEMPT: [&str; 2] = ["api/agent_jobs.rs", "api/audit/helpers.rs"];
+        let mut problems = Vec::new();
+        for file in &files {
+            let source = shipped(&std::fs::read_to_string(file).unwrap());
+            let text = source.as_bytes();
+            let name = file.strip_prefix(&root).unwrap().display().to_string();
+            if EXEMPT.contains(&name.as_str()) {
+                continue;
+            }
+            let picks: Vec<(usize, usize)> = source
+                .match_indices(".pick(")
+                .map(|(at, _)| (at, paren_end(text, at + ".pick".len())))
+                .collect();
+            let mut index = 0;
+            while index < text.len() {
+                if text[index..].starts_with(b"//") {
+                    index += source[index..].find('\n').unwrap_or(text.len() - index);
+                    continue;
+                }
+                if text[index] == b'\'' {
+                    if text.get(index + 1) == Some(&b'\\') && text.get(index + 3) == Some(&b'\'') {
+                        index += 4;
+                        continue;
+                    }
+                    if text.get(index + 2) == Some(&b'\'') {
+                        index += 3;
+                        continue;
+                    }
+                }
+                if !starts_literal(text, index) {
+                    index += 1;
+                    continue;
+                }
+                let end = literal_end(text, index);
+                let body = source[index..end].trim_start_matches('r').trim_matches('#');
+                let body = &body[1..body.len() - 1];
+                let inside_pick = picks.iter().any(|&(from, to)| from <= index && index < to);
+                if body.starts_with("**") && french(body) && !inside_pick {
+                    let line = source[..index].matches('\n').count() + 1;
+                    problems.push(format!(
+                        "{name}:{line}: a French room notice outside `pick`"
+                    ));
+                }
+                index = end;
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
 }

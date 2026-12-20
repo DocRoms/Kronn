@@ -119,6 +119,7 @@ use crate::api::delivery_publication::refused_tool_calls_of_worker;
 fn refused_tool_calls_sentence(
     conn: &rusqlite::Connection,
     discussion_id: &str,
+    lang: RoomLang,
 ) -> anyhow::Result<String> {
     let reasons = refused_tool_calls_of_worker(conn, discussion_id)?;
     if reasons.is_empty() {
@@ -128,8 +129,11 @@ fn refused_tool_calls_sentence(
         .iter()
         .map(|reason| format!("\n- {reason}"))
         .collect::<String>();
-    Ok(format!(
-        " Appels d'outil refusés au worker (du plus récent au plus ancien) :{list}\n"
+    Ok(lang.pick(
+        format!(" Appels d'outil refusés au worker (du plus récent au plus ancien) :{list}\n"),
+        format!(" Tool calls refused to the worker (most recent first):{list}\n"),
+        format!(" Llamadas a herramientas rechazadas al worker (de la más reciente a la más antigua):{list}\n"),
+        format!(" 被拒绝的 worker 工具调用（从最新到最旧）：{list}\n"),
     ))
 }
 
@@ -252,30 +256,60 @@ pub(super) fn interrupt_undelivered_with_notice(
             |row| row.get(0),
         )?;
         if !already_posted {
-            let refused = refused_tool_calls_sentence(transaction, discussion_id)?;
+            let lang = RoomLang::from_code(&parent.language);
+            let refused = refused_tool_calls_sentence(transaction, discussion_id, lang)?;
             let refusal = interrupted
                 .delivery_refusal
                 .as_deref()
-                .map(|detail| format!(" Cause : la livraison du worker a été refusée — {detail}"))
+                .map(|detail| {
+                    lang.pick(
+                        format!(" Cause : la livraison du worker a été refusée — {detail}"),
+                        format!(" Cause: the worker's delivery was refused — {detail}"),
+                        format!(" Causa: se rechazó la entrega del worker — {detail}"),
+                        format!(" 原因：worker 的交付被拒绝 — {detail}"),
+                    )
+                })
                 .unwrap_or_default();
             let (task_id, execution_id) = (&interrupted.task_id, &interrupted.execution_id);
             let content = match (cause, &limit_stop) {
                 (UndeliveredCause::TimedOut, Some(stop))
                     if stop.kind == crate::api::worker_time_limit::StopKind::Inactivity =>
                 {
-                    format!(
-                        "**Worker arrêté faute de sortie, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {limit} min sans sortie, au bout de {elapsed} min (Réglages › Agents et modèles, « Timeout d'inactivité agent »). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) en lui indiquant quelle commande est restée muette. Sinon annulez-la (`task_exec_cancel`).",
-                        elapsed = stop.elapsed.as_secs() / 60,
-                        limit = stop.limit.as_secs() / 60,
-                        kept = stop.kept(true),
+                    let (elapsed, limit) = (stop.elapsed.as_secs() / 60, stop.limit.as_secs() / 60);
+                    let kept = stop.kept(lang);
+                    lang.pick(
+                        format!(
+                            "**Worker arrêté faute de sortie, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {limit} min sans sortie, au bout de {elapsed} min (Réglages › Agents et modèles, « Timeout d'inactivité agent »). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) en lui indiquant quelle commande est restée muette. Sinon annulez-la (`task_exec_cancel`)."
+                        ),
+                        format!(
+                            "**Worker stopped for lack of output, without delivery**\n\nKronn stopped dispatch `{job_id}` of task `{task_id}` after {limit} min without output, {elapsed} min into the run (Settings › Agents and models, \"Agent inactivity timeout\"). The worker declared no failure and had not delivered yet. Execution `{execution_id}` is now `Interrupted`. {kept}{refused}{refusal} Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`, whose `reason` field the worker reads), telling it which command went silent. Otherwise cancel it (`task_exec_cancel`)."
+                        ),
+                        format!(
+                            "**Worker detenido por falta de salida, sin entrega**\n\nKronn detuvo el dispatch `{job_id}` de la tarea `{task_id}` tras {limit} min sin salida, a los {elapsed} min de ejecución (Ajustes › Agentes y modelos, «Timeout de inactividad del agente»). El worker no declaró ningún fallo y aún no había entregado. La ejecución `{execution_id}` está ahora `Interrupted`. {kept}{refused}{refusal} Reanúdela (`task_exec_resume`) o reasígnela (`task_exec_reassign`, cuyo campo `reason` lee el worker) indicándole qué comando se quedó mudo. Si no, cancélela (`task_exec_cancel`)."
+                        ),
+                        format!(
+                            "**Worker 因长时间无输出而被停止，未交付**\n\nKronn 在任务 `{task_id}` 的 dispatch `{job_id}` 运行 {elapsed} 分钟、连续 {limit} 分钟无输出后将其停止（设置 › 代理与模型，“代理无活动超时”）。该 worker 没有声明任何失败，也尚未交付。执行 `{execution_id}` 现在为 `Interrupted`。{kept}{refused}{refusal} 请恢复它（`task_exec_resume`），或重新分配它（`task_exec_reassign`，worker 会读取其 `reason` 字段）并告诉它哪条命令没有输出；否则请取消它（`task_exec_cancel`）。"
+                        ),
                     )
                 }
-                (UndeliveredCause::TimedOut, Some(stop)) => format!(
-                    "**Worker arrêté par la limite de temps, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {elapsed} min : il a atteint la durée maximale d'une exécution agent ({limit} min, Réglages › Agents et modèles). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) : le worker repart avec la limite de son agent ({limit} min s'il reste le même), donc indiquez-lui quelle commande longue ne pas relancer. Sinon annulez-la (`task_exec_cancel`).",
-                    elapsed = stop.elapsed.as_secs() / 60,
-                    limit = stop.limit.as_secs() / 60,
-                    kept = stop.kept(true),
-                ),
+                (UndeliveredCause::TimedOut, Some(stop)) => {
+                    let (elapsed, limit) = (stop.elapsed.as_secs() / 60, stop.limit.as_secs() / 60);
+                    let kept = stop.kept(lang);
+                    lang.pick(
+                        format!(
+                            "**Worker arrêté par la limite de temps, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {elapsed} min : il a atteint la durée maximale d'une exécution agent ({limit} min, Réglages › Agents et modèles). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) : le worker repart avec la limite de son agent ({limit} min s'il reste le même), donc indiquez-lui quelle commande longue ne pas relancer. Sinon annulez-la (`task_exec_cancel`)."
+                        ),
+                        format!(
+                            "**Worker stopped at the time limit, without delivery**\n\nKronn stopped dispatch `{job_id}` of task `{task_id}` after {elapsed} min: it reached the maximum duration of an agent execution ({limit} min, Settings › Agents and models). The worker declared no failure and had not delivered yet. Execution `{execution_id}` is now `Interrupted`. {kept}{refused}{refusal} Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`, whose `reason` field the worker reads): the worker restarts with its agent's limit ({limit} min if it stays the same), so tell it which long command not to run again. Otherwise cancel it (`task_exec_cancel`)."
+                        ),
+                        format!(
+                            "**Worker detenido por el límite de tiempo, sin entrega**\n\nKronn detuvo el dispatch `{job_id}` de la tarea `{task_id}` tras {elapsed} min: alcanzó la duración máxima de una ejecución del agente ({limit} min, Ajustes › Agentes y modelos). El worker no declaró ningún fallo y aún no había entregado. La ejecución `{execution_id}` está ahora `Interrupted`. {kept}{refused}{refusal} Reanúdela (`task_exec_resume`) o reasígnela (`task_exec_reassign`, cuyo campo `reason` lee el worker): el worker vuelve a empezar con el límite de su agente ({limit} min si sigue siendo el mismo), así que indíquele qué comando largo no debe relanzar. Si no, cancélela (`task_exec_cancel`)."
+                        ),
+                        format!(
+                            "**Worker 因达到时间限制而被停止，未交付**\n\nKronn 在 {elapsed} 分钟后停止了任务 `{task_id}` 的 dispatch `{job_id}`：它已达到代理单次执行的最长时间（{limit} 分钟，设置 › 代理与模型）。该 worker 没有声明任何失败，也尚未交付。执行 `{execution_id}` 现在为 `Interrupted`。{kept}{refused}{refusal} 请恢复它（`task_exec_resume`），或重新分配它（`task_exec_reassign`，worker 会读取其 `reason` 字段）：worker 会以其代理的限制重新开始（若不变则为 {limit} 分钟），因此请告诉它不要再次运行哪条耗时的命令；否则请取消它（`task_exec_cancel`）。"
+                        ),
+                    )
+                }
                 _ => {
                     // KT-2021 — given up beside a previous session: another
                     // worker would start beside the same one. KT-2118 — read
@@ -287,14 +321,17 @@ pub(super) fn interrupt_undelivered_with_notice(
                     // KT-2115 item 29 — "resume once" holds once: a worker that
                     // ends without delivering again is not resumed again.
                     let ends = interrupted.undelivered_in_a_row;
-                    let no_more_resume = format!(
-                        "Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne le reprenez plus. Réaffectez l'exécution (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`)."
+                    let no_more_resume = lang.pick(
+                        format!("Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne le reprenez plus. Réaffectez l'exécution (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`)."),
+                        format!("This worker has ended {ends} times in a row without delivering since its last delivery or reassignment: do not resume it again. Reassign the execution (`task_exec_reassign`, whose `reason` field tells the new worker what blocked) or cancel it (`task_exec_cancel`)."),
+                        format!("Este worker ha terminado {ends} veces seguidas sin entregar desde su última entrega o reasignación: no lo reanude más. Reasigne la ejecución (`task_exec_reassign`, cuyo campo `reason` dice al nuevo worker qué bloqueó) o cancélela (`task_exec_cancel`)."),
+                        format!("该 worker 自上次交付或重新分配以来已连续 {ends} 次未交付就结束：不要再次恢复它。请重新分配该执行（`task_exec_reassign`，其 `reason` 字段会告诉新的 worker 是什么受阻），或取消它（`task_exec_cancel`）。"),
                     );
-                    let resume_once = |instruction: &'static str| {
+                    let resume_once = |instruction: String| {
                         if ends >= 2 {
                             no_more_resume.clone()
                         } else {
-                            instruction.to_string()
+                            instruction
                         }
                     };
                     let (title, ended, instruction) = match cause {
@@ -302,25 +339,93 @@ pub(super) fn interrupt_undelivered_with_notice(
                             if beside_a_previous_session =>
                         {
                             (
-                                "Worker non démarré, sans livraison durable",
-                                "n'a pas démarré et n'a donc fait aucun appel à",
-                                "Une session précédente de ce worker n'a pas pu être arrêtée : l'avis « Worker non démarré » de cette discussion dit laquelle. Arrêtez ses processus, puis reprenez l'exécution (`task_exec_resume`) ; la réaffecter ne change rien.".to_string(),
+                                lang.pick(
+                                    "Worker non démarré, sans livraison durable",
+                                    "Worker not started, without a durable delivery",
+                                    "Worker no iniciado, sin entrega duradera",
+                                    "Worker 未启动，没有持久交付",
+                                ),
+                                lang.pick(
+                                    "n'a pas démarré et n'a donc fait aucun appel à",
+                                    "did not start and so made no call to",
+                                    "no se inició y por tanto no hizo ninguna llamada a",
+                                    "未启动，因此没有调用",
+                                ),
+                                lang.pick(
+                                    "Une session précédente de ce worker n'a pas pu être arrêtée : l'avis « Worker non démarré » de cette discussion dit laquelle. Arrêtez ses processus, puis reprenez l'exécution (`task_exec_resume`) ; la réaffecter ne change rien.",
+                                    "A previous session of this worker could not be stopped: the \"Worker not started\" notice in this discussion says which one. Stop its processes, then resume the execution (`task_exec_resume`); reassigning it changes nothing.",
+                                    "No se pudo detener una sesión anterior de este worker: el aviso «Worker no iniciado» de esta discusión dice cuál. Detenga sus procesos y luego reanude la ejecución (`task_exec_resume`); reasignarla no cambia nada.",
+                                    "无法停止该 worker 的上一个会话：本讨论中的“Worker 未启动”通知会说明是哪一个。请先停止其进程，再恢复该执行（`task_exec_resume`）；重新分配它没有用。",
+                                )
+                                .to_string(),
                             )
                         }
                         UndeliveredCause::Failed | UndeliveredCause::TimedOut => (
-                            "Worker échoué sans livraison durable",
-                            "s'est terminé sans appel valide à",
-                            "Examinez l'erreur du dispatch dans la sous-discussion, puis réaffectez ou annulez explicitement l'exécution.".to_string(),
+                            lang.pick(
+                                "Worker échoué sans livraison durable",
+                                "Worker failed without a durable delivery",
+                                "Worker fallido sin entrega duradera",
+                                "Worker 失败，没有持久交付",
+                            ),
+                            lang.pick(
+                                "s'est terminé sans appel valide à",
+                                "ended without a valid call to",
+                                "terminó sin una llamada válida a",
+                                "结束时没有有效调用",
+                            ),
+                            lang.pick(
+                                "Examinez l'erreur du dispatch dans la sous-discussion, puis réaffectez ou annulez explicitement l'exécution.",
+                                "Examine the dispatch error in the child discussion, then explicitly reassign or cancel the execution.",
+                                "Examine el error del dispatch en la subdiscusión y luego reasigne o cancele explícitamente la ejecución.",
+                                "请查看子讨论中的 dispatch 错误，然后明确地重新分配或取消该执行。",
+                            )
+                            .to_string(),
                         ),
                         UndeliveredCause::Completed => (
-                            "Worker terminé sans livraison durable",
-                            "s'est terminé sans appel valide à",
-                            resume_once("Relisez le bilan du worker dans la sous-discussion, puis reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), ou réaffectez-la / annulez-la explicitement."),
+                            lang.pick(
+                                "Worker terminé sans livraison durable",
+                                "Worker finished without a durable delivery",
+                                "Worker terminado sin entrega duradera",
+                                "Worker 已结束，没有持久交付",
+                            ),
+                            lang.pick(
+                                "s'est terminé sans appel valide à",
+                                "ended without a valid call to",
+                                "terminó sin una llamada válida a",
+                                "结束时没有有效调用",
+                            ),
+                            resume_once(
+                                lang.pick(
+                                    "Relisez le bilan du worker dans la sous-discussion, puis reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), ou réaffectez-la / annulez-la explicitement.",
+                                    "Read the worker's summary in the child discussion, then resume the execution once (`task_exec_resume`, the worktree is kept), or explicitly reassign or cancel it.",
+                                    "Relea el balance del worker en la subdiscusión y luego reanude la ejecución una vez (`task_exec_resume`, el worktree se conserva), o reasígnela o cancélela explícitamente.",
+                                    "请阅读子讨论中该 worker 的总结，然后恢复该执行一次（`task_exec_resume`，工作树会保留），或明确地重新分配或取消它。",
+                                )
+                                .to_string(),
+                            ),
                         ),
                         UndeliveredCause::Stopped => (
-                            "Worker arrêté sans livraison durable",
-                            "a été arrêté avant tout appel valide à",
-                            resume_once("Reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), réaffectez-la (`task_exec_reassign`) ou annulez-la (`task_exec_cancel`)."),
+                            lang.pick(
+                                "Worker arrêté sans livraison durable",
+                                "Worker stopped without a durable delivery",
+                                "Worker detenido sin entrega duradera",
+                                "Worker 被停止，没有持久交付",
+                            ),
+                            lang.pick(
+                                "a été arrêté avant tout appel valide à",
+                                "was stopped before any valid call to",
+                                "se detuvo antes de cualquier llamada válida a",
+                                "在任何有效调用之前就被停止，未调用",
+                            ),
+                            resume_once(
+                                lang.pick(
+                                    "Reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), réaffectez-la (`task_exec_reassign`) ou annulez-la (`task_exec_cancel`).",
+                                    "Resume the execution once (`task_exec_resume`, the worktree is kept), reassign it (`task_exec_reassign`) or cancel it (`task_exec_cancel`).",
+                                    "Reanude la ejecución una vez (`task_exec_resume`, el worktree se conserva), reasígnela (`task_exec_reassign`) o cancélela (`task_exec_cancel`).",
+                                    "请恢复该执行一次（`task_exec_resume`，工作树会保留），或重新分配它（`task_exec_reassign`）或取消它（`task_exec_cancel`）。",
+                                )
+                                .to_string(),
+                            ),
                         ),
                     };
                     // KT-2115 item 22 — the cause opens the notice, before the
@@ -329,7 +434,14 @@ pub(super) fn interrupt_undelivered_with_notice(
                         .delivery_refusal
                         .as_deref()
                         .map(|detail| {
-                            format!("Cause : la livraison du worker a été refusée — {detail}\n\n")
+                            lang.pick(
+                                format!(
+                                    "Cause : la livraison du worker a été refusée — {detail}\n\n"
+                                ),
+                                format!("Cause: the worker's delivery was refused — {detail}\n\n"),
+                                format!("Causa: se rechazó la entrega del worker — {detail}\n\n"),
+                                format!("原因：worker 的交付被拒绝 — {detail}\n\n"),
+                            )
                         })
                         .unwrap_or_default();
                     // KT-2115 item 22 — the refused tool calls are a cause too.
@@ -338,8 +450,19 @@ pub(super) fn interrupt_undelivered_with_notice(
                     } else {
                         format!("{}\n", refused.trim_start())
                     };
-                    format!(
-                        "**{title}**\n\n{cause_first}{refused_first}Le worker {ended} `task_exec_deliver` (dispatch `{job_id}`, tâche `{task_id}`). L'exécution `{execution_id}` est maintenant `Interrupted` au lieu de rester faussement `Working`. {instruction}"
+                    lang.pick(
+                        format!(
+                            "**{title}**\n\n{cause_first}{refused_first}Le worker {ended} `task_exec_deliver` (dispatch `{job_id}`, tâche `{task_id}`). L'exécution `{execution_id}` est maintenant `Interrupted` au lieu de rester faussement `Working`. {instruction}"
+                        ),
+                        format!(
+                            "**{title}**\n\n{cause_first}{refused_first}The worker {ended} `task_exec_deliver` (dispatch `{job_id}`, task `{task_id}`). Execution `{execution_id}` is now `Interrupted` instead of falsely staying `Working`. {instruction}"
+                        ),
+                        format!(
+                            "**{title}**\n\n{cause_first}{refused_first}El worker {ended} `task_exec_deliver` (dispatch `{job_id}`, tarea `{task_id}`). La ejecución `{execution_id}` está ahora `Interrupted` en lugar de seguir figurando falsamente como `Working`. {instruction}"
+                        ),
+                        format!(
+                            "**{title}**\n\n{cause_first}{refused_first}该 worker {ended} `task_exec_deliver`（dispatch `{job_id}`，任务 `{task_id}`）。执行 `{execution_id}` 现在为 `Interrupted`，而不是错误地一直保持 `Working`。{instruction}"
+                        ),
                     )
                 }
             };
@@ -1953,23 +2076,21 @@ async fn fail_dispatch_job_with_outcome_kind(
         let announced_reset = super::announced_quota_reset(error, chrono::Utc::now());
         match try_quota_provider_fallback(state, job, announced_reset).await {
             Ok(Some((alternative, target_discussion))) => {
-                let message = crate::api::orchestration::orchestrator_message(
+                let dispatch = &job.id;
+                post_room_notice(
+                    state,
+                    target_discussion,
                     format!("provider-quota-fallback:{}", job.id),
-                    format!(
-                        "**Bascule automatique — quota épuisé**\n\nLe provider `{provider}` a épuisé son quota sur le dispatch `{}`. La campagne a explicitement activé le repli quota (`quota_fallback`) et autorise `{alternative:?}`, disponible : Kronn a réassigné la même exécution dans sa sous-discussion et son worktree existants, sans perdre l'historique ni les constats. Le changement de provider apparaît dans la carte de livraison ; si la limite annonce sa réinitialisation, Kronn remet l'exécution sur le worker d'origine passé cet instant.",
-                        job.id
-                    ),
-                );
-                if let Err(db_error) = state
-                    .db
-                    .with_conn(move |conn| {
-                        crate::db::discussions::insert_message(conn, &target_discussion, &message)?;
-                        Ok(())
-                    })
-                    .await
-                {
-                    tracing::warn!(dispatch_job_id = %job.id, "quota fallback notice could not be persisted: {db_error}");
-                }
+                    RoomLang::ALL.map(|lang| {
+                        lang.pick(
+                            format!("**Bascule automatique — quota épuisé**\n\nLe provider `{provider}` a épuisé son quota sur le dispatch `{dispatch}`. La campagne a explicitement activé le repli quota (`quota_fallback`) et autorise `{alternative:?}`, disponible : Kronn a réassigné la même exécution dans sa sous-discussion et son worktree existants, sans perdre l'historique ni les constats. Le changement de provider apparaît dans la carte de livraison ; si la limite annonce sa réinitialisation, Kronn remet l'exécution sur le worker d'origine passé cet instant."),
+                            format!("**Automatic fallback — quota exhausted**\n\nProvider `{provider}` ran out of quota on dispatch `{dispatch}`. The campaign explicitly enabled the quota fallback (`quota_fallback`) and allows `{alternative:?}`, which is available: Kronn reassigned the same execution in its existing child discussion and worktree, losing neither the history nor the findings. The provider change shows in the delivery card; if the limit announces its reset, Kronn puts the execution back on the original worker after that moment."),
+                            format!("**Cambio automático — cuota agotada**\n\nEl provider `{provider}` agotó su cuota en el dispatch `{dispatch}`. La campaña activó explícitamente el repliegue por cuota (`quota_fallback`) y autoriza `{alternative:?}`, que está disponible: Kronn reasignó la misma ejecución en su subdiscusión y su worktree existentes, sin perder el historial ni los hallazgos. El cambio de provider aparece en la tarjeta de entrega; si el límite anuncia su reinicio, Kronn devuelve la ejecución al worker original pasado ese momento."),
+                            format!("**自动切换 — 配额已用尽**\n\nprovider `{provider}` 在 dispatch `{dispatch}` 上已用尽配额。该战役明确启用了配额回退（`quota_fallback`）并允许使用 `{alternative:?}`，且其可用：Kronn 已将同一执行重新分配到其现有的子讨论和工作树中，历史和发现均未丢失。provider 的变更会显示在交付卡片中；如果限制公布了重置时间，Kronn 会在该时间之后把执行放回原来的 worker。"),
+                        )
+                    }),
+                )
+                .await;
             }
             fallback => {
                 if let Err(error) = fallback {
@@ -2008,41 +2129,41 @@ async fn fail_dispatch_job_with_outcome_kind(
                     }
                 };
                 // KT-1564 — a refusal that announced its reset closes itself.
-                let return_note = announced_reset
-                    .map(|at| {
-                        format!(
-                            " La limite annonce sa réinitialisation à {} : passé cet instant, Kronn remet l'exécution sur `{provider}` (même niveau) sans changer de provider.",
-                            at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-                        )
-                    })
-                    .unwrap_or_default();
+                let return_note = |lang: RoomLang| {
+                    announced_reset
+                        .map(|at| {
+                            let at = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                            lang.pick(
+                                format!(" La limite annonce sa réinitialisation à {at} : passé cet instant, Kronn remet l'exécution sur `{provider}` (même niveau) sans changer de provider."),
+                                format!(" The limit announces its reset at {at}: after that moment, Kronn puts the execution back on `{provider}` (same tier) without changing provider."),
+                                format!(" El límite anuncia su reinicio a las {at}: pasado ese momento, Kronn devuelve la ejecución a `{provider}` (mismo nivel) sin cambiar de provider."),
+                                format!(" 限制公布的重置时间为 {at}：过了这一时刻，Kronn 会把执行放回 `{provider}`（同一级别），不更换 provider。"),
+                            )
+                        })
+                        .unwrap_or_default()
+                };
                 // KT-1517 — the room that ran the turn gets the System card: the
                 // provider's message and what to do next. Without it the agent just
                 // stops publishing and the room looks idle.
                 record_quota_card(state, job, error, announced_reset).await;
                 // A task worker's parent room also gets the orchestrator's escalation.
                 if target_discussion != job.discussion_id {
-                    let message = crate::api::orchestration::orchestrator_message(
+                    let dispatch = &job.id;
+                    post_room_notice(
+                        state,
+                        target_discussion,
                         format!("provider-quota-escalation:{}", job.id),
-                        format!(
-                            "**Intervention humaine requise — quota épuisé**\n\nLe provider `{provider}` a refusé le dispatch `{}` pour limite de plan/crédits. Aucun provider alternatif explicitement autorisé n'est disponible ; Kronn ne relancera pas le même compte avant la réinitialisation.{return_note} Sans échéance annoncée : bascule de compte ou réaffectation explicite requise.",
-                            job.id
-                        ),
-                    );
-                    if let Err(db_error) = state
-                        .db
-                        .with_conn(move |conn| {
-                            crate::db::discussions::insert_message(
-                                conn,
-                                &target_discussion,
-                                &message,
-                            )?;
-                            Ok(())
-                        })
-                        .await
-                    {
-                        tracing::warn!(dispatch_job_id = %job.id, "quota notice could not be persisted: {db_error}");
-                    }
+                        RoomLang::ALL.map(|lang| {
+                            let return_note = return_note(lang);
+                            lang.pick(
+                                format!("**Intervention humaine requise — quota épuisé**\n\nLe provider `{provider}` a refusé le dispatch `{dispatch}` pour limite de plan/crédits. Aucun provider alternatif explicitement autorisé n'est disponible ; Kronn ne relancera pas le même compte avant la réinitialisation.{return_note} Sans échéance annoncée : bascule de compte ou réaffectation explicite requise."),
+                                format!("**Human intervention required — quota exhausted**\n\nProvider `{provider}` refused dispatch `{dispatch}` because of a plan/credit limit. No explicitly authorized alternative provider is available; Kronn will not retry the same account before the reset.{return_note} With no announced deadline: an account switch or an explicit reassignment is required."),
+                                format!("**Se requiere intervención humana — cuota agotada**\n\nEl provider `{provider}` rechazó el dispatch `{dispatch}` por un límite de plan/créditos. No hay ningún provider alternativo autorizado explícitamente; Kronn no reintentará con la misma cuenta antes del reinicio.{return_note} Sin plazo anunciado: se requiere cambiar de cuenta o reasignar explícitamente."),
+                                format!("**需要人工介入 — 配额已用尽**\n\nprovider `{provider}` 因套餐/额度限制拒绝了 dispatch `{dispatch}`。没有明确授权的备用 provider 可用；在重置之前 Kronn 不会用同一账户重试。{return_note} 未公布期限：需要切换账户或明确地重新分配。"),
+                            )
+                        }),
+                    )
+                    .await;
                 }
             }
         }
