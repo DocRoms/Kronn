@@ -493,7 +493,10 @@ as human-validated evidence until its trust conditions hold again.
   unresolved unknowns). Once every other gate passes, both read paths also run
   the POST's own placeholder check (KT-2473): a Kronn-owned doc still holding
   a `{{SLOT}}` or a `<!-- TODO:` line blocks, and `unresolved_unknowns` names
-  it. A partial audit does not fill the pages a template update adds.
+  it. The pages a template update adds are filled by a partial refresh: the
+  drift selection offers the docs entry's step for a raw page no step targets,
+  that step fills it besides its target, and `project.md` is rendered from the
+  briefing as in a Full audit.
   The timeline and the discussion banners show it instead of the action. A
   validation discussion that is not the latest run's is flagged as superseded.
   [src: file: backend/src/api/audit/validate.rs:35-59#ValidationBlock]

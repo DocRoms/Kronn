@@ -1271,7 +1271,8 @@ pub async fn fill_project_doc_for_audit(
     report
 }
 
-async fn write_project_page(
+/// Render `docs/project.md` alone; a partial refresh fills a raw one with it (KT-2473).
+pub async fn write_project_page(
     state: &crate::AppState,
     project_id: &str,
     project_path: &Path,

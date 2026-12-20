@@ -91,7 +91,7 @@ describe('AuditTimeline — validation reason and provenance (KT-1122)', () => {
     const block = await screen.findByTestId('audit-timeline-validation-finished');
     const reason = within(block).getByTestId('audit-timeline-validation-block');
     expect(reason).toHaveTextContent('docs/environments.md, docs/project.md');
-    expect(reason).toHaveTextContent(/audit complet/);
+    expect(reason).toHaveTextContent(/Compléter/);
     expect(within(block).queryByRole('button', { name: /Valider l'audit/ })).toBeNull();
   });
 

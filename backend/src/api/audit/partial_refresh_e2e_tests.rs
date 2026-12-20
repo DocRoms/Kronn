@@ -586,3 +586,50 @@ fn launched(tools: &Path) -> u32 {
         .parse()
         .unwrap()
 }
+
+// KT-2473 — a template update left raw pages no step targets: the drift
+// selection offers the docs entry's step, its refresh fills them, and the
+// validation then passes.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(kronn_templates_env)]
+async fn a_refresh_fills_the_raw_pages_a_template_update_left_and_validates() {
+    let fx = Validated::new(|_| {}).await;
+    let templates = Path::new(crate::BACKEND_DIR).join("../templates/docs");
+    let pages = ["docs/environments.md", "docs/project.md"];
+    for page in pages {
+        let name = page.trim_start_matches("docs/");
+        std::fs::copy(templates.join(name), fx.project().join(page)).unwrap();
+    }
+    let agents_step = fx.step_of(AGENTS) as usize;
+    let offered =
+        crate::api::projects::template_reinstall::placeholder_docs(fx.project(), &templates);
+    for page in pages {
+        let step = offered.iter().find(|d| d.path == page).and_then(|d| d.step);
+        assert_eq!(step, Some(agents_step), "{page}: {offered:?}");
+    }
+
+    // The validation agent settles nothing: only the refresh can fill them.
+    std::fs::remove_file(fx.h.tools.path().join("settle")).unwrap();
+    arm(fx.h.tools.path(), "noop", &[AGENTS]);
+    let body = fx.partial(vec![agents_step]).await;
+    let done = sse_events(&body, "done").pop().expect("terminal done");
+    assert!(
+        done["discussion_id"].is_string(),
+        "a scoped validation: {body}"
+    );
+    for page in pages {
+        let content = std::fs::read_to_string(fx.project().join(page)).unwrap();
+        assert!(
+            !crate::core::anti_halluc::contains_placeholder(&content),
+            "{page}: {content}"
+        );
+    }
+    let (_, _, prompt) = persisted(&fx.h.state, done["audit_run_id"].as_str().unwrap()).await;
+    let prompt = prompt.expect("the validation prompt");
+    assert!(prompt.contains("`docs/environments.md`"), "{prompt}");
+
+    validation_settled(&fx.h.state, &done).await;
+    let validated = fx.validate().await;
+    assert!(validated.success, "{:?}", validated.error);
+}

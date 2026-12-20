@@ -571,10 +571,15 @@ fn the_report_lists_the_docs_left_with_placeholders_and_the_step_that_fills_each
         step_of(docs, "docs/inconsistencies-tech-debt.md").map(|d| d.step),
         Some(Some(8))
     );
-    // No audit step targets it: said as such, never mapped to a made-up step.
+    // No step targets it: the docs entry's step fills it in a refresh (KT-2473).
     assert_eq!(
         step_of(docs, "docs/workflow/tickets.md").map(|d| d.step),
-        Some(None)
+        Some(Some(1))
+    );
+    // A companion goes to the step that owns it.
+    assert_eq!(
+        step_of(docs, "docs/workflow/commits.md").map(|d| d.step),
+        Some(Some(4))
     );
     assert!(
         step_of(docs, "docs/AGENTS.md").is_none(),

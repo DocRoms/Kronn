@@ -26633,7 +26633,7 @@ mod cold_api_handlers_tests {
             json["data"]["placeholder_docs"],
             serde_json::json!([
                 { "path": "docs/glossary.md", "step": 2 },
-                { "path": "docs/workflow/tickets.md", "step": null },
+                { "path": "docs/workflow/tickets.md", "step": 1 },
             ])
         );
     }

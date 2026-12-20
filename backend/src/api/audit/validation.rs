@@ -131,10 +131,71 @@ pub fn coverage_repair_feedback(project_path: &Path, target_file: &str) -> Optio
 /// docs root. The coding-rules step owns the commit conventions: one sample
 /// of the A/B left `workflow/commits.md` as the untouched template.
 fn companion_docs(within_root: &str) -> &'static [&'static str] {
-    match within_root {
-        "coding-rules.md" => &[super::commit_context::COMMITS_DOC],
-        _ => &[],
+    COMPANIONS
+        .iter()
+        .find(|(target, _)| *target == within_root)
+        .map_or(&[], |(_, companions)| *companions)
+}
+
+const COMPANIONS: &[(&str, &[&str])] =
+    &[("coding-rules.md", &[super::commit_context::COMMITS_DOC])];
+
+/// The target, under the docs root, whose step fills `within_root` as a companion.
+pub fn companion_owner(within_root: &str) -> Option<&'static str> {
+    COMPANIONS
+        .iter()
+        .find(|(_, companions)| companions.contains(&within_root))
+        .map(|(target, _)| *target)
+}
+
+/// KT-2473 — the template pages a partial refresh step was asked to fill that
+/// still hold what the validation refuses, or `None` when each is settled.
+pub fn unfilled_template_pages(project_path: &Path, pages: &[String]) -> Option<String> {
+    let left: Vec<&str> = pages
+        .iter()
+        .filter(|page| {
+            read_text(project_path, &project_path.join(page.as_str()))
+                .is_ok_and(|content| crate::core::anti_halluc::contains_placeholder(&content))
+        })
+        .map(String::as_str)
+        .collect();
+    (!left.is_empty()).then(|| {
+        format!(
+            "step left template page(s) unfilled: `{}`",
+            left.join("`, `")
+        )
+    })
+}
+
+/// What a partial refresh step is told about the template pages it fills
+/// besides its target (KT-2473).
+pub fn template_pages_block(pages: &[String]) -> String {
+    if pages.is_empty() {
+        return String::new();
     }
+    let list: Vec<String> = pages.iter().map(|page| format!("- `{page}`")).collect();
+    format!(
+        "\n\n## TEMPLATE PAGES TO FILL\n\n\
+         A template update added these pages and they are still the raw template; \
+         this step also fills them:\n{}\n\n\
+         For each page: replace every `{{{{...}}}}` slot with what the repository shows, \
+         or with `Not formalized — ask before assuming.` where it establishes nothing \
+         (never invent a value, never write a secret value). Remove the template banner \
+         and the `<!-- Fill: -->` hints, and keep the page's structure.\n",
+        list.join("\n")
+    )
+}
+
+/// The targeted correction for [`unfilled_template_pages`], within the step's
+/// attempt budget.
+pub fn template_pages_repair_feedback(project_path: &Path, pages: &[String]) -> Option<String> {
+    let reason = unfilled_template_pages(project_path, pages)?;
+    Some(format!(
+        "## Template pages — targeted correction required\n\n\
+         {reason}. Fill every `{{{{...}}}}` slot and `<!-- TODO: -->` line of these pages from \
+         the repository, or write `Not formalized — ask before assuming.` in its place. \
+         Correct these pages only; do not repeat the rest of the step.\n"
+    ))
 }
 
 /// Marker of the template banner, and of the hint comments, a filled file drops.

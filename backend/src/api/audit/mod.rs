@@ -734,6 +734,26 @@ pub fn partial_selectable(
         && docs_root.contains(step.target_file)
 }
 
+/// The chain step a partial refresh fills a template page with (KT-2473): the
+/// step it is the target of, else the step it is a companion of, else the docs
+/// entry's step, whose index routes to every page. `within` is under the root.
+pub fn template_page_step(
+    chain: &[AnalysisStep],
+    docs_root: &crate::core::docs_location::DocsRoot,
+    within: &str,
+) -> Option<usize> {
+    let step_of = |within: &str| {
+        let target = docs_root.path(within);
+        chain
+            .iter()
+            .position(|s| s.target_file == target && partial_selectable(s, docs_root))
+            .map(|i| i + 1)
+    };
+    step_of(within)
+        .or_else(|| validation::companion_owner(within).and_then(step_of))
+        .or_else(|| step_of("AGENTS.md"))
+}
+
 pub use crate::core::cross_audit::agent_can_audit;
 
 /// The agents `agent_can_audit` admits, for the refusal message. Kept beside the
