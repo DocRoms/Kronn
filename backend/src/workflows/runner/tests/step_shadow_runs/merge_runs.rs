@@ -857,6 +857,26 @@ async fn a_step_without_a_merge_has_no_merge_block() {
     assert_eq!(summary["executions"][0]["key"], "main");
 }
 
+/// KT-2197 — a shadow still answering when its step ends: a later step that
+/// publishes the step's shadows reads it ended, never frozen `running`.
+#[tokio::test]
+async fn a_later_step_reads_a_shadow_that_ended_after_its_step_as_ended() {
+    let mut fx = fixture("proj-shadows-late", scripted(MAIN_REVIEW)).await;
+    let mut late = scripted(LOCAL_REVIEW);
+    late.delay = Some(std::time::Duration::from_millis(1500));
+    fx.model_for(AgentType::Codex, late);
+    let mut local = shadow_of("local");
+    local.agent = on(AgentType::Codex, "qwen3:30b");
+    let mut wf = fx.workflow(vec![local]);
+    publishing(&mut wf, "steps.review.shadows");
+    let run = fx.run(&wf, "run-shadows-late").await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let summary = rendered_summary(&fx);
+    let executions = summary["executions"].as_array().unwrap();
+    let local = executions.iter().find(|e| e["key"] == "local").unwrap();
+    assert_eq!(local["status"], "success", "{summary}");
+}
+
 #[tokio::test]
 async fn a_step_without_shadows_renders_an_empty_summary() {
     let fx = fixture("proj-shadows-none", scripted(MAIN_REVIEW)).await;

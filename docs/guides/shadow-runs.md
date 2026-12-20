@@ -389,9 +389,10 @@ and the identical one beside the step's own agent.
   [src: file: backend/src/workflows/shadow_summary.rs:220-222#determinism]
 - **It is final when the next step renders.** The merge runs inside the
   shadowed step, so the step after it waits for the merge, up to its timeout. A
-  shadow still going (not selected by the merge, or past its timeout) is
-  reported `running` and the summary is not rewritten afterwards. A run resumed
-  after a Gate rebuilds it from what was stored.
+  step that reads the summary first waits until the run's shadows have ended
+  (each within its time budget) and reads them as they ended: a published
+  summary never keeps `running` a shadow that has ended. A run resumed after a
+  Gate rebuilds it from what was stored.
   [src: file: backend/src/workflows/shadow_summary.rs:366-367#restore]
 - **No output, prompt or secret is in it**: the identity (agent, model,
   transport), the status, the measures and the merge's counts only. The outputs

@@ -1274,6 +1274,55 @@ pub fn kept_checkout_note(kept: &super::workspace::KeptCheckout) -> String {
     )
 }
 
+/// Whether `step` reads the summary of a step's shadows
+/// (`steps.<name>.shadows`, `previous_step.shadows`) anywhere it is defined.
+fn reads_step_shadows(workflow: &Workflow, step: &WorkflowStep) -> bool {
+    let mut shadowed = workflow
+        .steps
+        .iter()
+        .filter(|candidate| !candidate.shadows.is_empty())
+        .peekable();
+    if shadowed.peek().is_none() {
+        return false;
+    }
+    let Ok(definition) = serde_json::to_string(step) else {
+        return false;
+    };
+    definition.contains("previous_step.shadows")
+        || shadowed
+            .any(|candidate| definition.contains(&format!("steps.{}.shadows", candidate.name)))
+}
+
+/// Reads again, from what was stored, the shadow summaries the run's context
+/// already holds: their shadows have settled since their step ended.
+async fn refresh_step_shadows(
+    state: &AppState,
+    workflow: &Workflow,
+    run: &WorkflowRun,
+    ctx: &mut TemplateContext,
+) {
+    let last = run.step_results.len().checked_sub(1);
+    for (index, prior) in run.step_results.iter().enumerate() {
+        let key = format!("steps.{}.shadows", prior.step_name);
+        let Some(step) = workflow
+            .steps
+            .iter()
+            .find(|step| step.name == prior.step_name && !step.shadows.is_empty())
+        else {
+            continue;
+        };
+        if ctx.resolve_value(&key).is_none() {
+            continue;
+        }
+        let summary =
+            super::shadow_summary::for_completed_step(state, &run.id, index, step, prior).await;
+        if Some(index) == last {
+            ctx.set("previous_step.shadows", summary.to_string());
+        }
+        ctx.set(key, summary.to_string());
+    }
+}
+
 /// Finished runs whose checkout is gone no longer own a worktree. Clearing
 /// the durable path lets run retention reach them without the boot janitor; a
 /// checkout still on disk, or a run not yet terminal in the database, keeps it.
@@ -2690,6 +2739,12 @@ async fn execute_run_body(
                 &ctx,
             )
             .await;
+        // KT-2197 — a step that reads a step's shadows reads them settled: a
+        // published page never keeps a shadow `running` that has since ended.
+        if reads_step_shadows(workflow, step) {
+            super::shadow::wait_for_run_shadows(&state, &run.id).await;
+            refresh_step_shadows(&state, workflow, run, &mut ctx).await;
+        }
 
         // Journal the intent BEFORE invoking a mechanically side-effecting
         // executor. If the process dies after the external effect commits but
