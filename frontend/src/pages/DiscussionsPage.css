@@ -2003,7 +2003,8 @@ button.disc-contact-open {
 }
 
 .disc-msg-author-kind[data-kind="peer"] {
-  color: var(--kr-success);
+  /* Green on the peer bubble's green tint: pulled toward the text colour. */
+  color: color-mix(in srgb, var(--kr-success) 45%, var(--kr-text-primary));
 }
 
 /* KT-2369 — a message that did not reach a member of a shared discussion. */
@@ -2175,30 +2176,26 @@ button.disc-contact-open {
 }
 
 /* KT-2255 — the author's kind (« · humain », « · suivi automatisé ») is a
-   small muted aside, never larger than the author name it follows. */
+   small muted aside, never larger than the author name it follows. KT-2561:
+   a secondary tone, not a faded one, so it reads at 4.5:1 on every bubble. */
 .disc-msg-author-kind {
   font-size: var(--kr-fs-xs);
   font-weight: 400;
-  opacity: 0.55;
+  color: var(--kr-text-secondary);
 }
 
 .disc-msg-bubble[data-role="orchestrator"] .disc-msg-author-name {
   color: rgb(var(--kr-purple-rgb));
 }
 
-/* KT-2502 — on the violet tint the shared faded and ghost tones fall under
-   4.5:1: the bubble's small texts take readable roles instead. */
-.disc-msg-bubble[data-role="orchestrator"] .disc-msg-author-kind {
-  color: var(--kr-text-secondary);
-  opacity: 1;
-}
-
+/* KT-2502, KT-2561 — on a bubble tint the ghost tone falls under 4.5:1: the
+   small texts of every bubble take a readable role instead. */
 /* :where keeps the pill's hover and copied states above this rule. */
-:where(.disc-msg-bubble[data-role="orchestrator"]) .disc-id-pill {
+:where(.disc-msg-bubble) .disc-id-pill {
   color: var(--kr-text-tertiary);
 }
 
-.disc-msg-bubble[data-role="orchestrator"] .disc-msg-routing-label {
+.disc-msg-bubble .disc-msg-routing-label {
   color: var(--kr-text-tertiary);
 }
 

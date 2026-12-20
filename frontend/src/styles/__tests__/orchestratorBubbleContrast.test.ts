@@ -1,5 +1,5 @@
 // KT-2502 — every text of an orchestrator bubble reads at WCAG AA (4.5:1) in
-// every theme. Grounds are composed as the browser paints them: the bubble's
+// every theme; KT-2561 — so does the meta text of every other bubble role. Grounds are composed as the browser paints them: the bubble's
 // violet tint at its strongest stop over the thread's surface, then each pill,
 // button or card tint the text sits on. A rule scoped to the orchestrator
 // bubble wins over the shared one, as it does in the page.
@@ -42,11 +42,15 @@ function declared(selector: string, prop: string): string | null {
 
 /** Inside the bubble, as the cascade decides: the bubble-scoped rule wins on
  *  specificity; a `:where()` one only when it comes after the shared rule. */
-function inBubble(selector: string, prop: string): string | null {
-  const scoped = lastDeclared(`${BUBBLE} ${selector}`, prop);
+function inBubble(selector: string, prop: string, host: string = BUBBLE): string | null {
+  const scoped = lastDeclared(`${host} ${selector}`, prop);
   if (scoped) return scoped.value;
+  const anyBubble = lastDeclared(`.disc-msg-bubble ${selector}`, prop);
+  if (anyBubble) return anyBubble.value;
   const shared = lastDeclared(selector, prop);
-  const weak = lastDeclared(`:where(${BUBBLE}) ${selector}`, prop);
+  const weak = [`:where(${host}) ${selector}`, `:where(.disc-msg-bubble) ${selector}`]
+    .map(rule => lastDeclared(rule, prop))
+    .reduce<{ value: string; at: number } | null>((a, b) => (b && (!a || b.at > a.at) ? b : a), null);
   if (weak && (!shared || weak.at > shared.at)) return weak.value;
   return shared?.value ?? null;
 }
@@ -83,8 +87,8 @@ function over(top: Rgba, under: Rgba): Rgba {
   return { r: Math.round(r), g: Math.round(g), b: Math.round(b), a: 1 };
 }
 
-function background(selector: string, tokens: ThemeTokens): Rgba {
-  const value = inBubble(selector, 'background') ?? inBubble(selector, 'background-color');
+function background(selector: string, tokens: ThemeTokens, host: string = BUBBLE): Rgba {
+  const value = inBubble(selector, 'background', host) ?? inBubble(selector, 'background-color', host);
   if (!value) throw new Error(`${selector} declares no background`);
   return fill(value, tokens);
 }
@@ -172,5 +176,68 @@ describe('orchestrator bubble contrast (KT-2502)', () => {
 
   it('reads every text of the bubble and of the cards it holds at 4.5:1', () => {
     expect(misses()).toEqual([]);
+  });
+});
+
+// KT-2561 — the same method on every other bubble role: the faded kind text,
+// the ghost `#id` pill, the time and the routing receipt.
+interface Role { name: string; host: string; rule: string | null; peer?: boolean }
+const ROLES: Role[] = [
+  { name: 'user', host: '.disc-msg-bubble[data-role="user"]', rule: '.disc-msg-bubble[data-role="user"]' },
+  {
+    name: 'user from a peer', host: '.disc-msg-bubble[data-role="user"]', peer: true,
+    rule: '.disc-msg-row[data-origin="peer"] .disc-msg-bubble[data-role="user"]',
+  },
+  { name: 'agent', host: '.disc-msg-bubble[data-role="agent"]', rule: '.disc-msg-bubble[data-role="agent"]' },
+  { name: 'media', host: '.disc-msg-bubble[data-role="media"]', rule: '.disc-msg-bubble[data-role="media"]' },
+  { name: 'system', host: '.disc-msg-bubble[data-role="system"]', rule: null },
+  ...['summary', 'error', 'kronn-planning'].map((variant): Role => ({
+    name: `system ${variant}`,
+    host: '.disc-msg-bubble[data-role="system"]',
+    rule: `.disc-msg-bubble[data-role="system"][data-variant="${variant}"]`,
+  })),
+];
+
+/** Texts of a role's bubble; a chain lists the rules that style one element, most specific first. */
+const ROLE_TEXTS: Array<{ chain: string[]; pill?: boolean }> = [
+  { chain: ['.disc-msg-author-kind'] },
+  { chain: ['.disc-msg-author-kind[data-kind="peer"]', '.disc-msg-author-kind'] },
+  { chain: ['.disc-id-pill'], pill: true },
+  { chain: ['.disc-msg-time'] },
+  { chain: ['.disc-msg-routing-label'] },
+  { chain: ['.disc-msg-agent-kind'] },
+  { chain: ['.disc-msg-routing-target'], pill: true },
+];
+
+function roleMisses(): string[] {
+  const out: string[] = [];
+  const first = (chain: string[], prop: string, host: string) =>
+    chain.map(sel => inBubble(sel, prop, host)).find(value => value !== null) ?? null;
+  for (const [theme, tokens] of THEMES) {
+    const surface = themeColor(tokens, '--kr-bg-surface')!;
+    for (const role of ROLES) {
+      if (role.peer === false) continue;
+      const paint = role.rule ? declared(role.rule, 'background') : null;
+      const ground = paint ? over(fill(paint, tokens), surface) : surface;
+      for (const text of ROLE_TEXTS) {
+        // The peer kind exists only on a peer bubble.
+        if (text.chain[0].includes('data-kind="peer"') && !role.peer) continue;
+        const sel = text.chain[0];
+        const under = text.pill ? over(background(text.chain[0], tokens, role.host), ground) : ground;
+        const value = first(text.chain, 'color', role.host) ?? declared('.disc-msg-bubble', 'color');
+        if (!value) throw new Error(`${sel} has no color`);
+        const color = colour(value, tokens);
+        const faded = { ...color, a: color.a * Number(first(text.chain, 'opacity', role.host) ?? 1) };
+        const ratio = contrastRatio(over(faded, under), under);
+        if (ratio < 4.5) out.push(`${theme} ${role.name} ${sel}: ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+  return out;
+}
+
+describe('every bubble role contrast (KT-2561)', () => {
+  it('reads the kind, the id pill, the time and the routing receipt at 4.5:1', () => {
+    expect(roleMisses()).toEqual([]);
   });
 });
