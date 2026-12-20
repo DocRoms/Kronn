@@ -79,6 +79,18 @@ directory (a temporary one, or a fixed name suffixed with the process id), and
 in a unit test and in the integration binary (marked by `tests/it.rs`), never
 the real install: a test reads nothing the developer enrolled or configured.
 `[src: file: Makefile:352-390]` `[src: file: backend/.config/nextest.toml:1-21]`
+
+Host MCP sync writes CLI files separately from `config_dir()`. A test that
+simulates Docker with `KRONN_IN_DOCKER=1` can still rewrite the developer's
+`~/.codex/config.toml` even with a temporary `KRONN_DATA_DIR`. Set
+`KRONN_HOST_MCP_SYNC=0` for tests that reach plugin sync incidentally. When
+testing the writes themselves, point `KRONN_HOST_HOME` at a fresh temporary
+directory and restore the previous environment after the test.
+`[src: file: backend/src/core/env.rs:15-22#is_docker]`
+`[src: file: backend/src/core/mcp_scanner.rs:3209-3235#host_sync_gate]`
+`[src: file: backend/src/core/mcp_scanner.rs:3160-3185#sync_global_cli_configs]`
+`[src: file: backend/src/core/mcp_scanner.rs:6555-6585#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]`
+
 A local green does not prove a CI green for tests that read the machine
 (installed CLIs such as LiteLLM, RTK or `npx`, the agent preflight): reproduce
 a CI-only failure in `rust:1-bookworm` before concluding.
