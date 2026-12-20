@@ -724,6 +724,23 @@ fn backend_messages_shown_to_a_person_say_vous() {
                 .fix,
         );
     }
+    // KT-2251 — a gate that failed only on a loopback socket the sandbox refused.
+    let loopback = crate::core::quick_exec::summarise(
+        crate::core::quick_exec::Summariser::CargoTest,
+        "test a::b ... FAILED\n\nfailures:\n\n---- a::b stdout ----\n\
+         thread 'a::b' panicked at src/a.rs:1:1:\n\
+         error sending request for url (http://127.0.0.1:9/)\n\n\
+         failures:\n    a::b\n\ntest result: FAILED. 0 passed; 1 failed\n",
+        "",
+        crate::core::quick_exec::QuickExecStatus::Failed,
+        true,
+    )
+    .summary;
+    messages.push(
+        crate::api::orchestration::environment_cause(Sandbox, None, &failure(Some(101), &loopback))
+            .expect("a loopback cause")
+            .fix,
+    );
     for message in &messages {
         assert_eq!(tu_forms(message), Vec::<String>::new(), "{message}");
     }
