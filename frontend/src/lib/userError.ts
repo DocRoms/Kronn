@@ -182,6 +182,10 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   export_keep_unknown: [{ key: 'refusal.exportKeepUnknown', params: [] }],
   export_keep_changed: [{ key: 'refusal.exportKeepChanged', params: [] }],
   export_keep_forbidden: [{ key: 'refusal.exportKeepForbidden', params: [] }],
+  // KT-2152 — a line the review cannot approve as shown: two steps share its
+  // name, or its step also waits on a script only the editor approves.
+  approval_step_ambiguous: [{ key: 'refusal.approvalStepAmbiguous', params: ['workflow', 'step'] }],
+  approval_needs_editor: [{ key: 'refusal.approvalNeedsEditor', params: ['workflow', 'step'] }],
 };
 
 /** Whether the interface words this refusal itself (its code is in the table). */

@@ -3458,11 +3458,75 @@ fn approval_list_changed() -> ApiResponse<Vec<Workflow>> {
     ApiResponse::err_coded(ApiErrorCode::ChangedMeanwhile, APPROVAL_LIST_CHANGED)
 }
 
+/// Why the review's lines cannot be approved as they were shown (KT-2152).
+#[derive(Debug, PartialEq, Eq)]
+enum ApprovalRefusal {
+    /// A line no longer waits as shown, or a workflow changed since its read.
+    Changed,
+    /// Two steps of the chain share the line's step name.
+    Ambiguous {
+        id: String,
+        workflow: String,
+        step: String,
+    },
+    /// The step also runs a script waiting for its pin, which the editor gives.
+    NeedsEditor {
+        id: String,
+        workflow: String,
+        step: String,
+    },
+    /// The save would approve a step that was not shown.
+    Unshown,
+}
+
+impl ApprovalRefusal {
+    fn answer(self) -> ApiResponse<Vec<Workflow>> {
+        let named = |id: String, workflow: String, step: String, code, message: String| {
+            ApiResponse::err_coded(code, message)
+                .with_error_params(std::collections::BTreeMap::from([
+                    ("workflow".to_string(), workflow),
+                    ("step".to_string(), step),
+                ]))
+                .with_error_subject(id)
+        };
+        match self {
+            Self::Changed => approval_list_changed(),
+            Self::Ambiguous { id, workflow, step } => named(
+                id,
+                workflow.clone(),
+                step.clone(),
+                ApiErrorCode::ApprovalStepAmbiguous,
+                format!(
+                    "Nothing was approved or enabled: workflow « {workflow} » has more than one \
+                     step named « {step} », so the line shown cannot be told apart. Rename the \
+                     steps in the workflow editor."
+                ),
+            ),
+            Self::NeedsEditor { id, workflow, step } => named(
+                id,
+                workflow.clone(),
+                step.clone(),
+                ApiErrorCode::ApprovalNeedsEditor,
+                format!(
+                    "Nothing was approved or enabled: step « {step} » of workflow « {workflow} » \
+                     also runs a script waiting for its approval, which only the workflow editor \
+                     gives. Approve that step there."
+                ),
+            ),
+            Self::Unshown => ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                "Nothing was approved or enabled: the save would approve a step that was not shown.",
+            ),
+        }
+    }
+}
+
 /// `POST /api/workflows/approve-lines` — KT-2152: a human approves the exact
 /// Exec lines the review showed, across workflows, with one strong
-/// confirmation, then enables `ids`. Human only, as `reenable` is; the proof
-/// is the one `PUT /api/workflows/{id}` asks for an approval, asked once the
-/// list is found still shown, so a list that moved spends no code.
+/// confirmation, then enables `ids`. Human only, as `reenable` is. The list is
+/// checked before the code is asked, so a list that moved spends none; the
+/// proof is the code itself, spent on this request and the selection it names
+/// ([`Strong::require_code`](crate::api::strong_confirm::Strong::require_code)).
 pub async fn approve_lines(
     State(state): State<AppState>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
@@ -3482,19 +3546,30 @@ pub async fn approve_lines(
         .into_response();
     }
     let shown = req.clone();
-    let still_shown = state
+    let checked = state
         .db
-        .with_read_conn(move |conn| Ok(shown_lines_match(&approval_review(conn)?, &shown)))
+        .with_read_conn(move |conn| {
+            if !shown_lines_match(&approval_review(conn)?, &shown) {
+                return Ok(Err(ApprovalRefusal::Changed));
+            }
+            let mut stored = std::collections::HashMap::new();
+            for id in approval_order(&shown) {
+                if let Some(workflow) = crate::db::workflows::get_workflow(conn, &id)? {
+                    stored.insert(id, workflow);
+                }
+            }
+            Ok(tick_targets(&stored, &shown.lines).map(|_| ()))
+        })
         .await;
-    match still_shown {
-        Ok(true) => {}
-        Ok(false) => return Json(approval_list_changed()).into_response(),
+    match checked {
+        Ok(Ok(())) => {}
+        Ok(Err(refusal)) => return Json(refusal.answer()).into_response(),
         Err(e) => {
             return Json(ApiResponse::<Vec<Workflow>>::err(format!("DB error: {e}")))
                 .into_response()
         }
     }
-    if let Err(refused) = strong.require(&state).await {
+    if let Err(refused) = strong.require_code(&state, &approval_selection(&req)).await {
         return refused;
     }
     Json(approve_shown_lines(state, req).await).into_response()
@@ -3520,6 +3595,45 @@ fn check_approval_request(req: &ApproveWorkflowLinesRequest) -> Result<(), Strin
         return Err(format!("Workflow {id} is listed twice."));
     }
     Ok(())
+}
+
+/// The workflows a request writes: `ids` first, in their order (a sub-workflow
+/// before its parent), then the other owners of its lines.
+fn approval_order(req: &ApproveWorkflowLinesRequest) -> Vec<String> {
+    let mut order = req.ids.clone();
+    for line in &req.lines {
+        if !order.contains(&line.workflow_id) {
+            order.push(line.workflow_id.clone());
+        }
+    }
+    order
+}
+
+/// The selection a request confirms, as the journal names what its proof was
+/// spent on: a digest of its lines and of the workflows it enables, in no
+/// particular order, with the counts; never a line or a code (KT-2152).
+pub fn approval_selection(req: &ApproveWorkflowLinesRequest) -> String {
+    use sha2::{Digest, Sha256};
+    let mut lines: Vec<String> = req
+        .lines
+        .iter()
+        .map(|line| {
+            format!(
+                "{}\0{}\0{}\0{}",
+                line.workflow_id, line.step, line.on_failure, line.approval_hash
+            )
+        })
+        .collect();
+    lines.sort();
+    let mut ids = req.ids.clone();
+    ids.sort();
+    let digest = Sha256::digest(format!("{}\n\n{}", lines.join("\n"), ids.join("\n")).as_bytes());
+    let digest: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "selection:{digest} lines:{} workflows:{}",
+        req.lines.len(),
+        approval_order(req).len()
+    )
 }
 
 /// Whether `req` names exactly what the review shows now: each line still
@@ -3557,21 +3671,119 @@ pub fn shown_lines_match(
         })
 }
 
+/// The steps a request approves, by workflow: `(on_failure, index)`.
+type TickTargets = std::collections::HashMap<String, std::collections::BTreeSet<(bool, usize)>>;
+
+/// The one stored step each shown line was read from. A line is matched by its
+/// approval hash recomputed from the stored step (workflow, name, chain, phase
+/// and the line's structure), never by its text or its step's name alone. A
+/// chain where two steps share the name is refused rather than guessed, and so
+/// is a step that also waits on a script pin, which only the editor gives.
+fn tick_targets(
+    stored: &std::collections::HashMap<String, Workflow>,
+    lines: &[ShownApprovalLine],
+) -> Result<TickTargets, ApprovalRefusal> {
+    let mut targets = TickTargets::new();
+    for line in lines {
+        let Some(owner) = stored.get(&line.workflow_id) else {
+            return Err(ApprovalRefusal::Changed);
+        };
+        let chain = if line.on_failure {
+            &owner.on_failure
+        } else {
+            &owner.steps
+        };
+        let mut named = chain
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| step.name == line.step);
+        let Some((index, step)) = named.next() else {
+            return Err(ApprovalRefusal::Changed);
+        };
+        if named.next().is_some() {
+            return Err(ApprovalRefusal::Ambiguous {
+                id: owner.id.clone(),
+                workflow: owner.name.clone(),
+                step: line.step.clone(),
+            });
+        }
+        let read_from = line_identities(step).iter().any(|(phase, _)| {
+            crate::workflows::readiness::approval_hash(&owner.id, step, line.on_failure, phase)
+                == line.approval_hash
+        });
+        if !read_from {
+            return Err(ApprovalRefusal::Changed);
+        }
+        if step
+            .exec_script_files
+            .iter()
+            .any(|file| file.sha256.is_empty())
+        {
+            return Err(ApprovalRefusal::NeedsEditor {
+                id: owner.id.clone(),
+                workflow: owner.name.clone(),
+                step: line.step.clone(),
+            });
+        }
+        targets
+            .entry(owner.id.clone())
+            .or_default()
+            .insert((line.on_failure, index));
+    }
+    Ok(targets)
+}
+
+/// Whether a prepared save changes approvals only, and only on `ticked`: every
+/// step keeps its name and its lines (pinned scripts included), and no step
+/// that was not shown gains an approval.
+fn approves_only(
+    stored: &Workflow,
+    updated: &Workflow,
+    ticked: &std::collections::BTreeSet<(bool, usize)>,
+) -> Result<(), ApprovalRefusal> {
+    let chains = [
+        (false, &stored.steps, &updated.steps),
+        (true, &stored.on_failure, &updated.on_failure),
+    ];
+    for (on_failure, before, after) in chains {
+        if before.len() != after.len() {
+            return Err(ApprovalRefusal::Changed);
+        }
+        for (index, (old, new)) in before.iter().zip(after).enumerate() {
+            if old.name != new.name {
+                return Err(ApprovalRefusal::Changed);
+            }
+            if line_identities(old) != line_identities(new) {
+                return Err(if new.exec_script_files.is_empty() {
+                    ApprovalRefusal::Changed
+                } else {
+                    ApprovalRefusal::NeedsEditor {
+                        id: stored.id.clone(),
+                        workflow: stored.name.clone(),
+                        step: new.name.clone(),
+                    }
+                });
+            }
+            let gained = new.exec_unmodelled_args_approved == Some(true)
+                && old.exec_unmodelled_args_approved != Some(true);
+            if gained && !ticked.contains(&(on_failure, index)) {
+                return Err(ApprovalRefusal::Unshown);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The approval once proven. Each workflow named is prepared as the human save
 /// of `PUT /api/workflows/{id}` that ticks the shown lines' steps (and enables
-/// it when in `ids`); one IMMEDIATE transaction then checks the lines are still
-/// those shown and each workflow still as read, and writes them all or none.
+/// it when in `ids`), and must change nothing else; one IMMEDIATE transaction
+/// then checks the lines are still those shown and each workflow still as
+/// read, and writes them all or none.
 async fn approve_shown_lines(
     state: AppState,
     req: ApproveWorkflowLinesRequest,
 ) -> ApiResponse<Vec<Workflow>> {
-    // `ids` first, in their order (a sub-workflow before its parent).
-    let mut order = req.ids.clone();
-    for line in &req.lines {
-        if !order.contains(&line.workflow_id) {
-            order.push(line.workflow_id.clone());
-        }
-    }
+    let order = approval_order(&req);
     let read_ids = order.clone();
     let read = state
         .db
@@ -3591,21 +3803,28 @@ async fn approve_shown_lines(
         Ok(read) => read,
         Err(e) => return ApiResponse::err(format!("DB error: {e}")),
     };
-    let mut prepared = Vec::with_capacity(order.len());
-    for (id, stored) in order.into_iter().zip(read) {
-        let (Some(stored), Some(revision)) = stored else {
+    let mut stored = std::collections::HashMap::new();
+    let mut revisions = Vec::with_capacity(order.len());
+    for (id, (workflow, revision)) in order.iter().zip(read) {
+        let (Some(workflow), Some(revision)) = (workflow, revision) else {
             return approval_list_changed();
         };
-        let mine: Vec<&ShownApprovalLine> = req
-            .lines
-            .iter()
-            .filter(|line| line.workflow_id == id)
-            .collect();
+        stored.insert(id.clone(), workflow);
+        revisions.push(revision);
+    }
+    let targets = match tick_targets(&stored, &req.lines) {
+        Ok(targets) => targets,
+        Err(refusal) => return refusal.answer(),
+    };
+    let none = std::collections::BTreeSet::new();
+    let mut prepared = Vec::with_capacity(order.len());
+    for (id, revision) in order.into_iter().zip(revisions) {
+        let workflow = &stored[&id];
+        let ticked = targets.get(&id).unwrap_or(&none);
         let tick = |chain: &[WorkflowStep], on_failure: bool| {
             let mut chain = chain.to_vec();
-            for line in mine.iter().filter(|line| line.on_failure == on_failure) {
-                // The step readiness read the line from: the first of that name.
-                if let Some(step) = chain.iter_mut().find(|step| step.name == line.step) {
+            for (index, step) in chain.iter_mut().enumerate() {
+                if ticked.contains(&(on_failure, index)) {
                     step.exec_unmodelled_args_approved = Some(true);
                 }
             }
@@ -3616,11 +3835,11 @@ async fn approve_shown_lines(
             Ok(request) => request,
             Err(e) => return ApiResponse::err(e.to_string()),
         };
-        if mine.iter().any(|line| !line.on_failure) {
-            request.steps = Some(tick(&stored.steps, false));
+        if ticked.iter().any(|(on_failure, _)| !on_failure) {
+            request.steps = Some(tick(&workflow.steps, false));
         }
-        if mine.iter().any(|line| line.on_failure) {
-            request.on_failure = Some(tick(&stored.on_failure, true));
+        if ticked.iter().any(|(on_failure, _)| *on_failure) {
+            request.on_failure = Some(tick(&workflow.on_failure, true));
         }
         if req.ids.contains(&id) {
             request.enabled = Some(true);
@@ -3635,7 +3854,12 @@ async fn approve_shown_lines(
         )
         .await
         {
-            Ok(update) => prepared.push((update, revision)),
+            Ok(update) => {
+                if let Err(refusal) = approves_only(workflow, &update.updated, ticked) {
+                    return refusal.answer();
+                }
+                prepared.push((update, revision));
+            }
             Err(refused) => {
                 // The code and its values stay: the interface words the refusal.
                 let mut answer = ApiResponse::err(format!(
@@ -3649,6 +3873,11 @@ async fn approve_shown_lines(
             }
         }
     }
+    #[cfg(any(test, feature = "test-support"))]
+    for (update, _) in &prepared {
+        before_write_hook::pause(&update.updated.id).await;
+    }
+    let selection = approval_selection(&req);
     let shown = req.clone();
     let outcome = state
         .db
@@ -3671,6 +3900,7 @@ async fn approve_shown_lines(
                 )?;
                 match saved {
                     (Some(true), workflow) => written.push(workflow),
+                    // Dropping the transaction rolls back the workflows written before.
                     _ => return Ok(None),
                 }
             }
@@ -3679,7 +3909,10 @@ async fn approve_shown_lines(
         })
         .await;
     match outcome {
-        Ok(Some(written)) => ApiResponse::ok(written),
+        Ok(Some(written)) => {
+            tracing::info!(target: "kronn::approvals", %selection, "the review's lines were approved");
+            ApiResponse::ok(written)
+        }
         Ok(None) => approval_list_changed(),
         Err(e) => ApiResponse::err(format!("DB error: {e}")),
     }

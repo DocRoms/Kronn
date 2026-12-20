@@ -119,7 +119,8 @@ pub struct PendingApprovalLine {
     pub phase: String,
     /// The line as the run would execute it.
     pub line: String,
-    /// Hash of workflow, step, phase and line: what was shown is what is approved.
+    /// Hash of workflow, step, chain, phase and the line's structure (program,
+    /// each argument, pinned scripts): what was shown is what is approved.
     pub approval_hash: String,
 }
 

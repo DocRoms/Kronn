@@ -58,6 +58,12 @@ export const isStrongExhausted = (error: unknown): error is StrongConfirmExhaust
 /** The path of a call without its query: what a grant is bound to. */
 const callPath = (path: string) => path.split('?')[0];
 
+/** KT-2152 — routes whose proof is the code itself, spent on the one request
+ *  that names what it confirms: a grant would be bound to the route only. */
+const CODE_ONLY_ROUTES = new Set(['POST /api/workflows/approve-lines']);
+const takesTheCode = (method: string, path: string) =>
+  CODE_ONLY_ROUTES.has(`${method.toUpperCase()} ${callPath(path)}`);
+
 type Listener = () => void;
 type Minter = (method: string, path: string, code: string) => Promise<string>;
 
@@ -141,7 +147,7 @@ async function proofHeaders(
   for (let asked = 0; asked < MAX_ASKS; asked += 1) {
     const code = await askStrongCode(method, path, shown.message, { action, messageCode: shown.code, refusal: shown.error });
     if (code === null) return 'declined';
-    if (!mint) return { [CONFIRM_HEADER]: code };
+    if (!mint || takesTheCode(method, path)) return { [CONFIRM_HEADER]: code };
     try {
       return { [GRANT_HEADER]: await mint(method, callPath(path), code) };
     } catch (error) {

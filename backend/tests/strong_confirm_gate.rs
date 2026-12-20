@@ -4994,6 +4994,142 @@ async fn approving_the_shown_lines_of_several_workflows_takes_one_proof() {
         .filter(|line| line.event == "proof" && line.subject.contains(path))
         .collect();
     assert_eq!(spent.len(), 1, "one proof for the list: {journal:?}");
+    // The journal names the selection by digest and counts, never a line.
+    let subject = &spent[0].subject;
+    assert!(subject.contains("selection:"), "{subject}");
+    assert!(subject.ends_with(" lines:2 workflows:2"), "{subject}");
+    assert!(
+        !subject.contains("aws") && !subject.contains(&first),
+        "{subject}"
+    );
+}
+
+/// The review's lines of workflow `id`, as « Tout réactiver » sends them.
+async fn shown_lines(harness: &Harness, id: &str) -> Vec<Value> {
+    let (status, review) = harness
+        .send(req("GET", "/api/workflows/auto-disabled", None))
+        .await;
+    assert_eq!(status, 200, "{review}");
+    review["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["id"] == id)
+        .flat_map(|item| item["pending_lines"].as_array().unwrap().clone())
+        .map(|line| {
+            json!({
+                "workflow_id": line["workflow_id"], "step": line["step"],
+                "on_failure": line["on_failure"], "approval_hash": line["approval_hash"],
+            })
+        })
+        .collect()
+}
+
+/// Workflow `id` waits again, as an agent's edit leaves it: its step no longer
+/// approved, the workflow disabled by Kronn.
+async fn waiting_again(harness: &Harness, id: &str) {
+    let wf_id = id.to_owned();
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            let mut wf = kronn::db::workflows::get_workflow(conn, &wf_id)?.unwrap();
+            wf.steps[0].exec_unmodelled_args_approved = None;
+            kronn::db::workflows::update_workflow(conn, &wf)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    disabled_by_kronn(harness, id).await;
+}
+
+/// KT-2152 — the proof is bound to the selection it confirms, not to the
+/// route: the route takes the code itself, spent on the one request that names
+/// the lines. A code spent on list 1 is refused for list 2 and for a replay of
+/// list 1, and a grant (bound to the route only) is refused, each by the
+/// strong confirmation, with nothing applied; list 2 then passes with its own
+/// code.
+#[tokio::test]
+async fn the_proof_of_a_review_approval_is_spent_on_its_own_list() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "the_proof_of_a_review_approval_is_spent_on_its_own_list",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let first = agent_written_workflow(&harness, false).await;
+    let second = agent_written_workflow(&harness, false).await;
+    for id in [&first, &second] {
+        disabled_by_kronn(&harness, id).await;
+    }
+    let path = "/api/workflows/approve-lines";
+    let list_one = json!({ "lines": shown_lines(&harness, &first).await, "ids": [&first] });
+    let list_two = json!({ "lines": shown_lines(&harness, &second).await, "ids": [&second] });
+    let code = harness.codes[0].clone();
+    let refused_by_the_guard = |status: u16, answer: &Value| {
+        assert_eq!(status, 403, "{answer}");
+        assert_eq!(answer["error_code"], REQUIRED, "{answer}");
+    };
+
+    let (status, answer) = harness
+        .send(req("POST", path, Some(list_one.clone())).code(&code))
+        .await;
+    assert_eq!(answer["success"], true, "{status} {answer}");
+    assert_eq!(approved_and_enabled(&harness, &first).await, (true, true));
+
+    // The same code on another valid list: refused by the guard, list 2 untouched.
+    let (status, answer) = harness
+        .send(req("POST", path, Some(list_two.clone())).code(&code))
+        .await;
+    refused_by_the_guard(status, &answer);
+    assert_eq!(
+        approved_and_enabled(&harness, &second).await,
+        (false, false)
+    );
+    assert_eq!(
+        shown_lines(&harness, &second).await,
+        list_two["lines"].as_array().unwrap().clone(),
+        "list 2 still waits as shown"
+    );
+
+    // A replay on list 1, once it waits again exactly as shown: refused by the guard.
+    waiting_again(&harness, &first).await;
+    assert_eq!(
+        shown_lines(&harness, &first).await,
+        list_one["lines"].as_array().unwrap().clone()
+    );
+    let (status, answer) = harness
+        .send(req("POST", path, Some(list_one)).code(&code))
+        .await;
+    refused_by_the_guard(status, &answer);
+    assert_eq!(approved_and_enabled(&harness, &first).await, (false, false));
+
+    // A grant is bound to the route, not to a list: refused, and burnt.
+    let (status, minted) = harness
+        .send(req(
+            "POST",
+            "/api/trust/grants",
+            Some(json!({ "method": "POST", "path": path, "code": &harness.codes[1] })),
+        ))
+        .await;
+    assert_eq!(status, 200, "{minted}");
+    let grant = minted["data"]["grant"].as_str().unwrap().to_owned();
+    let (status, answer) = harness
+        .send(req("POST", path, Some(list_two.clone())).grant(&grant))
+        .await;
+    refused_by_the_guard(status, &answer);
+    assert_eq!(
+        approved_and_enabled(&harness, &second).await,
+        (false, false)
+    );
+
+    // List 2 was valid all along: its own code approves it.
+    let (status, answer) = harness
+        .send(req("POST", path, Some(list_two)).code(&harness.codes[2]))
+        .await;
+    assert_eq!(answer["success"], true, "{status} {answer}");
+    assert_eq!(approved_and_enabled(&harness, &second).await, (true, true));
 }
 
 /// The first failure step of workflow `id`, as a read returns it.

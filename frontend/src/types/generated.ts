@@ -8736,7 +8736,8 @@ phase: string,
  */
 line: string,
 /**
- * Hash of workflow, step, phase and line: what was shown is what is approved.
+ * Hash of workflow, step, chain, phase and the line's structure (program,
+ * each argument, pinned scripts): what was shown is what is approved.
  */
 approval_hash: string, };
 

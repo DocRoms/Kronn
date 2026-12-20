@@ -1879,6 +1879,27 @@ as the human save of `PUT /api/workflows/{id}` with the proof given
 An agent-marked request is refused, and a bridge token is refused before the
 code it carries is spent (`PERSON_ONLY_ROUTES`).
 
+Exactly the lines seen are approved. A line's `approval_hash` is its
+workflow, step, chain, phase and structure (step type, program, each
+argument, pinned scripts; `workflows::readiness::approval_hash`), never its
+printed text, so `["show", "plan"]` and `["show plan"]` are two lines. Each
+shown line is matched to the one stored step it was read from by that hash: a
+chain where two steps share the name is refused (`approval_step_ambiguous`)
+rather than guessed, and a step that also waits on a script pin
+(`exec_script_files` with no hash) is refused (`approval_needs_editor`): the
+grouped path never pins a script, the workflow editor does. Each prepared save
+must keep every line as stored and add an approval to the shown steps only, or
+nothing is written.
+
+The proof is bound to the selection, not to the route: this route takes the
+code itself (`X-Kronn-Confirm` or `kronn_confirm`), which is single use and
+spent on the one request that names the lines (`Strong::require_code`). A grant
+is bound to a method and a path only, so one presented here is burnt,
+journalled and refused, and the screen sends the code with the request for
+this route. The proof's journal line names the selection by a digest of its
+lines and of the workflows it enables, with the counts (`selection:<sha256>
+lines:N workflows:M`), never a line or a code.
+
 Invalidation acts on the stored workflow, for future runs; a run in flight
 is covered by revision pinning (KT-1096, migration 227,
 `workflows/run_pins.rs`). A run's first execution freezes its workflow and

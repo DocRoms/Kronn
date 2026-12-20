@@ -146,6 +146,22 @@ describe('DisabledWorkflowsReview (KT-2324)', () => {
     expect(api.approveLines).toHaveBeenCalledTimes(1);
   });
 
+  it('words a step the review cannot approve in the interface language', async () => {
+    const line: PendingApprovalLine = {
+      workflow_id: 'wf-a', workflow_name: 'A', sub_workflow: false, step: 'plan', on_failure: false,
+      phase: 'main', line: 'bash scripts/plan.sh {{x}}', approval_hash: 'h-a',
+    };
+    api.autoDisabled.mockResolvedValue([imported('wf-a', 'A', { pending_lines: [line] })]);
+    api.approveLines.mockRejectedValue(new ApiRequestError('needs the editor', 'approval_needs_editor', {
+      success: false, error: 'needs the editor', error_code: 'approval_needs_editor',
+      error_params: { workflow: 'A', step: 'plan' },
+    }));
+    render(<DisabledWorkflowsReview workflowIds={['wf-a']} banner={count => `banner|${count}`} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    fireEvent.click(screen.getByText('wf.autoDisabled.approveAndReenable|1'));
+    expect(await screen.findByRole('status')).toHaveTextContent('refusal.approvalNeedsEditor|A|plan');
+  });
+
   it('shows nothing when none of its workflows is disabled', async () => {
     api.autoDisabled.mockResolvedValue([imported('wf-elsewhere', 'Autre')]);
     const { container } = render(<DisabledWorkflowsReview workflowIds={['wf-add']} banner={() => 'banner'} />);

@@ -470,7 +470,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       }
       toastProp?.(tp('wf.autoDisabled.approvedToast', lines.length), 'success');
     } catch (e) {
-      if (!isStrongDeclined(e)) toastProp?.(userError(e), 'error');
+      if (!isStrongDeclined(e)) toastProp?.(localizedRefusal(e, t, tp, locale), 'error');
     }
     refetch();
   };
