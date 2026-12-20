@@ -43,7 +43,7 @@ itself is stopped.
   Kronn process itself was started with. What exists only because the sandbox
   refuses something (the offline switch, caches moved out of the home) is
   left out of a validation that runs without it.
-  [src: file: backend/src/api/orchestration.rs:10897-10920#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:10918-10977#launch_for_reach]
 - The socket comes from `DOCKER_HOST` (Unix only), then `docker context
   inspect`, then the known OrbStack, Docker Desktop, Colima and `/var/run`
   paths. A TCP endpoint is refused.

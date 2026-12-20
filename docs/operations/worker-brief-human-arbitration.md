@@ -26,8 +26,8 @@ them to report any other verified notable fact (progress, a blocker, a result)
 through their actually available output and to explicitly ask the principal to
 relay it toward the parent room — without promising automatic visibility,
 guaranteed delivery, or a publication tool the surface does not declare.
-[src: file: backend/src/api/orchestration.rs:17599-17681#parent_milestones]
-[src: file: backend/src/db/orchestration.rs:9874-9918#get_execution_lineage]
+[src: file: backend/src/api/orchestration.rs:17682-17764#parent_milestones]
+[src: file: backend/src/db/orchestration.rs:9951-9995#get_execution_lineage]
 [src: file: backend/src/api/orchestration_tests_up.rs:297-449#worker_briefs_make_human_arbitration_and_parent_milestones_transport_aware]
 [src: file: backend/src/models/orchestration.rs:1389-1402#TaskExecutionLineage]
 
@@ -38,5 +38,5 @@ runtime-bound one) while `disc_question_list` always resolves `_disc_id()` and
 ignores any id argument.
 [src: file: backend/scripts/disc-introspection-mcp.py:232-234#disc_question_list]
 [src: file: backend/scripts/disc-introspection-mcp.py:691-693#disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:5543-5561#call_disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:4687-4697#call_disc_question_list]
+[src: file: backend/scripts/disc-introspection-mcp.py:5538-5556#call_disc_append]
+[src: file: backend/scripts/disc-introspection-mcp.py:4675-4685#call_disc_question_list]
