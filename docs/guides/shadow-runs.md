@@ -299,10 +299,10 @@ it**.
 - **A verdict has to prove itself** (KT-1731). Every kept point cites an
   evidence the engine can open: a `path:line` that exists in the working
   directory (the line inside the file) or a step output (`steps.<step>.output`).
-  When an Exec step of the run printed, as its whole output, the path of a
-  linked git worktree of the project's repository (a `setup` step that checks
-  a pull request out beside the checkout), a `path:line` is also looked up
-  there (KT-1960). The repository's own worktree registry decides what a
+  When an Exec step of the run printed, as its whole standard output (its
+  `data.stdout`), the path of a linked git worktree of the project's
+  repository (a `setup` step that checks a pull request out beside the
+  checkout), a `path:line` is also looked up there (KT-1960). The repository's own worktree registry decides what a
   worktree is, and the worktree has to point back at its record; one no step of the run named is never read, whatever branch it
   holds. A path that leaves the tree, through `..` or a link, never resolves,
   and the answer is the same whether its target exists. A line of a file that
