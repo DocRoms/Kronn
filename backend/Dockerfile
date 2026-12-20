@@ -148,9 +148,12 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 # one via the MCP's own command. Without it, `browser_navigate` returned
 # "Browser chrome-for-testing is not installed" and the agent's browser tooling
 # never worked. World-rwx so the kronn agent reads it (and can refresh if a
-# newer MCP pins a different build).
+# newer MCP pins a different build). KT-1975 — the version is the catalogue's
+# (`core/registry.rs`, PLAYWRIGHT_MCP_PACKAGE): an upstream release must not
+# install a build the pinned server does not drive.
+ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 RUN npx -y playwright@latest install-deps chromium \
-    && npx -y @playwright/mcp@latest install-browser chrome-for-testing \
+    && npx -y "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" install-browser chrome-for-testing \
     && chmod -R a+rwx /ms-playwright \
     && rm -rf /var/lib/apt/lists/*
 

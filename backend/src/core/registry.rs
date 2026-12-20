@@ -142,6 +142,13 @@ pub fn required_programs(definition: &McpDefinition) -> Vec<String> {
     programs
 }
 
+/// KT-1975 — the Playwright server the catalogue runs. A bump is deliberate: it
+/// changes the browser build the server expects, which the image installs too.
+pub const PLAYWRIGHT_MCP_PACKAGE: &str = "@playwright/mcp@0.0.86";
+
+/// KT-1975 — the Chrome DevTools server the catalogue runs.
+pub const CHROME_DEVTOOLS_MCP_PACKAGE: &str = "chrome-devtools-mcp@1.13.0";
+
 /// Return the built-in MCP registry — official servers only
 pub fn builtin_registry() -> Vec<McpDefinition> {
     vec![
@@ -764,7 +771,14 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
             description: "Debug, inspect DOM/CSS, network, performance traces — official Google server. Requires Chrome installed on the host machine.".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
-                args: vec!["-y".into(), "chrome-devtools-mcp@1.13.0".into()],
+                // KT-1975 — `--isolated`: a temporary profile per server. The
+                // shared default one is held by any other server running, and a
+                // Chrome killed with its agent left it locked for the next one.
+                args: vec![
+                    "-y".into(),
+                    CHROME_DEVTOOLS_MCP_PACKAGE.into(),
+                    "--isolated".into(),
+                ],
             },
             env_keys: vec![],
             tags: vec!["browser".into(), "debug".into(), "devtools".into(), "testing".into()],
@@ -791,7 +805,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
                 // install` provides, so anyone with it can now drive a browser.
                 args: vec![
                     "-y".into(),
-                    "@playwright/mcp@0.0.86".into(),
+                    PLAYWRIGHT_MCP_PACKAGE.into(),
                     "--browser".into(),
                     "chromium".into(),
                 ],
@@ -799,7 +813,9 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
             env_keys: vec![],
             tags: vec!["browser".into(), "testing".into(), "e2e".into()],
             token_url: None,
-            token_help: Some("Run 'npx -y @playwright/mcp@0.0.86 install-browser chrome-for-testing' once to download the browser this version drives".into()),
+            // The server's own error names the unpinned package, whose browser
+            // build may not be the one this version drives.
+            token_help: Some(format!("Run 'npx -y {PLAYWRIGHT_MCP_PACKAGE} install-browser chrome-for-testing' once to download the browser this version drives")),
             publisher: "Microsoft".into(),
             official: true,
             alt_packages: vec![],
@@ -2751,6 +2767,56 @@ mod tests {
             })
             .collect();
         assert!(floating.is_empty(), "{floating:?}");
+    }
+
+    fn stdio_args(server_id: &str) -> Vec<String> {
+        match builtin_registry()
+            .into_iter()
+            .find(|definition| definition.id == server_id)
+            .expect("registry definition")
+            .transport
+        {
+            McpTransport::Stdio { args, .. } => args,
+            other => panic!("{server_id} is not stdio: {other:?}"),
+        }
+    }
+
+    // KT-1975 — a Chrome killed with its agent left the shared profile locked,
+    // and two servers cannot share it: each server takes a profile of its own.
+    #[test]
+    fn chrome_devtools_runs_the_pinned_server_on_a_profile_of_its_own() {
+        assert_eq!(
+            stdio_args("mcp-chrome-devtools"),
+            ["-y", CHROME_DEVTOOLS_MCP_PACKAGE, "--isolated"]
+        );
+    }
+
+    // KT-1975 — the image installs the browser build of the server the catalogue
+    // runs, and the help names that same version: the server's own hint names
+    // the unpinned package, whose build may differ.
+    #[test]
+    fn the_playwright_browser_installed_is_the_one_the_pinned_server_drives() {
+        assert!(stdio_args("mcp-playwright").contains(&PLAYWRIGHT_MCP_PACKAGE.to_string()));
+        let pinned = PLAYWRIGHT_MCP_PACKAGE
+            .strip_prefix("@playwright/mcp@")
+            .expect("a version");
+        let dockerfile = include_str!("../../Dockerfile");
+        assert!(
+            dockerfile.contains(&format!("ARG PLAYWRIGHT_MCP_VERSION={pinned}\n")),
+            "backend/Dockerfile must install the browser of {PLAYWRIGHT_MCP_PACKAGE}"
+        );
+        assert!(dockerfile
+            .contains("npx -y \"@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}\" install-browser"));
+        assert!(!dockerfile.contains("@playwright/mcp@latest"));
+        let help = builtin_registry()
+            .into_iter()
+            .find(|definition| definition.id == "mcp-playwright")
+            .and_then(|definition| definition.token_help)
+            .expect("install hint");
+        assert!(
+            help.contains(&format!("npx -y {PLAYWRIGHT_MCP_PACKAGE} install-browser")),
+            "{help}"
+        );
     }
 
     fn registry_server(server_id: &str) -> McpServer {
