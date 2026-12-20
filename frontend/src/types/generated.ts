@@ -1739,6 +1739,10 @@ lease_orphaned: boolean,
  */
 validation_block: ValidationBlock | null,
 /**
+ * The docs behind an `unresolved_unknowns` block; empty otherwise.
+ */
+unresolved_unknowns: Array<string>,
+/**
  * The audit run the repository describes (KT-1199): a colleague's run
  * after a fetch or a rebase, read off the working tree at every call.
  */
@@ -14555,7 +14559,7 @@ docs: number, };
  * timeline and the discussion banners show this reason instead of offering
  * an action the server would refuse.
  */
-export type ValidationBlock = "no_local_run" | "audit_running" | "run_not_completed" | "no_linked_discussion" | "discussion_missing" | "foreign_discussion" | "not_finished" | "repo_run_not_committed" | "repo_steps_to_recheck" | "repo_td_open";
+export type ValidationBlock = "no_local_run" | "audit_running" | "run_not_completed" | "no_linked_discussion" | "discussion_missing" | "foreign_discussion" | "not_finished" | "repo_run_not_committed" | "repo_steps_to_recheck" | "repo_td_open" | "unresolved_unknowns";
 
 export type ValidationReason = "audit_validation" | "validation_card" | "acknowledged" | "revalidation" | "confirmed" | "human_owned";
 
@@ -14591,7 +14595,11 @@ started_by: string | null, validated_by: string | null, validated_at: string | n
  * The server accepts a validation now (the tech-debt sheet path, which
  * reads the filesystem, is decided by the POST itself).
  */
-can_validate: boolean, blocked: ValidationBlock | null, };
+can_validate: boolean, blocked: ValidationBlock | null,
+/**
+ * The docs behind `UnresolvedUnknowns`; empty under any other verdict.
+ */
+unresolved_unknowns: Array<string>, };
 
 /**
  * Where Kronn writes a project's agent files (KT-971).

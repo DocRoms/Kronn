@@ -56,6 +56,9 @@ pub enum ValidationBlock {
     RepoStepsToRecheck,
     /// Critical or High tech-debt sheets are still open (KT-1199).
     RepoTdOpen,
+    /// Kronn-owned docs still hold a template placeholder or a `TODO:`
+    /// marker, the last gate of the POST (KT-2473).
+    UnresolvedUnknowns,
 }
 
 impl ValidationBlock {
@@ -74,6 +77,7 @@ impl ValidationBlock {
             Self::RepoStepsToRecheck => "Some steps of the audit run in the repository are « à revérifier »: their files changed since the run — resume the audit to re-verify them before validating.".into(),
             Self::RepoTdOpen => super::run_state::RepoRefusal::TdOpen.message(),
             Self::NotFinished => "The validation discussion has not finished — the agent must end on KRONN:VALIDATION_COMPLETE, or every Critical and High tech-debt sheet must be settled, before the project can be marked validated.".into(),
+            Self::UnresolvedUnknowns => "Unresolved unknowns remain (`{{...}}` or `<!-- TODO: ... -->`) in Kronn-owned docs — a partial audit does not fill the pages a template update added: run a full audit, or fill them in and run the audit again.".into(),
         }
     }
 }
@@ -112,6 +116,8 @@ pub struct ValidationState {
     /// reads the filesystem, is decided by the POST itself).
     pub can_validate: bool,
     pub blocked: Option<ValidationBlock>,
+    /// The docs behind `UnresolvedUnknowns`; empty under any other verdict.
+    pub unresolved_unknowns: Vec<String>,
 }
 
 impl ValidationState {
@@ -131,6 +137,21 @@ impl ValidationState {
             source: ValidationSource::Local,
             can_validate: false,
             blocked: Some(blocked),
+            unresolved_unknowns: Vec::new(),
+        }
+    }
+
+    /// The POST's documentary gate, once every other gate passes (KT-2473):
+    /// the read side never offers a validation those docs would refuse.
+    pub fn gate_unresolved_unknowns(&mut self, project_path: &std::path::Path) {
+        if !self.can_validate {
+            return;
+        }
+        let unresolved = unresolved_unknowns_in(project_path);
+        if !unresolved.is_empty() {
+            self.can_validate = false;
+            self.blocked = Some(ValidationBlock::UnresolvedUnknowns);
+            self.unresolved_unknowns = unresolved;
         }
     }
 }
@@ -301,13 +322,16 @@ pub async fn get_validation_state(
         return Json(ApiResponse::ok(local));
     };
     let path = scanner::resolve_host_path(&project.path);
-    let repo = tokio::task::spawn_blocking(move || {
-        repo_validation_state(&path, &id, latest.as_ref(), running)
+    let fallback = local.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let mut found =
+            repo_validation_state(&path, &id, latest.as_ref(), running).unwrap_or(local);
+        found.gate_unresolved_unknowns(&path);
+        found
     })
     .await
-    .ok()
-    .flatten();
-    Json(ApiResponse::ok(repo.unwrap_or(local)))
+    .unwrap_or(fallback);
+    Json(ApiResponse::ok(found))
 }
 
 /// POST /api/projects/:id/validate-audit
@@ -732,6 +756,14 @@ pub fn unresolved_unknowns(
     paths
 }
 
+/// [`unresolved_unknowns`] read without writing the report; an analysis that
+/// fails is left to the POST to report.
+pub fn unresolved_unknowns_in(project_path: &std::path::Path) -> Vec<String> {
+    crate::core::document_optimization::analyze(project_path)
+        .map(|report| unresolved_unknowns(project_path, &report))
+        .unwrap_or_default()
+}
+
 /// POST /api/projects/:id/mark-bootstrapped
 /// Records `bootstrapped_at` in `docs/.kronn.json` and refreshes the project's audit status.
 pub async fn mark_bootstrapped(
@@ -1057,6 +1089,77 @@ mod validate_gate_tests {
             .path()
             .join(crate::core::document_optimization::REPORT_FILE)
             .exists());
+    }
+
+    // KT-2473: a template update added pages a partial audit does not fill;
+    // both read paths said « can validate » and the POST refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn template_placeholders_left_by_a_partial_run_are_not_offered_for_validation() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state = test_state();
+        seed(
+            &state,
+            tmp.path(),
+            "Completed",
+            Some("d1"),
+            Some("KRONN:VALIDATION_COMPLETE"),
+        )
+        .await;
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute("UPDATE audit_runs SET kind = 'Partial' WHERE id = 'r1'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        std::fs::write(
+            tmp.path().join("docs/project.md"),
+            "# Project\n\nTracker: {{TRACKER}}\n",
+        )
+        .unwrap();
+        record_reviewed_documents(&state, tmp.path()).await;
+
+        let read = get_validation_state(State(state.clone()), AxPath("p1".to_string()))
+            .await
+            .0
+            .data
+            .expect("validation state");
+        assert!(!read.can_validate);
+        assert_eq!(read.blocked, Some(ValidationBlock::UnresolvedUnknowns));
+        assert_eq!(
+            read.unresolved_unknowns,
+            vec!["docs/project.md".to_string()]
+        );
+        let timeline =
+            crate::api::audit::run::audit_timeline(State(state.clone()), AxPath("p1".to_string()))
+                .await
+                .0
+                .data
+                .expect("timeline");
+        assert_eq!(
+            timeline.validation_block,
+            Some(ValidationBlock::UnresolvedUnknowns)
+        );
+        assert_eq!(timeline.unresolved_unknowns, read.unresolved_unknowns);
+        let refused = call(&state).await;
+        assert!(!refused.success);
+        assert!(refused.error.unwrap().contains("docs/project.md"));
+
+        std::fs::write(
+            tmp.path().join("docs/project.md"),
+            "# Project\n\nTracker: none.\n",
+        )
+        .unwrap();
+        record_reviewed_documents(&state, tmp.path()).await;
+        let read = get_validation_state(State(state.clone()), AxPath("p1".to_string()))
+            .await
+            .0
+            .data
+            .expect("validation state");
+        assert!(read.can_validate && read.unresolved_unknowns.is_empty());
+        assert_eq!(timeline_block(&state).await, None);
+        assert!(call(&state).await.success);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

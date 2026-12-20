@@ -9100,6 +9100,7 @@ const zh: TranslationDict = {
   "auditTimeline.validation.block.repo_run_not_committed": "仓库中的审计状态尚未提交：请先提交（或拉取同事的提交）再验证。",
   "auditTimeline.validation.block.repo_steps_to_recheck": "部分步骤待重新核验：其文件在审计后已更改。请继续审计以重新核验。",
   "auditTimeline.validation.block.repo_td_open": "必须先处理所有严重和高级技术债记录，才能验证仓库状态。",
+  "auditTimeline.validation.block.unresolved_unknowns": "{0} 中仍有模板占位符或 TODO 标记。部分审计不会填写模板更新新增的页面：请运行完整审计，或先填写这些页面再重新运行审计。",
   "auditTimeline.repo.summary": "审计由 {0} 于 {1} 发起（来自仓库状态）：步骤 {2} 已完成，{3} 待继续，{4} 待重新核验。",
   "auditTimeline.repo.none": "无",
   "auditTimeline.repo.td": "{0}，{1}",

@@ -8,7 +8,7 @@ const state = (over: Partial<ValidationState> = {}): ValidationState => ({
   project_id: 'p1', run_id: 'r1', run_status: 'Completed', discussion_id: 'd-latest',
   archived: false, finished: true, completed_at: '2026-08-28T21:37:00+00:00',
   completed_message_id: 'm1', started_by: 'Romu', validated_by: null, validated_at: null,
-  source: 'local', can_validate: true, blocked: null, ...over,
+  source: 'local', can_validate: true, blocked: null, unresolved_unknowns: [], ...over,
 });
 
 describe('validationBanner', () => {
@@ -25,7 +25,19 @@ describe('validationBanner', () => {
   it('shows the reason instead of an action the server would refuse', () => {
     expect(
       validationBanner(state({ can_validate: false, blocked: 'audit_running' }), 'd-latest', 'Audited'),
-    ).toEqual({ kind: 'blocked', block: 'audit_running' });
+    ).toEqual({ kind: 'blocked', block: 'audit_running', unresolved: [] });
+  });
+
+  it('names the docs whose placeholders the server would refuse (KT-2473)', () => {
+    expect(
+      validationBanner(state({
+        can_validate: false, blocked: 'unresolved_unknowns',
+        unresolved_unknowns: ['docs/environments.md', 'docs/project.md'],
+      }), 'd-latest', 'Audited'),
+    ).toEqual({
+      kind: 'blocked', block: 'unresolved_unknowns',
+      unresolved: ['docs/environments.md', 'docs/project.md'],
+    });
   });
 
   it('flags a validation of an older audit run and points at the current one', () => {
