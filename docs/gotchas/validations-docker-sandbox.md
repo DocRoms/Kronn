@@ -29,7 +29,9 @@ itself is stopped.
   to the human, and every other attempt, the principal's resume or a restart,
   is refused while it waits. « Environment repaired: relaunch » runs the
   validations again on the same candidate, and the integration lands if they
-  pass; « leave the integration on hold » leaves it to the principal.
+  pass; « leave the integration on hold » leaves it to the principal. Each
+  card is bound to its candidate: an answer to an earlier card, or about an
+  earlier delivery, relaunches nothing.
   [src: file: backend/src/db/orchestration.rs:5358-5401#record_environment_refusal]
 - A project's validations reach is a human setting, in the project's settings:
   sandbox only (default), Docker allowed (the sandbox plus the resolved Docker

@@ -10928,7 +10928,7 @@ async fn arbitrate_repeated_environment_refusal(
             )?;
             if repeated {
                 crate::db::orchestration::post_environment_repeat_card(
-                    conn, &id, &command, &cause,
+                    conn, &id, &candidate, &command, &cause,
                 )?;
             }
             Ok(())

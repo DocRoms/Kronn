@@ -5400,35 +5400,30 @@ pub fn record_environment_refusal(
     })
 }
 
-/// KT-1485 — the key of the environment repeat card that still waits for a
-/// human on `exec_id`: no other attempt is made until it is answered. It holds
-/// only the integration hold of the candidate refused twice, not a later state
-/// of the execution (reassigned, delivered again).
-pub fn pending_environment_arbitration(conn: &Connection, exec_id: &str) -> Result<Option<String>> {
-    let key: Option<String> = conn
+/// KT-1485 — the journal action that binds an environment repeat card to the
+/// candidate it was posted for.
+pub const ENVIRONMENT_CARD_ACTION: &str = "environment_card";
+
+/// KT-1485 — the current environment repeat card of `exec_id` (its message id
+/// and key), while the integration hold of the candidate it was posted for is
+/// still the execution's state. A card about an earlier candidate, or an
+/// earlier card of the same one, is not current.
+fn current_environment_card(conn: &Connection, exec_id: &str) -> Result<Option<(String, String)>> {
+    let latest: Option<String> = conn
         .query_row(
-            "SELECT question_key FROM discussion_questions \
-             WHERE state = 'pending' AND substr(source_message_id, 1, length(?1)) = ?1 \
-             ORDER BY created_at DESC LIMIT 1",
-            [format!("{ENVIRONMENT_REPEAT_PREFIX}{exec_id}:")],
+            "SELECT changes_json FROM task_execution_events \
+             WHERE task_execution_id = ?1 AND action = ?2 \
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![exec_id, ENVIRONMENT_CARD_ACTION],
             |row| row.get(0),
         )
         .optional()?;
-    if key.is_none() {
+    let Some(binding) = latest
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+    else {
         return Ok(None);
-    }
-    let repeated_on: Option<String> = conn
-        .query_row(
-            "SELECT json_extract(changes_json, '$.candidate') FROM task_execution_events \
-             WHERE task_execution_id = ?1 AND action = ?2 \
-               AND json_extract(changes_json, '$.repeated') = 1 \
-             ORDER BY created_at DESC, rowid DESC LIMIT 1",
-            params![exec_id, ENVIRONMENT_REFUSED_ACTION],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    // Only the integration hold that refusal parked waits for it.
+    };
     let held_on = get_task_execution(conn, exec_id)?
         .filter(|execution| {
             execution.status == TaskExecutionStatus::Interrupted
@@ -5438,7 +5433,29 @@ pub fn pending_environment_arbitration(conn: &Connection, exec_id: &str) -> Resu
                 )
         })
         .and_then(|execution| execution.candidate_merge_sha);
-    Ok(key.filter(|_| repeated_on.is_some() && repeated_on == held_on))
+    let (Some(card), Some(key), Some(candidate)) = (
+        binding["card"].as_str(),
+        binding["key"].as_str(),
+        binding["candidate"].as_str(),
+    ) else {
+        return Ok(None);
+    };
+    Ok((held_on.as_deref() == Some(candidate)).then(|| (card.to_string(), key.to_string())))
+}
+
+/// KT-1485 — the key of the current environment repeat card of `exec_id` while
+/// it waits for a human: no other attempt is made until it is answered.
+pub fn pending_environment_arbitration(conn: &Connection, exec_id: &str) -> Result<Option<String>> {
+    let Some((card, key)) = current_environment_card(conn, exec_id)? else {
+        return Ok(None);
+    };
+    let waiting: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussion_questions \
+         WHERE source_message_id = ?1 AND state = 'pending')",
+        [&card],
+        |row| row.get(0),
+    )?;
+    Ok(waiting.then_some(key))
 }
 
 /// KT-1485 — ask the human, on a `kronn-question` card, to repair what refused
@@ -5448,6 +5465,7 @@ pub fn pending_environment_arbitration(conn: &Connection, exec_id: &str) -> Resu
 pub fn post_environment_repeat_card(
     conn: &Connection,
     exec_id: &str,
+    candidate: &str,
     command: &str,
     cause: &str,
 ) -> Result<()> {
@@ -5468,8 +5486,10 @@ pub fn post_environment_repeat_card(
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         .collect();
+    // One key per card: an answer to one never settles another.
     let mut key = format!("{ENVIRONMENT_REPEAT_KEY_PREFIX}.{id}");
-    key.truncate(100);
+    key.truncate(90);
+    let key = format!("{key}.{occurrence}");
     let lang = RoomLang::from_code(&principal.language);
     let context = lang.pick(
         format!("L'environnement a refusé deux fois de suite la validation `{command}` sur le même candidat, pour la même cause : {cause} Kronn ne la relance plus d'elle-même ni à la demande du principal. Réparez l'environnement, puis relancez : l'intégration reprend seule si la validation passe."),
@@ -5509,12 +5529,35 @@ pub fn post_environment_repeat_card(
         "需要裁决 — 环境",
     );
     let message_id = format!("{ENVIRONMENT_REPEAT_PREFIX}{exec_id}:{occurrence}");
-    post_orchestrator_card(conn, exec_id, parent, &message_id, title, &key, &card)
+    post_orchestrator_card(conn, exec_id, parent, &message_id, title, &key, &card)?;
+    let posted: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
+        [&message_id],
+        |row| row.get(0),
+    )?;
+    if posted {
+        record_execution_event(
+            conn,
+            exec_id,
+            ENVIRONMENT_CARD_ACTION,
+            None,
+            None,
+            &OrchestrationActor {
+                kind: crate::models::PlanningActorKind::Backend,
+                id: Some("orchestrator".into()),
+                session_id: None,
+                source_message_id: Some(message_id.clone()),
+                token_declared: false,
+            },
+            serde_json::json!({ "card": message_id, "key": key, "candidate": candidate }),
+        )?;
+    }
+    Ok(())
 }
 
 /// KT-1485 — the execution whose validations a human's answer (`chosen`) to
-/// Kronn's environment repeat card relaunches; `None` for any other answer or
-/// card.
+/// Kronn's environment repeat card relaunches: only the current card of an
+/// execution still held on its candidate. `None` for any other answer or card.
 pub fn environment_relaunch_of(
     conn: &Connection,
     source_message_id: &str,
@@ -5527,6 +5570,11 @@ pub fn environment_relaunch_of(
     let Some((exec_id, _occurrence)) = rest.rsplit_once(':').filter(|_| relaunch) else {
         return Ok(None);
     };
+    // A late answer to an earlier card, or about an earlier candidate, acts on nothing.
+    let current = current_environment_card(conn, exec_id)?;
+    if current.as_ref().map(|(card, _)| card.as_str()) != Some(source_message_id) {
+        return Ok(None);
+    }
     // Kronn's own message, not an agent's look-alike.
     let kind: Option<Option<String>> = conn
         .query_row(
