@@ -3074,9 +3074,20 @@ mod tests {
         launched_room_within(count, access, ROOM_SETTINGS_MAX_BYTES)
     }
 
+    /// KT-2460 — a root of one length whatever the host's `TMPDIR`: how many
+    /// projects a room opens depends on the length of their paths
+    /// (`SANDBOX_PATH_BYTES_MAX`).
+    #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
+    fn short_root() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("kr")
+            .tempdir_in("/tmp")
+            .unwrap()
+    }
+
     #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
     fn launched_room_within(count: usize, access: ScopeAccess, max_bytes: usize) -> LaunchedRoom {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = short_root();
         let work = temp.path().join("work");
         std::fs::create_dir(&work).unwrap();
         let work = work.canonicalize().unwrap();
