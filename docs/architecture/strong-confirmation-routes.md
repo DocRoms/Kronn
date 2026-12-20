@@ -628,7 +628,7 @@ Checked safe and left alone: `GET /api/config/tokens` (masked),
 `POST /api/projects/{id}/remap-path` refuse a path inside the Kronn data
 directory, equal to it, or containing it (symlinks resolved), because a project's
 commands (`projects/git.rs`, `disc_git.rs`) would otherwise read the vault from
-there. [src: file: backend/src/core/strong_confirm.rs:382-385#overlaps_data_dir]
+there. [src: file: backend/src/core/strong_confirm.rs:385-388#overlaps_data_dir]
 
 Out of scope on purpose: plugin sync writes decrypted MCP env into
 `<project>/.mcp.json`. Agents need those values to run their MCP servers; a

@@ -16,7 +16,7 @@ fails when that provider is rate-limited, unavailable, or unhealthy. A quota or
 session-limit refusal is not retried: the run waits for the announced reset on
 the same provider (KT-811), or is parked for a human. The user then has to
 notice the failed run, edit Claude to Codex (for example), and replay it by hand.
-[src: file: backend/src/models/workflows.rs:2143-2149#RetryConfig]
+[src: file: backend/src/models/workflows.rs:2165-2171#RetryConfig]
 [src: file: backend/src/workflows/steps.rs:336-342#retry_backoff_unit]
 [src: file: backend/src/workflows/steps.rs:1201-1208#classify]
 [src: user: 2026-08-10: unattended workflow steps should continue on an
@@ -281,7 +281,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 `DiscussionMessage` already persists the actual `agent_type`, `model_tier`, and
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
 Run Detail renders them. [src: file: backend/src/models/discussions.rs:360-408#DiscussionMessage]
-[src: file: backend/src/models/workflows.rs:2711-2724#step_agent]
+[src: file: backend/src/models/workflows.rs:2733-2746#step_agent]
 [src: file: frontend/src/components/workflows/RunDetail.tsx:1227-1234#StepModelBadge]
 
 Workflow Agent steps also keep a per-attempt trail (`StepResult.agent_provenance`:
@@ -290,7 +290,7 @@ resolved model, success, duration and `cost_usd`), and `step_agent`/`step_model`
 are stamped from the selected attempt, else the last one. That trail has no
 fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
-[src: file: backend/src/models/workflows.rs:2473-2552#WorkflowAgentProvenance]
+[src: file: backend/src/models/workflows.rs:2495-2574#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:1820-1844#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/runner.rs:5552-5574#selected_attempt]
 
@@ -328,7 +328,7 @@ Required UI:
 Workflow runs persist token totals (`WorkflowRun.tokens_used`) and each Agent
 attempt carries its own `cost_usd`, but there is no run-level cost total. Exact
 cross-provider cost display therefore needs additive persistence of that total,
-not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2260-2269#tokens_used] [src: file: backend/src/models/workflows.rs:2585-2590#cost_usd]
+not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2282-2291#tokens_used] [src: file: backend/src/models/workflows.rs:2607-2612#cost_usd]
 
 The current workflow budget also increments once per logical Agent step, even
 though retry, repair, escalation, or debate can perform more model invocations.

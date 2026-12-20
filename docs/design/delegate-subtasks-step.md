@@ -15,7 +15,7 @@ only judgement in that loop is reading a delivery against its DoD.
 
 At 0.14.3 no workflow step could delegate: `StepType` had no variant that
 drives a task execution (0.15.0 adds `DelegateSubtasks`).
-`[src: file: backend/src/models/workflows.rs:1629-1632#DelegateSubtasks]`
+`[src: file: backend/src/models/workflows.rs:1651-1654#DelegateSubtasks]`
 
 ## 2. What already exists (and is reused as is)
 
@@ -54,7 +54,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   five of the step output; an Agent step can join a room through `room_id`
   (KT-793); `SubWorkflow` foreach records durable per-item markers.
   `[src: file: backend/src/workflows/steps.rs:2520-2554#evaluate_conditions]`
-  `[src: file: backend/src/models/workflows.rs:1295-1299#room_id]`
+  `[src: file: backend/src/models/workflows.rs:1317-1321#room_id]`
   `[src: file: backend/src/workflows/sub_workflow_step.rs:1162-1179#record_foreach_done]`
 
 So the step does not need a new orchestration engine: it needs a **mechanical
