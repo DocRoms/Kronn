@@ -1,4 +1,4 @@
-import type { Route } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../fixtures/kronn-fixture';
 import type {
   AgentDetection,
@@ -17,6 +17,18 @@ const LITE_REPLY = 'Réponse LiteLLM terminée';
 const OLLAMA_REPLY = 'Réponse Ollama terminée';
 
 const envelope = (data: unknown) => JSON.stringify({ success: true, data, error: null });
+
+/** `earlier` precedes `later`, both read in one page task: the markdown upgrade can
+ *  detach a node resolved a round trip before, its position then arbitrary (KT-2548). */
+async function comesBefore(page: Page, earlier: string, later: string): Promise<boolean> {
+  return page.evaluate(([first, second]) => {
+    const [a, b] = [document.querySelectorAll(first), document.querySelectorAll(second)];
+    if (a.length !== 1 || b.length !== 1) {
+      throw new Error(`${first} matched ${a.length}, ${second} matched ${b.length}`);
+    }
+    return Boolean(a[0].compareDocumentPosition(b[0]) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }, [earlier, later]);
+}
 
 function message(
   id: string,
@@ -455,17 +467,15 @@ test.describe('Discussion chat — multi-model reply lifecycle', () => {
       { kind: 'agent', agent_type: 'Codex', cli_session_id: null, tier: 'default' },
     ]);
 
+    const newQuestion = '[data-message-id="user-new"]';
+    await expect(page.locator(newQuestion)).toContainText(newUserText);
     await expect(page.locator('[data-testid="pending-agent-Ollama"]')).toHaveCount(2);
-    const oldPlaceholder = page.locator('[data-reply-trigger="user-old"]');
-    const newQuestion = page.getByText(newUserText);
-    expect(await oldPlaceholder.evaluate((oldNode, newNode) => (
-      Boolean(oldNode.compareDocumentPosition(newNode as Node) & Node.DOCUMENT_POSITION_FOLLOWING)
-    ), await newQuestion.elementHandle())).toBe(true);
+    expect(await comesBefore(page, '[data-reply-trigger="user-old"]', newQuestion)).toBe(true);
 
     await expect(page.getByText(oldLateReply)).toBeVisible({ timeout: 8_000 });
-    expect(await page.getByText(oldLateReply).evaluate((replyNode, questionNode) => (
-      Boolean(replyNode.compareDocumentPosition(questionNode as Node) & Node.DOCUMENT_POSITION_FOLLOWING)
-    ), await newQuestion.elementHandle())).toBe(true);
+    const lateReply = '[data-message-id="old-ollama"]';
+    await expect(page.locator(lateReply)).toContainText(oldLateReply);
+    expect(await comesBefore(page, lateReply, newQuestion)).toBe(true);
     await expect(page.locator('[data-testid="pending-agent-Ollama"]')).toHaveCount(1);
   });
 
@@ -530,19 +540,17 @@ test.describe('Discussion chat — multi-model reply lifecycle', () => {
     const dashboard = new DashboardPage(page);
     await dashboard.goto();
     await dashboard.openDiscussion(DISC_ID);
-    const placeholder = page.locator(
-      `[data-testid="pending-agent-Ollama"][data-reply-trigger="${sourceAgentId}"]`,
-    );
-    const laterQuestionNode = page.getByText(laterQuestion);
+    const placeholderRow = `[data-testid="pending-agent-Ollama"][data-reply-trigger="${sourceAgentId}"]`;
+    const placeholder = page.locator(placeholderRow);
+    const laterQuestionRow = '[data-message-id="handoff-later-user"]';
     await expect(placeholder).toBeVisible();
-    expect(await placeholder.evaluate((node, laterNode) => (
-      Boolean(node.compareDocumentPosition(laterNode as Node) & Node.DOCUMENT_POSITION_FOLLOWING)
-    ), await laterQuestionNode.elementHandle())).toBe(true);
+    await expect(page.locator(laterQuestionRow)).toContainText(laterQuestion);
+    expect(await comesBefore(page, placeholderRow, laterQuestionRow)).toBe(true);
 
     await expect(page.getByText(handoffReply)).toBeVisible({ timeout: 8_000 });
-    expect(await page.getByText(handoffReply).evaluate((node, laterNode) => (
-      Boolean(node.compareDocumentPosition(laterNode as Node) & Node.DOCUMENT_POSITION_FOLLOWING)
-    ), await laterQuestionNode.elementHandle())).toBe(true);
+    const replyRow = '[data-message-id="handoff-child-agent"]';
+    await expect(page.locator(replyRow)).toContainText(handoffReply);
+    expect(await comesBefore(page, replyRow, laterQuestionRow)).toBe(true);
     await expect(placeholder).toBeHidden();
   });
 
