@@ -1219,16 +1219,16 @@ pub async fn execute_run_with_notify_policy(
     {
         super::run_artifacts::remove(&run.id);
     }
-    // An error settles the run as failed: its worktree goes now, not at the
-    // next boot, once its shadows are done. An inherited worktree belongs to
-    // the parent run.
+    // An error settles the run as failed: its shadows are stopped, then its
+    // worktree goes now, not at the next boot. An inherited worktree belongs
+    // to the parent run.
     if result.is_err()
         && !matches!(
             run.status,
             RunStatus::WaitingApproval | RunStatus::WaitingQuota
         )
     {
-        super::shadow::wait_for_run_shadows(&state, &run.id).await;
+        super::shadow::stop_run_shadows(&state, &run.id).await;
     }
     if result.is_err()
         && !is_inherited_workspace
@@ -1272,6 +1272,37 @@ pub fn kept_checkout_note(kept: &super::workspace::KeptCheckout) -> String {
         kept.path.display(),
         kept.reason
     )
+}
+
+/// What a run records when its Timeout guard stops it between steps.
+fn timeout_guard_result(elapsed_secs: u64, limit_secs: u64) -> StepResult {
+    StepResult {
+        step_name: "__guard_timeout__".to_string(),
+        status: RunStatus::StoppedByGuard,
+        output: format!("Stopped by Timeout guard: {elapsed_secs}s elapsed (limit {limit_secs}s)"),
+        tokens_used: Some(0),
+        duration_ms: 0,
+        started_at: None,
+        condition_result: None,
+        envelope_detected: None,
+        step_kind: None,
+        step_agent: None,
+        step_model: None,
+        step_api_plugin_slug: None,
+        step_api_endpoint_path: None,
+        is_rollback: false,
+        child_run_id: None,
+        agent_provenance: None,
+        native_tool_calls: Box::default(),
+        cached_prompt_tokens: None,
+        cache_write_prompt_tokens: None,
+        last_activity: None,
+        quota_wait: None,
+        terminal_stop: None,
+        output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
+    }
 }
 
 /// Whether `step` reads the summary of a step's shadows
@@ -2561,36 +2592,10 @@ async fn execute_run_body(
                 threshold: resolved_guards.timeout_seconds,
                 actual: elapsed_secs,
             });
-            run.step_results.push(StepResult {
-                step_name: "__guard_timeout__".to_string(),
-                status: RunStatus::StoppedByGuard,
-                output: format!(
-                    "Stopped by Timeout guard: {}s elapsed (limit {}s)",
-                    elapsed_secs, resolved_guards.timeout_seconds
-                ),
-                tokens_used: Some(0),
-                duration_ms: 0,
-                started_at: None,
-                condition_result: None,
-                envelope_detected: None,
-                step_kind: None,
-                step_agent: None,
-                step_model: None,
-                step_api_plugin_slug: None,
-                step_api_endpoint_path: None,
-                is_rollback: false,
-                child_run_id: None,
-                agent_provenance: None,
-                native_tool_calls: Box::default(),
-                cached_prompt_tokens: None,
-                cache_write_prompt_tokens: None,
-                last_activity: None,
-                quota_wait: None,
-                terminal_stop: None,
-                output_bytes: None,
-                output_truncated: None,
-                output_preview: None,
-            });
+            run.step_results.push(timeout_guard_result(
+                elapsed_secs,
+                resolved_guards.timeout_seconds,
+            ));
             stopped_by_guard = true;
             break;
         }
@@ -2742,7 +2747,24 @@ async fn execute_run_body(
         // KT-2197 — a step that reads a step's shadows reads them settled: a
         // published page never keeps a shadow `running` that has since ended.
         if reads_step_shadows(workflow, step) {
-            super::shadow::wait_for_run_shadows(&state, &run.id).await;
+            if !super::shadow::wait_for_run_shadows_until(&state, &run.id, timeout_deadline).await {
+                let elapsed_secs = timeout_clock.elapsed().as_secs();
+                tracing::warn!(target: "kronn::workflow_guard",
+                    run_id = %run.id, kind = "Timeout", step = %step.name,
+                    threshold_secs = resolved_guards.timeout_seconds, actual_secs = elapsed_secs,
+                    "Workflow run stopped by Timeout guard while waiting for its shadows");
+                emit(RunEvent::GuardTriggered {
+                    kind: GuardKind::Timeout,
+                    threshold: resolved_guards.timeout_seconds,
+                    actual: elapsed_secs,
+                });
+                run.step_results.push(timeout_guard_result(
+                    elapsed_secs,
+                    resolved_guards.timeout_seconds,
+                ));
+                stopped_by_guard = true;
+                break;
+            }
             refresh_step_shadows(&state, workflow, run, &mut ctx).await;
         }
 
@@ -4667,14 +4689,32 @@ async fn execute_run_body(
 
     if !paused {
         // KT-2197, KT-2489 — a run ends after its shadows, so none outlives it
-        // in a workspace its cleanup, or the next run or item, moves. A guard
-        // stop stops them below instead.
-        if run.status != RunStatus::StoppedByGuard {
-            let cancelled_before = cancel_token.is_cancelled();
-            super::shadow::wait_for_run_shadows(&state, &run.id).await;
-            if !cancelled_before && cancel_token.is_cancelled() {
-                run.status = RunStatus::Cancelled;
-            }
+        // in a workspace its cleanup, or the next run or item, moves. It waits
+        // for them within its time limit; a guard stop or that limit stops them.
+        let cancelled_before = cancel_token.is_cancelled();
+        let settled = run.status != RunStatus::StoppedByGuard
+            && super::shadow::wait_for_run_shadows_until(&state, &run.id, timeout_deadline).await;
+        if !settled {
+            super::shadow::stop_run_shadows(&state, &run.id).await;
+        }
+        if !settled && run.status != RunStatus::StoppedByGuard {
+            let elapsed_secs = timeout_clock.elapsed().as_secs();
+            tracing::warn!(target: "kronn::workflow_guard",
+                run_id = %run.id, kind = "Timeout",
+                threshold_secs = resolved_guards.timeout_seconds, actual_secs = elapsed_secs,
+                "Workflow run stopped by Timeout guard while waiting for its shadows");
+            emit(RunEvent::GuardTriggered {
+                kind: GuardKind::Timeout,
+                threshold: resolved_guards.timeout_seconds,
+                actual: elapsed_secs,
+            });
+            run.step_results.push(timeout_guard_result(
+                elapsed_secs,
+                resolved_guards.timeout_seconds,
+            ));
+            run.status = RunStatus::StoppedByGuard;
+        } else if !cancelled_before && cancel_token.is_cancelled() {
+            run.status = RunStatus::Cancelled;
         }
         run.finished_at = Some(Utc::now());
     }
@@ -4942,8 +4982,8 @@ pub async fn resume_run(
 
     // Reject is terminal — no need to re-spawn execute_run.
     if matches!(decision, GateDecision::Reject { .. }) {
-        // KT-2197 — a rejected run, like any other, ends after its shadows.
-        super::shadow::wait_for_run_shadows(&state, &run.id).await;
+        // KT-2197 — a rejected run ends after its shadows, stopped here.
+        super::shadow::stop_run_shadows(&state, &run.id).await;
         run.status = RunStatus::Failed;
         run.finished_at = Some(Utc::now());
         let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);

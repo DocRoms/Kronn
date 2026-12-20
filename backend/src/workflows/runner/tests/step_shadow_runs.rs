@@ -764,6 +764,97 @@ async fn cancelling_the_run_mid_step_stops_its_shadows_with_the_runs_token() {
     assert_eq!(later[0].finished_at, rows[0].finished_at);
 }
 
+/// A run limited to 3 s whose `local` shadow would answer in a minute, under
+/// its own one-minute budget: only the run's limit can end it in time.
+fn limited_run_with_a_slow_shadow(fx: &mut Fixture) -> Workflow {
+    let (mut local, _, _) = answering_late(fx);
+    local.budget = Some(ShadowBudget {
+        max_duration_secs: Some(60),
+        ..Default::default()
+    });
+    let mut wf = fx.workflow(vec![local]);
+    wf.guards = Some(crate::models::WorkflowGuards {
+        timeout_seconds: Some(3),
+        ..Default::default()
+    });
+    wf
+}
+
+/// When the run returns, its shadow has ended (stopped, its task gone) before
+/// the run's own end, which comes before any cleanup of its worktree.
+async fn assert_stopped_before_the_run_ended(fx: &Fixture, run: &WorkflowRun) {
+    assert!(
+        shadow_keys(&fx.state).is_empty(),
+        "{:?}",
+        shadow_keys(&fx.state)
+    );
+    let rows: Vec<StepShadowRow> = fx
+        .rows(&run.id)
+        .await
+        .into_iter()
+        .filter(|row| row.shadow_id == "local")
+        .collect();
+    assert_eq!(rows[0].status, ShadowStatus::Interrupted, "{:?}", rows[0]);
+    let ended = chrono::DateTime::parse_from_rfc3339(rows[0].finished_at.as_deref().unwrap())
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    assert!(ended <= run.finished_at.unwrap(), "{:?} {run:?}", rows[0]);
+}
+
+fn timed_out(run: &WorkflowRun) {
+    assert_eq!(
+        run.status,
+        RunStatus::StoppedByGuard,
+        "{:?}",
+        run.step_results
+    );
+    let last = run.step_results.last().unwrap();
+    assert_eq!(
+        last.step_name, "__guard_timeout__",
+        "{:?}",
+        run.step_results
+    );
+}
+
+/// KT-2197 — the wait before a step that publishes a step's shadows keeps to
+/// the run's time limit: past it, the shadows stop and nothing is published.
+#[tokio::test]
+async fn the_time_limit_reached_before_a_publication_stops_the_run_and_its_shadows() {
+    let mut fx = fixture("proj-shadow-limit-publish", scripted("quick")).await;
+    let mut wf = limited_run_with_a_slow_shadow(&mut fx);
+    wf.steps[2].prompt_template = "Summary of: {{steps.review.shadows}}".into();
+    let started = std::time::Instant::now();
+    let run = fx.run(&wf, "run-limit-publish").await;
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    timed_out(&run);
+    assert!(
+        !prompts_of(&fx.main_prompts)
+            .iter()
+            .any(|prompt| prompt.contains("Summary of:")),
+        "the publication ran past the limit"
+    );
+    assert_stopped_before_the_run_ended(&fx, &run).await;
+}
+
+/// KT-2197 — the wait at the end of a run keeps to its time limit: past it,
+/// the run is timed out and its shadows are stopped before it ends.
+#[tokio::test]
+async fn the_time_limit_reached_while_the_run_waits_for_its_shadows_times_it_out() {
+    let mut fx = fixture("proj-shadow-limit-end", scripted("quick")).await;
+    let wf = limited_run_with_a_slow_shadow(&mut fx);
+    let started = std::time::Instant::now();
+    let run = fx.run(&wf, "run-limit-end").await;
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    timed_out(&run);
+    let summary = run
+        .step_results
+        .iter()
+        .find(|result| result.step_name == "summary")
+        .unwrap();
+    assert_eq!(summary.status, RunStatus::Success, "{summary:?}");
+    assert_stopped_before_the_run_ended(&fx, &run).await;
+}
+
 /// KT-2489 — an item's run ends after its shadows: the next item of a foreach,
 /// which may move the shared workspace, never starts while one still reads it.
 #[test]

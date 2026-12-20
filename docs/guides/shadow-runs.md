@@ -125,8 +125,9 @@ does not wait for the shadow. Each shadow runs in the background, one task per
 shadow, and a crash in it is recorded on its own row. The run itself ends, and
 its worktree is cleaned up, only once its shadows have ended (KT-2197,
 KT-2489): no shadow outlives its run, and none reads a tree that the next run
-or the next item of a foreach has moved. A stopped run stops its shadows at
-once; a guard stop stops them too.
+or the next item of a foreach has moved. The run waits for them within its own
+time limit; past it, the shadows are stopped and the run ends timed out. A
+stopped run, a guard stop, an error or a Gate reject stops them at once.
 [src: file: backend/src/workflows/shadow.rs:562#run_step_shadows]
 
 - the **time budget** is enforced: the shadow is stopped (status *time limit
@@ -390,9 +391,10 @@ and the identical one beside the step's own agent.
 - **It is final when the next step renders.** The merge runs inside the
   shadowed step, so the step after it waits for the merge, up to its timeout. A
   step that reads the summary first waits until the run's shadows have ended
-  (each within its time budget) and reads them as they ended: a published
-  summary never keeps `running` a shadow that has ended. A run resumed after a
-  Gate rebuilds it from what was stored.
+  and reads them as they ended: a published summary never keeps `running` a
+  shadow that has ended. If the run's time limit comes first, that step never
+  runs and the run ends timed out. A run resumed after a Gate rebuilds it from
+  what was stored.
   [src: file: backend/src/workflows/shadow_summary.rs:366-367#restore]
 - **No output, prompt or secret is in it**: the identity (agent, model,
   transport), the status, the measures and the merge's counts only. The outputs
