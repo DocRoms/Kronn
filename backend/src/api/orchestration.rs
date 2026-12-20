@@ -28367,6 +28367,95 @@ pub mod tests {
             }
         }
     }
+
+    // KT-2552 — each boot flipped an Escalated execution to Interrupted and back,
+    // journaling four rows and moving its updated_at to the boot date.
+    #[tokio::test]
+    async fn a_boot_leaves_an_escalated_execution_untouched() {
+        use crate::models::{LaunchSingleTaskInput, OrchestrationActor, PlanningActorKind};
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let id = db
+            .with_conn(|conn| {
+                let at = "2026-01-01T00:00:00Z";
+                conn.execute(
+                    "INSERT INTO discussions (id, title, created_at, updated_at)
+                     VALUES ('d-gate', 'Room', ?1, ?1)",
+                    [at],
+                )?;
+                conn.execute(
+                    "INSERT INTO planning_tasks (id, task_number, title, created_at, updated_at)
+                     VALUES ('t-gate', 1, 'Task', ?1, ?1)",
+                    [at],
+                )?;
+                let actor = OrchestrationActor {
+                    kind: PlanningActorKind::Backend,
+                    id: Some("test".into()),
+                    session_id: None,
+                    source_message_id: None,
+                    token_declared: false,
+                };
+                let input = LaunchSingleTaskInput::new("t-gate", "d-gate");
+                let id = crate::db::orchestration::launch_single_task(conn, &input, &actor)?
+                    .execution
+                    .id;
+                for status in [
+                    TaskExecutionStatus::Provisioning,
+                    TaskExecutionStatus::Working,
+                    TaskExecutionStatus::Escalated,
+                ] {
+                    crate::db::orchestration::transition_execution(
+                        conn,
+                        &id,
+                        status,
+                        &actor,
+                        serde_json::json!({}),
+                    )?;
+                }
+                conn.execute(
+                    "UPDATE task_executions SET updated_at = ?2 WHERE id = ?1",
+                    [&id, at],
+                )?;
+                Ok(id)
+            })
+            .await
+            .unwrap();
+        let journal = || {
+            let id = id.clone();
+            db.with_conn(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT status, updated_at,
+                        (SELECT COUNT(*) FROM task_execution_events WHERE task_execution_id = ?1),
+                        (SELECT COUNT(*) FROM orchestration_reconciliation_events
+                         WHERE subject_id = ?1)
+                     FROM task_executions WHERE id = ?1",
+                    [&id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, i64>(3)?,
+                        ))
+                    },
+                )?)
+            })
+        };
+        let before = journal().await.unwrap();
+        let state = AppState::new_defaults(
+            Arc::new(tokio::sync::RwLock::new(
+                crate::core::config::default_config(),
+            )),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+
+        let report = reconcile_at_boot_with_agents(&state, &[AgentType::ClaudeCode]).await;
+
+        assert_eq!(before.0, "Escalated");
+        assert_eq!(journal().await.unwrap(), before);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.interrupted, 0);
+    }
 }
 
 #[cfg(all(test, feature = "full-tests"))]
