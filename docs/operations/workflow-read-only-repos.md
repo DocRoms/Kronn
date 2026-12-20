@@ -5,7 +5,7 @@ repository paths. The wizard exposes one path per line in the step's advanced
 settings. An empty or absent list retains the existing launch policy. This is
 an explicit per-step declaration; listing a companion project in documentation
 does not automatically grant access.
-[src: file: backend/src/models/workflows.rs:1300-1304#read_only_repos]
+[src: file: backend/src/models/workflows.rs:1322-1326#read_only_repos]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4903-4906#read_only_repos]
 
 ```json

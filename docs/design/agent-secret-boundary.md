@@ -576,7 +576,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     list (same name, same lines). The tick of a waiting step, a re-approve
     after a revoke, a rename or copy, a move to the other list, a changed line
     and the replacement of a level's mark (round 15) all give one
-    [src: file: backend/src/api/workflows.rs:4179-4188#approval_needs_proof]. It
+    [src: file: backend/src/api/workflows.rs:4707-4716#approval_needs_proof]. It
     holds through `PUT /api/workflows/{id}`, the step PATCH, `POST
     /api/workflows` and the wizard's `POST /api/workflows/bundle/human` alike
     (all conditional routes)
@@ -588,7 +588,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     with run values waits for an approval that asks for the proof. A rename
     or a move to the other list leaves the agent's lines the agent's: an unchanged line is matched by its
     identity in any stored step of either list, not only by the step's name
-    [src: file: backend/src/api/workflows.rs:4244-4246#agent_line_in]. A save is
+    [src: file: backend/src/api/workflows.rs:4729-4731#agent_line_in]. A save is
     refused without the proof from any in-process caller too (an in-process
     create is one of Kronn's own templates, which carry no approval); at the
     write, the approvals are checked against the workflow as stored then, after
@@ -597,10 +597,10 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:4854#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:5436#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
-    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4255-4258#as_proof_refusal].
+    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4740-4743#as_proof_refusal].
     A runtime client no list knows is a residual, as an unlisted launcher is.
   - **Runtime channels** (KT-2295, owner decision of 8 December 2026). A
     client refused by name leaves the daemon itself reachable, so everything a

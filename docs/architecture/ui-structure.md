@@ -394,9 +394,9 @@ Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
 `[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2007#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4126#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4645#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:5074#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4125#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4644#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:5073#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader
@@ -705,8 +705,8 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:7357-7389#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:8522-8536#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:7886-7918#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:9068-9082#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1730-1766#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

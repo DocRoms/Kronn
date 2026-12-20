@@ -31,15 +31,15 @@ Each shadow has:
 - **an id and a label**: the id is a short slug (`qwen-local`, `v3.10.1`),
   unique in the step; the label is what the comparison shows; `enabled: false`
   keeps a shadow saved without running it;
-  [src: file: backend/src/models/workflows.rs:285-292#StepShadow]
+  [src: file: backend/src/models/workflows.rs:307-314#StepShadow]
 - **what it changes**, all optional, one level or several:
   - **an agent and a model** (`agent`): a local Ollama, a LiteLLM proxy or
     another hosted model, with its `model`, its `reasoning_effort` and, for a
     custom HTTP agent, its `connection_id`;
-    [src: file: backend/src/models/workflows.rs:223-227#ShadowAgent]
+    [src: file: backend/src/models/workflows.rs:245-249#ShadowAgent]
   - **a prompt**: another Quick Prompt (optionally a version of it) or a prompt
     written in the shadow;
-    [src: file: backend/src/models/workflows.rs:242-246#ShadowPrompt]
+    [src: file: backend/src/models/workflows.rs:264-268#ShadowPrompt]
   - **skills**: `skills` swaps a skill by its base id (`custom-x` →
     `custom-x@3`), or drops it with an empty replacement, to measure what a
     skill brings; `quick_prompt_versions` loads a version of a Quick Prompt;
@@ -48,7 +48,7 @@ Each shadow has:
   (one run in N gets the shadow, to bound the cost);
   [src: file: backend/src/workflows/shadow.rs:460-462#is_sampled]
 - **a budget**: `max_tokens`, `max_duration_secs`, `max_cost_usd`.
-  [src: file: backend/src/models/workflows.rs:258-262#ShadowBudget]
+  [src: file: backend/src/models/workflows.rs:280-284#ShadowBudget]
 
 A shadow that changes nothing is **identical** to its step. It re-runs the same
 agent on the same input, to show how many different outputs that agent gives.
@@ -68,7 +68,7 @@ A comparison means something only if the step loads a known version.
 - **Quick Prompts.** An Agent step linked to a Quick Prompt has a version
   picker next to it (`quick_prompt_version`); unset, the step follows the
   latest version.
-  [src: file: backend/src/models/workflows.rs:958#quick_prompt_version]
+  [src: file: backend/src/models/workflows.rs:980#quick_prompt_version]
 
 ## Set up the shadows of a step
 
@@ -84,7 +84,7 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:3584#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/api/workflows.rs:4069#AGENT_SHADOW_REFUSAL]
 [src: file: backend/src/workflows/shadow.rs:1135-1137#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
@@ -100,7 +100,7 @@ local model. The budget caps it.
 Mark every step that posts, sends or writes outside Kronn (a message, a ticket,
 an API call) with **Acts outside Kronn**, under the step's advanced settings.
 That is the step's `external_effect` flag.
-[src: file: backend/src/models/workflows.rs:865#external_effect]
+[src: file: backend/src/models/workflows.rs:887#external_effect]
 
 A shadow never runs such a step, and never a Gate: saving refuses shadows on
 them, and one saved by hand is recorded as *skipped* instead of run. A later step
@@ -413,7 +413,7 @@ loads and the one each of its shadows tests.
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
 [src: file: backend/src/workflows/shadow.rs:1197#promote]
-[src: file: backend/src/api/workflows.rs:3505-3509#promote_shadow]
+[src: file: backend/src/api/workflows.rs:3990-3994#promote_shadow]
 
 ## From the workflow-level shadow
 
