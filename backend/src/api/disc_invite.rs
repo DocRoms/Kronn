@@ -7039,6 +7039,103 @@ mod tests {
         assert!(json.get("open_addressed").is_none());
     }
 
+    /// KT-2563 — `/meta` lists open turns only for a session live in THIS
+    /// room: an id active elsewhere, or one that left, gets none.
+    #[tokio::test]
+    async fn disc_meta_names_no_session_outside_this_room() {
+        let state = make_state_with_disc("d-owed-scope").await;
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO discussions (id, project_id, title, created_at, updated_at)
+                     VALUES ('d-elsewhere', 'p-test', 'Elsewhere', 'now', 'now')",
+                    [],
+                )?;
+                let elsewhere = crate::db::discussion_sessions::create_session(
+                    conn,
+                    "d-elsewhere",
+                    "Codex",
+                    Some("codex-elsewhere"),
+                    "peer",
+                )?;
+                let gone = crate::db::discussion_sessions::create_session(
+                    conn,
+                    "d-owed-scope",
+                    "ClaudeCode",
+                    Some("claude-gone"),
+                    "peer",
+                )?;
+                crate::db::discussion_sessions::mark_session_left(conn, gone)?;
+                let here = crate::db::discussion_sessions::create_session(
+                    conn,
+                    "d-owed-scope",
+                    "ClaudeCode",
+                    Some("claude-here"),
+                    "peer",
+                )?;
+                // Each session has a turn here, so a wrong match would list it.
+                for (sort, session) in [(1_i64, elsewhere), (2, gone), (3, here)] {
+                    let id = format!("m-{sort}");
+                    conn.execute(
+                        "INSERT INTO messages (id, discussion_id, role, content, agent_type,
+                             timestamp, sort_order)
+                         VALUES (?1, 'd-owed-scope', 'User', 'finding', NULL, 'now', ?2)",
+                        rusqlite::params![id, sort],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO message_targets
+                             (message_id, target_kind, agent_type, cli_session_id, position)
+                         VALUES (?1, 'cli', 'ClaudeCode', ?2, 0)",
+                        rusqlite::params![id, session],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let meta = |session_id: &str, agent_type: Option<&str>| {
+            crate::api::disc_introspection::disc_meta(
+                State(state.clone()),
+                Path("d-owed-scope".to_string()),
+                Query(crate::api::disc_introspection::DiscMetaQuery {
+                    session_id: Some(session_id.to_string()),
+                    agent_type: agent_type.map(str::to_string),
+                }),
+            )
+        };
+
+        for (session_id, agent_type) in [
+            ("codex-elsewhere", Some("Codex")),
+            ("codex-elsewhere", None),
+            ("claude-gone", Some("ClaudeCode")),
+            ("claude-gone", None),
+        ] {
+            let reply = meta(session_id, agent_type).await.0.data.unwrap();
+            assert!(
+                reply.open_addressed.is_none(),
+                "{session_id} ({agent_type:?}) is not live in this room"
+            );
+            let json = serde_json::to_value(&reply).unwrap();
+            assert!(json.get("open_addressed").is_none());
+        }
+
+        // Control: the same request shape answers for a session live here.
+        let here = meta("claude-here", Some("ClaudeCode"))
+            .await
+            .0
+            .data
+            .unwrap();
+        let ids: Vec<String> = here
+            .open_addressed
+            .expect("a live session of this room gets its open turns")
+            .items
+            .into_iter()
+            .map(|i| i.message_id)
+            .collect();
+        assert_eq!(ids, ["m-3"]);
+    }
+
     #[tokio::test]
     async fn open_turns_list_the_newest_and_count_them_all() {
         let state = make_state_with_disc("d-many").await;
