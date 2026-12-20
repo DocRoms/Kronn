@@ -26,8 +26,8 @@ Release notes for 0.9.3 and earlier are available in the
   workflows with one confirmation code. If the selection changes, nothing is
   approved or re-enabled (KT-2152).
 - Task workers: an execution shows where its build time went: the wait for
-  the build gate, compile and test time per validation, dependencies rebuilt
-  because the lane's target was stale, and the delay to its first test result
+  the build gate, compile and test time per validation, the dependencies
+  compiled or checked, and the delay to the first Kronn validation result
   (KT-1727, measurement).
 
 ### Changed
