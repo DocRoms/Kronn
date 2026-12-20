@@ -445,6 +445,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const advisoryLabel = (code: string) => {
     if (code === 'stack_conflict') return t('auditTimeline.docnotes.advisory.stack_conflict');
     if (code === 'unproven_resolution') return t('auditTimeline.docnotes.advisory.unproven_resolution');
+    if (code === 'template_page_kept') return t('auditTimeline.docnotes.advisory.template_page_kept');
     return code;
   };
   const cancelledRun = !auditActive && latestRun !== null && latestRun.cancelledAtStep !== null

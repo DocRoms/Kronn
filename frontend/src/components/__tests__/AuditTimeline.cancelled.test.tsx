@@ -203,6 +203,17 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
     expect(commands).toHaveTextContent('make ghost');
   });
 
+  it('KT-2473: a template page the refresh left as is is named with its reason', async () => {
+    const notes = JSON.stringify({
+      advisories: [{ code: 'template_page_kept', path: 'docs/project.md', message: 'its generated marker was removed' }],
+    });
+    mockTimeline({ status: 'Completed', documentary_notes: notes }, [step(1)]);
+    wrap(<AuditTimeline {...props()} />);
+    const advice = await screen.findByTestId('audit-timeline-documentary-advisories');
+    expect(advice).toHaveTextContent(fr['auditTimeline.docnotes.advisory.template_page_kept']);
+    expect(advice).toHaveTextContent('docs/project.md');
+  });
+
   it('KT-1389: a run whose only notes are advisories or commands still shows the block', async () => {
     mockTimeline({
       status: 'Completed',

@@ -149,19 +149,22 @@ pub fn companion_owner(within_root: &str) -> Option<&'static str> {
 }
 
 /// KT-2473 — the template pages a partial refresh step was asked to fill that
-/// still hold what the validation refuses, or `None` when each is settled.
+/// are not filled, or `None` when each is. Filled means read, non-empty and
+/// free of what the validation refuses: a missing or emptied page is not.
 pub fn unfilled_template_pages(project_path: &Path, pages: &[String]) -> Option<String> {
     let left: Vec<&str> = pages
         .iter()
         .filter(|page| {
-            read_text(project_path, &project_path.join(page.as_str()))
-                .is_ok_and(|content| crate::core::anti_halluc::contains_placeholder(&content))
+            !read_text(project_path, &project_path.join(page.as_str())).is_ok_and(|content| {
+                !content.trim().is_empty()
+                    && !crate::core::anti_halluc::contains_placeholder(&content)
+            })
         })
         .map(String::as_str)
         .collect();
     (!left.is_empty()).then(|| {
         format!(
-            "step left template page(s) unfilled: `{}`",
+            "step left template page(s) missing, empty or unfilled: `{}`",
             left.join("`, `")
         )
     })
@@ -192,9 +195,10 @@ pub fn template_pages_repair_feedback(project_path: &Path, pages: &[String]) -> 
     let reason = unfilled_template_pages(project_path, pages)?;
     Some(format!(
         "## Template pages — targeted correction required\n\n\
-         {reason}. Fill every `{{{{...}}}}` slot and `<!-- TODO: -->` line of these pages from \
-         the repository, or write `Not formalized — ask before assuming.` in its place. \
-         Correct these pages only; do not repeat the rest of the step.\n"
+         {reason}. Write each page in place, keeping its structure: fill every `{{{{...}}}}` \
+         slot and `<!-- TODO: -->` line from the repository, or write `Not formalized — ask \
+         before assuming.` in its place. Correct these pages only; do not repeat the rest of \
+         the step.\n"
     ))
 }
 
@@ -2569,5 +2573,30 @@ mod tests {
             std::fs::read_to_string(tmp.path().join("docs/inconsistencies-tech-debt.md")).unwrap(),
             written
         );
+    }
+
+    // KT-2473 — a page the step deleted or emptied is not a filled page.
+    #[test]
+    fn a_missing_or_empty_template_page_is_not_filled() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
+        let page = vec!["docs/environments.md".to_string()];
+        let write = |body: &str| std::fs::write(tmp.path().join(&page[0]), body).unwrap();
+        assert!(
+            unfilled_template_pages(tmp.path(), &page).is_some(),
+            "missing"
+        );
+        for body in [
+            "",
+            " \n\n",
+            "| {{ENV_1}} |\n",
+            "<!-- TODO: which hosts? -->\n",
+        ] {
+            write(body);
+            let reason = unfilled_template_pages(tmp.path(), &page).expect(body);
+            assert!(reason.contains("docs/environments.md"), "{reason}");
+        }
+        write("| prod | Not formalized — ask before assuming. |\n");
+        assert_eq!(unfilled_template_pages(tmp.path(), &page), None);
     }
 }
