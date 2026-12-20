@@ -166,13 +166,7 @@ pub fn placeholder_docs(project: &Path, template_docs: &Path) -> Vec<Placeholder
         }
         let within = within.to_string_lossy().replace('\\', "/");
         // Targets are relocated under the configured docs root, the run's own spelling.
-        let target = docs_root.path(&within);
-        let step = chain
-            .iter()
-            .position(|s| {
-                s.target_file == target && crate::api::audit::partial_selectable(s, &docs_root)
-            })
-            .map(|i| i + 1);
+        let step = crate::api::audit::template_page_step(&chain, &docs_root, &within);
         let path = dst
             .strip_prefix(project)
             .map(|p| p.to_string_lossy().replace('\\', "/"))

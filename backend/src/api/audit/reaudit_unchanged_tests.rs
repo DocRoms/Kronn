@@ -20,7 +20,8 @@ impl Drop for TemplatesEnv {
 /// count: the n-th one works on line n of `targets`, and `steps.log` records
 /// whether that prompt was the fill or the re-verification one. In `fill` mode
 /// it fills that target's placeholders, or appends a line when there is
-/// nothing to fill; in `noop` mode it changes nothing. In `reverify` mode it
+/// nothing to fill; in `noop` mode it changes nothing. In every mode it fills
+/// the template pages the prompt lists to fill (KT-2473). In `reverify` mode it
 /// does only what the prompt names: it drops the claims whose citation the
 /// documentary gate lists as stale, and it tries to rewrite a human-owned rule.
 /// A step whose number is listed in `fail` ends in a CLI error, its target
@@ -53,6 +54,12 @@ case "$prompt" in
       printf '%s\n' '{{"type":"result","subtype":"error_during_execution","is_error":true,"usage":{{"input_tokens":1,"output_tokens":1}}}}'
       exit 1
     fi
+    printf '%s\n' "$prompt" | sed -n '/^## TEMPLATE PAGES TO FILL/,/^For each page/s/^- `\([^`]*\)`$/\1/p' | while read -r page; do
+      p='{project}'/"$page"
+      sed -e '/TEMPLATE FILE/d' -e 's/<!-- Fill:[^>]*-->//g' \
+          -e 's/{{{{[A-Z0-9_]*}}}}/Not formalized - ask before assuming./g' "$p" > "$p.next"
+      mv "$p.next" "$p"
+    done
     if [ "$(cat '{state}/mode')" = reverify ]; then
       printf '%s\n' "$prompt" | sed -n 's/^- `\([^`]*\)`: citation path does not exist `\([^`]*\)`$/\1 [src: file: \2:/p' > '{state}/drop'
       printf '%s\n' "$prompt" | sed -n 's/^- `\([^`]*\)`: citation line `\([^`]*\)` is outside `\([^`]*\)`.*$/\1 [src: file: \3:\2]/p' >> '{state}/drop'

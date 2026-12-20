@@ -77,7 +77,7 @@ impl ValidationBlock {
             Self::RepoStepsToRecheck => "Some steps of the audit run in the repository are « à revérifier »: their files changed since the run — resume the audit to re-verify them before validating.".into(),
             Self::RepoTdOpen => super::run_state::RepoRefusal::TdOpen.message(),
             Self::NotFinished => "The validation discussion has not finished — the agent must end on KRONN:VALIDATION_COMPLETE, or every Critical and High tech-debt sheet must be settled, before the project can be marked validated.".into(),
-            Self::UnresolvedUnknowns => "Unresolved unknowns remain (`{{...}}` or `<!-- TODO: ... -->`) in Kronn-owned docs — a partial audit does not fill the pages a template update added: run a full audit, or fill them in and run the audit again.".into(),
+            Self::UnresolvedUnknowns => "Unresolved unknowns remain (`{{...}}` or `<!-- TODO: ... -->`) in Kronn-owned docs — fill them with the partial refresh the drift check offers for them, or by hand and run the audit again.".into(),
         }
     }
 }

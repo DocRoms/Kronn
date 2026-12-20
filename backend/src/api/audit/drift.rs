@@ -538,6 +538,7 @@ pub async fn run_partial_pipeline(
         }
     };
     let total_requested = requested_steps.len();
+    let project_repo_url = project.repo_url.clone();
     let audit_tracker = state.audit_tracker.clone();
     let guard_db = state.db.clone();
     let guard_tracker = state.audit_tracker.clone();
@@ -861,6 +862,22 @@ pub async fn run_partial_pipeline(
         } else {
             Default::default()
         };
+        // KT-2473 — the raw template pages a template update left: each one is
+        // filled by the step `template_page_step` gives it, besides its target.
+        let template_pages: Vec<PlaceholderDoc> = if revalidation.is_none() {
+            let path = project_path.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::api::projects::template_reinstall::placeholder_docs(
+                    &path,
+                    &crate::api::projects::template::resolve_templates_dir().join("docs"),
+                )
+            })
+            .await
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mut filled_pages: Vec<String> = Vec::new();
 
         for (progress_idx, &step) in requested_steps.iter().enumerate() {
             // KT-927 — a Stop between two steps. The partial pipeline had no
@@ -880,7 +897,7 @@ pub async fn run_partial_pipeline(
                         "mark_cancelled failed for {audit_run_id}: {e} — leaving the drop-guard armed"
                     ),
                 }
-                if super::revalidate::restore_validation_if_untouched(&project_path, validated_before.as_deref(), &target_snapshots, restore_reason) {
+                if filled_pages.is_empty() && super::revalidate::restore_validation_if_untouched(&project_path, validated_before.as_deref(), &target_snapshots, restore_reason) {
                     tracing::info!("Partial run stopped before rewriting anything: validation restored");
                 }
                 if let Ok(mut t) = audit_tracker.lock() {
@@ -913,6 +930,30 @@ pub async fn run_partial_pipeline(
             // Chained sub-audit steps (10..16) carry the relevance gate, same
             // as a full chained run — a partial re-run of a sub-audit that no
             // longer applies must still write its one-line "Not applicable".
+            // KT-2473 — this step's raw template pages; a companion has its own rule.
+            let mut step_pages: Vec<String> = template_pages
+                .iter()
+                .filter(|page| {
+                    page.step == Some(step)
+                        && page.path != analysis_step.target_file
+                        && docs_root
+                            .strip(&page.path)
+                            .is_some_and(|within| super::validation::companion_owner(within).is_none())
+                })
+                .map(|page| page.path.clone())
+                .collect();
+            // `project.md` is rendered from the briefing, as the Full audit does.
+            if let Some(at) = step_pages.iter().position(|page| docs_root.strip(page) == Some("project.md")) {
+                let report = super::project_doc::write_project_page(
+                    &state, &project_id_for_progress, &project_path,
+                    project_repo_url.as_deref(), briefing_notes.as_deref(),
+                ).await;
+                if report.written {
+                    filled_pages.push(step_pages.remove(at));
+                } else if let Some(error) = report.error {
+                    tracing::warn!("Partial audit: {} not rendered: {error}", step_pages[at]);
+                }
+            }
             let gate = super::gate_for_step(step, first_chained_step);
             let reverify = super::reverifies_target(&project_path, step, analysis_step);
             let mut full_prompt = super::dated_step_prompt(gate, &super::step_prompt_body(analysis_step, reverify), Utc::now(), &docs_root);
@@ -942,6 +983,7 @@ pub async fn run_partial_pipeline(
             }
             full_prompt.push_str(&super::decisions_context_block(&project_path, analysis_step, &adr_baseline.decisions, &docs_root));
             full_prompt.push_str(&super::briefing_rules::prompt_block(analysis_step.target_file, project_rules.as_ref()));
+            full_prompt.push_str(&super::validation::template_pages_block(&step_pages));
 
             // Rewrite-proof snapshot BEFORE the agent runs — compared as the
             // LAST gate after CLI/validator (and step-8/enforce gates when
@@ -1057,7 +1099,8 @@ pub async fn run_partial_pipeline(
             // document is filled: there is nothing to refresh, so the step is
             // verified `unchanged` without an agent (a second refresh right after a
             // successful one used to rewrite the document again, a Node service's glossary).
-            if fresh_sections.contains(&format!("{}#step{}", analysis_step.target_file, step))
+            if step_pages.is_empty()
+                && fresh_sections.contains(&format!("{}#step{}", analysis_step.target_file, step))
                 && super::step_guard::read_target(&project_path, analysis_step.target_file)
                     .ok()
                     .flatten()
@@ -1455,7 +1498,7 @@ pub async fn run_partial_pipeline(
                                 "mark_cancelled failed for {audit_run_id}: {e} — leaving the drop-guard armed"
                             ),
                         }
-                        if super::revalidate::restore_validation_if_untouched(&project_path, validated_before.as_deref(), &target_snapshots, restore_reason) {
+                        if filled_pages.is_empty() && super::revalidate::restore_validation_if_untouched(&project_path, validated_before.as_deref(), &target_snapshots, restore_reason) {
                             tracing::info!("Partial run stopped before rewriting anything: validation restored");
                         }
                         if let Ok(mut t) = audit_tracker.lock() {
@@ -1486,10 +1529,17 @@ pub async fn run_partial_pipeline(
                             tracing::info!("Partial audit step {step} ({file_label}): split merged coverage matrix rows");
                         }
                     }
-                    let (mut success, validation_warning) =
+                    let (mut success, mut validation_warning) =
                         super::validation::validate_step_output(
                             cli_success, &project_path, analysis_step.target_file,
                         );
+                    // KT-2473 — the template pages this step fills are held like its target.
+                    if success {
+                        if let Some(reason) = super::validation::unfilled_template_pages(&project_path, &step_pages) {
+                            success = false;
+                            validation_warning = Some(super::validation::StepValidationWarning { reason, repaired: false });
+                        }
+                    }
                     // KT-1357 — Full parity: a model that finished normally with an
                     // incomplete coverage matrix gets that exact failure back within
                     // the attempt budget (a Node service's revalidation lost step 8 to its
@@ -1501,7 +1551,10 @@ pub async fn run_partial_pipeline(
                         .map(|feedback| ("dimension_coverage", feedback))
                         .or_else(|| super::validation::companion_repair_feedback(
                             &project_path, analysis_step.target_file,
-                        ).map(|feedback| ("unfilled_companion", feedback)));
+                        ).map(|feedback| ("unfilled_companion", feedback)))
+                        .or_else(|| super::validation::template_pages_repair_feedback(
+                            &project_path, &step_pages,
+                        ).map(|feedback| ("unfilled_template_page", feedback)));
                         if let Some((reason, feedback)) = repair {
                             yield Event::default().event("step_retry").data(
                                 serde_json::json!({
@@ -1826,6 +1879,9 @@ pub async fn run_partial_pipeline(
                     } else {
                         "failed"
                     };
+                    if outcome != "failed" {
+                        filled_pages.append(&mut step_pages);
+                    }
 
                     let step_succeeded = success && outcome == "succeeded";
                     // KT-1211 — a step that failed never leaves an unmarked
@@ -2074,6 +2130,7 @@ pub async fn run_partial_pipeline(
         // Nothing rewritten: the docs are still the validated ones, whatever
         // the run's status, so the validation comes back before the commit.
         let validation_restored = succeeded_steps.is_empty()
+            && filled_pages.is_empty()
             && super::revalidate::restore_validation_if_untouched(&project_path, validated_before.as_deref(), &target_snapshots, restore_reason);
         if validation_restored {
             tracing::info!("Partial run rewrote nothing: validation restored");
@@ -2091,9 +2148,10 @@ pub async fn run_partial_pipeline(
         let refreshed_files: Vec<String> = succeeded_steps.iter()
             .map(|&n| chain[n - 1].target_file.to_string())
             .collect();
-        let scope_files: Vec<String> = done_steps.iter()
+        let mut scope_files: Vec<String> = done_steps.iter()
             .map(|&n| chain[n - 1].target_file.to_string())
             .collect();
+        scope_files.extend(filled_pages.iter().cloned());
         let run_td_ids: Vec<String> = {
             let pp = project_path.clone();
             let idx: Vec<String> = refreshed_files.iter()

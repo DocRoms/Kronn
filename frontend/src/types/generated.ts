@@ -8754,7 +8754,8 @@ export type PlaceholderDoc = {
  */
 path: string,
 /**
- * 1-based step for `partial-audit`; `None` when no audit step targets the file.
+ * 1-based step for `partial-audit` that fills the file: its target step, its
+ * companion's owner, else the docs entry's step (KT-2473); `None` when none can.
  */
 step: number | null, };
 
