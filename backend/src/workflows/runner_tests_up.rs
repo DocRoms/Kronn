@@ -4875,6 +4875,8 @@ async fn the_step_editor_reads_each_file_state() {
     );
 }
 
+#[path = "runner/tests/approval_denial_runs.rs"]
+mod approval_denial_runs;
 #[path = "runner/tests/gate_guard_runs.rs"]
 mod gate_guard_runs;
 #[path = "runner/tests/http_step_preflight_runs.rs"]

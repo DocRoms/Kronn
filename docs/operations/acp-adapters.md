@@ -334,9 +334,11 @@ project path never reuses that identifier.
   `_meta.kronn.refusal` (what, why, what the user can change). Vibe 2.26 does
   not read it: its model sees "User rejected the tool call". The broker also
   keeps each distinct refusal of the session (KT-2479): a workflow Agent step
-  lists them in its result as `Approval denied:` lines, and a step whose agent
-  answered nothing fails with `Agent returned no output` instead of passing an
-  empty output to the next step.
+  lists them in its stored result as `Approval denied:` lines, while later
+  steps (`steps.<name>.output`, `previous_step.output`, also after a resume)
+  read the agent's answer without them. A step whose agent answered nothing
+  fails with `Agent returned no output` instead of passing an empty output to
+  the next step.
   [src: file: backend/src/workflows/steps.rs:65-68#APPROVAL_DENIED_PREFIX]
   [src: file: backend/src/acp/permission_broker.rs:460-504#observe_session_update] [src: file: backend/src/acp/permission_broker.rs:517-534#bridge_tool_from_runtime_name] [src: file: backend/src/acp/permission_broker.rs:577-586#permission_response]
 
