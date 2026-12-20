@@ -34778,6 +34778,66 @@ async fn an_escalated_worker_resumes_on_exactly_one_live_dispatch() {
     }
 }
 
+/// KT-1708 (#1104) — the restart itself: one worker queued (its dispatch
+/// `Pending`, never claimed) and one running when Kronn restarts. With no
+/// resume, the boot brings each back `Working` on exactly one live dispatch.
+#[tokio::test]
+async fn a_restart_with_a_queued_and_a_running_worker_keeps_one_live_dispatch_each() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let (queued_task, parent_id, project_id) = seed(&db, repo.path()).await;
+    let running_task = db
+        .with_conn(move |conn| {
+            Ok(create_todo_task(conn, &project_id, "Autre tâche")
+                .summary
+                .reference)
+        })
+        .await
+        .unwrap();
+    let mut before = Vec::new();
+    for (task, key) in [(queued_task, "boot-queued"), (running_task, "boot-running")] {
+        before.push(
+            provision_single_task_execution(
+                &db,
+                ProvisionInput {
+                    task_reference: task,
+                    parent_discussion_id: parent_id.clone(),
+                    worker: native_worker(),
+                    base_rev: Some("main".into()),
+                    idempotency_key: Some(key.into()),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    let running = before[1].dispatch_job_id.clone().unwrap();
+    db.with_conn(move |conn| {
+        crate::db::agent_dispatch::claim(conn, &running)?.context("the dispatch runs")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        dispatch_of(&db, before[0].dispatch_job_id.clone().unwrap())
+            .await
+            .status,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+
+    let report =
+        reconcile_at_boot_with_agents(&recovery_test_state(&db), &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+
+    for (execution, case) in before.iter().zip(["queued", "running"]) {
+        let after = exec_of(&db, &execution.id).await;
+        assert_eq!(after.status, TaskExecutionStatus::Working, "{case}");
+        let live = live_dispatches(&db, after.sub_discussion_id.as_deref().unwrap()).await;
+        assert_eq!(live.len(), 1, "{case}: {live:?}");
+        assert_eq!(after.dispatch_job_id.as_ref(), live.first(), "{case}");
+    }
+}
+
 /// An escalated worker whose dispatch ended twice in a row without a
 /// delivery, the second time on `reason`.
 async fn escalated_after_two_undelivered_ends(
