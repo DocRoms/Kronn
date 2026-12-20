@@ -681,6 +681,7 @@ mod tests {
                         attempts,
                         selected_attempt: None,
                         fallbacks: Vec::new(),
+                        output_notices: None,
                     },
                 })
             })

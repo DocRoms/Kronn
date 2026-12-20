@@ -155,6 +155,11 @@ async fn a_refused_tool_call_shows_in_the_step_result() {
     })
     .await;
     assert_eq!(answered.status, RunStatus::Success, "{}", answered.output);
+    // What Kronn added is recorded, so later steps read the agent's answer alone.
+    assert_eq!(
+        answered.answer(),
+        "REFUS Tool execution denied by approval callback"
+    );
     assert!(
         answered
             .output
@@ -168,23 +173,4 @@ async fn a_refused_tool_call_shows_in_the_step_result() {
         "{}",
         answered.output
     );
-}
-
-#[test]
-fn later_steps_read_the_answer_without_the_runtime_notices() {
-    let denied = format!("{APPROVAL_DENIED_PREFIX} {REFUSED}");
-    let fallback = "[structured-output fallback: Ollama rejected constrained JSON]";
-    for (notices, answer) in [
-        (vec![denied.clone()], "{\"pr\": 42}"),
-        (vec![fallback.to_string(), denied.clone()], "{\"pr\": 42}"),
-        (vec![denied.clone()], "\nstarts with a blank line"),
-    ] {
-        let stored = with_runtime_notices(answer.to_string(), &notices);
-        assert!(stored.starts_with(&notices[0]), "{stored}");
-        assert_eq!(without_runtime_notices(&stored), answer);
-    }
-    // An answer is never cut: no notice, or a notice line the answer itself goes on from.
-    for kept in ["{\"pr\": 42}", &format!("{denied}\nno blank line after it")] {
-        assert_eq!(without_runtime_notices(kept), kept);
-    }
 }

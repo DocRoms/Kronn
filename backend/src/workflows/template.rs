@@ -310,8 +310,6 @@ impl TemplateContext {
     }
 
     pub fn set_step_output(&mut self, step_name: &str, output: &str) {
-        // KT-2479 — the notices Kronn put before an agent's answer stay in the run view.
-        let output = super::steps::without_runtime_notices(output);
         self.step_kinds.remove(step_name);
         self.previous_step_name = Some(step_name.to_string());
         self.values
@@ -1811,6 +1809,7 @@ mod tests {
             attempts: vec![launch],
             selected_attempt: Some(1),
             fallbacks: Vec::new(),
+            output_notices: None,
         };
         let mut serialized = serde_json::to_value(&provenance).unwrap();
         let restored: WorkflowAgentProvenance = serde_json::from_value(serialized.clone()).unwrap();
@@ -1844,6 +1843,7 @@ mod tests {
             ],
             selected_attempt: Some(2),
             fallbacks: Vec::new(),
+            output_notices: None,
         };
         let mut ctx = TemplateContext::new();
         ctx.set_step_provenance("advise", Some(&provenance));
@@ -1873,6 +1873,7 @@ mod tests {
             attempts: vec![failed],
             selected_attempt: None,
             fallbacks: Vec::new(),
+            output_notices: None,
         };
         let mut ctx = TemplateContext::new();
         ctx.set_step_provenance("draft", Some(&provenance));
@@ -1907,6 +1908,7 @@ mod tests {
             attempts: vec![attempt(1, Role::Initial, AgentType::Codex, Some("gpt-x"))],
             selected_attempt: Some(1),
             fallbacks: Vec::new(),
+            output_notices: None,
         };
         for later in [None, Some(WorkflowAgentProvenance::default())] {
             let mut ctx = TemplateContext::new();
@@ -1941,6 +1943,7 @@ mod tests {
                 attempts: vec![attempt(1, Role::Initial, AgentType::Ollama, Some("qwen"))],
                 selected_attempt: Some(1),
                 fallbacks: Vec::new(),
+                output_notices: None,
             }),
         );
         assert_eq!(ctx.resolve_value("steps.provenance.data.field").unwrap(), 7);

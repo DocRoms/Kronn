@@ -2480,6 +2480,11 @@ pub struct WorkflowAgentProvenance {
     /// KT-2124 — the configured attempts that did not serve the step, and why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallbacks: Vec<WorkflowAgentFallback>,
+    /// KT-2479 — the runtime notices Kronn put before the agent's answer in the
+    /// stored output, exactly: later steps read the output without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output_notices: Option<String>,
 }
 
 /// KT-2124 — one hop of a step off its configured agent. The notice used to
@@ -2793,6 +2798,18 @@ pub struct StepResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub output_preview: Option<String>,
+}
+
+impl StepResult {
+    /// What later steps read (KT-2479): the output without the notices Kronn
+    /// recorded putting before it, only while it still starts with them.
+    pub fn answer(&self) -> &str {
+        self.agent_provenance
+            .as_deref()
+            .and_then(|provenance| provenance.output_notices.as_deref())
+            .and_then(|prefix| self.output.strip_prefix(prefix))
+            .unwrap_or(&self.output)
+    }
 }
 
 /// The heaviest step output of a run: its size and its step's name.

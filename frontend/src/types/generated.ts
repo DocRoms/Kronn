@@ -15200,7 +15200,12 @@ selected_attempt: number | null,
 /**
  * KT-2124 — the configured attempts that did not serve the step, and why.
  */
-fallbacks?: Array<WorkflowAgentFallback>, };
+fallbacks?: Array<WorkflowAgentFallback>,
+/**
+ * KT-2479 — the runtime notices Kronn put before the agent's answer in the
+ * stored output, exactly: later steps read the output without them.
+ */
+output_notices?: string, };
 
 /**
  * One known refusal, with where it is and what lifts it.
