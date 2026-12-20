@@ -187,6 +187,31 @@
 
 @media (pointer: coarse) {
   .ui-thread-card-disclosure {
+    --ui-thread-card-disclosure-h: var(--kr-control-h-touch);
     min-height: var(--kr-control-h-touch);
+  }
+}
+
+/* KT-2520 — on a phone the folded line takes a second line before its
+   ellipsis. Its first line keeps the one-line position, and the head lines
+   up on first baselines, so the badge and the chevron stay level with it. */
+@media (max-width: 639px) {
+  .ui-thread-card[data-expanded] .ui-thread-card-head {
+    align-items: baseline;
+  }
+
+  .ui-thread-card-disclosure {
+    align-items: flex-start;
+    padding-block: calc((var(--ui-thread-card-disclosure-h, var(--kr-control-h-sm)) - var(--kr-space-4)) / 2);
+  }
+
+  .ui-thread-card-summary {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    line-height: var(--kr-space-4);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 }
