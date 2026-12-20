@@ -6,5 +6,7 @@
   gap: var(--kr-sp-2);
   margin-top: var(--kr-sp-2);
 }
-.orch-decision-error { flex-basis: 100%; margin: 0; color: var(--kr-error); font-size: var(--kr-fs-xs); }
+/* KT-2502 — the bar sits on the orchestrator bubble's violet tint, where one
+   theme's error red fell just under 4.5:1: a touch of the text colour lifts it. */
+.orch-decision-error { flex-basis: 100%; margin: 0; color: color-mix(in srgb, var(--kr-error) 85%, var(--kr-text-primary)); font-size: var(--kr-fs-xs); }
 .orch-decision-note { margin: var(--kr-sp-2) 0 0; color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
