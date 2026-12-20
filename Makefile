@@ -562,7 +562,7 @@ help:
 	@echo "  make bump V=x.y.z  Bump version everywhere"
 	@echo "  make check-version  Verify release version consistency"
 	@echo "  make check-diff     Whitespace/conflict markers in the branch diff"
-	@echo "  make docs-reanchor [BASE=<rev>]  Re-anchor moved doc citations, then check them all"
+	@echo "  make docs-reanchor [BASE=<rev>]  Re-anchor moved doc citations (idempotent), then check them all"
 	@echo "  make desktop        Build desktop app (current platform)"
 	@echo "  make desktop-dev    Run desktop app (dev mode)"
 	@echo "  make desktop-target T=<triple>  Cross-compile desktop app"
@@ -629,6 +629,9 @@ check-diff:
 ## then a safe line map through `git diff -U0 BASE HEAD`. In a pull-request CI
 ## checkout BASE is its base parent; locally it defaults to the merge-base with
 ## origin/HEAD (then origin/main or origin/master, then a local main or master).
+## Each citation is mapped from the newest commit after BASE where its range
+## still held its #symbol (where it was last anchored), so a second run, or a
+## stale BASE kept from the first, never moves a citation twice.
 ## During an unfinished merge (`git merge --no-commit <target>`) both sides of
 ## the merge are the evidence and no BASE is needed. With no base at all it still
 ## re-points the unique-symbol citations instead of refusing to run (a worker

@@ -643,7 +643,7 @@ fn reanchor_span(
     if let Some((path, Some(old), Some(anchor))) = file_citation_anchored(&failure.citation) {
         let mapped = match diff
             .as_mut()
-            .map(|mapper| mapper.span(Path::new(&path), old))
+            .map(|mapper| mapper.anchored_span(Path::new(&path), old, &anchor))
             .transpose()
         {
             Ok(mapped) => mapped.flatten(),
@@ -1776,6 +1776,220 @@ mod tests {
             "{}{}",
             run.notes,
             run.verdict.failure_message()
+        );
+    }
+
+    // KT-2565: a second run must start from where the first anchored, not from
+    // the release base. The second `target` is cited, so only the diff settles it.
+    fn target_source(top: usize, mid: usize) -> String {
+        let mut text = String::new();
+        for i in 0..top {
+            text.push_str(&format!("let top_{i} = {i};\n"));
+        }
+        text.push_str("fn target() {}\n\nfn helper() {}\n");
+        for i in 0..mid {
+            text.push_str(&format!("let mid_{i} = {i};\n"));
+        }
+        text.push_str("fn target() {\n    let first = 1;\n    let second = 2;\n}\n");
+        text
+    }
+
+    const MSG_ENV: [&str; 4] = [
+        "-c",
+        "user.name=Kronn Test",
+        "-c",
+        "user.email=kronn@example.invalid",
+    ];
+
+    fn git_as_test(root: &Path, args: &[&str]) {
+        let mut all = MSG_ENV.to_vec();
+        all.extend_from_slice(args);
+        git(root, &all);
+    }
+
+    fn rev(root: &Path, name: &str) -> String {
+        let out = Command::new("git")
+            .args(["rev-parse", name])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn write_source(root: &Path, top: usize, mid: usize) {
+        std::fs::write(root.join("src/m.rs"), target_source(top, mid)).unwrap();
+    }
+
+    /// Re-anchors `docs` (space-separated) against `base` and commits the docs.
+    fn anchor_docs(root: &Path, docs: &str, base: &str) -> String {
+        let run = run_gate(
+            root,
+            &[
+                (REANCHOR_ENV, docs.into()),
+                (REANCHOR_BASE_ENV, base.into()),
+            ],
+        )
+        .unwrap();
+        let paths: Vec<&str> = if docs == "all" {
+            vec!["docs"]
+        } else {
+            docs.split(' ').collect()
+        };
+        let mut add = vec!["add", "--"];
+        add.extend_from_slice(&paths);
+        git(root, &add);
+        let _ = Command::new("git")
+            .args(MSG_ENV)
+            .args(["commit", "-q", "-m", "anchor"])
+            .current_dir(root)
+            .output();
+        run.notes
+    }
+
+    fn cited(root: &Path, doc: &str) -> String {
+        std::fs::read_to_string(root.join(doc)).unwrap()
+    }
+
+    /// `docs/a.md` (and `b.md`) cite the second `target` at 4-7 on `main`.
+    fn anchored_repo() -> tempfile::TempDir {
+        let tmp = repo();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        write_source(root, 0, 0);
+        for doc in ["a", "b"] {
+            std::fs::write(
+                root.join(format!("docs/{doc}.md")),
+                "Target [src: file: src/m.rs:4-7#target].\n",
+            )
+            .unwrap();
+        }
+        git(root, &["init", "-b", "main"]);
+        git_commit(root, "baseline", &["src/m.rs", "docs/a.md", "docs/b.md"]);
+        git(root, &["switch", "-c", "feature"]);
+        tmp
+    }
+
+    #[test]
+    fn a_second_run_with_the_release_base_keeps_what_the_first_anchored_and_follows_the_next_move()
+    {
+        let tmp = anchored_repo();
+        let root = tmp.path();
+        write_source(root, 0, 60);
+        git_commit(root, "move 1", &["src/m.rs"]);
+        anchor_docs(root, "all", "main");
+        assert_eq!(
+            cited(root, "docs/a.md"),
+            "Target [src: file: src/m.rs:64-67#target].\n"
+        );
+
+        write_source(root, 10, 60);
+        git_commit(root, "move 2", &["src/m.rs"]);
+        let notes = anchor_docs(root, "all", "main");
+        assert_eq!(
+            cited(root, "docs/a.md"),
+            "Target [src: file: src/m.rs:74-77#target].\n"
+        );
+        assert_eq!(
+            cited(root, "docs/b.md"),
+            "Target [src: file: src/m.rs:74-77#target].\n"
+        );
+        assert!(notes.contains("2 rewritten"), "{notes}");
+
+        // Nothing moved since: the run writes nothing.
+        let notes = anchor_docs(root, "all", "main");
+        assert!(notes.contains("0 rewritten"), "{notes}");
+        assert_eq!(git_status(root), "");
+    }
+
+    fn git_status(root: &Path) -> String {
+        let out = Command::new("git")
+            .args(["status", "--porcelain", "--", "docs", "src/m.rs"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn a_run_limited_to_some_docs_leaves_the_others_to_their_own_coordinates() {
+        let tmp = anchored_repo();
+        let root = tmp.path();
+        write_source(root, 0, 60);
+        git_commit(root, "move 1", &["src/m.rs"]);
+        anchor_docs(root, "docs/a.md", "main");
+        assert_eq!(
+            cited(root, "docs/b.md"),
+            "Target [src: file: src/m.rs:4-7#target].\n"
+        );
+        write_source(root, 10, 60);
+        git_commit(root, "move 2", &["src/m.rs"]);
+
+        // b.md was never anchored: the base maps it. a.md anchored at move 1.
+        anchor_docs(root, "docs/b.md", "main");
+        assert_eq!(
+            cited(root, "docs/b.md"),
+            "Target [src: file: src/m.rs:74-77#target].\n"
+        );
+        assert_eq!(
+            cited(root, "docs/a.md"),
+            "Target [src: file: src/m.rs:64-67#target].\n"
+        );
+        anchor_docs(root, "docs/a.md", "main");
+        assert_eq!(
+            cited(root, "docs/a.md"),
+            "Target [src: file: src/m.rs:74-77#target].\n"
+        );
+    }
+
+    #[test]
+    fn a_run_after_a_merge_maps_from_the_last_anchor_not_the_merge_base() {
+        let tmp = anchored_repo();
+        let root = tmp.path();
+        write_source(root, 0, 60);
+        git_commit(root, "move 1", &["src/m.rs"]);
+        anchor_docs(root, "all", "main");
+        git(root, &["switch", "main"]);
+        write_source(root, 5, 0);
+        git_commit(root, "main moves", &["src/m.rs"]);
+        git(root, &["switch", "feature"]);
+        let base = rev(root, "main~1");
+        git_as_test(root, &["merge", "--no-edit", "main"]);
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/m.rs")).unwrap(),
+            target_source(5, 60)
+        );
+
+        anchor_docs(root, "all", &base);
+        assert_eq!(
+            cited(root, "docs/a.md"),
+            "Target [src: file: src/m.rs:69-72#target].\n"
+        );
+    }
+
+    #[test]
+    fn a_run_after_a_rebase_with_the_stale_base_moves_each_citation_once() {
+        let tmp = anchored_repo();
+        let root = tmp.path();
+        write_source(root, 0, 60);
+        git_commit(root, "move 1", &["src/m.rs"]);
+        git(root, &["switch", "main"]);
+        write_source(root, 20, 0);
+        git_commit(root, "main moves", &["src/m.rs"]);
+        let stale = rev(root, "feature~1");
+        git(root, &["switch", "feature"]);
+        git_as_test(root, &["rebase", "main"]);
+        anchor_docs(root, "all", &stale);
+        assert_eq!(
+            cited(root, "docs/a.md"),
+            "Target [src: file: src/m.rs:84-87#target].\n"
+        );
+
+        write_source(root, 35, 60);
+        git_commit(root, "move 2", &["src/m.rs"]);
+        anchor_docs(root, "all", &stale);
+        assert_eq!(
+            cited(root, "docs/a.md"),
+            "Target [src: file: src/m.rs:99-102#target].\n"
         );
     }
 }
