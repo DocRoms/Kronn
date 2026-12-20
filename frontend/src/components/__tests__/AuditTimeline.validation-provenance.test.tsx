@@ -81,6 +81,20 @@ describe('AuditTimeline — validation reason and provenance (KT-1122)', () => {
     expect(within(block).getByRole('button', { name: /Voir la discussion de validation/ })).toBeInTheDocument();
   });
 
+  it('names the docs whose placeholders the server would refuse (KT-2473)', async () => {
+    mockTimeline({
+      latest_validation: FINISHED, validation_block: 'unresolved_unknowns',
+      unresolved_unknowns: ['docs/environments.md', 'docs/project.md'],
+    });
+    wrap(<AuditTimeline {...props()} />);
+
+    const block = await screen.findByTestId('audit-timeline-validation-finished');
+    const reason = within(block).getByTestId('audit-timeline-validation-block');
+    expect(reason).toHaveTextContent('docs/environments.md, docs/project.md');
+    expect(reason).toHaveTextContent(/audit complet/);
+    expect(within(block).queryByRole('button', { name: /Valider l'audit/ })).toBeNull();
+  });
+
   it('says an instance without the run is read-only', async () => {
     mockTimeline({ validation_block: 'no_local_run' }, false);
     wrap(<AuditTimeline {...props()} />);

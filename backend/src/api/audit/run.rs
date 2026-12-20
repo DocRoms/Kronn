@@ -329,6 +329,8 @@ pub struct AuditTimelineData {
     /// Why the server would refuse a validation now (`None` = it accepts):
     /// the UI shows the reason instead of offering the action.
     pub validation_block: Option<super::validate::ValidationBlock>,
+    /// The docs behind an `unresolved_unknowns` block; empty otherwise.
+    pub unresolved_unknowns: Vec<String>,
     /// The audit run the repository describes (KT-1199): a colleague's run
     /// after a fetch or a rebase, read off the working tree at every call.
     pub repo: Option<super::run_state::RepoAuditRun>,
@@ -406,17 +408,18 @@ pub async fn audit_timeline(
                 }
                 _ => None,
             };
-            Ok((project, runs, steps, (latest_validation, state.blocked)))
+            Ok((project, runs, steps, (latest_validation, state)))
         })
         .await;
-    let (project, runs, steps, (latest_validation, validation_block)) = match result {
+    let (project, runs, steps, (latest_validation, local)) = match result {
         Ok((Some(project), runs, steps, latest)) => (project, runs, steps, latest),
         Ok((None, _, _, _)) => return Json(ApiResponse::err("Project not found")),
         Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
     };
     let latest_run = runs.first().cloned();
     let project_id = project.id.clone();
-    let (recorded, repo, validation_block, repo_can_validate) =
+    let fallback = (None, None, local.blocked, false, Vec::new());
+    let (recorded, repo, validation_block, repo_can_validate, unresolved_unknowns) =
         tokio::task::spawn_blocking(move || {
             let root = crate::core::scanner::resolve_host_path(&project.path);
             let recorded = crate::core::kronn_state::read(&root);
@@ -429,13 +432,21 @@ pub async fn audit_timeline(
                 latest_run.as_ref(),
                 audit_running,
             );
-            match from_repo {
-                Some(found) => (recorded, repo, found.blocked, found.can_validate),
-                None => (recorded, repo, validation_block, false),
-            }
+            let (mut verdict, is_repo) = match from_repo {
+                Some(found) => (found, true),
+                None => (local, false),
+            };
+            verdict.gate_unresolved_unknowns(&root);
+            (
+                recorded,
+                repo,
+                verdict.blocked,
+                is_repo && verdict.can_validate,
+                verdict.unresolved_unknowns,
+            )
         })
         .await
-        .unwrap_or((None, None, None, false));
+        .unwrap_or(fallback);
     let recorded = recorded.unwrap_or_default();
     let validated = recorded.validated_at.is_some();
     let recorded_validated_by = recorded.validated_by.filter(|_| validated);
@@ -450,6 +461,7 @@ pub async fn audit_timeline(
         latest_validation,
         lease_orphaned,
         validation_block,
+        unresolved_unknowns,
         repo,
         repo_can_validate,
     }))

@@ -4977,7 +4977,7 @@ export function DiscussionsPage({
                 if (banner.kind === 'blocked') {
                   return (
                     <Notice className="disc-cta-notice" tone="warning" testId="validation-blocked-banner">
-                      {banner.block ? t(`auditTimeline.validation.block.${banner.block}`) : t('audit.validationComplete')}
+                      {banner.block ? t(`auditTimeline.validation.block.${banner.block}`, banner.unresolved.join(', ')) : t('audit.validationComplete')}
                     </Notice>
                   );
                 }

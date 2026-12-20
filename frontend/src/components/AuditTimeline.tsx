@@ -284,6 +284,8 @@ export function AuditTimeline(props: AuditTimelineProps) {
   // KT-1122 — why the server would refuse a validation now (null = it accepts),
   // and who opened / validated it, as `.kronn.json` records them.
   const [validationBlock, setValidationBlock] = useState<ValidationBlock | null>(null);
+  // KT-2473 — the docs an `unresolved_unknowns` block names.
+  const [unresolvedUnknowns, setUnresolvedUnknowns] = useState<string[]>([]);
   const [validatedBy, setValidatedBy] = useState<string | null>(null);
   const [recordedStartedBy, setRecordedStartedBy] = useState<string | null>(null);
   const [recordedValidatedAt, setRecordedValidatedAt] = useState<string | null>(null);
@@ -354,6 +356,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
         id: ids[0] ?? null, rows: [...merged.values()], td: latestFull?.td_total ?? 0,
         recorded: data.recorded_audits, validation: data.latest_validation ?? null,
         block: data.validation_block ?? null,
+        unresolved: data.unresolved_unknowns ?? [],
         validatedBy: data.recorded_validated_by ?? null,
         startedBy: data.recorded_validation_started_by ?? null,
         validatedAt: data.recorded_validated_at ?? null,
@@ -370,17 +373,17 @@ export function AuditTimeline(props: AuditTimelineProps) {
       };
     };
     load()
-      .then(({ id, rows, td, recorded: entries, validation, block, validatedBy: by, startedBy, validatedAt, orphaned, latestStatus, latestFacts, repo, repoCanValidate: canValidate }) => {
+      .then(({ id, rows, td, recorded: entries, validation, block, unresolved, validatedBy: by, startedBy, validatedAt, orphaned, latestStatus, latestFacts, repo, repoCanValidate: canValidate }) => {
         if (alive) {
           setLatestRun(latestFacts);
           setRunId(id); setSteps(rows); setTdTotal(td); setRecorded(entries);
           setLinkedValidation(validation); setLeaseOrphaned(orphaned); setStepsLoaded(true); setLatestRunStatus(latestStatus);
-          setValidationBlock(block); setValidatedBy(by); setRecordedStartedBy(startedBy); setRecordedValidatedAt(validatedAt);
+          setValidationBlock(block); setUnresolvedUnknowns(unresolved); setValidatedBy(by); setRecordedStartedBy(startedBy); setRecordedValidatedAt(validatedAt);
           setRepoRun(repo); setRepoCanValidate(canValidate);
           setLoadFailed(false);
         }
       })
-      .catch(() => { if (alive) { setSteps([]); setRecorded([]); setLinkedValidation(null); setValidationBlock(null); setLatestRunStatus(null); setLatestRun(null); setRepoRun(null); setRepoCanValidate(false); setStepsLoaded(true); setLoadFailed(true); } });
+      .catch(() => { if (alive) { setSteps([]); setRecorded([]); setLinkedValidation(null); setValidationBlock(null); setUnresolvedUnknowns([]); setLatestRunStatus(null); setLatestRun(null); setRepoRun(null); setRepoCanValidate(false); setStepsLoaded(true); setLoadFailed(true); } });
     return () => { alive = false; };
   }, [projectId, resumable, refreshTrigger, auditActive, liveStep, reloadTick]);
 
@@ -1184,7 +1187,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   </button>
                 ) : validationBlock && repoRun.status === 'Completed' && !repoRun.validated_at ? (
                   <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-block">
-                    {t(`auditTimeline.validation.block.${validationBlock}`)}
+                    {t(`auditTimeline.validation.block.${validationBlock}`, unresolvedUnknowns.join(', '))}
                   </p>
                 ) : null}
               </div>
@@ -1215,7 +1218,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                 {validationBlock ? (
                   // The server would refuse: the reason, not a button that fails.
                   <p className="audit-tl-muted" data-testid="audit-timeline-validation-block">
-                    {t(`auditTimeline.validation.block.${validationBlock}`)}
+                    {t(`auditTimeline.validation.block.${validationBlock}`, unresolvedUnknowns.join(', '))}
                   </p>
                 ) : (
                   <button

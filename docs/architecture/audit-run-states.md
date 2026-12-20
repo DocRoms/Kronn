@@ -489,7 +489,11 @@ as human-validated evidence until its trust conditions hold again.
   [src: file: backend/src/db/audit_validation.rs:110-123#effective_completion]
 - **A reason, not a failing button.** The server states why a validation is not
   possible (`ValidationBlock`: no local run, audit running, run not completed,
-  no linked discussion, discussion missing, foreign discussion, not finished).
+  no linked discussion, discussion missing, foreign discussion, not finished,
+  unresolved unknowns). Once every other gate passes, both read paths also run
+  the POST's own placeholder check (KT-2473): a Kronn-owned doc still holding
+  a `{{SLOT}}` or a `<!-- TODO:` line blocks, and `unresolved_unknowns` names
+  it. A partial audit does not fill the pages a template update adds.
   The timeline and the discussion banners show it instead of the action. A
   validation discussion that is not the latest run's is flagged as superseded.
   [src: file: backend/src/api/audit/validate.rs:35-59#ValidationBlock]
