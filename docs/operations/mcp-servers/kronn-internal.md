@@ -1429,6 +1429,20 @@ the same turns again. The bridge only remembers, in memory, what a
 ride-along showed, so a turn rides along once.
 [src: file: backend/scripts/disc-introspection-mcp.py:7267-7271#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:11560-11568#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:13248-13256#SharedBridgeKeepsAddressedTurnsTests]
+
+Reading a turn does not settle it. `disc_meta` lists, as `open_addressed`,
+the turns addressed to this session that it has not closed: a turn stays
+open until a message of this session, on any channel, names it in
+`reply_to_message_id`. Read it before a status report. Answer each turn, or
+acknowledge one that needs no answer with a note,
+`disc_append({channel: "note", reply_to_message_id, content})`: a note
+addresses nobody back, so it opens no turn for the author. The list holds
+the newest ten, oldest first, with their `total`; each item gives the
+`message_id`, the author's role and provider and a 160-character excerpt,
+and `disc_get_message` reads the whole turn.
+[src: file: backend/src/api/disc_invite.rs:2163-2205#open_addressed_turns] [src: file: backend/src/api/disc_introspection.rs:324-332#DiscussionMetaReply]
+[src: file: backend/scripts/disc-introspection-mcp.py:4716-4723#open_addressed]
+[src: file: backend/src/api/disc_invite.rs:6910-6914#disc_meta_lists_the_turns_a_cli_has_not_closed]
 `withheld_by_routing` separately reports how many newer peer turns were omitted
 because they target another identity; their content stays private, but cursor
 movement is no longer silent or indistinguishable from transport loss.

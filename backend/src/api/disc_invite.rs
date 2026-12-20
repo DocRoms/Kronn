@@ -743,10 +743,14 @@ fn join_next_steps(
          `disc_wait_for_peer({{max_total_secs: 20}})` BEFORE starting the next \
          step. Use this bounded check while plan work or an execution needs \
          following; an unbounded wait would prevent returning to that work.\n\
-         b. Read `attention_required` on any tool result immediately. Reply \
+         b. Read `attention_required` on any tool result immediately; it is \
+         not a read, so your next wait delivers it again. Reply \
          only to turns addressed to your exact identity (or an untargeted \
          Agent question to the room); `awareness` is context, not your turn. \
-         Use the exact `reply_to_message_id` and CLI target. Report the result, \
+         Use the exact `reply_to_message_id` and CLI target. Before a status \
+         report, read `disc_meta`: an `open_addressed` turn stays open until a \
+         reply of yours names it in `reply_to_message_id` (a `note` reply \
+         acknowledges one that needs no answer). Report the result, \
          evidence, limits and next action in the parent room as well when \
          working in a delegated child; do not assume child-only updates are \
          visible to the human following the parent. Never invent a native \
@@ -1463,45 +1467,25 @@ pub async fn wait_for_peer(
     let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
     let exclude = q.exclude_agent_type;
     let session_id = q.session_id;
-    let caller_session_pk = if let (Some(agent_type), Some(caller_session_id)) =
-        (exclude.as_ref(), session_id.as_ref())
-    {
-        let agent = agent_type.clone();
-        let session = caller_session_id.clone();
-        let did = disc_id.clone();
-        state
-            .db
-            .with_read_conn(move |conn| {
-                Ok(
-                    crate::db::discussion_sessions::find_active_session(conn, &agent, &session)?
-                        .filter(|row| row.disc_id == did)
-                        .map(|row| (row.id, None)),
-                )
-            })
-            .await
-            .unwrap_or(None)
-    } else if let Some(caller_session_id) = session_id.as_ref() {
-        // KT-189 — a bridge whose provider is unresolved ("Unknown") omits
-        // exclude_agent_type but still identifies its durable session. It
-        // must get the modern wake/awareness contract, not the legacy
-        // wake-on-everything projection — and its presence (heartbeat,
-        // listening/reading/waiting states) must stay alive too, using the
-        // agent_type stored on its own session row.
-        let session = caller_session_id.clone();
-        let did = disc_id.clone();
-        state
-            .db
-            .with_read_conn(move |conn| {
-                Ok(
-                    crate::db::discussion_sessions::find_active_session_by_id(conn, &session)?
-                        .filter(|(_, session_disc, _)| *session_disc == did)
-                        .map(|(pk, _, agent_type)| (pk, Some(agent_type))),
-                )
-            })
-            .await
-            .unwrap_or(None)
-    } else {
-        None
+    // KT-189 — a bridge whose provider is unresolved ("Unknown") omits
+    // exclude_agent_type but still identifies its durable session. It must
+    // get the modern wake/awareness contract, not the legacy
+    // wake-on-everything projection — and its presence (heartbeat,
+    // listening/reading/waiting states) must stay alive too, using the
+    // agent_type stored on its own session row.
+    let caller_session_pk = match session_id.clone() {
+        Some(session) => {
+            let agent = exclude.clone();
+            let did = disc_id.clone();
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    caller_session_in_disc(conn, &did, agent.as_deref(), &session)
+                })
+                .await
+                .unwrap_or(None)
+        }
+        None => None,
     };
     let (caller_session_pk, resolved_agent_type) = match caller_session_pk {
         Some((pk, resolved)) => (Some(pk), resolved),
@@ -2129,6 +2113,144 @@ pub async fn wait_for_peer(
 
         sleep(Duration::from_millis(WAIT_POLL_INTERVAL_MS)).await;
     }
+}
+
+/// The live session a bridge names in this room: by provider and id, or by id
+/// alone with the provider stored on its row when the bridge has none.
+pub(crate) fn caller_session_in_disc(
+    conn: &rusqlite::Connection,
+    disc_id: &str,
+    agent_type: Option<&str>,
+    session_id: &str,
+) -> anyhow::Result<Option<(i64, Option<String>)>> {
+    Ok(match agent_type {
+        Some(agent_type) => {
+            crate::db::discussion_sessions::find_active_session(conn, agent_type, session_id)?
+                .filter(|row| row.disc_id == disc_id)
+                .map(|row| (row.id, None))
+        }
+        None => crate::db::discussion_sessions::find_active_session_by_id(conn, session_id)?
+            .filter(|(_, session_disc, _)| session_disc == disc_id)
+            .map(|(pk, _, agent_type)| (pk, Some(agent_type))),
+    })
+}
+
+/// How many open turns `disc_meta` lists; `total` counts them all.
+const OPEN_ADDRESSED_LIMIT: i64 = 10;
+/// Characters shown of each open turn; `disc_get_message` reads the rest.
+const OPEN_ADDRESSED_EXCERPT_CHARS: usize = 160;
+
+/// One turn a joined CLI session still owes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenAddressedItem {
+    pub message_id: String,
+    pub sort_order: i64,
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
+    pub timestamp: String,
+    pub excerpt: String,
+}
+
+/// The turns addressed to one session that it has not closed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenAddressed {
+    pub total: u32,
+    /// The newest [`OPEN_ADDRESSED_LIMIT`], oldest first.
+    pub items: Vec<OpenAddressedItem>,
+}
+
+/// KT-2563 — main-channel turns addressed to this session (the rule of
+/// [`addressed_to_session`]) that no message of its own, on any channel,
+/// names in `reply_to_message_id`. Delivery closes nothing: a sub-agent
+/// sharing the CLI's bridge may be the one that saw the turn.
+pub fn open_addressed_turns(
+    conn: &rusqlite::Connection,
+    disc_id: &str,
+    session_pk: i64,
+) -> anyhow::Result<OpenAddressed> {
+    let mut stmt = conn.prepare(
+        "WITH owed AS (
+             SELECT m.id, m.sort_order, m.role, m.agent_type, m.timestamp,
+                    substr(m.content, 1, ?3) AS excerpt
+               FROM messages m
+              WHERE m.discussion_id = ?1
+                AND m.channel = 'main'
+                AND m.id NOT IN (
+                    SELECT own.message_id FROM message_cli_authors own
+                     WHERE own.cli_session_id = ?2)
+                AND (
+                    EXISTS (
+                        SELECT 1 FROM message_targets mt
+                         WHERE mt.message_id = m.id
+                           AND mt.target_kind = 'cli'
+                           AND mt.cli_session_id = ?2)
+                    OR (
+                        NOT EXISTS (
+                            SELECT 1 FROM message_targets mt WHERE mt.message_id = m.id)
+                        AND m.target_agent IS NULL
+                        AND m.role = 'Agent'
+                        AND EXISTS (
+                            SELECT 1 FROM messages parent
+                              JOIN message_cli_authors pa ON pa.message_id = parent.id
+                             WHERE parent.id = m.reply_to_message_id
+                               AND parent.discussion_id = m.discussion_id
+                               AND pa.cli_session_id = ?2)))
+                AND m.id NOT IN (
+                    SELECT reply.reply_to_message_id
+                      FROM messages reply
+                      JOIN message_cli_authors closer ON closer.message_id = reply.id
+                     WHERE reply.discussion_id = ?1
+                       AND closer.cli_session_id = ?2
+                       AND reply.reply_to_message_id IS NOT NULL)
+         )
+         SELECT id, sort_order, role, agent_type, timestamp, excerpt,
+                (SELECT COUNT(*) FROM owed)
+           FROM owed
+          ORDER BY sort_order DESC
+          LIMIT ?4",
+    )?;
+    let mut total = 0_i64;
+    let mut items = stmt
+        .query_map(
+            rusqlite::params![
+                disc_id,
+                session_pk,
+                (OPEN_ADDRESSED_EXCERPT_CHARS + 1) as i64,
+                OPEN_ADDRESSED_LIMIT
+            ],
+            |row| {
+                let content: String = row.get(5)?;
+                let mut excerpt: String =
+                    content.chars().take(OPEN_ADDRESSED_EXCERPT_CHARS).collect();
+                if content.chars().count() > OPEN_ADDRESSED_EXCERPT_CHARS {
+                    excerpt.push('…');
+                }
+                Ok((
+                    OpenAddressedItem {
+                        message_id: row.get(0)?,
+                        sort_order: row.get(1)?,
+                        role: row.get(2)?,
+                        agent_type: row.get(3)?,
+                        timestamp: row.get(4)?,
+                        excerpt,
+                    },
+                    row.get::<_, i64>(6)?,
+                ))
+            },
+        )?
+        .map(|row| {
+            row.map(|(item, count)| {
+                total = count;
+                item
+            })
+        })
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    items.reverse();
+    Ok(OpenAddressed {
+        total: u32::try_from(total).unwrap_or(u32::MAX),
+        items,
+    })
 }
 
 /// Whether one room turn is addressed to this exact CLI session: its typed CLI
@@ -4132,9 +4254,10 @@ mod tests {
         let resp = crate::api::disc_introspection::disc_meta(
             State(state.clone()),
             Path("d-meta-pace".to_string()),
+            Query(Default::default()),
         )
         .await;
-        let meta = resp.0.data.expect("meta must succeed");
+        let meta = resp.0.data.expect("meta must succeed").meta;
         let pacing = meta.pacing.expect("meta carries pacing");
         assert_eq!(
             pacing.regime,
@@ -6784,6 +6907,179 @@ mod tests {
         assert_eq!(sibling.withheld_by_routing, 1);
     }
 
+    /// KT-2563 — a turn addressed to a CLI stays owed until a message of that
+    /// CLI names it in `reply_to_message_id`; a note closes it without
+    /// addressing anyone back, and delivery closes nothing.
+    #[tokio::test]
+    async fn disc_meta_lists_the_turns_a_cli_has_not_closed() {
+        let state = make_state_with_disc("d-owed").await;
+        let finding = format!("KT-2223: {}", "the guard is missing ".repeat(12));
+        state
+            .db
+            .with_conn(move |conn| {
+                let claude = crate::db::discussion_sessions::create_session(
+                    conn,
+                    "d-owed",
+                    "ClaudeCode",
+                    Some("claude-owed"),
+                    "peer",
+                )?;
+                let codex = crate::db::discussion_sessions::create_session(
+                    conn,
+                    "d-owed",
+                    "Codex",
+                    Some("codex-owed"),
+                    "peer",
+                )?;
+                let now = chrono::Utc::now().to_rfc3339();
+                let turn = |id: &str, sort: i64, author: i64, reply_to: Option<&str>| {
+                    let agent = if author == claude {
+                        "ClaudeCode"
+                    } else {
+                        "Codex"
+                    };
+                    conn.execute(
+                        "INSERT INTO messages (id, discussion_id, role, content, agent_type,
+                             timestamp, sort_order, reply_to_message_id)
+                         VALUES (?1, 'd-owed', 'Agent', ?1, ?2, ?3, ?4, ?5)",
+                        rusqlite::params![id, agent, now, sort, reply_to],
+                    )?;
+                    crate::db::discussions::set_message_cli_author(conn, id, author)
+                };
+                turn("c-delivery", 1, claude, None)?;
+                turn("x-open", 2, codex, None)?;
+                turn("x-answered", 3, codex, None)?;
+                turn("x-acked", 4, codex, None)?;
+                turn("c-answer", 5, claude, Some("x-answered"))?;
+                turn("c-ack", 6, claude, Some("x-acked"))?;
+                // KT-1201: an untargeted reply to the CLI's own turn.
+                turn("x-review", 7, codex, Some("c-delivery"))?;
+                turn("x-native", 8, codex, None)?;
+                turn("x-relayed", 9, codex, None)?;
+                turn("x-self", 10, codex, Some("x-relayed"))?;
+                for id in ["x-open", "x-answered", "x-acked", "x-relayed"] {
+                    conn.execute(
+                        "INSERT INTO message_targets
+                             (message_id, target_kind, agent_type, cli_session_id, position)
+                         VALUES (?1, 'cli', 'ClaudeCode', ?2, 0)",
+                        rusqlite::params![id, claude],
+                    )?;
+                }
+                // Addressed to the room's native agent, not to the joined CLI.
+                conn.execute(
+                    "INSERT INTO message_targets (message_id, target_kind, agent_type, position)
+                     VALUES ('x-native', 'agent', 'ClaudeCode', 0)",
+                    [],
+                )?;
+                conn.execute(
+                    "UPDATE messages SET channel = 'note' WHERE id = 'c-ack'",
+                    [],
+                )?;
+                conn.execute(
+                    "UPDATE messages SET content = ?1 WHERE id = 'x-open'",
+                    [finding],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let meta = |session_id: &str, agent_type: Option<&str>| {
+            crate::api::disc_introspection::disc_meta(
+                State(state.clone()),
+                Path("d-owed".to_string()),
+                Query(crate::api::disc_introspection::DiscMetaQuery {
+                    session_id: Some(session_id.to_string()),
+                    agent_type: agent_type.map(str::to_string),
+                }),
+            )
+        };
+
+        let claude = meta("claude-owed", Some("ClaudeCode"))
+            .await
+            .0
+            .data
+            .unwrap();
+        let owed = claude
+            .open_addressed
+            .expect("a named session gets its open turns");
+        let ids: Vec<&str> = owed.items.iter().map(|i| i.message_id.as_str()).collect();
+        assert_eq!(ids, ["x-open", "x-review", "x-relayed"]);
+        assert_eq!(owed.total, 3);
+        assert_eq!(owed.items[0].agent_type.as_deref(), Some("Codex"));
+        assert_eq!(
+            owed.items[0].excerpt.chars().count(),
+            OPEN_ADDRESSED_EXCERPT_CHARS + 1
+        );
+        assert!(owed.items[0].excerpt.ends_with('…'));
+        assert_eq!(owed.items[1].excerpt, "x-review");
+
+        // The answer is a turn owed to its author in return; the note is not.
+        let codex = meta("codex-owed", None).await.0.data.unwrap();
+        let ids: Vec<String> = codex
+            .open_addressed
+            .expect("an unnamed provider is resolved by its session id")
+            .items
+            .into_iter()
+            .map(|i| i.message_id)
+            .collect();
+        assert_eq!(ids, ["c-answer"]);
+
+        let ui = crate::api::disc_introspection::disc_meta(
+            State(state.clone()),
+            Path("d-owed".to_string()),
+            Query(Default::default()),
+        )
+        .await
+        .0
+        .data
+        .unwrap();
+        assert!(ui.open_addressed.is_none());
+        let json = serde_json::to_value(&ui).unwrap();
+        assert_eq!(json["id"], "d-owed", "the metadata stays flat for the UI");
+        assert!(json.get("open_addressed").is_none());
+    }
+
+    #[tokio::test]
+    async fn open_turns_list_the_newest_and_count_them_all() {
+        let state = make_state_with_disc("d-many").await;
+        let owed = state
+            .db
+            .with_conn(|conn| {
+                let claude = crate::db::discussion_sessions::create_session(
+                    conn,
+                    "d-many",
+                    "ClaudeCode",
+                    Some("claude-many"),
+                    "peer",
+                )?;
+                for sort in 1..=(OPEN_ADDRESSED_LIMIT + 2) {
+                    let id = format!("m-{sort}");
+                    conn.execute(
+                        "INSERT INTO messages (id, discussion_id, role, content, agent_type,
+                             timestamp, sort_order)
+                         VALUES (?1, 'd-many', 'Agent', 'finding', 'Codex', 'now', ?2)",
+                        rusqlite::params![id, sort],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO message_targets
+                             (message_id, target_kind, agent_type, cli_session_id, position)
+                         VALUES (?1, 'cli', 'ClaudeCode', ?2, 0)",
+                        rusqlite::params![id, claude],
+                    )?;
+                }
+                open_addressed_turns(conn, "d-many", claude)
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(i64::from(owed.total), OPEN_ADDRESSED_LIMIT + 2);
+        let ids: Vec<String> = owed.items.into_iter().map(|i| i.message_id).collect();
+        let newest: Vec<String> = (3..=OPEN_ADDRESSED_LIMIT + 2)
+            .map(|n| format!("m-{n}"))
+            .collect();
+        assert_eq!(ids, newest, "the newest, oldest first");
+    }
+
     #[test]
     fn an_explicit_target_elsewhere_wins_over_the_replied_author() {
         let elsewhere = [MessageTarget::cli(crate::models::AgentType::ClaudeCode, 1)];
@@ -8006,6 +8302,8 @@ mod tests {
             "Before each bounded step",
             "parent room",
             "attention_required",
+            "not a read",
+            "open_addressed",
             "awareness",
             "reply_to_message_id",
             "background",

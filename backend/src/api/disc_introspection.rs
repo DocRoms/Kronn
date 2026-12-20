@@ -312,11 +312,31 @@ pub struct SummarizeResponse {
     pub tokens_used: u64,
 }
 
+/// KT-2563 — a joined CLI names its session to learn the turns it still owes.
+#[derive(Debug, Default, Deserialize)]
+pub struct DiscMetaQuery {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub agent_type: Option<String>,
+}
+
+/// `GET /meta` as served: the metadata, plus the turns a named joined CLI
+/// still owes. The UI never names a session, so its type stays `DiscussionMeta`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscussionMetaReply {
+    #[serde(flatten)]
+    pub meta: DiscussionMeta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_addressed: Option<crate::api::disc_invite::OpenAddressed>,
+}
+
 /// `GET /api/discussions/{id}/meta`
 pub async fn disc_meta(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Json<ApiResponse<DiscussionMeta>> {
+    Query(q): Query<DiscMetaQuery>,
+) -> Json<ApiResponse<DiscussionMetaReply>> {
     let did = id.clone();
     let disc = match state
         .db
@@ -351,21 +371,51 @@ pub async fn disc_meta(
     // the authored clock (Copilot round 3: the two answers must not diverge
     // on a federated message stamped in the past).
     let pacing = crate::api::disc_invite::pacing_for_disc(&state, &id).await;
-    Json(ApiResponse::ok(DiscussionMeta {
-        poll_policy: PollBackoffPolicy::default(),
-        pacing: Some(pacing),
-        id: disc.id,
-        title: disc.title,
-        agent: disc.agent,
-        tier: disc.tier,
-        message_count: non_system_count,
-        tokens_used_total,
-        summary_strategy: disc.summary_strategy,
-        has_cached_summary: disc.summary_cache.is_some(),
-        summary_up_to_msg_idx: disc.summary_up_to_msg_idx,
-        msgs_since_last_summary,
-        language: disc.language,
-        project_id: disc.project_id,
+    let open_addressed = match q.session_id.filter(|session| !session.trim().is_empty()) {
+        Some(session) => {
+            let did = id.clone();
+            let agent = q.agent_type.filter(|agent| !agent.trim().is_empty());
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::api::disc_invite::caller_session_in_disc(
+                        conn,
+                        &did,
+                        agent.as_deref(),
+                        &session,
+                    )?
+                    .map(|(session_pk, _)| {
+                        crate::api::disc_invite::open_addressed_turns(conn, &did, session_pk)
+                    })
+                    .transpose()
+                })
+                .await
+                // Advisory: the metadata stays useful without it.
+                .unwrap_or_else(|error| {
+                    tracing::warn!(disc = %id, %error, "disc_meta: open addressed turns unavailable");
+                    None
+                })
+        }
+        None => None,
+    };
+    Json(ApiResponse::ok(DiscussionMetaReply {
+        meta: DiscussionMeta {
+            poll_policy: PollBackoffPolicy::default(),
+            pacing: Some(pacing),
+            id: disc.id,
+            title: disc.title,
+            agent: disc.agent,
+            tier: disc.tier,
+            message_count: non_system_count,
+            tokens_used_total,
+            summary_strategy: disc.summary_strategy,
+            has_cached_summary: disc.summary_cache.is_some(),
+            summary_up_to_msg_idx: disc.summary_up_to_msg_idx,
+            msgs_since_last_summary,
+            language: disc.language,
+            project_id: disc.project_id,
+        },
+        open_addressed,
     }))
 }
 

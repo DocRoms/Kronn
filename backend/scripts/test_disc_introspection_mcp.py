@@ -4723,7 +4723,7 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
         # could not SEE that both identities existed while writing. Refusing
         # afterwards helps; showing them beforehand is what prevents it.
         def http(method, path, body=None, **kwargs):
-            if path.endswith("/meta"):
+            if path.split("?", 1)[0].endswith("/meta"):
                 return {"success": True, "data": {"id": "d1", "agent": "ClaudeCode"}}
             if path.endswith("/participants"):
                 return {"success": True, "data": [
@@ -4749,7 +4749,7 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
         # Advisory field: metadata is what the caller came for. Never fail the
         # call a reader depends on for something that only enriches it.
         def http(method, path, body=None, **kwargs):
-            if path.endswith("/meta"):
+            if path.split("?", 1)[0].endswith("/meta"):
                 return {"success": True, "data": {"id": "d1", "agent": "ClaudeCode"}}
             raise RuntimeError("participants endpoint down")
         with mock.patch.object(self.mod, "_disc_id", return_value="d1"), \
@@ -4757,6 +4757,34 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
             meta = self.mod.call_disc_meta({})
         self.assertEqual(meta["agent"], "ClaudeCode")
         self.assertNotIn("addressable", meta)
+
+    def test_disc_meta_names_this_session_to_list_its_open_turns(self):
+        # KT-2563 — the turns still owed are this session's own, so the bridge
+        # names it; a provider it cannot name is left for the server to read.
+        owed = {"total": 1, "items": [{"message_id": "m-review", "sort_order": 11}]}
+        for agent_type, expected in (
+            ("ClaudeCode", {"session_id": ["sess-principal"], "agent_type": ["ClaudeCode"]}),
+            ("Unknown", {"session_id": ["sess-principal"]}),
+        ):
+            paths = []
+
+            def http(method, path, body=None, **kwargs):
+                paths.append(path)
+                if path.split("?", 1)[0].endswith("/meta"):
+                    return {"success": True, "data": {
+                        "id": "d1", "agent": "ClaudeCode", "open_addressed": owed,
+                    }}
+                return {"success": True, "data": []}
+
+            with self.subTest(agent_type=agent_type), \
+                 mock.patch.object(self.mod, "_disc_id", return_value="d1"), \
+                 mock.patch.object(self.mod, "_session_id_for_caller", return_value="sess-principal"), \
+                 mock.patch.object(self.mod, "_agent_type_for_session", return_value=agent_type), \
+                 mock.patch.object(self.mod, "_http", side_effect=http):
+                meta = self.mod.call_disc_meta({})
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(paths[0]).query)
+                self.assertEqual(query, expected)
+                self.assertEqual(meta["open_addressed"], owed)
 
     def test_disc_tools_name_the_right_tool_for_an_unexpected_argument(self):
         # KT-1158: Vibe called disc_meta({id}) for another discussion; the id
@@ -13373,8 +13401,8 @@ class JoinedRoomWorkProtocolTests(unittest.TestCase):
         self.assertIn("no actionable work or execution to follow", text)
         self.assertIn("task_exec_status", text)
         for term in (
-            "parent room", "attention_required", "awareness",
-            "reply_to_message_id", "background", "terminal result",
+            "parent room", "attention_required", "not a read", "open_addressed",
+            "awareness", "reply_to_message_id", "background", "terminal result",
             "DO NOT start another wait", "interruption",
             "not an instruction to leave", "durable read cursor",
         ):

@@ -217,9 +217,10 @@ TOOLS = [
     {
         "name": "disc_meta",
         "description": (
-            "Read room metadata before fetching context or mentioning peers. "
-            "`addressable` gives exact aliases and kinds (discussion_agent vs cli); "
-            "bare aliases in `ambiguous_aliases` are refused."
+            "Room metadata. Before a mention: `addressable` has exact aliases and kinds "
+            "(discussion_agent vs cli); bare aliases in `ambiguous_aliases` are refused. "
+            "Before a status: `open_addressed` lists turns to you that no reply of yours "
+            "(`reply_to_message_id`; a note acks) has closed."
         ),
         "inputSchema": {"type": "object", "properties": {}, "required": []},
     },
@@ -244,28 +245,15 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "idx": {
-                    "type": "integer",
-                    "description": "0-based index, or negative for from-end (-1=last)."
-                },
+                # The description carries the meaning of `idx`, `before` and
+                # `after`; repeating it here cost bytes on every session (KT-2563).
+                "idx": {"type": "integer"},
                 "message_id": {
                     "type": "string",
                     "description": "Copyable MSG-xxxxxxxx reference, raw ID prefix, or full message UUID."
                 },
-                "before": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 10,
-                    "default": 0,
-                    "description": "Number of preceding messages to return."
-                },
-                "after": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 10,
-                    "default": 0,
-                    "description": "Number of following messages to return."
-                }
+                "before": {"type": "integer", "minimum": 0, "maximum": 10, "default": 0},
+                "after": {"type": "integer", "minimum": 0, "maximum": 10, "default": 0}
             },
             # "exactly one of idx / message_id" was a top-level `oneOf`. The
             # OpenAI wire refuses that keyword and refuses the whole request
@@ -4725,7 +4713,14 @@ def call_disc_meta(args):
         "disc_load_other({disc_id}).",
     )
     disc_id = _disc_id()
-    meta = _unwrap(_http("GET", f"/api/discussions/{disc_id}/meta"))
+    # KT-2563 — naming this session adds `open_addressed`: the turns addressed
+    # to it that no message of its own has closed with `reply_to_message_id`.
+    params = {"session_id": _session_id_for_caller()}
+    agent_type = _agent_type_for_session()
+    if agent_type and agent_type != "Unknown":
+        params["agent_type"] = agent_type
+    query = "?" + urllib.parse.urlencode(params) if params["session_id"] else ""
+    meta = _unwrap(_http("GET", f"/api/discussions/{disc_id}/meta{query}"))
     if not isinstance(meta, dict):
         return meta
     try:
@@ -10332,6 +10327,8 @@ ROOM_WORK_PROTOCOL = (
     "wait delivers it again. `awareness` and "
     "`kronn_room.context` are context, not your turns. Answer addressed turns using the exact "
     "`reply_to_message_id` and CLI target, never a native fallback for an unreachable CLI. "
+    "Before a status report, read `disc_meta`: an `open_addressed` turn stays open until a "
+    "reply of yours names it in `reply_to_message_id` (a `note` reply acknowledges it). "
     "A wait moved to the background stays active until its terminal result: DO NOT start "
     "another wait or end on a summary meanwhile. Any other Kronn call is an interruption "
     "that ends it: handle it, then re-arm. A human gate pauses only its affected lot. "
