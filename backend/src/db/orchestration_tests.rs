@@ -4912,6 +4912,46 @@ fn connectionless_custom_worker_is_rejected_before_persistence() {
     assert_eq!(executions, 0, "the refused Custom launch must roll back");
 }
 
+/// KT-2537 — a campaign worker on an OpenRouter connection was refused as an
+/// « unknown external connection preset » where another Custom connection passes.
+#[test]
+fn an_open_router_worker_gets_the_verdict_of_any_custom_connection() {
+    let conn = setup();
+    seed_plan_task(&conn, "t-router", 1031, 0, "active");
+    let mut input = OrchestrationRunInput::single_task(DISC);
+    input.kind = OrchestrationRunKind::Campaign;
+    input.project_id = Some("p1".into());
+    input.target_branch = Some("main".into());
+    let run = create_orchestration_run(&conn, &input).unwrap();
+    let reasons = |id: &str, preset: &str| {
+        conn.execute(
+            "INSERT INTO external_api_connections \
+             (id, display_name, mention_alias, credential_slug, origin_preset) \
+             VALUES (?1, ?1, ?1, ?1, ?2)",
+            params![id, preset],
+        )
+        .unwrap();
+        let selection = CampaignWorkerSelection {
+            target: MessageTarget::discussion_agent(AgentType::Custom).with_connection(id),
+            model: None,
+            profile_id: None,
+        };
+        campaign_task_candidates(&conn, &run.id, Some(&selection))
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.task.id == "t-router")
+            .unwrap()
+            .reasons
+    };
+
+    let other = reasons("conn-other", "other");
+    assert_eq!(reasons("conn-router", "open_router"), other);
+    assert!(
+        other.iter().all(|reason| reason.code != "worker_policy"),
+        "{other:?}"
+    );
+}
+
 #[test]
 fn worker_identity_check_is_all_or_nothing_and_session_fk_is_restrict() {
     let conn = setup();
