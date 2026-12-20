@@ -14,14 +14,12 @@
  * Cheap + deterministic: we UNCHECK "launch agent now" (disc-first mode), so
  * NO CLI runs and NO tokens are spent — the linking happens before the
  * run-agent branch, so the fix is exercised either way. Real backend only
- * (create + upload + link + byte route), so it's CI-skipped like the other
- * real-backend specs; the hermetic render spec covers CI.
+ * (create + upload + link + byte route); the CI E2E job has one.
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { DashboardPage } from '../pages/DashboardPage';
 
 test.describe.configure({ timeout: 120_000, retries: 0 });
-test.skip(!!process.env.CI, 'real-backend spec — local-only (needs the live backend on :3140)');
 
 const TITLE = `Popup Attach E2E ${Date.now()}`;
 const PROMPT = 'tu vois cette image jointe au tout premier message ?';
