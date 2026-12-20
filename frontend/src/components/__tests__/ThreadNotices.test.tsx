@@ -107,6 +107,19 @@ describe('ThreadNotices — one slot', () => {
     expect(screen.getByRole('button', { name: 'audit.unauditedCtaLaunch' })).toBeInTheDocument();
   });
 
+  // KT-2501 — the long text took more height than the thread on a phone; the
+  // stylesheet shows this one line there instead.
+  it('gives the unaudited notice a one-line text for a phone, briefing or not', () => {
+    const { rerender } = render(<ThreadNotices unaudited={{ projectId: 'p-1', hasBriefing: false, onOpenProject: vi.fn() }} />);
+    const notice = screen.getByTestId('disc-unaudited-notice');
+    expect(notice).toHaveClass('thread-notice-unaudited');
+    expect(notice.querySelector('.thread-notice-unaudited-short')).toHaveTextContent(/^audit\.unauditedShort$/);
+    expect(notice.querySelector('.thread-notice-unaudited-full')).toHaveTextContent(/^audit\.unauditedWarning$/);
+    rerender(<ThreadNotices unaudited={{ projectId: 'p-1', hasBriefing: true, onOpenProject: vi.fn() }} />);
+    expect(screen.getByTestId('disc-unaudited-notice').querySelector('.thread-notice-unaudited-short'))
+      .toHaveTextContent(/^audit\.unauditedShortWithBriefing$/);
+  });
+
   it('closes the unaudited notice, and keeps it closed for that project only after a reload', () => {
     const unaudited = (projectId: string) => ({ projectId, hasBriefing: false, onOpenProject: vi.fn() });
     const { unmount } = render(<ThreadNotices discussionId="d-1" unaudited={unaudited('p-1')} />);

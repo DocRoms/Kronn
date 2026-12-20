@@ -2510,6 +2510,8 @@ const en: TranslationDict = {
   'audit.unauditedWarningWithBriefing': 'Briefing done, but the AI audit hasn\'t run yet. Launch it to generate the Kronn documentation (`docs/AGENTS.md` + structure) — the **cross-agent source of truth** read identically by Claude Code, Cursor, Vibe, Ollama and others. Prevents agent-to-agent drift and preserves project knowledge beyond any single session.',
   'audit.unauditedCtaBriefing': 'Brief the project',
   'audit.unauditedCtaLaunch': 'Launch AI audit',
+  'audit.unauditedShort': 'No validated AI audit yet.',
+  'audit.unauditedShortWithBriefing': 'Briefing done, AI audit not run yet.',
   'audit.auditInProgress': 'Audit in progress...',
   'audit.auditDoneResume': 'Audit complete! Validation is ready.',
 

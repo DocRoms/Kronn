@@ -16,6 +16,7 @@ function SlotItem({ notice }: { notice: RankedNotice }) {
       action={notice.action}
       onDismiss={notice.onDismiss}
       testId={notice.testId}
+      className={notice.className}
     >
       {notice.content}
     </Notice>

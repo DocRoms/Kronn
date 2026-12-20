@@ -24,6 +24,7 @@ export interface SlotNotice {
   action?: NoticeAction | NoticeAction[];
   onDismiss?: () => void;
   testId?: string;
+  className?: string;
 }
 
 export interface RankedNotice extends SlotNotice {
