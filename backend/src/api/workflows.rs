@@ -478,6 +478,16 @@ fn validate_required_fields_per_type(steps: &[WorkflowStep]) -> Result<(), Strin
     Ok(())
 }
 
+/// KT-1843 — a step's `directive_ids` name directives: another id (a skill's,
+/// a typo) loads nothing at run time, without a word. Ids `kept` from the saved
+/// workflow pass, so an edit elsewhere is not held by an older entry.
+fn known_step_directives(steps: &[WorkflowStep], kept: &[String]) -> Result<(), String> {
+    steps.iter().try_for_each(|step| {
+        crate::api::quick_prompts::known_directives(&step.directive_ids, kept)
+            .map_err(|e| format!("Step « {} »: {e}", step.name))
+    })
+}
+
 /// KT-1998 — the model ids of every step of a workflow, for a write path
 /// that does not run the full step checks (a bundle).
 pub fn validate_workflow_models(wf: &Workflow) -> Result<(), String> {
@@ -4340,6 +4350,11 @@ async fn create_written(
     if let Err(e) = validate_required_fields_per_type(&req.on_failure) {
         return Json(ApiResponse::err(e));
     }
+    if let Err(e) = known_step_directives(&req.steps, &[])
+        .and_then(|()| known_step_directives(&req.on_failure, &[]))
+    {
+        return Json(ApiResponse::err(e));
+    }
     let concurrency_key = crate::workflows::concurrency::normalize_key(req.concurrency_key);
     if let Err(e) = crate::workflows::concurrency::validate_key(
         concurrency_key.as_deref(),
@@ -5357,6 +5372,12 @@ async fn prepare_update(
         .as_ref()
         .unwrap_or(&existing.exec_allowlist);
     let stored_unsafe = kept_lines(&existing.steps, &existing.on_failure);
+    let kept_directives: Vec<String> = existing
+        .steps
+        .iter()
+        .chain(&existing.on_failure)
+        .flat_map(|step| step.directive_ids.iter().cloned())
+        .collect();
     let effective_project = match &req.project_id {
         Some(patch) => patch.clone(),
         None => existing.project_id.clone(),
@@ -5378,6 +5399,9 @@ async fn prepare_update(
         if let Err(e) = validate_required_fields_per_type(new_steps) {
             return Err(ApiResponse::err(e));
         }
+        if let Err(e) = known_step_directives(new_steps, &kept_directives) {
+            return Err(ApiResponse::err(e));
+        }
         // 2026-06-11 Phase 1 — SubWorkflow graph (cycle incl. self via `id`).
         if let Err(e) = validate_sub_workflow_graph_db(&state, &id, new_steps).await {
             return Err(ApiResponse::err(e));
@@ -5397,6 +5421,9 @@ async fn prepare_update(
             return Err(ApiResponse::err(e));
         }
         if let Err(e) = validate_required_fields_per_type(new_on_failure) {
+            return Err(ApiResponse::err(e));
+        }
+        if let Err(e) = known_step_directives(new_on_failure, &kept_directives) {
             return Err(ApiResponse::err(e));
         }
     }
@@ -5779,19 +5806,7 @@ pub fn workflow_dependency_ids<'a>(
                     dependencies.quick_prompts.insert(id.clone());
                 }
             }
-            if let Some(payload) = &step.json_data_payload {
-                crate::core::skill_bundle::ids_in_payload(
-                    payload,
-                    &mut dependencies.payload_skills,
-                );
-            }
-            if let Ok(value) = serde_json::to_value(step) {
-                let mut texts = Vec::new();
-                crate::workflows::refs::collect_texts(&value, &mut texts);
-                for text in texts {
-                    crate::core::skill_bundle::ids_in_text(text, &mut dependencies.payload_skills);
-                }
-            }
+            crate::core::skill_bundle::ids_named_in_step(step, &mut dependencies.payload_skills);
             if let Some(id) = step
                 .quick_prompt_id
                 .as_deref()
@@ -17340,6 +17355,25 @@ mod tests {
         // default in their template (`{{flag|default("off")}}` etc.).
         let obj = build_manual_trigger_obj(&provided(&[("flag", "")]), Utc::now());
         assert_eq!(obj.get("flag").and_then(|v| v.as_str()), Some(""));
+    }
+
+    /// KT-1843 — a step's `directive_ids` name directives; an id already saved
+    /// on the workflow is not held against an edit elsewhere.
+    #[test]
+    fn a_step_directive_ids_refuses_an_id_that_is_no_directive() {
+        let step = |ids: &[&str]| WorkflowStep {
+            name: "review".into(),
+            directive_ids: ids.iter().map(|id| id.to_string()).collect(),
+            ..WorkflowStep::default()
+        };
+        let error = known_step_directives(&[step(&["custom-a-skill-id"])], &[]).unwrap_err();
+        assert!(
+            error.contains("review") && error.contains("is not a directive"),
+            "{error}"
+        );
+        assert!(known_step_directives(&[step(&["token-saver"])], &[]).is_ok());
+        let kept = vec!["custom-deleted".to_string()];
+        assert!(known_step_directives(&[step(&["custom-deleted"])], &kept).is_ok());
     }
 
     #[test]

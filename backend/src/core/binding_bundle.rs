@@ -46,6 +46,15 @@ pub fn bundle_for(
     let steps = workflows
         .iter()
         .flat_map(|workflow| workflow.steps.iter().chain(&workflow.on_failure));
+    // KT-1843 — an id a script, a prompt or a payload only names travels too,
+    // when it is a custom directive or profile of this instance.
+    let mut named = BTreeSet::new();
+    for step in steps.clone() {
+        super::skill_bundle::ids_named_in_step(step, &mut named);
+    }
+    for prompt in quick_prompts {
+        super::skill_bundle::ids_in_text(&prompt.prompt_template, &mut named);
+    }
     let directive_ids = steps
         .clone()
         .flat_map(|step| &step.directive_ids)
@@ -54,11 +63,13 @@ pub fn bundle_for(
                 .iter()
                 .flat_map(|prompt| &prompt.directive_ids),
         )
-        .chain(quick_apis.iter().flat_map(|api| &api.directive_ids));
+        .chain(quick_apis.iter().flat_map(|api| &api.directive_ids))
+        .chain(&named);
     let profile_ids = steps
         .flat_map(|step| &step.profile_ids)
         .chain(quick_prompts.iter().flat_map(|prompt| &prompt.profile_ids))
-        .chain(quick_apis.iter().flat_map(|api| &api.profile_ids));
+        .chain(quick_apis.iter().flat_map(|api| &api.profile_ids))
+        .chain(&named);
     (
         bundle_directives(directive_ids),
         bundle_profiles(profile_ids),
@@ -954,6 +965,57 @@ mod tests {
         assert_eq!(
             found_profiles.into_iter().map(|p| p.id).collect::<Vec<_>>(),
             ["custom-api", "custom-prompt", "custom-step"]
+        );
+    }
+
+    /// KT-1843 — a custom directive or profile a step only names (a script, a
+    /// JsonData table) or a prompt writes travels; a prefix test carries nothing.
+    #[test]
+    #[serial]
+    fn an_id_a_script_a_table_or_a_prompt_only_names_travels_too() {
+        let _scratch = Scratch::new();
+        apply(
+            &[
+                directive("custom-tone", "Tone", "One."),
+                directive("custom-table", "Table", "Two."),
+                directive("custom-prefix-only", "Prefix only", "Three."),
+            ],
+            &[
+                profile("custom-lead", "Lead", "Four."),
+                profile("custom-pm", "Pm", "Five."),
+            ],
+        )
+        .unwrap();
+        let workflow: Workflow = serde_json::from_value(serde_json::json!({
+            "id": "wf-1", "name": "Review", "project_id": null,
+            "trigger": {"type": "Manual"}, "actions": [],
+            "safety": {"sandbox": false, "max_files": null, "max_lines": null,
+                       "require_approval": false},
+            "workspace_config": null, "concurrency_limit": null, "enabled": true,
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+            "steps": [
+                {"name": "script", "exec_command": "python3",
+                 "exec_args": ["-c", "DIRECTIVES = ['custom-tone']\nif x.startswith('custom-prefix'): pass"]},
+                {"name": "table", "json_data_payload": {"repo": ["custom-table", "custom-lead"]}}
+            ],
+            "on_failure": [],
+        }))
+        .unwrap();
+        let prompt: QuickPrompt = serde_json::from_value(serde_json::json!({
+            "id": "qp-1", "name": "Daily", "icon": "x",
+            "prompt_template": "Act as custom-pm.",
+            "variables": [], "agent": "ClaudeCode", "project_id": null,
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        let (directives, profiles) = bundle_for(&[&workflow], &[&prompt], &[]);
+        assert_eq!(
+            directives.into_iter().map(|d| d.id).collect::<Vec<_>>(),
+            ["custom-table", "custom-tone"]
+        );
+        assert_eq!(
+            profiles.into_iter().map(|p| p.id).collect::<Vec<_>>(),
+            ["custom-lead", "custom-pm"]
         );
     }
 

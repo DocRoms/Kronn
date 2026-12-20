@@ -563,6 +563,22 @@ pub fn ids_in_text(text: &str, out: &mut BTreeSet<String>) {
     }
 }
 
+/// Every custom id (`custom-x`, `custom-x@N`) a step only names: a JsonData
+/// value, or an id written in a script, a prompt or any other text of the step
+/// (KT-1843). The caller keeps those that name an existing object.
+pub fn ids_named_in_step(step: &crate::models::WorkflowStep, out: &mut BTreeSet<String>) {
+    if let Some(payload) = &step.json_data_payload {
+        ids_in_payload(payload, out);
+    }
+    if let Ok(value) = serde_json::to_value(step) {
+        let mut texts = Vec::new();
+        crate::workflows::refs::collect_texts(&value, &mut texts);
+        for text in texts {
+            ids_in_text(text, out);
+        }
+    }
+}
+
 /// [`remap_ids`] for the values of a JsonData `payload`: a value equal to a
 /// bundled skill id becomes the local id; keys and other values stay.
 pub fn remap_payload(payload: &mut serde_json::Value, remap: &HashMap<String, String>) {

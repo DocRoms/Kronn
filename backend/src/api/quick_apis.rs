@@ -67,6 +67,9 @@ pub async fn create_as(
     if let Err(error) = validate_prompt_variables(&req.variables) {
         return Json(ApiResponse::err(error));
     }
+    if let Err(error) = crate::api::quick_prompts::known_directives(&req.directive_ids, &[]) {
+        return Json(ApiResponse::err(error));
+    }
 
     let now = Utc::now();
     let qa = QuickApi {
@@ -165,6 +168,11 @@ pub async fn update_as(
         Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
     };
     if let Err(error) = validate_prompt_variables(&req.variables) {
+        return Json(ApiResponse::err(error));
+    }
+    if let Err(error) =
+        crate::api::quick_prompts::known_directives(&req.directive_ids, &existing.directive_ids)
+    {
         return Json(ApiResponse::err(error));
     }
     let existing_snapshot = existing.clone();
@@ -1669,6 +1677,44 @@ mod tests {
             records[0].summary,
             "Quick API « Fetch » created by Codex (shadows a shared reference)"
         );
+    }
+
+    /// KT-1843 — `directive_ids` takes directives: a skill's id is refused at
+    /// save, and an older entry is not held against an edit elsewhere.
+    #[tokio::test]
+    async fn directive_ids_refuses_an_id_that_is_no_directive() {
+        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().expect("db"));
+        let config = std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::core::config::default_config(),
+        ));
+        let state = AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS);
+        let request = |directives: serde_json::Value| -> CreateQuickApiRequest {
+            serde_json::from_value(serde_json::json!({
+                "name": "Fetch", "description": "", "project_id": null,
+                "api_plugin_slug": "p", "api_config_id": "c",
+                "api_endpoint_path": "/items", "api_method": "GET", "variables": [],
+                "directive_ids": directives,
+            }))
+            .unwrap()
+        };
+        let Json(refused) = create_as(
+            state.clone(),
+            request(serde_json::json!(["custom-no-such-directive"])),
+            None,
+        )
+        .await;
+        assert!(!refused.success);
+        assert!(
+            refused.error.unwrap().contains("is not a directive"),
+            "names the cause"
+        );
+        let Json(created) = create_as(
+            state.clone(),
+            request(serde_json::json!(["token-saver"])),
+            None,
+        )
+        .await;
+        assert!(created.success, "{:?}", created.error);
     }
 
     /// A Quick API published as `fetch` and renamed since still answers to
