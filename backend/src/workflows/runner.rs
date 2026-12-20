@@ -2926,6 +2926,14 @@ async fn execute_run_body(
                         })
                         .or_else(|| step_room.as_ref().err().cloned());
                     if let Some(e) = preparation_error {
+                        // KT-1938 — every exit of a step with a merge says why none ran.
+                        if step.shadow_merge.as_ref().is_some_and(|merge| merge.enabled) {
+                            tracing::warn!(
+                                run_id = %run.id,
+                                step = %step.name,
+                                "no merge: the step failed before it started"
+                            );
+                        }
                         StepOutcome {
                             result: StepResult {
                                 step_name: step.name.clone(),
