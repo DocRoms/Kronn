@@ -35,8 +35,6 @@ pub mod api {
     pub mod contact_grants;
     pub mod delivery_publication;
     pub mod disc_git;
-    pub mod disc_introspection;
-    pub mod disc_invite;
     pub mod disk;
     pub mod live_pages;
     pub mod mcp_remote;

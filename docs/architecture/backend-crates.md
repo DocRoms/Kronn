@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of twelve crates: a base crate, four layers,
-six feature crates and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of thirteen crates: a base crate, four layers,
+seven feature crates and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -21,8 +21,9 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-l2` | `backend/src/layer2.rs` | `kronn-l0`, `kronn-l1`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
-| `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts` |
-| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all eleven |
+| `kronn-rooms` (feature: the rooms, their invitations and introspection, what a room reaches and the prompts of a discussion) | `backend/src/rooms.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
+| `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms` |
+| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all twelve |
 
 `backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
 crates have a manifest each under `backend/crates/l<k>/` whose library path
@@ -216,6 +217,23 @@ Artifacts, task boards and workflow step rooms (`db::agent_decisions`,
 `db::api_call_logs`, `db::step_artifacts`, `db::task_boards`,
 `db::workflow_step_rooms`). With these moves kronn-l1, kronn-l2 and kronn-l3
 are under 190 000 lines each and kronn-l0 under 192 000.
+
+`kronn-rooms` is the seventh (KT-2553, 0.15.5), above kronn-l2 and below
+kronn-l3, beside kronn-plugins and kronn-artifacts. At the 0.15.4 tag kronn-l2
+was at 198 609 lines and kronn-l3 at 199 996. From kronn-l2 came the
+invitation of a peer into a room (`api::disc_invite`) and the introspection
+endpoints a room's agents query (`api::disc_introspection`); from kronn-l3,
+what a room's native CLI agent reaches of the projects granted to its
+discussion (`agents::room_reach`, with its launch matrix test) and the pure
+prompt builders and helpers of a discussion turn (`api::disc_prompts`,
+`api::disc_helpers`). They use kronn-l0, kronn-l1, kronn-federation's
+`api::contacts`, `api::federation` and `api::ws`, and kronn-l2's
+`api::strong_confirm`, `db::orchestration` and `db::discussion_scope`; nothing
+in kronn-l2, kronn-plugins or kronn-artifacts uses them. `kronn-l3` re-exports
+them in `agents` and `api`. `RoomReachPlan::prompt`, which kronn-l3's tests of
+the HTTP roots read, is built under `test-support` as well. After the move
+kronn-l2 is at 189 312 lines and kronn-l3 at 193 290. Its manifest is
+`backend/crates/rooms/Cargo.toml`.
 
 Every crate exposes the same paths. A layer root re-exports the layer below
 and adds its own modules:

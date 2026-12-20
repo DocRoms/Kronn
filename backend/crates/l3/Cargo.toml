@@ -14,7 +14,7 @@ path = "../../src/layer3.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support", "kronn-artifacts/test-support", "kronn-plugins/test-support"]
+test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support", "kronn-artifacts/test-support", "kronn-plugins/test-support", "kronn-rooms/test-support"]
 
 [dependencies]
 serial_test = { workspace = true, optional = true }
@@ -29,6 +29,7 @@ kronn-portability = { path = "../portability", default-features = false }
 kronn-l2 = { path = "../l2", default-features = false }
 kronn-artifacts = { path = "../artifacts", default-features = false }
 kronn-plugins = { path = "../plugins", default-features = false }
+kronn-rooms = { path = "../rooms", default-features = false }
 axum = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
@@ -100,6 +101,7 @@ kronn-portability = { path = "../portability", default-features = false, feature
 kronn-l2 = { path = "../l2", default-features = false, features = ["test-support"] }
 kronn-artifacts = { path = "../artifacts", default-features = false, features = ["test-support"] }
 kronn-plugins = { path = "../plugins", default-features = false, features = ["test-support"] }
+kronn-rooms = { path = "../rooms", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 http-body-util = { workspace = true }

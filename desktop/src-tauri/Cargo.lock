@@ -2554,6 +2554,7 @@ dependencies = [
  "kronn-lanes",
  "kronn-plugins",
  "kronn-portability",
+ "kronn-rooms",
  "libc",
  "open",
  "pdf-extract",
@@ -2913,6 +2914,7 @@ dependencies = [
  "kronn-lanes",
  "kronn-plugins",
  "kronn-portability",
+ "kronn-rooms",
  "libc",
  "open",
  "pdf-extract",
@@ -3034,6 +3036,32 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "toml 1.1.4+spec-1.1.0",
+ "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "kronn-rooms"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "inventory",
+ "kronn-audit",
+ "kronn-federation",
+ "kronn-l0",
+ "kronn-l1",
+ "kronn-l2",
+ "kronn-lanes",
+ "kronn-portability",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
  "tracing",
  "ts-rs",
  "uuid",
