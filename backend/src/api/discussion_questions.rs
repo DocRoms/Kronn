@@ -381,7 +381,12 @@ async fn answer_confirmed(
                 Ok(question) => record_elevation(conn, question, &pseudo_for_grant, confirmed),
                 Err(_) => None,
             };
-            Ok(Some((answered, elevated)))
+            // KT-1485 — « environment repaired, relaunch » runs the validations again.
+            let relaunched = match &answered {
+                Ok(question) => environment_relaunch(conn, question),
+                Err(_) => None,
+            };
+            Ok(Some((answered, elevated.or(relaunched))))
         })
         .await;
     let result = match result {
@@ -1075,7 +1080,27 @@ fn record_elevation(
     }
 }
 
-/// Resume the integration a Docker elevation was granted for.
+/// KT-1485 — the execution a human's answer to Kronn's environment repeat card
+/// relaunches. A read error relaunches nothing: the card stays answered and the
+/// principal can resume.
+fn environment_relaunch(
+    conn: &rusqlite::Connection,
+    question: &DiscussionQuestion,
+) -> Option<String> {
+    let chosen = question
+        .answer
+        .as_ref()
+        .map(|answer| answer.selected_option_ids.clone())
+        .unwrap_or_default();
+    crate::db::orchestration::environment_relaunch_of(conn, &question.source_message_id, &chosen)
+        .unwrap_or_else(|error| {
+            tracing::warn!(question = %question.id, %error, "environment relaunch not read");
+            None
+        })
+}
+
+/// Resume the integration a Docker elevation was granted for, or the one a
+/// human relaunched once its environment was repaired (KT-1485).
 fn resume_after_elevation(state: &AppState, exec_id: String) {
     let state = state.clone();
     tokio::spawn(async move {

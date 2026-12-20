@@ -5246,19 +5246,34 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
             {"id": "project", "label": lang.pick("Autoriser pour le projet", "Allow for the project", "Permitir para el proyecto", "对该项目允许")},
         ],
     });
+    let title = lang.pick(
+        "Élévation demandée — Docker",
+        "Elevation requested — Docker",
+        "Elevación solicitada — Docker",
+        "已请求提升权限 — Docker",
+    );
+    let message_id = format!("{DOCKER_ELEVATION_PREFIX}{exec_id}:{occurrence}");
+    post_orchestrator_card(conn, exec_id, parent, &message_id, title, &key, &card)
+}
+
+/// Post `card`, a `kronn-question` Kronn asks a human, under its `title`, in
+/// `parent`: none while a card of `key` still waits for its answer.
+fn post_orchestrator_card(
+    conn: &Connection,
+    exec_id: &str,
+    parent: &str,
+    message_id: &str,
+    title: &str,
+    key: &str,
+    card: &serde_json::Value,
+) -> Result<()> {
     let message = DiscussionMessage {
-        id: format!("{DOCKER_ELEVATION_PREFIX}{exec_id}:{occurrence}"),
+        id: message_id.to_string(),
         role: MessageRole::User,
         channel: MessageChannel::Main,
         content: format!(
-            "**{}**\n\n```kronn-question\n{}\n```",
-            lang.pick(
-                "Élévation demandée — Docker",
-                "Elevation requested — Docker",
-                "Elevación solicitada — Docker",
-                "已请求提升权限 — Docker"
-            ),
-            serde_json::to_string(&card)?
+            "**{title}**\n\n```kronn-question\n{}\n```",
+            serde_json::to_string(card)?
         ),
         agent_type: None,
         timestamp: Utc::now(),
@@ -5311,7 +5326,7 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
                 &message.content,
             )?;
         if !invalid.is_empty() {
-            tracing::warn!(execution_id = %exec_id, ?invalid, "Docker elevation card refused");
+            tracing::warn!(execution_id = %exec_id, ?invalid, "Kronn card refused");
             let mut report = crate::core::anti_halluc::LintReport::empty();
             report.invalid_cards = invalid;
             conn.execute(
@@ -5321,6 +5336,209 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
         }
         Ok(())
     })
+}
+
+/// KT-1485 — the id prefix of the card Kronn posts when one environment refusal
+/// repeats on one candidate: only Kronn posts a message under it.
+pub const ENVIRONMENT_REPEAT_PREFIX: &str = "orch-environment-repeat:";
+
+/// KT-1485 — the key prefix of those cards, one per execution.
+pub const ENVIRONMENT_REPEAT_KEY_PREFIX: &str = "kronn-environment-repeat";
+
+/// KT-1485 — the answer to that card that runs the validations again.
+pub const ENVIRONMENT_RELAUNCH: &str = "relaunch";
+
+/// KT-1485 — the journal action of a validation the environment refused.
+pub const ENVIRONMENT_REFUSED_ACTION: &str = "environment_refused";
+
+/// KT-1485 — journal that the environment refused a validation of `candidate`
+/// (`command`; `cause` is the fix that names it), and say whether the
+/// integration refusal before the one this hold just journaled was that same
+/// refusal of the same candidate.
+pub fn record_environment_refusal(
+    conn: &Connection,
+    exec_id: &str,
+    candidate: &str,
+    command: &str,
+    cause: &str,
+    actor: &OrchestrationActor,
+) -> Result<bool> {
+    in_savepoint(conn, |conn| {
+        let mut statement = conn.prepare(
+            "SELECT action, changes_json FROM task_execution_events \
+             WHERE task_execution_id = ?1 AND action IN ('integration_refused', ?2) \
+             ORDER BY created_at DESC, rowid DESC LIMIT 2",
+        )?;
+        let latest = statement
+            .query_map(params![exec_id, ENVIRONMENT_REFUSED_ACTION], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let repeated = matches!(latest.as_slice(), [(current, _), (previous, changes)]
+        if current == "integration_refused"
+            && previous == ENVIRONMENT_REFUSED_ACTION
+            && serde_json::from_str::<serde_json::Value>(changes).is_ok_and(|changes| {
+                changes["candidate"] == candidate
+                    && changes["command"] == command
+                    && changes["cause"] == cause
+            }));
+        record_execution_event(
+            conn,
+            exec_id,
+            ENVIRONMENT_REFUSED_ACTION,
+            None,
+            None,
+            actor,
+            serde_json::json!({
+                "candidate": candidate,
+                "command": command,
+                "cause": cause,
+                "repeated": repeated,
+            }),
+        )?;
+        Ok(repeated)
+    })
+}
+
+/// KT-1485 — the key of the environment repeat card that still waits for a
+/// human on `exec_id`: no other attempt is made until it is answered. It holds
+/// only the integration hold of the candidate refused twice, not a later state
+/// of the execution (reassigned, delivered again).
+pub fn pending_environment_arbitration(conn: &Connection, exec_id: &str) -> Result<Option<String>> {
+    let key: Option<String> = conn
+        .query_row(
+            "SELECT question_key FROM discussion_questions \
+             WHERE state = 'pending' AND substr(source_message_id, 1, length(?1)) = ?1 \
+             ORDER BY created_at DESC LIMIT 1",
+            [format!("{ENVIRONMENT_REPEAT_PREFIX}{exec_id}:")],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if key.is_none() {
+        return Ok(None);
+    }
+    let repeated_on: Option<String> = conn
+        .query_row(
+            "SELECT json_extract(changes_json, '$.candidate') FROM task_execution_events \
+             WHERE task_execution_id = ?1 AND action = ?2 \
+               AND json_extract(changes_json, '$.repeated') = 1 \
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![exec_id, ENVIRONMENT_REFUSED_ACTION],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    // Only the integration hold that refusal parked waits for it.
+    let held_on = get_task_execution(conn, exec_id)?
+        .filter(|execution| {
+            execution.status == TaskExecutionStatus::Interrupted
+                && matches!(
+                    execution.interrupted_from_status,
+                    Some(TaskExecutionStatus::Integrating | TaskExecutionStatus::Validating)
+                )
+        })
+        .and_then(|execution| execution.candidate_merge_sha);
+    Ok(key.filter(|_| repeated_on.is_some() && repeated_on == held_on))
+}
+
+/// KT-1485 — ask the human, on a `kronn-question` card, to repair what refused
+/// the same validation twice on one candidate, then relaunch it. One card per
+/// repeat, none while its card still waits; its answer is read by
+/// [`environment_relaunch_of`].
+pub fn post_environment_repeat_card(
+    conn: &Connection,
+    exec_id: &str,
+    command: &str,
+    cause: &str,
+) -> Result<()> {
+    let Some(execution) = get_task_execution(conn, exec_id)? else {
+        return Ok(());
+    };
+    let parent = execution.parent_discussion_id.as_str();
+    let Some(principal) = crate::db::discussions::get_discussion(conn, parent)? else {
+        return Ok(());
+    };
+    let occurrence: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM messages WHERE discussion_id = ?1 \
+         AND substr(id, 1, length(?2)) = ?2",
+        params![parent, format!("{ENVIRONMENT_REPEAT_PREFIX}{exec_id}:")],
+        |row| row.get(0),
+    )?;
+    let id: String = exec_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    let mut key = format!("{ENVIRONMENT_REPEAT_KEY_PREFIX}.{id}");
+    key.truncate(100);
+    let lang = RoomLang::from_code(&principal.language);
+    let context = lang.pick(
+        format!("L'environnement a refusé deux fois de suite la validation `{command}` sur le même candidat, pour la même cause : {cause} Kronn ne la relance plus d'elle-même ni à la demande du principal. Réparez l'environnement, puis relancez : l'intégration reprend seule si la validation passe."),
+        format!("The environment refused the validation `{command}` twice in a row on the same candidate, for the same cause: {cause} Kronn no longer reruns it, on its own or at the principal's request. Repair the environment, then relaunch: the integration resumes on its own if the validation passes."),
+        format!("El entorno rechazó dos veces seguidas la validación `{command}` sobre el mismo candidato, por la misma causa: {cause} Kronn ya no la relanza, ni por sí mismo ni a petición del principal. Repara el entorno y relánzala: la integración se reanuda sola si la validación pasa."),
+        format!("环境连续两次以相同原因拒绝了同一候选上的验证 `{command}`：{cause} Kronn 不再自动或应主代理要求重新运行它。请修复环境后重新运行：验证通过后集成会自动继续。"),
+    );
+    let card = serde_json::json!({
+        "version": 1,
+        "key": key,
+        "question": lang.pick(
+            "La même validation a été refusée deux fois par l'environnement : la relancer ?",
+            "The environment refused the same validation twice: relaunch it?",
+            "El entorno rechazó la misma validación dos veces: ¿relanzarla?",
+            "环境两次拒绝了同一验证：是否重新运行？",
+        ),
+        "context": context,
+        "options": [
+            {"id": ENVIRONMENT_RELAUNCH, "label": lang.pick(
+                "Environnement réparé : relancer la validation",
+                "Environment repaired: relaunch the validation",
+                "Entorno reparado: relanzar la validación",
+                "环境已修复：重新运行验证",
+            )},
+            {"id": "hold", "label": lang.pick(
+                "Laisser l'intégration en attente",
+                "Leave the integration on hold",
+                "Dejar la integración en espera",
+                "让集成保持等待",
+            )},
+        ],
+    });
+    let title = lang.pick(
+        "Arbitrage demandé — environnement",
+        "Arbitration requested — environment",
+        "Arbitraje solicitado — entorno",
+        "需要裁决 — 环境",
+    );
+    let message_id = format!("{ENVIRONMENT_REPEAT_PREFIX}{exec_id}:{occurrence}");
+    post_orchestrator_card(conn, exec_id, parent, &message_id, title, &key, &card)
+}
+
+/// KT-1485 — the execution whose validations a human's answer (`chosen`) to
+/// Kronn's environment repeat card relaunches; `None` for any other answer or
+/// card.
+pub fn environment_relaunch_of(
+    conn: &Connection,
+    source_message_id: &str,
+    chosen: &[String],
+) -> Result<Option<String>> {
+    let Some(rest) = source_message_id.strip_prefix(ENVIRONMENT_REPEAT_PREFIX) else {
+        return Ok(None);
+    };
+    let relaunch = chosen.iter().any(|choice| choice == ENVIRONMENT_RELAUNCH);
+    let Some((exec_id, _occurrence)) = rest.rsplit_once(':').filter(|_| relaunch) else {
+        return Ok(None);
+    };
+    // Kronn's own message, not an agent's look-alike.
+    let kind: Option<Option<String>> = conn
+        .query_row(
+            "SELECT kind FROM messages WHERE id = ?1",
+            [source_message_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if kind.flatten().as_deref() != Some("orchestration") {
+        return Ok(None);
+    }
+    Ok(Some(exec_id.to_string()))
 }
 
 /// The answers to a Docker elevation card that open Docker: a widening, which

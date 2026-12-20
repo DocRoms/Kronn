@@ -24,6 +24,13 @@ itself is stopped.
   (KT-2332). Only a message Kronn posted counts, and no agent token can answer
   it, even with a code.
   [src: file: backend/src/db/orchestration.rs:5328-5383#record_docker_elevation]
+- The same environment refusal twice in a row on one candidate (same
+  command, same cause) is not run a third time (KT-1485): Kronn posts one card
+  to the human, and every other attempt, the principal's resume or a restart,
+  is refused while it waits. « Environment repaired: relaunch » runs the
+  validations again on the same candidate, and the integration lands if they
+  pass; « leave the integration on hold » leaves it to the principal.
+  [src: file: backend/src/db/orchestration.rs:5358-5401#record_environment_refusal]
 - A project's validations reach is a human setting, in the project's settings:
   sandbox only (default), Docker allowed (the sandbox plus the resolved Docker
   socket, nothing else), or full access (no sandbox, behind a warning).
