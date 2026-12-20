@@ -200,7 +200,10 @@
     align-items: baseline;
   }
 
+  /* Beside a long badge the line kept ~60 px: too narrow to read, it moves
+     under the badge instead (KT-2520). */
   .ui-thread-card-disclosure {
+    min-width: min(100%, 12rem);
     align-items: flex-start;
     padding-block: calc((var(--ui-thread-card-disclosure-h, var(--kr-control-h-sm)) - var(--kr-space-4)) / 2);
   }
