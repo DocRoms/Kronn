@@ -5,6 +5,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { projects as projectsApi, mcps as mcpsApi, agents as agentsApi, discussions as discussionsApi, workflows as workflowsApi, pages as pagesApi, config as configApi, skills as skillsApi } from '../lib/api';
 import { useApi } from '../hooks/useApi';
+import { usePollWhileVisible } from '../hooks/usePollWhileVisible';
 import { useToast } from '../hooks/useToast';
 import { useAppBarHeight } from '../hooks/useAppBarHeight';
 import type { RemoteRepo, RepoSource, DiscoverSourceError, AuditProgress, AgentType, ModelTier } from '../types/generated';
@@ -149,7 +150,7 @@ export function Dashboard({ onReset }: DashboardProps) {
     delete abortControllers.current[discId];
   }, []);
 
-  const { data: projectList, initialLoading: projectsLoading, hasLoaded: projectsLoaded, error: projectsError, refetch } = useApi(() => projectsApi.list(), []);
+  const { data: projectList, initialLoading: projectsLoading, hasLoaded: projectsLoaded, error: projectsError, refetch, pollRefetch: pollProjects } = useApi(() => projectsApi.list(), []);
 
   const { data: registry } = useApi(() => mcpsApi.registry(), []);
   const { data: mcpOverviewData, error: mcpOverviewError, refetch: refetchMcps } = useApi(() => mcpsApi.overview(), []);
@@ -255,6 +256,9 @@ export function Dashboard({ onReset }: DashboardProps) {
     const interval = setInterval(tick, 5000);
     return () => { cancelled = true; clearInterval(interval); };
   }, []);
+
+  // A project registered outside this tab (API, agent, another browser) joins the list.
+  usePollWhileVisible(pollProjects, page === 'projects' ? 10_000 : 30_000);
 
   // Poll workflows — fast when running, slow otherwise
   const runningWorkflows = useMemo(() =>

@@ -16,6 +16,7 @@ import type { ExternalApiConnectionView } from '../lib/api';
 import { localizedRefusal, userError } from '../lib/userError';
 import { requireIsolationAndEnable } from '../lib/workflowIsolation';
 import { useApi } from '../hooks/useApi';
+import { usePollWhileVisible } from '../hooks/usePollWhileVisible';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type {
   Project, WorkflowSummary, Workflow, WorkflowRun,
@@ -474,7 +475,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     }
     refetch();
   };
-  const { data: quickPromptList, loading: quickPromptListLoading, refetch: refetchQP } = useApi(() => quickPromptsApi.list(), []);
+  const { data: quickPromptList, loading: quickPromptListLoading, refetch: refetchQP, pollRefetch: pollQP } = useApi(() => quickPromptsApi.list(), []);
+  // A Quick Prompt created by an agent or the API appears without a reload.
+  usePollWhileVisible(pollQP, 10_000);
   const { data: quickApiList, loading: quickApiListLoading, refetch: refetchQA } = useApi(() => quickApisApi.list(), []);
   const { data: quickExecList, loading: quickExecListLoading, refetch: refetchQE } = useApi(() => quickExecsApi.list(), []);
   // KT-1398 — which Quick Execs wait for a human's approval (refreshed with the list).
