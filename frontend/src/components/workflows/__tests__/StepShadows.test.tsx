@@ -493,6 +493,46 @@ describe('StepShadowCompare (KT-1459)', () => {
     expect(diff.textContent).toContain('another verdict');
   });
 
+  // KT-2219 — a main execution that failed hid every diff.
+  it('diffs two shadows at once when the main execution has no output, and says so', async () => {
+    const failed = exec(null, { status: 'failed', output: '' });
+    vi.mocked(workflowsApi.stepShadows).mockResolvedValue([comparison(failed, again, qwen)]);
+    renderCompare();
+    const diff = await screen.findByTestId('wf-shadow-pair-diff-review');
+    expect(diff.textContent).toContain('another verdict');
+    expect(diff.textContent).toContain('qwen verdict');
+    expect(screen.queryByTestId('wf-shadow-vs-main-review')).toBeNull();
+    expect(screen.getByTestId('wf-shadow-vs-main-none-review').textContent).toContain('comparez les shadows entre eux');
+  });
+
+  it('opens the pair view on two executions that have an output, each select on one of its options', async () => {
+    const failed = exec(null, { status: 'failed', output: '' });
+    const third = exec('third', { output: 'third verdict' });
+    vi.mocked(workflowsApi.stepShadows).mockResolvedValue([comparison(failed, again, qwen, third)]);
+    renderCompare();
+    const diff = await screen.findByTestId('wf-shadow-pair-diff-review');
+    expect(diff.textContent).toContain('another verdict');
+    expect(diff.textContent).toContain('qwen verdict');
+    for (const side of ['left', 'right']) {
+      const select = screen.getByTestId(`wf-shadow-pick-${side}-review`) as HTMLSelectElement;
+      const options = within(select).getAllByRole('option').map(option => (option as HTMLOptionElement).value);
+      expect(options).toContain(select.value);
+      expect(options).not.toContain('');
+    }
+    // A left side moved onto the right one moves the right side, never onto itself.
+    fireEvent.change(screen.getByTestId('wf-shadow-pick-left-review'), { target: { value: 'qwen' } });
+    expect((screen.getByTestId('wf-shadow-pick-right-review') as HTMLSelectElement).value).toBe('again');
+  });
+
+  it('says so when the main execution and every shadow but one have no output', async () => {
+    const failed = exec(null, { status: 'failed', output: '' });
+    vi.mocked(workflowsApi.stepShadows).mockResolvedValue([comparison(failed, qwen)]);
+    renderCompare();
+    const note = await screen.findByTestId('wf-shadow-vs-main-none-review');
+    expect(note.textContent).toContain('aucun shadow ne peut lui être comparé');
+    expect(screen.queryByTestId('wf-shadow-pick-review')).toBeNull();
+  });
+
   it('names each shadow by the agent and model that ran it, in headers and pick lists (KT-2289)', async () => {
     // Saved as qwen3.8, run on qwen4: the label must not pass for the model.
     const stale = ollama('stale', { label: 'qwen3.8:27b-mlx', identity: { agent: 'Ollama', model: 'qwen4:35b-a3b-nvfp4', prompt: 'qp-review@13', skills: ['rust'] }, model: 'qwen4:35b-a3b-nvfp4', output: 'qwen4 verdict' });
