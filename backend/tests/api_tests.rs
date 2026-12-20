@@ -28525,14 +28525,10 @@ mod cold_api_handlers_tests {
         .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(json["success"], true);
-        assert_eq!(
-            json["data"]["created"],
-            serde_json::json!([
-                "AGENTS.md",
-                ".cursorrules",
-                ".cursor/rules/repo-instructions.mdc"
-            ])
-        );
+        // KT-2566: Cursor is declared by its own rules, so no Cursor file is added.
+        assert_eq!(json["data"]["created"], serde_json::json!(["AGENTS.md"]));
+        assert!(!repo.join(".cursorrules").exists());
+        assert!(!repo.join(".cursor/rules/repo-instructions.mdc").exists());
         assert!(json["data"]["already_present"]
             .as_array()
             .unwrap()
