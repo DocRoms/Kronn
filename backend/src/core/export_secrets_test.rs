@@ -1150,6 +1150,84 @@ fn masked_args(command: &str, args: &[&str]) -> Vec<String> {
     step.exec_args
 }
 
+/// KT-2126 — the shapes of a real review pipeline: code names a variable
+/// like a secret and assigns it an expression.
+const CODE_SCRIPT: &str = r#"import re, sys
+TOKEN = re.compile(r"[a-z0-9]+")
+
+
+def split(sid):
+    """Returns {token: [hit lines]} for each id."""
+    base, _, pin = sid.partition('@')
+    token = get_token()
+    return base, pin, token
+"#;
+
+fn script_run(command: &str, flag: &str, script: &str) -> (String, Vec<RedactedField>) {
+    let mut step = step_with_args(command, &[flag, script]);
+    let mut found = vec![];
+    redact_steps("wf-1", "Review", std::iter::once(&mut step), &mut found);
+    (step.exec_args[1].clone(), found)
+}
+
+#[test]
+fn code_assigning_an_expression_to_a_secret_name_is_no_secret() {
+    for (command, flag) in [("python3", "-c"), ("node", "-e"), ("python", "-c")] {
+        let (script, found) = script_run(command, flag, CODE_SCRIPT);
+        assert_eq!(script, CODE_SCRIPT, "{command}");
+        assert!(found.is_empty(), "{found:?}");
+    }
+}
+
+#[test]
+fn a_script_holding_a_literal_secret_loses_only_that_literal() {
+    let script = format!("{CODE_SCRIPT}\npassword = \"hunter2-literal\"\nprint(pin)\n");
+    let (masked, found) = script_run("python3", "-c", &script);
+    assert_eq!(
+        masked,
+        script.replace("hunter2-literal", REDACTED),
+        "only the literal changes"
+    );
+    let lines = script
+        .lines()
+        .position(|l| l.starts_with("password"))
+        .unwrap()
+        + 1;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].field, format!("exec_args.1.line.{lines}"));
+    assert_eq!(found[0].kind, "workflow_step");
+    assert_eq!(found[0].name, "Review › run");
+    let vendor = format!("x = 1\nkey = 'ghp_{}'\n", "a1B2".repeat(9));
+    let (masked, found) = script_run("python3", "-c", &vendor);
+    assert!(masked.starts_with("x = 1\nkey = '"), "{masked}");
+    assert!(!masked.contains("ghp_"), "{masked}");
+    assert_eq!(found[0].field, "exec_args.1.line.2");
+    // A typed literal is still a literal.
+    let typed = "token: str = \"abc123def456\"\n";
+    let (masked, found) = script_run("python3", "-c", typed);
+    assert!(!masked.contains("abc123def456"), "{masked}");
+    assert_eq!(found.len(), 1);
+}
+
+#[test]
+fn a_secret_option_in_a_script_line_never_stays_in_clear() {
+    // A shell line keeps its command-line secrets whole.
+    let script = "echo start\ncurl -su admin:hunter2 http://x\n";
+    assert_eq!(script_run("sh", "-c", script).0, REDACTED);
+    let python = "import os\nos.system('mysql -uroot -phunter2')\n";
+    let masked = script_run("python3", "-c", python).0;
+    assert!(!masked.contains("hunter2"), "{masked}");
+}
+
+#[test]
+fn a_standalone_secret_argument_is_still_masked() {
+    assert_eq!(
+        masked_args("tool", &["--token", "abc123def456ghi"]),
+        ["--token", REDACTED]
+    );
+    assert_eq!(masked_args("tool", &["TOKEN=abc123def456ghi"]), [REDACTED]);
+}
+
 /// A shell line held in one argument hides its options from the
 /// element-by-element reading: each argument is also read as a line.
 #[test]
