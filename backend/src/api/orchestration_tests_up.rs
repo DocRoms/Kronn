@@ -4688,7 +4688,7 @@ fn a_gate_that_fails_only_on_loopback_refusals_is_held_as_the_environment() {
         ("agents::runner::tests::litellm_usage_is_recorded", KT2251_UNREACHABLE),
         (
             "agents::runner::tests::batch_mock_server_binds",
-            "Failed to bind an OS port for a mock server.: Os { code: 1, kind: PermissionDenied, message: \"Operation not permitted\" }",
+            "Failed to bind 127.0.0.1:0 for a mock server: Os { code: 1, kind: PermissionDenied, message: \"Operation not permitted\" }",
         ),
     ]);
     let failure = ValidationFailure {
@@ -4717,6 +4717,20 @@ fn a_gate_that_fails_only_on_loopback_refusals_is_held_as_the_environment() {
     );
     // On the host nothing refuses loopback: the same failures are the code's.
     assert!(environment_cause(Full, None, &failure).is_none());
+    // The fix speaks the room's language.
+    for (lang, said) in [
+        (RoomLang::En, "failed only because the lane sandbox refuses"),
+        (RoomLang::Es, "fallaron solo porque el sandbox de la lane"),
+        (RoomLang::Zh, "回环套接字"),
+    ] {
+        let fix = environment_cause_held(Sandbox, None, false, &failure, lang)
+            .expect("a loopback cause")
+            .fix;
+        assert!(
+            fix.contains(said) && fix.contains("--skip <module>"),
+            "{fix}"
+        );
+    }
 
     // nextest prints the same failures in its own blocks.
     let stderr = format!(
@@ -4775,7 +4789,22 @@ fn a_gate_with_one_real_failure_next_to_loopback_refusals_stays_the_workers() {
         "a::url",
         "assertion `left == right` failed\n  left: \"http://127.0.0.1:8080\"\n right: \"http://localhost:8080\"",
     )]);
-    for output in [mixed, unexplained, asserted] {
+    // A refused connection the test only logged, before its own assertion failed.
+    let logged = kt2251_cargo_test_output(&[(
+        "a::retries",
+        "assertion `left == right` failed\n  left: 1\n right: 2",
+    )])
+    .replace(
+        "---- a::retries stdout ----\n",
+        "---- a::retries stdout ----\nWARN retry: connection refused (localhost:8080)\n",
+    );
+    // A refused bind of an address that is not loopback.
+    let wide_bind = kt2251_cargo_test_output(&[(
+        "a::listens",
+        "Failed to bind 0.0.0.0:8080: Os { code: 1, kind: PermissionDenied, message: \"Operation not permitted\" }",
+    )]);
+    assert!(logged.contains("WARN retry"), "{logged}");
+    for output in [mixed, unexplained, asserted, logged, wide_bind] {
         let failure = ValidationFailure {
             command: "cargo test --lib".into(),
             exit_code: Some(101),

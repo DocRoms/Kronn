@@ -10306,6 +10306,8 @@ struct ValidationReach {
     /// KT-2295: a level reached for this validation and Docker stays closed to
     /// it: the project's setting is off and no human opened Docker.
     docker_held: bool,
+    /// KT-2251 — the room's language, for a fix the hold shows in it.
+    lang: RoomLang,
 }
 
 /// The project's access, widened to Docker by a grant on the discussion; a grant
@@ -10462,6 +10464,7 @@ impl ValidationReach {
             socket,
             by_trust,
             docker_held,
+            lang: room_lang(db, discussion_id).await,
         }
     }
 
@@ -10489,7 +10492,13 @@ impl ValidationReach {
     }
 
     fn environment_cause(&self, failure: &ValidationFailure) -> Option<EnvironmentCause> {
-        environment_cause_held(self.access, self.socket.as_ref(), self.docker_held, failure)
+        environment_cause_held(
+            self.access,
+            self.socket.as_ref(),
+            self.docker_held,
+            failure,
+            self.lang,
+        )
     }
 }
 
@@ -10586,7 +10595,7 @@ pub fn environment_cause(
     socket: Option<&Result<std::path::PathBuf, String>>,
     failure: &ValidationFailure,
 ) -> Option<EnvironmentCause> {
-    environment_cause_held(access, socket, false, failure)
+    environment_cause_held(access, socket, false, failure, RoomLang::Fr)
 }
 
 /// KT-2295 — why Docker stays closed to a validation a trust level reached,
@@ -10601,6 +10610,7 @@ pub fn environment_cause_held(
     socket: Option<&Result<std::path::PathBuf, String>>,
     docker_held: bool,
     failure: &ValidationFailure,
+    lang: RoomLang,
 ) -> Option<EnvironmentCause> {
     use crate::models::ValidationsAccess;
     let output = failure.output.to_ascii_lowercase();
@@ -10635,7 +10645,7 @@ pub fn environment_cause_held(
         if test_failed && !matches!(access, ValidationsAccess::Full) {
             if let Some(tests) = loopback_refused_tests(&failure.output) {
                 return Some(EnvironmentCause {
-                    fix: loopback_refusal_fix(&tests),
+                    fix: loopback_refusal_fix(&tests, lang),
                     docker_elevation: false,
                 });
             }
@@ -10753,23 +10763,49 @@ const CONNECT_REFUSALS: &[&str] = &[
     "unreachable",
 ];
 
-/// KT-2251 — whether a failed test's block says the sandbox refused its loopback
-/// socket: a refused `bind`, or a connection to a loopback host that failed.
+/// KT-2251 — the panic message of a failed test's block: the lines under its
+/// `panicked at` line, or the quoted message of the older one-line form.
+fn panic_message(block: &str) -> Option<String> {
+    let mut lines = block.lines();
+    let head = lines.find(|line| line.contains("panicked at"))?;
+    let (_, after) = head.split_once("panicked at")?;
+    if let Some(quoted) = after.trim().strip_prefix('\'') {
+        let message = quoted
+            .rsplit_once("', ")
+            .map_or(quoted, |(message, _)| message);
+        return Some(message.to_string());
+    }
+    let message: Vec<&str> = lines
+        .take_while(|line| !line.starts_with("note:") && !line.starts_with("stack backtrace"))
+        .collect();
+    (!message.is_empty()).then(|| message.join("\n"))
+}
+
+/// KT-2251 — whether a failed test failed because the sandbox refused its
+/// loopback socket: its panic message itself, not a line it logged before, says
+/// a `bind` to a loopback address was refused, or a connection to one failed.
+/// An assertion is the test's own verdict; in doubt, the failure stays red.
 fn is_loopback_refusal(block: &str) -> bool {
-    let block = block.to_ascii_lowercase();
-    let bind_refused = block.contains("bind")
+    let Some(message) = panic_message(block) else {
+        return false;
+    };
+    let message = message.to_ascii_lowercase();
+    if message.starts_with("assertion") {
+        return false;
+    }
+    let loopback = LOOPBACK_HOSTS.iter().any(|host| message.contains(host));
+    let bind_refused = message.contains("bind")
         && [
             "operation not permitted",
             "permission denied",
             "permissiondenied",
         ]
         .iter()
-        .any(|refusal| block.contains(refusal));
-    let connect_refused = LOOPBACK_HOSTS.iter().any(|host| block.contains(host))
-        && CONNECT_REFUSALS
-            .iter()
-            .any(|refusal| block.contains(refusal));
-    bind_refused || connect_refused
+        .any(|refusal| message.contains(refusal));
+    let connect_refused = CONNECT_REFUSALS
+        .iter()
+        .any(|refusal| message.contains(refusal));
+    loopback && (bind_refused || connect_refused)
 }
 
 /// The test a failure block of a stored summary opens: libtest's
@@ -10838,14 +10874,17 @@ pub fn loopback_refused_tests(output: &str) -> Option<Vec<String>> {
 }
 
 /// KT-2251 — the fix of a gate that failed only on refused loopback sockets.
-fn loopback_refusal_fix(tests: &[String]) -> String {
+fn loopback_refusal_fix(tests: &[String], lang: RoomLang) -> String {
     let named = tests
         .iter()
         .map(|test| format!("`{test}`"))
         .collect::<Vec<_>>()
         .join(", ");
-    format!(
-        "{named} n'ont échoué que parce que le bac à sable de la lane refuse leurs sockets loopback (un serveur de test sur 127.0.0.1, ::1 ou localhost). Ce n'est pas une erreur du code livré, et le worker n'y peut rien. Ne gardez dans le filtre de la validation que les modules du ticket, ou ajoutez `--skip <module>` pour ces tests (`task_exec_reassign` avec `validations`), puis reprenez l'intégration."
+    lang.pick(
+        format!("{named} n'ont échoué que parce que le bac à sable de la lane refuse leurs sockets loopback (un serveur de test sur 127.0.0.1, ::1 ou localhost). Ce n'est pas une erreur du code livré, et le worker n'y peut rien. Ne gardez dans le filtre de la validation que les modules du ticket, ou ajoutez `--skip <module>` pour ces tests (`task_exec_reassign` avec `validations`), puis reprenez l'intégration."),
+        format!("{named} failed only because the lane sandbox refuses their loopback sockets (a test server on 127.0.0.1, ::1 or localhost). This is no error in the delivered code, and the worker can do nothing about it. Keep only the ticket's modules in the validation filter, or add `--skip <module>` for these tests (`task_exec_reassign` with `validations`), then resume the integration."),
+        format!("{named} fallaron solo porque el sandbox de la lane rechaza sus sockets loopback (un servidor de prueba en 127.0.0.1, ::1 o localhost). No es un error del código entregado, y el worker no puede hacer nada. Deja en el filtro de la validación solo los módulos del ticket, o añade `--skip <module>` para estas pruebas (`task_exec_reassign` con `validations`), y luego reanuda la integración."),
+        format!("{named} 失败仅仅是因为 lane 沙箱拒绝了它们的回环套接字（127.0.0.1、::1 或 localhost 上的测试服务器）。这不是所交付代码的错误，worker 对此无能为力。请在验证的过滤条件中只保留该工单的模块，或为这些测试添加 `--skip <module>`（使用带 `validations` 的 `task_exec_reassign`），然后继续集成。"),
     )
 }
 
