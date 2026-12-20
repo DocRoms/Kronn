@@ -10,6 +10,8 @@ interface UseApiState<T> {
   hasLoaded: boolean;
   error: string | null;
   refetch: () => void;
+  /** Refetch for a background poll: no loading flag, no error, stale data kept on failure. */
+  pollRefetch: () => void;
 }
 
 /**
@@ -30,27 +32,42 @@ export function useApi<T>(
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
 
-  const fetch = useCallback(async () => {
-    const thisRequest = ++requestId.current;
-    setLoading(true);
-    setError(null);
+  const pollInFlight = useRef(false);
+  const loudInFlight = useRef(false);
+
+  const run = useCallback(async (silent: boolean) => {
+    // A poll never bumps the counter: it cannot invalidate a visible fetch or
+    // an earlier poll, and a poll still waiting makes the next tick skip.
+    // A visible fetch has priority: a poll started beside it could resolve
+    // first and be overwritten by older data, or never clear `loading`.
+    if (silent && (pollInFlight.current || loudInFlight.current)) return;
+    const thisRequest = silent ? requestId.current : ++requestId.current;
+    if (silent) pollInFlight.current = true;
+    else {
+      loudInFlight.current = true;
+      setLoading(true);
+      setError(null);
+    }
     // Don't reset data to null — keep stale data visible during refetch
     try {
       const result = await fetcher();
-      // Only apply result if this is still the latest request
+      // Only apply result if no newer fetch started meanwhile
       if (thisRequest === requestId.current) {
         setData(result);
         setHasLoaded(true);
+        if (silent) setError(null);
       }
     } catch (e) {
-      if (thisRequest === requestId.current) {
+      if (thisRequest === requestId.current && !silent) {
         setError(e instanceof Error ? e.message : 'Unknown error');
         // Keep previous data on error — don't setData(null).
         // This prevents the UI from flashing empty when a transient error occurs
         // (e.g. SQLITE_BUSY during concurrent writes).
       }
     } finally {
-      if (thisRequest === requestId.current) {
+      if (silent) pollInFlight.current = false;
+      else if (thisRequest === requestId.current) {
+        loudInFlight.current = false;
         setLoading(false);
       }
     }
@@ -61,6 +78,9 @@ export function useApi<T>(
     // documented at the parameter declaration.
     // eslint-disable-next-line react-hooks/use-memo, react-hooks/exhaustive-deps
   }, deps);
+
+  const fetch = useCallback(() => run(false), [run]);
+  const pollRefetch = useCallback(() => { void run(true); }, [run]);
 
   useEffect(() => {
     fetch();
@@ -82,5 +102,6 @@ export function useApi<T>(
     hasLoaded,
     error,
     refetch: fetch,
+    pollRefetch,
   };
 }
