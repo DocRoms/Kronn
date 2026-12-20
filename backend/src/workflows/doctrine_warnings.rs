@@ -65,13 +65,14 @@ pub fn warnings(wf: &Workflow, apis: &[ConfiguredApi]) -> Vec<WorkflowWarning> {
 /// are not a closed set (an Agent writes the ones its prompt asks for).
 pub fn can_emit(step: &WorkflowStep, signal: &str) -> Option<bool> {
     match step.step_type {
-        // exec_step.rs: the envelope, then `OK|ERROR` and `exit_<code>|killed`.
+        // exec_step.rs: the envelope, then `OK|ERROR` and `exit_<code>|killed`, the
+        // code printed as an i32: `exit_01` or `exit_+1` is never written.
         StepType::Exec => Some(
             matches!(signal, "OK" | "ERROR" | "killed")
-                || signal.strip_prefix("exit_").is_some_and(|code| {
-                    let digits = code.strip_prefix('-').unwrap_or(code);
-                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-                }),
+                || signal
+                    .strip_prefix("exit_")
+                    .and_then(|code| code.parse::<i32>().ok())
+                    .is_some_and(|code| signal == format!("exit_{code}")),
         ),
         // sub_workflow_step.rs: `finish_child`, and `aggregate_foreach` plus SKIPPED.
         StepType::SubWorkflow => {

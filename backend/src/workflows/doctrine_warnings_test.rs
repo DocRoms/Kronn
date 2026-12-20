@@ -295,6 +295,33 @@ fn the_signals_a_step_emits_raise_no_warning() {
     }
 }
 
+/// An exit code is written as an i32 (`exit_{code}`): any other spelling of a
+/// number, or one out of range, is never emitted.
+#[test]
+fn only_the_canonical_spelling_of_an_exit_code_is_reachable() {
+    let step = exec("e", "true", &[]);
+    for value in [
+        "exit_0",
+        "exit_3",
+        "exit_-1",
+        "exit_2147483647",
+        "exit_-2147483648",
+    ] {
+        assert_eq!(can_emit(&step, value), Some(true), "{value}");
+    }
+    for value in [
+        "exit_01",
+        "exit_-0",
+        "exit_+3",
+        "exit_2147483648",
+        "exit_99999999999",
+    ] {
+        assert_eq!(can_emit(&step, value), Some(false), "{value}");
+    }
+    let wf = workflow(vec![branching(step, &["exit_01"])]);
+    assert_eq!(unreachable(&warnings(&wf, &[])).len(), 1);
+}
+
 /// Kept in step with what a foreach reports.
 #[test]
 fn every_signal_a_foreach_reports_is_reachable() {
