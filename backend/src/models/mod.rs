@@ -367,6 +367,11 @@ pub enum ApiErrorCode {
     /// for its own approval, which only the workflow editor gives;
     /// `error_params` name the `workflow` and the `step`.
     ApprovalNeedsEditor,
+    /// KT-1708 — `/resume` on an `Escalated` execution that parks no
+    /// undelivered worker; `error_params.next_tool` names the call that works
+    /// (`task_exec_reassign`, or `task_exec_cancel` when a checkpoint must be
+    /// repaired first) and `recovery_action` the escalation's decision.
+    ExecutionEscalated,
 }
 
 impl ApiErrorCode {
@@ -460,6 +465,7 @@ impl ApiErrorCode {
             ApiErrorCode::ExportKeepForbidden => "export_keep_forbidden",
             ApiErrorCode::ApprovalStepAmbiguous => "approval_step_ambiguous",
             ApiErrorCode::ApprovalNeedsEditor => "approval_needs_editor",
+            ApiErrorCode::ExecutionEscalated => "execution_escalated",
         }
     }
 }

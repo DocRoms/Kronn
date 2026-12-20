@@ -21526,6 +21526,11 @@ pub async fn resume_claimed_execution(
     } else {
         snapshot
     };
+    // KT-1708 — an escalation that parks an undelivered worker wakes it, as its
+    // `Interrupted` park did before a restart; any other names its way out.
+    if snapshot.execution.status == TaskExecutionStatus::Escalated {
+        return resume_escalated_execution(&state, &exec_id).await;
+    }
     let Some(recovery) = snapshot.recovery else {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::Conflict,
@@ -21744,6 +21749,117 @@ pub async fn resume_claimed_execution(
             error.to_string(),
         )),
     }
+}
+
+/// KT-1708 — `/resume` of an `Escalated` execution. The escalation of a worker
+/// that ended without delivering wakes that same worker once, in its worktree;
+/// any other is refused with [`ApiErrorCode::ExecutionEscalated`], whose
+/// `next_tool` names the call that works.
+async fn resume_escalated_execution(
+    state: &AppState,
+    exec_id: &str,
+) -> Json<ApiResponse<ExecutionRecoveryView>> {
+    use crate::db::orchestration::EscalatedResume;
+    let id = exec_id.to_string();
+    let decided = state
+        .db
+        .with_conn(move |conn| crate::db::orchestration::rearm_escalated_worker(conn, &id))
+        .await;
+    let rearmed = match decided {
+        Ok(EscalatedResume::WakeWorker(recovery)) => recovery,
+        Ok(EscalatedResume::Refused {
+            recovery,
+            reassignable,
+            ended_twice,
+        }) => {
+            return Json(escalated_refusal(
+                recovery.as_ref(),
+                reassignable,
+                ended_twice,
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Conflict,
+                error.to_string(),
+            ))
+        }
+    };
+    let woken = match return_lapsed_fallback_on_resume(state, exec_id).await {
+        Some(outcome) => Ok(outcome),
+        None => wake_recovered_worker(&state.db, exec_id)
+            .await
+            .map_err(|error| match error.downcast::<StaleWorkerScope>() {
+                Ok(stale) => ProvisionError::CheckpointRefused(stale.0),
+                Err(error) => ProvisionError::Internal(error.to_string()),
+            }),
+    };
+    let outcome = match woken {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let (code, message) = provision_error_parts(&error);
+            return Json(ApiResponse::err_coded(code, message));
+        }
+    };
+    let id = exec_id.to_string();
+    let refreshed = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::orchestration::consume_applied_recovery(conn, &id, &rearmed)?;
+            let mut view = recovery_view(conn, &id)?;
+            view.outcome = Some(outcome);
+            Ok(view)
+        })
+        .await;
+    match refreshed {
+        Ok(view) => Json(ApiResponse::ok(view)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            error.to_string(),
+        )),
+    }
+}
+
+/// KT-1708 — the refusal of `/resume` on an escalation it cannot apply.
+fn escalated_refusal(
+    recovery: Option<&crate::models::TaskExecutionRecovery>,
+    reassignable: bool,
+    ended_twice: bool,
+) -> ApiResponse<ExecutionRecoveryView> {
+    let action = recovery.map_or("none", |recovery| recovery.recovery_action.as_str());
+    let reason = recovery.map_or("", |recovery| recovery.recovery_reason.as_str());
+    let (next_tool, way_out) = if ended_twice {
+        (
+            "task_exec_reassign",
+            "its worker ended without delivering twice in a row since its last delivery or \
+             reassignment, so it is not resumed again: reassign it with a reason saying what \
+             blocked it (`task_exec_reassign`), or cancel it (`task_exec_cancel`)",
+        )
+    } else if reassignable {
+        (
+            "task_exec_reassign",
+            "reassign it (`task_exec_reassign`; the same worker keeps its worktree and room) \
+             or cancel it (`task_exec_cancel`)",
+        )
+    } else {
+        (
+            "task_exec_cancel",
+            "a reassignment does not take it either: repair what its reason names, or \
+             cancel it (`task_exec_cancel`)",
+        )
+    };
+    let params = [
+        ("next_tool".to_string(), next_tool.to_string()),
+        ("recovery_action".to_string(), action.to_string()),
+    ];
+    ApiResponse::err_coded(
+        ApiErrorCode::ExecutionEscalated,
+        format!(
+            "execution is Escalated by recovery `{action}` ({reason}): task_exec_resume does \
+             not apply to it; {way_out}"
+        ),
+    )
+    .with_error_params(params.into_iter().collect())
 }
 
 /// What happens to the managed worktree once its execution is cancelled.
@@ -24818,6 +24934,48 @@ pub fn compact_next_action(
             },
         });
     }
+    // KT-1708 — the call `/resume` accepts on an escalation, or the one its
+    // refusal names.
+    if execution.status == Escalated {
+        let recovery = detail.recovery.as_ref();
+        let parks_worker =
+            recovery.is_some_and(crate::db::orchestration::escalation_parks_undelivered_worker);
+        let reassignable = recovery.is_none_or(|recovery| {
+            crate::db::orchestration::escalation_is_reassignable(recovery.recovery_action)
+        });
+        // KT-2118 — what its stalled dispatch left holds any relaunch until stopped.
+        let processes_left = recovery.is_some_and(|recovery| {
+            recovery
+                .recovery_reason
+                .starts_with(crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON)
+        });
+        return Some(match (parks_worker, reassignable) {
+            (true, _) if detail.undelivered_ends_in_a_row >= 2 => CompactNextAction {
+                tool: Some("task_exec_reassign"),
+                reason: if processes_left {
+                    "escalated after its stalled dispatch left processes Kronn could not stop (listed in the room notice): stop them first, as they hold any relaunch; the worker ended without delivering twice in a row, so do not resume it again: reassign with a reason saying what blocked it, or cancel"
+                } else {
+                    "escalated after the worker ended without delivering twice in a row since its last delivery or reassignment: do not resume it again; reassign with a reason saying what blocked it, or cancel"
+                },
+            },
+            (true, _) => CompactNextAction {
+                tool: Some("task_exec_resume"),
+                reason: if processes_left {
+                    "escalated after its stalled dispatch left processes Kronn could not stop (listed in the room notice): stop them first, as they hold any relaunch; then resume it once (the same worker, its worktree is kept), or reassign / cancel"
+                } else {
+                    "escalated after the worker ended without delivering: resume it once (the same worker, its worktree is kept), or reassign / cancel"
+                },
+            },
+            (false, true) => CompactNextAction {
+                tool: Some("task_exec_reassign"),
+                reason: "a human decision is required (see last_error and view full): task_exec_resume does not apply; reassign (the same worker keeps its worktree) or cancel",
+            },
+            (false, false) => CompactNextAction {
+                tool: Some("task_exec_cancel"),
+                reason: "escalated on a checkpoint neither resume nor reassign can take (see last_error and view full): repair it, or cancel",
+            },
+        });
+    }
     let applying_hold = execution.blocked_from_status == Some(Applying);
     let resumable = (execution.status == Blocked && applying_hold)
         || (execution.status == Interrupted
@@ -24873,7 +25031,7 @@ pub fn compact_next_action(
             None,
             "decide: read last_error and view full, then reassign or cancel",
         ),
-        Escalated => (None, "a human decision is required; see view full"),
+        Escalated => unreachable!("an escalation is answered above"),
         Pending | Provisioning | Working | ChangesRequested | Approved | Integrating
         | Validating | Applying => (
             Some("task_exec_status"),

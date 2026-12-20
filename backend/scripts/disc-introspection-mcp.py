@@ -10604,7 +10604,15 @@ TOOL_MANUALS = {
         "no new delivery is asked of the worker, validations already green for that "
         "candidate are not run again, and the relaunched worker is stood down. It is "
         "refused once the worker committed or left changes in the worktree since the "
-        "send-back, and once it delivered again: review that delivery instead."
+        "send-back, and once it delivered again: review that delivery instead.\n\n"
+        "**On an Escalated execution.** A worker that ended without delivering is parked "
+        "for one resume, and a restart of Kronn escalates it: `task_exec_resume` then wakes "
+        "that same worker once, in its room and worktree, unless it ended without delivering "
+        "twice in a row (then reassign it, as `next_action` says). Any other escalation is refused "
+        "with `error_code: execution_escalated`, whose `error_params.next_tool` names the "
+        "call that works: `task_exec_reassign` (the same worker keeps its worktree), or "
+        "`task_exec_cancel` when the escalation parks a checkpoint to repair (a missing "
+        "worktree or room). `task_exec_status` gives the same call as `next_action.tool`."
     ),
     "task_exec_reassign": (
         "Principal-only, and ONE change per call: pass a `worker`, `validations` or "

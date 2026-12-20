@@ -10993,6 +10993,98 @@ pub fn rearm_consumed_recovery(conn: &Connection, exec_id: &str) -> Result<bool>
     })
 }
 
+/// Whether `task_exec_reassign` takes an execution escalated by `action`; the
+/// others park an infrastructure or integration checkpoint to repair first.
+pub fn escalation_is_reassignable(action: ExecutionRecoveryAction) -> bool {
+    matches!(
+        action,
+        ExecutionRecoveryAction::ResumeWorker
+            | ExecutionRecoveryAction::AwaitReview
+            | ExecutionRecoveryAction::AwaitHuman
+            | ExecutionRecoveryAction::BlockAgentUnavailable
+    )
+}
+
+/// KT-1708 — whether an escalation only parks a worker that ended without
+/// delivering: a restart turns its waiting `resume_worker` into this gate.
+pub fn escalation_parks_undelivered_worker(recovery: &TaskExecutionRecovery) -> bool {
+    matches!(
+        recovery.recovery_action,
+        ExecutionRecoveryAction::AwaitHuman | ExecutionRecoveryAction::ResumeWorker
+    ) && is_undelivered_worker_reason(&recovery.recovery_reason)
+}
+
+/// KT-1708 — what `/resume` does with an `Escalated` execution.
+#[derive(Debug, Clone)]
+pub enum EscalatedResume {
+    /// The escalation parked an undelivered worker: its decision is armed again
+    /// as « wake this same worker once », in its worktree.
+    WakeWorker(TaskExecutionRecovery),
+    /// Any other escalation: `/resume` does not apply to it.
+    Refused {
+        recovery: Option<TaskExecutionRecovery>,
+        reassignable: bool,
+        /// The parked worker ended without delivering twice in a row: the
+        /// status advises a reassignment, and `/resume` follows it.
+        ended_twice: bool,
+    },
+}
+
+/// KT-1708 — the `Escalated` counterpart of [`rearm_consumed_recovery`]: the
+/// escalation of an undelivered worker gets a pending `resume_worker` back,
+/// whether its decision was consumed or not, unless it ended twice in a row;
+/// every other one is refused with whether a reassignment takes it. A refusal
+/// writes nothing.
+pub fn rearm_escalated_worker(conn: &Connection, exec_id: &str) -> Result<EscalatedResume> {
+    in_savepoint(conn, |conn| {
+        let execution = get_task_execution(conn, exec_id)?
+            .ok_or_else(|| anyhow::anyhow!("task execution not found"))?;
+        if execution.status != TaskExecutionStatus::Escalated {
+            bail!("execution is {}, not Escalated", execution.status.as_str());
+        }
+        let recovery = get_execution_recovery(conn, exec_id)?;
+        let Some(parked) = recovery
+            .as_ref()
+            .filter(|recovery| escalation_parks_undelivered_worker(recovery))
+        else {
+            let reassignable = recovery
+                .as_ref()
+                .is_none_or(|recovery| escalation_is_reassignable(recovery.recovery_action));
+            return Ok(EscalatedResume::Refused {
+                recovery,
+                reassignable,
+                ended_twice: false,
+            });
+        };
+        if undelivered_ends_in_a_row(conn, exec_id)? >= 2 {
+            return Ok(EscalatedResume::Refused {
+                recovery: Some(parked.clone()),
+                reassignable: true,
+                ended_twice: true,
+            });
+        }
+        record_reconciliation_event(
+            conn,
+            "execution",
+            exec_id,
+            "recovery_rearmed",
+            serde_json::json!({
+                "action": ExecutionRecoveryAction::ResumeWorker.as_str(),
+                "escalated_by": parked.recovery_action.as_str(),
+            }),
+        )?;
+        conn.execute(
+            "UPDATE task_execution_recovery SET recovery_action = 'resume_worker', \
+                    pending = 1, updated_at = ?2 \
+             WHERE task_execution_id = ?1",
+            params![exec_id, Utc::now().to_rfc3339()],
+        )?;
+        let rearmed = get_execution_recovery(conn, exec_id)?
+            .ok_or_else(|| anyhow::anyhow!("the re-armed decision vanished"))?;
+        Ok(EscalatedResume::WakeWorker(rearmed))
+    })
+}
+
 /// Rebuild an integration candidate against an observed real target tip, from an
 /// interrupted row or from an `Applying` one whose target advanced. The origin
 /// guard is honoured, and all stale candidate/apply checkpoints are cleared
@@ -11107,15 +11199,9 @@ pub fn reassign_execution_worker_keeping_origin(
         }
         if execution.status == TaskExecutionStatus::Escalated {
             let recovery = get_execution_recovery(conn, exec_id)?;
-            let structurally_reassignable = recovery.as_ref().is_none_or(|recovery| {
-                matches!(
-                    recovery.recovery_action,
-                    ExecutionRecoveryAction::ResumeWorker
-                        | ExecutionRecoveryAction::AwaitReview
-                        | ExecutionRecoveryAction::AwaitHuman
-                        | ExecutionRecoveryAction::BlockAgentUnavailable
-                )
-            });
+            let structurally_reassignable = recovery
+                .as_ref()
+                .is_none_or(|recovery| escalation_is_reassignable(recovery.recovery_action));
             if !structurally_reassignable {
                 let action = recovery
                     .as_ref()
