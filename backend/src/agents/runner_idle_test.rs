@@ -95,9 +95,10 @@ impl SimulatedOllama {
         }
     }
 
-    /// Wait until `count` generations have been abandoned by their client.
-    async fn wait_abandoned(&self, count: usize, within: Duration) {
-        let waited = tokio::time::timeout(within, async {
+    /// Wait until `count` generations have been abandoned by their client. A
+    /// loaded host stalls a test for more than 10 s (KT-2389): [`SETTLE`] holds.
+    async fn wait_abandoned(&self, count: usize) {
+        let waited = tokio::time::timeout(SETTLE, async {
             while self.abandoned.load(Ordering::SeqCst) < count {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
@@ -116,7 +117,7 @@ impl SimulatedOllama {
     async fn assert_next_request_is_served(&self) {
         let client = reqwest::Client::new();
         let response = tokio::time::timeout(
-            Duration::from_secs(5),
+            SETTLE,
             client
                 .post(format!("{}/api/chat", self.base))
                 .json(&serde_json::json!({"model": "sim-model", "stream": true}))
@@ -125,7 +126,7 @@ impl SimulatedOllama {
         .await
         .expect("the next request queued behind a generation nobody reads")
         .expect("the model server answered");
-        let body = tokio::time::timeout(Duration::from_secs(5), response.text())
+        let body = tokio::time::timeout(SETTLE, response.text())
             .await
             .expect("the answer arrived")
             .expect("readable");
@@ -408,7 +409,7 @@ async fn stopping_a_native_ollama_run_frees_the_model_for_the_next_request() {
         let mut running = start_native(&ollama.base, None, Some(&cancel), None)
             .await
             .expect("the run starts");
-        tokio::time::timeout(Duration::from_secs(5), ollama.started.notified())
+        tokio::time::timeout(SETTLE, ollama.started.notified())
             .await
             .expect("the model is generating");
         assert!(running.next_line().await.is_some(), "{stop:?}: tokens flow");
@@ -419,7 +420,7 @@ async fn stopping_a_native_ollama_run_frees_the_model_for_the_next_request() {
             Stop::Drop => drop(running),
         }
 
-        ollama.wait_abandoned(1, Duration::from_secs(5)).await;
+        ollama.wait_abandoned(1).await;
         ollama.assert_next_request_is_served().await;
     }
 }
@@ -462,7 +463,7 @@ async fn a_native_ollama_stream_that_goes_mute_fails_the_run_and_frees_the_model
         "a step's on_timeout routing still recognises it: {reason}"
     );
 
-    ollama.wait_abandoned(1, Duration::from_secs(5)).await;
+    ollama.wait_abandoned(1).await;
     ollama.assert_next_request_is_served().await;
 }
 
@@ -498,7 +499,7 @@ async fn a_native_ollama_model_that_never_starts_fails_the_start_and_frees_the_m
         "the server was reached and said nothing: {error}"
     );
 
-    ollama.wait_abandoned(1, Duration::from_secs(5)).await;
+    ollama.wait_abandoned(1).await;
     ollama.assert_next_request_is_served().await;
 }
 
@@ -1431,7 +1432,7 @@ async fn stopping_an_acp_agent_frees_the_model_it_was_talking_to() {
             &project,
         )
         .await;
-        tokio::time::timeout(Duration::from_secs(10), ollama.started.notified())
+        tokio::time::timeout(SETTLE, ollama.started.notified())
             .await
             .expect("the agent is talking to the model");
 
@@ -1441,7 +1442,7 @@ async fn stopping_an_acp_agent_frees_the_model_it_was_talking_to() {
             Stop::Drop => drop(running),
         }
 
-        ollama.wait_abandoned(1, Duration::from_secs(10)).await;
+        ollama.wait_abandoned(1).await;
         ollama.assert_next_request_is_served().await;
     }
 }
@@ -1488,7 +1489,7 @@ async fn an_acp_agent_stuck_on_a_mute_model_fails_the_run_and_frees_the_model() 
     );
     assert!(reason.contains("OpenCode sent no data for 1 s"), "{reason}");
 
-    ollama.wait_abandoned(1, Duration::from_secs(10)).await;
+    ollama.wait_abandoned(1).await;
     ollama.assert_next_request_is_served().await;
 }
 
@@ -1514,8 +1515,7 @@ async fn stopping_an_acp_agent_closes_every_connection_its_process_group_held() 
         )
         .await;
         assert!(
-            line.wait_for(LineState::Data, Duration::from_secs(10))
-                .await,
+            line.wait_for(LineState::Data, SETTLE).await,
             "{stop:?}: the agent is up and holds the line"
         );
         assert_eq!(line.state(), LineState::Quiet, "{stop:?}: still connected");
@@ -1527,8 +1527,7 @@ async fn stopping_an_acp_agent_closes_every_connection_its_process_group_held() 
         }
 
         assert!(
-            line.wait_for(LineState::Closed, Duration::from_secs(10))
-                .await,
+            line.wait_for(LineState::Closed, SETTLE).await,
             "{stop:?}: the agent's connection is still open after the stop"
         );
     }
@@ -1581,8 +1580,7 @@ async fn an_acp_agent_that_goes_quiet_fails_the_run_and_releases_its_connection(
         "a step's on_timeout routing recognises it: {reason}"
     );
     assert!(
-        line.wait_for(LineState::Closed, Duration::from_secs(10))
-            .await,
+        line.wait_for(LineState::Closed, SETTLE).await,
         "the stalled agent's connection must be released"
     );
 }
