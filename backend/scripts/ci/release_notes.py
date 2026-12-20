@@ -31,7 +31,6 @@ MAX_BODY_CHARS = 125_000
 PLATFORMS = (
     ("Windows", "Windows 10+", (".exe",)),
     ("macOS Apple Silicon", "macOS 11+", ("_aarch64.dmg",)),
-    ("macOS Intel", "macOS 11+", ("_x64.dmg",)),
     ("Linux", "Ubuntu 22.04+ / Debian 12+ / Fedora 38+", (".deb",)),
 )
 

@@ -16,13 +16,18 @@ and the update banner led users to empty release pages (KT-970).
 3. Merge, then tag the merge commit `x.y.z` (no `v`) and push the tag.
 4. Desktop Build first runs `scripts/check-version-sync.sh <tag>`: the tag must
    equal `VERSION` (a `-rc1` tag fails) and every version marker must agree.
-   It then builds the four installers (Windows `.exe`, macOS Apple Silicon and
-   Intel `.dmg`, Linux `.deb`: exactly the Tauri targets `deb`, `nsis`, `dmg`;
+   It then builds the three installers (Windows `.exe`, macOS Apple Silicon
+   `.dmg`, Linux `.deb`: exactly the Tauri targets `deb`, `nsis`, `dmg`;
    no `.msi` or `.AppImage`), checks that each is a real, non-empty file, and
    creates a **draft** release carrying them.
 5. Its last step reads the release's assets back from GitHub and fails if a
    platform has no installer (`verify_artifacts.py --release-assets`).
 6. Review the notes and publish the draft.
+
+There is no macOS Intel installer since 0.15.4 (KT-2554). Homebrew publishes
+no Intel bottles (tier 3): the first 0.15.4 build of the Intel job built
+pango's dependencies from source for 55 minutes and failed, and GitHub retires
+its Intel runners in 2027. An Intel Mac runs Kronn with Docker or from source.
 
 Desktop Build resolves the release commit once (`release-checks`, output
 `sha`) and every checkout uses that SHA, so a manual dispatch whose branch and

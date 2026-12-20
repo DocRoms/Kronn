@@ -22,7 +22,6 @@ _SPEC.loader.exec_module(release_notes)
 FULL = [
     "Kronn_1.2.3_x64-setup.exe",
     "Kronn_1.2.3_aarch64.dmg",
-    "Kronn_1.2.3_x64.dmg",
     "Kronn_1.2.3_amd64.deb",
 ]
 CHANGELOG = """# Changelog
@@ -77,7 +76,6 @@ class ReleaseNotesTest(unittest.TestCase):
         platforms = {
             "windows": (".exe",),
             "arm": ("_aarch64.dmg",),
-            "intel": ("_x64.dmg",),
             "linux": (".deb",),
         }
         for label, suffixes in platforms.items():

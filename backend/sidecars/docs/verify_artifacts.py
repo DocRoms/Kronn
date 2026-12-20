@@ -16,10 +16,11 @@ from pathlib import Path
 
 # Exactly the bundle targets of desktop/src-tauri/tauri.conf.json (deb, nsis,
 # dmg): an installer Tauri is not configured to build must not satisfy a check.
+# No macOS Intel installer since 0.15.4: Homebrew has no Intel bottles (tier 3)
+# and the Intel build failed on its source builds (KT-2554).
 EXPECTED_ARTIFACTS = {
     "kronn-windows": {".exe"},
     "kronn-macOS-arm64": {".dmg"},
-    "kronn-macOS-x64": {".dmg"},
     "kronn-linux": {".deb"},
 }
 
@@ -29,7 +30,6 @@ EXPECTED_ARTIFACTS = {
 RELEASE_PLATFORMS = {
     "Windows": (".exe",),
     "macOS Apple Silicon": ("_aarch64.dmg",),
-    "macOS Intel": ("_x64.dmg",),
     "Linux": (".deb",),
 }
 

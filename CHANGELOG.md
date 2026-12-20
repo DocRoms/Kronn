@@ -542,6 +542,12 @@ Release notes for 0.9.3 and earlier are available in the
   viewer's local time. A worker whose delivery awaits review is no longer
   moved by the chain.
 
+### Removed
+
+- Desktop: there is no macOS Intel installer any more. Homebrew no longer
+  builds for Intel Macs, so the Intel installer could not be built; an Intel
+  Mac runs Kronn with Docker or from source (KT-2554, #1253).
+
 ### Fixed
 
 - Artifacts built by an agent: the page tools tell the agent where each dataset

@@ -56,9 +56,6 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             label: macOS-arm64
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            label: macOS-x64
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             label: Linux
@@ -331,8 +328,7 @@ jobs:
           name: kronn-${{ matrix.label }}
           # Four candidate paths: legacy vs shared target root × prefixed
           # triple vs unprefixed (Tauri uses the unprefixed `release/bundle`
-          # when --target is the host-default triple, e.g. macos-15 /
-          # x86_64-apple-darwin cross-compile on arm64 host).
+          # when --target is the host-default triple, e.g. macos-15).
           path: |
             desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
             desktop/src-tauri/target/release/bundle/dmg/*.dmg

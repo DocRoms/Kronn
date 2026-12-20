@@ -143,7 +143,7 @@ class NativeLibraryEnvironmentTests(unittest.TestCase):
         self.assertIn("name: kronn-${{ matrix.label }}", workflow)
         self.assertIn("name: kronn-linux", workflow)
         self.assertIn("label: macOS-arm64", workflow)
-        self.assertIn("label: macOS-x64", workflow)
+        self.assertNotIn("macos-15-intel", workflow)
         self.assertEqual(workflow.count("if-no-files-found: error"), 3)
         self.assertIn("verify_artifacts.py artifacts", workflow)
         self.assertIn("verify-installers:", workflow)
@@ -299,7 +299,6 @@ class DesktopArtifactTests(unittest.TestCase):
             fixtures = {
                 "kronn-windows": "Kronn.exe",
                 "kronn-macOS-arm64": "Kronn-arm64.dmg",
-                "kronn-macOS-x64": "Kronn-x64.dmg",
                 "kronn-linux": "Kronn.deb",
             }
             for artifact, filename in fixtures.items():
@@ -309,7 +308,7 @@ class DesktopArtifactTests(unittest.TestCase):
 
             installers = verify_artifacts.verify(root)
 
-        self.assertEqual(len(installers), 4)
+        self.assertEqual(len(installers), 3)
 
     def test_missing_and_empty_installers_fail_with_platform_names(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -324,7 +323,6 @@ class DesktopArtifactTests(unittest.TestCase):
         message = str(raised.exception)
         self.assertIn("kronn-windows", message)
         self.assertIn("kronn-macOS-arm64", message)
-        self.assertIn("kronn-macOS-x64", message)
         self.assertIn("kronn-linux", message)
 
 
@@ -337,7 +335,6 @@ class DesktopArtifactTests(unittest.TestCase):
                 for name, filename in (
                     ("kronn-windows", "Kronn.exe"),
                     ("kronn-macOS-arm64", "a.dmg"),
-                    ("kronn-macOS-x64", "b.dmg"),
                     ("kronn-linux", "Kronn.deb"),
                 ):
                     if name == artifact:
@@ -364,7 +361,6 @@ class ReleaseAssetTests(unittest.TestCase):
     # KT-970 — 0.12.0 to 0.14.1 were published with no installer at all.
     RELEASE = [
         "Kronn_0.14.2_aarch64.dmg",
-        "Kronn_0.14.2_x64.dmg",
         "Kronn_0.14.2_x64-setup.exe",
         "Kronn_0.14.2_amd64.deb",
     ]
@@ -375,12 +371,16 @@ class ReleaseAssetTests(unittest.TestCase):
     def test_a_release_without_assets_names_every_platform(self) -> None:
         self.assertEqual(
             verify_artifacts.missing_release_platforms([]),
-            ["Windows", "macOS Apple Silicon", "macOS Intel", "Linux"],
+            ["Windows", "macOS Apple Silicon", "Linux"],
         )
 
-    def test_one_mac_build_does_not_stand_for_the_other(self) -> None:
-        without_intel = [name for name in self.RELEASE if not name.endswith("_x64.dmg")]
-        self.assertEqual(verify_artifacts.missing_release_platforms(without_intel), ["macOS Intel"])
+    def test_an_intel_mac_image_does_not_stand_for_apple_silicon(self) -> None:
+        intel_only = [
+            name for name in self.RELEASE if not name.endswith("_aarch64.dmg")
+        ] + ["Kronn_0.14.2_x64.dmg"]
+        self.assertEqual(
+            verify_artifacts.missing_release_platforms(intel_only), ["macOS Apple Silicon"]
+        )
 
     def test_msi_and_appimage_do_not_stand_for_a_platform(self) -> None:
         stray = [
