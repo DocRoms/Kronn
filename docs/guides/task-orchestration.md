@@ -214,7 +214,8 @@ The execution is durable across browser reloads and backend restarts. A restart
 reconciles persisted execution, dispatch and worktree state; it does not infer
 success from a stale `Running` row. When Kronn cannot prove the safe next step,
 the execution becomes interrupted, blocked or escalated with a reason instead
-of silently continuing.
+of silently continuing. An execution already escalated to a human stays as it
+is: a restart writes no transition, journal row or new date for it.
 
 A child assigned to an exact joined CLI is CLI-owned even when that session
 is idle, has left, or has not reconnected after a restart. Its durable execution

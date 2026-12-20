@@ -11058,7 +11058,8 @@ fn awaiting_git_worker(conn: &Connection, execution: &TaskExecution) -> Result<b
     )?)
 }
 
-/// Non-terminal statuses — the set the boot reconcile flips to `Interrupted`.
+/// The set the boot reconcile flips to `Interrupted`. `Escalated` is not in it:
+/// its human gate outlives a restart, so the boot leaves it as is (KT-2552).
 const NON_TERMINAL_STATUSES: &[&str] = &[
     "Pending",
     "Provisioning",
@@ -11070,7 +11071,6 @@ const NON_TERMINAL_STATUSES: &[&str] = &[
     "Integrating",
     "Validating",
     "Applying",
-    "Escalated",
 ];
 
 /// Flip every in-flight TaskExecution to `Interrupted` at boot, journaling each
@@ -11094,7 +11094,7 @@ pub fn reconcile_stale_task_executions(conn: &Connection) -> Result<Vec<String>>
     let ids: Vec<String> = {
         let mut stmt = conn.prepare(&format!(
             "SELECT id FROM task_executions \
-             WHERE status IN ({placeholders}) OR status = 'Interrupted'"
+             WHERE status IN ({placeholders}) OR status IN ('Interrupted', 'Escalated')"
         ))?;
         // Bind to a local so the MappedRows temporary drops before `stmt`.
         let rows = stmt
@@ -11121,8 +11121,8 @@ pub fn reconcile_stale_task_executions(conn: &Connection) -> Result<Vec<String>>
         // Quiesce the exact durable response in the same savepoint as the
         // interrupt. `recover_after_restart` runs first and may have requeued a
         // Running job; it must not become claimable before Git classification.
-        // Already-Interrupted rows are included so a crash during a previous
-        // boot cannot leave an old response live on the next one.
+        // Interrupted rows are quiesced too, so a crash during a previous boot
+        // leaves no old response live; Escalated ones keep their gate (KT-2552).
         let transitioned = in_savepoint(conn, |conn| {
             let execution = get_task_execution(conn, &id)?
                 .ok_or_else(|| anyhow::anyhow!("execution vanished during boot reconcile"))?;
@@ -11135,7 +11135,10 @@ pub fn reconcile_stale_task_executions(conn: &Connection) -> Result<Vec<String>>
             ) {
                 crate::db::agent_dispatch::cancel_for_discussion_by_id(conn, child, dispatch_id)?;
             }
-            if execution.status == TaskExecutionStatus::Interrupted {
+            if matches!(
+                execution.status,
+                TaskExecutionStatus::Interrupted | TaskExecutionStatus::Escalated
+            ) {
                 return Ok(false);
             }
             transition_execution(
