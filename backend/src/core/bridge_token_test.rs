@@ -1254,6 +1254,10 @@ fn every_session_keyed_request_is_reviewed() {
         ("PeerLeaveRequest", "/api/discussions/peer-leave"),
         ("WaitForPeerQuery", "Own route: the discussion in the path"),
         (
+            "DiscMetaQuery",
+            "the discussion in the path; the session must be live in it",
+        ),
+        (
             "ClaimByTokenRequest",
             "remote peers only: refused for a token",
         ),

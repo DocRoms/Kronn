@@ -205,7 +205,10 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # KT-2441: compact Artifact guidance keeps the retry rule and saves 94 B.
 # KT-2540: `page_add_dataset` says how the HTML reads a dataset, paid for by the
 # page tools' redundant argument wording: ceiling lowered by 1 B (83_911 -> 83_910).
-CATALOGUE_MAX_BYTES = 83_910
+# KT-2563: `disc_meta` names `open_addressed`, paid for by the `disc_get_message`
+# argument descriptions its own description already carries: ceiling lowered by
+# 93 B (83_910 -> 83_817).
+CATALOGUE_MAX_BYTES = 83_817
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is
