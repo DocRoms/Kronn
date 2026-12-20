@@ -194,10 +194,12 @@ test.describe('trust levels (KT-1492)', () => {
     });
     expect(noPanel.status()).toBe(400);
     // A request from this very machine, with the panel's confirmation but no code,
-    // is what a command an agent approved could send: it changes nothing.
+    // is what a command an agent approved could send: it changes nothing. It also
+    // acknowledges a missing vault sandbox (a CI container has none), so it reaches
+    // the proof gate on every host instead of stopping at that acknowledgement.
     for (const proof of [undefined, '000000']) {
       const noProof = await request.put('/api/trust/instance', {
-        data: { level: 'full', acknowledged_risks: true, proof },
+        data: { level: 'full', acknowledged_risks: true, acknowledged_vault_unprotected: true, proof },
       });
       expect(noProof.status()).toBe(403);
     }
