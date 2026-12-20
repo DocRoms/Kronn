@@ -9,6 +9,7 @@ use super::doctrine_warnings::{self, ConfiguredApi};
 use crate::models::{
     AgentType, BlockedQuickExec, ExternalApiConnection, QuickExec, StepType, Workflow,
     WorkflowBlocker, WorkflowBlockerKind, WorkflowReadiness, WorkflowStep, WorkflowWarning,
+    WorkflowWarningKind,
 };
 
 const HUMAN_APPROVAL_ACTION: &str = "Ask a human to review and approve this line in the \
@@ -48,6 +49,8 @@ pub use crate::models::launch_refusal::{
 };
 const RETRY_CHECK_ACTION: &str =
     "Retry the check (workflow_validate); do not report the workflow as ready.";
+/// KT-2223 — a SubWorkflow foreach whose child runs in another project.
+pub const FOREACH_CHILD_OTHER_PROJECT_REASON: &str = "sub_workflow_foreach_child_other_project";
 
 /// The repository-import gate's refusal of one workflow, as the run applies
 /// it: `Ok(None)` when it may start, `Ok(Some(_))` with the run's message when
@@ -739,6 +742,61 @@ impl Walk<'_, '_> {
         });
     }
 
+    /// KT-2223 — the workflows that run `wf` as a foreach from another project:
+    /// their runs fail at that step, which saving `wf` alone does not show.
+    fn foreach_parent_warnings(&mut self, wf: &Workflow) {
+        let workflows = self.workflows;
+        let mut parents: Vec<&Workflow> = workflows
+            .values()
+            .filter(|parent| parent.id != wf.id)
+            .collect();
+        parents.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        for parent in parents {
+            let steps: Vec<String> = parent
+                .steps
+                .iter()
+                .chain(parent.on_failure.iter())
+                .filter(|step| {
+                    step.step_type == StepType::SubWorkflow
+                        && super::sub_workflow_step::is_foreach(step)
+                        && step.sub_workflow_id.as_deref().map(str::trim) == Some(wf.id.as_str())
+                })
+                .map(|step| step.name.clone())
+                .collect();
+            if steps.is_empty()
+                || !super::sub_workflow_step::pinned_to_another_project(
+                    wf,
+                    parent.project_id.as_deref(),
+                )
+            {
+                continue;
+            }
+            let names = steps
+                .iter()
+                .map(|name| format!("« {name} »"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.warnings.push(WorkflowWarning {
+                workflow_id: parent.id.clone(),
+                workflow_name: parent.name.clone(),
+                steps,
+                kind: WorkflowWarningKind::ForeachParentInOtherProject,
+                message: format!(
+                    "« {} » runs this workflow as a foreach at step {names}; with its saved \
+                     project, that step would be refused: {}",
+                    parent.name,
+                    super::sub_workflow_step::foreach_pinned_refusal(&wf.name)
+                ),
+                action: format!(
+                    "Move « {} » to this workflow's project, set this workflow's \
+                     `project_scope` so it allows the project of « {} », or move this \
+                     workflow back (workflow_update).",
+                    parent.name, parent.name
+                ),
+            });
+        }
+    }
+
     fn lookup(&self, id: &str) -> Option<&Workflow> {
         if id == self.root.id {
             Some(self.root)
@@ -757,6 +815,9 @@ impl Walk<'_, '_> {
         // The workflow at the top of its own run: a nested one runs in its caller's worktree.
         if self.path.is_empty() {
             self.foreach_worktree_blocker(wf);
+        }
+        if wf.id == self.root.id {
+            self.foreach_parent_warnings(wf);
         }
         self.warnings
             .extend(doctrine_warnings::warnings(wf, self.apis));
@@ -849,6 +910,24 @@ impl Walk<'_, '_> {
                 step: step.name.clone(),
             });
             self.blockers.push(disabled);
+        }
+        // KT-2223 — the foreach refuses this child when the step starts.
+        if nested
+            && super::sub_workflow_step::is_foreach(step)
+            && super::sub_workflow_step::pinned_to_another_project(&child, wf.project_id.as_deref())
+        {
+            let mut pinned = blocker(
+                WorkflowBlockerKind::MisconfiguredStep,
+                format!(
+                    "{} Step « {} » fails there when it starts.",
+                    super::sub_workflow_step::foreach_pinned_refusal(&child.name),
+                    step.name
+                ),
+                "Move this workflow to the sub-workflow's project, or set the sub-workflow's \
+                 `project_scope` so it allows this workflow's project (workflow_update).",
+            );
+            pinned.reason = Some(FOREACH_CHILD_OTHER_PROJECT_REASON.into());
+            self.blockers.push(pinned);
         }
         if !nested {
             // A triggered run is its own chain: its blockers count, but it

@@ -427,6 +427,11 @@ pass (a frequent schedule adds no fire during the repeated hour).
   20 runs launching one another is refused). Both map the child's launch
   variables with `sub_workflow_variables`; a triggered run records
   `triggered_by_run_id` and its parent's step keeps `child_run_id`.
+  A `SubWorkflow` foreach shares its parent's worktree, so its child must run
+  in the parent's project: readiness (`workflow_validate`) reports a child
+  pinned elsewhere as a `sub_workflow_foreach_child_other_project` blocker with
+  the run's own reason, and the child's readiness, which a save returns, warns
+  about each such parent (KT-2223).
   `[src: file: backend/src/workflows/trigger_workflow_step.rs:15-20#MAX_TRIGGER_CHAIN]`
 - **Conditional branching**: `on_result` rules per step — e.g. `{ contains: "NO_RESULTS", action: stop }`. Actions: `Stop`, `Skip`, `Goto(step_name)`.
 - **Per-step agent config**: optional `AgentSettings { model, reasoning_effort, max_tokens }` override.

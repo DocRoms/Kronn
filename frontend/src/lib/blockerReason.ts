@@ -33,6 +33,7 @@ const BLOCKER_REASON_KEY: Record<string, string> = {
   sub_workflow_foreach_needs_worktree: 'wf.blockerReason.sub_workflow_foreach_needs_worktree',
   sub_workflow_foreach_needs_project: 'wf.blockerReason.sub_workflow_foreach_needs_project',
   sub_workflow_child_disabled: 'wf.blockerReason.sub_workflow_child_disabled',
+  sub_workflow_foreach_child_other_project: 'wf.blockerReason.sub_workflow_foreach_child_other_project',
 };
 
 /** The i18n key of why a step is blocked; a reason this build does not know falls back to its kind. */
