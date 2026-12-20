@@ -806,24 +806,26 @@ pub async fn disc_append(
             .await
             .unwrap_or((true, true));
         if requested_targets.is_empty() {
-            dispatch_routes.push(route_joined_peer_turn(
-                no_agent,
-                legacy_requested_target.as_ref(),
-                target_live,
+            dispatch_routes.push((
+                route_joined_peer_turn(no_agent, legacy_requested_target.as_ref(), target_live),
+                None,
             ));
         } else {
-            dispatch_routes.extend(
-                requested_targets
-                    .iter()
-                    .map(|target| route_human_turn(no_agent, Some(target))),
-            );
+            dispatch_routes.extend(requested_targets.iter().map(|target| {
+                (
+                    route_human_turn(no_agent, Some(target)),
+                    target.connection_id.clone(),
+                )
+            }));
         }
     }
-    let mut dispatch_agents = Vec::<Option<AgentType>>::new();
-    for route in &dispatch_routes {
+    // KT-2515 — a punctual target keeps its connection, so two connection
+    // agents of one turn each get a dispatch, as on a human turn (KT-2512).
+    let mut dispatch_agents = Vec::<(Option<AgentType>, Option<String>)>::new();
+    for (route, connection) in &dispatch_routes {
         let agent = match route {
-            DispatchRoute::NativePrincipal => Some(None),
-            DispatchRoute::TargetedNative(agent) => Some(Some(agent.clone())),
+            DispatchRoute::NativePrincipal => Some((None, None)),
+            DispatchRoute::TargetedNative(agent) => Some((Some(agent.clone()), connection.clone())),
             DispatchRoute::NoNativeResponder | DispatchRoute::JoinedPeers => None,
         };
         if let Some(agent) = agent {
@@ -961,19 +963,21 @@ pub async fn disc_append(
         let dispatch_jobs = dispatch_agents
             .iter()
             .cloned()
-            .map(|agent| (Uuid::new_v4().to_string(), agent))
+            .map(|(agent, connection)| (Uuid::new_v4().to_string(), agent, connection))
             .collect::<Vec<_>>();
         let insert_result = state
             .db
             .with_conn(move |conn| {
                 let dispatches = dispatch_jobs
                     .iter()
-                    .map(|(job_id, agent)| crate::db::discussions::UserDispatchSpec {
-                        job_id,
-                        agent_override: agent.as_ref(),
-                        dedupe_key: None,
-                        connection_id: None,
-                    })
+                    .map(
+                        |(job_id, agent, connection)| crate::db::discussions::UserDispatchSpec {
+                            job_id,
+                            agent_override: agent.as_ref(),
+                            dedupe_key: None,
+                            connection_id: connection.as_deref(),
+                        },
+                    )
                     .collect::<Vec<_>>();
                 // KT-619 — ONE transaction for the whole turn: message, CLI
                 // author, targets, dispatches and any important card commit
@@ -2741,6 +2745,96 @@ mod tests {
             crate::db::agent_dispatch::DispatchStatus::Pending
         );
         assert!(awaiting);
+    }
+
+    /// KT-2515 — a peer turn naming two connection agents queued one dispatch:
+    /// both shared the key `peer:{message}:Custom`. A burst to one connection
+    /// still folds into its waiting wake.
+    #[tokio::test]
+    #[serial]
+    async fn a_peer_turn_wakes_each_connection_agent_it_names_once() {
+        let _mode = crate::core::anti_halluc::ModeOverride::set("off");
+        let (state, _tmp) = lint_state(false).await;
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE discussions SET no_agent = 0 WHERE id = 'd-lint'",
+                    [],
+                )?;
+                crate::db::discussion_sessions::create_session(
+                    conn,
+                    "d-lint",
+                    "Codex",
+                    Some("joined-session"),
+                    "peer",
+                )?;
+                for id in ["router-a", "router-b"] {
+                    let now = chrono::Utc::now();
+                    crate::db::external_api_connections::insert(
+                        conn,
+                        &ExternalApiConnection {
+                            id: id.into(),
+                            display_name: id.into(),
+                            mention_alias: id.into(),
+                            endpoint: Some("https://api.example.test".into()),
+                            credential_slug: format!("credential-{id}"),
+                            origin_preset: ExternalApiConnectionPreset::OpenRouter,
+                            economy_model: None,
+                            default_model: Some("model".into()),
+                            reasoning_model: None,
+                            created_at: now,
+                            updated_at: now,
+                            image_model: None,
+                            video_model: None,
+                            decision_model: None,
+                            tools_enabled: None,
+                            media_endpoint: None,
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let on = |id: &str| MessageTarget::agent(AgentType::Custom).with_connection(id);
+        let turns = [
+            ("s-both", vec![on("router-a"), on("router-b")]),
+            ("s-a-again", vec![on("router-a")]),
+            ("s-a-once-more", vec![on("router-a")]),
+        ];
+        for (source, targets) in turns {
+            let mut message = agent_msg(source, "please review");
+            message.targets = targets;
+            append_as(&state, vec![message], Some("joined-session")).await;
+        }
+
+        let jobs = state
+            .db
+            .with_conn(|conn| {
+                let mut statement = conn.prepare(
+                    "SELECT agent_override_json, connection_id, status
+                     FROM agent_dispatch_jobs WHERE discussion_id = 'd-lint' ORDER BY rowid",
+                )?;
+                let rows = statement.query_map([], |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await
+            .unwrap();
+        let pending_on = |id: &str| {
+            (
+                Some("\"Custom\"".to_string()),
+                Some(id.to_string()),
+                "Pending".to_string(),
+            )
+        };
+        assert_eq!(jobs, vec![pending_on("router-a"), pending_on("router-b")]);
     }
 
     #[tokio::test]

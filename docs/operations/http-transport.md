@@ -178,6 +178,9 @@ under an unrelated agent.
   produced it, never one matched from the turn's targets by position, so two
   connections addressed together each keep theirs. The principal's dispatch
   carries none and reads the room's sticky connection at launch (KT-2512).
+  An agent's turn posted through `disc_append` does the same: each connection
+  agent it names gets a dispatch on its own connection, and the `peer:` dedupe
+  key names that connection, so two of them no longer fold into one (KT-2515).
   [src: file: backend/src/db/discussions.rs:2025-2037#human_turn_dispatch]
 - **Quick Prompts** — connection picker already existed (KT-339/486).
 - **Compare** — the AI judge and prompt-improver launch now accept an
