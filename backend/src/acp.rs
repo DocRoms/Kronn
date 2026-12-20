@@ -598,6 +598,11 @@ pub trait AcpTransport: Send + Sync {
     async fn native_session_id(&self, _target: &AcpSessionTarget) -> Option<String> {
         None
     }
+    /// KT-2479 — the tool calls Kronn's broker refused this session, worded for
+    /// the run's reader. Empty where the runtime decides its own tools.
+    fn permission_denials(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Whether an adapter's stdout line is a JSON frame from the runtime, as
@@ -1952,6 +1957,10 @@ impl AcpTransport for AcpJsonRpcTransport {
         }
     }
 
+    fn permission_denials(&self) -> Vec<String> {
+        self.broker.denials()
+    }
+
     async fn cancel(&self, target: &AcpSessionTarget) -> Result<(), AcpError> {
         // ACP cancellation is a notification: waiting for a response can block
         // behind the active `session/prompt` request and prevent interruption.
@@ -2104,6 +2113,10 @@ impl AcpHost {
 
     pub async fn shutdown(&self) -> Result<(), AcpError> {
         self.transport.shutdown().await
+    }
+
+    pub fn permission_denials(&self) -> Vec<String> {
+        self.transport.permission_denials()
     }
 
     /// Refuse an optional session feature unless the runtime negotiated it.

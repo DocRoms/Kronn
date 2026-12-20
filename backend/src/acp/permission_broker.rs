@@ -181,7 +181,15 @@ pub struct AcpPermissionBroker {
     /// (`_meta.tool_name`), by call id: trusted only when opted in.
     runtime_tool_names: Mutex<Option<RuntimeToolNames>>,
     audit_log: Mutex<Vec<AcpAuditEntry>>,
+    /// KT-2479 — the session's refused tool calls, each once: an agent can end
+    /// its turn on a refusal it never mentions.
+    denials: Mutex<Vec<String>>,
 }
+
+/// The distinct refusals a session keeps for its run's result.
+const DENIALS_KEPT: usize = 8;
+/// A refusal names a runtime-reported tool: bounded in the run's result.
+const DENIAL_SUMMARY_MAX_CHARS: usize = 400;
 
 /// `(call id, tool name)`, oldest first; `None` once a call id was
 /// reported under two names.
@@ -216,6 +224,7 @@ impl AcpPermissionBroker {
             raw_input_identity: AtomicBool::new(false),
             runtime_tool_names: Mutex::new(None),
             audit_log: Mutex::new(Vec::new()),
+            denials: Mutex::new(Vec::new()),
         }
     }
 
@@ -233,6 +242,7 @@ impl AcpPermissionBroker {
             raw_input_identity: AtomicBool::new(false),
             runtime_tool_names: Mutex::new(None),
             audit_log: Mutex::new(Vec::new()),
+            denials: Mutex::new(Vec::new()),
         }
     }
 
@@ -245,6 +255,14 @@ impl AcpPermissionBroker {
             .as_ref()
             .map(|scope| scope.session_label.as_str())
             .unwrap_or("unscoped")
+    }
+
+    /// The tool calls refused so far, worded for the run's reader, in order.
+    pub fn denials(&self) -> Vec<String> {
+        self.denials
+            .lock()
+            .expect("ACP permission broker denials mutex poisoned")
+            .clone()
     }
 
     /// Full audit trail recorded so far, in decision order.
@@ -683,6 +701,20 @@ impl AcpPermissionBroker {
             Some(Refusal::NoFullAccess)
         };
         let refusal_text = refusal.map(|refusal| {
+            let summary = denial_summary(
+                refusal,
+                kind,
+                server.as_deref(),
+                tool.as_deref(),
+                runtime_name.as_deref(),
+            );
+            let mut denials = self
+                .denials
+                .lock()
+                .expect("ACP permission broker denials mutex poisoned");
+            if denials.len() < DENIALS_KEPT && !denials.contains(&summary) {
+                denials.push(summary);
+            }
             refusal_message(
                 refusal,
                 kind,
@@ -1017,6 +1049,35 @@ fn refusal_message(
     tool: Option<&str>,
     runtime_name: Option<&str>,
 ) -> String {
+    let (what, why, change) = refusal_parts(refusal, kind, server, tool, runtime_name);
+    format!(
+        "Kronn's ACP permission broker refused {what}: {why}. {change} \
+         This is not about your rights on the discussion."
+    )
+}
+
+/// KT-2479 — the same refusal for the person reading the run.
+fn denial_summary(
+    refusal: Refusal,
+    kind: Option<&str>,
+    server: Option<&str>,
+    tool: Option<&str>,
+    runtime_name: Option<&str>,
+) -> String {
+    let (what, why, change) = refusal_parts(refusal, kind, server, tool, runtime_name);
+    format!("{what} — {why}. {change}")
+        .chars()
+        .take(DENIAL_SUMMARY_MAX_CHARS)
+        .collect()
+}
+
+fn refusal_parts(
+    refusal: Refusal,
+    kind: Option<&str>,
+    server: Option<&str>,
+    tool: Option<&str>,
+    runtime_name: Option<&str>,
+) -> (String, &'static str, &'static str) {
     let what = match (server, tool, runtime_name) {
         (Some(server), Some(tool), _) => format!("the call to `{tool}` on MCP server `{server}`"),
         (_, _, Some(name)) => format!("the call to `{name}`"),
@@ -1064,10 +1125,7 @@ fn refusal_message(
             "The user can raise its level to Full access (Access › Level) in the discussion or workflow.",
         ),
     };
-    format!(
-        "Kronn's ACP permission broker refused {what}: {why}. {change} \
-         This is not about your rights on the discussion."
-    )
+    (what, why, change)
 }
 
 /// Field names of an ACP frame with short harness labels, to capture each
@@ -2174,6 +2232,31 @@ mod tests {
         assert!(refusal.contains("below Full access"), "{refusal}");
         assert!(refusal.contains("(Access › Level)"), "{refusal}");
         assert!(!refusal.contains("agent settings"), "{refusal}");
+    }
+
+    /// KT-2479 — a refusal stays readable after the turn, once per distinct call.
+    #[test]
+    fn a_refused_call_is_kept_for_the_run_once() {
+        let project = tempfile::tempdir().unwrap();
+        let broker = vibe_broker(false, project.path(), &[]);
+        let mut shell = permission_request(Some("execute"));
+        shell["sessionId"] = json!("s-vibe");
+        for _ in 0..3 {
+            broker.permission_response("session/request_permission", &shell);
+        }
+        let mut read = permission_request(Some("read"));
+        read["sessionId"] = json!("s-vibe");
+        read["toolCall"]["locations"] =
+            json!([{"path": project.path().join("README.md").to_string_lossy()}]);
+        broker.permission_response("session/request_permission", &read);
+
+        let denials = broker.denials();
+        assert_eq!(denials.len(), 1, "{denials:?}");
+        assert!(
+            denials[0].starts_with("this `execute` tool call — "),
+            "{denials:?}"
+        );
+        assert!(!denials[0].contains("rights on the discussion"));
     }
 
     // ---- KT-2103: the room's roots, at Standard (Within) and Accès complet (Unlimited) ----
