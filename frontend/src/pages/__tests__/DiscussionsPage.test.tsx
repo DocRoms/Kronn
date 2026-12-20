@@ -5811,7 +5811,7 @@ describe('DiscussionsPage', () => {
     vi.mocked(discussionsApi.update).mockClear();
     vi.mocked(discussionsApi.runAgent).mockClear();
     await act(async () => {
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Codex · Standard' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Codex · Normal' }));
     });
 
     await waitFor(() => {

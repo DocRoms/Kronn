@@ -104,7 +104,7 @@ describe('a mode row is ONE column: model, caption, numbered chain, add', () => 
     expect(items[1].textContent).toContain('Ollama');
     expect(items[1].textContent).toContain('qwen3-big');
     // The tier tag and the transport tag of each entry.
-    expect(items[0].querySelector('.fbp-mode')?.textContent).toBe('Standard');
+    expect(items[0].querySelector('.fbp-mode')?.textContent).toBe('Normal');
     expect(items[1].querySelector('.fbp-mode')?.textContent).toBe('Avancé');
     expect(within(items[1]).getByTestId('fallback-transport-local').textContent).toBe('Local');
     // The picker is the model of the row, above the caption.

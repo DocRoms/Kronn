@@ -62,6 +62,8 @@ const RENAMED: Record<string, string> = {
   'Mode API externe': 'Connexions HTTP',
   '🗑 Purger': 'Purger',
   Actif: 'Mettre en pause',
+  // KT-2543 — the middle model tier is « Normal », apart from the access level.
+  '🎯StandardÉquilibre recommandé entre vitesse et qualité.': '🎯NormalÉquilibre recommandé entre vitesse et qualité.',
   // KT-2369 — the hint says what the switch is no longer needed for.
   "Autoriser les connexions depuis d'autres appareils (LAN / Tailscale)Permet à un autre Kronn (autre PC, via le réseau local ou Tailscale) de vous joindre, pour les discussions inter-machines.":
     "Autoriser les connexions depuis d'autres appareils (LAN / Tailscale)Écouter au-delà de cette machine. Inutile pour les contacts et les discussions entre machines : elles passent par un proxy TLS déclaré (codes kronns:). Sans TLS, Kronn refuse de l'activer.",
