@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANSWER_CUT_NOTE, comparableOutput, hasOutput, isCutAnswer, fieldValue, mergeNoteText, mergeTally, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
+import { ANSWER_CUT_NOTE, comparableOutput, hasOutput, isCutAnswer, fieldValue, mergeNoteParts, mergeTally, notePartsText, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
 import type { EvidenceFault, MergeNote, MergeRefusal, ShadowExecution, ShadowMergeReport, StepResult, StepShadowComparison } from '../../types/generated';
 import { dictionaries } from '../i18n/testing';
 
@@ -16,15 +16,22 @@ describe('the merge note in the interface language (KT-2498)', () => {
     refusal: { code: 'verified_unresolved', point: 'p3', fault: { code: 'missing_file', path: 'src/gone.rs' } },
   };
 
-  it('words the refusal seen on a real run in fr, es and zh, with its values', () => {
-    const fr = mergeNoteText({ note: ENGLISH, note_code: seen }, translator('fr'));
-    expect(fr).toBe('Le résultat fusionné n\'a pas été publié (le point `p3` est marqué vérifié, mais sa preuve ne se résout pas : `src/gone.rs` n\'existe pas) : la sortie de l\'exécution principale est conservée.');
-    const es = mergeNoteText({ note: ENGLISH, note_code: seen }, translator('es'));
-    expect(es).toContain('no se publicó');
-    expect(es).toContain('`src/gone.rs` no existe');
-    const zh = mergeNoteText({ note: ENGLISH, note_code: seen }, translator('zh'));
-    expect(zh).toContain('合并结果未发布');
-    expect(zh).toContain('`p3`');
+  it('words the refusal seen on a real run in fr, es and zh, its point and path as tokens', () => {
+    const fr = mergeNoteParts({ note: ENGLISH, note_code: seen }, translator('fr'));
+    expect(fr).toEqual([
+      'Le résultat fusionné n\'a pas été publié (le point ', { code: 'p3' },
+      ' est marqué vérifié, mais sa preuve ne se résout pas : ', { code: 'src/gone.rs' },
+      ' n\'existe pas) : la sortie de l\'exécution principale est conservée.',
+    ]);
+    const es = mergeNoteParts({ note: ENGLISH, note_code: seen }, translator('es'));
+    expect(notePartsText(es)).toContain('no se publicó');
+    expect(es).toContainEqual({ code: 'src/gone.rs' });
+    const zh = mergeNoteParts({ note: ENGLISH, note_code: seen }, translator('zh'));
+    expect(notePartsText(zh)).toContain('合并结果未发布');
+    expect(zh).toContainEqual({ code: 'p3' });
+    const line = mergeNoteParts({ note_code: { code: 'refused', refusal: { code: 'kept_unresolved', point: 'p1', fault: { code: 'line_outside', path: 'a.rs', line: 9, lines: 5 } } } }, translator('en'));
+    expect(line).toContainEqual({ code: 'a.rs:9' });
+    expect(notePartsText(line)).toContain('it ends at line 5');
   });
 
   const FAULTS: EvidenceFault[] = [
@@ -50,18 +57,19 @@ describe('the merge note in the interface language (KT-2498)', () => {
   it('writes every code from the locale files, never a raw key, never the English note', () => {
     for (const locale of ['fr', 'en', 'es', 'zh'] as const) {
       for (const note_code of NOTES) {
-        const text = mergeNoteText({ note: 'ENGLISH NOTE', note_code }, translator(locale));
-        expect(text, `${locale} ${JSON.stringify(note_code)}`).not.toMatch(/wf\.shadow\.merge\.|ENGLISH NOTE|\{\d\}/);
+        const text = notePartsText(mergeNoteParts({ note: 'ENGLISH NOTE', note_code }, translator(locale)));
+        // The card shows tokens as code: a backtick would show as is.
+        expect(text, `${locale} ${JSON.stringify(note_code)}`).not.toMatch(/wf\.shadow\.merge\.|ENGLISH NOTE|\{\d\}|`/);
       }
     }
   });
 
   it('shows the English note of a report stored before the code, or of a code not worded yet', () => {
     const fr = translator('fr');
-    expect(mergeNoteText({ note: ENGLISH }, fr)).toBe(ENGLISH);
+    expect(mergeNoteParts({ note: ENGLISH }, fr)).toEqual([ENGLISH]);
     const newer = { code: 'refused', refusal: { code: 'from_a_newer_server' } } as unknown as MergeNote;
-    expect(mergeNoteText({ note: ENGLISH, note_code: newer }, fr)).toBe(ENGLISH);
-    expect(mergeNoteText({}, fr)).toBe('');
+    expect(mergeNoteParts({ note: ENGLISH, note_code: newer }, fr)).toEqual([ENGLISH]);
+    expect(mergeNoteParts({}, fr)).toEqual([]);
   });
 });
 

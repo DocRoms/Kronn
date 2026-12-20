@@ -413,64 +413,87 @@ export function mergeTally(report: ShadowMergeReport): MergeTally {
   return { rows, result: finders.size, alone: [...finders.values()].filter(found => found.size === 1).length, dropped };
 }
 
+/** A piece of a merge note: text, or a token (a point id, a path) shown as code. */
+export type NotePart = string | { code: string };
+
+/** `key` with each `{n}` slot filled by `slots[n]`, adjacent texts joined. */
+function fill(t: Translate, key: string, ...slots: NotePart[][]): NotePart[] {
+  const parts: NotePart[] = [];
+  for (const piece of t(key).split(/(\{\d+\})/)) {
+    const slot = /^\{(\d+)\}$/.exec(piece);
+    for (const part of slot ? slots[Number(slot[1])] ?? [piece] : [piece]) {
+      const last = parts[parts.length - 1];
+      if (typeof part === 'string' && typeof last === 'string') parts[parts.length - 1] = last + part;
+      else if (part !== '') parts.push(part);
+    }
+  }
+  return parts;
+}
+const code = (text: string): NotePart[] => [{ code: text }];
+const plain = (text: string | number): NotePart[] => [String(text)];
+
 /**
- * KT-2498 — the merge's note in the interface's language, from its code. A
- * report stored before the code, or a code this interface does not word yet,
- * shows the server's English `note`.
+ * KT-2498 — the merge's note in the interface's language, from its code; the
+ * ids and paths it names are tokens. A report stored before the code, or a
+ * code this interface does not word yet, shows the server's English `note`.
  */
-export function mergeNoteText(report: Pick<ShadowMergeReport, 'note' | 'note_code'>, t: Translate): string {
+export function mergeNoteParts(report: Pick<ShadowMergeReport, 'note' | 'note_code'>, t: Translate): NotePart[] {
   const worded = report.note_code ? noteWords(report.note_code, t) : null;
-  return worded ?? report.note ?? '';
+  return worded ?? (report.note ? [report.note] : []);
 }
 
-function noteWords(note: MergeNote, t: Translate): string | null {
+/** The note as plain text, its tokens unmarked. */
+export const notePartsText = (parts: NotePart[]): string =>
+  parts.map(part => (typeof part === 'string' ? part : part.code)).join('');
+
+function noteWords(note: MergeNote, t: Translate): NotePart[] | null {
   switch (note.code) {
-    case 'no_shadow_output': return t('wf.shadow.merge.note.noShadowOutput');
-    case 'condense_timed_out': return t('wf.shadow.merge.note.condenseTimedOut', note.secs);
-    case 'condense_failed': return t('wf.shadow.merge.note.condenseFailed', note.detail);
+    case 'no_shadow_output': return fill(t, 'wf.shadow.merge.note.noShadowOutput');
+    case 'condense_timed_out': return fill(t, 'wf.shadow.merge.note.condenseTimedOut', plain(note.secs));
+    case 'condense_failed': return fill(t, 'wf.shadow.merge.note.condenseFailed', plain(note.detail));
     case 'refused': {
       const why = refusalWords(note.refusal, t);
-      return why == null ? null : t('wf.shadow.merge.note.refused', why);
+      return why == null ? null : fill(t, 'wf.shadow.merge.note.refused', why);
     }
-    case 'agreement': return t('wf.shadow.merge.note.agreement', note.statement);
+    case 'agreement': return fill(t, 'wf.shadow.merge.note.agreement', plain(note.statement));
     default: return unworded(note);
   }
 }
 
-function refusalWords(refusal: MergeRefusal, t: Translate): string | null {
+function refusalWords(refusal: MergeRefusal, t: Translate): NotePart[] | null {
   const unresolved = (key: string, point: string, fault: EvidenceFault) => {
     const why = faultWords(fault, t);
-    return why == null ? null : t(key, point, why);
+    return why == null ? null : fill(t, key, code(point), why);
   };
   switch (refusal.code) {
-    case 'no_provenance': return t('wf.shadow.merge.refusal.noProvenance');
-    case 'provenance_not_closed': return t('wf.shadow.merge.refusal.provenanceNotClosed');
-    case 'invalid_provenance': return t('wf.shadow.merge.refusal.invalidProvenance', refusal.detail);
-    case 'no_result': return t('wf.shadow.merge.refusal.noResult');
-    case 'no_finder': return t('wf.shadow.merge.refusal.noFinder', refusal.point);
-    case 'verified_on_execution_only': return t('wf.shadow.merge.refusal.verifiedOnExecutionOnly', refusal.point);
+    case 'no_provenance': return fill(t, 'wf.shadow.merge.refusal.noProvenance');
+    case 'provenance_not_closed': return fill(t, 'wf.shadow.merge.refusal.provenanceNotClosed');
+    case 'invalid_provenance': return fill(t, 'wf.shadow.merge.refusal.invalidProvenance', plain(refusal.detail));
+    case 'no_result': return fill(t, 'wf.shadow.merge.refusal.noResult');
+    case 'no_finder': return fill(t, 'wf.shadow.merge.refusal.noFinder', code(refusal.point));
+    case 'verified_on_execution_only': return fill(t, 'wf.shadow.merge.refusal.verifiedOnExecutionOnly', code(refusal.point));
     case 'verified_unresolved': return unresolved('wf.shadow.merge.refusal.verifiedUnresolved', refusal.point, refusal.fault);
-    case 'shadow_only_unverified': return t('wf.shadow.merge.refusal.shadowOnlyUnverified', refusal.point);
+    case 'shadow_only_unverified': return fill(t, 'wf.shadow.merge.refusal.shadowOnlyUnverified', code(refusal.point));
     case 'kept_unresolved': return unresolved('wf.shadow.merge.refusal.keptUnresolved', refusal.point, refusal.fault);
-    case 'dropped_in_result': return t('wf.shadow.merge.refusal.droppedInResult', refusal.point);
-    case 'no_point_listed': return t('wf.shadow.merge.refusal.noPointListed');
-    case 'no_point_kept': return t('wf.shadow.merge.refusal.noPointKept');
+    case 'dropped_in_result': return fill(t, 'wf.shadow.merge.refusal.droppedInResult', code(refusal.point));
+    case 'no_point_listed': return fill(t, 'wf.shadow.merge.refusal.noPointListed');
+    case 'no_point_kept': return fill(t, 'wf.shadow.merge.refusal.noPointKept');
     default: return unworded(refusal);
   }
 }
 
-function faultWords(fault: EvidenceFault, t: Translate): string | null {
+function faultWords(fault: EvidenceFault, t: Translate): NotePart[] | null {
   switch (fault.code) {
-    case 'no_evidence': return t('wf.shadow.merge.fault.noEvidence');
-    case 'prose_only': return t('wf.shadow.merge.fault.proseOnly');
-    case 'missing_step_output': return t('wf.shadow.merge.fault.missingStepOutput', fault.reference);
-    case 'outside_tree': return t('wf.shadow.merge.fault.outsideTree', fault.path);
-    case 'missing_file': return t('wf.shadow.merge.fault.missingFile', fault.path);
-    case 'may_hold_secrets': return t('wf.shadow.merge.fault.mayHoldSecrets', fault.path);
-    case 'not_a_file': return t('wf.shadow.merge.fault.notAFile', fault.path);
-    case 'too_large': return t('wf.shadow.merge.fault.tooLarge', fault.path);
-    case 'unreadable': return t('wf.shadow.merge.fault.unreadable', fault.path);
-    case 'line_outside': return t('wf.shadow.merge.fault.lineOutside', fault.path, fault.line, fault.lines);
+    case 'no_evidence': return fill(t, 'wf.shadow.merge.fault.noEvidence');
+    case 'prose_only': return fill(t, 'wf.shadow.merge.fault.proseOnly');
+    case 'missing_step_output': return fill(t, 'wf.shadow.merge.fault.missingStepOutput', code(fault.reference));
+    case 'outside_tree': return fill(t, 'wf.shadow.merge.fault.outsideTree', code(fault.path));
+    case 'missing_file': return fill(t, 'wf.shadow.merge.fault.missingFile', code(fault.path));
+    case 'may_hold_secrets': return fill(t, 'wf.shadow.merge.fault.mayHoldSecrets', code(fault.path));
+    case 'not_a_file': return fill(t, 'wf.shadow.merge.fault.notAFile', code(fault.path));
+    case 'too_large': return fill(t, 'wf.shadow.merge.fault.tooLarge', code(fault.path));
+    case 'unreadable': return fill(t, 'wf.shadow.merge.fault.unreadable', code(fault.path));
+    case 'line_outside': return fill(t, 'wf.shadow.merge.fault.lineOutside', code(`${fault.path}:${fault.line}`), plain(fault.lines));
     default: return unworded(fault);
   }
 }

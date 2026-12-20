@@ -6,14 +6,14 @@
  * two side by side; and for the shadows identical to the step, how many
  * distinct outputs there are out of N+1.
  */
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { FlaskConical } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
 import { diffLines } from '../../lib/qp-history-diff';
 import { formatDurationCompact } from '../../lib/kronnToolParser';
 import {
   clip, comparableOutput, compareIdentities, determinism, executionKey, fieldValue, formatCost, hasOutput,
-  mergeExecutionLabel, mergeNoteText, mergeStatusKey, mergeTally, percent, readableFieldValue, readableOutput, shadowLabel, shadowStatusKey,
+  mergeExecutionLabel, mergeNoteParts, mergeStatusKey, mergeTally, percent, readableFieldValue, readableOutput, shadowLabel, shadowStatusKey,
   type IdentityField, type IdentityNames,
 } from '../../lib/shadowRuns';
 import type { MissingShadow, ShadowExecution, ShadowMergeReport, StepShadowComparison } from '../../types/generated';
@@ -116,7 +116,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
   const executions = [main, ...shadows].filter(hasOutput);
   const published = merge.status === 'merged';
   const tally = mergeTally(merge);
-  const note = mergeNoteText(merge, t);
+  const note = mergeNoteParts(merge, t);
   return (
     <div className="wf-shadow-merge-result" data-testid={`wf-shadow-merge-${step}`} data-status={merge.status}>
       <p className="wf-shadow-subtitle">{t('wf.shadow.merge.run.title')}</p>
@@ -127,7 +127,11 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
           {t(published ? 'wf.shadow.merge.run.isOutput' : 'wf.shadow.merge.run.mainStands')}
         </span>
       </p>
-      {note && <p className="wf-shadow-cmp-note" role="note" data-testid={`wf-shadow-merge-note-${step}`}>{note}</p>}
+      {note.length > 0 && (
+        <p className="wf-shadow-cmp-note" role="note" data-testid={`wf-shadow-merge-note-${step}`}>
+          {note.map((part, index) => (typeof part === 'string' ? <Fragment key={index}>{part}</Fragment> : <code key={index}>{part.code}</code>))}
+        </p>
+      )}
       {merge.missing.length > 0 && (
         <div data-testid={`wf-shadow-merge-missing-${step}`}>
           <p className="wf-shadow-cmp-note">{tp('wf.shadow.merge.run.missing', merge.missing.length)}</p>

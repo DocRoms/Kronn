@@ -285,8 +285,9 @@ describe('StepShadowCompare — the merged step (KT-1544)', () => {
     ]);
     renderCompare();
     const note = await screen.findByTestId('wf-shadow-merge-note-review');
-    expect(note.textContent).toContain('n\'a pas été publié');
-    expect(note.textContent).toContain('`p2`');
+    expect(note.textContent).toContain('n\'a pas été publié (le point p2 a été écarté');
+    expect(note.textContent).not.toContain('`');
+    expect(within(note).getByText('p2').tagName).toBe('CODE');
     expect(note.textContent).not.toContain('not published');
   });
 
