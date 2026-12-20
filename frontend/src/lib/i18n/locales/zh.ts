@@ -9381,6 +9381,7 @@ const zh: TranslationDict = {
   "auditTimeline.docnotes.advisories.other": "文档中留有 {0} 条提示：需要核对，审计并未因此失败",
   "auditTimeline.docnotes.advisory.stack_conflict": "技术栈版本冲突",
   "auditTimeline.docnotes.advisory.unproven_resolution": "无证据的已解决声明",
+  "auditTimeline.docnotes.advisory.template_page_kept": "模板页面保持原样",
   "auditTimeline.docnotes.commands.one": "{0} 条被引用的命令在仓库中未定义（Makefile、package.json、composer.json）：已保留为警告",
   "auditTimeline.docnotes.commands.other": "{0} 条被引用的命令在仓库中未定义（Makefile、package.json、composer.json）：已保留为警告",
   "auditTimeline.docnotes.step": "步骤 {0}",

@@ -942,16 +942,45 @@ pub async fn run_partial_pipeline(
                 })
                 .map(|page| page.path.clone())
                 .collect();
-            // `project.md` is rendered from the briefing, as the Full audit does.
+            // `project.md` is rendered from the briefing, as the Full audit does, and
+            // never handed to the agent: only a page Kronn generated enters the scope.
             if let Some(at) = step_pages.iter().position(|page| docs_root.strip(page) == Some("project.md")) {
+                let page = step_pages.remove(at);
                 let report = super::project_doc::write_project_page(
                     &state, &project_id_for_progress, &project_path,
                     project_repo_url.as_deref(), briefing_notes.as_deref(),
                 ).await;
                 if report.written {
-                    filled_pages.push(step_pages.remove(at));
-                } else if let Some(error) = report.error {
-                    tracing::warn!("Partial audit: {} not rendered: {error}", step_pages[at]);
+                    filled_pages.push(page);
+                } else {
+                    let message = match (&report.error, report.kept_human_owned) {
+                        (Some(error), _) => format!("not rendered: {error}"),
+                        (None, true) => "its generated marker was removed, so the page is its owner's: its template slots stay to fill by hand".to_string(),
+                        (None, false) => "the briefing holds no project answers to render it from: its template slots stay to fill by hand".to_string(),
+                    };
+                    tracing::warn!("Partial audit step {step}: {page} kept: {message}");
+                    yield Event::default().event("warning").data(
+                        serde_json::json!({ "message": format!("Step {step} ({file_label}): {page} left as is: {message}") }).to_string()
+                    );
+                    let note = crate::core::document_optimization::Diagnostic {
+                        code: "template_page_kept".into(), path: page, message, blocking: false,
+                    };
+                    if !documentary_advisories.contains(&note) {
+                        documentary_advisories.push(note);
+                    }
+                    // Recorded now: the step may end without an agent.
+                    let run_id = audit_run_id.clone();
+                    let advisories = documentary_advisories.clone();
+                    if let Err(error) = state.db.with_conn(move |conn| {
+                        let existing = crate::db::audit_runs::get_by_id(conn, &run_id)?
+                            .and_then(|run| run.documentary_notes);
+                        match super::document_repair::merge_advisory_notes(existing.as_deref(), &advisories) {
+                            Some(notes) => crate::db::audit_runs::set_documentary_notes(conn, &run_id, &notes),
+                            None => Ok(()),
+                        }
+                    }).await {
+                        tracing::warn!("Documentary notes of {audit_run_id} not recorded: {error}");
+                    }
                 }
             }
             let gate = super::gate_for_step(step, first_chained_step);

@@ -633,3 +633,115 @@ async fn a_refresh_fills_the_raw_pages_a_template_update_left_and_validates() {
     let validated = fx.validate().await;
     assert!(validated.success, "{:?}", validated.error);
 }
+
+/// The validation's writable surface: the line of its prompt that lists it.
+fn allowlist(prompt: &str) -> &str {
+    prompt
+        .lines()
+        .find(|line| line.contains("allowlist"))
+        .expect("the validation prompt names its allowlist")
+}
+
+/// A Validated project after a template update replaced `pages` with the raw
+/// template, its validation agent settling nothing.
+async fn template_update_left_raw(pages: &[&str]) -> Validated {
+    let fx = Validated::new(|_| {}).await;
+    let templates = Path::new(crate::BACKEND_DIR).join("../templates/docs");
+    for page in pages {
+        let name = page.trim_start_matches("docs/");
+        std::fs::copy(templates.join(name), fx.project().join(page)).unwrap();
+    }
+    std::fs::remove_file(fx.h.tools.path().join("settle")).unwrap();
+    fx
+}
+
+// KT-2473 — a project.md its owner took over (marker removed, a slot left raw)
+// is neither rendered nor handed to the agent, and the run says why.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(kronn_templates_env)]
+async fn a_project_page_its_owner_took_over_is_left_as_is_and_named() {
+    let fx = template_update_left_raw(&["docs/environments.md", "docs/project.md"]).await;
+    let page = fx.project().join("docs/project.md");
+    let raw = std::fs::read_to_string(&page).unwrap();
+    let owned = raw.split_once('\n').unwrap().1.to_string();
+    std::fs::write(&page, &owned).unwrap();
+
+    arm(fx.h.tools.path(), "noop", &[AGENTS]);
+    let body = fx.partial(vec![fx.step_of(AGENTS) as usize]).await;
+    let done = sse_events(&body, "done").pop().expect("terminal done");
+    assert_eq!(std::fs::read_to_string(&page).unwrap(), owned, "{body}");
+    let (run, _, prompt) = persisted(&fx.h.state, done["audit_run_id"].as_str().unwrap()).await;
+    let prompt = prompt.expect("a scoped validation");
+    assert!(
+        allowlist(&prompt).contains("`docs/environments.md`"),
+        "{prompt}"
+    );
+    assert!(!allowlist(&prompt).contains("docs/project.md"), "{prompt}");
+    let notes = run.documentary_notes.unwrap_or_default();
+    assert!(
+        notes.contains("template_page_kept") && notes.contains("docs/project.md"),
+        "{notes}"
+    );
+}
+
+// KT-2473 — a requested page the step deleted or emptied is not filled: the
+// step fails and the page never enters the validation's scope.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(kronn_templates_env)]
+async fn a_template_page_deleted_or_emptied_by_the_step_is_never_in_scope() {
+    for undo in ["rm -f", ": >"] {
+        let fx = template_update_left_raw(&["docs/environments.md"]).await;
+        let page = fx.project().join("docs/environments.md");
+        std::fs::write(
+            fx.h.tools.path().join("after"),
+            format!("{undo} '{}'\n", page.display()),
+        )
+        .unwrap();
+        arm(fx.h.tools.path(), "noop", &[AGENTS]);
+        let agents_step = fx.step_of(AGENTS) as usize;
+        let body = fx.partial(vec![agents_step]).await;
+        let done = sse_events(&body, "done").pop().expect("terminal done");
+        assert_eq!(done["failed_steps"], json!([agents_step]), "{undo}: {body}");
+        assert!(body.contains("docs/environments.md"), "{undo}: {body}");
+        let (_, _, prompt) = persisted(&fx.h.state, done["audit_run_id"].as_str().unwrap()).await;
+        assert!(
+            prompt.is_none_or(|p| !allowlist(&p).contains("docs/environments.md")),
+            "{undo}: {body}"
+        );
+    }
+}
+
+// KT-2473 — stopped mid-step once the agent changed only the raw page: the
+// change stays and the earlier validation does not come back over it.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(kronn_templates_env)]
+async fn a_refresh_stopped_after_filling_only_a_template_page_keeps_it_unvalidated() {
+    let fx = template_update_left_raw(&["docs/environments.md"]).await;
+    let page = fx.project().join("docs/environments.md");
+    let filled = "# Environments\n\n| prod | Not formalized - ask before assuming. |\n";
+    std::fs::write(
+        fx.h.tools.path().join("undo"),
+        format!(
+            "printf '{}' > '{}'\n",
+            filled.replace('\n', "\\n"),
+            page.display()
+        ),
+    )
+    .unwrap();
+    let agents_before = std::fs::read(fx.project().join(AGENTS)).unwrap();
+    arm(fx.h.tools.path(), "noop", &[AGENTS]);
+    let body = fx
+        .stopped_during_step(fx.partial(vec![fx.step_of(AGENTS) as usize]))
+        .await;
+    assert_eq!(sse_events(&body, "cancelled").len(), 1, "{body}");
+    assert_eq!(std::fs::read_to_string(&page).unwrap(), filled);
+    assert_eq!(
+        std::fs::read(fx.project().join(AGENTS)).unwrap(),
+        agents_before
+    );
+    assert!(validated_at(fx.project()).is_none(), "{body}");
+    assert_ne!(fx.audit_status(), crate::models::AiAuditStatus::Validated);
+}
