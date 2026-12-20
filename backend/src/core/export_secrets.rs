@@ -4521,6 +4521,28 @@ fn with_baseline<T: Serialize + DeserializeOwned + Clone>(
         name: name.to_owned(),
         error,
     };
+    let scripts = ScriptSites::take(item, kind, name).map_err(failed)?;
+    let outcome = with_baseline_read(item, (kind, name), found, extended, base);
+    if outcome.is_ok() {
+        scripts.restore(item, found).map_err(failed)?;
+    }
+    outcome
+}
+
+/// The body of [`with_baseline`], on an item whose scripts are read as
+/// [`ScriptSites::take`] left them.
+fn with_baseline_read<T: Serialize + DeserializeOwned + Clone>(
+    item: &mut T,
+    (kind, name): (&'static str, &str),
+    found: &mut Vec<RedactedField>,
+    extended: impl FnOnce(&mut T, &mut Vec<RedactedField>) -> Result<(), RedactionError>,
+    base: impl FnOnce(&mut T, &mut Vec<baseline::RedactedField>) -> Result<(), baseline::RedactionError>,
+) -> Result<(), RedactionError> {
+    let failed = |error| RedactionError {
+        kind,
+        name: name.to_owned(),
+        error,
+    };
     let mut copy = item.clone();
     let mut base_found = Vec::new();
     base(&mut copy, &mut base_found)
@@ -4543,6 +4565,338 @@ fn with_baseline<T: Serialize + DeserializeOwned + Clone>(
     })?;
     join_found(found, before, base_found);
     Ok(())
+}
+
+/// KT-2126 — an inline script (the value after `python3 -c`, `bash -c` over
+/// several lines) is read for the literals it holds, not for how its code is
+/// written: `pin = sid.partition('@')` is code, `pin = "1234"` is a secret.
+/// Both readers see the script with its literals masked and its expression
+/// assignments blanked; only a script they still flag is masked whole.
+struct ScriptSites(Vec<ScriptSite>);
+
+struct ScriptSite {
+    /// JSON pointer of the argument.
+    pointer: String,
+    /// The argument's field, relative to its step or its Quick Exec.
+    field: String,
+    kind: &'static str,
+    resource_id: String,
+    name: String,
+    original: String,
+    /// What the readers were given.
+    scan: String,
+    /// `original` with each literal replaced.
+    masked: String,
+    /// The lines (from 1) holding a literal replaced.
+    lines: Vec<usize>,
+}
+
+/// Flags that give an interpreter its program text.
+const EVAL_FLAGS: &[&str] = &["-c", "-e", "-E", "-r", "--eval", "--command"];
+
+/// Whether `program` runs the text after an eval flag as code (not a shell).
+fn code_interpreter(program: &str) -> bool {
+    let name = basename(program).to_ascii_lowercase();
+    [
+        "python", "node", "deno", "bun", "ruby", "perl", "php", "lua", "rscript",
+    ]
+    .iter()
+    .any(|lang| name.starts_with(lang))
+}
+
+fn shell_interpreter(program: &str) -> bool {
+    matches!(
+        basename(program).to_ascii_lowercase().as_str(),
+        "sh" | "bash" | "zsh" | "dash" | "ksh"
+    )
+}
+
+/// `text` with the identifier of every assignment of an expression blanked
+/// (same length): `pin = sid.partition('@')`, `TOKEN = re.compile(r"…")`,
+/// `{token: [hits]}`. A quoted literal, a typed one (`token: str = "x"`) and,
+/// in a shell, a bare word with no space around the `=` stay: they may be secrets.
+fn blank_expression_assignments(text: &str, shell: bool) -> String {
+    static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"([A-Za-z_][A-Za-z0-9_.\-]*)([ \t]*(?::=|=|:)[ \t]*)").expect("valid regex")
+    });
+    static LITERAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^(?:[rRbBfFuU]{1,2})?["'`]"#).expect("valid regex"));
+    static TYPED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"^[A-Za-z_][A-Za-z0-9_.\[\], |]*=[ \t]*(?:[rRbBfFuU]{1,2})?["'`]"#)
+            .expect("valid regex")
+    });
+    let mut out = text.to_owned();
+    for found in ASSIGN.captures_iter(text) {
+        let (Some(whole), Some(name), Some(sep)) = (found.get(0), found.get(1), found.get(2))
+        else {
+            continue;
+        };
+        let rest = &text[whole.end()..];
+        let colon = sep.as_str().trim_start().starts_with(':') && !sep.as_str().contains(":=");
+        let Some(next) = rest.chars().next() else {
+            continue;
+        };
+        let line_rest = rest.split('\n').next().unwrap_or_default();
+        let expression = !matches!(next, '\n' | '\r')
+            && !LITERAL.is_match(rest)
+            && !rest.starts_with('=')
+            && !(colon && TYPED.is_match(line_rest))
+            && (!shell || next == '$' || sep.as_str().contains([' ', '\t']))
+            && !crate::core::redact::looks_like_secret(name.as_str());
+        if expression {
+            out.replace_range(name.range(), &"_".repeat(name.len()));
+        }
+    }
+    out
+}
+
+/// Where `out` differs from `text`, line by line, each change widened to the
+/// token around it: a mask that keeps a hint of the value (`gh*_***REDACTED***`)
+/// has no exact alignment. `None` when the lines do not correspond.
+fn changed_spans(text: &str, out: &str) -> Option<Vec<Range<usize>>> {
+    let token = |c: char| c.is_ascii_alphanumeric() || "_-.+/=".contains(c);
+    let (lines, masked): (Vec<&str>, Vec<&str>) =
+        (text.split('\n').collect(), out.split('\n').collect());
+    if lines.len() != masked.len() {
+        return None;
+    }
+    let (mut spans, mut offset) = (Vec::new(), 0);
+    for (line, out) in lines.iter().zip(masked) {
+        if *line != out {
+            let head = line
+                .chars()
+                .zip(out.chars())
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a.len_utf8())
+                .sum::<usize>();
+            let tail = line[head..]
+                .chars()
+                .rev()
+                .zip(out[head.min(out.len())..].chars().rev())
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a.len_utf8())
+                .sum::<usize>();
+            let mut start = head;
+            let mut end = line.len() - tail;
+            while let Some(c) = line[..start].chars().next_back().filter(|c| token(*c)) {
+                start -= c.len_utf8();
+            }
+            while let Some(c) = line[end..].chars().next().filter(|c| token(*c)) {
+                end += c.len_utf8();
+            }
+            spans.push(offset + start..offset + end);
+        }
+        offset += line.len() + 1;
+    }
+    Some(spans)
+}
+
+/// Whether `before` ends where an assignment's value starts: `name=`,
+/// `name = "`, `"name": '`.
+fn assigned(before: &str) -> bool {
+    let unquoted = before.trim_end_matches(['"', '\'', '`']);
+    let bare = unquoted.trim_end_matches([' ', '\t']);
+    bare.ends_with('=') || (bare.ends_with(':') && bare.len() < unquoted.len())
+}
+
+impl ScriptSite {
+    /// The reading of one script, `None` when it holds nothing to mask or
+    /// blank (the readers see it as it is).
+    fn read(
+        pointer: String,
+        field: String,
+        (kind, resource_id, name): (&'static str, &str, &str),
+        text: &str,
+        shell: bool,
+    ) -> Option<Self> {
+        let blanked = blank_expression_assignments(text, shell);
+        let (out, count) = crate::core::redact::redact_for_audit_artifact_extended(&blanked);
+        let mut spans = if count == 0 {
+            Vec::new()
+        } else {
+            // A reading no alignment explains is left to the readers: whole.
+            crate::core::redact::masked_spans(&blanked, &out)
+                .or_else(|| changed_spans(&blanked, &out))?
+        };
+        spans.sort_by_key(|span| span.start);
+        let mut masked = String::with_capacity(text.len());
+        // What the readers see in place of a literal: a reference, as a
+        // `{{…}}` placeholder is read at run time and holds no secret.
+        let mut seen = String::with_capacity(text.len());
+        let (mut from, mut lines) = (0, Vec::new());
+        for span in spans {
+            let placed = span.start >= from
+                && text.is_char_boundary(span.start)
+                && text.is_char_boundary(span.end);
+            // A shell line keeps its command-line secrets whole (`-su u:pw`):
+            // only the value of an assignment is replaced alone there.
+            if !placed || (shell && !assigned(&text[..span.start])) {
+                return None;
+            }
+            masked.push_str(&text[from..span.start]);
+            masked.push_str(REDACTED);
+            seen.push_str(&text[from..span.start]);
+            seen.push_str("{{value}}");
+            from = span.end;
+            let line = text[..span.start].matches('\n').count() + 1;
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        masked.push_str(&text[from..]);
+        seen.push_str(&text[from..]);
+        let scan = blank_expression_assignments(&seen, shell);
+        Some(Self {
+            pointer,
+            field,
+            kind,
+            resource_id: resource_id.to_owned(),
+            name: name.to_owned(),
+            original: text.to_owned(),
+            scan,
+            masked,
+            lines,
+        })
+    }
+}
+
+impl ScriptSites {
+    /// Replaces each inline script of `item` by what the readers get to see.
+    fn take<T: Serialize + DeserializeOwned>(
+        item: &mut T,
+        kind: &'static str,
+        name: &str,
+    ) -> Result<Self, serde_json::Error> {
+        let mut value = serde_json::to_value(&*item)?;
+        let id = value
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let mut sites = Vec::new();
+        match kind {
+            "workflow" => {
+                for list in ["steps", "on_failure"] {
+                    let count = value
+                        .get(list)
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    for index in 0..count {
+                        let step = &value[list][index];
+                        let label = format!(
+                            "{name} › {}",
+                            step.get("name").and_then(Value::as_str).unwrap_or_default()
+                        );
+                        let at = format!("/{list}/{index}");
+                        Self::sites_of(step, &at, "", ("workflow_step", &id, &label), &mut sites);
+                    }
+                }
+            }
+            "quick_exec" => Self::sites_of(&value, "", "", ("quick_exec", &id, name), &mut sites),
+            _ => {}
+        }
+        sites.retain(|site| site.scan != site.original || !site.lines.is_empty());
+        for site in &sites {
+            if let Some(slot) = value.pointer_mut(&site.pointer) {
+                *slot = Value::String(site.scan.clone());
+            }
+        }
+        if !sites.is_empty() {
+            *item = serde_json::from_value(value)?;
+        }
+        Ok(Self(sites))
+    }
+
+    fn sites_of(
+        object: &Value,
+        at: &str,
+        rel: &str,
+        owner: (&'static str, &str, &str),
+        out: &mut Vec<ScriptSite>,
+    ) {
+        let join = |head: &str, tail: &str| match head {
+            "" => tail.to_owned(),
+            head => format!("{head}.{tail}"),
+        };
+        for (command, args) in [("exec_command", "exec_args"), ("command", "args")] {
+            let (Some(program), Some(items)) = (
+                object.get(command).and_then(Value::as_str),
+                object.get(args).and_then(Value::as_array),
+            ) else {
+                continue;
+            };
+            for (index, pair) in items.windows(2).enumerate() {
+                let (Some(flag), Some(text)) = (pair[0].as_str(), pair[1].as_str()) else {
+                    continue;
+                };
+                let (code, shell) = (code_interpreter(program), shell_interpreter(program));
+                if !EVAL_FLAGS.contains(&flag) || !(code || (shell && text.contains('\n'))) {
+                    continue;
+                }
+                let index = index + 1;
+                if let Some(site) = ScriptSite::read(
+                    format!("{at}/{args}/{index}"),
+                    join(rel, &format!("{args}.{index}")),
+                    owner,
+                    text,
+                    !code,
+                ) {
+                    out.push(site);
+                }
+            }
+        }
+        if let Some(sources) = object
+            .pointer("/collect_api_data/sources")
+            .and_then(Value::as_array)
+        {
+            for (index, source) in sources.iter().enumerate() {
+                if let Some(exec) = source.get("quick_exec") {
+                    Self::sites_of(
+                        exec,
+                        &format!("{at}/collect_api_data/sources/{index}/quick_exec"),
+                        &join(rel, &format!("collect_api_data.sources.{index}.quick_exec")),
+                        owner,
+                        out,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Writes back each script the readers left, its literals masked, and
+    /// lists the line of each. One they masked whole is already listed.
+    fn restore<T: Serialize + DeserializeOwned>(
+        self,
+        item: &mut T,
+        found: &mut Vec<RedactedField>,
+    ) -> Result<(), serde_json::Error> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        let mut value = serde_json::to_value(&*item)?;
+        for site in self.0 {
+            let Some(slot) = value.pointer_mut(&site.pointer) else {
+                continue;
+            };
+            if slot.as_str() != Some(site.scan.as_str()) {
+                continue;
+            }
+            *slot = Value::String(site.masked);
+            for line in site.lines {
+                found.push(RedactedField {
+                    kind: site.kind.to_owned(),
+                    resource_id: site.resource_id.clone(),
+                    name: site.name.clone(),
+                    field: format!("{}.line.{line}", site.field),
+                    keep: None,
+                    keep_refused: None,
+                    place: None,
+                });
+            }
+        }
+        *item = serde_json::from_value(value)?;
+        Ok(())
+    }
 }
 
 /// `found` with each field of `base_found` it does not list after `before`.

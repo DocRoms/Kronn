@@ -10623,6 +10623,7 @@ const zh: TranslationDict = {
   "imp.redactedField.endpoint": "端点路径",
   "imp.redactedField.command": "命令",
   "imp.redactedField.arg": "命令的第 {0} 个参数",
+  "imp.redactedField.argLine": "命令的第 {0} 个参数，第 {1} 行",
   "imp.redactedField.setupCommand": "准备命令",
   "imp.redactedField.setupArg": "准备命令的第 {0} 个参数",
   "imp.redactedField.stdin": "标准输入",
