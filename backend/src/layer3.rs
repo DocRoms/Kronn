@@ -19,15 +19,14 @@
 pub use kronn_l2::acp;
 pub mod agents {
     pub use kronn_l2::agents::*;
-    pub mod room_reach;
+    pub use kronn_rooms::agents::room_reach;
 }
 pub mod api {
     pub use kronn_artifacts::api::{artifact_portability, signal_catalog};
     pub use kronn_plugins::api::*; // kronn-l2's api and the plugin modules
+    pub use kronn_rooms::api::{disc_helpers, disc_introspection, disc_invite, disc_prompts};
     pub mod agent_tools;
     pub mod audit;
-    pub mod disc_helpers;
-    pub mod disc_prompts;
     pub mod disc_source;
     pub mod discussion_questions;
     pub mod discussion_scope;

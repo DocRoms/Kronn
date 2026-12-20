@@ -571,7 +571,7 @@ impl RoomReachPlan {
         out
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prompt(&self) -> String {
         self.prompt_for_access(None)
     }

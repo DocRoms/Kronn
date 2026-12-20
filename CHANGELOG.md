@@ -1195,6 +1195,10 @@ Release notes for 0.9.3 and earlier are available in the
   that leaves a React duplicate-key, nesting or update-loop error now fails
   (KT-1879, KT-2144, KT-2248, KT-2300). Tests check for an empty commit before
   Git runs (KT-2423).
+- Backend: a `kronn-rooms` feature crate between kronn-l2 and kronn-l3 takes
+  the room modules (invitations, introspection, what a room reaches, the
+  prompts of a discussion turn), so both layers are back under the
+  200 000-line crate-size gate (KT-2553, #1252).
 
 ## [0.15.3] - 2026-11-19
 
