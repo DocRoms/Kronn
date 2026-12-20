@@ -145,14 +145,25 @@ export function ThreadNotices({
   }
   if (unaudited && !unauditedClosed) {
     // With a briefing the audit can start; without one the briefing comes first.
+    // KT-2501 — a phone gets one short line: the long text took more height than the thread.
     notices.push({
       id: 'unaudited',
       testId: 'disc-unaudited-notice',
+      className: 'thread-notice-unaudited',
       onDismiss: () => {
         dismissUnauditedNotice(unaudited.projectId);
         setClosedProject(unaudited.projectId);
       },
-      content: unaudited.hasBriefing ? t('audit.unauditedWarningWithBriefing') : t('audit.unauditedWarning'),
+      content: (
+        <>
+          <span className="thread-notice-unaudited-full">
+            {unaudited.hasBriefing ? t('audit.unauditedWarningWithBriefing') : t('audit.unauditedWarning')}
+          </span>
+          <span className="thread-notice-unaudited-short">
+            {unaudited.hasBriefing ? t('audit.unauditedShortWithBriefing') : t('audit.unauditedShort')}
+          </span>
+        </>
+      ),
       action: {
         label: unaudited.hasBriefing ? t('audit.unauditedCtaLaunch') : t('audit.unauditedCtaBriefing'),
         icon: unaudited.hasBriefing ? <Play /> : <MessageSquare />,

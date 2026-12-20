@@ -2499,6 +2499,8 @@ const zh: TranslationDict = {
   "audit.unauditedWarningWithBriefing": "简报已完成，但 AI 审计尚未运行。启动它以生成 Kronn 文档（`docs/AGENTS.md` + 结构）—— **跨代理的单一来源真相**，被 Claude Code、Cursor、Vibe、Ollama 等相同方式读取。防止代理间漂移并保留项目知识，超越任何单一会话。",
   "audit.unauditedCtaBriefing": "简报项目",
   "audit.unauditedCtaLaunch": "启动 AI 审计",
+  "audit.unauditedShort": "尚无经过验证的 AI 审计。",
+  "audit.unauditedShortWithBriefing": "简报已完成，AI 审计尚未运行。",
   "audit.auditInProgress": "审计进行中...",
   "audit.auditDoneResume": "审计完成！验证准备就绪。",
   "disc.new": "新建",

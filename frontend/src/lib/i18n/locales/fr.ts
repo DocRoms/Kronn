@@ -2520,6 +2520,8 @@ const fr: TranslationDict = {
   'audit.unauditedWarningWithBriefing': 'Briefing effectué, mais l\'audit IA n\'a pas encore été lancé. Lancez-le pour générer la documentation Kronn (`docs/AGENTS.md` + structure) qui sert de source de vérité **inter-agent** : Claude Code, Cursor, Vibe, Ollama et autres lisent le même contexte. Ça évite les divergences entre agents et préserve la connaissance projet au-delà d\'une session.',
   'audit.unauditedCtaBriefing': 'Faire le briefing du projet',
   'audit.unauditedCtaLaunch': 'Lancer l\'audit IA',
+  'audit.unauditedShort': 'Pas encore d’audit IA validé.',
+  'audit.unauditedShortWithBriefing': 'Briefing fait, audit IA pas encore lancé.',
   'audit.auditInProgress': 'Audit en cours...',
   'audit.auditDoneResume': 'Audit terminé ! La validation est prête.',
 

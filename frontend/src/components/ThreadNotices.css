@@ -34,3 +34,35 @@
   margin-top: 2px;
   color: var(--kr-error);
 }
+
+/* KT-2501 — on a phone the « no audit » notice is one short line, its action
+   beside it when it fits: the thread keeps the height. */
+.thread-notice-unaudited-short {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .thread-notice-unaudited {
+    gap: var(--kr-space-2);
+    padding: var(--kr-space-2) var(--kr-space-3);
+  }
+
+  .thread-notice-unaudited .ui-notice-body {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--kr-space-2);
+  }
+
+  .thread-notice-unaudited .ui-notice-actions {
+    margin-top: 0;
+  }
+
+  .thread-notice-unaudited-full {
+    display: none;
+  }
+
+  .thread-notice-unaudited-short {
+    display: inline;
+  }
+}
