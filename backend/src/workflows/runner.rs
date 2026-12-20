@@ -4559,7 +4559,7 @@ async fn execute_run_body(
                 }
             };
 
-            ctx.set_step_output(&rb_step.name, &rb_outcome.result.output);
+            ctx.set_step_output(&rb_step.name, rb_outcome.result.answer());
             for (k, v) in super::template::extract_step_markers(&rb_outcome.result.output).1 {
                 run.state.insert(k, v);
             }
@@ -5463,7 +5463,7 @@ pub fn persist_declared_artifacts(
 /// if the run had never paused.
 pub fn replay_prior_results(ctx: &mut TemplateContext, results: &[StepResult]) {
     for prior in results {
-        ctx.set_step_output(&prior.step_name, &prior.output);
+        ctx.set_step_output(&prior.step_name, prior.answer());
         ctx.set_step_kind(&prior.step_name, prior.step_kind.as_deref());
         let prior_agent = prior.step_agent.as_ref().map(|a| format!("{a:?}"));
         ctx.set_step_meta(
@@ -5504,7 +5504,7 @@ pub fn record_step_completion(
     model_tiers: Option<&crate::models::setup::ModelTiersConfig>,
 ) {
     apply_step_snapshot(step, result, model_tiers);
-    ctx.set_step_output(&step.name, &result.output);
+    ctx.set_step_output(&step.name, result.answer());
     ctx.set_step_kind(&step.name, result.step_kind.as_deref());
     let agent_name = result.step_agent.as_ref().map(|a| format!("{a:?}"));
     ctx.set_step_meta(

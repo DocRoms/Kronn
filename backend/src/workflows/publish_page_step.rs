@@ -449,6 +449,7 @@ mod tests {
                 }],
                 selected_attempt: Some(1),
                 fallbacks: Vec::new(),
+                output_notices: None,
             }),
         );
         let request = build_request(

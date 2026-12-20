@@ -48,17 +48,22 @@ fn add_tokens(total: Option<u64>, more: Option<u64>) -> Option<u64> {
 // Keep transport notices when repair/escalation replaces the model's answer.
 // They precede the final envelope and must not participate in schema/signals.
 fn with_runtime_notices(output: String, notices: &[String]) -> String {
+    match runtime_notice_prefix(&output, notices) {
+        Some(prefix) => prefix + &output,
+        None => output,
+    }
+}
+
+/// The exact text [`with_runtime_notices`] puts before `output`: the notices it
+/// lacks. KT-2479 — recorded, so later steps read the answer without it.
+fn runtime_notice_prefix(output: &str, notices: &[String]) -> Option<String> {
     let mut missing = Vec::new();
     for notice in notices {
         if !output.lines().any(|line| line == notice) && !missing.contains(notice) {
             missing.push(notice.clone());
         }
     }
-    if missing.is_empty() {
-        output
-    } else {
-        format!("{}\n\n{output}", missing.join("\n"))
-    }
+    (!missing.is_empty()).then(|| format!("{}\n\n", missing.join("\n")))
 }
 
 /// KT-2479 — how a step result names a tool call Kronn refused during the turn.
@@ -66,26 +71,6 @@ pub const APPROVAL_DENIED_PREFIX: &str = "Approval denied:";
 
 /// A structured transport's notice that it retried without constrained JSON.
 const STRUCTURED_FALLBACK_PREFIX: &str = "[structured-output fallback:";
-
-/// KT-2479 — the answer [`with_runtime_notices`] was given: later steps read it
-/// as the agent wrote it, while the stored result keeps the notices.
-pub fn without_runtime_notices(output: &str) -> &str {
-    let mut rest = output;
-    let mut notices = 0;
-    while let Some((line, tail)) = rest.split_once('\n') {
-        if !(line.starts_with(APPROVAL_DENIED_PREFIX)
-            || line.starts_with(STRUCTURED_FALLBACK_PREFIX))
-        {
-            break;
-        }
-        notices += 1;
-        rest = tail;
-    }
-    match rest.strip_prefix('\n') {
-        Some(answer) if notices > 0 => answer,
-        _ => output,
-    }
-}
 
 /// KT-2479 — an empty answer fails its attempt: the next step would run on nothing.
 pub const AGENT_NO_OUTPUT: &str = "Agent returned no output";
@@ -1154,11 +1139,16 @@ pub async fn execute_step(
 
                 let (cached_prompt_tokens, cache_write_prompt_tokens) =
                     provenance.prompt_cache_totals();
+                provenance.output_notices = runtime_notice_prefix(&final_output, &runtime_notices);
+                let output = match &provenance.output_notices {
+                    Some(prefix) => format!("{prefix}{final_output}"),
+                    None => final_output,
+                };
                 return StepOutcome {
                     result: StepResult {
                         step_name: step.name.clone(),
                         status: RunStatus::Success,
-                        output: with_runtime_notices(final_output, &runtime_notices),
+                        output,
                         tokens_used: total_tokens,
                         duration_ms,
                         started_at: None,

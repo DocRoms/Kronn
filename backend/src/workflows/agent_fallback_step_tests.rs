@@ -706,6 +706,7 @@ fn served_by_fallback() -> (StepResult, WorkflowAgentFallback) {
         }],
         selected_attempt: Some(1),
         fallbacks: Vec::new(),
+        output_notices: None,
     }));
     let hop = WorkflowAgentFallback {
         from_agent: AgentType::ClaudeCode,

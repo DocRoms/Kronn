@@ -313,6 +313,7 @@ fn provenance_snapshot_keeps_escalation_after_config_changes_and_unknown_acp_def
     result.agent_provenance = Some(Box::new(WorkflowAgentProvenance {
         selected_attempt: Some(3),
         fallbacks: Vec::new(),
+        output_notices: None,
         attempts: vec![WorkflowAgentAttempt {
             id: 3,
             role: WorkflowAgentAttemptRole::Escalation,

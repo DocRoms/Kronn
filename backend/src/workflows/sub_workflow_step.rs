@@ -757,7 +757,7 @@ fn finish_child(
         "child_steps": child_run.step_results.len(),
         "waiting_quota": quota_wait.is_some(),
         "last_step": last.map(|s| s.step_name.clone()),
-        "last_output": last.map(|s| s.output.clone()),
+        "last_output": last.map(|s| s.answer().to_string()),
     });
     let output =
         super::step_output_format::format_step_output(data, status_str, &summary, None, &[signal]);
@@ -1814,7 +1814,10 @@ async fn execute_foreach(
         total_tokens = total_tokens
             .zip(child_tokens)
             .map(|(a, b)| a.saturating_add(b));
-        last_output = child_run.step_results.last().map(|s| s.output.clone());
+        last_output = child_run
+            .step_results
+            .last()
+            .map(|s| s.answer().to_string());
         last_child_id = Some(child_run.id.clone());
         // Surface per-child cost/timing so the parent run's foreach table can
         // show tokens + duration per sub-run (else the UI only has the aggregate).
