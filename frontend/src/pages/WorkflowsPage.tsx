@@ -2031,16 +2031,35 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   // window fires duplicate updates computed from the same stale summary.
   // Shared by both card toggles (enabled + pinned), keyed per workflow.
   const toggleInFlightRef = useRef<Set<string>>(new Set());
-  const toggleWorkflowField = async (wf: WorkflowSummary, patch: { enabled?: boolean; pinned?: boolean }) => {
-    if (toggleInFlightRef.current.has(wf.id)) return;
-    toggleInFlightRef.current.add(wf.id);
+  /** The update, or null when one is already in flight for this workflow. The
+   *  detail's Enable/Disable shares the lock with the list's toggles (KT-2476). */
+  const updateWorkflowOnce = async (id: string, patch: { enabled?: boolean; pinned?: boolean }): Promise<Workflow | null> => {
+    if (toggleInFlightRef.current.has(id)) return null;
+    toggleInFlightRef.current.add(id);
     try {
-      await workflowsApi.update(wf.id, patch);
-      refetch();
+      return await workflowsApi.update(id, patch);
+    } finally {
+      toggleInFlightRef.current.delete(id);
+    }
+  };
+  const toggleWorkflowField = async (wf: WorkflowSummary, patch: { enabled?: boolean; pinned?: boolean }) => {
+    try {
+      if (await updateWorkflowOnce(wf.id, patch)) refetch();
     } catch (e) {
       console.warn('Workflow action failed:', e);
-    } finally {
-      toggleInFlightRef.current.delete(wf.id);
+    }
+  };
+  const setDetailEnabled = async (id: string, enabled: boolean) => {
+    try {
+      const updated = await updateWorkflowOnce(id, { enabled });
+      if (!updated) return;
+      // The user may have opened another workflow or closed this one meanwhile:
+      // only the detail still showing it takes the answer, nothing is reopened.
+      setDetailWorkflow(current => current?.id === id ? updated : current);
+      if (toastProp) toastProp(t(enabled ? 'wf.enabledToast' : 'wf.disabledToast'), 'success');
+      refetch();
+    } catch (e) {
+      if (toastProp && !isStrongDeclined(e)) toastProp(String(e), 'error');
     }
   };
   const handleToggle = (wf: WorkflowSummary) => toggleWorkflowField(wf, { enabled: !wf.enabled });
@@ -3888,18 +3907,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 onNavigateToRun={(wfId, runId) => openDetail(wfId, runId)}
                 focusRunId={focusRunId}
                 toast={toastProp}
-                onToggleEnabled={async (enabled) => {
-                  // 0.8.11 UX — one-click enable from the detail (a disabled
-                  // workflow's launch button is inert; see WorkflowDetail).
-                  try {
-                    await workflowsApi.update(detailWorkflow.id, { enabled });
-                    if (toastProp) toastProp(t(enabled ? 'wf.enabledToast' : 'wf.disabledToast'), 'success');
-                    openDetail(detailWorkflow.id);
-                    refetch();
-                  } catch (e) {
-                    if (toastProp && !isStrongDeclined(e)) toastProp(String(e), 'error');
-                  }
-                }}
+                onToggleEnabled={enabled => { void setDetailEnabled(detailWorkflow.id, enabled); }}
                 onGateDecided={() => { setLiveRun(null); refetchWorkflowList(); }}
                 onBack={() => setSelectedId(null)}
                 onClose={() => setSelectedId(null)}

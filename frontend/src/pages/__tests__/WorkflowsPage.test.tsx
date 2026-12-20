@@ -4417,3 +4417,68 @@ describe('Quick item details share the detail header (KT-1898)', () => {
     expect(screen.queryByRole('heading', { level: 1, name: 'Head exec' })).toBeNull();
   });
 });
+
+// KT-2476 — the detail's Disable shares the list's in-flight lock, and its
+// answer never pulls the user back to the workflow it disabled.
+describe('workflow detail enable/disable', () => {
+  const summaryOf = (id: string, name: string): WorkflowSummary => ({
+    id, name, project_id: null, project_name: null, trigger_type: 'cron', step_count: 1,
+    misconfigured_step_count: 0, unsafe_step_count: 0, enabled: true, pinned: false, last_run: null,
+    created_at: '2026-01-01T00:00:00Z',
+  } as WorkflowSummary);
+  const alpha = summaryOf('wf-alpha', 'Alpha cron');
+  const beta = summaryOf('wf-beta', 'Beta cron');
+
+  /** Opens Alpha with a Disable whose PUT waits for `resolve`. */
+  async function openAlphaWithPendingDisable() {
+    mockWorkflowsApi.list.mockResolvedValue([alpha, beta]);
+    mockWorkflowsApi.get.mockImplementation(async (id: string) => workflowOf(id === alpha.id ? alpha : beta));
+    let resolve: (wf: Workflow) => void = () => {};
+    mockWorkflowsApi.update.mockImplementation(() => new Promise<Workflow>(done => { resolve = done; }));
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha cron' })); });
+    const pane = await screen.findByTestId('workflow-detail-pane');
+    await within(pane).findByRole('heading', { level: 1, name: 'Alpha cron' });
+    return { sidebar, pane, finish: () => resolve({ ...workflowOf(alpha), enabled: false }) };
+  }
+
+  it('sends one update for a double click on Disable', async () => {
+    const { pane, finish } = await openAlphaWithPendingDisable();
+    const disable = within(pane).getByRole('button', { name: 'Désactiver' });
+    fireEvent.click(disable);
+    fireEvent.click(disable);
+    expect(mockWorkflowsApi.update).toHaveBeenCalledTimes(1);
+    expect(mockWorkflowsApi.update).toHaveBeenCalledWith('wf-alpha', { enabled: false });
+    await act(async () => { finish(); });
+    expect(within(screen.getByTestId('workflow-detail-pane')).getByText('Désactivé')).toBeInTheDocument();
+  });
+
+  it('stays on the workflow opened while the update ran, and leaves it as it was', async () => {
+    const { sidebar, pane, finish } = await openAlphaWithPendingDisable();
+    fireEvent.click(within(pane).getByRole('button', { name: 'Désactiver' }));
+    await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Beta cron' })); });
+    await within(screen.getByTestId('workflow-detail-pane')).findByRole('heading', { level: 1, name: 'Beta cron' });
+    mockWorkflowsApi.get.mockClear();
+
+    await act(async () => { finish(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    const shown = screen.getByTestId('workflow-detail-pane');
+    expect(within(shown).getByRole('heading', { level: 1, name: 'Beta cron' })).toBeInTheDocument();
+    expect(within(shown).getByText('Activé')).toBeInTheDocument();
+    expect(mockWorkflowsApi.get).not.toHaveBeenCalledWith('wf-alpha');
+  });
+
+  it('stays closed when the detail was closed before the update answered', async () => {
+    const { pane, finish } = await openAlphaWithPendingDisable();
+    fireEvent.click(within(pane).getByRole('button', { name: 'Désactiver' }));
+    await act(async () => { fireEvent.click(within(pane).getByRole('button', { name: 'Retour à la liste' })); });
+    expect(screen.queryByTestId('workflow-detail-pane')).toBeNull();
+    mockWorkflowsApi.get.mockClear();
+
+    await act(async () => { finish(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(screen.queryByTestId('workflow-detail-pane')).toBeNull();
+    expect(mockWorkflowsApi.get).not.toHaveBeenCalledWith('wf-alpha');
+  });
+});
