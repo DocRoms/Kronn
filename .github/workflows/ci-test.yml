@@ -866,6 +866,9 @@ jobs:
         run: |
           KRONN_DATA_DIR=$(mktemp -d)
           export KRONN_DATA_DIR
+          # The access-level specs read the admin secret from this folder:
+          # hand it to the Playwright step, or they skip (KT-2550).
+          echo "KRONN_DATA_DIR=$KRONN_DATA_DIR" >> "$GITHUB_ENV"
           # The WebSocket upgrade accepts only exact origins (KT-1033): name
           # the Vite dev UI the specs drive, as `kronn start-dev` does.
           export KRONN_DEV_UI_URL=http://localhost:5173
