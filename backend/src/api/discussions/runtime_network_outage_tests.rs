@@ -5,6 +5,7 @@
 use super::finish_dispatch_turn;
 use super::network_outage::network_outage_tick;
 use crate::core::network_outage::{Endpoint, ProbeOutcome, MAX_HOLD, PARK_NOTICE_DEBOUNCE};
+use crate::core::room_lang::RoomLang;
 use crate::models::{AgentType, MessageTargetKind, TaskExecutionStatus};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -508,7 +509,9 @@ fn the_park_notice_does_not_claim_a_check_it_did_not_make() {
         ..Default::default()
     };
     let notice = |held: HeldExecution, probed| {
-        super::network_outage::park_notice(&[&entry], |_| Some((held.clone(), probed)))
+        super::network_outage::park_notice(RoomLang::Fr, &[&entry], |_| {
+            Some((held.clone(), probed))
+        })
     };
     let trusted = notice(held(false), Some(ProbeOutcome::Unreachable));
     assert!(

@@ -442,6 +442,26 @@ export function mergeNoteParts(report: Pick<ShadowMergeReport, 'note' | 'note_co
   return worded ?? (report.note ? [report.note] : []);
 }
 
+const REASON_CODES = [
+  'did_not_run', 'disabled', 'still_running', 'failed', 'not_run', 'time_budget',
+  'interrupted', 'empty_output', 'unproven',
+] as const;
+
+/**
+ * KT-2560 — why a shadow is missing, or why a point lost its verified mark: the
+ * server writes a code, then `: <detail>`. A text it did not write as a code
+ * (a report stored before, a reason the merging agent wrote) is shown as it is.
+ */
+export function shadowReasonText(reason: string, t: Translate): string {
+  const match = /^([a-z_]+)(?:: ([\s\S]*))?$/.exec(reason);
+  const code = match?.[1];
+  if (!code || !(REASON_CODES as readonly string[]).includes(code)) return reason;
+  const detail = match?.[2];
+  if (code === 'still_running') return t('wf.shadow.reason.still_running', detail ?? '');
+  const text = t(`wf.shadow.reason.${code}`);
+  return detail ? `${text}: ${detail}` : text;
+}
+
 /** The note as plain text, its tokens unmarked. */
 export const notePartsText = (parts: NotePart[]): string =>
   parts.map(part => (typeof part === 'string' ? part : part.code)).join('');

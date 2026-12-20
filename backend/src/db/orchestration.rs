@@ -7790,7 +7790,7 @@ fn publish_campaign_gate_card(
             "awaiting",
             lang.pick(
 format!(
-                    "**Campagne en attente d'une décision humaine — {reference}**\n\n                 L'exécution `{exec_id}` (**{title}**) a été escaladée : le budget de revue                  automatique est épuisé. La campagne est en pause et n'enchaînera pas seule."
+                    "**Campagne en attente d'une décision humaine — {reference}**\n\nL'exécution `{exec_id}` (**{title}**) a été escaladée : le budget de revue automatique est épuisé. La campagne est en pause et n'enchaînera pas seule."
                 ),
 format!(
                     "**Campaign waiting for a human decision — {reference}**\n\nExecution `{exec_id}` (**{title}**) was escalated: the automatic review budget is exhausted. The campaign is paused and will not chain on its own."
@@ -7826,7 +7826,7 @@ format!("{reference} — 活动正在等待人工决定。"),
             "resumed",
             lang.pick(
 format!(
-                    "**Campagne relancée — {reference}**\n\n                 Plus aucune exécution escaladée : la campagne repasse en `Running` et                  poursuit avec la prochaine tâche prête."
+                    "**Campagne relancée — {reference}**\n\nPlus aucune exécution escaladée : la campagne repasse en `Running` et poursuit avec la prochaine tâche prête."
                 ),
 format!(
                     "**Campaign resumed — {reference}**\n\nNo escalated execution remains: the campaign goes back to `Running` and continues with the next ready task."

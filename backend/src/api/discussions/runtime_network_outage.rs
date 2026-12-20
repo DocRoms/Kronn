@@ -3,6 +3,7 @@
 //! executions' endpoints and resumes them, and the principal rooms' notices.
 
 use crate::core::network_outage::{self as outage, ProbeOutcome, ResumeCause, TransportSignal};
+use crate::core::room_lang::RoomLang;
 use crate::db::orchestration::NetworkOutageParked;
 use crate::models::TaskExecutionStatus;
 use crate::AppState;
@@ -240,7 +241,8 @@ pub(crate) async fn network_outage_tick(state: &AppState, now: Instant) -> Vec<S
         if in_room.is_empty() {
             continue;
         }
-        let content = park_notice(&in_room, |id| {
+        let lang = room_lang_of(state, &room).await;
+        let content = park_notice(lang, &in_room, |id| {
             let held = memory.held(id)?;
             let probed = held
                 .endpoint
@@ -266,12 +268,13 @@ pub(crate) async fn network_outage_tick(state: &AppState, now: Instant) -> Vec<S
             .filter(|(entry, _)| entry.parent_discussion_id == room)
             .collect();
         let first = in_room[0].0.execution_id.clone();
+        let lang = room_lang_of(state, &room).await;
         post_room_notice(
             state,
             &room,
             &first,
             "orch-network-outage-resume",
-            resume_notice(&in_room),
+            resume_notice(lang, &in_room),
         )
         .await;
     }
@@ -369,10 +372,13 @@ async fn escalate_parked(
                 .as_deref()
                 .map(|reference| format!(" ({reference})"))
                 .unwrap_or_default();
-            let content = format!(
-                "**Panne réseau — intervention requise**\n\nL'exécution `{}`{task} attend le réseau depuis {} min et sa reprise automatique est refusée : {error}\n\nKronn la passe en `Escalated` et ne la retient plus : reprenez-la (`task_exec_resume`), réassignez-la ou annulez-la.",
-                entry.execution_id,
-                minutes(held),
+            let lang = crate::db::discussions::room_lang(&transaction, &entry.parent_discussion_id);
+            let (id, wait) = (&entry.execution_id, minutes(held));
+            let content = lang.pick(
+                format!("**Panne réseau — intervention requise**\n\nL'exécution `{id}`{task} attend le réseau depuis {wait} min et sa reprise automatique est refusée : {error}\n\nKronn la passe en `Escalated` et ne la retient plus : reprenez-la (`task_exec_resume`), réassignez-la ou annulez-la."),
+                format!("**Network outage — intervention required**\n\nExecution `{id}`{task} has been waiting for the network for {wait} min and its automatic resume is refused: {error}\n\nKronn moves it to `Escalated` and no longer holds it: resume it (`task_exec_resume`), reassign it or cancel it."),
+                format!("**Caída de red — se requiere intervención**\n\nLa ejecución `{id}`{task} espera la red desde hace {wait} min y se rechaza su reanudación automática: {error}\n\nKronn la pasa a `Escalated` y ya no la retiene: reanúdela (`task_exec_resume`), reasígnela o cancélela."),
+                format!("**网络中断 — 需要介入**\n\n执行 `{id}`{task} 已等待网络 {wait} 分钟，其自动恢复被拒绝：{error}\n\nKronn 将其置为 `Escalated`，不再保留：请恢复它（`task_exec_resume`）、重新分配或取消它。"),
             );
             insert_room_notice(
                 &transaction,
@@ -387,10 +393,21 @@ async fn escalate_parked(
         .await
 }
 
-fn execution_label(entry: &NetworkOutageParked) -> String {
+fn execution_label(entry: &NetworkOutageParked, lang: RoomLang) -> String {
+    let id = &entry.execution_id;
     match entry.task_reference.as_deref() {
-        Some(reference) => format!("`{reference}` (exécution `{}`)", entry.execution_id),
-        None => format!("exécution `{}`", entry.execution_id),
+        Some(reference) => lang.pick(
+            format!("`{reference}` (exécution `{id}`)"),
+            format!("`{reference}` (execution `{id}`)"),
+            format!("`{reference}` (ejecución `{id}`)"),
+            format!("`{reference}`（执行 `{id}`）"),
+        ),
+        None => lang.pick(
+            format!("exécution `{id}`"),
+            format!("execution `{id}`"),
+            format!("ejecución `{id}`"),
+            format!("执行 `{id}`"),
+        ),
     }
 }
 
@@ -398,6 +415,7 @@ fn execution_label(entry: &NetworkOutageParked) -> String {
 /// cannot be (no endpoint, an unprobeable route, a probe not trusted), the wait
 /// of its own backoff step.
 pub(super) fn park_notice(
+    lang: RoomLang,
     parked: &[&NetworkOutageParked],
     held_of: impl Fn(&str) -> Option<(outage::HeldExecution, Option<ProbeOutcome>)>,
 ) -> String {
@@ -411,64 +429,95 @@ pub(super) fn park_notice(
                     .as_ref()
                     .filter(|_| !held.distrust_probe && *probed != Some(ProbeOutcome::Unprobeable))
             });
+            let label = execution_label(entry, lang);
             match checked {
-                Some(endpoint) => format!(
-                    "- {} — `{agent}`, vérifié sur `{endpoint}`",
-                    execution_label(entry)
+                Some(endpoint) => lang.pick(
+                    format!("- {label} — `{agent}`, vérifié sur `{endpoint}`"),
+                    format!("- {label} — `{agent}`, checked at `{endpoint}`"),
+                    format!("- {label} — `{agent}`, verificado en `{endpoint}`"),
+                    format!("- {label} — `{agent}`，已在 `{endpoint}` 检查"),
                 ),
-                None => format!(
-                    "- {} — `{agent}`, fournisseur non vérifiable : reprise après une attente de {} min",
-                    execution_label(entry),
-                    minutes(outage::unprobeable_backoff(
-                        held.map_or(0, |(held, _)| held.backoff_step)
-                    ))
-                ),
+                None => {
+                    let wait = minutes(outage::unprobeable_backoff(
+                        held.map_or(0, |(held, _)| held.backoff_step),
+                    ));
+                    lang.pick(
+                        format!("- {label} — `{agent}`, fournisseur non vérifiable : reprise après une attente de {wait} min"),
+                        format!("- {label} — `{agent}`, provider cannot be checked: resumes after a wait of {wait} min"),
+                        format!("- {label} — `{agent}`, proveedor no verificable: se reanuda tras una espera de {wait} min"),
+                        format!("- {label} — `{agent}`，无法检查 provider：等待 {wait} 分钟后恢复"),
+                    )
+                }
             }
         })
         .collect();
-    format!(
-        "**Panne réseau — {} exécution(s) en attente**\n\nLe fournisseur de ces workers ne répond pas (DNS ou connexion) : ce n'est pas un échec de leurs tâches. Kronn a arrêté leurs workers et mis leurs exécutions en attente (`Interrupted`, raison `network_outage`) :\n{}\n\nLes workers en file sur le même fournisseur attendent aussi ; tout le reste continue. Kronn vérifie le fournisseur chaque minute et reprend ces exécutions dans leur ordre dès qu'il répond, au plus tard après {} min d'attente. Vous n'avez rien à faire.",
-        parked.len(),
-        lines.join("\n"),
-        minutes(outage::MAX_HOLD),
+    let (count, lines, hold) = (parked.len(), lines.join("\n"), minutes(outage::MAX_HOLD));
+    lang.pick(
+        format!("**Panne réseau — {count} exécution(s) en attente**\n\nLe fournisseur de ces workers ne répond pas (DNS ou connexion) : ce n'est pas un échec de leurs tâches. Kronn a arrêté leurs workers et mis leurs exécutions en attente (`Interrupted`, raison `network_outage`) :\n{lines}\n\nLes workers en file sur le même fournisseur attendent aussi ; tout le reste continue. Kronn vérifie le fournisseur chaque minute et reprend ces exécutions dans leur ordre dès qu'il répond, au plus tard après {hold} min d'attente. Vous n'avez rien à faire."),
+        format!("**Network outage — {count} execution(s) waiting**\n\nThe provider of these workers does not answer (DNS or connection): this is not a failure of their tasks. Kronn stopped their workers and put their executions on hold (`Interrupted`, reason `network_outage`):\n{lines}\n\nWorkers queued on the same provider wait too; everything else goes on. Kronn checks the provider every minute and resumes these executions in order as soon as it answers, after {hold} min of waiting at most. You have nothing to do."),
+        format!("**Caída de red — {count} ejecución(es) en espera**\n\nEl proveedor de estos workers no responde (DNS o conexión): no es un fallo de sus tareas. Kronn detuvo sus workers y puso sus ejecuciones en espera (`Interrupted`, motivo `network_outage`):\n{lines}\n\nLos workers en cola en el mismo proveedor también esperan; todo lo demás continúa. Kronn comprueba el proveedor cada minuto y reanuda estas ejecuciones en orden en cuanto responde, como máximo tras {hold} min de espera. No tiene nada que hacer."),
+        format!("**网络中断 — {count} 个执行在等待**\n\n这些 worker 的 provider 没有响应（DNS 或连接）：这不是它们任务的失败。Kronn 已停止它们的 worker，并将其执行置于等待状态（`Interrupted`，原因 `network_outage`）：\n{lines}\n\n排在同一 provider 上的 worker 也在等待；其余一切照常。Kronn 每分钟检查一次 provider，并在其恢复响应后按顺序恢复这些执行，最多等待 {hold} 分钟。您无需做任何事。"),
     )
 }
 
-fn resume_notice(resumed: &[&(NetworkOutageParked, ResumeCause)]) -> String {
+fn resume_notice(lang: RoomLang, resumed: &[&(NetworkOutageParked, ResumeCause)]) -> String {
     let all_answered = resumed
         .iter()
         .all(|(_, cause)| *cause == ResumeCause::Reachable);
+    let count = resumed.len();
     let heading = if all_answered {
-        format!(
-            "**Panne réseau terminée — {} exécution(s) reprise(s)**",
-            resumed.len()
+        lang.pick(
+            format!("**Panne réseau terminée — {count} exécution(s) reprise(s)**"),
+            format!("**Network outage over — {count} execution(s) resumed**"),
+            format!("**Caída de red terminada — {count} ejecución(es) reanudada(s)**"),
+            format!("**网络中断已结束 — 已恢复 {count} 个执行**"),
         )
     } else {
-        format!(
-            "**Panne réseau — {} exécution(s) reprise(s) après attente**",
-            resumed.len()
+        lang.pick(
+            format!("**Panne réseau — {count} exécution(s) reprise(s) après attente**"),
+            format!("**Network outage — {count} execution(s) resumed after waiting**"),
+            format!("**Caída de red — {count} ejecución(es) reanudada(s) tras la espera**"),
+            format!("**网络中断 — 等待后已恢复 {count} 个执行**"),
         )
     };
     let lines: Vec<String> = resumed
         .iter()
         .map(|(entry, cause)| {
-            let label = execution_label(entry);
+            let label = execution_label(entry, lang);
             match cause {
-                ResumeCause::Reachable => format!("- {label} : le fournisseur répond de nouveau."),
-                ResumeCause::Backoff(wait) => format!(
-                    "- {label} : reprise après {} min d'attente ; le fournisseur n'a pas pu être vérifié.",
-                    minutes(*wait)
+                ResumeCause::Reachable => lang.pick(
+                    format!("- {label} : le fournisseur répond de nouveau."),
+                    format!("- {label}: the provider answers again."),
+                    format!("- {label}: el proveedor vuelve a responder."),
+                    format!("- {label}：provider 已重新响应。"),
                 ),
-                ResumeCause::Cap => format!(
-                    "- {label} : reprise après {} min d'attente alors que le fournisseur ne répond toujours pas ; si la panne continue, son worker sera de nouveau mis en attente.",
-                    minutes(outage::MAX_HOLD)
-                ),
+                ResumeCause::Backoff(wait) => {
+                    let wait = minutes(*wait);
+                    lang.pick(
+                        format!("- {label} : reprise après {wait} min d'attente ; le fournisseur n'a pas pu être vérifié."),
+                        format!("- {label}: resumed after {wait} min of waiting; the provider could not be checked."),
+                        format!("- {label}: reanudada tras {wait} min de espera; no se pudo verificar el proveedor."),
+                        format!("- {label}：等待 {wait} 分钟后恢复；无法检查 provider。"),
+                    )
+                }
+                ResumeCause::Cap => {
+                    let hold = minutes(outage::MAX_HOLD);
+                    lang.pick(
+                        format!("- {label} : reprise après {hold} min d'attente alors que le fournisseur ne répond toujours pas ; si la panne continue, son worker sera de nouveau mis en attente."),
+                        format!("- {label}: resumed after {hold} min of waiting although the provider still does not answer; if the outage goes on, its worker will be put on hold again."),
+                        format!("- {label}: reanudada tras {hold} min de espera aunque el proveedor sigue sin responder; si la caída continúa, su worker volverá a ponerse en espera."),
+                        format!("- {label}：等待 {hold} 分钟后恢复，但 provider 仍未响应；如果中断持续，其 worker 将再次进入等待。"),
+                    )
+                }
             }
         })
         .collect();
-    format!(
-        "{heading}\n\n{}\n\nLeurs workers redémarrent dans leurs sous-discussions.",
-        lines.join("\n")
+    let lines = lines.join("\n");
+    lang.pick(
+        format!("{heading}\n\n{lines}\n\nLeurs workers redémarrent dans leurs sous-discussions."),
+        format!("{heading}\n\n{lines}\n\nTheir workers restart in their child discussions."),
+        format!("{heading}\n\n{lines}\n\nSus workers se reinician en sus subdiscusiones."),
+        format!("{heading}\n\n{lines}\n\n它们的 worker 会在各自的子讨论中重新启动。"),
     )
 }
 
@@ -499,6 +548,15 @@ fn insert_room_notice(
         None,
     )?;
     Ok(())
+}
+
+async fn room_lang_of(state: &AppState, room: &str) -> RoomLang {
+    let room = room.to_string();
+    state
+        .db
+        .with_read_conn(move |conn| Ok(crate::db::discussions::room_lang(conn, &room)))
+        .await
+        .unwrap_or_default()
 }
 
 async fn post_room_notice(

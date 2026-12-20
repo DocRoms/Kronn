@@ -202,7 +202,7 @@ pub fn section(worktree: &Path, profile: &[PackageRoot], lang: RoomLang) -> Stri
         let (path, excerpt) = (&doc.path, &doc.excerpt);
         lines.push(if excerpt.is_empty() {
             lang.pick(
-                format!("règles du projet pour un agent : lisez `{path}` first"),
+                format!("règles du projet pour un agent : lisez d'abord `{path}`"),
                 format!("the project's own rules for an agent: read `{path}` first"),
                 format!("reglas propias del proyecto para un agente: lee primero `{path}`"),
                 format!("项目自身给代理的规则：请先阅读 `{path}`"),
@@ -210,7 +210,7 @@ pub fn section(worktree: &Path, profile: &[PackageRoot], lang: RoomLang) -> Stri
         } else {
             lang.pick(
                 format!(
-                    "règles du projet pour un agent : lisez `{path}` first \
+                    "règles du projet pour un agent : lisez d'abord `{path}` \
                      (starts: « {excerpt} »)"
                 ),
                 format!(
@@ -227,7 +227,8 @@ pub fn section(worktree: &Path, profile: &[PackageRoot], lang: RoomLang) -> Stri
     }
     // The history is read only where there is one (a git worktree).
     if worktree.join(".git").exists() {
-        if let Some(commit) = crate::core::commit_facts::CommitFacts::detect(worktree).brief_line()
+        if let Some(commit) =
+            crate::core::commit_facts::CommitFacts::detect(worktree).brief_line(lang)
         {
             lines.push(lang.pick(
                 format!("format des commits: {commit}"),

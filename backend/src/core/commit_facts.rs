@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use crate::core::room_lang::RoomLang;
 use crate::core::rooted_io;
 
 /// Subjects read from the history.
@@ -199,27 +200,77 @@ impl CommitFacts {
     /// One line for a worker's brief: the subject shape the history shows, the
     /// ticket key, an example and what CI enforces. `None` when the history is
     /// too short to show a pattern (then the project's own docs rule).
-    pub fn brief_line(&self) -> Option<String> {
+    pub fn brief_line(&self, lang: RoomLang) -> Option<String> {
         if self.analysed() < MIN_HISTORY {
             return None;
         }
         let shape = match self.dominant_form()? {
             Form::ScopedColon => "`type(scope): subject`",
-            Form::ScopedPlain => "`type(scope) subject` (no colon)",
+            Form::ScopedPlain => lang.pick(
+                "`type(scope) subject` (sans deux-points)",
+                "`type(scope) subject` (no colon)",
+                "`type(scope) subject` (sin dos puntos)",
+                "`type(scope) subject`（无冒号）",
+            ),
             Form::BareColon => "`type: subject`",
-            Form::Free => "free-form subjects, no type prefix",
+            Form::Free => lang.pick(
+                "sujets libres, sans préfixe de type",
+                "free-form subjects, no type prefix",
+                "asuntos de forma libre, sin prefijo de tipo",
+                "自由格式的标题，没有类型前缀",
+            ),
         };
-        let mut line = format!("the history writes {shape}");
+        let mut line = lang.pick(
+            format!("l'historique écrit {shape}"),
+            format!("the history writes {shape}"),
+            format!("el historial escribe {shape}"),
+            format!("历史记录使用 {shape}"),
+        );
         if let Some(ticket) = self.tickets.first() {
-            let place = if ticket.leading >= ticket.after_type {
-                "leading the subject"
-            } else {
-                "after the type"
-            };
-            line.push_str(&format!(", ticket key `{}` {place}", ticket.prefix));
+            let key = &ticket.prefix;
+            let leading = ticket.leading >= ticket.after_type;
+            line.push_str(&lang.pick(
+                format!(
+                    ", clé de ticket `{key}` {}",
+                    if leading {
+                        "en tête du sujet"
+                    } else {
+                        "après le type"
+                    }
+                ),
+                format!(
+                    ", ticket key `{key}` {}",
+                    if leading {
+                        "leading the subject"
+                    } else {
+                        "after the type"
+                    }
+                ),
+                format!(
+                    ", clave de ticket `{key}` {}",
+                    if leading {
+                        "al inicio del asunto"
+                    } else {
+                        "después del tipo"
+                    }
+                ),
+                format!(
+                    "，工单键 `{key}` {}",
+                    if leading {
+                        "位于标题开头"
+                    } else {
+                        "位于类型之后"
+                    }
+                ),
+            ));
         }
         if let Some((_, subject)) = self.examples.first() {
-            line.push_str(&format!(", e.g. `{subject}`"));
+            line.push_str(&lang.pick(
+                format!(", p. ex. `{subject}`"),
+                format!(", e.g. `{subject}`"),
+                format!(", p. ej. `{subject}`"),
+                format!("，例如 `{subject}`"),
+            ));
         }
         let enforced: Vec<&str> = self
             .tooling
@@ -228,7 +279,13 @@ impl CommitFacts {
             .map(|tool| tool.name.as_str())
             .collect();
         if !enforced.is_empty() {
-            line.push_str(&format!("; checked in CI by {}", enforced.join(", ")));
+            let names = enforced.join(", ");
+            line.push_str(&lang.pick(
+                format!(" ; vérifié en CI par {names}"),
+                format!("; checked in CI by {names}"),
+                format!("; verificado en CI por {names}"),
+                format!("；CI 通过 {names} 进行检查"),
+            ));
         }
         Some(line)
     }

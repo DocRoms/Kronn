@@ -1743,7 +1743,7 @@ fn the_brief_line_states_the_observed_shape_the_ticket_key_and_an_example() {
     subjects.push("Merge branch 'x'");
     let facts = CommitFacts::from_log(&log(&subjects));
 
-    let line = facts.brief_line().unwrap();
+    let line = facts.brief_line(RoomLang::En).unwrap();
 
     assert!(line.contains("the history writes"), "{line}");
     assert!(
@@ -1756,5 +1756,5 @@ fn the_brief_line_states_the_observed_shape_the_ticket_key_and_an_example() {
 fn a_short_history_has_no_brief_line() {
     let facts = CommitFacts::from_log(&log(&repeated("feat(api): add the thing", 3)));
 
-    assert_eq!(facts.brief_line(), None);
+    assert_eq!(facts.brief_line(RoomLang::En), None);
 }

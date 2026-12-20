@@ -81,7 +81,7 @@ fn the_conventions_section_of_a_front_end_repository_names_its_tools_and_rules()
     );
     let french = super::section(dir.path(), &profile, RoomLang::Fr);
     assert!(
-        french.contains("règles du projet pour un agent : lisez `AGENTS.md`"),
+        french.contains("règles du projet pour un agent : lisez d'abord `AGENTS.md`"),
         "{french}"
     );
     assert!(super::section(dir.path(), &profile, RoomLang::Es).contains("lee primero `AGENTS.md`"));
