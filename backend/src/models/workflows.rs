@@ -142,12 +142,12 @@ pub struct ShownApprovalLine {
 }
 
 /// `POST /api/workflows/approve-lines` body (KT-2152): the exact lines the
-/// review showed, approved with one strong confirmation, then `ids` enabled.
+/// review showed, approved with one strong confirmation, then `ids` enabled
+/// once the lines are approved, a sub-workflow before its parent.
 #[derive(Debug, Clone, Deserialize, TS)]
 #[ts(export)]
 pub struct ApproveWorkflowLinesRequest {
     pub lines: Vec<ShownApprovalLine>,
-    /// Enabled once the lines are approved; a sub-workflow before its parent.
     #[serde(default)]
     pub ids: Vec<String>,
 }

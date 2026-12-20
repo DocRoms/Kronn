@@ -221,7 +221,8 @@ async fn stored_edit(
     state
         .db
         .with_conn(move |conn| {
-            let mut wf = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+            let mut wf = crate::db::workflows::get_workflow(conn, &id)?
+                .ok_or_else(|| anyhow::anyhow!("workflow {id} vanished"))?;
             edit(&mut wf);
             crate::db::workflows::update_workflow(conn, &wf)?;
             Ok(())
