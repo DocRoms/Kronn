@@ -64,6 +64,29 @@ fn with_runtime_notices(output: String, notices: &[String]) -> String {
 /// KT-2479 — how a step result names a tool call Kronn refused during the turn.
 pub const APPROVAL_DENIED_PREFIX: &str = "Approval denied:";
 
+/// A structured transport's notice that it retried without constrained JSON.
+const STRUCTURED_FALLBACK_PREFIX: &str = "[structured-output fallback:";
+
+/// KT-2479 — the answer [`with_runtime_notices`] was given: later steps read it
+/// as the agent wrote it, while the stored result keeps the notices.
+pub fn without_runtime_notices(output: &str) -> &str {
+    let mut rest = output;
+    let mut notices = 0;
+    while let Some((line, tail)) = rest.split_once('\n') {
+        if !(line.starts_with(APPROVAL_DENIED_PREFIX)
+            || line.starts_with(STRUCTURED_FALLBACK_PREFIX))
+        {
+            break;
+        }
+        notices += 1;
+        rest = tail;
+    }
+    match rest.strip_prefix('\n') {
+        Some(answer) if notices > 0 => answer,
+        _ => output,
+    }
+}
+
 /// KT-2479 — an empty answer fails its attempt: the next step would run on nothing.
 pub const AGENT_NO_OUTPUT: &str = "Agent returned no output";
 
@@ -2215,7 +2238,7 @@ pub async fn drive_agent_to_output(
         native_tool_calls,
         runtime_notices: stderr_lines
             .into_iter()
-            .filter(|line| line.starts_with("[structured-output fallback:"))
+            .filter(|line| line.starts_with(STRUCTURED_FALLBACK_PREFIX))
             .chain(denied)
             .collect(),
     })

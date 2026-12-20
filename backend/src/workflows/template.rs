@@ -310,6 +310,8 @@ impl TemplateContext {
     }
 
     pub fn set_step_output(&mut self, step_name: &str, output: &str) {
+        // KT-2479 — the notices Kronn put before an agent's answer stay in the run view.
+        let output = super::steps::without_runtime_notices(output);
         self.step_kinds.remove(step_name);
         self.previous_step_name = Some(step_name.to_string());
         self.values
