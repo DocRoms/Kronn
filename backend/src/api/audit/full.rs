@@ -1016,6 +1016,7 @@ pub async fn full_audit_opened(
                 // and move on so a single locked / permission-denied
                 // file doesn't break the whole install path.
                 for filename in crate::core::root_agent_files::desired_agent_template_paths(
+                    &project_path,
                     &detected_adapters,
                 )
                 .into_iter()

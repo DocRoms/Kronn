@@ -79,59 +79,80 @@ fn any_signal(project_root: &Path, signals: &[&str]) -> bool {
         .any(|relative| std::fs::symlink_metadata(project_root.join(relative)).is_ok())
 }
 
-/// Detect only adapters that the target repository already declares through
-/// an agent instruction file/directory. Generic provider settings written by
-/// Kronn itself (for example `.kiro/settings/mcp.json`) are intentionally not
-/// signals: otherwise an MCP sync would manufacture a Kiro adapter in every
-/// repository.
-pub fn detect_agent_adapters(project_root: &Path) -> BTreeSet<AgentAdapter> {
-    let mut detected = BTreeSet::new();
-    for (adapter, signals) in [
-        (
-            AgentAdapter::ClaudeCode,
-            &["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"][..],
-        ),
-        (
-            AgentAdapter::GeminiCli,
-            &["GEMINI.md", ".gemini/GEMINI.md"][..],
-        ),
-        (AgentAdapter::Cursor, &[".cursorrules", ".cursor/rules"][..]),
-        (AgentAdapter::Windsurf, &[".windsurfrules"][..]),
-        (AgentAdapter::Cline, &[".clinerules"][..]),
-        (
-            AgentAdapter::Copilot,
-            &[".github/copilot-instructions.md", ".github/instructions"][..],
-        ),
-        (AgentAdapter::Kiro, &[".kiro/steering"][..]),
-        (
-            AgentAdapter::Vibe,
-            &[".vibe/instructions.md", ".vibe/AGENTS.md"][..],
-        ),
-    ] {
-        if any_signal(project_root, signals) {
-            detected.insert(adapter);
-        }
+/// The files and directories through which a repository declares `adapter`.
+/// Generic provider settings written by Kronn itself (for example
+/// `.kiro/settings/mcp.json`) are intentionally not signals: otherwise an MCP
+/// sync would manufacture a Kiro adapter in every repository.
+fn adapter_signals(adapter: AgentAdapter) -> &'static [&'static str] {
+    match adapter {
+        AgentAdapter::ClaudeCode => &["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"],
+        AgentAdapter::GeminiCli => &["GEMINI.md", ".gemini/GEMINI.md"],
+        AgentAdapter::Cursor => &[".cursorrules", ".cursor/rules"],
+        AgentAdapter::Windsurf => &[".windsurfrules"],
+        AgentAdapter::Cline => &[".clinerules"],
+        AgentAdapter::Copilot => &[".github/copilot-instructions.md", ".github/instructions"],
+        AgentAdapter::Kiro => &[".kiro/steering"],
+        AgentAdapter::Vibe => &[".vibe/instructions.md", ".vibe/AGENTS.md"],
     }
-    detected
+}
+
+/// The template files Kronn writes for `adapter`, in a stable order.
+fn adapter_template_paths(adapter: AgentAdapter) -> &'static [&'static str] {
+    match adapter {
+        AgentAdapter::ClaudeCode => &["CLAUDE.md"],
+        AgentAdapter::GeminiCli => &["GEMINI.md"],
+        AgentAdapter::Cursor => &[".cursorrules", ".cursor/rules/repo-instructions.mdc"],
+        AgentAdapter::Windsurf => &[".windsurfrules"],
+        AgentAdapter::Cline => &[".clinerules"],
+        AgentAdapter::Copilot => &[".github/copilot-instructions.md"],
+        AgentAdapter::Kiro => &[".kiro/steering/instructions.md"],
+        AgentAdapter::Vibe => &[".vibe/instructions.md"],
+    }
+}
+
+const ADAPTERS: [AgentAdapter; 8] = [
+    AgentAdapter::ClaudeCode,
+    AgentAdapter::GeminiCli,
+    AgentAdapter::Cursor,
+    AgentAdapter::Windsurf,
+    AgentAdapter::Cline,
+    AgentAdapter::Copilot,
+    AgentAdapter::Kiro,
+    AgentAdapter::Vibe,
+];
+
+/// Detect only adapters that the target repository already declares through
+/// an agent instruction file/directory.
+pub fn detect_agent_adapters(project_root: &Path) -> BTreeSet<AgentAdapter> {
+    ADAPTERS
+        .into_iter()
+        .filter(|adapter| any_signal(project_root, adapter_signals(*adapter)))
+        .collect()
 }
 
 /// Canonical template paths for one immutable detection snapshot. Order is
 /// stable so API receipts and tests stay deterministic.
-pub fn desired_agent_template_paths(detected: &BTreeSet<AgentAdapter>) -> Vec<&'static str> {
+///
+/// A repository that already declares an adapter through one of its files is
+/// served through that file (KT-2566): its other paths are not added, and an
+/// adapter declared only elsewhere (`.claude/CLAUDE.md`, `.cursor/rules/`)
+/// gets none. An adapter chosen without any file of its own gets its paths.
+pub fn desired_agent_template_paths(
+    project_root: &Path,
+    detected: &BTreeSet<AgentAdapter>,
+) -> Vec<&'static str> {
     let mut paths = vec!["AGENTS.md"];
     for adapter in detected {
-        match adapter {
-            AgentAdapter::ClaudeCode => paths.push("CLAUDE.md"),
-            AgentAdapter::GeminiCli => paths.push("GEMINI.md"),
-            AgentAdapter::Cursor => {
-                paths.push(".cursorrules");
-                paths.push(".cursor/rules/repo-instructions.mdc");
-            }
-            AgentAdapter::Windsurf => paths.push(".windsurfrules"),
-            AgentAdapter::Cline => paths.push(".clinerules"),
-            AgentAdapter::Copilot => paths.push(".github/copilot-instructions.md"),
-            AgentAdapter::Kiro => paths.push(".kiro/steering/instructions.md"),
-            AgentAdapter::Vibe => paths.push(".vibe/instructions.md"),
+        let templates = adapter_template_paths(*adapter);
+        let present: Vec<&'static str> = templates
+            .iter()
+            .copied()
+            .filter(|path| any_signal(project_root, &[path]))
+            .collect();
+        if !present.is_empty() {
+            paths.extend(present);
+        } else if !any_signal(project_root, adapter_signals(*adapter)) {
+            paths.extend(templates);
         }
     }
     paths
@@ -252,7 +273,7 @@ pub fn install_detected_agent_files(
     detected: &BTreeSet<AgentAdapter>,
 ) -> AgentFileInstallReport {
     let mut report = AgentFileInstallReport::default();
-    for relative in desired_agent_template_paths(detected) {
+    for relative in desired_agent_template_paths(project_root, detected) {
         let src = template_root.join(relative);
         let dst = project_root.join(relative);
         let template = match std::fs::read_to_string(&src) {
@@ -797,14 +818,9 @@ mod tests {
         );
         let report = install_detected_agent_files(tmp.path(), &templates_root(), &detected);
         assert!(report.failed.is_empty(), "{:?}", report.failed);
-        assert_eq!(
-            report.created,
-            vec![
-                "AGENTS.md",
-                ".cursorrules",
-                ".cursor/rules/repo-instructions.mdc"
-            ]
-        );
+        // Cursor is declared by its own rules: Kronn adds no file of its.
+        assert_eq!(report.created, vec!["AGENTS.md"]);
+        assert!(!tmp.path().join(".cursorrules").exists());
         assert!(report.already_present.contains(&"CLAUDE.md".to_string()));
         assert!(!tmp.path().join("GEMINI.md").exists());
         assert!(!tmp.path().join(".windsurfrules").exists());
@@ -828,7 +844,7 @@ mod tests {
             ".windsurfrules",
             ".clinerules",
             ".github/copilot-instructions.md",
-            ".kiro/steering/existing.md",
+            ".kiro/steering/instructions.md",
             ".vibe/instructions.md",
         ] {
             write(&tmp.path().join(signal), "present");
@@ -836,13 +852,12 @@ mod tests {
         let detected = detect_agent_adapters(tmp.path());
         assert_eq!(detected.len(), 8);
         assert_eq!(
-            desired_agent_template_paths(&detected),
+            desired_agent_template_paths(tmp.path(), &detected),
             vec![
                 "AGENTS.md",
                 "CLAUDE.md",
                 "GEMINI.md",
                 ".cursorrules",
-                ".cursor/rules/repo-instructions.mdc",
                 ".windsurfrules",
                 ".clinerules",
                 ".github/copilot-instructions.md",
@@ -885,6 +900,59 @@ mod tests {
         }
     }
 
+    /// KT-2566 — a repository that declares an agent through one of its files
+    /// is served through it: no other path of that agent is written.
+    #[test]
+    fn an_agent_declared_by_one_file_gets_no_other_path() {
+        // (declaring signal, the paths Kronn may then touch of that agent)
+        for (signal, adapter, served) in [
+            (".cursorrules", AgentAdapter::Cursor, vec![".cursorrules"]),
+            (".cursor/rules/own.mdc", AgentAdapter::Cursor, vec![]),
+            (".gemini/GEMINI.md", AgentAdapter::GeminiCli, vec![]),
+            (".claude/CLAUDE.md", AgentAdapter::ClaudeCode, vec![]),
+            (".github/instructions/own.md", AgentAdapter::Copilot, vec![]),
+            (".kiro/steering/own.md", AgentAdapter::Kiro, vec![]),
+            (".vibe/AGENTS.md", AgentAdapter::Vibe, vec![]),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            write(&tmp.path().join(signal), "own");
+            let detected = detect_agent_adapters(tmp.path());
+            assert_eq!(detected, BTreeSet::from([adapter]), "{signal}");
+            let mut want = vec!["AGENTS.md"];
+            want.extend(served);
+            assert_eq!(
+                desired_agent_template_paths(tmp.path(), &detected),
+                want,
+                "{signal}"
+            );
+            let report = install_detected_agent_files(tmp.path(), &templates_root(), &detected);
+            assert!(report.failed.is_empty(), "{signal}: {:?}", report.failed);
+            let mut files = vec![];
+            for template in adapter_template_paths(adapter) {
+                if tmp.path().join(template).exists() {
+                    files.push(*template);
+                }
+            }
+            let declared = adapter_template_paths(adapter)
+                .iter()
+                .filter(|template| **template == signal)
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(files, declared, "{signal}: Kronn wrote another path");
+        }
+        // An adapter chosen for a launch, with no file of its own, gets its paths.
+        let tmp = TempDir::new().unwrap();
+        let chosen = BTreeSet::from([AgentAdapter::Cursor]);
+        assert_eq!(
+            desired_agent_template_paths(tmp.path(), &chosen),
+            vec![
+                "AGENTS.md",
+                ".cursorrules",
+                ".cursor/rules/repo-instructions.mdc"
+            ]
+        );
+    }
+
     #[test]
     fn kronn_mcp_settings_alone_do_not_enable_kiro_adapter() {
         let tmp = TempDir::new().unwrap();
@@ -894,7 +962,10 @@ mod tests {
         );
         let detected = detect_agent_adapters(tmp.path());
         assert!(!detected.contains(&AgentAdapter::Kiro));
-        assert_eq!(desired_agent_template_paths(&detected), vec!["AGENTS.md"]);
+        assert_eq!(
+            desired_agent_template_paths(tmp.path(), &detected),
+            vec!["AGENTS.md"]
+        );
     }
 
     #[test]
