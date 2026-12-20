@@ -934,6 +934,29 @@ jobs:
         env:
           CI: "true"
 
+      - name: Run the publication-authority E2E on its own sandbox backend
+        if: github.event_name != 'push'
+        working-directory: frontend
+        # The spec enrols credentials and rotates the publication bootstrap:
+        # it needs a backend of its own, on ports other than 3140/5173, and
+        # refuses to run elsewhere (KT-2562). The launcher and the spec
+        # check the listener with `lsof`, which the image does not ship.
+        run: |
+          apt-get install -y --no-install-recommends lsof
+          SANDBOX_DIR="$RUNNER_TEMP/kronn-publication-sandbox"
+          cd "$GITHUB_WORKSPACE"
+          SANDBOX_PID=$(KRONN_E2E_DEV_UI_PORT=61372 scripts/e2e-sandbox-backend.sh "$SANDBOX_DIR" 61140)
+          cd frontend
+          status=0
+          VITE_DEV_PORT=61372 \
+            KRONN_BACKEND_URL=http://127.0.0.1:61140 \
+            KRONN_SANDBOX_DIR="$SANDBOX_DIR" \
+            pnpm exec playwright test important-publication-authority || status=$?
+          kill "$SANDBOX_PID" 2>/dev/null || true
+          exit "$status"
+        env:
+          CI: "true"
+
       - name: Stop backend
         if: always() && github.event_name != 'push'
         run: |
