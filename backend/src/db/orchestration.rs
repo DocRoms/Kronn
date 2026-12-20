@@ -2353,20 +2353,13 @@ fn validate_worker_connection_fields(
     if connection_id.is_empty() {
         bail!("worker connection identifier is empty");
     }
-    let preset: Option<String> = conn
-        .query_row(
-            "SELECT origin_preset FROM external_api_connections WHERE id = ?1",
-            [connection_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let expected = match preset.as_deref() {
-        Some("litellm") => AgentType::LiteLlm,
-        Some("nvidia") => AgentType::Nvidia,
-        Some("other") => AgentType::Custom,
-        Some(other) => bail!("unknown external connection preset: {other}"),
-        None => bail!("unknown worker connection identifier: {connection_id}"),
+    let Some(connection) = crate::db::external_api_connections::get(conn, connection_id)? else {
+        bail!("unknown worker connection identifier: {connection_id}");
     };
+    // The one typed preset → agent table: a preset it covers cannot be refused
+    // here as unknown (KT-2537: `open_router` was).
+    let expected =
+        crate::db::external_api_connections::target_for_connection(&connection).agent_type;
     let persisted = persisted_agent
         .ok_or_else(|| anyhow::anyhow!("execution connection has no worker_agent_type"))?;
     if *persisted != expected {
