@@ -2046,4 +2046,40 @@ mod tests {
             "Reworded target [src: file: src/m.rs:74-77#target].\n"
         );
     }
+
+    /// Both readings of the numbers name a `target`, but a different one.
+    #[test]
+    fn an_origin_and_a_base_reading_that_both_hold_but_differ_leave_the_citation_ambiguous() {
+        fn blocks(from: usize, filler: usize) -> String {
+            let mut text = "let pad = 0;\n".repeat(filler);
+            for k in from..=6 {
+                let body = format!("    let v{k} = {k};\n").repeat(6);
+                text.push_str(&format!("fn target() {{\n{body}}}\n"));
+            }
+            text
+        }
+        let tmp = repo();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("src/m.rs"), blocks(1, 0)).unwrap();
+        std::fs::write(
+            root.join("docs/a.md"),
+            "See [src: file: src/m.rs:9-16#target].\n",
+        )
+        .unwrap();
+        git(root, &["init", "-b", "main"]);
+        git_commit(root, "baseline", &["src/m.rs", "docs/a.md"]);
+        git(root, &["switch", "-c", "feature"]);
+        std::fs::write(root.join("src/m.rs"), blocks(2, 0)).unwrap();
+        git_commit(root, "drop block 1", &["src/m.rs"]);
+        let cite = "See [src: file: src/m.rs:17-24#target].\n";
+        std::fs::write(root.join("docs/a.md"), cite).unwrap();
+        git_commit(root, "re-cite", &["docs/a.md"]);
+        std::fs::write(root.join("src/m.rs"), blocks(2, 6)).unwrap();
+        git_commit(root, "pad", &["src/m.rs"]);
+
+        let notes = anchor_docs(root, "docs/a.md", "main");
+        assert!(notes.contains("0 rewritten, 1 ambiguous"), "{notes}");
+        assert_eq!(cited(root, "docs/a.md"), cite);
+    }
 }

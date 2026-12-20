@@ -629,9 +629,10 @@ check-diff:
 ## then a safe line map through `git diff -U0 BASE HEAD`. In a pull-request CI
 ## checkout BASE is its base parent; locally it defaults to the merge-base with
 ## origin/HEAD (then origin/main or origin/master, then a local main or master).
-## Each citation is mapped from the newest commit after BASE where its range
-## still held its #symbol (where it was last anchored), so a second run, or a
-## stale BASE kept from the first, never moves a citation twice.
+## Each broken citation is mapped from the commit that wrote its exact text,
+## and that mapping is checked against the one from BASE. If the two disagree,
+## the citation is left for manual review, so a second run, or a stale BASE
+## kept from the first, never moves a citation twice.
 ## During an unfinished merge (`git merge --no-commit <target>`) both sides of
 ## the merge are the evidence and no BASE is needed. With no base at all it still
 ## re-points the unique-symbol citations instead of refusing to run (a worker
