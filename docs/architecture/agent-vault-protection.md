@@ -92,8 +92,30 @@ the user can except read the data directory. A browser started outside a
 wrapped launch keeps its sandbox. `chrome-devtools-mcp` reads no such variable
 and needs `--chrome-arg=--no-sandbox` in its own arguments; an agent CLI that
 does not hand its environment to its MCP servers is not covered either.
-Running the browser servers outside the wrap is the planned answer. Bubblewrap
-is not measured.
+Running the browser servers outside the wrap is the planned answer (KT-1979).
+
+Measured on macOS 27.2 (26B123), with `chrome-devtools-mcp` 1.13.0 and local
+`file://` fixtures only:
+
+- Under Kronn's profile, Chrome DevTools answers « Requesting main frame too
+  early! »: the same Chrome failure.
+- macOS refuses any second Seatbelt profile in a sandboxed process
+  (`sandbox-exec: sandbox_apply: Operation not permitted`), even when the
+  outer profile is `(allow default)` alone: no rule of Kronn's profile lets
+  Chrome start its own.
+- A profile that runs Chrome's binary outside itself
+  (`(allow process-exec (literal …) (with no-sandbox))`) keeps Chrome's
+  sandbox but not the vault: the browser loaded a file of the hidden directory.
+- Puppeteer, which `chrome-devtools-mcp` starts Chrome through, reads
+  `PUPPETEER_DANGEROUS_NO_SANDBOX=true` as `--no-sandbox`: the page opens and a
+  file of the hidden directory still does not load. That is the same trade-off
+  as Playwright's variable, so it is not shipped: keeping both Chrome's sandbox
+  and the vault is KT-1979's question.
+
+Bubblewrap needs no variable: Chromium keeps its own sandbox inside Kronn's
+`bwrap` wrap, and a page of the hidden directory does not load (measured with
+bubblewrap 0.12.0 on Debian 13, unprivileged user namespaces allowed, Chromium
+build 1247). A host that forbids nested user namespaces is not measured.
 
 ### A plugin launch the backend starts (KT-2355)
 

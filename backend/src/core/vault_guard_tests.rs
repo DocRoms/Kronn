@@ -678,7 +678,7 @@ fn only_a_launch_behind_the_seatbelt_profile_turns_the_browser_sandbox_off() {
     assert_eq!(browser_env_inside(&Confined::Replaced, true), off);
     // Not wrapped: the browser keeps its sandbox.
     assert_eq!(browser_env_inside(&Confined::Unchanged("off"), true), None);
-    // Bubblewrap is not measured to refuse a nested sandbox.
+    // Chromium keeps its own sandbox inside bubblewrap (measured).
     assert_eq!(browser_env_inside(&Confined::Wrapped, false), None);
 }
 
