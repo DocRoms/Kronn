@@ -1989,6 +1989,23 @@ fn agent_start_error_content(
                 "{backend} failed with HTTP {status}. Check access, the VPN or service, then retry only this agent."
             ),
         }
+    } else if error.contains(crate::agents::runner::UNANSWERED_REQUEST) {
+        // KT-2462 — the server took the connection: sending the reader to the
+        // network would hide what the detail names (a timeout, a reset…).
+        match language {
+            "fr" => format!(
+                "{backend} a accepté la connexion, puis la requête s'est terminée sans réponse. Le détail indique ce qui l'a interrompue et au bout de combien de temps ; relancez uniquement cet agent."
+            ),
+            "es" => format!(
+                "{backend} aceptó la conexión, pero la solicitud terminó sin respuesta. El detalle indica qué la interrumpió y al cabo de cuánto tiempo; vuelve a ejecutar solo este agente."
+            ),
+            "zh" => format!(
+                "{backend} 已接受连接，但请求未获应答便已结束。详情说明了中断原因和等待时长；请仅重试此智能体。"
+            ),
+            _ => format!(
+                "{backend} accepted the connection, then the request ended without an answer. The detail says what ended it and after how long; retry only this agent."
+            ),
+        }
     } else {
         match language {
             "fr" => format!(
@@ -9102,6 +9119,24 @@ mod agent_lifecycle_tests {
         assert_eq!(payload["kind"], "agent_error");
         assert_eq!(payload["status"], serde_json::Value::Null);
         assert_eq!(payload["retry_dispatch_id"], "job-lite");
+        assert!(payload["summary"]
+            .as_str()
+            .unwrap()
+            .contains("temporarily unreachable"));
+    }
+
+    /// KT-2462 — a request the proxy took and never answered is not reported
+    /// as an unreachable proxy.
+    #[test]
+    fn an_unanswered_request_is_not_summarised_as_unreachable() {
+        let raw = "LiteLLM request to http://proxy ended without an answer: Kronn's own request \
+                   timeout ended it after 30 min 0 s (error sending request: operation timed out)";
+        let payload = error_event(AgentType::LiteLlm, "model-a", "en", raw).unwrap();
+        let summary = payload["summary"].as_str().unwrap();
+        assert!(!summary.contains("unreachable"), "{summary}");
+        assert!(summary.contains("ended without an answer"), "{summary}");
+        assert_eq!(payload["detail"], raw);
+        assert_eq!(payload["status"], serde_json::Value::Null);
     }
 }
 

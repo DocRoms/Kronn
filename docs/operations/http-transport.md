@@ -116,6 +116,15 @@ request after tool execution or replay that effect (KT-955).
 [src: file: backend/src/api/audit/validation.rs:194-234#with_http_diagnostics]
 [src: file: backend/src/agents/runner.rs:10359-10363#HTTP_PROVIDER_MAX_ATTEMPTS]
 
+A request that fails before any HTTP status names, for each attempt, what
+ended it, after how long, and the transport error chain without the URL. A
+refused connection, a host name that did not resolve or a connect timeout reads
+« unreachable ». Kronn's own request timeout, a reset or a server closing the
+connection reads « ended without an answer », and the discussion card then does
+not send the reader to check the network. A transport failure ended by Kronn's
+request timeout, or one that came after 30 s or more, is not retried: a retry
+would wait as long again (KT-2462).
+
 The final gate also invalidates the relevant step rows so Resume names earlier
 documents that failed after their agent returned success. Recovery rechecks the
 actual files, including runs made before this fix. Auxiliary documents with no
