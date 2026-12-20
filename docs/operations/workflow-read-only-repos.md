@@ -171,7 +171,8 @@ or not the path exists when the turn starts:
   on macOS (Claude Code 2.1.329) a shell starts with 1 397 paths and no longer with
   1 669. Kronn keeps the profile under 1 200 paths and 100 KiB, which is about
   thirty read-only projects or eight open for editing (a project costs about 33
-  paths read-only, 125 for editing). A room granted more still starts: the plan
+  paths read-only, 125 for editing); the bytes count too, so projects under long
+  paths fit fewer (KT-2460). A room granted more still starts: the plan
   opens the projects that fit, those granted for editing first and then the
   others in the order of the list, and the agent's context says which ones are
   not opened in this run (without their path: the launch holds no rule on them)
