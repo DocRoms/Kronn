@@ -8,9 +8,10 @@ and the update banner led users to empty release pages (KT-970).
 
 1. `make docs-reanchor`: it re-points every doc citation whose `#symbol`
    moved, when the symbol occurs once in the cited file, then runs the strict
-   citation check over every doc. A citation is mapped from the commit where
-   its range last held its `#symbol`, so running it again, even with a stale
-   `BASE=`, moves nothing twice. Fix what it lists by hand and commit. A pull
+   citation check over every doc. Each broken citation is mapped from
+   the commit that wrote its exact text, and that mapping is checked against
+   the one from `BASE`; if the two disagree, the citation is left for manual
+   review. Running it again, even with a stale `BASE=`, moves nothing twice. Fix what it lists by hand and commit. A pull
    request that changes `VERSION` gets that strict check in CI too.
 2. `make bump V=x.y.z`, update "What's new" in `README.md` and the site note
    (`make bump` leaves them), then run `scripts/check-version-sync.sh`
