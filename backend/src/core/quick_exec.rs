@@ -871,10 +871,13 @@ async fn run_with(
     // each), CPU work that stays off the async workers.
     let summariser = spec.summariser;
     let (extracted, build) = tokio::task::spawn_blocking(move || {
-        // KT-1727: a collected payload is data, never read for cargo's lines.
-        let build = (summariser != Summariser::Collected)
-            .then(|| build_measure(&stdout_text, &stderr_text))
-            .flatten();
+        let build = run_build_measure(
+            summariser,
+            &stdout_text,
+            &stderr_text,
+            status,
+            findings_complete,
+        );
         let extracted = summarise(
             summariser,
             &stdout_text,
@@ -1348,23 +1351,43 @@ fn is_nextest_summary(line: &str) -> bool {
     line.starts_with("     Summary [")
 }
 
+/// KT-1727 — a run's [`build_measure`], only from whole output of a run that
+/// ended on its own: a cut stream or a stopped run would sum part of its phases
+/// as the total. A collected payload is data, never read for cargo's lines.
+pub fn run_build_measure(
+    summariser: Summariser,
+    stdout: &str,
+    stderr: &str,
+    status: QuickExecStatus,
+    findings_complete: bool,
+) -> Option<BuildMeasure> {
+    let ended = matches!(status, QuickExecStatus::Passed | QuickExecStatus::Failed);
+    if summariser == Summariser::Collected || !findings_complete || !ended {
+        return None;
+    }
+    build_measure(stdout, stderr)
+}
+
 /// KT-1727 — the compile and test phases of a cargo command, read from cargo's
 /// status lines and the test runners' summaries; `None` when it printed none.
 pub fn build_measure(stdout: &str, stderr: &str) -> Option<BuildMeasure> {
     let (stdout, stderr) = (strip_ansi(stdout), strip_ansi(stderr));
     let mut measure = BuildMeasure::default();
     let mut seen = false;
-    let add = |total: &mut Option<u64>, ms: u64| *total = Some(total.unwrap_or(0) + ms);
+    let add = |total: &mut Option<u64>, ms: u64| {
+        *total = Some(total.unwrap_or(0).saturating_add(ms));
+    };
     for line in stderr.lines().chain(stdout.lines()) {
         if let Some((status, rest)) = cargo_status(line) {
             match status {
                 "Compiling" | "Checking" => {
                     seen = true;
-                    if compiled_from_local_path(rest) {
-                        measure.local_crates_compiled += 1;
+                    let count = if compiled_from_local_path(rest) {
+                        &mut measure.local_crates_compiled
                     } else {
-                        measure.dependencies_compiled += 1;
-                    }
+                        &mut measure.dependencies_compiled
+                    };
+                    *count = count.saturating_add(1);
                 }
                 "Finished" => {
                     if let Some(ms) = rest.rsplit_once(" in ").and_then(|(_, at)| elapsed_ms(at)) {
@@ -1429,20 +1452,22 @@ fn elapsed_ms(text: &str) -> Option<u64> {
         ("m", 60_000.0),
         ("h", 3_600_000.0),
     ];
-    let mut total = 0.0_f64;
+    let mut total = 0_u64;
     let mut parts = 0;
     for part in text.split_whitespace() {
         let (number, scale) = UNITS
             .iter()
             .find_map(|(unit, scale)| part.strip_suffix(unit).map(|number| (number, *scale)))?;
-        let number: f64 = number
-            .parse()
+        let ms = number
+            .parse::<f64>()
             .ok()
-            .filter(|number: &f64| number.is_finite() && *number >= 0.0)?;
-        total += number * scale;
+            .map(|number| (number * scale).round())
+            .filter(|ms| ms.is_finite() && *ms >= 0.0)?;
+        // `as` saturates a float past u64::MAX; the sum saturates too.
+        total = total.saturating_add(ms as u64);
         parts += 1;
     }
-    (parts > 0).then(|| total.round() as u64)
+    (parts > 0).then_some(total)
 }
 
 /// A nextest status line, `        FAIL [   0.004s] my-crate::bin/name a::test`:

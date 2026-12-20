@@ -1354,48 +1354,58 @@ and from the lines cargo and the test runners already print.
 
 | Measure | Read from | Recorded |
 |---|---|---|
-| Wait for the host build gate | `queued_ms` of every `lane_warm_start` record: the lane's wait for a slot of `host_build_gate` (its first build, or the seed refresh it runs in that slot), summed over the execution's warm-ups (a resume warms again) | the `lane_warm_start` events |
-| Compile against test time, per validation | cargo's `Finished … in <time>` lines (compile), libtest's `test result: … finished in <time>` lines and nextest's `Summary [<time>]` (tests), each summed over the command | one `validation_build` event per validation run, keyed by `validation_run_id` |
-| A rebuild of a stale or cloned target | cargo's `Compiling` and `Checking` lines, split between packages from a local path (the workspace) and packages from a registry or git (dependencies). Cargo prints nothing for a fresh package: a target warm for the command compiles no dependency, so any dependency compiled means the lane's target was cold, stale, or a clone Cargo did not reuse | the same event: `local_crates_compiled`, `dependencies_compiled` |
-| Launch to the first targeted test result | the execution's creation to the recording of its first validation run whose output carried a test result | read from the runs and the events |
+| Wait for the host build gate | `queued_ms` of every `lane_warm_start` record: the lane's wait for a slot of `host_build_gate` (its first build, or the seed refresh it runs in that slot), summed over the execution's warm-ups (a resume warms again), saturating | the `lane_warm_start` events |
+| Compile against test time, per validation | cargo's `Finished … in <time>` lines (compile), libtest's `test result: … finished in <time>` lines and nextest's `Summary [<time>]` (tests), each summed over the command, saturating. Read only from whole output of a run that ended on its own: a cut stream or a timed-out or cancelled run has no measure, never a partial sum | one `validation_build` event per validation run, keyed by `validation_run_id` |
+| Packages cargo compiled or checked | cargo's `Compiling` and `Checking` lines, split between packages from a local path (the workspace) and packages from a registry or git (dependencies). Cargo prints nothing for a fresh package | the same event: `local_crates_compiled`, `dependencies_compiled` |
+| Launch to the first Kronn validation result | the execution's creation to the recording of its first validation run whose output carried a test result | read from the runs and the events |
 
 Validations take no slot of the build gate: they have no gate wait.
+
+The dependency count is an observation, shown as such (`N dependencies
+compiled or checked`), never as a verdict on the target. The hypothesis it
+supports: a target warm for the command and its `Cargo.lock` has no
+dependency to compile, so a count above zero suggests a cold or stale
+target, or a clone Cargo did not reuse. A `cargo check` or `clippy` against a test-profile target, or a
+dependency the worker added, gives a count above zero too.
 
 **Where it shows.** `TaskExecutionDetail.build_timing` (`task_exec_status`
 with `view: full`, the execution API): `gate_wait_ms`, `first_test_result_ms`,
 `latest_validations` (the latest candidate's measured validations, summed)
 and `validations` (each measured run with its command). The compact status
-adds one line, `build_timing`, for example `gate wait 3.5 s; first Kronn validation result
-62 min 5 s after launch; validations: build 1 min 10 s, tests 29.6 s, 3 local +
-290 dependency crates compiled (stale target)`; it is dropped right after the
-session names when the view is over its budget. The execution card shows the
-same line in the interface language. A Quick Exec result carries the same
-`build` measure when cargo printed its phases.
+adds one line, `build_timing`, for example `gate wait 3.5 s; first Kronn
+validation result 62 min 5 s after launch; validations: build 1 min 10 s,
+tests 29.6 s, 290 dependencies compiled or checked (3 local crates)`; it is
+dropped right after the session names when the view is over its budget. The
+execution card shows the same line in the interface language. A Quick Exec
+result carries the same `build` measure when cargo printed its phases.
 
 **Limits.**
 - Kronn reads only the commands it runs itself. The worker's own builds and
   tests in its shell are not observed (a tool's output is never copied), so
-  the first Kronn validation result is the first one Kronn's validations give, at
-  integration, once the worker has delivered.
+  the first Kronn validation result is the first one Kronn's validations
+  give, at integration, once the worker has delivered.
 - A workspace crate recompiled cannot be told apart from the worker's own
   edit from cargo's output alone, and Kronn's own workspace units are always
   dropped from a cloned seed (see "One warm seed per integration branch").
-  Only recompiled dependencies are read as a stale target.
+  Only the dependency count hints at the target's state.
 - A quiet (`-q`) or JSON-only cargo run, and any other tool, print none of
   these lines: such a validation has no measure. Cargo prints one `Compiling`
   line per package, not per unit.
 - The measure is journalled best effort: losing it never fails a validation.
 
-[src: file: backend/src/core/quick_exec.rs:1353-1400#build_measure]
-[src: file: backend/src/models/agent_jobs.rs:80-94#BuildMeasure]
+[src: file: backend/src/core/quick_exec.rs:1357-1369#run_build_measure]
+[src: file: backend/src/core/quick_exec.rs:1373-1423#build_measure]
+[src: file: backend/src/models/agent_jobs.rs:81-95#BuildMeasure]
 [src: file: backend/src/api/orchestration.rs:10876-10904#record_validation_result]
-[src: file: backend/src/db/orchestration.rs:9889-9900#lane_gate_wait_ms]
+[src: file: backend/src/db/orchestration.rs:9889-9912#lane_gate_wait_ms]
 [src: file: backend/src/api/orchestration.rs:20290-20330#execution_build_timing]
-[src: file: backend/src/api/orchestration.rs:24909-24940#build_timing_line]
-[src: file: backend/src/models/orchestration.rs:1717-1734#TaskExecutionBuildTiming]
+[src: file: backend/src/api/orchestration.rs:24909-24942#build_timing_line]
+[src: file: backend/src/models/orchestration.rs:1718-1735#TaskExecutionBuildTiming]
 
-Tests: `kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output`
-and `kt1727_a_run_carries_the_phases_cargo_printed` (`quick_exec_test.rs`),
+Tests: `kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output`,
+`kt1727_a_run_carries_the_phases_cargo_printed`,
+`kt1727_a_cut_or_stopped_run_gives_no_partial_sum` and
+`kt1727_odd_durations_saturate` (`quick_exec_test.rs`),
 `kt1727_a_validation_keeps_the_phases_cargo_printed` (`api/orchestration.rs`),
 `kt1727_validation_phases_and_the_gate_wait_reach_the_execution_status`
 (`db/orchestration_tests.rs`) and the KT-1727 cases of

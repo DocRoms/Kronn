@@ -9887,16 +9887,28 @@ pub fn validation_builds(
 /// KT-1727 — how long the execution's warm-ups waited for a slot of the host
 /// build gate, summed; `None` when no warm-up was journalled.
 pub fn lane_gate_wait_ms(conn: &Connection, exec_id: &str) -> Result<Option<u64>> {
-    let (records, waited): (i64, i64) = conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(json_extract(changes_json, '$.queued_ms')), 0) \
-         FROM task_execution_events WHERE task_execution_id = ?1 AND action = ?2",
-        params![
-            exec_id,
-            crate::core::task_worker_lane_warm::WARM_START_EVENT_ACTION
-        ],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+    let mut stmt = conn.prepare(
+        "SELECT changes_json FROM task_execution_events \
+         WHERE task_execution_id = ?1 AND action = ?2",
     )?;
-    Ok((records > 0).then_some(waited.max(0) as u64))
+    let records = stmt
+        .query_map(
+            params![
+                exec_id,
+                crate::core::task_worker_lane_warm::WARM_START_EVENT_ACTION
+            ],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Summed here, saturating: SQLite's SUM fails on an overflow.
+    let waited = records.iter().fold(0_u64, |total, changes| {
+        let queued = serde_json::from_str::<serde_json::Value>(changes)
+            .ok()
+            .and_then(|record| record["queued_ms"].as_u64())
+            .unwrap_or(0);
+        total.saturating_add(queued)
+    });
+    Ok((!records.is_empty()).then_some(waited))
 }
 
 /// A successful validation is immutable evidence for one exact candidate. A
