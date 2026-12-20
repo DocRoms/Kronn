@@ -2907,6 +2907,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             post(api::discussion_scope::revoke_workflow_scope),
         )
         .route(
+            "/api/discussions/{id}/scope/left-out",
+            get(api::discussion_scope::left_out),
+        )
+        .route(
             "/api/discussions/{id}/scope/grants",
             post(api::discussion_scope::grant),
         )

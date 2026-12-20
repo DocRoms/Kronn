@@ -7200,3 +7200,35 @@ async fn page_list_only_returns_artifacts_in_the_room_scope() {
     let (status, _) = call(&app, "GET", "/api/pages?project_id=p2", token, None).await;
     assert_eq!(status, 403);
 }
+
+/// KT-1971 — the projects a Claude Code launch would leave closed, read by the
+/// scope panel before a grant: the human's route, never an agent's.
+#[tokio::test]
+async fn the_projects_a_grant_would_leave_closed_are_read_by_the_human_only() {
+    let (app, _repos) = fixture().await;
+    let path = "/api/discussions/room-a/scope/left-out";
+    for query in [
+        "",
+        "?project_id=p2&access=code",
+        "?project_id=p2&access=read",
+    ] {
+        let (status, body) = call(&app, "GET", &format!("{path}{query}"), None, None).await;
+        assert_eq!(status, 200, "{query}: {body}");
+        // `p2` is no Git checkout: closed, never left out of the sandbox.
+        assert_eq!(body["data"], json!([]), "{query}: {body}");
+    }
+    for query in [
+        "?project_id=p2",
+        "?access=code",
+        "?project_id=p1&access=read",
+    ] {
+        let (status, body) = call(&app, "GET", &format!("{path}{query}"), None, None).await;
+        assert!(
+            status == 400 || body["data"] == json!([]),
+            "{query}: {status} {body}"
+        );
+    }
+    let guard = bridge_for("room-a");
+    let (status, _) = call(&app, "GET", path, Some(guard.value()), None).await;
+    assert_eq!(status, 403);
+}

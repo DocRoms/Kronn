@@ -73,8 +73,13 @@
 
 /* In a line: the name and its action first, what it says under them. */
 .disc-scope-row .disc-scope-meta,
-.disc-scope-row .disc-scope-reason {
+.disc-scope-row .disc-scope-reason,
+.disc-scope-row .ui-notice {
   order: 1;
+}
+
+.disc-scope-row .ui-notice {
+  flex-basis: 100%;
 }
 
 /* A grant: name and badge wrap in their cell, « Retirer » keeps the right. */

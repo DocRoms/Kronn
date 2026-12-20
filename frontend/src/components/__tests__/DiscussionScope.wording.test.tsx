@@ -8,6 +8,7 @@ import type * as I18n from '../../lib/i18n';
 
 const api = vi.hoisted(() => ({
   scope: vi.fn(),
+  scopeLeftOut: vi.fn(async () => []),
   grantScope: vi.fn(),
   revokeScope: vi.fn(),
   approveScopeRequest: vi.fn(),

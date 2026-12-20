@@ -3574,15 +3574,12 @@ impl ReadOnlyRepos {
         let required = self.args(&AgentType::ClaudeCode, work_dir)?;
         let mandatory_len = self.settings_document(&required).len();
         if mandatory_len > max_bytes || !sandbox_holds(self.settings_document(&required), 100) {
-            return Err(format!(
-                "this room is granted too many projects for Claude Code ({} opened, {} for editing): \
-                 their protection rules need {mandatory_len} bytes and {} sandbox paths, above \
-                 what the agent's sandbox carries ({max_bytes} bytes, {SANDBOX_PATHS_MAX} paths). \
-                 Grant fewer projects to the room, or grant them read-only",
-                self.roots.len() + self.code_roots.len(),
-                self.code_roots.len(),
+            tracing::warn!(
+                "a room's fixed rules need {mandatory_len} bytes and {} sandbox paths, above \
+                 {max_bytes} bytes and {SANDBOX_PATHS_MAX} paths",
                 sandbox_weight(self.settings_document(&required)).0,
-            ));
+            );
+            return Err(self.too_many_projects_refusal());
         }
 
         // Unnamed secrets may never disappear merely because the room has many
@@ -3689,13 +3686,35 @@ impl ReadOnlyRepos {
         let final_args = self.args(&AgentType::ClaudeCode, work_dir)?;
         let final_len = self.settings_document(&final_args).len();
         if final_len > max_bytes || !sandbox_holds(self.settings_document(&final_args), 100) {
-            return Err(format!(
-                "the room's Claude settings grew to {final_len} bytes and {} sandbox paths, above \
-                 what the agent's sandbox carries ({max_bytes} bytes, {SANDBOX_PATHS_MAX} paths)",
+            tracing::warn!(
+                "a room's Claude settings grew to {final_len} bytes and {} sandbox paths, above \
+                 {max_bytes} bytes and {SANDBOX_PATHS_MAX} paths",
                 sandbox_weight(self.settings_document(&final_args)).0
-            ));
+            );
+            return Err(self.too_many_projects_refusal());
         }
         Ok(())
+    }
+
+    /// KT-1971 — the projects the room opens, by folder, those open for editing
+    /// first (they cost the most), in the saved UI language.
+    fn too_many_projects_refusal(&self) -> String {
+        let names = |roots: &[PathBuf]| -> Vec<String> {
+            roots
+                .iter()
+                .map(|root| {
+                    root.file_name()
+                        .unwrap_or(root.as_os_str())
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        };
+        too_many_projects_refusal_in(
+            &names(&self.code_roots),
+            &names(&self.roots),
+            &crate::core::config::saved_ui_language(),
+        )
     }
 
     /// KT-2273 — `Err` when a rule cannot spell a path: `args` is left as it
@@ -3975,6 +3994,48 @@ impl ReadOnlyRepos {
             }
             _ => unreachable!("provider checked at resolution"),
         }
+    }
+}
+
+/// Names a refusal lists before it counts the others.
+const REFUSAL_NAMES: usize = 8;
+
+/// KT-1971 — a room whose projects need more rules than Claude Code's sandbox
+/// carries: what to reduce, the projects open for editing (`code`) first.
+pub fn too_many_projects_refusal_in(code: &[String], read: &[String], language: &str) -> String {
+    let list = |names: &[String]| -> String {
+        let mut shown: Vec<String> = names
+            .iter()
+            .take(REFUSAL_NAMES)
+            .map(|name| match language {
+                "en" | "zh" => format!("“{name}”"),
+                "es" => format!("«{name}»"),
+                _ => format!("« {name} »"),
+            })
+            .collect();
+        let more = names.len().saturating_sub(REFUSAL_NAMES);
+        if more > 0 {
+            shown.push(match language {
+                "fr" if more == 1 => "1 autre".to_string(),
+                "fr" => format!("{more} autres"),
+                "es" => format!("{more} más"),
+                "zh" => format!("另外 {more} 个"),
+                _ => format!("{more} more"),
+            });
+        }
+        shown.join(", ")
+    };
+    let every: Vec<String> = code.iter().chain(read).cloned().collect();
+    let (code, every) = (list(code), list(&every));
+    match (language, code.is_empty()) {
+        ("fr", false) => format!("Claude Code ne démarre pas : les projets ouverts à cette discussion demandent plus de règles de protection que son bac à sable n'en porte. Ouvrez {code} en Lecture plutôt qu'en Modification, ou retirez de la discussion ceux dont elle n'a pas besoin parmi {every}, puis réessayez"),
+        ("fr", true) => format!("Claude Code ne démarre pas : les projets ouverts à cette discussion demandent plus de règles de protection que son bac à sable n'en porte. Retirez de la discussion ceux dont elle n'a pas besoin parmi {every}, puis réessayez"),
+        ("es", false) => format!("Claude Code no arranca: los proyectos abiertos a esta discusión piden más reglas de protección de las que lleva su sandbox. Abra {code} en Lectura en lugar de Modificación, o quite de la discusión los que no necesita entre {every}, y vuelva a intentarlo"),
+        ("es", true) => format!("Claude Code no arranca: los proyectos abiertos a esta discusión piden más reglas de protección de las que lleva su sandbox. Quite de la discusión los que no necesita entre {every}, y vuelva a intentarlo"),
+        ("zh", false) => format!("Claude Code 无法启动：向此讨论开放的项目所需的保护规则超出了其沙箱的承载上限。请将 {code} 改为以“读取”而非“修改”方式打开，或从此讨论中移除 {every} 中不需要的项目，然后重试"),
+        ("zh", true) => format!("Claude Code 无法启动：向此讨论开放的项目所需的保护规则超出了其沙箱的承载上限。请从此讨论中移除 {every} 中不需要的项目，然后重试"),
+        (_, false) => format!("Claude Code cannot start: the projects opened to this discussion need more protection rules than its sandbox carries. Open {code} in Read instead of Edit, or remove from the discussion those it does not need among {every}, and try again"),
+        (_, true) => format!("Claude Code cannot start: the projects opened to this discussion need more protection rules than its sandbox carries. Remove from the discussion those it does not need among {every}, and try again"),
     }
 }
 

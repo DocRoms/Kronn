@@ -2013,3 +2013,67 @@ fn a_receipt_names_what_holds_each_agent() {
     );
     assert!(why(AgentType::Ollama, CodeEdit::NoFileTools).contains("no file tools"));
 }
+
+/// KT-1971 — what the scope panel plans a Claude Code launch from: the room's
+/// grants with the candidate in list order, never at a weaker access; nothing
+/// where no Claude Code of the room runs in its sandbox.
+#[test]
+fn a_claude_launch_is_planned_with_the_candidate_grant() {
+    use crate::models::{TrustLevel, TrustScope};
+    let conn = connection();
+    trust(&conn, TrustScope::Instance, None, TrustLevel::Standard);
+    conn.execute(
+        "UPDATE discussions SET agent = 'Codex', participants_json = '[]' WHERE id = 'room'",
+        [],
+    )
+    .unwrap();
+    assert!(claude_launch_reach(&conn, "room", None).unwrap().is_none());
+    conn.execute(
+        "UPDATE discussions SET agent = 'ClaudeCode' WHERE id = 'room'",
+        [],
+    )
+    .unwrap();
+    if !claude_edits_at_standard() {
+        assert!(claude_launch_reach(&conn, "room", None).unwrap().is_none());
+        return;
+    }
+    grant(
+        &conn,
+        "room",
+        Some("p3"),
+        ScopeAccess::Code,
+        ScopeGrantSource::Link,
+        "romu",
+        &[],
+    )
+    .unwrap();
+    let planned = |candidate| claude_launch_reach(&conn, "room", candidate);
+    let (work_dir, reach) = planned(None).unwrap().unwrap();
+    assert_eq!(work_dir, "p1");
+    assert_eq!(reach.requestable, ["p2"]);
+    let (_, reach) = planned(Some(("p2", ScopeAccess::Read))).unwrap().unwrap();
+    let granted: Vec<(&str, ScopeAccess)> = reach
+        .granted
+        .iter()
+        .map(|project| (project.id.as_str(), project.access))
+        .collect();
+    assert_eq!(
+        granted,
+        [("p2", ScopeAccess::Read), ("p3", ScopeAccess::Code)]
+    );
+    assert!(reach.requestable.is_empty());
+    // A weaker access never lowers a grant; a stronger one raises it.
+    let (_, reach) = planned(Some(("p3", ScopeAccess::Read))).unwrap().unwrap();
+    assert_eq!(reach.granted[0].access, ScopeAccess::Code);
+    // Nothing is saved.
+    assert_eq!(planned(None).unwrap().unwrap().1.granted.len(), 1);
+    for refused in ["p1", "not-a-project"] {
+        assert!(
+            planned(Some((refused, ScopeAccess::Read))).is_err(),
+            "{refused}"
+        );
+    }
+    // At Accès complet Claude Code runs unconfined: nothing is left closed.
+    trust(&conn, TrustScope::Room, Some("room"), TrustLevel::Full);
+    assert!(planned(None).unwrap().is_none());
+}

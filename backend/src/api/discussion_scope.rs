@@ -87,6 +87,61 @@ pub async fn get_scope(
     }
 }
 
+/// The project a grant would add, for [`left_out`].
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct LeftOutQuery {
+    project_id: Option<String>,
+    access: Option<ScopeAccess>,
+}
+
+/// GET /api/discussions/{id}/scope/left-out — KT-1971: the granted projects a
+/// Claude Code launch of the room leaves closed (its sandbox carries only so
+/// many), `project_id` granted too at `access` when named: the panel warns
+/// before the grant is saved. Empty when no Claude Code of the room runs in
+/// its sandbox.
+pub async fn left_out(
+    State(state): State<AppState>,
+    Path(discussion_id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<LeftOutQuery>,
+) -> Reply<Vec<String>> {
+    let candidate = match (query.project_id, query.access) {
+        (Some(project), Some(access)) if !project.trim().is_empty() => Some((project, access)),
+        (None, None) => None,
+        _ => return refused("name a project_id with its access, or neither"),
+    };
+    let inputs = state
+        .db
+        .with_read_conn(move |conn| {
+            discussion_scope::claude_launch_reach(
+                conn,
+                &discussion_id,
+                candidate
+                    .as_ref()
+                    .map(|(project, access)| (project.as_str(), *access)),
+            )
+        })
+        .await;
+    let (project_path, reach) = match inputs {
+        Ok(Some(inputs)) => inputs,
+        Ok(None) => return (StatusCode::OK, Json(ApiResponse::ok(Vec::new()))),
+        Err(error) => return failure(error),
+    };
+    // Each checkout is verified through Git: off the executor.
+    let planned = tokio::task::spawn_blocking(move || {
+        let work_dir = crate::agents::runner::resolve_agent_work_dir(None, &project_path)?;
+        Ok::<_, String>(crate::agents::room_reach::left_out_of_claude(
+            &work_dir, reach,
+        ))
+    })
+    .await;
+    match planned {
+        Ok(Ok(names)) => (StatusCode::OK, Json(ApiResponse::ok(names))),
+        // The room's own checkout is gone: its launch refuses anyway.
+        Ok(Err(_)) => (StatusCode::OK, Json(ApiResponse::ok(Vec::new()))),
+        Err(error) => failure(anyhow::anyhow!("left-out projects: {error}")),
+    }
+}
+
 /// POST /api/discussions/{id}/scope/grants — a project, or every project.
 /// Every project in write needs the typed confirmation and the fingerprint of
 /// the scope the human saw: a stale screen cannot open everything. `code` lets

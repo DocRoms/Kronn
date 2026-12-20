@@ -3,7 +3,7 @@
 // project, the general resources) are plain removable lines, and the header
 // shows one chip with the level in force and the requests waiting.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { expectOnePrimary } from '../../test/onePrimary';
 import type { CodeEdit, DiscussionScope, ReadEdit, DiscussionProjectGrant, DiscussionScopeRequest, Project, TrustLevel } from '../../types/generated';
 import en from '../../lib/i18n/locales/en';
@@ -13,6 +13,7 @@ import zh from '../../lib/i18n/locales/zh';
 
 const api = vi.hoisted(() => ({
   scope: vi.fn(),
+  scopeLeftOut: vi.fn(),
   grantScope: vi.fn(),
   revokeScope: vi.fn(),
   approveScopeRequest: vi.fn(),
@@ -61,6 +62,16 @@ function scope(overrides: Partial<DiscussionScope> = {}): DiscussionScope {
 const roomLevel = (level: TrustLevel) => ({
   setting: { scope: 'room', scope_id: 'd1' }, effective: { level, source: 'instance', explicit: true },
 });
+
+/** KT-1971 — an action waits for the check of what it would leave closed. */
+const enabled = (label: string) => waitFor(() => expect(screen.getByText(label).closest('button')).not.toBeDisabled());
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
 
 const renderSection = (primaryProjectId: string | null = 'p1') => render(
   <DiscussionScopeSection discussionId="d1" primaryProjectId={primaryProjectId} projects={projects} toast={toast} t={t} />,
@@ -165,6 +176,7 @@ describe('DiscussionScopeSection', () => {
 
     fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p2' } });
     fireEvent.change(accessSelect, { target: { value: 'code' } });
+    await enabled('access.projects.open');
     fireEvent.click(screen.getByRole('button', { name: 'access.projects.open' }));
     await waitFor(() => expect(api.grantScope).toHaveBeenCalledWith('d1', {
       project_id: 'p2', all: false, general: false, access: 'code', confirm: null, expected_fingerprint: null,
@@ -180,6 +192,110 @@ describe('DiscussionScopeSection', () => {
     fireEvent.change(screen.getByLabelText('access.projects.access'), { target: { value: 'code' } });
     expect(allows().textContent).toBe('disc.scopeCodeAllows');
     expect(allows().getAttribute('data-access')).toBe('code');
+  });
+
+  // KT-1971 — Claude Code's sandbox carries only so many projects: the rest
+  // stay closed in its launches, which the panel says, and before a grant.
+  it('names the projects Claude Code leaves closed, and those a grant would close before it is saved', async () => {
+    api.scope.mockResolvedValue(scope({ grants: [grant({ project_id: 'p2', access: 'code' })] }));
+    api.scopeLeftOut.mockImplementation((_id: string, candidate: unknown) =>
+      Promise.resolve(candidate ? ['api', 'infra'] : ['api']));
+    renderSection();
+    const leftOut = await screen.findByTestId('disc-scope-left-out');
+    expect(leftOut.textContent).toBe('access.projects.leftOut:1|collection.confirm.itemName:api');
+    expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', null);
+    expect(screen.queryByTestId('disc-scope-add-left-out')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p3' } });
+    fireEvent.change(screen.getByLabelText('access.projects.access'), { target: { value: 'code' } });
+    const ifOpened = await screen.findByTestId('disc-scope-add-left-out');
+    // Only what the grant adds: « api » is already closed.
+    expect(ifOpened.textContent).toBe('access.projects.leftOutIfOpened:1|collection.confirm.itemName:infra');
+    expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', { project_id: 'p3', access: 'code' });
+    expect(api.grantScope).not.toHaveBeenCalled();
+  });
+
+  it('opens a project only once the check for that very selection answered', async () => {
+    api.scope.mockResolvedValue(scope());
+    const first = deferred<string[]>();
+    const second = deferred<string[]>();
+    api.scopeLeftOut.mockImplementation((_id: string, candidate: { project_id: string } | null) => {
+      if (!candidate) return Promise.resolve([]);
+      return candidate.project_id === 'p2' ? first.promise : second.promise;
+    });
+    renderSection();
+    await waitFor(() => expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', null));
+    const open = () => screen.getByRole('button', { name: 'access.projects.open' });
+    fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p2' } });
+    // A slow answer: nothing can be opened before it.
+    await waitFor(() => expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', { project_id: 'p2', access: 'read' }));
+    expect(open()).toBeDisabled();
+    // Another project picked meanwhile: the first answer, late, is dropped.
+    fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p3' } });
+    await waitFor(() => expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', { project_id: 'p3', access: 'read' }));
+    await act(async () => first.resolve(['front']));
+    expect(open()).toBeDisabled();
+    expect(screen.queryByTestId('disc-scope-add-left-out')).toBeNull();
+    await act(async () => second.resolve([]));
+    expect(open()).not.toBeDisabled();
+    expect(screen.queryByTestId('disc-scope-add-left-out')).toBeNull();
+  });
+
+  it('says the check failed instead of warning of nothing', async () => {
+    api.scope.mockResolvedValue(scope());
+    api.scopeLeftOut.mockRejectedValue(new Error('down'));
+    renderSection();
+    expect((await screen.findByTestId('disc-scope-left-out')).textContent).toBe('access.projects.leftOutUnknown');
+    fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p3' } });
+    expect((await screen.findByTestId('disc-scope-add-left-out')).textContent).toBe('access.projects.leftOutUnchecked');
+    // Told so, the human may still open it.
+    expect(screen.getByRole('button', { name: 'access.projects.open' })).not.toBeDisabled();
+  });
+
+  it('warns before approving a request that would leave projects closed', async () => {
+    api.scope.mockResolvedValue(scope({ requests: [request({ access: 'code' })] }));
+    const answer = deferred<string[]>();
+    api.scopeLeftOut.mockImplementation((_id: string, candidate: unknown) => (candidate ? answer.promise : Promise.resolve([])));
+    renderSection();
+    await screen.findByText('access.requests.approveCode');
+    await waitFor(() => expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', { project_id: 'p2', access: 'code' }));
+    for (const label of ['access.requests.approveCode', 'access.requests.approveRead']) {
+      expect(screen.getByText(label).closest('button')).toBeDisabled();
+    }
+    expect(screen.getByText('disc.scopeDecline').closest('button')).not.toBeDisabled();
+    await act(async () => answer.resolve(['infra']));
+    expect(screen.getByTestId('disc-scope-request-left-out-r1').textContent)
+      .toBe('access.projects.leftOutIfOpened:1|collection.confirm.itemName:infra');
+    await enabled('access.requests.approveCode');
+  });
+
+  it('names six projects left closed and counts the others', async () => {
+    api.scope.mockResolvedValue(scope({ grants: [grant({})] }));
+    api.scopeLeftOut.mockResolvedValue(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+    renderSection();
+    const text = (await screen.findByTestId('disc-scope-left-out')).textContent ?? '';
+    expect(text.startsWith('access.projects.leftOut:8|')).toBe(true);
+    expect(text).toContain('collection.confirm.itemName:f');
+    expect(text).not.toContain('collection.confirm.itemName:g');
+    expect(text).toContain('collection.confirm.more:2');
+  });
+
+  it('warns of nothing when Claude Code leaves nothing closed, or nothing is opened to a sandbox', async () => {
+    api.scope.mockResolvedValue(scope({ grants: [grant({})] }));
+    api.scopeLeftOut.mockResolvedValue([]);
+    const { unmount } = renderSection();
+    await waitFor(() => expect(api.scopeLeftOut).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p3' } });
+    await waitFor(() => expect(api.scopeLeftOut).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('disc-scope-left-out')).toBeNull();
+    expect(screen.queryByTestId('disc-scope-add-left-out')).toBeNull();
+    unmount();
+
+    api.scopeLeftOut.mockReset();
+    api.scope.mockResolvedValue(scope({ full_access_projects: { p1: 'front' }, grants: [grant({})] }));
+    renderSection();
+    await screen.findByText('access.projects.full');
+    expect(api.scopeLeftOut).not.toHaveBeenCalled();
   });
 
   it('has no button for every project and no typed confirmation', async () => {
@@ -235,8 +351,10 @@ describe('DiscussionScopeSection', () => {
     expect((await screen.findByTestId('disc-scope-allows')).textContent).toBe('disc.scopeCodeAllows');
     expect(screen.getByText('access.requests.asks.code:api')).toBeTruthy();
     expect(screen.queryByText('access.requests.approvePlan')).toBeNull();
+    await enabled('access.requests.approveCode');
     fireEvent.click(screen.getByText('access.requests.approveCode'));
     await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: 'code' }));
+    await enabled('access.requests.approveRead');
     fireEvent.click(screen.getByText('access.requests.approveRead'));
     await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: 'read' }));
   });
@@ -258,7 +376,9 @@ describe('DiscussionScopeSection', () => {
     api.approveScopeRequest.mockResolvedValue(scope());
     api.declineScopeRequest.mockResolvedValue(scope());
     renderSection();
-    fireEvent.click(await screen.findByText('access.requests.approvePlan'));
+    await screen.findByText('access.requests.approvePlan');
+    await enabled('access.requests.approvePlan');
+    fireEvent.click(screen.getByText('access.requests.approvePlan'));
     await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: 'plan' }));
     fireEvent.click(screen.getByText('disc.scopeDecline'));
     await waitFor(() => expect(api.declineScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: null }));
