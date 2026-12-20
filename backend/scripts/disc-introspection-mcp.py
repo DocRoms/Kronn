@@ -10833,7 +10833,7 @@ TOOL_MANUALS = {
         "ask the user to change it in the editor (\"Run retention\").\n\n"
         "Mark every step that acts outside Kronn (posts, comments, sends, deploys, pushes, moves a ticket) with external_effect: true: a step shadow never runs it and the step cannot carry shadows. "
         "Write {{refs.<name>}} (Exec env KRONN_REF_<NAME>) rather than a pasted id. "
-        "An export carries a custom skill named by its whole id anywhere in a step; any other pasted id is not exported. "
+        "An export carries every object a step names by its whole id, anywhere in its text; an import rewrites those ids, except a custom id written in a script. "
         "`custom-x@N` in skill_ids pins a skill version. "
         "Step shadows are human-only: workflow_get shows each step's shadows, no agent tool sets them and a save keeps the stored ones; a shadow re-runs only its step beside the main execution, on the same input, with another agent, model, prompt or skills (or none, to measure determinism), and never runs a Gate or a step marked external_effect, nor fails or delays the main step; a step's optional shadow_merge (human-only too) waits for the shadows it selects, condenses them with the main output and verifies every point, and its result becomes the step's output; point the user to the step editor's Shadows section, and to the Resources panel of an Artifact the workflow feeds to promote a version. "
         'Details: tool_manual({tool: "workflow-architect", section: "Versions and shadow runs"}).'

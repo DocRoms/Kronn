@@ -61,7 +61,7 @@ pub async fn create(
 /// KT-1843 — a directive id names a directive: any other id (a skill's, a
 /// typo) loads nothing at run time, without a word. Ids `kept` from the saved
 /// Quick Prompt pass, so an edit elsewhere is not held by an older entry.
-fn known_directives(ids: &[String], kept: &[String]) -> Result<(), String> {
+pub(crate) fn known_directives(ids: &[String], kept: &[String]) -> Result<(), String> {
     match ids
         .iter()
         .find(|id| !kept.contains(id) && crate::core::directives::get_directive(id).is_none())
