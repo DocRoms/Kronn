@@ -42,7 +42,7 @@ const MAX_TASK_BYTES: usize = 16_000;
 /// What it reads of one execution's output.
 const MAX_EXECUTION_BYTES: usize = 60_000;
 
-fn poll_interval() -> Duration {
+pub(super) fn poll_interval() -> Duration {
     if crate::core::test_mode::on() {
         Duration::from_millis(20)
     } else {

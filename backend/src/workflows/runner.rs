@@ -1220,7 +1220,16 @@ pub async fn execute_run_with_notify_policy(
         super::run_artifacts::remove(&run.id);
     }
     // An error settles the run as failed: its worktree goes now, not at the
-    // next boot. An inherited worktree belongs to the parent run.
+    // next boot, once its shadows are done. An inherited worktree belongs to
+    // the parent run.
+    if result.is_err()
+        && !matches!(
+            run.status,
+            RunStatus::WaitingApproval | RunStatus::WaitingQuota
+        )
+    {
+        super::shadow::wait_for_run_shadows(&state, &run.id).await;
+    }
     if result.is_err()
         && !is_inherited_workspace
         && !matches!(
@@ -4602,6 +4611,16 @@ async fn execute_run_body(
     }
 
     if !paused {
+        // KT-2197, KT-2489 — a run ends after its shadows, so none outlives it
+        // in a workspace its cleanup, or the next run or item, moves. A guard
+        // stop stops them below instead.
+        if run.status != RunStatus::StoppedByGuard {
+            let cancelled_before = cancel_token.is_cancelled();
+            super::shadow::wait_for_run_shadows(&state, &run.id).await;
+            if !cancelled_before && cancel_token.is_cancelled() {
+                run.status = RunStatus::Cancelled;
+            }
+        }
         run.finished_at = Some(Utc::now());
     }
 
@@ -4868,6 +4887,8 @@ pub async fn resume_run(
 
     // Reject is terminal — no need to re-spawn execute_run.
     if matches!(decision, GateDecision::Reject { .. }) {
+        // KT-2197 — a rejected run, like any other, ends after its shadows.
+        super::shadow::wait_for_run_shadows(&state, &run.id).await;
         run.status = RunStatus::Failed;
         run.finished_at = Some(Utc::now());
         let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);

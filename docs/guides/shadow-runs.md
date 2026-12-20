@@ -122,12 +122,16 @@ Two cautions:
 A shadow that fails, stalls or spends its budget settles its own result and
 nothing else: the main step keeps its status, its duration and its output, and
 does not wait for the shadow. Each shadow runs in the background, one task per
-shadow, and a crash in it is recorded on its own row.
+shadow, and a crash in it is recorded on its own row. The run itself ends, and
+its worktree is cleaned up, only once its shadows have ended (KT-2197,
+KT-2489): no shadow outlives its run, and none reads a tree that the next run
+or the next item of a foreach has moved. A stopped run stops its shadows at
+once; a guard stop stops them too.
 [src: file: backend/src/workflows/shadow.rs:562#run_step_shadows]
 
 - the **time budget** is enforced: the shadow is stopped (status *time limit
   reached*) and `max_duration_secs` replaces the workflow's timeout for it, so a
-  slow local model may outlast the main step;
+  slow local model may outlast the main step, and its run waits for it;
 - the **token and cost budgets** are checked when the shadow ends: one that
   spent more is marked *over budget* with the limit, its output kept;
   `max_tokens` is also handed to an agent that takes a generation cap;

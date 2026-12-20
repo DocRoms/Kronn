@@ -576,15 +576,14 @@ async fn a_stalled_shadow_is_stopped_by_its_time_budget_and_never_delays_the_mai
     });
     let wf = fx.workflow(vec![local]);
     let run = fx.run(&wf, "run-stall").await;
-    // The run is over while the shadow still runs: the main step did not wait.
     assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
-    let mid = fx.rows("run-stall").await;
-    assert!(
-        mid.iter()
-            .any(|row| row.shadow_id == "local" && row.status == ShadowStatus::Running),
-        "{mid:?}"
-    );
-    let rows = fx.settled("run-stall", 1).await;
+    // KT-2197: the run ends after its shadow, stopped at its time budget.
+    let rows: Vec<StepShadowRow> = fx
+        .rows("run-stall")
+        .await
+        .into_iter()
+        .filter(|row| row.shadow_id == "local")
+        .collect();
     assert_eq!(rows[0].status, ShadowStatus::TimedOut, "{:?}", rows[0]);
     assert!(rows[0]
         .stopped
@@ -592,6 +591,20 @@ async fn a_stalled_shadow_is_stopped_by_its_time_budget_and_never_delays_the_mai
         .unwrap_or_default()
         .contains("time budget"));
     assert!(rows[0].duration_ms.unwrap_or_default() >= 3000);
+    // The main step did not wait: the next step ran while the shadow still did.
+    let summary = run
+        .step_results
+        .iter()
+        .find(|result| result.step_name == "summary")
+        .unwrap();
+    let summary_ended =
+        summary.started_at.unwrap() + chrono::Duration::milliseconds(summary.duration_ms as i64);
+    let shadow_ended =
+        chrono::DateTime::parse_from_rfc3339(rows[0].finished_at.as_deref().unwrap())
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+    assert!(summary_ended < shadow_ended, "{summary:?} {:?}", rows[0]);
+    assert!(run.finished_at.unwrap() >= shadow_ended);
 }
 
 /// Waits, for a step's budget at most, until `condition` holds.
@@ -641,28 +654,58 @@ fn shadow_keys(state: &crate::AppState) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn cancelling_the_run_tree_stops_the_shadows_that_outlive_the_runner_and_they_write_nothing_after(
+async fn cancelling_the_run_tree_while_the_run_waits_for_its_shadows_stops_them_and_they_write_nothing_after(
 ) {
     let mut fx = fixture("proj-shadow-tree-cancel", scripted("quick")).await;
     let (local, asked, dropped) = answering_late(&mut fx);
     let wf = fx.workflow(vec![local]);
-    let run = fx.run(&wf, "run-tree-cancel").await;
-    // The main step is done and its runner gone; the shadow still answers.
-    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
-    until_asked(&asked).await;
-    until("the shadow is registered", || {
-        shadow_keys(&fx.state).len() == 1
-    })
-    .await;
-
-    crate::workflows::cancellation::cancel_run_tree(
-        &fx.state,
-        "run-tree-cancel",
-        crate::workflows::cancellation::CancellationScope::RunTree,
-        "operator stop",
-    )
-    .await
-    .unwrap();
+    let state = fx.state.clone();
+    // Every step is done and the run waits for its shadow, which still answers.
+    let canceller = async {
+        until_asked(&asked).await;
+        tokio::time::timeout(STEP_BUDGET, async {
+            loop {
+                let id = "run-tree-cancel".to_string();
+                let stored = state
+                    .db
+                    .with_read_conn(move |conn| crate::db::workflows::get_run(conn, &id))
+                    .await
+                    .unwrap();
+                let results = stored.map(|run| run.step_results).unwrap_or_default();
+                if results.len() == 3
+                    && results
+                        .iter()
+                        .all(|result| result.status == RunStatus::Success)
+                {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("the run's steps never ended");
+        until("the shadow is registered", || {
+            shadow_keys(&state).len() == 1
+        })
+        .await;
+        crate::workflows::cancellation::cancel_run_tree(
+            &state,
+            "run-tree-cancel",
+            crate::workflows::cancellation::CancellationScope::RunTree,
+            "operator stop",
+        )
+        .await
+        .unwrap();
+    };
+    let (run, ()) = tokio::join!(fx.run(&wf, "run-tree-cancel"), canceller);
+    assert_eq!(run.status, RunStatus::Cancelled, "{:?}", run.step_results);
+    assert!(
+        run.step_results
+            .iter()
+            .all(|result| result.status == RunStatus::Success),
+        "{:?}",
+        run.step_results
+    );
 
     let rows = fx.settled("run-tree-cancel", 1).await;
     assert_eq!(rows[0].status, ShadowStatus::Interrupted, "{:?}", rows[0]);
@@ -719,6 +762,127 @@ async fn cancelling_the_run_mid_step_stops_its_shadows_with_the_runs_token() {
     assert_eq!(later[0].status, ShadowStatus::Interrupted, "{:?}", later[0]);
     assert!(later[0].output.is_empty(), "{:?}", later[0]);
     assert_eq!(later[0].finished_at, rows[0].finished_at);
+}
+
+/// KT-2489 — an item's run ends after its shadows: the next item of a foreach,
+/// which may move the shared workspace, never starts while one still reads it.
+#[test]
+fn the_next_foreach_item_starts_once_the_shadows_of_the_previous_one_ended() {
+    // A root, its foreach and a child nest three runner futures.
+    super::gate_guard_runs::on_big_stack(async {
+        let fx = fixture("proj-shadow-foreach", scripted("reviewed")).await;
+        std::fs::write(
+            fx.work_dir.join("tasks.json"),
+            r#"[{"id":"T1"},{"id":"T2"}]"#,
+        )
+        .unwrap();
+        git_in(&fx.work_dir, &["add", "tasks.json"]).await;
+        git_in(&fx.work_dir, &["commit", "-q", "-m", "items"]).await;
+        // A foreach runs in its parent's worktree, which every item shares.
+        let worktree = fx.work_dir.join("run-worktree");
+        git_in(
+            &fx.work_dir,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "run-branch",
+                worktree.to_str().unwrap(),
+            ],
+        )
+        .await;
+        let shared = crate::agents::runner::resolve_agent_work_dir(
+            Some(&worktree.to_string_lossy()),
+            &worktree.to_string_lossy(),
+        )
+        .unwrap();
+        let _main = crate::agents::runner::test_acp_routes::route(
+            &shared,
+            std::sync::Arc::new(scripted("reviewed")),
+        );
+        let mut late = scripted("a late second look");
+        late.delay = Some(std::time::Duration::from_millis(1500));
+        let _late = crate::agents::runner::test_acp_routes::route_agent(
+            &shared,
+            &AgentType::Codex,
+            std::sync::Arc::new(late),
+        );
+
+        let mut child = make_workflow_with_artifacts(Default::default());
+        child.id = "wf-shadow-foreach-child".into();
+        child.name = "review one".into();
+        let mut review = fake_step("review");
+        review.prompt_template = "REVIEW-{{current_task.id}}".into();
+        let mut local = shadow_of("local");
+        local.agent = on(AgentType::Codex, "qwen");
+        review.shadows = vec![local];
+        child.steps = vec![review];
+        let child_db = child.clone();
+        fx.state
+            .db
+            .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &child_db))
+            .await
+            .unwrap();
+        let mut wf = make_workflow_with_artifacts(Default::default());
+        wf.id = "wf-shadow-foreach".into();
+        wf.project_id = Some(fx.project.clone());
+        let mut fanout = fake_step("review_each");
+        fanout.step_type = StepType::SubWorkflow;
+        fanout.sub_workflow_id = Some(child.id.clone());
+        fanout.sub_workflow_foreach_file = Some("tasks.json".into());
+        wf.steps = vec![fanout];
+
+        let mut run = pending_run("run-shadow-foreach", &wf.id);
+        run.project_id = wf.project_id.clone();
+        run.workspace_path = Some(worktree.to_string_lossy().into_owned());
+        insert_wf_and_run(&fx.state, &wf, &run).await;
+        execute_run(
+            fx.state.clone(),
+            &wf,
+            &mut run,
+            &fx.tokens,
+            &fx.agents,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+        let children = fx
+            .state
+            .db
+            .with_read_conn(|conn| {
+                crate::db::workflows::subworkflow_children(conn, "run-shadow-foreach")
+            })
+            .await
+            .unwrap();
+        let child_of = |item: &str| {
+            children
+                .iter()
+                .find(|child| {
+                    child
+                        .trigger_context
+                        .as_ref()
+                        .and_then(|ctx| ctx.get("__subwf_item_id__"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some(item)
+                })
+                .unwrap_or_else(|| panic!("no run for {item}: {children:?}"))
+        };
+        let first = fx.settled(&child_of("T1").id, 1).await;
+        assert_eq!(first[0].status, ShadowStatus::Success, "{:?}", first[0]);
+        let first_ended =
+            chrono::DateTime::parse_from_rfc3339(first[0].finished_at.as_deref().unwrap())
+                .unwrap()
+                .with_timezone(&chrono::Utc);
+        assert!(
+            child_of("T2").started_at >= first_ended,
+            "T2 started at {} while T1's shadow ran until {first_ended}",
+            child_of("T2").started_at
+        );
+    });
 }
 
 #[tokio::test]
