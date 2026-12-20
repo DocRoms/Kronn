@@ -177,8 +177,12 @@ or not the path exists when the turn starts:
   others in the order of the list, and the agent's context says which ones are
   not opened in this run (without their path: the launch holds no rule on them)
   and what the human can do (remove projects from the room, or grant them
-  read-only). A project left out has no rule of its own, so its whole
-  directory is denied to the agent's shell, for reading and for writing (two
+  read-only). The room's « Accès » panel names them to the human too, and before
+  a grant is saved names those it would leave closed
+  (`GET /api/discussions/{id}/scope/left-out`, KT-1971). A launch whose rules
+  still do not fit is refused with the projects to open in Read or to remove, by
+  name, in the interface's language. A project left out has no rule of its own,
+  so its whole directory is denied to the agent's shell, for reading and for writing (two
   sandbox paths a project; measured with Claude Code 2.1.329 on macOS: `cat`,
   `ls` and `touch` answer `Operation not permitted`). The same holds for a
   granted path that is no openable checkout (a link, a plain directory, a

@@ -393,6 +393,17 @@ pub fn plan_with(
     }
 }
 
+/// KT-1971 — the granted projects a Claude Code launch in `work_dir` leaves
+/// closed, its sandbox carrying only so many: what the scope panel warns of.
+pub fn left_out_of_claude(work_dir: &Path, reach: RoomReach) -> Vec<String> {
+    plan(&AgentType::ClaudeCode, Some(work_dir), false, reach)
+        .granted
+        .into_iter()
+        .filter(|entry| entry.files == Files::BeyondTheSandbox)
+        .map(|entry| entry.project.name)
+        .collect()
+}
+
 fn one_line(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control())
@@ -3297,6 +3308,83 @@ mod tests {
         }
     }
 
+    // KT-1971 — ten projects open for editing: the launch starts, each one it
+    // opens keeps its secret and executable rules, the others are closed whole
+    // and named to the human before a grant (`left_out_of_claude`).
+    #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
+    #[serial_test::serial] // the hand-over writes under KRONN_DATA_DIR
+    #[test]
+    fn a_room_with_ten_projects_open_for_editing_launches_with_their_rules() {
+        let room = launched_room(10, ScopeAccess::Code);
+        let (_, settings) = room.launched.expect("ten code projects launch");
+        let open = opened(&room.plan);
+        eprintln!("ten-code-project room: {} opened", open.len());
+        assert!(open.len() >= 6 && open.len() < 10, "{} opened", open.len());
+        assert_eq!(open, room.repos[..open.len()]);
+        for repo in &open {
+            assert!(listed(&settings, "/sandbox/filesystem/allowWrite", repo));
+            for rule in [
+                format!("Read(/{repo}/.env*)"),
+                format!("Edit(/{repo}/**/*.pem)"),
+                format!("Write(/{repo}/**/.ssh/**)"),
+                format!("Edit(/{repo}/.git/**)"),
+                format!("Write(/{repo}/**/.git/**)"),
+                format!("Write(/{repo}/**/.mcp.json)"),
+                format!("Edit(/{repo}/.claude/**)"),
+                format!("Write(/{repo}/.husky/**)"),
+            ] {
+                assert!(listed(&settings, "/permissions/deny", &rule), "{rule}");
+            }
+            for (list, path) in [
+                ("denyRead", format!("{repo}/.env")),
+                ("denyWrite", format!("{repo}/.env")),
+                ("denyWrite", format!("{repo}/.git")),
+                ("denyWrite", format!("{repo}/.claude")),
+            ] {
+                let pointer = format!("/sandbox/filesystem/{list}");
+                assert!(listed(&settings, &pointer, &path), "{path} not in {list}");
+            }
+        }
+        let text = settings.to_string();
+        for (n, repo) in room.repos.iter().enumerate().skip(open.len()) {
+            assert_eq!(room.plan.granted[n].files, Files::BeyondTheSandbox);
+            for list in ["denyRead", "denyWrite"] {
+                let pointer = format!("/sandbox/filesystem/{list}");
+                assert!(listed(&settings, &pointer, repo), "{repo} not in {list}");
+            }
+            assert!(!listed(&settings, "/sandbox/filesystem/allowWrite", repo));
+            assert!(!text.contains(&format!("{repo}/")), "a rule inside {repo}");
+        }
+        assert!(room.plan.prompt().contains("NOT opened in this run"));
+        // What the scope panel names: the same projects, by their name.
+        let work = Path::new(&room.repos[0]).parent().unwrap().join("work");
+        let reach = RoomReach {
+            granted: room
+                .plan
+                .granted
+                .iter()
+                .map(|entry| entry.project.clone())
+                .collect(),
+            requestable: vec![],
+        };
+        let names: Vec<String> = (open.len()..10).map(|n| format!("project-{n}")).collect();
+        assert_eq!(left_out_of_claude(&work, reach), names);
+    }
+
+    #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
+    #[test]
+    fn a_room_whose_projects_all_fit_leaves_none_out() {
+        let temp = short_root();
+        let work = temp.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let repo = checkout(temp.path(), "api");
+        let reach = RoomReach {
+            granted: vec![reached("p1", "api", &repo, ScopeAccess::Code)],
+            requestable: vec![],
+        };
+        assert!(left_out_of_claude(&work, reach).is_empty());
+    }
+
     #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
     #[serial_test::serial] // the hand-over writes under KRONN_DATA_DIR
     #[test]
@@ -3729,12 +3817,39 @@ mod tests {
         let error = launched_room_within(5, ScopeAccess::Code, 64 * 1024)
             .launched
             .unwrap_err();
+        // The grants to reduce, by name: no byte count, no path.
         assert!(
-            error.contains("too many projects")
-                && error.contains("5 opened, 5 for editing")
-                && error.contains("Grant fewer projects"),
+            error.contains("Open “project-0”, “project-1”, “project-2”, “project-3”, “project-4” in Read instead of Edit"),
             "{error}"
         );
+        assert!(
+            !error.contains("bytes") && !error.contains("/tmp"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_refusal_of_a_room_too_large_names_what_to_reduce_in_each_language() {
+        use crate::agents::read_only_repos::too_many_projects_refusal_in;
+        let code: Vec<String> = (0..10).map(|n| format!("api-{n}")).collect();
+        let read = vec!["docs".to_string()];
+        let fr = too_many_projects_refusal_in(&code, &read, "fr");
+        assert!(fr.contains("Ouvrez « api-0 »"), "{fr}");
+        assert!(
+            fr.contains("« api-7 », 2 autres en Lecture plutôt qu'en Modification"),
+            "{fr}"
+        );
+        assert!(
+            fr.contains("parmi « api-0 »") && fr.ends_with("3 autres, puis réessayez"),
+            "{fr}"
+        );
+        // Nothing open for editing: only what to remove.
+        let read_only = too_many_projects_refusal_in(&[], &read, "en");
+        assert!(read_only.contains("among “docs”") && !read_only.contains("instead of Edit"));
+        for language in ["es", "zh"] {
+            let text = too_many_projects_refusal_in(&code[..2], &read, language);
+            assert!(text.contains("api-1") && text.contains("docs"), "{text}");
+        }
     }
 
     #[test]

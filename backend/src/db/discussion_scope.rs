@@ -239,6 +239,63 @@ pub fn room_reach(conn: &Connection, discussion_id: &str) -> Result<RoomReach> {
     Ok(reach)
 }
 
+/// KT-1971 — what a Claude Code launch of the room is planned from: the
+/// primary project's checkout and the room's reach, `candidate` granted too
+/// (its access never lowers a grant). `None` when no Claude Code of the room
+/// runs in its sandbox: nothing it is granted is ever left closed.
+pub fn claude_launch_reach(
+    conn: &Connection,
+    discussion_id: &str,
+    candidate: Option<(&str, ScopeAccess)>,
+) -> Result<Option<(String, RoomReach)>> {
+    let Some(Some(primary)) = primary_project(conn, discussion_id)? else {
+        return Ok(None);
+    };
+    let sandboxed = room_code_access(conn, discussion_id, &[])?
+        .iter()
+        .any(|each| each.agent == AgentType::ClaudeCode && each.edit == CodeEdit::Opened);
+    if !sandboxed {
+        return Ok(None);
+    }
+    let project_of = |id: &str| -> Result<Option<(String, String)>> {
+        Ok(conn
+            .query_row(
+                "SELECT name, path FROM projects WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    };
+    let Some((_, work_dir)) = project_of(&primary)? else {
+        return Ok(None);
+    };
+    let mut reach = room_reach(conn, discussion_id)?;
+    if let Some((id, access)) = candidate {
+        if id == primary {
+            return Err(ScopeError::Invalid("the room's own project is not granted".into()).into());
+        }
+        match reach.granted.iter_mut().find(|project| project.id == id) {
+            Some(granted) => granted.access = granted.access.stronger(access),
+            None => {
+                let (name, path) = project_of(id)?
+                    .ok_or_else(|| ScopeError::NotFound("project not found".into()))?;
+                // Where `room_reach` lists it: the plan opens in list order.
+                reach.requestable.retain(|requestable| *requestable != name);
+                reach.granted.push(ReachedProject {
+                    id: id.to_string(),
+                    name,
+                    path,
+                    access,
+                });
+                reach
+                    .granted
+                    .sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+            }
+        }
+    }
+    Ok(Some((work_dir, reach)))
+}
+
 /// Record the room a general resource was created from (KT-1346).
 pub fn record_general_origin(
     conn: &Connection,

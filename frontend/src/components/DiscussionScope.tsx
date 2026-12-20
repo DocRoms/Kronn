@@ -18,6 +18,7 @@ import type {
   DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest, Project, RoomAgentCodeAccess, ScopeAccess,
 } from '../types/generated';
 import { Button } from './ui/Button';
+import { Notice } from './ui/Notice';
 import { Select } from './ui/Select';
 import { StatusBadge } from './ui/StatusBadge';
 import './DiscussionScope.css';
@@ -66,6 +67,67 @@ function useDiscussionScope(discussionId: string) {
     };
   }, [discussionId, refresh]);
   return { scope, refresh };
+}
+
+/** KT-1971 — what a Claude Code launch of the room leaves closed (its sandbox
+ *  carries only so many), read for the current inputs only: `checking` until
+ *  their own answer arrives, `failed` when it does not, `off` where nothing is
+ *  read (`fingerprint` undefined). */
+type LeftOut =
+  | { state: 'off' }
+  | { state: 'checking' }
+  | { state: 'failed' }
+  | { state: 'ready'; names: string[] };
+
+/** The room as it is when `project` is null, else with it granted at `access`.
+ *  Read again when the grants change; an answer for older inputs is dropped. */
+function useLeftOut(
+  discussionId: string, fingerprint: string | undefined, project: string | null, access: ScopeAccess,
+): LeftOut {
+  const key = `${discussionId}\n${fingerprint ?? ''}\n${project ?? ''}\n${access}`;
+  const [loaded, setLoaded] = useState<{ key: string; names: string[] | null } | null>(null);
+  useEffect(() => {
+    if (fingerprint === undefined) return;
+    let live = true;
+    Promise.resolve()
+      .then(() => discussionsApi.scopeLeftOut(discussionId, project ? { project_id: project, access } : null))
+      .then(names => { if (live) setLoaded({ key, names: Array.isArray(names) ? names : [] }); })
+      .catch(() => { if (live) setLoaded({ key, names: null }); });
+    return () => { live = false; };
+  }, [discussionId, fingerprint, project, access, key]);
+  if (fingerprint === undefined) return { state: 'off' };
+  if (loaded?.key !== key) return { state: 'checking' };
+  return loaded.names ? { state: 'ready', names: loaded.names } : { state: 'failed' };
+}
+
+/** The first names, quoted, then how many more. */
+const NAMED_LEFT_OUT = 6;
+
+function useNameList() {
+  const { t, tp, locale } = useT();
+  return (list: string[]) => {
+    const shown = list.slice(0, NAMED_LEFT_OUT).map(name => t('collection.confirm.itemName', name));
+    if (list.length > shown.length) shown.push(tp('collection.confirm.more', list.length - shown.length));
+    return new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(shown);
+  };
+}
+
+/** What a grant would leave closed to Claude Code besides `already`, said
+ *  before it is saved; a check that failed says so instead of nothing. */
+function LeftOutIfGranted({ preview, already, testId }: { preview: LeftOut; already: string[]; testId: string }) {
+  const { t, tp } = useT();
+  const names = useNameList();
+  if (preview.state === 'failed') {
+    return <Notice tone="warning" testId={testId}>{t('access.projects.leftOutUnchecked')}</Notice>;
+  }
+  if (preview.state !== 'ready') return null;
+  const added = preview.names.filter(name => !already.includes(name));
+  if (added.length === 0) return null;
+  return (
+    <Notice tone="warning" testId={testId}>
+      {tp('access.projects.leftOutIfOpened', added.length, names(added))}
+    </Notice>
+  );
 }
 
 function projectName(projects: Project[], id: string | null | undefined, fallback?: string | null) {
@@ -259,7 +321,7 @@ function GrantLine({
 }
 
 function RequestRow({
-  request, projects, busy, lead, onDecide, t,
+  request, projects, busy, lead, onDecide, t, discussionId, watched, leftOut,
 }: {
   request: DiscussionScopeRequest;
   projects: Project[];
@@ -268,9 +330,17 @@ function RequestRow({
   lead: boolean;
   onDecide: (access: ScopeAccess | null) => void;
   t: T;
+  discussionId: string;
+  /** The scope fingerprint when the room opens projects to a sandbox. */
+  watched: string | undefined;
+  /** What Claude Code already leaves closed. */
+  leftOut: string[];
 }) {
   // A name that matches no project is shown as the agent wrote it: only a decline is possible.
   const known = request.project_id !== null;
+  // KT-1971 — approved as asked, what would stay closed; known before approving.
+  const preview = useLeftOut(discussionId, known ? watched : undefined, request.project_id ?? null, request.access);
+  const held = busy || preview.state === 'checking';
   const project = known
     ? projectName(projects, request.project_id, request.project_name)
     : `« ${request.requested_name} »`;
@@ -283,19 +353,20 @@ function RequestRow({
       <span className="disc-scope-reason">{request.reason}</span>
       {known && <span className="disc-scope-reason" data-testid="disc-scope-allows">{accessAllows(t, request.access)}</span>}
       {!known && <span className="disc-scope-reason">{t('disc.scopeUnknownProject')}</span>}
+      {known && <LeftOutIfGranted preview={preview} already={leftOut} testId={`disc-scope-request-left-out-${request.id}`} />}
       <span className="disc-scope-actions">
         {known && request.access === 'code' && (
-          <Button size="sm" variant={lead ? 'primary' : 'neutral'} disabled={busy} onClick={() => onDecide('code')}>
+          <Button size="sm" variant={lead ? 'primary' : 'neutral'} disabled={held} onClick={() => onDecide('code')}>
             {t('access.requests.approveCode')}
           </Button>
         )}
         {known && request.access === 'plan' && (
-          <Button size="sm" variant={lead ? 'primary' : 'neutral'} disabled={busy} onClick={() => onDecide('plan')}>
+          <Button size="sm" variant={lead ? 'primary' : 'neutral'} disabled={held} onClick={() => onDecide('plan')}>
             {t('access.requests.approvePlan')}
           </Button>
         )}
         {known && (
-          <Button size="sm" variant={lead && request.access === 'read' ? 'primary' : 'neutral'} disabled={busy} onClick={() => onDecide('read')}>
+          <Button size="sm" variant={lead && request.access === 'read' ? 'primary' : 'neutral'} disabled={held} onClick={() => onDecide('read')}>
             {t('access.requests.approveRead')}
           </Button>
         )}
@@ -338,10 +409,18 @@ export function DiscussionScopeSection({
   toast: ToastFn;
   t: T;
 }) {
+  const { tp } = useT();
+  const names = useNameList();
   const { scope, refresh } = useDiscussionScope(discussionId);
   const [project, setProject] = useState('');
   const [access, setAccess] = useState<OpenAccess>('read');
   const [busy, setBusy] = useState(false);
+  // Only where the room opens projects to an agent's sandbox.
+  const watched = scope && !scope.full_access_projects && primaryProjectId ? scope.fingerprint : undefined;
+  const leftOut = useLeftOut(discussionId, watched, null, 'read');
+  const leftOutNames = leftOut.state === 'ready' ? leftOut.names : [];
+  // Nothing picked reads nothing more than the room as it is.
+  const ifOpened = useLeftOut(discussionId, project ? watched : undefined, project || null, access);
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -426,6 +505,9 @@ export function DiscussionScopeSection({
               busy={busy}
               lead={index === 0}
               t={t}
+              discussionId={discussionId}
+              watched={watched}
+              leftOut={leftOutNames}
               onDecide={decision => void run(
                 () => decision
                   ? discussionsApi.approveScopeRequest(discussionId, request.id, { access: decision })
@@ -442,6 +524,14 @@ export function DiscussionScopeSection({
       {grants.length > 0
         ? lines
         : <p className="disc-scope-hint" data-testid="disc-scope-none">{t('access.projects.none')}</p>}
+      {leftOutNames.length > 0 && (
+        <Notice tone="warning" testId="disc-scope-left-out">
+          {tp('access.projects.leftOut', leftOutNames.length, names(leftOutNames))}
+        </Notice>
+      )}
+      {leftOut.state === 'failed' && (
+        <Notice tone="warning" testId="disc-scope-left-out">{t('access.projects.leftOutUnknown')}</Notice>
+      )}
 
       <div className="disc-scope-add">
         <Select
@@ -468,7 +558,8 @@ export function DiscussionScopeSection({
           size="sm"
           // A waiting request outranks opening another project.
           variant={pending.length > 0 ? 'neutral' : 'primary'}
-          disabled={!project || busy}
+          // KT-1971 — not before the check of what it would leave closed answered.
+          disabled={!project || busy || ifOpened.state === 'checking'}
           onClick={() => void run(
             () => discussionsApi.grantScope(discussionId, {
               project_id: project, all: false, general: false, access, confirm: null, expected_fingerprint: null,
@@ -483,6 +574,7 @@ export function DiscussionScopeSection({
       <p className="disc-scope-reason disc-scope-add-allows" data-access={access} data-testid="disc-scope-add-allows">
         {accessAllows(t, access)}
       </p>
+      {project && <LeftOutIfGranted preview={ifOpened} already={leftOutNames} testId="disc-scope-add-left-out" />}
 
       <Journal revoked={revoked} projects={projects} t={t} />
     </div>
