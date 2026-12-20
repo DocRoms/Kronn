@@ -3766,8 +3766,8 @@ impl ReadOnlyRepos {
                 // the owner's git trust there: read, never written (as for a task worker).
                 if git_pointer_file(work_dir) {
                     let root = ruled(work_dir)?;
-                    // The file tools match the name as written: every case of it, for the
-                    // case-insensitive file systems of macOS and Windows.
+                    // Claude Code matches these rules in any letter case on macOS; every
+                    // case is still spelled, for a version that matches as written.
                     for name in git_name_cases() {
                         for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
                             deny.push(rule(tool, &root, &name));

@@ -88,7 +88,16 @@ pub struct RoomReachPlan {
     /// KT-2451 — Claude Code on a host with no system sandbox: the launch is
     /// restricted to Kronn's tools, whatever the grants.
     pub no_sandbox: bool,
+    /// KT-2545 — Claude Code or a confined Codex below full access: its sandbox
+    /// closes the agent instruction files of its own project and `code` grants.
+    pub sandboxed: bool,
 }
+
+/// KT-2545 — a sandbox refuses these names in any letter case; told so, the
+/// agent explains a refused write instead of blaming an unknown rule.
+const INSTRUCTION_FILES: &str = "Agent instruction files (CLAUDE.md, AGENTS.md, GEMINI.md…, \
+     in any letter case) are read-only for you, in your own project and in each `code` \
+     project: a write your sandbox refuses there is this rule.\n";
 
 use crate::models::discussion_scope::is_native_agent as is_native;
 
@@ -377,6 +386,10 @@ pub fn plan_with(
         native_limited: is_native(agent) && !full_access && codex_confined,
         http_limited: is_http(agent) && !full_access && codex_confined,
         no_sandbox: false,
+        sandboxed: work_dir.is_some()
+            && !full_access
+            && (matches!(agent, AgentType::ClaudeCode)
+                || (matches!(agent, AgentType::Codex) && codex_confined)),
     }
 }
 
@@ -450,7 +463,8 @@ impl PlannedProject {
                 "files: {path} (open for you, writable: edit it like your own project; its \
                  credentials stay closed: never open its `.env*`, `.mcp.json` or MCP \
                  configs, never use its tokens. Its `.git`, Git hooks and hook \
-                 managers, `.envrc`, `.vscode` and agent config files are read-only \
+                 managers, `.envrc`, `.vscode`, agent settings and instruction files \
+                 (CLAUDE.md, AGENTS.md, GEMINI.md…, in any letter case) are read-only \
                  for you: you cannot run `git add`, `git commit` or `git stash` \
                  there, so leave the change in the working tree and tell the human \
                  to commit it, do not retry)"
@@ -600,6 +614,9 @@ impl RoomReachPlan {
             && !self.native
             && !self.no_sandbox
         {
+            if self.sandboxed {
+                return format!("=== ROOM PROJECT SCOPE ===\n\n{INSTRUCTION_FILES}");
+            }
             return String::new();
         }
         let mut out = String::from("=== ROOM PROJECT SCOPE ===\n\n");
@@ -616,6 +633,9 @@ impl RoomReachPlan {
                  before asking the human anything. A chat answer cannot grant access. \
                  The list below is refreshed at each turn.\n",
             );
+            if self.sandboxed && !self.no_sandbox {
+                out.push_str(INSTRUCTION_FILES);
+            }
         }
         if !every_project {
             match level {
@@ -1155,6 +1175,15 @@ mod tests {
                 && prompt.contains("writable: edit it like your own project"),
             "{prompt}"
         );
+        // KT-2545 — closed in any letter case: once for the own project, once
+        // in the `code` grant's line.
+        assert_eq!(
+            prompt
+                .matches("(CLAUDE.md, AGENTS.md, GEMINI.md…, in any letter case)")
+                .count(),
+            2,
+            "{prompt}"
+        );
         assert!(
             prompt.contains("plan (planning in Kronn's tools; its files are read-only)")
                 && prompt.contains("read-only: never edit it"),
@@ -1449,8 +1478,13 @@ mod tests {
             RoomReach::default(),
         );
         assert!(!plain.own_hooks_at_root);
-        // On Linux the block also lists the closed names `bwrap` cannot close yet.
-        assert_eq!(plain.prompt().is_empty(), !cfg!(target_os = "linux"));
+        // KT-2545 — even with nothing granted, the block names the instruction
+        // files the sandbox keeps closed in the own project.
+        assert!(
+            plain.prompt().contains("in any letter case"),
+            "{}",
+            plain.prompt()
+        );
         git(&["config", "core.hooksPath", "."]);
         let plan = plan(
             &AgentType::ClaudeCode,
@@ -3727,6 +3761,40 @@ mod tests {
     #[test]
     fn a_room_that_reaches_nothing_and_can_ask_for_nothing_has_no_block() {
         assert!(RoomReachPlan::default().prompt().is_empty());
+    }
+
+    /// KT-2545 — below full access, a sandboxed Claude Code is told that the
+    /// instruction files stay closed in any letter case, so it can explain a
+    /// refused `claude.md`; at full access, or with no sandbox, it is not.
+    #[test]
+    fn a_sandboxed_turn_names_the_instruction_files_closed_in_any_letter_case() {
+        let work = tempfile::tempdir().unwrap();
+        let named =
+            "Agent instruction files (CLAUDE.md, AGENTS.md, GEMINI.md…, in any letter case)";
+        let confined = plan(
+            &AgentType::ClaudeCode,
+            Some(work.path()),
+            false,
+            RoomReach::default(),
+        );
+        assert!(confined.sandboxed);
+        assert!(confined.prompt().contains(named), "{}", confined.prompt());
+        for unconfined in [
+            plan(
+                &AgentType::ClaudeCode,
+                Some(work.path()),
+                true,
+                RoomReach::default(),
+            ),
+            plan(&AgentType::ClaudeCode, None, false, RoomReach::default()),
+            confined.clone().without_host_sandbox(),
+        ] {
+            assert!(
+                !unconfined.prompt().contains(named),
+                "{}",
+                unconfined.prompt()
+            );
+        }
     }
 
     #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
