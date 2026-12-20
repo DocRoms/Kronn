@@ -61,6 +61,19 @@ fn with_runtime_notices(output: String, notices: &[String]) -> String {
     }
 }
 
+/// KT-2479 — how a step result names a tool call Kronn refused during the turn.
+pub const APPROVAL_DENIED_PREFIX: &str = "Approval denied:";
+
+/// KT-2479 — an empty answer fails its attempt: the next step would run on nothing.
+pub const AGENT_NO_OUTPUT: &str = "Agent returned no output";
+
+fn no_output_error(notices: &[String]) -> String {
+    std::iter::once(AGENT_NO_OUTPUT.to_string())
+        .chain(notices.iter().cloned())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Shown on a step that waits for another step to give the owner's browser back.
 pub const OWNER_BROWSER_WAIT_NOTICE: &str =
     "Waiting for another step to finish with the owner's browser (one step at a time).\n";
@@ -1838,7 +1851,9 @@ async fn run_agent_with_timeout(
         npx_fallback_version: runtime.npx_fallback_version,
         started_at,
         duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
-        succeeded: result.is_ok(),
+        succeeded: result
+            .as_ref()
+            .is_ok_and(|output| !output.text.trim().is_empty()),
         cached_prompt_tokens: result
             .as_ref()
             .ok()
@@ -1851,9 +1866,12 @@ async fn run_agent_with_timeout(
         cost_usd,
         cost_unknown_reason,
     });
-    result.map(|mut output: AgentOutput| {
+    result.and_then(|mut output: AgentOutput| {
+        if output.text.trim().is_empty() {
+            anyhow::bail!(no_output_error(&output.runtime_notices));
+        }
         output.attempt_id = id;
-        output
+        Ok(output)
     })
 }
 
@@ -2093,6 +2111,11 @@ pub async fn drive_agent_to_output(
         anyhow::bail!(failure.user_message());
     }
 
+    let denied: Vec<String> = process
+        .approval_denials()
+        .into_iter()
+        .map(|denial| format!("{APPROVAL_DENIED_PREFIX} {denial}"))
+        .collect();
     let success = status.map(|s| s.success).unwrap_or(false);
     if !success {
         let exit_desc = match status {
@@ -2120,8 +2143,9 @@ pub async fn drive_agent_to_output(
             }
             .into());
         }
+        let denied: String = denied.iter().map(|line| format!("\n{line}")).collect();
         if !stderr_tail.is_empty() {
-            anyhow::bail!("Agent exited with {}:\n{}", exit_desc, stderr_tail);
+            anyhow::bail!("Agent exited with {}:\n{}{denied}", exit_desc, stderr_tail);
         }
         // 2026-06-10 — empty stderr is the WORST diagnostic: a 23-min
         // `implement` on a huge ticket exited 1 silently and all we said
@@ -2134,7 +2158,7 @@ pub async fn drive_agent_to_output(
         //     before it died. Surface its tail.
         let killed_by_signal = matches!(status, Some(ref s) if s.code.is_none());
         anyhow::bail!(
-            "{}",
+            "{}{denied}",
             format_silent_exit_error(&exit_desc, killed_by_signal, &output)
         );
     }
@@ -2192,6 +2216,7 @@ pub async fn drive_agent_to_output(
         runtime_notices: stderr_lines
             .into_iter()
             .filter(|line| line.starts_with("[structured-output fallback:"))
+            .chain(denied)
             .collect(),
     })
 }
@@ -3964,6 +3989,10 @@ mod attempt_session_tests;
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "steps_connection_rule_test.rs"]
 mod connection_rule_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "steps_empty_output_test.rs"]
+mod empty_output_tests;
 
 #[cfg(all(test, feature = "full-tests"))]
 mod http_native_tool_step_tests {

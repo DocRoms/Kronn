@@ -2036,6 +2036,8 @@ pub struct AgentUsage {
     pub tool_calls: u32,
     /// The run's latest tool calls, for an audit's details panel.
     pub recent: super::activity::RecentActivity,
+    /// KT-2479 — tool calls Kronn's ACP broker refused, set once the turn ends.
+    pub approval_denials: Vec<String>,
 }
 
 pub use crate::models::{PromptCacheUsage, ReportedUsage};
@@ -2267,6 +2269,10 @@ pub trait AgentIo: Send {
     fn activity_watched(&self) -> bool {
         false
     }
+    /// KT-2479 — the tool calls Kronn refused during the run, once it ended.
+    fn approval_denials(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Best-effort kill of the underlying process.
     async fn kill(&mut self);
     /// Await process exit. `None` when nothing real backs it (scripted).
@@ -2308,6 +2314,12 @@ impl AgentIo for AgentProcess {
     }
     fn reported_cost_usd_micros(&self) -> Option<u64> {
         AgentProcess::reported_cost_usd_micros(self)
+    }
+    fn approval_denials(&self) -> Vec<String> {
+        self.usage
+            .lock()
+            .map(|usage| usage.approval_denials.clone())
+            .unwrap_or_default()
     }
     async fn kill(&mut self) {
         // A cancelled launch's token dies now, not when the handle is dropped.
@@ -6846,6 +6858,7 @@ pub async fn run_acp_session(
         .unwrap_or_default();
     let task_cancel = cancel.clone();
     let task_usage = usage.clone();
+    let denial_usage = usage.clone();
     let task_stderr = stderr_capture.clone();
     let process_agent_type = agent_type.clone();
     let event_agent_label = format!("{agent_type:?}");
@@ -7087,6 +7100,13 @@ pub async fn run_acp_session(
             result = host.prompt(&session, &full_prompt, event_tx) => (result, false, false),
         };
         let _ = forwarder.await;
+        // Before the lifeline exits: the run's reader collects them after it.
+        let denials = host.permission_denials();
+        if !denials.is_empty() {
+            if let Ok(mut usage) = denial_usage.lock() {
+                usage.approval_denials = denials;
+            }
+        }
         let persistence_error = persistence_error.lock().unwrap().take();
         let mut ok = match (&result, persistence_error.as_ref()) {
             (result, Some(error)) => {
