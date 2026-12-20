@@ -503,6 +503,28 @@ pub fn registry_prefix(run_id: &str) -> String {
     format!("shadow:{run_id}:")
 }
 
+/// Waits until no shadow of `run_id` runs any more (KT-2197, KT-2489): each
+/// ends within its time budget, or at once when the run is cancelled.
+pub async fn wait_for_run_shadows(state: &AppState, run_id: &str) {
+    let prefix = registry_prefix(run_id);
+    let running = || {
+        state.cancel_registry.lock().map_or(0, |registry| {
+            registry
+                .keys()
+                .filter(|key| key.starts_with(&prefix))
+                .count()
+        })
+    };
+    let shadows = running();
+    if shadows == 0 {
+        return;
+    }
+    tracing::info!(run_id, shadows, "waiting for the run's shadows to end");
+    while running() > 0 {
+        tokio::time::sleep(super::shadow_merge::poll_interval()).await;
+    }
+}
+
 /// Starts the shadows of `step`, the main execution of which sits at
 /// `result_index` of the run's results. Which shadows run, and their rows, are
 /// settled before it returns, so a merge (KT-1544) knows what to wait for; the

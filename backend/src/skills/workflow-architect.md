@@ -1296,7 +1296,7 @@ A step carries `shadows: [...]`, 0 to 8 per step. Every time the step runs in a 
 | `agent` | `{agent, model, connection_id, reasoning_effort}` in place of the step's own. `connection_id` names a custom HTTP connection; a local Ollama, a LiteLLM proxy or another hosted model is an `agent` type with its `model` |
 | `prompt` | `{type: "quick_prompt", id, version?}` or `{type: "inline", template}` in place of the step's own prompt, rendered on the same context |
 | `skills`, `quick_prompt_versions` | skill id → replacement (`custom-x` → `custom-x@3`), or `""` to **drop** the skill and measure what it brings; Quick Prompt id → version |
-| `budget` | `{max_tokens, max_duration_secs, max_cost_usd}`. `max_duration_secs` is enforced (the shadow is stopped, status `timed_out`) and replaces the workflow's timeout for the shadow, so a slow local model may outlast the main step, which never waits for it. Tokens and cost are checked when the shadow ends (status `over_budget`, output kept); `max_tokens` also caps the generation of an agent that takes a cap |
+| `budget` | `{max_tokens, max_duration_secs, max_cost_usd}`. `max_duration_secs` is enforced (the shadow is stopped, status `timed_out`) and replaces the workflow's timeout for the shadow, so a slow local model may outlast the main step, which never waits for it (the run does: see below). Tokens and cost are checked when the shadow ends (status `over_budget`, output kept); `max_tokens` also caps the generation of an agent that takes a cap |
 
 A shadow with none of `agent`, `prompt`, `skills` and `quick_prompt_versions` is **identical** to its step: it measures how many distinct outputs the same agent gives on the same input. A shadow may change one level or several.
 
@@ -1304,6 +1304,7 @@ What a shadow never does:
 
 - it **never runs a step marked `external_effect: true`, and never a Gate**: only an Agent step can carry shadows, and not one marked `external_effect` (saving refuses it; a hand-edited one is recorded as `skipped`). Nothing outside Kronn happens in a shadow, and a later step marked `external_effect` runs once, in the main path;
 - it **never fails or delays the main step**: an error, a stall, a time or token budget spent only settles that shadow's row; the main step does not wait for it and the run does not record it as a failure;
+- it **never outlives its run**: the run ends, and its worktree is cleaned up, only once every shadow has ended, each within its time budget, or at once when the run is stopped. A run whose shadow is slow stays running until then, so no shadow reads a tree that the run's cleanup, the next run or the next item of a foreach moves;
 - it gets **no room and no Kronn tool**, and runs in the main run's working directory: attach shadows to steps that analyse or review, not to steps that edit files.
 
 ### Merging the shadows into the step output

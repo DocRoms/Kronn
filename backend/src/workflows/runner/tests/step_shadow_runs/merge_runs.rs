@@ -371,15 +371,23 @@ async fn a_dead_shadow_never_hangs_the_merge_or_the_run() {
     fx.model_for(AgentType::Codex, dead);
     let mut short = merge();
     short.timeout_secs = Some(1);
-    let wf = merged_workflow(&fx, Some(short));
+    let mut wf = merged_workflow(&fx, Some(short));
+    // KT-2197: the run ends after its shadows, the dead one at its time budget.
+    wf.steps[1].shadows[0].budget = Some(ShadowBudget {
+        max_duration_secs: Some(3),
+        ..Default::default()
+    });
 
     let started = std::time::Instant::now();
     let run = fx.run(&wf, "run-merge-dead").await;
     assert!(
         started.elapsed() < std::time::Duration::from_secs(60),
-        "the run does not wait for the dead shadow"
+        "the run waits for the dead shadow no longer than its time budget"
     );
     assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let local = fx.rows("run-merge-dead").await;
+    let local = local.iter().find(|row| row.shadow_id == "local").unwrap();
+    assert_eq!(local.status, ShadowStatus::TimedOut, "{local:?}");
 
     // It goes on with the shadow that finished and says which one is missing.
     let report = comparison(&fx, "run-merge-dead").await.merge.unwrap();
