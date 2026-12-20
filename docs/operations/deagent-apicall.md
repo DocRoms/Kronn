@@ -708,9 +708,10 @@ Fix: snapshot the relevant fields onto `StepResult` at execution time.
   - `📤 NOTIFY hooks.slack.com`
   - `Codex` / `Claude Code` (agent steps)
   - `Layers BATCH` (batch fan-out)
-- The `ts-rs` auto-mirroring picks up the new fields; manual update of
-  `frontend/src/types/generated.ts` for the optional fields with the
-  right TS shape.
+- `ts-rs` exports the new fields and `make typegen` regenerates
+  `frontend/src/types/generated.ts` from those bindings (the optional
+  fields come out as `step_kind?: string | null`, …). The file is
+  never edited by hand.
 
 ## Live step status (2026-04-26)
 
