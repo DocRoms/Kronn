@@ -410,6 +410,59 @@ describe('TaskExecutionCard', () => {
     expect(screen.getByTestId('orch-exec-warming-disagree').textContent).toContain('1 min 30 s');
   });
 
+  it('says in one line where the build time went: gate, first Kronn validation result, validations (KT-1727)', () => {
+    wrap(
+      <TaskExecutionCard
+        detail={detail({
+          build_timing: {
+            gate_wait_ms: 3_500,
+            first_test_result_ms: 3_725_000,
+            latest_validations: {
+              build_ms: 70_000,
+              test_ms: 29_600,
+              local_crates_compiled: 3,
+              dependencies_compiled: 290,
+            },
+            validations: [],
+          },
+        })}
+      />
+    );
+    const line = screen.getByTestId('orch-exec-build-timing').textContent ?? '';
+    for (const part of ['3.5 s', '62 min 5 s', '1 min 10 s', '29.6 s', '290']) {
+      expect(line).toContain(part);
+    }
+  });
+
+  it('names recompiled dependencies only when there were some (KT-1727)', () => {
+    const line = (dependencies_compiled: number) => {
+      const { unmount } = wrap(
+        <TaskExecutionCard
+          detail={detail({
+            build_timing: {
+              latest_validations: { build_ms: 3_200, local_crates_compiled: 1, dependencies_compiled },
+              validations: [],
+            },
+          })}
+        />
+      );
+      const text = screen.getByTestId('orch-exec-build-timing').textContent ?? '';
+      unmount();
+      return text;
+    };
+    const warm = line(0);
+    expect(warm).toContain('3.2 s');
+    expect(warm).not.toContain(' · ');
+    const stale = line(7);
+    expect(stale).toContain(' · ');
+    expect(stale).toContain('7');
+  });
+
+  it('shows no build-time line when nothing was measured (KT-1727)', () => {
+    wrap(<TaskExecutionCard detail={detail()} />);
+    expect(screen.queryByTestId('orch-exec-build-timing')).toBeNull();
+  });
+
   it('shows no warm-up block for an execution that never warmed', () => {
     wrap(<TaskExecutionCard detail={detail()} />);
     expect(screen.queryByTestId('orch-exec-warming')).toBeNull();

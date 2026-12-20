@@ -4218,6 +4218,7 @@ async fn validation_with_headroom_executes_the_validated_command_path() {
                 stdout_bytes: 0,
                 stderr_bytes: 0,
                 findings_complete: true,
+                build: None,
             })
         },
     )
@@ -42537,6 +42538,7 @@ fn fake_run_result(
         stdout_bytes: 0,
         stderr_bytes: 0,
         findings_complete: true,
+        build: None,
     }
 }
 

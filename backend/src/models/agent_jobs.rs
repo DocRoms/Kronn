@@ -65,6 +65,51 @@ pub struct QuickExecResult {
     /// False when a stream was truncated or never reached EOF: an empty list
     /// drawn from a partial log is not evidence of no failures.
     pub findings_complete: bool,
+    /// KT-1727 — the compile and test phases cargo printed; absent when it
+    /// printed none (another tool, a quiet or JSON-only run).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub build: Option<BuildMeasure>,
+}
+
+/// KT-1727 — where a cargo command's time went, read from the lines cargo and
+/// the test runners print. Cargo prints nothing for a fresh package, so the
+/// counts are the packages it had to compile.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BuildMeasure {
+    /// Cargo's `Finished … in <time>` lines, summed: the compile phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub build_ms: Option<u64>,
+    /// The test runs' own times (libtest `finished in`, nextest `Summary`), summed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub test_ms: Option<u64>,
+    /// Packages compiled from a local path: the workspace and path dependencies.
+    pub local_crates_compiled: u32,
+    /// Packages compiled from a registry or git. A target warm for this
+    /// command compiles none: any is a stale, cold or unreused target.
+    pub dependencies_compiled: u32,
+}
+
+impl BuildMeasure {
+    /// The dependencies were rebuilt: the target lacked what this command needs.
+    pub fn stale_target(&self) -> bool {
+        self.dependencies_compiled > 0
+    }
+
+    /// `other` added to this one: phases and counts summed.
+    pub fn add(&mut self, other: &BuildMeasure) {
+        let sum = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+        };
+        self.build_ms = sum(self.build_ms, other.build_ms);
+        self.test_ms = sum(self.test_ms, other.test_ms);
+        self.local_crates_compiled += other.local_crates_compiled;
+        self.dependencies_compiled += other.dependencies_compiled;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

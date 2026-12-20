@@ -2723,3 +2723,76 @@ fn kt2239_clippy_keeps_the_line_of_a_windows_path() {
         extracted.summary
     );
 }
+
+/// KT-1727 — a cargo command's compile and test phases, and the packages it
+/// had to compile, are read from cargo's status lines and the test summaries.
+#[test]
+fn kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output() {
+    let stale = build_measure(
+        "running 3 tests\n\
+         test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 29.60s\n\
+         test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s\n",
+        "\u{1b}[1m\u{1b}[32m   Compiling\u{1b}[0m serde v1.0.210\n\
+         \x20  Compiling gitdep v0.1.0 (https://github.com/o/gitdep#0123abcd)\n\
+         \x20  Compiling kronn-l0 v0.15.4 (/repo/backend/crates/l0)\n\
+         \x20  Compiling kronn v0.15.4 (C:\\repo\\backend)\n\
+         \x20   Checking anyhow v1.0.0\n\
+         \x20   Finished `test` profile [unoptimized + debuginfo] target(s) in 41m 43s\n\
+         \x20    Running unittests src/lib.rs (target/debug/deps/kronn-0123)\n",
+    )
+    .expect("cargo printed its phases");
+    assert_eq!(stale.build_ms, Some(2_503_000));
+    assert_eq!(stale.test_ms, Some(30_000));
+    assert_eq!(stale.local_crates_compiled, 2);
+    assert_eq!(stale.dependencies_compiled, 3);
+    assert!(stale.stale_target());
+
+    // nextest: its own `Summary` is the test phase; a warm target compiles no
+    // dependency.
+    let warm = build_measure(
+        "",
+        "   Compiling kronn-l2 v0.15.4 (/repo/backend/crates/l2)\n\
+         \x20   Finished `test` profile [unoptimized + debuginfo] target(s) in 3.20s\n\
+         \x20   Starting 50 tests across 1 binary\n\
+         \x20       PASS [   0.004s] kronn-l2 a::test\n\
+         \x20    Summary [  29.600s] 50 tests run: 50 passed, 1234 skipped\n",
+    )
+    .expect("nextest printed its phases");
+    assert_eq!(warm.build_ms, Some(3_200));
+    assert_eq!(warm.test_ms, Some(29_600));
+    assert_eq!(
+        (warm.local_crates_compiled, warm.dependencies_compiled),
+        (1, 0)
+    );
+    assert!(!warm.stale_target());
+
+    // Another tool, or a quiet cargo, says nothing about its phases.
+    assert_eq!(build_measure("✓ 12 tests passed\n", ""), None);
+    assert_eq!(
+        build_measure("", "error: could not find `Cargo.toml`\n"),
+        None
+    );
+}
+
+/// KT-1727 — a run carries the phases its output printed, and none otherwise.
+#[tokio::test]
+async fn kt1727_a_run_carries_the_phases_cargo_printed() {
+    let root = tempfile::tempdir().unwrap();
+    let roots = vec![root.path().to_path_buf()];
+    let printed =
+        "   Compiling serde v1.0.210\n    Finished `test` profile [unoptimized] target(s) in 1.50s";
+    let validated = validate(&spec("echo", &[printed], root.path()), &roots).unwrap();
+    let result = run(&validated, None, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(result.status, QuickExecStatus::Passed);
+    let build = result.build.expect("the phases cargo printed");
+    assert_eq!(build.build_ms, Some(1_500));
+    assert_eq!(build.dependencies_compiled, 1);
+
+    let validated = validate(&spec("echo", &["hello"], root.path()), &roots).unwrap();
+    let result = run(&validated, None, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(result.build, None);
+}

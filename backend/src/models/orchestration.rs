@@ -1697,12 +1697,50 @@ pub struct TaskExecutionDetail {
     pub last_delivery_refusal: Option<String>,
     pub usage: TaskExecutionUsage,
     pub progress: TaskExecutionProgress,
+    /// KT-1727 — where the worker's build time went; absent when nothing was
+    /// measured (no warm-up journalled, no validation that printed cargo's phases).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub build_timing: Option<TaskExecutionBuildTiming>,
     /// KT-2115 item 29 — how many times in a row the worker ended on its own
     /// without delivering (`undelivered_ends_in_a_row`): from the second, the
     /// next action is no longer a resume. Server-side only.
     #[serde(skip)]
     #[ts(skip)]
     pub undelivered_ends_in_a_row: u32,
+}
+
+/// KT-1727 — where a task worker's build time went, to compare one lot with the
+/// next: the host build gate, the first Kronn validation result (not the
+/// worker's own first test) and the validations.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TaskExecutionBuildTiming {
+    /// How long the lane's warm-ups waited for a slot of the host build gate,
+    /// summed; absent when no warm-up was journalled. Validations take no slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gate_wait_ms: Option<u64>,
+    /// From the launch to the first validation result that ran tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub first_test_result_ms: Option<u64>,
+    /// The latest candidate's measured validations, summed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub latest_validations: Option<super::BuildMeasure>,
+    /// Each measured validation run, oldest first.
+    #[serde(default)]
+    pub validations: Vec<TaskExecutionValidationBuild>,
+}
+
+/// The phases cargo printed for one validation run (KT-1727).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TaskExecutionValidationBuild {
+    pub validation_run_id: String,
+    pub command: String,
+    pub build: super::BuildMeasure,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]
