@@ -301,7 +301,7 @@ describe('StepShadowsEditor (KT-1459)', () => {
       // KT-2013 — the step runs its own mode (`default`, no model named): that
       // mode's row is the principal's, not the agent's default row.
       const claude = within(within(menu).getByRole('group', { name: 'Claude Code' }));
-      const main = claude.getByRole('menuitem', { name: 'Claude Code · Standard' });
+      const main = claude.getByRole('menuitem', { name: 'Claude Code · Normal' });
       expect(main).toBeDisabled();
       expect(main).toHaveAttribute('data-main', 'true');
       expect(claude.getByRole('menuitem', { name: "Claude Code · modèle par défaut de l'agent" })).toBeEnabled();
