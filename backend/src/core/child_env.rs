@@ -959,6 +959,9 @@ pub struct AgentLaunch<'a> {
     pub bridge_token: Option<&'a str>,
     /// This agent's provider key: `(variable, value)`.
     pub api_key: Option<(&'a str, &'a str)>,
+    /// KT-2487 — Claude Code starts its own sandbox, which binds Unix sockets
+    /// under `TMPDIR`: a deep work directory gets a short one ([`agent_tmpdir`]).
+    pub sandbox_sockets: bool,
 }
 
 impl AgentLaunch<'_> {
@@ -972,24 +975,92 @@ impl AgentLaunch<'_> {
     }
 }
 
-/// Apply one agent launch's own values: temporary directory beside the
-/// project, room and workflow contexts, backend URL, bridge token and key.
-/// `backend_url` is resolved by the caller (WSL-aware on the direct route).
-/// The caller also keeps `.kronn/tmp/` out of `git status` (`mcp_scanner::ensure_local_exclude`).
+/// KT-2487 — the longest `TMPDIR` an agent gets. Claude Code's sandbox puts
+/// its bridge sockets there, and a socket path holds 104 bytes on macOS, 108
+/// on Linux: a longer one fails it ("Failed to create bridge sockets").
+pub const AGENT_TMPDIR_MAX_BYTES: usize = 60;
+
+/// The folder under which an agent whose work directory is too deep gets its
+/// short temporary directory.
+#[cfg(unix)]
+const SHORT_TMP_BASE: &str = "/tmp";
+
+/// The temporary directory of an agent launched in `work_dir`, created: beside
+/// the project, so an agent's rename from a temp file into the work tree never
+/// crosses devices (EXDEV under Docker VirtioFS). Only a launch whose sandbox
+/// binds sockets there (`sandbox_sockets`) gets a private short one when that
+/// path is too long for a socket (a run or lane worktree).
+pub fn agent_tmpdir(work_dir: &Path, sandbox_sockets: bool) -> std::path::PathBuf {
+    let beside = work_dir.join(".kronn/tmp");
+    #[cfg(unix)]
+    if sandbox_sockets && beside.as_os_str().len() > AGENT_TMPDIR_MAX_BYTES {
+        match short_agent_tmpdir(Path::new(SHORT_TMP_BASE), work_dir) {
+            Ok(short) => return short,
+            Err(error) => tracing::warn!(
+                "no short temporary directory for the agent in {}: {error}; its sandbox \
+                 may fail to start",
+                work_dir.display()
+            ),
+        }
+    }
+    // KT-2131 — made without following a link a worker planted on the way.
+    #[cfg(unix)]
+    let _ = crate::core::rooted_fd::Dir::open_path(work_dir, Path::new(".kronn/tmp"), true);
+    #[cfg(not(unix))]
+    let _ = std::fs::create_dir_all(&beside);
+    beside
+}
+
+/// `<base>/kronn-<uid>/<fingerprint of work_dir>`: the user's own folder
+/// (0700) keeps other users out, one folder per work directory keeps agents
+/// apart as `.kronn/tmp` did.
+#[cfg(unix)]
+fn short_agent_tmpdir(base: &Path, work_dir: &Path) -> std::io::Result<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::MetadataExt;
+    // As it resolves: a sandbox matches the real path (`/tmp` is a link on macOS).
+    let base = base.canonicalize()?;
+    // SAFETY: geteuid has no precondition and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    let user = format!("kronn-{uid}");
+    let digest = Sha256::digest(work_dir.as_os_str().as_encoded_bytes());
+    let name: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let dir = base.join(&user).join(&name);
+    if dir.as_os_str().len() > AGENT_TMPDIR_MAX_BYTES {
+        return Err(std::io::Error::other(format!(
+            "{} is too long",
+            dir.display()
+        )));
+    }
+    let mine = crate::core::rooted_fd::Dir::open_under(&base, &[user.as_str()], true)?
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    // Created by someone else, or opened to them: not a private folder.
+    let meta = std::fs::symlink_metadata(base.join(&user))?;
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(std::io::Error::other(format!(
+            "{} is not a folder only this user can open",
+            base.join(&user).display()
+        )));
+    }
+    mine.create_child(&name)?;
+    Ok(dir)
+}
+
+/// Apply one agent launch's own values: its temporary directory
+/// ([`agent_tmpdir`]), room and workflow contexts, backend URL, bridge token
+/// and key. `backend_url` is resolved by the caller (WSL-aware on the direct
+/// route). The caller also keeps `.kronn/tmp/` out of `git status`
+/// (`mcp_scanner::ensure_local_exclude`).
 pub fn apply_agent_launch(
     command: &mut std::process::Command,
     work_dir: &Path,
     launch: &AgentLaunch<'_>,
     backend_url: Option<String>,
 ) -> Result<(), String> {
-    // Same filesystem as the project, so an agent's rename from a temp file
-    // into the work tree never crosses devices (EXDEV under Docker VirtioFS).
-    let agent_tmpdir = work_dir.join(".kronn/tmp");
-    // KT-2131 — made without following a link a worker planted on the way.
-    #[cfg(unix)]
-    let _ = crate::core::rooted_fd::Dir::open_path(work_dir, Path::new(".kronn/tmp"), true);
-    #[cfg(not(unix))]
-    let _ = std::fs::create_dir_all(&agent_tmpdir);
+    let agent_tmpdir = agent_tmpdir(work_dir, launch.sandbox_sockets);
     command.env("TMPDIR", &agent_tmpdir);
     command.env("TEMP", &agent_tmpdir);
     command.env("TMP", &agent_tmpdir);
@@ -1238,5 +1309,147 @@ pub mod probe {
                 );
             }
         }
+    }
+}
+
+#[cfg(all(test, unix, feature = "full-tests"))] // unix sockets, chmod mode bits and symlinks
+mod agent_tmpdir_tests {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    /// A folder whose path stays short whatever the host's `TMPDIR`.
+    fn short_base() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("k")
+            .tempdir_in(SHORT_TMP_BASE)
+            .unwrap()
+    }
+
+    // KT-2487 — Claude Code's sandbox binds its bridge sockets under TMPDIR:
+    // in a run worktree the path passed what a socket holds, and the
+    // agent's Bash never ran.
+    #[test]
+    fn an_agent_in_a_deep_worktree_gets_a_tmpdir_its_sandbox_sockets_fit_in() {
+        let project = tempfile::tempdir().unwrap();
+        let work_dir = project
+            .path()
+            .join(".kronn/worktrees/review-the-pull-request--0f8e2c4a-91d3-4b7e-a5c6-2d9f1e3b7a40");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let mut command = std::process::Command::new("claude");
+        command.env_clear();
+        let launch = AgentLaunch {
+            sandbox_sockets: true,
+            ..Default::default()
+        };
+        apply_agent_launch(&mut command, &work_dir, &launch, None).unwrap();
+        let env: std::collections::BTreeMap<_, _> = command
+            .get_envs()
+            .filter_map(|(name, value)| Some((name.to_os_string(), value?.to_os_string())))
+            .collect();
+        let tmpdir = std::path::PathBuf::from(&env[OsStr::new("TMPDIR")]);
+        assert_eq!(env[OsStr::new("TEMP")], tmpdir.as_os_str());
+        assert_eq!(env[OsStr::new("TMP")], tmpdir.as_os_str());
+        // As Claude Code names them: a prefix and a random part.
+        let socket = tmpdir.join("claude-http-6f1c0b9e2d4a8f73.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket);
+        assert!(listener.is_ok(), "{socket:?}: {listener:?}");
+        assert!(
+            tmpdir.as_os_str().len() <= AGENT_TMPDIR_MAX_BYTES,
+            "{tmpdir:?}"
+        );
+        let meta = std::fs::symlink_metadata(&tmpdir).unwrap();
+        assert!(meta.is_dir());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+        let parent = std::fs::symlink_metadata(tmpdir.parent().unwrap()).unwrap();
+        assert_eq!(parent.permissions().mode() & 0o777, 0o700);
+        assert_eq!(parent.uid(), meta.uid());
+        // The same work directory finds the same folder at its next launch.
+        assert_eq!(agent_tmpdir(&work_dir, true), tmpdir);
+        drop(listener);
+        std::fs::remove_dir_all(&tmpdir).unwrap();
+    }
+
+    #[test]
+    fn a_short_work_dir_keeps_its_tmpdir_beside_the_project() {
+        let base = short_base();
+        let work_dir = base.path().join("p");
+        std::fs::create_dir(&work_dir).unwrap();
+        let tmpdir = agent_tmpdir(&work_dir, true);
+        assert_eq!(tmpdir, work_dir.join(".kronn/tmp"));
+        assert!(tmpdir.is_dir());
+    }
+
+    // An agent with no sandbox of its own keeps its temp files beside the
+    // project, however deep: a rename into the work tree stays on one device
+    // (a Docker bind mount would refuse it across, EXDEV).
+    #[test]
+    fn another_launch_in_a_deep_worktree_keeps_its_tmpdir_on_the_project_volume() {
+        let project = tempfile::tempdir().unwrap();
+        let work_dir = project
+            .path()
+            .join(".kronn/worktrees/review-the-pull-request--0f8e2c4a-91d3-4b7e-a5c6-2d9f1e3b7a40");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let mut command = std::process::Command::new("codex");
+        command.env_clear();
+        apply_agent_launch(&mut command, &work_dir, &AgentLaunch::default(), None).unwrap();
+        let tmpdir = command
+            .get_envs()
+            .find(|(name, _)| *name == "TMPDIR")
+            .and_then(|(_, value)| value)
+            .map(std::path::PathBuf::from)
+            .unwrap();
+        assert_eq!(tmpdir, work_dir.join(".kronn/tmp"));
+        let temp = tmpdir.join("report.md.partial");
+        std::fs::write(&temp, "done").unwrap();
+        let target = work_dir.join("report.md");
+        std::fs::rename(&temp, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "done");
+        assert_eq!(
+            std::fs::metadata(&tmpdir).unwrap().dev(),
+            std::fs::metadata(&work_dir).unwrap().dev()
+        );
+    }
+
+    #[test]
+    fn each_work_dir_has_a_short_tmpdir_of_its_own() {
+        let base = short_base();
+        let first = short_agent_tmpdir(base.path(), Path::new("/repo/.kronn/worktrees/a")).unwrap();
+        let second =
+            short_agent_tmpdir(base.path(), Path::new("/repo/.kronn/worktrees/b")).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(first.parent(), second.parent());
+        assert_eq!(
+            short_agent_tmpdir(base.path(), Path::new("/repo/.kronn/worktrees/a")).unwrap(),
+            first
+        );
+    }
+
+    // The folder lies in a temp root every user writes: one that another
+    // user made, opened to others, or a link planted there is never used.
+    #[test]
+    fn a_tmpdir_folder_others_can_open_or_a_link_is_refused() {
+        let base = short_base();
+        let real = base.path().canonicalize().unwrap();
+        let user = real.join(format!("kronn-{}", unsafe { libc::geteuid() }));
+        let work = Path::new("/repo/.kronn/worktrees/a");
+
+        std::fs::create_dir(&user).unwrap();
+        std::fs::set_permissions(&user, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(short_agent_tmpdir(base.path(), work).is_err());
+        std::fs::remove_dir(&user).unwrap();
+
+        let elsewhere = real.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &user).unwrap();
+        assert!(short_agent_tmpdir(base.path(), work).is_err());
+        std::fs::remove_file(&user).unwrap();
+
+        // The work directory's own folder, swapped for a link.
+        let dir = short_agent_tmpdir(base.path(), work).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+        assert!(short_agent_tmpdir(base.path(), work).is_err());
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
     }
 }

@@ -16697,6 +16697,9 @@ pub fn try_spawn_granted(
         audit_run: audit_run_id,
         bridge_token,
         api_key: api_key.map(|key| (env_key, key)),
+        // KT-2487 — `args` still holds the settings document inline.
+        sandbox_sockets: crate::core::vault_guard::launch_sandbox(binary, npx_package, args)
+            == crate::core::vault_guard::LaunchSandbox::Own,
     };
     if let Some(project_path) = work_dir.to_str() {
         crate::core::mcp_scanner::ensure_local_exclude(project_path, ".kronn/tmp/");

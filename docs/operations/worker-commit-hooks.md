@@ -98,8 +98,9 @@ Also pinned, because a worker's worktree can be their argument:
   recognised in any case and with any non-ASCII character left out, as a
   case-insensitive filesystem may match them (HFS+ ignores a zero-width joiner): Linux
   `realpath` keeps a `.KRONN` as written. Kronn's own suite run by
-  an agent in a lane gets `TMPDIR=<lane>/.kronn/tmp`, which puts its fixtures two
-  managed worktrees deep: the `hostile_git` fixture tests,
+  an agent in a lane gets `TMPDIR=<lane>/.kronn/tmp` (Claude Code in a lane
+  deeper than 60 bytes gets a short one outside it, KT-2487), which puts its
+  fixtures two managed worktrees deep: the `hostile_git` fixture tests,
   `a_checkout_that_is_not_a_managed_worktree_is_hardened_but_not_pinned` and
   `kronn_status_and_diff_carry_ignore_submodules_on_the_command_line_in_a_lane_only`
   need a `TMPDIR` outside a lane;
