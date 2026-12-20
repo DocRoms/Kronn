@@ -237,12 +237,14 @@ function StepComparison({ comparison, names, t, artifacts }: {
   const { identical, differing } = useMemo(() => compareIdentities(executions), [executions]);
   const twins = useMemo(() => determinism(comparison), [comparison]);
   const withOutput = executions.filter(hasOutput);
-  // Any two executions side by side; the main one and the first shadow to start with.
-  const [left, setLeft] = useState('');
-  const [right, setRight] = useState(shadows[0] ? executionKey(shadows[0]) : '');
-  const byKey = (key: string) => executions.find(execution => executionKey(execution) === key);
-  const leftExecution = byKey(left) ?? main;
-  const rightExecution = byKey(right) ?? shadows[0];
+  // KT-2219 — any two executions that have an output, side by side: the first
+  // two to start with. Beside a main output, one shadow is already diffed against it.
+  const pairs = withOutput.length > 2 || (withOutput.length === 2 && !hasOutput(main));
+  const [left, setLeft] = useState<string | null>(null);
+  const [right, setRight] = useState<string | null>(null);
+  const byKey = (key: string | null) => withOutput.find(execution => executionKey(execution) === key);
+  const leftExecution = byKey(left) ?? withOutput[0];
+  const rightExecution = [byKey(right), ...withOutput].find(execution => execution && execution !== leftExecution);
 
   return (
     <section className="wf-shadow-cmp-step-block" data-testid={`wf-step-shadow-compare-${step}`} aria-label={t('wf.shadow.compare.stepAria', step)}>
@@ -298,6 +300,12 @@ function StepComparison({ comparison, names, t, artifacts }: {
 
       {comparison.merge && <MergeSection comparison={comparison} merge={comparison.merge} t={t} />}
 
+      {shadows.length > 0 && !hasOutput(main) && (
+        <p className="text-muted wf-shadow-cmp-note" data-testid={`wf-shadow-vs-main-none-${step}`}>
+          {t(pairs ? 'wf.shadow.compare.mainNoOutputPairs' : 'wf.shadow.compare.mainNoOutput')}
+        </p>
+      )}
+
       {shadows.length > 0 && hasOutput(main) && (
         <div className="wf-shadow-vs-main" data-testid={`wf-shadow-vs-main-${step}`}>
           <p className="wf-shadow-subtitle">{t('wf.shadow.compare.vsMain')}</p>
@@ -327,7 +335,7 @@ function StepComparison({ comparison, names, t, artifacts }: {
         </div>
       )}
 
-      {withOutput.length > 2 && (
+      {pairs && leftExecution && (
         <div className="wf-shadow-cmp-pick" data-testid={`wf-shadow-pick-${step}`}>
           <label>
             <span className="text-muted">{t('wf.shadow.compare.left')}</span>
@@ -343,7 +351,7 @@ function StepComparison({ comparison, names, t, artifacts }: {
               ))}
             </select>
           </label>
-          {rightExecution && rightExecution !== leftExecution && hasOutput(leftExecution) && hasOutput(rightExecution) && (
+          {rightExecution && (
             <DiffBlock left={leftExecution} right={rightExecution} leftLabel={labelOf(leftExecution)} rightLabel={labelOf(rightExecution)} testId={`wf-shadow-pair-diff-${step}`} />
           )}
         </div>

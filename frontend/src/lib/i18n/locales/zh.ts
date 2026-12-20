@@ -10139,6 +10139,8 @@ const zh: TranslationDict = {
   "wf.shadow.compare.verdict.none": "无输出",
   "wf.shadow.compare.sameOutput": "与主执行的输出相同。",
   "wf.shadow.compare.noOutput": "此影子没有可供比较的输出。",
+  "wf.shadow.compare.mainNoOutput": "主执行没有产生输出：没有可与影子对比的内容。",
+  "wf.shadow.compare.mainNoOutputPairs": "主执行没有产生输出：请在下方将各影子相互对比。",
   "wf.shadow.artifact.make": "生成 Artifact",
   "wf.shadow.artifact.open": "打开 Artifact",
   "wf.shadow.artifact.none": "此输出中没有 HTML 文档",
