@@ -7,6 +7,7 @@
 use crate::core::project_toolchains::{
     conventions_lines_in, conventions_section_from, PackageRoot, ToolchainKind,
 };
+use crate::core::room_lang::RoomLang;
 use std::path::Path;
 
 /// The project's own instructions for an agent, most specific first.
@@ -195,33 +196,48 @@ pub fn has_web_ui(worktree: &Path, profile: &[PackageRoot]) -> bool {
 /// The "Project conventions" section of a brief: each toolchain, the project's
 /// own agent instructions (a pointer and a short excerpt), and the commit
 /// format its history shows. Empty when nothing is known.
-pub fn section(worktree: &Path, profile: &[PackageRoot], fr: bool) -> String {
-    let mut lines = conventions_lines_in(profile, fr);
+pub fn section(worktree: &Path, profile: &[PackageRoot], lang: RoomLang) -> String {
+    let mut lines = conventions_lines_in(profile, lang);
     for doc in ai_docs(worktree) {
-        let lead = if fr {
-            "règles du projet pour un agent : lisez"
+        let (path, excerpt) = (&doc.path, &doc.excerpt);
+        lines.push(if excerpt.is_empty() {
+            lang.pick(
+                format!("règles du projet pour un agent : lisez `{path}` first"),
+                format!("the project's own rules for an agent: read `{path}` first"),
+                format!("reglas propias del proyecto para un agente: lee primero `{path}`"),
+                format!("项目自身给代理的规则：请先阅读 `{path}`"),
+            )
         } else {
-            "the project's own rules for an agent: read"
-        };
-        lines.push(if doc.excerpt.is_empty() {
-            format!("{lead} `{}` first", doc.path)
-        } else {
-            format!("{lead} `{}` first (starts: « {} »)", doc.path, doc.excerpt)
+            lang.pick(
+                format!(
+                    "règles du projet pour un agent : lisez `{path}` first \
+                     (starts: « {excerpt} »)"
+                ),
+                format!(
+                    "the project's own rules for an agent: read `{path}` first \
+                     (starts: « {excerpt} »)"
+                ),
+                format!(
+                    "reglas propias del proyecto para un agente: lee primero `{path}` \
+                     (empieza: «{excerpt}»)"
+                ),
+                format!("项目自身给代理的规则：请先阅读 `{path}`（开头：“{excerpt}”）"),
+            )
         });
     }
     // The history is read only where there is one (a git worktree).
     if worktree.join(".git").exists() {
         if let Some(commit) = crate::core::commit_facts::CommitFacts::detect(worktree).brief_line()
         {
-            let lead = if fr {
-                "format des commits"
-            } else {
-                "commit format"
-            };
-            lines.push(format!("{lead}: {commit}"));
+            lines.push(lang.pick(
+                format!("format des commits: {commit}"),
+                format!("commit format: {commit}"),
+                format!("formato de los commits: {commit}"),
+                format!("提交格式：{commit}"),
+            ));
         }
     }
-    conventions_section_from(&lines, fr)
+    conventions_section_from(&lines, lang)
 }
 
 #[cfg(all(test, feature = "full-tests"))]

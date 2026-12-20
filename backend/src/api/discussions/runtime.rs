@@ -2,6 +2,7 @@
 // `agent_dispatch_jobs` row before execution, claimed atomically, and only
 // completed after the agent's background stream has actually terminated.
 
+use crate::core::room_lang::RoomLang;
 use crate::AppState;
 
 use anyhow::Context;
@@ -2548,16 +2549,32 @@ impl LaunchStop {
 
 /// The worker kinds worth suggesting for a reassignment, never the agent that
 /// just failed (`agent` in the `agent_type_to_db` form).
-fn compatible_workers_hint(agent: &str, french: bool) -> String {
+fn compatible_workers_hint(agent: &str, lang: RoomLang) -> String {
     [
-        ("ClaudeCode", "Claude Code", "Claude Code"),
-        ("Codex", "Codex", "Codex"),
-        ("", "un modèle HTTP", "an HTTP model"),
-        ("", "une session CLI jointe", "a joined CLI session"),
+        ("ClaudeCode", "Claude Code"),
+        ("Codex", "Codex"),
+        (
+            "",
+            lang.pick(
+                "un modèle HTTP",
+                "an HTTP model",
+                "un modelo HTTP",
+                "一个 HTTP 模型",
+            ),
+        ),
+        (
+            "",
+            lang.pick(
+                "une session CLI jointe",
+                "a joined CLI session",
+                "una sesión CLI unida",
+                "一个已加入的 CLI 会话",
+            ),
+        ),
     ]
     .iter()
-    .filter(|(key, _, _)| key.is_empty() || *key != agent)
-    .map(|(_, fr, en)| if french { *fr } else { *en })
+    .filter(|(key, _)| key.is_empty() || *key != agent)
+    .map(|(_, name)| *name)
     .collect::<Vec<_>>()
     .join(", ")
 }
@@ -2597,8 +2614,8 @@ async fn previous_session_survivors(
     })
 }
 
-/// KT-2021 — what both rooms are told (French, English) when a launch is given
-/// up beside a previous session: which one, what is left of it, what to do.
+/// KT-2021 — what both rooms are told when a launch is given up beside a
+/// previous session: which one, what is left of it, what to do.
 fn previous_session_alive_notice(
     dispatch: &str,
     execution: &str,
@@ -2606,36 +2623,50 @@ fn previous_session_alive_notice(
     agent: &str,
     tries: Option<u32>,
     survivors: &[u64],
-) -> (String, String) {
-    let (fr_tries, en_tries) = match tries {
-        Some(tries) => (
+    lang: RoomLang,
+) -> String {
+    let tries = match tries {
+        Some(tries) => lang.pick(
             format!(" après {tries} essais"),
             format!(" after {tries} tries"),
+            format!(" tras {tries} intentos"),
+            format!("（已尝试 {tries} 次）"),
         ),
-        None => (String::new(), String::new()),
+        None => String::new(),
     };
-    let (fr_left, en_left) = if survivors.is_empty() {
-        (
-            "Aucun identifiant de processus n'a été relevé pour cette session.".to_string(),
-            "No process id was recorded for this session.".to_string(),
+    let left = if survivors.is_empty() {
+        lang.pick(
+            "Aucun identifiant de processus n'a été relevé pour cette session.",
+            "No process id was recorded for this session.",
+            "No se registró ningún identificador de proceso para esta sesión.",
+            "未记录到此会话的任何进程 ID。",
         )
+        .to_string()
     } else {
         let pids = survivors
             .iter()
             .map(|pid| format!("`{pid}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        (
+        lang.pick(
             format!("Processus encore en vie : {pids}."),
             format!("Processes still alive: {pids}."),
+            format!("Procesos aún vivos: {pids}."),
+            format!("仍在运行的进程：{pids}。"),
         )
     };
-    (
+    lang.pick(
         format!(
-            "**Worker non démarré — une session précédente tourne encore**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas démarré : une session précédente de ce worker, celle du dispatch `{previous}`, n'a pas pu être arrêtée{fr_tries}. {fr_left}\n\nL'agent `{agent}` n'est pas en cause : Kronn n'a confié l'exécution à aucun autre worker, et la réaffecter ne change rien. Arrêtez les processus de cette session, puis reprenez l'exécution avec `task_exec_resume`."
+            "**Worker non démarré — une session précédente tourne encore**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas démarré : une session précédente de ce worker, celle du dispatch `{previous}`, n'a pas pu être arrêtée{tries}. {left}\n\nL'agent `{agent}` n'est pas en cause : Kronn n'a confié l'exécution à aucun autre worker, et la réaffecter ne change rien. Arrêtez les processus de cette session, puis reprenez l'exécution avec `task_exec_resume`."
         ),
         format!(
-            "**Worker not started — a previous session is still running**\n\nDispatch `{dispatch}` of execution `{execution}` did not start: a previous session of this worker, the one of dispatch `{previous}`, could not be stopped{en_tries}. {en_left}\n\nThe agent `{agent}` is not the cause: Kronn handed the execution to no other worker, and reassigning it changes nothing. Stop the processes of this session, then resume the execution with `task_exec_resume`."
+            "**Worker not started — a previous session is still running**\n\nDispatch `{dispatch}` of execution `{execution}` did not start: a previous session of this worker, the one of dispatch `{previous}`, could not be stopped{tries}. {left}\n\nThe agent `{agent}` is not the cause: Kronn handed the execution to no other worker, and reassigning it changes nothing. Stop the processes of this session, then resume the execution with `task_exec_resume`."
+        ),
+        format!(
+            "**Worker no iniciado — una sesión anterior sigue en marcha**\n\nEl dispatch `{dispatch}` de la ejecución `{execution}` no se inició: una sesión anterior de este worker, la del dispatch `{previous}`, no se pudo detener{tries}. {left}\n\nEl agente `{agent}` no es la causa: Kronn no confió la ejecución a ningún otro worker, y reasignarla no cambia nada. Detén los procesos de esta sesión y luego reanuda la ejecución con `task_exec_resume`."
+        ),
+        format!(
+            "**Worker 未启动 — 上一个会话仍在运行**\n\n执行 `{execution}` 的 dispatch `{dispatch}` 未能启动：此 worker 的上一个会话（dispatch `{previous}` 的会话）无法停止{tries}。{left}\n\n代理 `{agent}` 不是原因：Kronn 没有把该执行交给其他 worker，重新分配也不会改变什么。请停止此会话的进程，然后用 `task_exec_resume` 恢复该执行。"
         ),
     )
 }
@@ -2808,86 +2839,130 @@ async fn settle_worker_launch_refusal(
     let refused = matches!(stop, LaunchStop::Refused);
     match moved_to {
         Some(alternative) => {
-            let (fr_title, en_title, fr_why, en_why) = if refused {
-                (
-                    "worker refusé au lancement",
-                    "worker refused at launch",
-                    "Cette cause ne change pas en attendant",
-                    "Waiting does not change that",
-                )
-            } else {
-                (
-                    "worker indisponible au lancement",
-                    "worker unavailable at launch",
-                    "Les essais n'ont rien changé",
-                    "Retrying changed nothing",
+            let notice = |lang: RoomLang| {
+                let (title, why) = if refused {
+                    (
+                        lang.pick(
+                            "worker refusé au lancement",
+                            "worker refused at launch",
+                            "worker rechazado al lanzarse",
+                            "worker 在启动时被拒绝",
+                        ),
+                        lang.pick(
+                            "Cette cause ne change pas en attendant",
+                            "Waiting does not change that",
+                            "Esperar no cambia esa causa",
+                            "等待不会改变这一原因",
+                        ),
+                    )
+                } else {
+                    (
+                        lang.pick(
+                            "worker indisponible au lancement",
+                            "worker unavailable at launch",
+                            "worker no disponible al lanzarse",
+                            "worker 在启动时不可用",
+                        ),
+                        lang.pick(
+                            "Les essais n'ont rien changé",
+                            "Retrying changed nothing",
+                            "Los reintentos no cambiaron nada",
+                            "重试没有改变任何情况",
+                        ),
+                    )
+                };
+                lang.pick(
+                    format!(
+                        "**Bascule automatique — {title}**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}\n\n{why} : Kronn a réassigné l'exécution à `{alternative}`, dans sa sous-discussion et son worktree existants."
+                    ),
+                    format!(
+                        "**Automatic fallback — {title}**\n\nDispatch `{dispatch}` of execution `{execution}` could not start on `{agent}`: {detail}\n\n{why}: Kronn reassigned the execution to `{alternative}`, in its existing child discussion and worktree."
+                    ),
+                    format!(
+                        "**Cambio automático — {title}**\n\nEl dispatch `{dispatch}` de la ejecución `{execution}` no pudo iniciarse en `{agent}`: {detail}\n\n{why}: Kronn reasignó la ejecución a `{alternative}`, en su subdiscusión y su worktree existentes."
+                    ),
+                    format!(
+                        "**自动切换 — {title}**\n\n执行 `{execution}` 的 dispatch `{dispatch}` 无法在 `{agent}` 上启动：{detail}\n\n{why}：Kronn 已将该执行重新分配给 `{alternative}`，沿用其现有的子讨论和工作树。"
+                    ),
                 )
             };
             post_room_notice(
                 state,
                 worker.parent_room.clone(),
                 format!("worker-launch-fallback:{}", job.id),
-                format!(
-                    "**Bascule automatique — {fr_title}**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}\n\n{fr_why} : Kronn a réassigné l'exécution à `{alternative}`, dans sa sous-discussion et son worktree existants."
-                ),
-                format!(
-                    "**Automatic fallback — {en_title}**\n\nDispatch `{dispatch}` of execution `{execution}` could not start on `{agent}`: {detail}\n\n{en_why}: Kronn reassigned the execution to `{alternative}`, in its existing child discussion and worktree."
-                ),
+                RoomLang::ALL.map(notice),
             )
             .await;
         }
         None => {
-            let (fr_chain, en_chain) = match chain_stop.as_deref() {
-                Some(why) => (
-                    format!("\n\nChaîne de repli : {why}"),
-                    format!("\n\nFallback chain: {why}"),
-                ),
-                None => (String::new(), String::new()),
+            let survivors = match previous_session.as_deref() {
+                Some(previous) => previous_session_survivors(state, execution, previous).await,
+                None => Vec::new(),
             };
-            let (fr, en) = if let Some(previous) = previous_session.as_deref() {
-                let survivors = previous_session_survivors(state, execution, previous).await;
-                let tries = match stop {
-                    LaunchStop::Unavailable { times } => Some(times),
-                    LaunchStop::Refused => None,
+            let tries = match stop {
+                LaunchStop::Unavailable { times } => Some(times),
+                LaunchStop::Refused => None,
+            };
+            let notice = |lang: RoomLang| {
+                let chain = match chain_stop.as_deref() {
+                    Some(why) => lang.pick(
+                        format!("\n\nChaîne de repli : {why}"),
+                        format!("\n\nFallback chain: {why}"),
+                        format!("\n\nCadena de respaldo: {why}"),
+                        format!("\n\n回退链：{why}"),
+                    ),
+                    None => String::new(),
                 };
-                previous_session_alive_notice(
-                    dispatch, execution, previous, agent, tries, &survivors,
-                )
-            } else if refused {
-                (
-                    format!(
-                        "**Worker non démarré — `{agent}` refusé au lancement**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}{fr_chain}\n\nCette cause ne change pas en attendant et aucun lien de repli utilisable ne reste : Kronn n'a pas relancé le dispatch et ne le fera pas seul. Réaffectez l'exécution à un worker compatible ({hint}) ou annulez-la.",
-                        hint = compatible_workers_hint(agent, true)
-                    ),
-                    format!(
-                        "**Worker not started — `{agent}` refused at launch**\n\nDispatch `{dispatch}` of execution `{execution}` could not start on `{agent}`: {detail}{en_chain}\n\nWaiting does not change that and no usable fallback link is left: Kronn did not retry the dispatch and will not do it on its own. Reassign the execution to a compatible worker ({hint}) or cancel it.",
-                        hint = compatible_workers_hint(agent, false)
-                    ),
-                )
-            } else {
-                (
-                    format!(
-                        "**Worker non démarré — `{agent}` indisponible**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}{fr_chain}\n\nAucun lien de repli utilisable ne reste : Kronn a cessé de relancer le dispatch et ne le fera pas seul. Réaffectez l'exécution à un autre worker ou annulez-la."
-                    ),
-                    format!(
-                        "**Worker not started — `{agent}` unavailable**\n\nDispatch `{dispatch}` of execution `{execution}` could not start on `{agent}`: {detail}{en_chain}\n\nNo usable fallback link is left: Kronn stopped retrying the dispatch and will not do it on its own. Reassign the execution to another worker or cancel it."
-                    ),
-                )
+                if let Some(previous) = previous_session.as_deref() {
+                    previous_session_alive_notice(
+                        dispatch, execution, previous, agent, tries, &survivors, lang,
+                    )
+                } else if refused {
+                    let hint = compatible_workers_hint(agent, lang);
+                    lang.pick(
+                        format!(
+                            "**Worker non démarré — `{agent}` refusé au lancement**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}{chain}\n\nCette cause ne change pas en attendant et aucun lien de repli utilisable ne reste : Kronn n'a pas relancé le dispatch et ne le fera pas seul. Réaffectez l'exécution à un worker compatible ({hint}) ou annulez-la."
+                        ),
+                        format!(
+                            "**Worker not started — `{agent}` refused at launch**\n\nDispatch `{dispatch}` of execution `{execution}` could not start on `{agent}`: {detail}{chain}\n\nWaiting does not change that and no usable fallback link is left: Kronn did not retry the dispatch and will not do it on its own. Reassign the execution to a compatible worker ({hint}) or cancel it."
+                        ),
+                        format!(
+                            "**Worker no iniciado — `{agent}` rechazado al lanzarse**\n\nEl dispatch `{dispatch}` de la ejecución `{execution}` no pudo iniciarse en `{agent}`: {detail}{chain}\n\nEsperar no cambia esa causa y no queda ningún enlace de respaldo utilizable: Kronn no relanzó el dispatch y no lo hará por su cuenta. Reasigna la ejecución a un worker compatible ({hint}) o cancélala."
+                        ),
+                        format!(
+                            "**Worker 未启动 — `{agent}` 在启动时被拒绝**\n\n执行 `{execution}` 的 dispatch `{dispatch}` 无法在 `{agent}` 上启动：{detail}{chain}\n\n等待不会改变这一原因，且没有可用的回退链接：Kronn 没有重新启动该 dispatch，也不会自行重启。请将该执行重新分配给兼容的 worker（{hint}），或取消它。"
+                        ),
+                    )
+                } else {
+                    lang.pick(
+                        format!(
+                            "**Worker non démarré — `{agent}` indisponible**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}{chain}\n\nAucun lien de repli utilisable ne reste : Kronn a cessé de relancer le dispatch et ne le fera pas seul. Réaffectez l'exécution à un autre worker ou annulez-la."
+                        ),
+                        format!(
+                            "**Worker not started — `{agent}` unavailable**\n\nDispatch `{dispatch}` of execution `{execution}` could not start on `{agent}`: {detail}{chain}\n\nNo usable fallback link is left: Kronn stopped retrying the dispatch and will not do it on its own. Reassign the execution to another worker or cancel it."
+                        ),
+                        format!(
+                            "**Worker no iniciado — `{agent}` no disponible**\n\nEl dispatch `{dispatch}` de la ejecución `{execution}` no pudo iniciarse en `{agent}`: {detail}{chain}\n\nNo queda ningún enlace de respaldo utilizable: Kronn dejó de relanzar el dispatch y no lo hará por su cuenta. Reasigna la ejecución a otro worker o cancélala."
+                        ),
+                        format!(
+                            "**Worker 未启动 — `{agent}` 不可用**\n\n执行 `{execution}` 的 dispatch `{dispatch}` 无法在 `{agent}` 上启动：{detail}{chain}\n\n没有可用的回退链接：Kronn 已停止重新启动该 dispatch，也不会自行重启。请将该执行重新分配给其他 worker，或取消它。"
+                        ),
+                    )
+                }
             };
+            let texts = RoomLang::ALL.map(notice);
             post_room_notice(
                 state,
                 worker.parent_room.clone(),
                 format!("worker-launch-refused:{}", job.id),
-                fr.clone(),
-                en.clone(),
+                texts.clone(),
             )
             .await;
             post_room_notice(
                 state,
                 job.discussion_id.clone(),
                 format!("worker-launch-refused-child:{}", job.id),
-                fr,
-                en,
+                texts,
             )
             .await;
         }
@@ -2926,8 +3001,9 @@ fn execution_moved_on_since_refusal(
     true
 }
 
-/// One orchestrator line in `room`, in the room's language, written once per `id`.
-async fn post_room_notice(state: &AppState, room: String, id: String, fr: String, en: String) {
+/// One orchestrator line in `room`, in the room's language, written once per
+/// `id`. `texts` are in `RoomLang::ALL`'s order.
+async fn post_room_notice(state: &AppState, room: String, id: String, texts: [String; 4]) {
     let posted = state
         .db
         .with_conn(move |conn| {
@@ -2939,11 +3015,10 @@ async fn post_room_notice(state: &AppState, room: String, id: String, fr: String
             if already {
                 return Ok(());
             }
+            let [fr, en, es, zh] = texts;
             let lang = crate::db::discussions::room_lang(conn, &room);
-            let message = crate::api::orchestration::orchestrator_message(
-                id,
-                lang.pick(&fr, &en).to_string(),
-            );
+            let message =
+                crate::api::orchestration::orchestrator_message(id, lang.pick(fr, en, es, zh));
             crate::db::discussions::insert_message(conn, &room, &message)?;
             Ok(())
         })
@@ -3126,13 +3201,19 @@ async fn post_runtime_wait_notice(
                 return Ok(());
             }
             let content = crate::db::discussions::room_lang(conn, &room).pick(
-                &format!(
+                format!(
                     "⏳ L'agent n'a pas pu démarrer : {reason}\n\nKronn réessaie avec un délai croissant, {bound} fois au plus, puis termine ce tour avec cette raison."
                 ),
-                &format!(
+                format!(
                     "⏳ The agent could not start: {reason}\n\nKronn tries again with a growing delay, {bound} times at most, then ends this turn with this reason."
                 ),
-            ).to_string();
+                format!(
+                    "⏳ El agente no pudo iniciarse: {reason}\n\nKronn lo reintenta con un plazo creciente, {bound} veces como máximo, y luego termina este turno con este motivo."
+                ),
+                format!(
+                    "⏳ 代理无法启动：{reason}\n\nKronn 会以递增的间隔重试，最多 {bound} 次，然后以此原因结束本轮。"
+                ),
+            );
             let mut message = crate::api::orchestration::orchestrator_message(id, content);
             message.role = crate::models::MessageRole::System;
             message.kind = Default::default();
@@ -5998,15 +6079,19 @@ mod chain_render_tests {
     /// languages, and never tells anyone to reassign.
     #[test]
     fn the_previous_session_notice_says_which_session_and_what_to_do() {
-        let (fr, en) = super::previous_session_alive_notice(
-            "j-new",
-            "exec-1",
-            "j-old",
-            "Codex",
-            Some(11),
-            &[4242, 4243],
-        );
-        for notice in [&fr, &en] {
+        let notices = crate::core::room_lang::RoomLang::ALL.map(|lang| {
+            super::previous_session_alive_notice(
+                "j-new",
+                "exec-1",
+                "j-old",
+                "Codex",
+                Some(11),
+                &[4242, 4243],
+                lang,
+            )
+        });
+        let [fr, en, ..] = notices.clone();
+        for notice in &notices {
             for said in [
                 "`j-new`",
                 "`exec-1`",
@@ -6025,8 +6110,17 @@ mod chain_render_tests {
         assert!(en.contains("reassigning it changes nothing"), "{en}");
 
         // A session that could not be looked at left no pid to name.
-        let (fr, en) =
-            super::previous_session_alive_notice("j-new", "exec-1", "j-old", "Codex", None, &[]);
+        let [fr, en, ..] = crate::core::room_lang::RoomLang::ALL.map(|lang| {
+            super::previous_session_alive_notice(
+                "j-new",
+                "exec-1",
+                "j-old",
+                "Codex",
+                None,
+                &[],
+                lang,
+            )
+        });
         assert!(fr.contains("Aucun identifiant de processus"), "{fr}");
         assert!(en.contains("No process id was recorded"), "{en}");
         assert!(!fr.contains("essais") && !en.contains("tries"));

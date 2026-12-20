@@ -277,7 +277,11 @@ fn stop_event(conn: &Connection, exec: &str, checkpoint: Option<&Checkpoint>) {
 fn the_handoff_names_each_generation_and_its_checkpoint() {
     let (conn, exec) = seeded_execution();
 
-    assert_eq!(handoff_note(&conn, &exec, false), None, "no stop, no note");
+    assert_eq!(
+        handoff_note(&conn, &exec, RoomLang::En),
+        None,
+        "no stop, no note"
+    );
 
     stop_event(
         &conn,
@@ -292,7 +296,7 @@ fn the_handoff_names_each_generation_and_its_checkpoint() {
     );
     stop_event(&conn, &exec, None);
 
-    let en = handoff_note(&conn, &exec, false).unwrap();
+    let en = handoff_note(&conn, &exec, RoomLang::En).unwrap();
     assert!(
         en.contains("generation 1: 120 min of the 120-min limit"),
         "{en}"
@@ -302,7 +306,7 @@ fn the_handoff_names_each_generation_and_its_checkpoint() {
     assert!(en.contains("generation 2: 120 min"), "{en}");
     assert!(en.contains("the worktree was clean"), "{en}");
 
-    let fr = handoff_note(&conn, &exec, true).unwrap();
+    let fr = handoff_note(&conn, &exec, RoomLang::Fr).unwrap();
     assert!(fr.contains("génération 1 : 120 min sur 120 min"), "{fr}");
     assert!(fr.contains("commit WIP `abc1234`"), "{fr}");
 }
@@ -321,7 +325,7 @@ fn a_patch_only_stop_is_named_as_such() {
             commit_error: Some("hook refused".into()),
         }),
     );
-    let note = handoff_note(&conn, &exec, false).unwrap();
+    let note = handoff_note(&conn, &exec, RoomLang::En).unwrap();
     assert!(note.contains("no commit could be made"), "{note}");
     assert!(note.contains("a patch is kept"), "{note}");
     assert!(note.contains(TIME_LIMIT_EVENT), "{note}");
@@ -537,10 +541,10 @@ fn the_handoff_names_an_inactivity_stop_as_such() {
         None,
     )
     .unwrap();
-    let note = handoff_note(&conn, &exec, false).unwrap();
+    let note = handoff_note(&conn, &exec, RoomLang::En).unwrap();
     assert!(note.contains("20 min without output"), "{note}");
     assert!(!note.contains("of the 20-min limit"), "{note}");
-    let fr = handoff_note(&conn, &exec, true).unwrap();
+    let fr = handoff_note(&conn, &exec, RoomLang::Fr).unwrap();
     assert!(fr.contains("20 min sans sortie"), "{fr}");
 }
 
@@ -646,7 +650,7 @@ fn the_handoff_says_the_same_limit_applies_again() {
     let (conn, exec) = seeded_execution();
     stop_event(&conn, &exec, None);
 
-    let en = handoff_note(&conn, &exec, false).unwrap();
+    let en = handoff_note(&conn, &exec, RoomLang::En).unwrap();
     assert!(en.contains("Do not start again the long command"), "{en}");
     assert!(
         !en.contains("This run"),
@@ -654,7 +658,7 @@ fn the_handoff_says_the_same_limit_applies_again() {
     );
     assert!(en.contains("run the targeted tests only"), "{en}");
 
-    let fr = handoff_note(&conn, &exec, true).unwrap();
+    let fr = handoff_note(&conn, &exec, RoomLang::Fr).unwrap();
     assert!(fr.contains("Ne relancez pas la commande longue"), "{fr}");
     assert!(fr.contains("lancez seulement les tests ciblés"), "{fr}");
 
@@ -664,7 +668,7 @@ fn the_handoff_says_the_same_limit_applies_again() {
         [&exec],
     )
     .unwrap();
-    let typed = handoff_note(&conn, &exec, false).unwrap();
+    let typed = handoff_note(&conn, &exec, RoomLang::En).unwrap();
     assert!(typed.contains("This run may last "), "{typed}");
     assert!(
         typed.contains("min: do not start again the long command"),
@@ -711,36 +715,40 @@ fn the_run_budget_follows_the_agent_the_execution_was_moved_to() {
     )
     .unwrap();
     assert_eq!(run_budget_minutes(&conn, &exec, (30, 240)), None);
-    assert_eq!(run_budget_line(&conn, &exec, false), None);
+    assert_eq!(run_budget_line(&conn, &exec, RoomLang::En), None);
 }
 
 /// KT-2037 — the brief states the budget in minutes to every worker Kronn can
 /// stop, and points only a spawned CLI at `task_exec_status`.
 #[test]
 fn the_brief_section_states_the_budget() {
-    for fr in [false, true] {
-        let cli = brief_section(secs(240), false, true, fr);
-        let http = brief_section(secs(240), false, false, fr);
+    for lang in [RoomLang::En, RoomLang::Fr] {
+        let cli = brief_section(secs(240), false, true, lang);
+        let http = brief_section(secs(240), false, false, lang);
         assert!(cli.contains("240 min"), "{cli}");
         assert!(http.contains("240 min"), "{http}");
         assert!(cli.contains("`time_limit`"), "{cli}");
         assert!(!http.contains("time_limit"), "{http}");
         assert!(cli.ends_with("\n\n") && http.ends_with("\n\n"));
     }
-    assert!(brief_section(secs(240), false, true, false).starts_with("## Time limit\n"));
-    assert!(brief_section(secs(240), false, true, true).starts_with("## Limite de temps\n"));
+    assert!(brief_section(secs(240), false, true, RoomLang::En).starts_with("## Time limit\n"));
+    assert!(brief_section(secs(240), false, true, RoomLang::Fr).starts_with("## Limite de temps\n"));
+    assert!(
+        brief_section(secs(240), false, true, RoomLang::Es).starts_with("## Límite de tiempo\n")
+    );
+    assert!(brief_section(secs(240), false, true, RoomLang::Zh).starts_with("## 时间限制\n"));
     // An Ollama worker is pointed at the local-agent field, a hosted one at the other.
-    let local = brief_section(secs(240), true, false, false);
+    let local = brief_section(secs(240), true, false, RoomLang::En);
     assert!(
         local.contains("Maximum local-agent duration (Ollama)"),
         "{local}"
     );
-    let hosted = brief_section(secs(240), false, false, false);
+    let hosted = brief_section(secs(240), false, false, RoomLang::En);
     assert!(
         hosted.contains("Maximum agent execution duration"),
         "{hosted}"
     );
-    assert!(brief_section(secs(240), true, false, true).contains("agents locaux (Ollama)"));
+    assert!(brief_section(secs(240), true, false, RoomLang::Fr).contains("agents locaux (Ollama)"));
 }
 
 /// KT-2115 item 20 — a stop whose worktree could not be inspected does not read
@@ -750,10 +758,10 @@ fn a_worktree_that_could_not_be_inspected_is_not_reported_clean() {
     let (conn, exec) = seeded_execution();
     stop_event(&conn, &exec, Some(&unread_checkpoint()));
 
-    let note = handoff_note(&conn, &exec, false).unwrap();
+    let note = handoff_note(&conn, &exec, RoomLang::En).unwrap();
     assert!(note.contains("could not be inspected"), "{note}");
     assert!(!note.contains("was clean"), "{note}");
-    let fr = handoff_note(&conn, &exec, true).unwrap();
+    let fr = handoff_note(&conn, &exec, RoomLang::Fr).unwrap();
     assert!(fr.contains("n'a pas pu être inspecté"), "{fr}");
 }
 
@@ -793,7 +801,7 @@ fn a_stop_without_a_managed_worktree_says_so() {
     let (conn, exec) = seeded_execution();
     stop_event(&conn, &exec, Some(&no_worktree_checkpoint()));
 
-    let note = handoff_note(&conn, &exec, false).unwrap();
+    let note = handoff_note(&conn, &exec, RoomLang::En).unwrap();
     assert!(note.contains("no managed worktree"), "{note}");
     assert!(!note.contains("could not be inspected"), "{note}");
 }

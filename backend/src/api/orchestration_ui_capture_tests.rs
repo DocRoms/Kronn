@@ -48,6 +48,7 @@ fn briefs_ask_for_ui_captures_before_the_tests_section() {
                     "docs/conventions/pull-requests.md",
                     "say which and why in `limitations`",
                 ],
+                RoomLang::Es | RoomLang::Zh => unreachable!("the loop reads fr and en"),
             };
             for needle in needles {
                 assert!(brief.contains(needle), "missing `{needle}`: {brief}");
@@ -78,6 +79,7 @@ fn a_request_changes_hand_back_asks_to_retake_the_captures_of_a_changed_screen()
         let retake = match lang {
             RoomLang::Fr => "reprenez les captures concernées depuis le nouveau HEAD",
             RoomLang::En => "retake the affected captures from the new HEAD",
+            RoomLang::Es | RoomLang::Zh => unreachable!("the loop reads fr and en"),
         };
         for needle in [
             "Fix the header",

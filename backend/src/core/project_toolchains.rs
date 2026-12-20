@@ -16,6 +16,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::core::room_lang::RoomLang;
 use sha2::{Digest, Sha256};
 
 /// Directory names a manifest search never enters: dependency and build trees,
@@ -588,16 +589,18 @@ pub fn missing_dependency_notice(profile: &[PackageRoot], path: &str) -> String 
 /// brief: what the project builds with and where it keeps its dependencies.
 /// Empty when nothing was detected.
 pub fn conventions_lines(profile: &[PackageRoot]) -> Vec<String> {
-    conventions_lines_in(profile, false)
+    conventions_lines_in(profile, RoomLang::En)
 }
 
-/// [`conventions_lines`] in the room's language (`fr`: French).
-pub fn conventions_lines_in(profile: &[PackageRoot], fr: bool) -> Vec<String> {
-    let (at, deps) = if fr {
-        ("à", "dépendances dans")
-    } else {
-        ("at", "dependencies in")
-    };
+/// [`conventions_lines`] in the room's language.
+pub fn conventions_lines_in(profile: &[PackageRoot], lang: RoomLang) -> Vec<String> {
+    let at = lang.pick("à", "at", "en", "位于");
+    let deps = lang.pick(
+        "dépendances dans",
+        "dependencies in",
+        "dependencias en",
+        "依赖位于",
+    );
     profile
         .iter()
         .map(|root| match root.dependency_path() {
@@ -615,27 +618,29 @@ pub fn conventions_lines_in(profile: &[PackageRoot], fr: bool) -> Vec<String> {
 /// from the toolchains detected in the worktree: what the project builds with and
 /// where it keeps its dependencies, so a worker uses the project's own tools
 /// instead of assuming Kronn's. Empty when nothing was detected.
-pub fn conventions_section(profile: &[PackageRoot], fr: bool) -> String {
-    conventions_section_from(&conventions_lines_in(profile, fr), fr)
+pub fn conventions_section(profile: &[PackageRoot], lang: RoomLang) -> String {
+    conventions_section_from(&conventions_lines_in(profile, lang), lang)
 }
 
 /// [`conventions_section`] from the lines already composed (toolchains, the
 /// project's own agent instructions, its commit format).
-pub fn conventions_section_from(lines: &[String], fr: bool) -> String {
+pub fn conventions_section_from(lines: &[String], lang: RoomLang) -> String {
     if lines.is_empty() {
         return String::new();
     }
-    let (heading, intro) = if fr {
-        (
-            "## Conventions du projet",
-            "Détectées depuis les manifestes du dépôt ; utilisez les outils du projet, pas ceux d'un autre :",
-        )
-    } else {
-        (
-            "## Project conventions",
-            "Detected from the repository's manifests; use the project's own tools, not another project's:",
-        )
-    };
+    let heading = lang.pick(
+        "## Conventions du projet",
+        "## Project conventions",
+        "## Convenciones del proyecto",
+        "## 项目约定",
+    );
+    let intro = lang.pick(
+        "Détectées depuis les manifestes du dépôt ; utilisez les outils du projet, pas ceux d'un autre :",
+        "Detected from the repository's manifests; use the project's own tools, not another project's:",
+        "Detectadas a partir de los manifiestos del repositorio; usa las herramientas del propio \
+         proyecto, no las de otro:",
+        "根据仓库的清单文件检测得出；请使用项目自己的工具，而不是其他项目的工具：",
+    );
     let list: String = lines.iter().map(|line| format!("- {line}\n")).collect();
     format!("{heading}\n{intro}\n{list}\n")
 }

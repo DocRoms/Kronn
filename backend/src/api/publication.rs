@@ -423,27 +423,27 @@ fn failure_reason(lang: RoomLang, code: &str) -> &'static str {
     match code {
         "push_refused" => lang.pick(
             "échec : le dépôt distant a refusé la branche, rien n'a été poussé",
-            "failed: the remote turned the branch down, nothing was pushed",
+            "failed: the remote turned the branch down, nothing was pushed", "falló: el repositorio remoto rechazó la rama, no se envió nada", "失败：远程仓库拒绝了该分支，未推送任何内容",
         ),
         "push_failed" => lang.pick(
             "échec : la branche n'a pas pu être poussée",
-            "failed: the branch could not be pushed",
+            "failed: the branch could not be pushed", "falló: no se pudo enviar la rama", "失败：无法推送该分支",
         ),
         "forge_cli_missing" => lang.pick(
             "branche poussée, mais gh (GitHub) ou glab (GitLab) n'est pas installé : aucune PR ouverte",
-            "branch pushed, but gh (GitHub) or glab (GitLab) is not installed: no PR opened",
+            "branch pushed, but gh (GitHub) or glab (GitLab) is not installed: no PR opened", "rama enviada, pero gh (GitHub) o glab (GitLab) no está instalado: no se abrió ninguna PR", "分支已推送，但未安装 gh（GitHub）或 glab（GitLab）：未创建 PR",
         ),
         "forge_refused" => lang.pick(
             "branche poussée, mais la forge a refusé la PR : vérifiez la connexion du compte et ses droits sur le dépôt",
-            "branch pushed, but the forge refused the PR: check the account's connection and its permissions on the repository",
+            "branch pushed, but the forge refused the PR: check the account's connection and its permissions on the repository", "rama enviada, pero la forja rechazó la PR: comprueba la conexión de la cuenta y sus permisos sobre el repositorio", "分支已推送，但代码托管平台拒绝了该 PR：请检查账号的连接及其在该仓库上的权限",
         ),
         "forge_failed" => lang.pick(
             "branche poussée, mais la PR n'a pas pu être ouverte",
-            "branch pushed, but the PR could not be opened",
+            "branch pushed, but the PR could not be opened", "rama enviada, pero no se pudo abrir la PR", "分支已推送，但无法创建 PR",
         ),
         _ => lang.pick(
             "échec : la publication s'est interrompue",
-            "failed: the publication stopped",
+            "failed: the publication stopped", "falló: la publicación se interrumpió", "失败：发布已中断",
         ),
     }
 }
@@ -455,65 +455,104 @@ fn refusal_reason(lang: RoomLang, code: &str) -> &'static str {
         "unplaced" => lang.pick(
             "le dépôt où le worker a travaillé est introuvable",
             "the repository the worker worked in cannot be found",
+            "no se encuentra el repositorio donde trabajó el worker",
+            "找不到 worker 工作所在的仓库",
         ),
-        "project_missing" => lang.pick("ce projet n'existe plus", "this project no longer exists"),
+        "project_missing" => lang.pick(
+            "ce projet n'existe plus",
+            "this project no longer exists",
+            "este proyecto ya no existe",
+            "此项目已不存在",
+        ),
         "worker_live" => lang.pick(
             "un worker de cette discussion travaille encore dans ce dépôt",
             "a worker of this discussion is still working in this repository",
+            "un worker de esta discusión sigue trabajando en este repositorio",
+            "此讨论的一个 worker 仍在此仓库中工作",
         ),
         "branch_missing" => lang.pick(
             "la branche n'existe plus dans ce dépôt",
             "the branch no longer exists in this repository",
+            "la rama ya no existe en este repositorio",
+            "此仓库中该分支已不存在",
         ),
         "no_default_branch" => lang.pick(
             "aucune branche par défaut n'est trouvée dans ce dépôt",
             "no default branch is found in this repository",
+            "no se encuentra ninguna rama por defecto en este repositorio",
+            "此仓库中找不到默认分支",
         ),
         "default_branch" => lang.pick(
             "c'est la branche par défaut du dépôt",
             "this is the repository's default branch",
+            "es la rama por defecto del repositorio",
+            "这是该仓库的默认分支",
         ),
         "nothing_ahead" => lang.pick(
             "rien de neuf par rapport à la branche par défaut",
             "nothing new compared with the default branch",
+            "nada nuevo respecto a la rama por defecto",
+            "与默认分支相比没有新内容",
         ),
         "branch_moved" => lang.pick(
             "la branche contient des commits qu'aucun worker de cette discussion n'a livrés",
             "the branch holds commits no worker of this discussion delivered",
+            "la rama contiene commits que ningún worker de esta discusión entregó",
+            "该分支包含此讨论中没有任何 worker 交付的提交",
         ),
         "no_origin" => lang.pick(
             "aucune destination Git « origin » pour ce dépôt",
             "this repository has no Git push destination named “origin”",
+            "este repositorio no tiene ningún destino de envío Git llamado « origin »",
+            "此仓库没有名为 “origin” 的 Git 推送目标",
         ),
         "not_listed" => lang.pick(
             "ce dépôt ne figure plus dans la publication, rechargez la carte",
             "this repository is no longer in the publication, reload the card",
+            "este repositorio ya no figura en la publicación, recarga la tarjeta",
+            "此仓库已不在发布列表中，请重新加载卡片",
         ),
         "tip_changed" => lang.pick(
             "la branche a changé depuis la lecture de la carte, rechargez-la",
             "the branch changed since the card was read, reload it",
+            "la rama cambió desde que se leyó la tarjeta, recárgala",
+            "自读取卡片以来该分支已更改，请重新加载卡片",
         ),
-        _ => lang.pick("rien n'a été poussé", "nothing was pushed"),
+        _ => lang.pick(
+            "rien n'a été poussé",
+            "nothing was pushed",
+            "no se envió nada",
+            "未推送任何内容",
+        ),
     }
 }
 
 fn result_line(lang: RoomLang, result: &PublishResult) -> String {
     let detail = result.detail.as_str();
-    let what = match (result.outcome.as_str(), lang) {
-        ("opened", RoomLang::Fr) => format!("PR ouverte vers `{detail}`"),
-        ("opened", RoomLang::En) => format!("PR opened against `{detail}`"),
-        ("already_open", RoomLang::Fr) => format!("PR déjà ouverte vers `{detail}`"),
-        ("already_open", RoomLang::En) => format!("PR already open against `{detail}`"),
-        ("pushed_only", RoomLang::Fr) => {
-            "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur cette forge"
-                .into()
-        }
-        ("pushed_only", RoomLang::En) => {
-            "branch pushed; the forge is neither GitHub nor GitLab, open the PR there".into()
-        }
-        ("refused", _) => format!(
+    let what = match result.outcome.as_str() {
+        "opened" => lang.pick(
+            format!("PR ouverte vers `{detail}`"),
+            format!("PR opened against `{detail}`"),
+            format!("PR abierta hacia `{detail}`"),
+            format!("已针对 `{detail}` 创建 PR"),
+        ),
+        "already_open" => lang.pick(
+            format!("PR déjà ouverte vers `{detail}`"),
+            format!("PR already open against `{detail}`"),
+            format!("PR ya abierta hacia `{detail}`"),
+            format!("针对 `{detail}` 的 PR 已存在"),
+        ),
+        "pushed_only" => lang
+            .pick(
+                "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur cette forge",
+                "branch pushed; the forge is neither GitHub nor GitLab, open the PR there",
+                "rama enviada; la forja no es GitHub ni GitLab, abre la PR en ella",
+                "分支已推送；该代码托管平台既不是 GitHub 也不是 GitLab，请在该平台上创建 PR",
+            )
+            .to_string(),
+        "refused" => format!(
             "{} ({})",
-            lang.pick("non publiée", "not published"),
+            lang.pick("non publiée", "not published", "no publicada", "未发布"),
             refusal_reason(lang, detail)
         ),
         _ => failure_reason(lang, detail).to_string(),
@@ -524,9 +563,14 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
         .map(|url| format!(" — {url}"))
         .unwrap_or_default();
     // A space before the colon is French typography only.
-    let colon = lang.pick(" :", ":");
+    let colon = lang.pick(" :", ":", ":", "：");
     let name = match result.project_name.as_str() {
-        "" => lang.pick("dépôt introuvable", "repository not found"),
+        "" => lang.pick(
+            "dépôt introuvable",
+            "repository not found",
+            "repositorio no encontrado",
+            "找不到仓库",
+        ),
         name => name,
     };
     format!("- **{name}** `{}`{colon} {what}{link}", result.branch)
@@ -538,6 +582,8 @@ fn card_heading(lang: RoomLang) -> &'static str {
     lang.pick(
         "Prêt à publier : une PR par dépôt",
         "Ready to publish: one PR per repository",
+        "Listo para publicar: una PR por repositorio",
+        "准备发布：每个仓库一个 PR",
     )
 }
 

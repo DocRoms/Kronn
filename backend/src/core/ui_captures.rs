@@ -25,6 +25,19 @@ pub fn brief_section(lang: RoomLang) -> &'static str {
          (screen, theme, path) in your delivery `summary` so the principal publishes them on the \
          PR. If you cannot capture a screen, say which and why in `limitations`. No UI change: \
          nothing to capture.\n\n",
+        "## Capturas de UI\n\
+         Si tu cambio modifica lo que se muestra bajo `frontend/` (componentes, CSS, textos \
+         visibles en pantalla), toma capturas antes (rama de destino) / después (tu HEAD) de cada \
+         pantalla modificada, en claro y en oscuro, como describe \
+         `docs/conventions/pull-requests.md`, y nómbralas (pantalla, tema, ruta) en el `summary` \
+         de tu entrega para que el principal las publique en la PR. Si no puedes capturar una \
+         pantalla, di cuál y por qué en `limitations`. Sin cambio de UI: nada que capturar.\n\n",
+        "## UI 截图\n\
+         如果您的改动影响 `frontend/` 下显示的内容（组件、CSS、屏幕上可见的文字），请为每个改动的界面\
+         拍摄改动前（目标分支）/ 改动后（您的 HEAD）的截图，浅色和深色各一套，按 \
+         `docs/conventions/pull-requests.md` 所述，并在交付的 `summary` 中列出它们（界面、主题、路径），\
+         以便主代理将其发布到 PR 上。如果无法截取某个界面，请在 `limitations` 中说明是哪个以及原因。\
+         没有 UI 改动：无需截图。\n\n",
     )
 }
 
@@ -39,6 +52,13 @@ pub fn retake_hint(lang: RoomLang) -> &'static str {
         "\n\n## UI captures\n\
          If a fix changes an already captured `frontend/` screen, retake the affected captures \
          from the new HEAD and name them in the `summary` (`docs/conventions/pull-requests.md`).",
+        "\n\n## Capturas de UI\n\
+         Si una corrección cambia una pantalla de `frontend/` ya capturada, vuelve a tomar las \
+         capturas afectadas desde el nuevo HEAD y nómbralas en el `summary` \
+         (`docs/conventions/pull-requests.md`).",
+        "\n\n## UI 截图\n\
+         如果某个修复改动了 `frontend/` 中已截图的界面，请从新的 HEAD 重新拍摄受影响的截图，\
+         并在 `summary` 中列出它们（`docs/conventions/pull-requests.md`）。",
     )
 }
 
@@ -48,7 +68,7 @@ mod tests {
 
     #[test]
     fn both_texts_name_the_convention_in_each_language() {
-        for lang in [RoomLang::Fr, RoomLang::En] {
+        for lang in [RoomLang::Fr, RoomLang::En, RoomLang::Es, RoomLang::Zh] {
             for text in [brief_section(lang), retake_hint(lang)] {
                 assert!(text.contains("docs/conventions/pull-requests.md"), "{text}");
                 assert!(text.contains("frontend/"), "{text}");

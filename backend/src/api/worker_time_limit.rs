@@ -16,6 +16,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+use crate::core::room_lang::RoomLang;
 use crate::models::{AgentType, WorkerCommitHooks};
 
 /// How long before the limit the first warning (`Near`) is due.
@@ -191,41 +192,71 @@ pub async fn worker_time_limit_notice(
 
 /// KT-2037 — the brief's time budget, in minutes: a launch can wait in the worker
 /// queue, so the end time is read from `task_exec_status`, not printed here.
-pub fn brief_section(limit: Duration, local_agent: bool, spawned_cli: bool, fr: bool) -> String {
+pub fn brief_section(
+    limit: Duration,
+    local_agent: bool,
+    spawned_cli: bool,
+    lang: RoomLang,
+) -> String {
     let budget = minutes(limit);
     // A local agent's limit is a setting of its own: name the field that holds it.
-    let setting = match (local_agent, fr) {
-        (false, true) => "Durée maximale d'une exécution agent",
-        (true, true) => "Durée maximale des agents locaux (Ollama)",
-        (false, false) => "Maximum agent execution duration",
-        (true, false) => "Maximum local-agent duration (Ollama)",
+    let setting = if local_agent {
+        lang.pick(
+            "Durée maximale des agents locaux (Ollama)",
+            "Maximum local-agent duration (Ollama)",
+            "Duración máxima de agentes locales (Ollama)",
+            "本地代理最长执行时间（Ollama）",
+        )
+    } else {
+        lang.pick(
+            "Durée maximale d'une exécution agent",
+            "Maximum agent execution duration",
+            "Duración máxima de una ejecución del agente",
+            "代理单次执行最长时间",
+        )
     };
-    let mut section = if fr {
+    let mut section = lang.pick(
         format!(
             "## Limite de temps\n\
              Ce run peut durer {budget} min, comptées à partir du démarrage de votre processus \
              (Réglages › Agents et modèles › {setting}). Kronn arrête alors le processus, et une commande \
              encore en cours est tuée avec lui."
-        )
-    } else {
+        ),
         format!(
             "## Time limit\n\
              This run may last {budget} min, counted from the start of your process (Config > \
              Server > {setting}). Kronn then stops the process, and a command still running is \
              killed with it."
-        )
-    };
+        ),
+        format!(
+            "## Límite de tiempo\n\
+             Esta ejecución puede durar {budget} min, contados desde el inicio de tu proceso \
+             (Ajustes › Agentes y modelos › {setting}). Entonces Kronn detiene el proceso, y un \
+             comando que siga en curso muere con él."
+        ),
+        format!(
+            "## 时间限制\n\
+             本次运行最长可持续 {budget} 分钟，从您的进程启动时开始计算\
+             （设置 › 代理与模型 › {setting}）。届时 Kronn 会停止该进程，仍在运行的命令也会随之\
+             被终止。"
+        ),
+    );
     // Only a spawned CLI worker has `task_exec_status`.
     if spawned_cli {
-        section.push_str(if fr {
+        section.push_str(lang.pick(
             " `task_exec_status` renvoie `time_limit` avec les minutes restantes et l'heure de \
              fin du run : lisez-le avant toute commande qui peut durer plus de 10 minutes, et ne \
-             lancez jamais une commande qui ne peut pas finir dans le temps restant."
-        } else {
+             lancez jamais une commande qui ne peut pas finir dans le temps restant.",
             " `task_exec_status` returns `time_limit` with the minutes left and the time the run \
              ends: read it before any command that may run longer than 10 minutes, and never \
-             start a command that cannot finish in the time left."
-        });
+             start a command that cannot finish in the time left.",
+            " `task_exec_status` devuelve `time_limit` con los minutos restantes y la hora en que \
+             termina la ejecución: léelo antes de cualquier comando que pueda durar más de 10 \
+             minutos, y nunca lances un comando que no pueda terminar en el tiempo restante.",
+            "`task_exec_status` 会返回 `time_limit`，其中包含剩余分钟数和本次运行的结束时间：\
+             在执行任何可能超过 10 分钟的命令之前请先读取它，并且绝不要启动无法在剩余时间内\
+             完成的命令。",
+        ));
     }
     section.push_str("\n\n");
     section
@@ -740,23 +771,24 @@ pub fn run_budget_minutes(
 
 /// The handoff line that restates the budget: the pinned brief states the one of
 /// the agent the execution was launched with.
-pub fn run_budget_line(conn: &Connection, execution_id: &str, fr: bool) -> Option<String> {
+pub fn run_budget_line(conn: &Connection, execution_id: &str, lang: RoomLang) -> Option<String> {
     let budget = run_budget_minutes(
         conn,
         execution_id,
         crate::core::config::saved_agent_global_timeouts(),
     )?;
-    Some(if fr {
-        format!("**Limite de temps** — ce run peut durer {budget} min.")
-    } else {
-        format!("**Time limit** — this run may last {budget} min.")
-    })
+    Some(lang.pick(
+        format!("**Limite de temps** — ce run peut durer {budget} min."),
+        format!("**Time limit** — this run may last {budget} min."),
+        format!("**Límite de tiempo** — esta ejecución puede durar {budget} min."),
+        format!("**时间限制** — 本次运行最长可持续 {budget} 分钟。"),
+    ))
 }
 
 /// What the resume handoff says about the earlier generations: how long each
 /// ran and what the limit left behind. `None` when no limit ever stopped this
 /// execution.
-pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<String> {
+pub fn handoff_note(conn: &Connection, execution_id: &str, lang: RoomLang) -> Option<String> {
     let mut statement = conn
         .prepare(
             "SELECT changes_json FROM task_execution_events \
@@ -785,79 +817,112 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
             stop["patch"].as_str().is_some(),
             count,
         ) {
-            (Some(commit), _, count) => {
-                if fr {
-                    format!(
+            (Some(commit), _, count) => lang.pick(
+                format!(
                     "ses {count} fichier(s) non commités ont été sauvegardés dans le commit \
                      WIP `{commit}` de la branche de la tâche (message « {CHECKPOINT_SUBJECT_PREFIX} »)"
-                )
-                } else {
-                    format!(
-                        "its {count} uncommitted file(s) were saved in WIP commit `{commit}` on \
+                ),
+                format!(
+                    "its {count} uncommitted file(s) were saved in WIP commit `{commit}` on \
                      the task branch (message \"{CHECKPOINT_SUBJECT_PREFIX}\")"
-                    )
-                }
-            }
-            (None, true, count) => {
-                if fr {
-                    format!(
-                        "aucun commit n'a pu être fait ; {count} fichier(s) non commités sont \
+                ),
+                format!(
+                    "sus {count} archivo(s) sin commit se guardaron en el commit WIP `{commit}` \
+                     de la rama de la tarea (mensaje «{CHECKPOINT_SUBJECT_PREFIX}»)"
+                ),
+                format!(
+                    "其 {count} 个未提交的文件已保存到任务分支上的 WIP 提交 `{commit}` 中\
+                     （提交信息为“{CHECKPOINT_SUBJECT_PREFIX}”）"
+                ),
+            ),
+            (None, true, count) => lang.pick(
+                format!(
+                    "aucun commit n'a pu être fait ; {count} fichier(s) non commités sont \
                      restés dans le worktree et un patch est conservé dans les preuves de \
                      l'exécution (événement `{TIME_LIMIT_EVENT}`)"
-                    )
-                } else {
-                    format!(
-                        "no commit could be made; {count} uncommitted file(s) stayed in the \
+                ),
+                format!(
+                    "no commit could be made; {count} uncommitted file(s) stayed in the \
                      worktree and a patch is kept in the execution evidence (`{TIME_LIMIT_EVENT}` \
                      event)"
-                    )
-                }
-            }
-            (None, false, 0) if no_worktree_stop(stop) => {
-                if fr {
-                    "ce worker n'avait pas de worktree géré".to_string()
-                } else {
-                    "this worker had no managed worktree".to_string()
-                }
-            }
-            (None, false, 0) if unread_stop(stop) => {
-                if fr {
-                    "le worktree n'a pas pu être inspecté".to_string()
-                } else {
-                    "the worktree could not be inspected".to_string()
-                }
-            }
-            (None, false, 0) => {
-                if fr {
-                    "le worktree était propre".to_string()
-                } else {
-                    "the worktree was clean".to_string()
-                }
-            }
-            (None, false, count) => {
-                if fr {
-                    format!("{count} fichier(s) non commités sont restés dans le worktree")
-                } else {
-                    format!("{count} uncommitted file(s) stayed in the worktree")
-                }
-            }
+                ),
+                format!(
+                    "no se pudo hacer ningún commit; {count} archivo(s) sin commit se quedaron \
+                     en el worktree y se conserva un parche en las evidencias de la ejecución \
+                     (evento `{TIME_LIMIT_EVENT}`)"
+                ),
+                format!(
+                    "未能创建提交；{count} 个未提交的文件留在了工作树中，执行证据中保留了一个补丁\
+                     （事件 `{TIME_LIMIT_EVENT}`）"
+                ),
+            ),
+            (None, false, 0) if no_worktree_stop(stop) => lang
+                .pick(
+                    "ce worker n'avait pas de worktree géré",
+                    "this worker had no managed worktree",
+                    "este worker no tenía un worktree gestionado",
+                    "此 worker 没有受管理的工作树",
+                )
+                .to_string(),
+            (None, false, 0) if unread_stop(stop) => lang
+                .pick(
+                    "le worktree n'a pas pu être inspecté",
+                    "the worktree could not be inspected",
+                    "no se pudo inspeccionar el worktree",
+                    "无法检查工作树",
+                )
+                .to_string(),
+            (None, false, 0) => lang
+                .pick(
+                    "le worktree était propre",
+                    "the worktree was clean",
+                    "el worktree estaba limpio",
+                    "工作树是干净的",
+                )
+                .to_string(),
+            (None, false, count) => lang.pick(
+                format!("{count} fichier(s) non commités sont restés dans le worktree"),
+                format!("{count} uncommitted file(s) stayed in the worktree"),
+                format!("{count} archivo(s) sin commit se quedaron en el worktree"),
+                format!("{count} 个未提交的文件留在了工作树中"),
+            ),
         };
-        lines.push(match (StopKind::read(stop), fr) {
-            (StopKind::TimeLimit, true) => format!(
-                "- génération {generation} : {elapsed} min sur {limit} min de limite, arrêtée par \
-                 la limite ; {outcome}."
+        lines.push(match StopKind::read(stop) {
+            StopKind::TimeLimit => lang.pick(
+                format!(
+                    "- génération {generation} : {elapsed} min sur {limit} min de limite, arrêtée par \
+                     la limite ; {outcome}."
+                ),
+                format!(
+                    "- generation {generation}: {elapsed} min of the {limit}-min limit, stopped by \
+                     the limit; {outcome}."
+                ),
+                format!(
+                    "- generación {generation}: {elapsed} min de un límite de {limit} min, detenida \
+                     por el límite; {outcome}."
+                ),
+                format!(
+                    "- 第 {generation} 轮：已运行 {elapsed} 分钟（限制为 {limit} 分钟），因达到限制而被\
+                     停止；{outcome}。"
+                ),
             ),
-            (StopKind::TimeLimit, false) => format!(
-                "- generation {generation}: {elapsed} min of the {limit}-min limit, stopped by \
-                 the limit; {outcome}."
-            ),
-            (StopKind::Inactivity, true) => format!(
-                "- génération {generation} : arrêtée après {limit} min sans sortie, au bout de \
-                 {elapsed} min ; {outcome}."
-            ),
-            (StopKind::Inactivity, false) => format!(
-                "- generation {generation}: stopped after {limit} min without output, {elapsed} \
-                 min into the run; {outcome}."
+            StopKind::Inactivity => lang.pick(
+                format!(
+                    "- génération {generation} : arrêtée après {limit} min sans sortie, au bout de \
+                     {elapsed} min ; {outcome}."
+                ),
+                format!(
+                    "- generation {generation}: stopped after {limit} min without output, {elapsed} \
+                     min into the run; {outcome}."
+                ),
+                format!(
+                    "- generación {generation}: detenida tras {limit} min sin salida, a los \
+                     {elapsed} min de ejecución; {outcome}."
+                ),
+                format!(
+                    "- 第 {generation} 轮：连续 {limit} 分钟没有输出后被停止，此时已运行 {elapsed} \
+                     分钟；{outcome}。"
+                ),
             ),
         });
     }
@@ -868,18 +933,28 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
         crate::core::config::saved_agent_global_timeouts(),
     );
     // No budget is stated to a worker Kronn does not stop (a joined CLI).
-    let advice = match (budget, fr) {
-        (Some(budget), true) => format!("Ce run peut durer {budget} min : ne relancez pas"),
-        (Some(budget), false) => format!("This run may last {budget} min: do not start again"),
-        (None, true) => "Ne relancez pas".to_string(),
-        (None, false) => "Do not start again".to_string(),
+    let advice = match budget {
+        Some(budget) => lang.pick(
+            format!("Ce run peut durer {budget} min : ne relancez pas"),
+            format!("This run may last {budget} min: do not start again"),
+            format!("Esta ejecución puede durar {budget} min: no vuelvas a lanzar"),
+            format!("本次运行最长可持续 {budget} 分钟：不要再次启动"),
+        ),
+        None => lang
+            .pick(
+                "Ne relancez pas",
+                "Do not start again",
+                "No vuelvas a lanzar",
+                "不要再次启动",
+            )
+            .to_string(),
     };
     // KT-2107 — a generation stopped for lack of output did not reach any limit.
     if stops
         .iter()
         .any(|stop| StopKind::read(stop) == StopKind::Inactivity)
     {
-        return Some(if fr {
+        return Some(lang.pick(
             format!(
                 "**Arrêts par Kronn** — les générations précédentes ont été arrêtées par Kronn \
                  :\n{list}\n\
@@ -887,18 +962,31 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
                  réécrire l'historique, commitez avec l'outil de commit déclaré et livrez avec \
                  `task_exec_deliver`. {advice} la commande qui tournait, ou restait muette, quand \
                  une génération a été arrêtée ; lancez seulement les tests ciblés, puis livrez."
-            )
-        } else {
+            ),
             format!(
                 "**Stopped by Kronn** — earlier generations were stopped by Kronn:\n{list}\n\
                  Review that work (`git show` of the WIP commit, or `git diff`), carry on without \
                  rewriting history, commit with the declared commit tool and deliver with \
                  `task_exec_deliver`. {advice} the command that was running, or silent, when a \
                  generation was stopped; run the targeted tests only, then deliver."
-            )
-        });
+            ),
+            format!(
+                "**Detenciones por Kronn** — Kronn detuvo las generaciones anteriores:\n{list}\n\
+                 Revisa ese trabajo (`git show` del commit WIP, o `git diff`), continúalo sin \
+                 reescribir el historial, haz commit con la herramienta de commit declarada y \
+                 entrega con `task_exec_deliver`. {advice} el comando que se estaba ejecutando, o \
+                 que se quedó en silencio, cuando se detuvo una generación; ejecuta solo las \
+                 pruebas específicas y luego entrega."
+            ),
+            format!(
+                "**被 Kronn 停止** — 之前的几轮运行被 Kronn 停止：\n{list}\n\
+                 请检查这些工作（WIP 提交的 `git show`，或 `git diff`），在不改写历史的前提下继续，\
+                 用声明的提交工具提交，并通过 `task_exec_deliver` 交付。{advice}某一轮被停止时\
+                 正在运行或一直没有输出的命令；只运行有针对性的测试，然后交付。"
+            ),
+        ));
     }
-    Some(if fr {
+    Some(lang.pick(
         format!(
             "**Limite de temps** — les générations précédentes ont été arrêtées par la limite \
              d'exécution :\n{list}\n\
@@ -907,8 +995,7 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
              `task_exec_deliver` bien avant la limite. {advice} la commande longue qui \
              tournait quand une génération a été arrêtée par la limite ; lancez seulement les \
              tests ciblés, puis livrez."
-        )
-    } else {
+        ),
         format!(
             "**Time limit** — earlier generations were stopped by the execution limit:\n{list}\n\
              Review that work (`git show` of the WIP commit, or `git diff`), carry on without \
@@ -916,8 +1003,23 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
              `task_exec_deliver` well before the limit. {advice} the long command that was \
              running when a generation was stopped by the limit; run the targeted tests only, \
              then deliver."
-        )
-    })
+        ),
+        format!(
+            "**Límite de tiempo** — el límite de ejecución detuvo las generaciones anteriores:\
+             \n{list}\n\
+             Revisa ese trabajo (`git show` del commit WIP, o `git diff`), continúalo sin \
+             reescribir el historial, haz commit con la herramienta de commit declarada y entrega \
+             con `task_exec_deliver` mucho antes del límite. {advice} el comando largo que se \
+             estaba ejecutando cuando el límite detuvo una generación; ejecuta solo las pruebas \
+             específicas y luego entrega."
+        ),
+        format!(
+            "**时间限制** — 之前的几轮运行被执行时间限制停止：\n{list}\n\
+             请检查这些工作（WIP 提交的 `git show`，或 `git diff`），在不改写历史的前提下继续，\
+             用声明的提交工具提交，并在达到限制之前尽早通过 `task_exec_deliver` 交付。{advice}\
+             某一轮因达到限制被停止时正在运行的长命令；只运行有针对性的测试，然后交付。"
+        ),
+    ))
 }
 
 #[cfg(test)]
