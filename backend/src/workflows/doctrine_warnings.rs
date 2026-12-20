@@ -1,7 +1,8 @@
 //! KT-1216 — advisory signs that a workflow drifts from the authoring doctrine
 //! (`workflows/authoring_doctrine.md`): a script copied into several Exec
-//! steps, and an Exec that reaches with `gh`/`curl` a service Kronn already has
-//! a configured plugin for. They ride in `kronn_readiness.warnings`; they never
+//! steps, an Exec that reaches with `gh`/`curl` a service Kronn already has
+//! a configured plugin for, and an `on_result` rule naming a signal its step
+//! never emits (KT-2482). They ride in `kronn_readiness.warnings`; they never
 //! block a run and never change `ready`.
 use std::collections::BTreeMap;
 
@@ -55,7 +56,79 @@ pub fn warnings(wf: &Workflow, apis: &[ConfiguredApi]) -> Vec<WorkflowWarning> {
         .collect();
     let mut found = duplicated_scripts(wf, &execs);
     found.extend(plugin_bypasses(wf, &execs, apis));
+    found.extend(unreachable_signals(wf));
     found
+}
+
+/// KT-2482 — whether `step` can end its output with `[SIGNAL: <signal>]`, the
+/// only line an `on_result` rule matches; `None` for a step type whose signals
+/// are not a closed set (an Agent writes the ones its prompt asks for).
+pub fn can_emit(step: &WorkflowStep, signal: &str) -> Option<bool> {
+    match step.step_type {
+        // exec_step.rs: the envelope, then `OK|ERROR` and `exit_<code>|killed`.
+        StepType::Exec => Some(
+            matches!(signal, "OK" | "ERROR" | "killed")
+                || signal.strip_prefix("exit_").is_some_and(|code| {
+                    let digits = code.strip_prefix('-').unwrap_or(code);
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                }),
+        ),
+        // sub_workflow_step.rs: `finish_child`, and `aggregate_foreach` plus SKIPPED.
+        StepType::SubWorkflow => {
+            let foreach = step
+                .sub_workflow_foreach_file
+                .as_deref()
+                .is_some_and(|file| !file.trim().is_empty());
+            Some(match signal {
+                "OK" | "SUBWF_FAILED" => true,
+                "PARTIAL" | "SKIPPED" => foreach,
+                _ => false,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn unreachable_signals(wf: &Workflow) -> Vec<WorkflowWarning> {
+    wf.steps
+        .iter()
+        .chain(wf.on_failure.iter())
+        .filter_map(|step| {
+            let dead: Vec<String> = step
+                .on_result
+                .iter()
+                .filter(|rule| !rule.contains.is_empty())
+                .filter(|rule| can_emit(step, &rule.contains) == Some(false))
+                .map(|rule| format!("`{}`", rule.contains))
+                .collect();
+            if dead.is_empty() {
+                return None;
+            }
+            let emitted = match step.step_type {
+                StepType::Exec => "OK, ERROR, exit_<code>, killed",
+                _ if can_emit(step, "PARTIAL") == Some(true) => {
+                    "OK, PARTIAL, SUBWF_FAILED, SKIPPED"
+                }
+                _ => "OK, SUBWF_FAILED",
+            };
+            Some(warning(
+                wf,
+                vec![step.name.clone()],
+                WorkflowWarningKind::UnreachableSignal,
+                format!(
+                    "Step `{}` branches on {}, which a {} step never emits: the rule never \
+                     fires. It emits {emitted}.",
+                    step.name,
+                    dead.join(", "),
+                    step.step_type.name()
+                ),
+                "Branch on a signal the step emits: `on_result.contains` matches only a \
+                 trailing `[SIGNAL: <value>]` line. A `[SIGNAL: …]` an Exec script prints stays \
+                 inside the step's JSON envelope: exit with a dedicated code instead and branch \
+                 on `exit_<code>`.",
+            ))
+        })
+        .collect()
 }
 
 fn warning(
