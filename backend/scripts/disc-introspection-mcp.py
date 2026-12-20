@@ -10612,7 +10612,13 @@ TOOL_MANUALS = {
         "with `error_code: execution_escalated`, whose `error_params.next_tool` names the "
         "call that works: `task_exec_reassign` (the same worker keeps its worktree), or "
         "`task_exec_cancel` when the escalation parks a checkpoint to repair (a missing "
-        "worktree or room). `task_exec_status` gives the same call as `next_action.tool`."
+        "worktree or room). `task_exec_status` gives the same call as `next_action.tool`.\n\n"
+        "**A repeated environment refusal.** When the environment refuses the same validation "
+        "twice in a row on one candidate (same command, same cause), Kronn posts one card to "
+        "the human and refuses every other attempt, yours and a restart's, with `error_code: "
+        "environment_arbitration_pending` (`error_params.key` names the card) until it is "
+        "answered. « Environment repaired: relaunch » reruns the validations on the same "
+        "candidate, and the integration lands if they pass."
     ),
     "task_exec_reassign": (
         "Principal-only, and ONE change per call: pass a `worker`, `validations` or "

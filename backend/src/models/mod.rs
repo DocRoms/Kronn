@@ -372,6 +372,10 @@ pub enum ApiErrorCode {
     /// (`task_exec_reassign`, or `task_exec_cancel` when a checkpoint must be
     /// repaired first) and `recovery_action` the escalation's decision.
     ExecutionEscalated,
+    /// KT-1485 — an attempt while the card Kronn posted for the same
+    /// environment refusal twice on one candidate waits for its human;
+    /// `error_params.key` names the card.
+    EnvironmentArbitrationPending,
 }
 
 impl ApiErrorCode {
@@ -466,6 +470,7 @@ impl ApiErrorCode {
             ApiErrorCode::ApprovalStepAmbiguous => "approval_step_ambiguous",
             ApiErrorCode::ApprovalNeedsEditor => "approval_needs_editor",
             ApiErrorCode::ExecutionEscalated => "execution_escalated",
+            ApiErrorCode::EnvironmentArbitrationPending => "environment_arbitration_pending",
         }
     }
 }

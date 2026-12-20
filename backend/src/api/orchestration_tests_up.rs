@@ -43514,6 +43514,204 @@ async fn a_surviving_worker_process_holds_a_recovered_apply() {
     assert_eq!(git_rev(repo.path(), "review-target"), sha);
 }
 
+// ── KT-1485 — a repeated environment refusal waits for one human arbitration ──
+
+/// The environment repeat cards posted in `parent`, with their question ids.
+async fn kt1485_cards(db: &Database, parent: &str) -> Vec<(String, String)> {
+    let parent = parent.to_string();
+    db.with_conn(move |conn| {
+        let mut statement = conn.prepare(
+            "SELECT id, source_message_id FROM discussion_questions \
+             WHERE discussion_id = ?1 AND substr(source_message_id, 1, length(?2)) = ?2 \
+             ORDER BY created_at",
+        )?;
+        let rows = statement
+            .query_map(
+                rusqlite::params![parent, crate::db::orchestration::ENVIRONMENT_REPEAT_PREFIX],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-1485 — the same environment refusal twice on one candidate stops the
+/// attempts: one card, and no third run until a human answers it. Answered
+/// « environment repaired, relaunch » once it is, the integration lands.
+#[tokio::test]
+async fn a_repeated_environment_refusal_waits_for_one_card_then_lands_on_its_relaunch() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let repaired = control.path().join("repaired");
+    let gate = scripted_validation(
+        control.path(),
+        &[
+            "import os, sys",
+            &format!("if os.path.exists({:?}):", repaired.to_str().unwrap()),
+            "    print('test result: ok')",
+            "    sys.exit(0)",
+            "print('sh: composer: command not found')",
+            "sys.exit(127)",
+        ],
+    );
+    let (parent, _child, exec_id, first) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![gate]).await;
+    assert!(
+        matches!(first, IntegrationOutcome::Refused { .. }),
+        "{first:?}"
+    );
+    assert!(
+        kt1485_cards(&db, &parent).await.is_empty(),
+        "one refusal asks nobody"
+    );
+
+    // Resumed with nothing repaired: the same refusal, now arbitrated.
+    let Json(_second) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert_eq!(kt2239_runs(&db, &exec_id).await.len(), 2);
+    let cards = kt1485_cards(&db, &parent).await;
+    assert_eq!(cards.len(), 1, "{cards:?}");
+
+    // No third run while the card waits, from the principal or a restart.
+    let Json(third) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert_eq!(
+        third.error_code.as_deref(),
+        Some("environment_arbitration_pending"),
+        "{:?}",
+        third.error
+    );
+    assert!(third.error_params.contains_key("key"));
+    let report = resume_deferred_at_boot(
+        recovery_test_state(&db),
+        vec![exec_id.clone()],
+        vec![AgentType::ClaudeCode],
+    )
+    .await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        report.resumed_or_parked, 0,
+        "a restart reruns nothing either"
+    );
+    assert_eq!(
+        kt2239_runs(&db, &exec_id).await.len(),
+        2,
+        "no run while the card waits"
+    );
+    // The card holds the candidate refused twice only, never a later one.
+    let id = exec_id.clone();
+    let later = db
+        .with_conn(move |conn| {
+            let sha: Option<String> = conn.query_row(
+                "SELECT candidate_merge_sha FROM task_executions WHERE id = ?1",
+                [&id],
+                |row| row.get(0),
+            )?;
+            conn.execute(
+                "UPDATE task_executions SET candidate_merge_sha = 'a-later-candidate' WHERE id = ?1",
+                [&id],
+            )?;
+            let held = crate::db::orchestration::pending_environment_arbitration(conn, &id)?;
+            conn.execute(
+                "UPDATE task_executions SET candidate_merge_sha = ?2 WHERE id = ?1",
+                rusqlite::params![id, sha],
+            )?;
+            Ok(held)
+        })
+        .await
+        .unwrap();
+    assert_eq!(later, None);
+
+    // A « hold » answer relaunches nothing; « relaunch » does, on Kronn's card only.
+    let source = cards[0].1.clone();
+    let relaunched = db
+        .with_conn(move |conn| {
+            Ok((
+                crate::db::orchestration::environment_relaunch_of(conn, &source, &["hold".into()])?,
+                crate::db::orchestration::environment_relaunch_of(
+                    conn,
+                    &source,
+                    &[crate::db::orchestration::ENVIRONMENT_RELAUNCH.into()],
+                )?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(relaunched, (None, Some(exec_id.clone())));
+
+    // The human repaired the environment, then answered: the gate passes and lands.
+    std::fs::write(&repaired, "").unwrap();
+    let (room, question) = (parent.clone(), cards[0].0.clone());
+    db.with_conn(move |conn| {
+        crate::db::discussion_questions::answer(
+            conn,
+            &room,
+            &question,
+            &crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                selected_option_ids: vec![crate::db::orchestration::ENVIRONMENT_RELAUNCH.into()],
+                item_answers: vec![],
+                text: None,
+                idempotency_key: "kt1485-relaunch".into(),
+            },
+            "Romu",
+            None,
+        )
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let Json(landed) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert!(landed.success, "{:?}", landed.error);
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Done
+    );
+}
+
+/// KT-1485 — two different environment causes, or one cause on two candidates,
+/// are no repeat: each is held for the principal without a card.
+#[tokio::test]
+async fn an_environment_refusal_that_changed_is_no_repeat() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let second = control.path().join("second");
+    let gate = scripted_validation(
+        control.path(),
+        &[
+            "import os, sys",
+            &format!("if os.path.exists({:?}):", second.to_str().unwrap()),
+            "    print('curl: (6) Could not resolve host: registry.example.com')",
+            "    sys.exit(6)",
+            "print('sh: composer: command not found')",
+            "sys.exit(127)",
+        ],
+    );
+    let (parent, _child, exec_id, _first) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![gate]).await;
+    std::fs::write(&second, "").unwrap();
+    let Json(_again) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert_eq!(kt2239_runs(&db, &exec_id).await.len(), 2);
+    assert!(kt1485_cards(&db, &parent).await.is_empty());
+    let Json(third) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert_ne!(
+        third.error_code.as_deref(),
+        Some("environment_arbitration_pending")
+    );
+    assert_eq!(
+        kt2239_runs(&db, &exec_id).await.len(),
+        3,
+        "the principal may retry"
+    );
+}
+
 // ── KT-2239 — a validation stopped by its time limit waits for the principal ──
 
 /// The limit of a kt2239 run that hangs, the only run a test expects cut. A loaded host can

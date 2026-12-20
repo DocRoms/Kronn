@@ -732,13 +732,27 @@ pub async fn resume_deferred_at_boot(
                     })
                     .await
             };
+        // KT-1485 — a repeated environment refusal waits for its card.
+        let human_held = match human_held {
+            Ok(false) => {
+                let id = id.clone();
+                state
+                    .db
+                    .with_read_conn(move |conn| {
+                        crate::db::orchestration::pending_environment_arbitration(conn, &id)
+                    })
+                    .await
+                    .map(|key| key.is_some())
+            }
+            held => held,
+        };
         // A hold that cannot be read is not known to be released: the long gate
         // is never rerun on a read error.
         match human_held {
             Ok(false) => {}
             Ok(true) => {
                 report.skipped += 1;
-                tracing::info!(execution_id = %id, "deferred boot resume skipped: a validation timeout hold waits for its principal");
+                tracing::info!(execution_id = %id, "deferred boot resume skipped: a validation timeout hold or an environment card waits for a human");
                 continue;
             }
             Err(error) => {
@@ -6435,6 +6449,15 @@ async fn validate_and_apply(
                 let outcome = hold_integration(db, exec_id, generic, reason, &cause.fix).await;
                 if cause.docker_elevation && outcome.is_ok() {
                     post_docker_elevation(db, exec_id).await;
+                } else if outcome.is_ok() {
+                    arbitrate_repeated_environment_refusal(
+                        db,
+                        exec_id,
+                        &candidate.merge_sha,
+                        &failure.command,
+                        &cause.fix,
+                    )
+                    .await;
                 }
                 return outcome;
             }
@@ -10755,6 +10778,80 @@ fn lane_environment_cause(
         fix: fix.to_string(),
         docker_elevation: false,
     })
+}
+
+/// KT-1485 — the same environment refusal twice in a row on one candidate:
+/// rerunning it a third time proves nothing, so a human arbitrates first. Best
+/// effort: the hold already names the fix.
+async fn arbitrate_repeated_environment_refusal(
+    db: &Database,
+    exec_id: &str,
+    candidate: &str,
+    command: &str,
+    cause: &str,
+) {
+    let (id, candidate, command, cause) = (
+        exec_id.to_string(),
+        candidate.to_string(),
+        command.to_string(),
+        cause.to_string(),
+    );
+    if let Err(error) = db
+        .with_conn(move |conn| {
+            let repeated = crate::db::orchestration::record_environment_refusal(
+                conn,
+                &id,
+                &candidate,
+                &command,
+                &cause,
+                &backend_actor(),
+            )?;
+            if repeated {
+                crate::db::orchestration::post_environment_repeat_card(
+                    conn, &id, &command, &cause,
+                )?;
+            }
+            Ok(())
+        })
+        .await
+    {
+        tracing::warn!(execution_id = %exec_id, %error, "repeated environment refusal not arbitrated");
+    }
+}
+
+/// KT-1485 — the refusal of any attempt while the environment repeat card of
+/// `exec_id` waits for its human.
+async fn environment_arbitration_refusal(
+    db: &Database,
+    exec_id: &str,
+) -> Option<ApiResponse<ExecutionRecoveryView>> {
+    let id = exec_id.to_string();
+    let key = match db
+        .with_read_conn(move |conn| {
+            crate::db::orchestration::pending_environment_arbitration(conn, &id)
+        })
+        .await
+    {
+        Ok(key) => key?,
+        Err(error) => {
+            return Some(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                error.to_string(),
+            ))
+        }
+    };
+    let params = [("key".to_string(), key.clone())];
+    Some(
+        ApiResponse::err_coded(
+            ApiErrorCode::EnvironmentArbitrationPending,
+            format!(
+                "the environment refused the same validation twice on this candidate: its card \
+                 `{key}` waits for a human, who repairs the environment and relaunches it from \
+                 there; no other attempt is made before"
+            ),
+        )
+        .with_error_params(params.into_iter().collect()),
+    )
 }
 
 /// Ask the human, on a card Kronn posts, to open Docker to the validations of
@@ -21276,6 +21373,9 @@ pub async fn resume_claimed_execution(
         let mut snapshot = snapshot;
         snapshot.outcome = Some("already resumed: Done".to_string());
         return Json(ApiResponse::ok(snapshot));
+    }
+    if let Some(refusal) = environment_arbitration_refusal(&state.db, &exec_id).await {
+        return Json(refusal);
     }
     if snapshot.execution.status == TaskExecutionStatus::Interrupted
         && snapshot.execution.interrupted_from_status == Some(TaskExecutionStatus::Blocked)
