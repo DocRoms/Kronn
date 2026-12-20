@@ -3536,7 +3536,11 @@ pub async fn approve_lines(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::<Vec<Workflow>>::err(AGENT_APPROVE_REFUSAL)).into_response();
+        return Json(ApiResponse::<Vec<Workflow>>::err_coded(
+            ApiErrorCode::Validation,
+            AGENT_APPROVE_REFUSAL,
+        ))
+        .into_response();
     }
     if let Err(why) = check_approval_request(&req) {
         return Json(ApiResponse::<Vec<Workflow>>::err_coded(
@@ -3565,8 +3569,11 @@ pub async fn approve_lines(
         Ok(Ok(())) => {}
         Ok(Err(refusal)) => return Json(refusal.answer()).into_response(),
         Err(e) => {
-            return Json(ApiResponse::<Vec<Workflow>>::err(format!("DB error: {e}")))
-                .into_response()
+            return Json(ApiResponse::<Vec<Workflow>>::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {e}"),
+            ))
+            .into_response()
         }
     }
     if let Err(refused) = strong.require_code(&state, &approval_selection(&req)).await {
@@ -3801,7 +3808,7 @@ async fn approve_shown_lines(
         .await;
     let read = match read {
         Ok(read) => read,
-        Err(e) => return ApiResponse::err(format!("DB error: {e}")),
+        Err(e) => return ApiResponse::err_coded(ApiErrorCode::Internal, format!("DB error: {e}")),
     };
     let mut stored = std::collections::HashMap::new();
     let mut revisions = Vec::with_capacity(order.len());
@@ -3833,7 +3840,7 @@ async fn approve_shown_lines(
         let mut request: UpdateWorkflowRequest = match serde_json::from_value(serde_json::json!({}))
         {
             Ok(request) => request,
-            Err(e) => return ApiResponse::err(e.to_string()),
+            Err(e) => return ApiResponse::err_coded(ApiErrorCode::Internal, e.to_string()),
         };
         if ticked.iter().any(|(on_failure, _)| !on_failure) {
             request.steps = Some(tick(&workflow.steps, false));
@@ -3862,12 +3869,17 @@ async fn approve_shown_lines(
             }
             Err(refused) => {
                 // The code and its values stay: the interface words the refusal.
-                let mut answer = ApiResponse::err(format!(
-                    "Nothing was approved or enabled: workflow {id}: {}",
-                    refused.error.unwrap_or_default()
-                ))
+                let mut answer = ApiResponse::err_coded(
+                    ApiErrorCode::Validation,
+                    format!(
+                        "Nothing was approved or enabled: workflow {id}: {}",
+                        refused.error.unwrap_or_default()
+                    ),
+                )
                 .with_error_subject(id);
-                answer.error_code = refused.error_code;
+                if refused.error_code.is_some() {
+                    answer.error_code = refused.error_code;
+                }
                 answer.error_params = refused.error_params;
                 return answer;
             }
@@ -3914,7 +3926,7 @@ async fn approve_shown_lines(
             ApiResponse::ok(written)
         }
         Ok(None) => approval_list_changed(),
-        Err(e) => ApiResponse::err(format!("DB error: {e}")),
+        Err(e) => ApiResponse::err_coded(ApiErrorCode::Internal, format!("DB error: {e}")),
     }
 }
 

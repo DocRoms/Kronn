@@ -1027,13 +1027,10 @@ export type ApproveProjectRepositoryResourceRequest = { kind: ProjectRepositoryR
 
 /**
  * `POST /api/workflows/approve-lines` body (KT-2152): the exact lines the
- * review showed, approved with one strong confirmation, then `ids` enabled.
+ * review showed, approved with one strong confirmation, then `ids` enabled
+ * once the lines are approved, a sub-workflow before its parent.
  */
-export type ApproveWorkflowLinesRequest = { lines: Array<ShownApprovalLine>, 
-/**
- * Enabled once the lines are approved; a sub-workflow before its parent.
- */
-ids: Array<string>, };
+export type ApproveWorkflowLinesRequest = { lines: Array<ShownApprovalLine>, ids?: Array<string>, };
 
 export type ArtifactBundle = { kind: string, version: number, exported_at: string, artifact: ArtifactBundlePage, referenced_artifacts: Array<ArtifactBundlePage>, referenced_workflows: Array<Workflow>, referenced_quick_prompts: Array<QuickPrompt>, referenced_quick_apis: Array<QuickApi>, referenced_quick_execs: Array<QuickExec>,
 /**
