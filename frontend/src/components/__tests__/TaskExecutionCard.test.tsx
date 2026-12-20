@@ -434,7 +434,7 @@ describe('TaskExecutionCard', () => {
     }
   });
 
-  it('names recompiled dependencies only when there were some (KT-1727)', () => {
+  it('says how many dependencies cargo compiled or checked, zero included, and infers nothing (KT-1727)', () => {
     const line = (dependencies_compiled: number) => {
       const { unmount } = wrap(
         <TaskExecutionCard
@@ -450,12 +450,14 @@ describe('TaskExecutionCard', () => {
       unmount();
       return text;
     };
-    const warm = line(0);
-    expect(warm).toContain('3.2 s');
-    expect(warm).not.toContain(' · ');
-    const stale = line(7);
-    expect(stale).toContain(' · ');
-    expect(stale).toContain('7');
+    for (const count of [0, 7]) {
+      const text = line(count);
+      expect(text).toContain('3.2 s');
+      expect(text).toContain(' · ');
+      expect(text).toMatch(new RegExp(`(^|\\D)${count}(\\D|$)`));
+      // An observation, not a verdict on the target.
+      expect(text).not.toMatch(/stale|périmé|obsoleto|过期/);
+    }
   });
 
   it('shows no build-time line when nothing was measured (KT-1727)', () => {

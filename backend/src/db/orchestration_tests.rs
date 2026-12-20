@@ -8713,8 +8713,13 @@ fn kt1727_validation_phases_and_the_gate_wait_reach_the_execution_status() {
     assert!(
         line.ends_with(
             "; validations: build 1 min 10 s, tests 29.6 s, \
-             3 local + 3 dependency crates compiled (stale target)"
+             3 dependencies compiled or checked (3 local crates)"
         ),
         "{line}"
     );
+
+    // An odd wait saturates the sum instead of failing the status.
+    record_lane_warm_start(&conn, &id, &gate_waited(u64::MAX), &backend_actor()).unwrap();
+    assert_eq!(lane_gate_wait_ms(&conn, &id).unwrap(), Some(u64::MAX));
+    assert!(execution_detail(&conn, &id).is_ok());
 }

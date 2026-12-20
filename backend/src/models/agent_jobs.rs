@@ -66,7 +66,8 @@ pub struct QuickExecResult {
     /// drawn from a partial log is not evidence of no failures.
     pub findings_complete: bool,
     /// KT-1727 — the compile and test phases cargo printed; absent when it
-    /// printed none (another tool, a quiet or JSON-only run).
+    /// printed none (another tool, a quiet or JSON-only run) or when the output
+    /// is not whole (a cut stream, a timed-out or cancelled run).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub build: Option<BuildMeasure>,
@@ -74,7 +75,7 @@ pub struct QuickExecResult {
 
 /// KT-1727 — where a cargo command's time went, read from the lines cargo and
 /// the test runners print. Cargo prints nothing for a fresh package, so the
-/// counts are the packages it had to compile.
+/// counts are the packages it had to compile or check.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct BuildMeasure {
@@ -86,29 +87,28 @@ pub struct BuildMeasure {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub test_ms: Option<u64>,
-    /// Packages compiled from a local path: the workspace and path dependencies.
+    /// Packages from a local path (the workspace, path dependencies) that
+    /// cargo compiled or checked.
     pub local_crates_compiled: u32,
-    /// Packages compiled from a registry or git. A target warm for this
-    /// command compiles none: any is a stale, cold or unreused target.
+    /// Packages from a registry or git that cargo compiled or checked.
     pub dependencies_compiled: u32,
 }
 
 impl BuildMeasure {
-    /// The dependencies were rebuilt: the target lacked what this command needs.
-    pub fn stale_target(&self) -> bool {
-        self.dependencies_compiled > 0
-    }
-
-    /// `other` added to this one: phases and counts summed.
+    /// `other` added to this one: phases and counts summed, saturating.
     pub fn add(&mut self, other: &BuildMeasure) {
         let sum = |a: Option<u64>, b: Option<u64>| match (a, b) {
             (None, None) => None,
-            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+            (a, b) => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
         };
         self.build_ms = sum(self.build_ms, other.build_ms);
         self.test_ms = sum(self.test_ms, other.test_ms);
-        self.local_crates_compiled += other.local_crates_compiled;
-        self.dependencies_compiled += other.dependencies_compiled;
+        self.local_crates_compiled = self
+            .local_crates_compiled
+            .saturating_add(other.local_crates_compiled);
+        self.dependencies_compiled = self
+            .dependencies_compiled
+            .saturating_add(other.dependencies_compiled);
     }
 }
 

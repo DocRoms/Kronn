@@ -24925,16 +24925,18 @@ pub fn build_timing_line(timing: &crate::models::TaskExecutionBuildTiming) -> Op
         if let Some(ms) = build.test_ms {
             phases.push(format!("tests {}", step_duration(ms)));
         }
+        // What cargo printed, not why: a check or a new dependency counts too.
+        let (deps, local) = (build.dependencies_compiled, build.local_crates_compiled);
         phases.push(format!(
-            "{} local + {} dependency crates compiled",
-            build.local_crates_compiled, build.dependencies_compiled
+            "{deps} {} compiled or checked ({local} local {})",
+            if deps == 1 {
+                "dependency"
+            } else {
+                "dependencies"
+            },
+            if local == 1 { "crate" } else { "crates" },
         ));
-        let stale = if build.stale_target() {
-            " (stale target)"
-        } else {
-            ""
-        };
-        parts.push(format!("validations: {}{stale}", phases.join(", ")));
+        parts.push(format!("validations: {}", phases.join(", ")));
     }
     (!parts.is_empty()).then(|| parts.join("; "))
 }

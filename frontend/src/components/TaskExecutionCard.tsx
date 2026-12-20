@@ -84,8 +84,8 @@ export function TaskExecutionCard({
       && t('orch.exec.buildTiming.validationBuild', formatWarmingStepDuration(latestBuild.build_ms)),
     latestBuild?.test_ms != null
       && t('orch.exec.buildTiming.validationTests', formatWarmingStepDuration(latestBuild.test_ms)),
-    latestBuild && latestBuild.dependencies_compiled > 0
-      && tp('orch.exec.buildTiming.stale', latestBuild.dependencies_compiled),
+    // What cargo printed, not why: a check or a new dependency counts too.
+    latestBuild && tp('orch.exec.buildTiming.dependencies', latestBuild.dependencies_compiled),
   ].filter((part): part is string => typeof part === 'string');
 
   return (

@@ -2725,10 +2725,10 @@ fn kt2239_clippy_keeps_the_line_of_a_windows_path() {
 }
 
 /// KT-1727 — a cargo command's compile and test phases, and the packages it
-/// had to compile, are read from cargo's status lines and the test summaries.
+/// compiled or checked, are read from cargo's status lines and the test summaries.
 #[test]
 fn kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output() {
-    let stale = build_measure(
+    let cargo_test = build_measure(
         "running 3 tests\n\
          test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 29.60s\n\
          test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s\n",
@@ -2741,15 +2741,13 @@ fn kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output() {
          \x20    Running unittests src/lib.rs (target/debug/deps/kronn-0123)\n",
     )
     .expect("cargo printed its phases");
-    assert_eq!(stale.build_ms, Some(2_503_000));
-    assert_eq!(stale.test_ms, Some(30_000));
-    assert_eq!(stale.local_crates_compiled, 2);
-    assert_eq!(stale.dependencies_compiled, 3);
-    assert!(stale.stale_target());
+    assert_eq!(cargo_test.build_ms, Some(2_503_000));
+    assert_eq!(cargo_test.test_ms, Some(30_000));
+    assert_eq!(cargo_test.local_crates_compiled, 2);
+    assert_eq!(cargo_test.dependencies_compiled, 3);
 
-    // nextest: its own `Summary` is the test phase; a warm target compiles no
-    // dependency.
-    let warm = build_measure(
+    // nextest: its own `Summary` is the test phase.
+    let nextest = build_measure(
         "",
         "   Compiling kronn-l2 v0.15.4 (/repo/backend/crates/l2)\n\
          \x20   Finished `test` profile [unoptimized + debuginfo] target(s) in 3.20s\n\
@@ -2758,13 +2756,12 @@ fn kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output() {
          \x20    Summary [  29.600s] 50 tests run: 50 passed, 1234 skipped\n",
     )
     .expect("nextest printed its phases");
-    assert_eq!(warm.build_ms, Some(3_200));
-    assert_eq!(warm.test_ms, Some(29_600));
+    assert_eq!(nextest.build_ms, Some(3_200));
+    assert_eq!(nextest.test_ms, Some(29_600));
     assert_eq!(
-        (warm.local_crates_compiled, warm.dependencies_compiled),
+        (nextest.local_crates_compiled, nextest.dependencies_compiled),
         (1, 0)
     );
-    assert!(!warm.stale_target());
 
     // Another tool, or a quiet cargo, says nothing about its phases.
     assert_eq!(build_measure("✓ 12 tests passed\n", ""), None);
@@ -2795,4 +2792,61 @@ async fn kt1727_a_run_carries_the_phases_cargo_printed() {
         .await
         .unwrap();
     assert_eq!(result.build, None);
+}
+
+/// KT-1727 — a cut stream or a stopped run gives no measure: the phases it
+/// printed before the cut would be summed as the whole.
+#[test]
+fn kt1727_a_cut_or_stopped_run_gives_no_partial_sum() {
+    let stderr = "    Finished `test` profile [unoptimized] target(s) in 41m 43s\n";
+    let stdout = "test result: ok. 3 passed; 0 failed; finished in 29.60s\n";
+    let measured = |status, findings_complete| {
+        run_build_measure(
+            Summariser::CargoTest,
+            stdout,
+            stderr,
+            status,
+            findings_complete,
+        )
+    };
+    assert!(measured(QuickExecStatus::Passed, true).is_some());
+    assert!(measured(QuickExecStatus::Failed, true).is_some());
+    // A stream truncated after its first `Finished` line.
+    assert_eq!(measured(QuickExecStatus::Passed, false), None);
+    assert_eq!(measured(QuickExecStatus::TimedOut, true), None);
+    assert_eq!(measured(QuickExecStatus::Cancelled, true), None);
+    assert_eq!(
+        run_build_measure(
+            Summariser::Collected,
+            stdout,
+            stderr,
+            QuickExecStatus::Passed,
+            true
+        ),
+        None
+    );
+}
+
+/// KT-1727 — odd durations and huge sums saturate instead of wrapping or panicking.
+#[test]
+fn kt1727_odd_durations_saturate() {
+    // Two huge parts in one duration, then a second huge line.
+    let huge = "    Finished `test` profile [unoptimized] target(s) in 1e300h 1e300m\n\
+                \x20   Finished `test` profile [unoptimized] target(s) in 1e300h\n";
+    assert_eq!(build_measure("", huge).unwrap().build_ms, Some(u64::MAX));
+    for odd in ["in NaNs", "in -3s", "in infs", "in 3x"] {
+        let line = format!("    Finished `test` profile [unoptimized] target(s) {odd}\n");
+        assert_eq!(build_measure("", &line), None, "{odd}");
+    }
+    let mut sum = BuildMeasure {
+        build_ms: Some(u64::MAX),
+        test_ms: None,
+        local_crates_compiled: u32::MAX,
+        dependencies_compiled: 1,
+    };
+    let other = sum.clone();
+    sum.add(&other);
+    assert_eq!(sum.build_ms, Some(u64::MAX));
+    assert_eq!(sum.local_crates_compiled, u32::MAX);
+    assert_eq!(sum.dependencies_compiled, 2);
 }

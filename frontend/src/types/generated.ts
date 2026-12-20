@@ -2257,7 +2257,7 @@ export type BudgetVerdict = "ok" | "warn" | "rotate" | "unknown";
 /**
  * KT-1727 — where a cargo command's time went, read from the lines cargo and
  * the test runners print. Cargo prints nothing for a fresh package, so the
- * counts are the packages it had to compile.
+ * counts are the packages it had to compile or check.
  */
 export type BuildMeasure = {
 /**
@@ -2269,12 +2269,12 @@ build_ms?: number,
  */
 test_ms?: number,
 /**
- * Packages compiled from a local path: the workspace and path dependencies.
+ * Packages from a local path (the workspace, path dependencies) that
+ * cargo compiled or checked.
  */
 local_crates_compiled: number,
 /**
- * Packages compiled from a registry or git. A target warm for this
- * command compiles none: any is a stale, cold or unreused target.
+ * Packages from a registry or git that cargo compiled or checked.
  */
 dependencies_compiled: number, };
 
@@ -10137,7 +10137,8 @@ exit_code: number | null, summary: string, failed_tests: Array<string>, diagnost
 findings_complete: boolean,
 /**
  * KT-1727 — the compile and test phases cargo printed; absent when it
- * printed none (another tool, a quiet or JSON-only run).
+ * printed none (another tool, a quiet or JSON-only run) or when the output
+ * is not whole (a cut stream, a timed-out or cancelled run).
  */
 build?: BuildMeasure, };
 
@@ -13175,7 +13176,8 @@ worker_stop: WorkerProcessStopSummary | null, };
 
 /**
  * KT-1727 — where a task worker's build time went, to compare one lot with the
- * next: the host build gate, the first test result and the validations.
+ * next: the host build gate, the first Kronn validation result (not the
+ * worker's own first test) and the validations.
  */
 export type TaskExecutionBuildTiming = {
 /**
