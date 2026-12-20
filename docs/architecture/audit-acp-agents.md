@@ -39,7 +39,7 @@ One refused read therefore ended the whole audit step.
 The decision has to be made inside OpenCode, by pattern, before any question is
 asked. Kronn starts `opencode acp` with an inline configuration
 (`OPENCODE_CONFIG_CONTENT`, merged after the user's and the project's own files)
-[src: file: backend/src/acp.rs:1028-1041#apply_opencode_policy]:
+[src: file: backend/src/acp.rs:1033-1046#apply_opencode_policy]:
 
 - `permission.read` denies `*.env` and `*.env.*`, then allows the four template
   suffixes (`*.env.<suffix>` and `*.env.*.<suffix>`). OpenCode honours the last
@@ -58,7 +58,7 @@ tool call whose `locations` name a secret file is refused, a read or a write —
 under `full_access` too, because `full_access` widens what an agent may do,
 never what it may do with a secret. A path that resolves to a secret file
 through a link (`notes.txt` → `.env`) is refused under its innocent name
-[src: file: backend/src/acp/permission_broker.rs:641-654#secret_target] [src: file: backend/src/acp/permission_broker.rs:905-913#location_is_secret].
+[src: file: backend/src/acp/permission_broker.rs:659-672#secret_target] [src: file: backend/src/acp/permission_broker.rs:937-945#location_is_secret].
 
 A refusal is always an answer: the broker replies with the agent's own reject
 option (`selected`, not `cancelled`), which an agent reads as the tool's result.
@@ -83,18 +83,18 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:6572-6574#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:7027-7046#task_cancel] [src: file: backend/src/agents/runner.rs:7036-7042#shutdown].
+   [src: file: backend/src/agents/runner.rs:6584-6586#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:7040-7059#task_cancel] [src: file: backend/src/agents/runner.rs:7049-7055#shutdown].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
-   with it [src: file: backend/src/acp.rs:1149-1153#process_group] [src: file: backend/src/acp.rs:781-794#kill_process_group] [src: file: backend/src/acp.rs:1957-1973#shutdown].
+   with it [src: file: backend/src/acp.rs:1154-1158#process_group] [src: file: backend/src/acp.rs:786-799#kill_process_group] [src: file: backend/src/acp.rs:1966-1982#shutdown].
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
-   [src: file: backend/src/agents/runner.rs:7129-7132#lifeline_stdin].
+   [src: file: backend/src/agents/runner.rs:7149-7152#lifeline_stdin].
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
-Full audit [src: file: backend/src/api/audit/drift.rs:833-875#mark_cancelled] [src: file: backend/src/api/audit/drift.rs:1413-1478#mark_cancelled_at_step]. A partial refresh that
+Full audit [src: file: backend/src/api/audit/drift.rs:834-892#mark_cancelled] [src: file: backend/src/api/audit/drift.rs:1485-1550#mark_cancelled_at_step]. A partial refresh that
 was cancelled does not refresh the baseline, so its sections stay reported as
 stale.
 
@@ -115,7 +115,7 @@ Every ACP step was recorded at 0 tokens, per step and per run. Now:
   runtime puts them on the `session/prompt` response — OpenCode sends
   `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, which
   the ACP host now keeps apart instead of dropping the cache
-  [src: file: backend/src/acp.rs:1546-1580#usage_from_prompt_result]. The counters are read as the stream goes and
+  [src: file: backend/src/acp.rs:1551-1585#usage_from_prompt_result]. The counters are read as the stream goes and
   once more when it ends, because ACP reports them with the end of the turn.
 - **What is recorded.** `audit_run_steps` keeps `input_tokens`, `output_tokens`,
   `cache_read_tokens` and `cache_write_tokens` (migration 205), and
@@ -147,7 +147,7 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:16796-16802#total_cost_usd] [src: file: backend/src/agents/runner.rs:7012-7014#usd_micros] [src: file: backend/src/agents/runner.rs:11706-11712#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17005-17011#total_cost_usd] [src: file: backend/src/agents/runner.rs:7025-7027#usd_micros] [src: file: backend/src/agents/runner.rs:11915-11921#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost

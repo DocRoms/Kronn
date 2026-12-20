@@ -26,7 +26,7 @@ agent, regardless of which named connection backs it. It replaces an inline
 ternary that used to live inside `start_ollama_http`, mirroring
 `acp::resolve_acp_route` being the sole ACP route decision point.
 [src: file: backend/src/http_transport.rs:28-41]
-[src: file: backend/src/agents/runner.rs:10831-10834#resolve_chat_codec] (call site)
+[src: file: backend/src/agents/runner.rs:11040-11043#resolve_chat_codec] (call site)
 
 ### Pre-dispatch capability gate
 
@@ -49,7 +49,7 @@ named-connection model Custom connections use (`external_api_connections`,
 KT-339), but keep their own dedicated `AgentType` — so their fixed UI color
 (`AGENT_COLORS.LiteLlm` / `.Nvidia`) and their per-agent-type concurrency
 limit (`agent_concurrency_limits`'s `REMOTE` array) are untouched by this
-work. [src: file: backend/src/agents/runner.rs:3613-3665#agent_concurrency_limits]
+work. [src: file: backend/src/agents/runner.rs:3625-3677#agent_concurrency_limits]
 [src: file: frontend/src/lib/constants.ts:10-24#AGENT_COLORS] Their credential is resolved
 through `credential_slug` → `TokensConfig.active_key_for`, the same
 indirection every named connection already uses.
@@ -127,13 +127,13 @@ integrated. [src: file: backend/src/api/discussions/orchestration.rs:66-132#chec
 participant round: [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection],
 synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1073-1081#checked_launch_connection])
 Workflow Agent steps: the connection resolver
-[src: file: backend/src/workflows/steps.rs:1395-1435#resolve_step_connection],
+[src: file: backend/src/workflows/steps.rs:1421-1461#resolve_step_connection],
 the run-start check
 [src: file: backend/src/workflows/runner.rs:1764-1819#resolve_step_connection],
 the check immediately before dispatch
-[src: file: backend/src/workflows/steps.rs:1555-1567#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1581-1593#preflight_workflow_launch]
 and the preflight on the `http:<connection-id>` target and effective model
-[src: file: backend/src/workflows/steps.rs:1555-1608#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1581-1634#preflight_workflow_launch]
 
 ## Sources
 

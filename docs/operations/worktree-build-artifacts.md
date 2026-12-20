@@ -174,10 +174,10 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:10860-10917#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:10919-11015#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:10699-10716#run_one_validation_with]
-[src: file: backend/src/api/orchestration.rs:11112-11174#run_one_validation_checked_with_runner]
+[src: file: backend/src/api/orchestration.rs:11093-11150#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:11152-11248#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:10932-10949#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:11345-11407#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -315,7 +315,7 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/cmd.rs:395-404#sync_cmd_with]
 [src: file: backend/src/core/task_worker_env.rs:849]
 [src: file: backend/src/core/task_worker_lane_warm.rs:843]
-[src: file: backend/src/agents/runner.rs:16098-16107#agent_launch_priority]
+[src: file: backend/src/agents/runner.rs:16307-16316#agent_launch_priority]
 [src: file: backend/src/core/quick_exec.rs:665-689#build_command]
 [src: file: backend/src/workflows/steps.rs:1411]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
@@ -514,9 +514,9 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1526-1538#warm_lane_cancellable]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2690-2702#first_build_args]
-[src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
+[src: file: backend/src/core/project_toolchains.rs:649#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:422-476#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:16420-16469#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:16768-16821#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -961,8 +961,8 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 [src: file: backend/src/core/task_worker_seed_align.rs:284-287#align_seed]
 [src: file: backend/src/core/task_worker_seed_align.rs:227-229#recent_failure]
 [src: file: backend/src/core/task_worker_lane_settings.rs:91-94#resolve]
-[src: file: backend/src/core/project_toolchains.rs:148#select_roots]
-[src: file: backend/src/core/project_toolchains.rs:107#rust_roots]
+[src: file: backend/src/core/project_toolchains.rs:149#select_roots]
+[src: file: backend/src/core/project_toolchains.rs:108#rust_roots]
 [src: file: backend/src/core/task_worker_env.rs:72-84#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
 [src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
 
@@ -1035,7 +1035,7 @@ load, not a performance guarantee.
 [src: file: backend/src/models/setup.rs:150-164#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs:369-376#effective_bash_timeouts_ms]
 [src: file: backend/src/core/task_worker_env.rs:1117-1127#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:16586-16588#apply_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:16795-16797#apply_bash_timeouts]
 [src: file: backend/src/core/worktree.rs:6687-6688#set_bash_timeouts]
 [src: file: backend/src/core/child_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11358-11368]
@@ -1094,9 +1094,9 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:15752-15757#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:16603-16606#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:9337#refusal_for]
+[src: file: backend/src/api/orchestration.rs:16061-16066#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:16973-16976#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:9610#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1315,13 +1315,13 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1252-1256#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1232-1241#exceeded]
-[src: file: backend/src/api/orchestration.rs:14935-14948#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:20215#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:23690#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:15200-15213#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:21235#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:24731#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2898-2998#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
-[src: file: backend/src/api/orchestration.rs:5029#WaitExceeded]
+[src: file: backend/src/api/orchestration.rs:5193#WaitExceeded]
 
 **A seed that fails or times out.** Its slot frees and the lanes queued behind
 it take a slot in turn. A lane at the tip finds the failure recorded for that

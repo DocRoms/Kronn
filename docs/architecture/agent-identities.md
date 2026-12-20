@@ -54,7 +54,7 @@ autocomplete must always show which one is being picked (KT-211).
   Claude CLI unless Claude is the room's own agent. That CLI gets the
   wake and no punctual agent is spawned; with two candidate CLIs and no
   reply context nothing is guessed.
-  [src: file: backend/src/db/discussions.rs:4843-4869#agent_alias_cli_target]
+  [src: file: backend/src/db/discussions.rs:4853-4879#agent_alias_cli_target]
   [src: file: backend/src/db/discussions.rs:2334-2377#providers_resolved_to_cli]
   [src: file: backend/src/api/disc_source.rs:719-771#agent_alias_cli_target]
 
@@ -109,11 +109,11 @@ rows too: an untargeted agent turn replying to this session's message is
 do not poll. A punctual agent is also told it is a one-off, not the
 joined CLI of its provider, whose turns its transcript labels with
 the CLI alias.
-[src: file: backend/src/db/discussions.rs:2455-2458#reply_author]
+[src: file: backend/src/db/discussions.rs:2465-2468#reply_author]
 [src: file: backend/src/api/disc_invite.rs:2134-2154#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1797-1807#addressed_to_caller]
-[src: file: backend/scripts/disc-introspection-mcp.py:11621-11631#attention_required]
-[src: file: backend/src/api/discussions/streaming.rs:3047-3095#punctual_identity_notice]
+[src: file: backend/scripts/disc-introspection-mcp.py:11625-11635#attention_required]
+[src: file: backend/src/api/discussions/streaming.rs:3064-3112#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs:337-355#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1814-1822#reply_target]
 

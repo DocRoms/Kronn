@@ -562,7 +562,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     journal row, by the same path as an argument program; a saved line is
     listed as waiting for a human [src: file: backend/src/core/inline_code.rs:430#level_never_approves],
     and readiness flags a step with the `level_never_approves` reason, « a
-    human must activate it » [src: file: backend/src/workflows/readiness.rs:977#step_level_refusal_reason].
+    human must activate it » [src: file: backend/src/workflows/readiness.rs:1087#step_level_refusal_reason].
     A human can still activate one: on the workflow page, « Approuver » on
     such a step sends `exec_approved_by_trust: false` with the approval, which
     a read never returns, so the human's approval replaces the level's mark
@@ -597,7 +597,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:4855#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:4854#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
     `Strong::require` gives [src: file: backend/src/api/workflows.rs:4255-4258#as_proof_refusal].
@@ -682,12 +682,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     absent from every bridge token). Off, Trusted no longer widens a validation
     to Docker and Full access runs it with the runtimes closed; a human who
     opened Docker to the project keeps it under Full access
-    [src: file: backend/src/api/orchestration.rs:10126#of_run]. A validation
+    [src: file: backend/src/api/orchestration.rs:10359#of_run]. A validation
     that needed Docker is recognised as before, by the runtime's refusal at the
     end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
     and is held with a message that names the setting and where to turn it on,
     never sent back to the worker
-    [src: file: backend/src/api/orchestration.rs:10336-10338#DOCKER_HELD_FIX]. It is
+    [src: file: backend/src/api/orchestration.rs:10569-10571#DOCKER_HELD_FIX]. It is
     held only where a sandbox closed Docker: the lane's for a Trusted
     validation, which the vault protection does not turn off, and for Full
     access the level's, which it does. With no sandbox on the host, neither
@@ -739,9 +739,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/quick_execs.rs:94#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
-    [src: file: backend/src/api/agent_tools.rs:5443-5444#stale],
+    [src: file: backend/src/api/agent_tools.rs:5447-5448#stale],
     and readiness reports it as a command to edit, not an approval to give
-    [src: file: backend/src/workflows/readiness.rs:19-21#STALE_COMMAND_REASON].
+    [src: file: backend/src/workflows/readiness.rs:20-22#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
     `/refuse-activation` and `activate-batch` refuse it with the same message
     [src: file: backend/src/api/quick_execs.rs:1980#stale_quick_exec_refusal]:
@@ -760,9 +760,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     Readiness lists each stale command, the main command, the setup and every
     inline source, as a validation error with the `stale_command` reason
     [src: file: backend/src/workflows/exec_step.rs:568-571#stale_phases]
-    [src: file: backend/src/workflows/readiness.rs:910#stale_phases], and
+    [src: file: backend/src/workflows/readiness.rs:1020#stale_phases], and
     never also as an approval to give: the approval findings of a stale phase
-    are left out [src: file: backend/src/workflows/readiness.rs:995#stale_phase].
+    are left out [src: file: backend/src/workflows/readiness.rs:1105#stale_phase].
     The workflow page shows a stale Quick Exec with « edit the line » and
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers
@@ -772,7 +772,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
     [src: file: backend/src/api/agent_jobs.rs:436#stale_quick_exec_refusal]
-    [src: file: backend/src/api/agent_tools.rs:5443#stale_quick_exec_refusal].
+    [src: file: backend/src/api/agent_tools.rs:5447#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
     another program than the binary compared [src: file: backend/src/api/workflows.rs:299-304#FORBIDDEN].

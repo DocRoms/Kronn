@@ -1121,10 +1121,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:21450-21639#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:22824-22866#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:23120-23168#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:23170-23240#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:22479-22680#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:23865-23907#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:24161-24209#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:24211-24281#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1165,7 +1165,7 @@ block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:10312-10352#_PAGE_HTML_CONTRACT]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:10734#page_update_html]`
-`[src: file: backend/src/skills/workflow-architect.md:394-401#data-kronn-action-state]`
+`[src: file: backend/src/skills/workflow-architect.md:396-403#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
 both the action's result-discussion anchor and the existing Page-to-discussion
@@ -1203,7 +1203,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7041-7043#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7040-7042#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
