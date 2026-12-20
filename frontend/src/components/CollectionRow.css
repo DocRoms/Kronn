@@ -103,11 +103,14 @@
   gap: var(--kr-space-1);
 }
 
+/* KT-2499 — clip, not hidden: a hidden box is still a scroller, and once
+   scrolled past its ellipsis it paints a blank name. */
 .collection-row-title-text {
   min-width: 0;
   flex: 1;
   font-weight: var(--kr-weight-semibold);
   overflow: hidden;
+  overflow: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
