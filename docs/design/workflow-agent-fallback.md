@@ -191,7 +191,7 @@ the fallback router should reuse the same principle. Agent and Batch Quick
 Prompt steps are currently outside that uncertain-effect journal, so they need
 an equivalent durable attempt intent before automatic fallback can be
 restart-safe. [src: file: backend/src/workflows/runner.rs:529-551#uncertain_side_effect_type]
-[src: file: backend/src/workflows/runner.rs:5658-5668#retry_uncertain_effect]
+[src: file: backend/src/workflows/runner.rs:5677-5687#retry_uncertain_effect]
 
 Additional workflow invariants:
 
@@ -332,7 +332,7 @@ not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2282-2
 
 The current workflow budget also increments once per logical Agent step, even
 though retry, repair, escalation, or debate can perform more model invocations.
-Fallback must fix this accounting at the physical-attempt boundary. [src: file: backend/src/workflows/runner.rs:849-864#add_llm_calls]
+Fallback must fix this accounting at the physical-attempt boundary. [src: file: backend/src/workflows/runner.rs:868-883#add_llm_calls]
 
 Do not reuse the existing `native_fallback` name: that field describes the
 separate discussion-routing case where an untargeted user turn goes to the
