@@ -8485,6 +8485,15 @@ class WorkflowRunHistoryTests(unittest.TestCase):
             ("POST", "/api/workflow-runs/r5/resume", {"retry_uncertain_effect": True}),
         )
 
+    def test_workflow_resume_run_names_the_failure_it_read(self):
+        fake = mock.MagicMock(return_value=self._env({"run_id": "r5"}))
+        with mock.patch.object(self.mod, "_http", fake):
+            self.mod.call_workflow_resume_run({"run_id": "r5", "failure_occurrence": "occ-1"})
+        self.assertEqual(
+            fake.call_args.args,
+            ("POST", "/api/workflow-runs/r5/resume", {"failure_occurrence": "occ-1"}),
+        )
+
     def test_run_history_tools_registered(self):
         names = [t["name"] for t in self.mod.TOOLS]
         for n in ["workflow_runs", "workflow_run_get", "workflow_cancel_run"]:
