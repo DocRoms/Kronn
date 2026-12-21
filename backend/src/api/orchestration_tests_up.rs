@@ -44207,6 +44207,105 @@ async fn an_environment_refusal_that_changed_is_no_repeat() {
     );
 }
 
+/// KT-1485 — the runners' own words for a target that does not exist are read
+/// as such; a red test run that merely says « not found » stays the worker's.
+#[test]
+fn a_validation_naming_a_missing_target_is_told_from_a_red_run() {
+    let failure = |code, output: &str| ValidationFailure {
+        command: "make test".into(),
+        exit_code: Some(code),
+        output: output.into(),
+    };
+    for (code, output) in [
+        (2, "make: *** No rule to make target 'iso-test-class'.  Stop."),
+        (101, "error: no test target named `orchestration_it` in default-run packages"),
+        (101, "error: package ID specification `kronn-l9` did not match any packages"),
+        (1, "npm ERR! Missing script: \"test:unit\""),
+        (4, "ERROR: file or directory not found: tests/test_missing.py"),
+        (4, "ERROR: not found: /w/tests/test_api.py::test_gone\n(no match in any of [<Module test_api.py>])"),
+        (4, "error: no tests to run\n(hint: use `--no-tests` to customize)"),
+        (1, "No test files found, exiting with code 1"),
+        (1, "No tests found, exiting with code 1\nRun with `--passWithNoTests` to exit with code 0"),
+        (1, "PHPUnit 10.5.0\n\nNo tests executed!"),
+    ] {
+        assert!(
+            missing_validation_target(&failure(code, output)).is_some(),
+            "a missing target: {output}"
+        );
+    }
+    for output in [
+        "test result: FAILED. 3 passed; 1 failed\nerror: no test target named `x` in the log",
+        "Error: user not found\nmake: *** [test] Error 1",
+        "FAILED tests/test_api.py::test_get - 404 Not Found\n=== 1 failed in 0.1s ===",
+    ] {
+        assert!(
+            missing_validation_target(&failure(1, output)).is_none(),
+            "a red run stays the worker's: {output}"
+        );
+    }
+}
+
+/// KT-1485 — a gate naming a target that does not exist is held for the
+/// principal, classified as such, and never sent back to the worker: the same
+/// missing target on the next round is held again, with no worker attempt.
+#[tokio::test]
+async fn a_missing_validation_target_is_held_for_the_principal_without_a_worker_round() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let gate = scripted_validation(
+        control.path(),
+        &[
+            "import sys",
+            "print(\"make: *** No rule to make target 'iso-test-class'.  Stop.\")",
+            "sys.exit(2)",
+        ],
+    );
+    let (parent, child, exec_id, first) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![gate]).await;
+    let IntegrationOutcome::Refused { reason } = first else {
+        panic!("a missing target is held, not sent back: {first:?}");
+    };
+    assert!(
+        reason.starts_with("validation target not found:"),
+        "{reason}"
+    );
+    let worker_dispatches = |db: std::sync::Arc<Database>, child: String| async move {
+        db.with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE discussion_id = ?1",
+                [child],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap()
+    };
+    let dispatches = worker_dispatches(db.clone(), child.clone()).await;
+    let attempt = exec_of(&db, &exec_id).await.attempt_no;
+    let notices = refusal_notices(&db, &parent).await;
+    assert!(
+        notices
+            .last()
+            .is_some_and(|notice| notice.contains("iso-test-class")),
+        "{notices:?}"
+    );
+
+    // The same target, still missing, on the next round: held again.
+    let Json(_again) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert_eq!(kt2239_runs(&db, &exec_id).await.len(), 2);
+    let held = exec_of(&db, &exec_id).await;
+    assert_eq!(held.status, TaskExecutionStatus::Interrupted);
+    assert_eq!(held.attempt_no, attempt, "no worker round");
+    assert_eq!(
+        worker_dispatches(db.clone(), child.clone()).await,
+        dispatches,
+        "no dispatch to the worker"
+    );
+    assert_eq!(refusal_notices(&db, &parent).await.len(), notices.len() + 1);
+}
+
 // ── KT-2239 — a validation stopped by its time limit waits for the principal ──
 
 /// The limit of a kt2239 run that hangs, the only run a test expects cut. A loaded host can
