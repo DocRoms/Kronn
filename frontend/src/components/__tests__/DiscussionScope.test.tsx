@@ -202,17 +202,47 @@ describe('DiscussionScopeSection', () => {
       Promise.resolve(candidate ? ['api', 'infra'] : ['api']));
     renderSection();
     const leftOut = await screen.findByTestId('disc-scope-left-out');
-    expect(leftOut.textContent).toBe('access.projects.leftOut:1|collection.confirm.itemName:api');
+    // « api » is open for editing: moving it to Read is advised too.
+    expect(leftOut.textContent).toBe('access.projects.leftOut:1|collection.confirm.itemName:api access.projects.leftOutLowerEdit');
     expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', null);
     expect(screen.queryByTestId('disc-scope-add-left-out')).toBeNull();
 
     fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p3' } });
     fireEvent.change(screen.getByLabelText('access.projects.access'), { target: { value: 'code' } });
     const ifOpened = await screen.findByTestId('disc-scope-add-left-out');
-    // Only what the grant adds: « api » is already closed.
-    expect(ifOpened.textContent).toBe('access.projects.leftOutIfOpened:1|collection.confirm.itemName:infra');
+    // Only what the grant adds: « api » is already closed, and « infra » is
+    // the picked project itself.
+    expect(ifOpened.textContent).toBe('access.projects.leftOutIfOpenedSelf');
     expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', { project_id: 'p3', access: 'code' });
     expect(api.grantScope).not.toHaveBeenCalled();
+  });
+
+  // A project left closed is marked on its own row, so the list never reads
+  // as open what Claude Code cannot see; Read is advised only for an Edit grant.
+  it('marks each granted project Claude Code leaves closed on its own row', async () => {
+    api.scope.mockResolvedValue(scope({ grants: [
+      grant({ id: 'g1', project_id: 'p1', project_name: 'front' }),
+      grant({ id: 'g2', project_id: 'p3', project_name: 'infra' }),
+    ] }));
+    api.scopeLeftOut.mockResolvedValue(['infra']);
+    renderSection();
+    const closed = await screen.findByTestId('disc-scope-closed-g2');
+    expect(closed.textContent).toBe('access.projects.closedToClaude');
+    expect(closed.getAttribute('title')).toBe('access.projects.closedToClaudeHint');
+    expect(within(screen.getByTestId('disc-scope-grant-g2')).getByTestId('disc-scope-closed-g2')).toBeTruthy();
+    expect(screen.queryByTestId('disc-scope-closed-g1')).toBeNull();
+    // Every grant is in Read already: no advice to open them in Read.
+    expect(screen.getByTestId('disc-scope-left-out').textContent)
+      .toBe('access.projects.leftOut:1|collection.confirm.itemName:infra');
+  });
+
+  it('says the requested project itself would stay closed, apart from the others', async () => {
+    api.scope.mockResolvedValue(scope({ requests: [request({ access: 'code' })] }));
+    api.scopeLeftOut.mockImplementation((_id: string, candidate: unknown) =>
+      Promise.resolve(candidate ? ['api', 'infra'] : []));
+    renderSection();
+    await waitFor(() => expect(screen.getByTestId('disc-scope-request-left-out-r1').textContent)
+      .toBe('access.projects.leftOutIfOpenedSelf access.projects.leftOutIfOpened:1|collection.confirm.itemName:infra'));
   });
 
   it('opens a project only once the check for that very selection answered', async () => {

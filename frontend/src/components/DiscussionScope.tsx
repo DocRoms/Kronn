@@ -112,9 +112,10 @@ function useNameList() {
   };
 }
 
-/** What a grant would leave closed to Claude Code besides `already`, said
- *  before it is saved; a check that failed says so instead of nothing. */
-function LeftOutIfGranted({ preview, already, testId }: { preview: LeftOut; already: string[]; testId: string }) {
+/** What a grant of `own` would leave closed to Claude Code besides `already`,
+ *  said before it is saved, `own` itself first; a check that failed says so
+ *  instead of nothing. */
+function LeftOutIfGranted({ preview, already, own, testId }: { preview: LeftOut; already: string[]; own: string; testId: string }) {
   const { t, tp } = useT();
   const names = useNameList();
   if (preview.state === 'failed') {
@@ -122,10 +123,13 @@ function LeftOutIfGranted({ preview, already, testId }: { preview: LeftOut; alre
   }
   if (preview.state !== 'ready') return null;
   const added = preview.names.filter(name => !already.includes(name));
+  const others = added.filter(name => name !== own);
   if (added.length === 0) return null;
   return (
     <Notice tone="warning" testId={testId}>
-      {tp('access.projects.leftOutIfOpened', added.length, names(added))}
+      {others.length < added.length && t('access.projects.leftOutIfOpenedSelf')}
+      {others.length < added.length && others.length > 0 && ' '}
+      {others.length > 0 && tp('access.projects.leftOutIfOpened', others.length, names(others))}
     </Notice>
   );
 }
@@ -281,11 +285,13 @@ function ReadAccess({ access, t }: { access: RoomAgentCodeAccess[]; t: T }) {
 }
 
 function GrantLine({
-  grant, projects, codeAccess, busy, onRemove, t,
+  grant, projects, codeAccess, closedToClaude, busy, onRemove, t,
 }: {
   grant: DiscussionProjectGrant;
   projects: Project[];
   codeAccess: RoomAgentCodeAccess[];
+  /** KT-1971 — granted, but beyond what Claude Code's sandbox opens at once. */
+  closedToClaude: boolean;
   busy: boolean;
   onRemove: () => void;
   t: T;
@@ -300,6 +306,11 @@ function GrantLine({
         {wide ? <Globe2 size={12} aria-hidden="true" /> : <Link2 size={12} aria-hidden="true" />}
         <strong>{name}</strong>
         <StatusBadge tone={grant.access === 'read' ? 'neutral' : 'warning'}>{accessLabel(t, grant.access)}</StatusBadge>
+        {closedToClaude && (
+          <StatusBadge tone="warning" title={t('access.projects.closedToClaudeHint')} data-testid={`disc-scope-closed-${grant.id}`}>
+            {t('access.projects.closedToClaude')}
+          </StatusBadge>
+        )}
       </span>
       <span className="disc-scope-meta">
         {t('disc.scopeGrantedBy', scopeActorName(t, grant.granted_by), formatResourceDate(grant.granted_at, locale))}
@@ -353,7 +364,7 @@ function RequestRow({
       <span className="disc-scope-reason">{request.reason}</span>
       {known && <span className="disc-scope-reason" data-testid="disc-scope-allows">{accessAllows(t, request.access)}</span>}
       {!known && <span className="disc-scope-reason">{t('disc.scopeUnknownProject')}</span>}
-      {known && <LeftOutIfGranted preview={preview} already={leftOut} testId={`disc-scope-request-left-out-${request.id}`} />}
+      {known && <LeftOutIfGranted preview={preview} already={leftOut} own={projectName(projects, request.project_id, request.project_name)} testId={`disc-scope-request-left-out-${request.id}`} />}
       <span className="disc-scope-actions">
         {known && request.access === 'code' && (
           <Button size="sm" variant={lead ? 'primary' : 'neutral'} disabled={held} onClick={() => onDecide('code')}>
@@ -451,6 +462,7 @@ export function DiscussionScopeSection({
           projects={projects}
           // KT-2451 — a room without a project launches no agent on another project.
           codeAccess={primaryProjectId ? scope?.code_access ?? [] : []}
+          closedToClaude={leftOutNames.includes(projectName(projects, grant.project_id, grant.project_name))}
           busy={busy}
           t={t}
           onRemove={() => remove(grant)}
@@ -527,6 +539,7 @@ export function DiscussionScopeSection({
       {leftOutNames.length > 0 && (
         <Notice tone="warning" testId="disc-scope-left-out">
           {tp('access.projects.leftOut', leftOutNames.length, names(leftOutNames))}
+          {grants.some(grant => grant.access === 'code') && ` ${t('access.projects.leftOutLowerEdit')}`}
         </Notice>
       )}
       {leftOut.state === 'failed' && (
@@ -574,7 +587,7 @@ export function DiscussionScopeSection({
       <p className="disc-scope-reason disc-scope-add-allows" data-access={access} data-testid="disc-scope-add-allows">
         {accessAllows(t, access)}
       </p>
-      {project && <LeftOutIfGranted preview={ifOpened} already={leftOutNames} testId="disc-scope-add-left-out" />}
+      {project && <LeftOutIfGranted preview={ifOpened} already={leftOutNames} own={projectName(projects, project)} testId="disc-scope-add-left-out" />}
 
       <Journal revoked={revoked} projects={projects} t={t} />
     </div>
