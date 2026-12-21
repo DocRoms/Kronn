@@ -30,6 +30,8 @@ Pilote tes agents de code (Claude Code, Codex, Gemini CLI, OpenCode…), tes mod
 > **Statut : 0.15.4 (version actuelle).** Fonctionnel mais pré-1.0. Les versions mineures peuvent introduire des breaking changes ; les patch versions sont safe.
 > **Licence : AGPL-3.0.** Utiliser Kronn localement pour développer *ton propre* produit ne déclenche pas le copyleft ; il ne s'applique que si tu redistribues une version modifiée à d'autres. Voir [Notes sur la licence](#notes-sur-la-licence-agpl-30).
 
+**[Politique de publication](docs/releases/README.md#choosing-a-version)** — À partir de la 0.16.0, chaque version mineure regroupe les tickets qui répondent à un même besoin utilisateur. Les patchs sont réservés aux correctifs, à la stabilisation et aux petits ajustements d’ergonomie.
+
 ## Nouveautés de la 0.15.4
 
 - **Un ticket, plusieurs dépôts.** Confie à une même discussion l’API et son front. L’accès complet s’applique à tous les dépôts de la discussion, et en quittant ce mode, tu retrouves les droits précédents. Chaque dépôt a son propre worker, chaque livraison est relue et, après ta confirmation, Kronn pousse chaque branche et ouvre une pull request par dépôt sur GitHub ou GitLab.

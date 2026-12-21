@@ -6,6 +6,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 
 - **[AGENTS.md](AGENTS.md)** — Tiered context loader read by Claude Code, Codex, Gemini, Vibe, Copilot, Kiro and any agent that follows the `AGENTS.md` convention. Start here if you're an LLM.
 - **This file (`index.md`)** — Plain landing page for humans browsing the folder. Extend it with whatever helps onboarding.
+- **[Release planning](releases/README.md#choosing-a-version)** — How to choose a minor or patch version and when to number a milestone.
 
 ## Current release: 0.15.4
 
@@ -188,8 +189,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 - **`gotchas/`** — Traps that cost real debugging time, written so the next
   encounter is cheap. One per trap, named after the trap.
 - **`tech-debt/`** — Known debts, planned removals, deprecation notes.
-- **`releases/`** — Archived release notes kept out of the concise root
-  changelog.
+- **`releases/`** — Release planning, qualification records and archived notes.
 
 ## Adding to the docs
 

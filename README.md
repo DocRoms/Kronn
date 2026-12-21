@@ -30,6 +30,8 @@ Run your coding agents (Claude Code, Codex, Gemini CLI, OpenCode…), local mode
 > **Status: 0.15.4 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
 > **License: AGPL-3.0.** Using Kronn locally to build *your own* product is fine; the copyleft only kicks in if you distribute a modified Kronn to others. See [License notes](#license-notes-agpl-30).
 
+**[Release policy](docs/releases/README.md#choosing-a-version)** — Starting with 0.16.0, each minor release groups related tickets around one user goal. Patches cover fixes, stabilization and small usability adjustments.
+
 ## What's new in 0.15.4
 
 - **One ticket, several repositories.** Ask one room to change an API and its frontend. Full access applies to every repository in the discussion, and switching back restores the previous permissions. Each repository gets its own task worker, each delivery is reviewed, and once you confirm, Kronn pushes each branch and opens one pull request per repository on GitHub or GitLab.
