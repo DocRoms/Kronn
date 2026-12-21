@@ -306,7 +306,7 @@ or audit view. The primary audit action sits directly beside Details.
 At Full access the discussion panel shows all repositories as accessible.
 It keeps the saved permissions in a disclosure and hides the project request
 form. Switching to Standard or Trusted shows the previous permissions again.
-[src: file: frontend/src/components/DiscussionScope.tsx:462#full_access_projects]
+[src: file: frontend/src/components/DiscussionScope.tsx:474#full_access_projects]
 [src: file: backend/src/db/discussion_scope_tests.rs:34#full_room_runs_workers_everywhere_without_rewriting_saved_grants]
 
 ## Launching and reassigning a task
