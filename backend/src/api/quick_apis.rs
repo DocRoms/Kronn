@@ -68,7 +68,7 @@ pub async fn create_as(
         return Json(ApiResponse::err(error));
     }
     if let Err(error) = crate::api::quick_prompts::known_directives(&req.directive_ids, &[]) {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error));
     }
 
     let now = Utc::now();
@@ -173,7 +173,7 @@ pub async fn update_as(
     if let Err(error) =
         crate::api::quick_prompts::known_directives(&req.directive_ids, &existing.directive_ids)
     {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error));
     }
     let existing_snapshot = existing.clone();
 
