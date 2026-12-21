@@ -9678,7 +9678,8 @@ fn parse_resume_interrupted_request(
 /// POST /api/workflow-runs/:run_id/resume
 ///
 /// A2 — manually resume an `Interrupted` run (backend restart, crash), or a
-/// `WaitingQuota` run before its wake-up or once parked (KT-811). The
+/// `WaitingQuota` run before its wake-up or once parked (KT-811), or a `Failed`
+/// one from its failed step when it kept what that needs (KT-2088). The
 /// atomic `Interrupted → Running` claim happens BEFORE this responds, so a
 /// double-click gets exactly one resume + one clear error. Execution then
 /// continues in the background from the step after the last completed result,
@@ -9767,9 +9768,43 @@ async fn resume_interrupted_held(
         return Json(ApiResponse::err(AGENT_RESUME_REFUSAL));
     }
 
-    // Validation + atomic claim — awaited, so the caller's answer reflects
-    // whether THIS call won the run.
-    if let Err(e) = crate::workflows::runner::claim_interrupted_run_opened(
+    // KT-2088 — a terminal stop is final; a Failed run resumes from its failed
+    // step, in the same run, when it kept what that needs.
+    if matches!(run.status, RunStatus::StoppedByGuard | RunStatus::Cancelled) {
+        let refusal = crate::workflows::failed_resume::FailedResumeRefusal::TerminalStop {
+            reason: crate::workflows::safety::run_terminal_stop(&run)
+                .unwrap_or_else(|| format!("the run is {:?}", run.status)),
+        };
+        return Json(
+            ApiResponse::err_coded(refusal.code(), refusal.message())
+                .with_error_params(refusal.params()),
+        );
+    }
+    if run.status == RunStatus::Failed {
+        use crate::workflows::runner::FailedResumeError;
+        match crate::workflows::runner::claim_failed_run_opened(
+            &state,
+            &mut run,
+            retry_uncertain_effect,
+            opener,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(FailedResumeError::Refused(refusal)) => {
+                return Json(
+                    ApiResponse::err_coded(refusal.code(), refusal.message())
+                        .with_error_params(refusal.params()),
+                )
+            }
+            Err(FailedResumeError::Failed(error)) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::Conflict,
+                    error.to_string(),
+                ))
+            }
+        }
+    } else if let Err(e) = crate::workflows::runner::claim_interrupted_run_opened(
         &state,
         &mut run,
         retry_uncertain_effect,
@@ -9777,6 +9812,8 @@ async fn resume_interrupted_held(
     )
     .await
     {
+        // Validation + atomic claim — awaited, so the caller's answer reflects
+        // whether THIS call won the run.
         return Json(ApiResponse::err(e.to_string()));
     }
 

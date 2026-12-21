@@ -309,6 +309,12 @@ async fn run_stopped_by_a_deleted_child(
     sub.sub_workflow_id = Some(child.id.clone());
     steps.push(sub);
     parent.steps = steps;
+    // KT-2088 — a compensation that ran makes the failure final: the run's
+    // worktree is cleaned at its end, its notes on the last result.
+    parent.on_failure = vec![json_data_step(
+        "undo",
+        serde_json::json!({ "undone": true }),
+    )];
     let mut run = pending_run(&format!("{id}-run"), &parent.id);
     insert_wf_and_run(&state, &parent, &run).await;
     pin_now(&state, &parent, &run).await;
@@ -366,7 +372,7 @@ async fn a_failed_run_keeps_a_worktree_holding_uncommitted_work() {
         1,
         "the worktree and its uncommitted file survive"
     );
-    let output = output_of(&run, "sub");
+    let output = &run.step_results.last().expect("a result").output;
     assert!(output.contains("kept with its branch"), "{output}");
     assert!(output.contains("1 uncommitted change"), "{output}");
     let recorded = run.workspace_path.as_deref().expect("still on the run");
@@ -390,7 +396,7 @@ async fn a_failed_run_still_removes_a_clean_worktree() {
 async fn a_failed_run_keeps_a_dirty_nested_worktree() {
     let (run, repo) = run_stopped_by_a_deleted_child("pin-nested", Leftover::DirtyNested).await;
     assert!(holds_leftover(repo.path(), Leftover::DirtyNested));
-    let output = output_of(&run, "sub");
+    let output = &run.step_results.last().expect("a result").output;
     assert!(output.contains("nested worktree"), "{output}");
 }
 

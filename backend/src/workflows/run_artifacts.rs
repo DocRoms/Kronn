@@ -344,7 +344,13 @@ async fn keeps(
         .await
     {
         Ok(run) => Some(run.is_some_and(|run| {
-            keeps_directory(&run.status, run.started_at, interrupted_ttl_days, now)
+            // KT-2088 — a Failed run resumable from its failed step reads it again;
+            // the boot expiry drops the mark (and this directory) past its period.
+            let resumable = run.status == RunStatus::Failed
+                && run
+                    .state
+                    .contains_key(crate::db::workflows::RESUMABLE_FAILURE_STATE_KEY);
+            resumable || keeps_directory(&run.status, run.started_at, interrupted_ttl_days, now)
         })),
         Err(error) => {
             tracing::warn!(%run_id, "artifacts sweep could not read the run: {error}");

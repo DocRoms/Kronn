@@ -1101,6 +1101,8 @@ pub struct ServerConfig {
     pub execution_variable_retention_days: u32,
     /// Days after which boot reclaims the clean worktree of an `Interrupted`
     /// run nobody resumed; its commits stay on a preserved branch. `0` = never.
+    /// KT-2088 — the same lifetime for a `Failed` run resumable from its failed
+    /// step: past it, its worktree, artifacts, pins and values are released.
     #[serde(default = "default_interrupted_worktree_ttl_days")]
     pub interrupted_worktree_ttl_days: u32,
     /// KT-373 — refuse to provision a worktree below this much free disk, in

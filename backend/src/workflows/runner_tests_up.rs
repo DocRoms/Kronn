@@ -4430,6 +4430,11 @@ async fn a_failed_run_removes_its_worktree_and_keeps_its_commits() {
     broken.exec_command = Some("git".into());
     broken.exec_args = vec!["no-such-subcommand".into()];
     workflow.steps = vec![commit_step("commit"), broken];
+    // KT-2088 — a compensation that ran makes the failure final: nothing to resume.
+    workflow.on_failure = vec![json_data_step(
+        "undo",
+        serde_json::json!({ "undone": true }),
+    )];
     let run = run_to_end(&state, &workflow, "run-end-failed").await;
     assert_eq!(run.status, RunStatus::Failed, "{:?}", run.step_results);
     assert_worktree_gone_and_commit_kept(repo.path(), &run).await;
@@ -5203,4 +5208,480 @@ async fn a_base_ref_run_refuses_rather_than_fall_back_when_the_fetch_fails() {
         refusal.output
     );
     assert_eq!(run.workspace_path, None);
+}
+
+// ─── KT-2088 — a Failed run resumed from its failed step ────────────────────
+
+/// A run isolated in its worktree whose second step (`cat <ready>`) fails until
+/// the `ready` file exists: its first step (`cat README.md`) succeeded.
+async fn kt2088_failed_run(
+    state: &crate::AppState,
+    key: &str,
+) -> (tempfile::TempDir, tempfile::TempDir, Workflow, WorkflowRun) {
+    let (_, tokens, agents) = test_state_and_configs();
+    let project = format!("proj-{key}");
+    let repo = git_project(state, &project).await;
+    let control = tempfile::TempDir::new().unwrap();
+    let ready = control.path().join("ready").to_string_lossy().to_string();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = format!("wf-{key}");
+    workflow.name = key.into();
+    workflow.project_id = Some(project.clone());
+    workflow.workspace_config = Some(WorkspaceConfig {
+        hooks: WorkspaceHooks::default(),
+        require_isolation: true,
+        main_tree_read_only: false,
+        base_ref: None,
+    });
+    workflow.exec_allowlist = vec!["cat".into()];
+    workflow.steps = vec![
+        exec_step("first", "cat", &["README.md"]),
+        exec_step("second", "cat", &[ready.as_str()]),
+    ];
+    let mut run = pending_run(&format!("run-{key}"), &workflow.id);
+    run.project_id = Some(project);
+    insert_wf_and_run(state, &workflow, &run).await;
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        &tokens,
+        &agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("a failed step is a run outcome");
+    assert_eq!(run.status, RunStatus::Failed, "{:?}", run.step_results);
+    (repo, control, workflow, run)
+}
+
+async fn kt2088_stored(state: &crate::AppState, run_id: &str) -> WorkflowRun {
+    let id = run_id.to_string();
+    state
+        .db
+        .with_conn(move |conn| crate::db::workflows::get_run(conn, &id))
+        .await
+        .unwrap()
+        .expect("the run")
+}
+
+/// The API's answer to a resume of `run_id`, by a human.
+async fn kt2088_resume_api(
+    state: &crate::AppState,
+    run_id: &str,
+    retry_uncertain_effect: bool,
+) -> crate::models::ApiResponse<crate::api::workflows::ResumeRunResponse> {
+    let body = serde_json::json!({ "retry_uncertain_effect": retry_uncertain_effect });
+    let axum::Json(answer) = crate::api::workflows::resume_interrupted_as(
+        state.clone(),
+        run_id.into(),
+        crate::api::workflows::WorkflowWriter::Human,
+        axum::body::Bytes::from(body.to_string()),
+    )
+    .await;
+    answer
+}
+
+fn kt2088_refusal(
+    result: std::result::Result<(), FailedResumeError>,
+) -> crate::workflows::failed_resume::FailedResumeRefusal {
+    match result {
+        Err(FailedResumeError::Refused(refusal)) => refusal,
+        other => panic!("a typed refusal was expected: {other:?}"),
+    }
+}
+
+/// KT-2088 — the failed step is replayed in the same run and the same worktree;
+/// the earlier step's result is reused, not recomputed. What the resume needs
+/// was kept: the worktree, the pinned definition and the mark.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_run_resumes_from_its_failed_step_in_its_kept_worktree() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let (_repo, control, workflow, run) = kt2088_failed_run(&state, "kt2088-resume").await;
+    let stored = kt2088_stored(&state, &run.id).await;
+    assert!(crate::workflows::failed_resume::is_resumable(&stored));
+    let worktree = stored.workspace_path.clone().expect("an isolated run");
+    assert!(
+        std::path::Path::new(&worktree).exists(),
+        "the worktree is kept"
+    );
+    let id = run.id.clone();
+    let pinned = state
+        .db
+        .with_read_conn(move |conn| crate::workflows::run_pins::pinned_workflow(conn, &id))
+        .await
+        .unwrap();
+    assert!(pinned.is_some(), "the pinned definition is kept");
+    let first = stored.step_results[0].clone();
+
+    std::fs::write(control.path().join("ready"), "ready").unwrap();
+    let mut resumed = stored.clone();
+    claim_failed_run_opened(&state, &mut resumed, true, None)
+        .await
+        .expect("the failed run is claimed");
+    resume_interrupted_run(
+        state.clone(),
+        &workflow,
+        &mut resumed,
+        &tokens,
+        &agents,
+        None,
+    )
+    .await
+    .expect("the resume runs");
+
+    assert_eq!(
+        resumed.status,
+        RunStatus::Success,
+        "{:?}",
+        resumed.step_results
+    );
+    assert_eq!(resumed.step_results.len(), 2, "{:?}", resumed.step_results);
+    assert_eq!(
+        resumed.step_results[0].started_at, first.started_at,
+        "`first` was not rerun"
+    );
+    assert_eq!(resumed.step_results[0].output, first.output);
+    assert_eq!(resumed.step_results[1].status, RunStatus::Success);
+    assert_eq!(
+        resumed.workspace_path.as_deref(),
+        Some(worktree.as_str()),
+        "the same worktree"
+    );
+    assert!(!crate::workflows::failed_resume::is_resumable(&resumed));
+}
+
+/// KT-2088 — two callers resume the same Failed run: one wins.
+#[tokio::test]
+#[serial_test::parallel]
+async fn two_resumes_of_one_failed_run_give_one() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, _workflow, run) = kt2088_failed_run(&state, "kt2088-double").await;
+    let mut first = kt2088_stored(&state, &run.id).await;
+    let mut second = first.clone();
+    let (a, b) = tokio::join!(
+        claim_failed_run_opened(&state, &mut first, true, None),
+        claim_failed_run_opened(&state, &mut second, true, None),
+    );
+    assert_eq!(
+        [a.is_ok(), b.is_ok()].iter().filter(|won| **won).count(),
+        1,
+        "{a:?} {b:?}"
+    );
+    assert_eq!(
+        kt2088_stored(&state, &run.id).await.status,
+        RunStatus::Running
+    );
+}
+
+/// KT-2088 — the failed step ran a command, whose effect may have happened:
+/// the resume asks for the explicit confirmation first.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_step_that_may_have_had_its_effect_needs_a_confirmation() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, _workflow, run) = kt2088_failed_run(&state, "kt2088-uncertain").await;
+    let answer = kt2088_resume_api(&state, &run.id, false).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_uncertain_effect"),
+        "{:?}",
+        answer.error
+    );
+    assert_eq!(
+        answer.error_params.get("step").map(String::as_str),
+        Some("second")
+    );
+    assert_eq!(
+        kt2088_stored(&state, &run.id).await.status,
+        RunStatus::Failed
+    );
+}
+
+/// KT-2088 — a worktree gone is refused with its typed code: the resume never
+/// runs in the main checkout.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_run_whose_worktree_is_gone_refuses_typed() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, _workflow, run) = kt2088_failed_run(&state, "kt2088-gone").await;
+    let worktree = kt2088_stored(&state, &run.id).await.workspace_path.unwrap();
+    std::fs::remove_dir_all(&worktree).unwrap();
+    let answer = kt2088_resume_api(&state, &run.id, true).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_worktree_gone"),
+        "{:?}",
+        answer.error
+    );
+    assert_eq!(answer.error_params.get("path"), Some(&worktree));
+}
+
+/// KT-2088 — the run's pinned definition is the one replayed: an edit of the
+/// workflow after the failure is not picked up, and a run whose pin is gone is
+/// refused rather than run on the live definition.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_resume_replays_the_pinned_definition_never_the_edited_one() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let (repo, _control, mut workflow, run) = kt2088_failed_run(&state, "kt2088-pinned").await;
+    // The edit would make the failed step pass.
+    workflow.steps[1] = exec_step(
+        "second",
+        "cat",
+        &[repo.path().join("README.md").to_str().unwrap()],
+    );
+    let edited = workflow.clone();
+    state
+        .db
+        .with_conn(move |conn| crate::db::workflows::update_workflow(conn, &edited))
+        .await
+        .unwrap();
+    let mut resumed = kt2088_stored(&state, &run.id).await;
+    claim_failed_run_opened(&state, &mut resumed, true, None)
+        .await
+        .expect("claimed");
+    resume_interrupted_run(
+        state.clone(),
+        &workflow,
+        &mut resumed,
+        &tokens,
+        &agents,
+        None,
+    )
+    .await
+    .expect("the resume runs");
+    assert_eq!(
+        resumed.status,
+        RunStatus::Failed,
+        "the pinned `cat <ready>` failed again"
+    );
+
+    let id = resumed.id.clone();
+    state
+        .db
+        .with_conn(move |conn| crate::workflows::run_pins::purge(conn, &id))
+        .await
+        .unwrap();
+    let mut unpinned = kt2088_stored(&state, &resumed.id).await;
+    let refusal = kt2088_refusal(claim_failed_run_opened(&state, &mut unpinned, true, None).await);
+    assert_eq!(
+        refusal,
+        crate::workflows::failed_resume::FailedResumeRefusal::DefinitionGone
+    );
+}
+
+/// KT-2088 — a compensation that ran undid the earlier steps: no resume.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_run_whose_compensation_ran_refuses_typed() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let repo = git_project(&state, "proj-kt2088-compensated").await;
+    let control = tempfile::TempDir::new().unwrap();
+    let ready = control.path().join("ready").to_string_lossy().to_string();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-compensated".into();
+    workflow.project_id = Some("proj-kt2088-compensated".into());
+    workflow.exec_allowlist = vec!["cat".into()];
+    workflow.steps = vec![exec_step("second", "cat", &[ready.as_str()])];
+    workflow.on_failure = vec![json_data_step(
+        "undo",
+        serde_json::json!({ "undone": true }),
+    )];
+    let mut run = pending_run("run-kt2088-compensated", &workflow.id);
+    run.project_id = Some("proj-kt2088-compensated".into());
+    insert_wf_and_run(&state, &workflow, &run).await;
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        &tokens,
+        &agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        run.step_results.iter().any(|result| result.is_rollback),
+        "{:?}",
+        run.step_results
+    );
+    assert!(!crate::workflows::failed_resume::is_resumable(&run));
+    let answer = kt2088_resume_api(&state, &run.id, true).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_compensated"),
+        "{:?}",
+        answer.error
+    );
+    drop(repo);
+}
+
+/// KT-2088 — a terminal stop is never bypassed: a guard stop, and a step
+/// stopped at its time limit, are final.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_terminal_stop_is_never_resumed() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    for (id, status) in [
+        ("run-kt2088-guard", RunStatus::StoppedByGuard),
+        ("run-kt2088-limit", RunStatus::Failed),
+    ] {
+        let mut workflow = make_workflow_with_artifacts(Default::default());
+        workflow.id = format!("wf-{id}");
+        workflow.steps = vec![json_data_step("only", serde_json::json!({ "n": 1 }))];
+        let mut run = pending_run(id, &workflow.id);
+        run.status = status;
+        let mut stopped = fake_result("only");
+        stopped.status = RunStatus::Failed;
+        stopped.terminal_stop = Some("stopped at its time limit".into());
+        run.step_results.push(stopped);
+        run.state.insert(
+            crate::workflows::failed_resume::RESUMABLE_FAILURE_STATE_KEY.into(),
+            "{}".into(),
+        );
+        insert_wf_and_run(&state, &workflow, &run).await;
+        let answer = kt2088_resume_api(&state, id, true).await;
+        assert_eq!(
+            answer.error_code.as_deref(),
+            Some("run_resume_terminal_stop"),
+            "{id}: {:?}",
+            answer.error
+        );
+    }
+}
+
+/// KT-2088 — a sub-workflow child names the parent run to resume; a batch
+/// keeps its retry.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_child_or_batch_is_refused_typed() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-shapes".into();
+    workflow.steps = vec![json_data_step("only", serde_json::json!({ "n": 1 }))];
+    let mut child = pending_run("run-kt2088-child", &workflow.id);
+    child.status = RunStatus::Failed;
+    child.run_type = "subworkflow".into();
+    child.parent_run_id = Some("run-kt2088-parent".into());
+    insert_wf_and_run(&state, &workflow, &child).await;
+    let answer = kt2088_resume_api(&state, &child.id, true).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_child"),
+        "{:?}",
+        answer.error
+    );
+    assert_eq!(
+        answer.error_params.get("parent_run_id").map(String::as_str),
+        Some("run-kt2088-parent")
+    );
+    let mut batch = pending_run("run-kt2088-batch", &workflow.id);
+    batch.status = RunStatus::Failed;
+    batch.run_type = "batch".into();
+    let wf = workflow.clone();
+    let row = batch.clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            let _ = crate::db::workflows::insert_workflow(conn, &wf);
+            crate::db::workflows::insert_run(conn, &row)
+        })
+        .await
+        .unwrap();
+    let answer = kt2088_resume_api(&state, &batch.id, true).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_batch"),
+        "{:?}",
+        answer.error
+    );
+}
+
+/// KT-2088 — past the lifetime (`server.interrupted_worktree_ttl_days`), the
+/// boot expiry releases what the run kept: the mark, the pin, the value
+/// snapshots; its worktree becomes the terminal purge's. A recent one stays.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_resumable_failure_past_its_lifetime_is_released() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, _workflow, run) = kt2088_failed_run(&state, "kt2088-expiry").await;
+    let id = run.id.clone();
+    let purge_candidate = |state: crate::AppState, id: String| async move {
+        state
+            .db
+            .with_conn(crate::db::workflows::terminal_workspace_cleanup_candidates)
+            .await
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate.run_id == id)
+    };
+    assert!(
+        !purge_candidate(state.clone(), id.clone()).await,
+        "the worktree is kept"
+    );
+    let now = chrono::Utc::now();
+    assert_eq!(
+        crate::workflows::failed_resume::expire(&state.db, 7, now).await,
+        0,
+        "a recent one stays"
+    );
+
+    let old = (now - chrono::Duration::days(10)).to_rfc3339();
+    let row = id.clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE workflow_runs SET finished_at = ?2 WHERE id = ?1",
+                rusqlite::params![row, old],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::workflows::failed_resume::expire(&state.db, 7, now).await,
+        1
+    );
+    let released = kt2088_stored(&state, &id).await;
+    assert!(!crate::workflows::failed_resume::is_resumable(&released));
+    let pin = id.clone();
+    assert!(state
+        .db
+        .with_read_conn(move |conn| crate::workflows::run_pins::pinned_workflow(conn, &pin))
+        .await
+        .unwrap()
+        .is_none());
+    assert!(
+        purge_candidate(state.clone(), id.clone()).await,
+        "the worktree is the purge's now"
+    );
+    let mut late = released.clone();
+    let refusal = kt2088_refusal(claim_failed_run_opened(&state, &mut late, true, None).await);
+    assert_eq!(
+        refusal,
+        crate::workflows::failed_resume::FailedResumeRefusal::NotResumable
+    );
+}
+
+/// KT-2088 — a run whose step outputs run retention removed (a run in the main
+/// checkout) never replays them: its resume is refused, not run on blanks.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_run_whose_outputs_were_trimmed_is_not_resumed() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, _workflow, run) = kt2088_failed_run(&state, "kt2088-trimmed").await;
+    let mut trimmed = kt2088_stored(&state, &run.id).await;
+    trimmed.step_results[0].output = crate::db::run_retention::REMOVED_OUTPUT.into();
+    let refusal = kt2088_refusal(claim_failed_run_opened(&state, &mut trimmed, true, None).await);
+    assert_eq!(
+        refusal,
+        crate::workflows::failed_resume::FailedResumeRefusal::NotResumable
+    );
 }

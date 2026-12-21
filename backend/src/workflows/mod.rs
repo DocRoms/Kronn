@@ -16,6 +16,7 @@ pub mod connection_pairs;
 pub mod decide_step;
 pub mod delegate_subtasks_step;
 pub mod exec_step;
+pub mod failed_resume;
 pub mod gate_step;
 pub mod json_data_step;
 pub mod notify_step;
