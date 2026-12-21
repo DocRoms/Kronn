@@ -4361,7 +4361,7 @@ async fn create_written(
     if let Err(e) = known_step_directives(&req.steps, &[])
         .and_then(|()| known_step_directives(&req.on_failure, &[]))
     {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, e));
     }
     let concurrency_key = crate::workflows::concurrency::normalize_key(req.concurrency_key);
     if let Err(e) = crate::workflows::concurrency::validate_key(
@@ -5402,7 +5402,7 @@ async fn prepare_update(
             return Err(ApiResponse::err(e));
         }
         if let Err(e) = known_step_directives(new_steps, &existing.steps) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::Validation, e));
         }
         // 2026-06-11 Phase 1 — SubWorkflow graph (cycle incl. self via `id`).
         if let Err(e) = validate_sub_workflow_graph_db(&state, &id, new_steps).await {
@@ -5426,7 +5426,7 @@ async fn prepare_update(
             return Err(ApiResponse::err(e));
         }
         if let Err(e) = known_step_directives(new_on_failure, &existing.on_failure) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::Validation, e));
         }
     }
 
@@ -7521,7 +7521,10 @@ async fn import_workflow_written(
         for step in w.steps.iter_mut().chain(w.on_failure.iter_mut()) {
             if req.keep_pasted != Some(true) {
                 if let Err(error) = crate::core::export_report::replace_pasted_ids(step, &by_name) {
-                    return Json(ApiResponse::err(error.to_string()));
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::Internal,
+                        error.to_string(),
+                    ));
                 }
                 ambiguous_names.extend(crate::core::export_report::pasted_ids_where(step, &|id| {
                     binding_ids.ambiguous(id)
