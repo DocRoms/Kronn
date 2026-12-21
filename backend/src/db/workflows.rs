@@ -1544,6 +1544,20 @@ pub fn store_claimed_step_results(
     Ok(())
 }
 
+/// KT-2088 — the state of a run still Interrupted: the intent its refused
+/// resume recorded, which its view then shows.
+pub fn store_interrupted_run_state(
+    conn: &Connection,
+    run_id: &str,
+    state: &std::collections::HashMap<String, String>,
+) -> Result<bool> {
+    let n = conn.execute(
+        "UPDATE workflow_runs SET state = ?2 WHERE id = ?1 AND status = 'Interrupted'",
+        params![run_id, serde_json::to_string(state)?],
+    )?;
+    Ok(n == 1)
+}
+
 pub fn terminal_workspace_cleanup_candidates(
     conn: &Connection,
 ) -> Result<Vec<WorkflowWorkspaceCleanupCandidate>> {

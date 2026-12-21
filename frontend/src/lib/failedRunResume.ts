@@ -27,6 +27,11 @@ export function uncertainSideEffectIntent(run: Pick<WorkflowRun, 'state'>): Unce
   }
 }
 
+/** KT-2088 — replaying a SubWorkflow step runs its sub-workflows' steps again. */
+export function isSubWorkflowIntent(intent: UncertainSideEffectIntent): boolean {
+  return intent.step_type === 'SubWorkflow';
+}
+
 /** KT-2088 — the failed step a Failed run resumes from, and the failure it
  *  is (`occurrence`, sent with the resume so it never acts on a later one), while
  *  the run keeps what that needs; `null` for any other run. */

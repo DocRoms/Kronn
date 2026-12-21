@@ -2,7 +2,7 @@ import { AlertTriangle, RotateCcw } from 'lucide-react';
 import type { WorkflowRun } from '../../types/generated';
 import { useT } from '../../lib/I18nContext';
 import { useConfirm } from '../ui/useConfirm';
-import { resumableFailure, uncertainSideEffectIntent } from '../../lib/failedRunResume';
+import { isSubWorkflowIntent, resumableFailure, uncertainSideEffectIntent } from '../../lib/failedRunResume';
 
 interface Props {
   run: Pick<WorkflowRun, 'status' | 'state' | 'run_type' | 'parent_run_id'>;
@@ -33,9 +33,10 @@ export function ResumeFailedRunButton({ run, onResume, disabled, className = 'wf
             onResume(false);
             return;
           }
+          const subWorkflowNote = isSubWorkflowIntent(uncertain) ? ` ${t('wf.resumeSubWorkflowEffectNote')}` : '';
           const replay = await confirm({
             title: t('wf.resumeFailedUncertainTitle', uncertain.step_name),
-            message: t('wf.resumeFailedUncertainConfirm', uncertain.step_name, uncertain.step_type),
+            message: t('wf.resumeFailedUncertainConfirm', uncertain.step_name, uncertain.step_type) + subWorkflowNote,
             confirmLabel: t('wf.resumeFailedUncertainConfirmLabel'),
             tone: 'danger',
           });

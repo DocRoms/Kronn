@@ -34,7 +34,7 @@ import {
   tryParseTriageManifest,
   type TriageManifest,
 } from '../../lib/workflowUiUtils';
-import { uncertainSideEffectIntent } from '../../lib/failedRunResume';
+import { isSubWorkflowIntent, uncertainSideEffectIntent } from '../../lib/failedRunResume';
 import { ResumeFailedRunButton } from './ResumeFailedRunButton';
 import '../../pages/WorkflowsPage.css';
 
@@ -828,11 +828,14 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
             onClick={(e) => {
               e.stopPropagation();
               if (uncertainEffect) {
+                const subWorkflowNote = isSubWorkflowIntent(uncertainEffect)
+                  ? ` ${t('wf.resumeSubWorkflowEffectNote')}`
+                  : '';
                 const confirmed = confirm(t(
                   'wf.resumeUncertainConfirm',
                   uncertainEffect.step_name,
                   uncertainEffect.step_type,
-                ));
+                ) + subWorkflowNote);
                 if (confirmed) onResume(true);
               } else {
                 onResume(false);
