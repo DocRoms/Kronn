@@ -479,10 +479,18 @@ fn validate_required_fields_per_type(steps: &[WorkflowStep]) -> Result<(), Strin
 }
 
 /// KT-1843 — a step's `directive_ids` name directives: another id (a skill's,
-/// a typo) loads nothing at run time, without a word. Ids `kept` from the saved
-/// workflow pass, so an edit elsewhere is not held by an older entry.
-fn known_step_directives(steps: &[WorkflowStep], kept: &[String]) -> Result<(), String> {
+/// a typo) loads nothing at run time, without a word. An id already bound by
+/// the same step of the same section in `saved` passes, so an edit elsewhere
+/// is not held by an older entry, which never opens another step to it.
+fn known_step_directives(steps: &[WorkflowStep], saved: &[WorkflowStep]) -> Result<(), String> {
     steps.iter().try_for_each(|step| {
+        let kept: &[String] = saved
+            .iter()
+            .find(|old| match (&step.id, &old.id) {
+                (Some(id), Some(old_id)) => id == old_id,
+                _ => step.name == old.name,
+            })
+            .map_or(&[], |old| &old.directive_ids);
         crate::api::quick_prompts::known_directives(&step.directive_ids, kept)
             .map_err(|e| format!("Step « {} »: {e}", step.name))
     })
@@ -5372,12 +5380,6 @@ async fn prepare_update(
         .as_ref()
         .unwrap_or(&existing.exec_allowlist);
     let stored_unsafe = kept_lines(&existing.steps, &existing.on_failure);
-    let kept_directives: Vec<String> = existing
-        .steps
-        .iter()
-        .chain(&existing.on_failure)
-        .flat_map(|step| step.directive_ids.iter().cloned())
-        .collect();
     let effective_project = match &req.project_id {
         Some(patch) => patch.clone(),
         None => existing.project_id.clone(),
@@ -5399,7 +5401,7 @@ async fn prepare_update(
         if let Err(e) = validate_required_fields_per_type(new_steps) {
             return Err(ApiResponse::err(e));
         }
-        if let Err(e) = known_step_directives(new_steps, &kept_directives) {
+        if let Err(e) = known_step_directives(new_steps, &existing.steps) {
             return Err(ApiResponse::err(e));
         }
         // 2026-06-11 Phase 1 — SubWorkflow graph (cycle incl. self via `id`).
@@ -5423,7 +5425,7 @@ async fn prepare_update(
         if let Err(e) = validate_required_fields_per_type(new_on_failure) {
             return Err(ApiResponse::err(e));
         }
-        if let Err(e) = known_step_directives(new_on_failure, &kept_directives) {
+        if let Err(e) = known_step_directives(new_on_failure, &existing.on_failure) {
             return Err(ApiResponse::err(e));
         }
     }
@@ -17357,23 +17359,44 @@ mod tests {
         assert_eq!(obj.get("flag").and_then(|v| v.as_str()), Some(""));
     }
 
-    /// KT-1843 — a step's `directive_ids` name directives; an id already saved
-    /// on the workflow is not held against an edit elsewhere.
+    /// KT-1843 — a step's `directive_ids` name directives; an id already bound
+    /// at that exact place is not held against an edit elsewhere, but is no
+    /// licence to bind it anywhere else.
     #[test]
     fn a_step_directive_ids_refuses_an_id_that_is_no_directive() {
-        let step = |ids: &[&str]| WorkflowStep {
-            name: "review".into(),
+        let step = |name: &str, ids: &[&str]| WorkflowStep {
+            name: name.into(),
             directive_ids: ids.iter().map(|id| id.to_string()).collect(),
             ..WorkflowStep::default()
         };
-        let error = known_step_directives(&[step(&["custom-a-skill-id"])], &[]).unwrap_err();
+        let error =
+            known_step_directives(&[step("review", &["custom-a-skill-id"])], &[]).unwrap_err();
         assert!(
             error.contains("review") && error.contains("is not a directive"),
             "{error}"
         );
-        assert!(known_step_directives(&[step(&["token-saver"])], &[]).is_ok());
-        let kept = vec!["custom-deleted".to_string()];
-        assert!(known_step_directives(&[step(&["custom-deleted"])], &kept).is_ok());
+        assert!(known_step_directives(&[step("review", &["token-saver"])], &[]).is_ok());
+        // Step A once bound a directive since deleted; the rollback has none.
+        let saved = [step("a", &["custom-deleted"]), step("b", &[])];
+        let edited = [
+            step("a", &["custom-deleted", "token-saver"]),
+            step("b", &[]),
+        ];
+        assert!(known_step_directives(&edited, &saved).is_ok(), "same place");
+        let moved = [
+            step("a", &["custom-deleted"]),
+            step("b", &["custom-deleted"]),
+        ];
+        assert!(
+            known_step_directives(&moved, &saved).is_err(),
+            "a new binding on B"
+        );
+        // The rollback section is judged against the rollback's own steps.
+        let rollback = [step("a", &["custom-deleted"])];
+        assert!(
+            known_step_directives(&rollback, &[]).is_err(),
+            "a new binding on_failure"
+        );
     }
 
     #[test]
