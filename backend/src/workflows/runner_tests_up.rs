@@ -5927,6 +5927,54 @@ async fn kt2088_resume_as(
     answer
 }
 
+/// KT-2088 — two steps of a Failed run share a name and the second failed:
+/// which one a resume would run again cannot be told, so the run is not marked
+/// and its resume is refused typed; a run whose names are unique resumes.
+#[test]
+fn a_failed_run_whose_step_name_two_steps_share_is_not_resumable() {
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-shared-name".into();
+    workflow.steps = vec![
+        json_data_step("same", serde_json::json!({ "n": 1 })),
+        json_data_step("same", serde_json::json!({ "n": 2 })),
+    ];
+    let mut run = pending_run("run-kt2088-shared-name", &workflow.id);
+    run.status = RunStatus::Failed;
+    run.step_results.push(fake_result("same"));
+    let mut failed = fake_result("same");
+    failed.status = RunStatus::Failed;
+    run.step_results.push(failed);
+    assert_eq!(
+        crate::workflows::failed_resume::refusal(Some(&workflow), &run),
+        Some(
+            crate::workflows::failed_resume::FailedResumeRefusal::UnknownReplay {
+                step: "same".into()
+            }
+        )
+    );
+    assert!(!crate::workflows::failed_resume::mark(
+        &workflow,
+        &mut run,
+        false,
+        &Default::default()
+    ));
+    assert!(crate::workflows::failed_resume::failure(&run).is_none());
+
+    // The same run with unique names resumes from its failed step.
+    workflow.steps[0].name = "first".into();
+    run.step_results[0].step_name = "first".into();
+    assert_eq!(
+        crate::workflows::failed_resume::refusal(Some(&workflow), &run),
+        None
+    );
+    assert!(crate::workflows::failed_resume::mark(
+        &workflow,
+        &mut run,
+        false,
+        &Default::default()
+    ));
+}
+
 /// KT-2088 review — a resume, and its consent, are bound to the failure they
 /// read: once the run failed again, on another step or on the same one, a
 /// stale request is refused typed and replays nothing.

@@ -1048,10 +1048,12 @@ async fn kt2088_review_a_child_or_batch_run_is_not_resumed_directly() {
     }
 }
 
-/// 2. An old run stopped in an `on_failure` step with an effect asks the human.
+/// 2. An old run stopped in an `on_failure` step with an effect is refused even
+/// confirmed: a resume never runs a compensation step again, so a confirmation
+/// would be for a replay that does not happen.
 #[tokio::test]
 #[serial_test::parallel]
-async fn kt2088_review_an_old_run_stopped_in_an_on_failure_step_needs_a_human() {
+async fn kt2088_review_an_old_run_stopped_in_an_on_failure_step_is_refused() {
     let tree = interrupted_root(
         "kt2088-review-on-failure",
         vec![data("first")],
@@ -1061,12 +1063,42 @@ async fn kt2088_review_an_old_run_stopped_in_an_on_failure_step_needs_a_human() 
         false,
     )
     .await;
-    let outcomes = vec![human(&tree, false).await, agent(&tree, false).await];
+    let outcomes = vec![
+        human(&tree, false).await,
+        agent(&tree, false).await,
+        human(&tree, true).await,
+    ];
     assert!(
-        refused_with(&outcomes, "run_resume_uncertain_effect")
+        refused_with(&outcomes, "run_resume_unknown_replay")
             && outcomes
                 .iter()
                 .all(|outcome| outcome.params.get("step").map(String::as_str) == Some("undo")),
+        "{outcomes:#?}"
+    );
+}
+
+/// 2. Two steps share the name of the step in flight and one may have an
+/// effect: which one ran cannot be told, so the resume is refused even
+/// confirmed, never read as the quiet one.
+#[tokio::test]
+#[serial_test::parallel]
+async fn kt2088_review_a_name_two_steps_share_is_refused() {
+    let tree = interrupted_root(
+        "kt2088-review-shared-name",
+        vec![data("first"), data("cleanup")],
+        vec![marked("cleanup")],
+        &["first"],
+        "cleanup",
+        false,
+    )
+    .await;
+    let outcomes = vec![
+        human(&tree, false).await,
+        agent(&tree, false).await,
+        human(&tree, true).await,
+    ];
+    assert!(
+        refused_with(&outcomes, "run_resume_unknown_replay"),
         "{outcomes:#?}"
     );
 }

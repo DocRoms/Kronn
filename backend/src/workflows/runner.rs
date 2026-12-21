@@ -716,31 +716,50 @@ async fn interrupted_effect_step(state: &AppState, run: &WorkflowRun) -> Result<
             else {
                 return Ok(InterruptedStep::Unknown(step_name));
             };
-            let Some((index, step)) = workflow
+            let matches: Vec<(usize, &WorkflowStep)> = workflow
                 .steps
                 .iter()
                 .chain(workflow.on_failure.iter())
                 .enumerate()
-                .find(|(_, step)| step.name == step_name)
-            else {
+                .filter(|(_, step)| step.name == step_name)
+                .collect();
+            if matches.is_empty() {
                 return Ok(InterruptedStep::Unknown(step_name));
-            };
-            let step_type = format!("{:?}", step.step_type);
+            }
+            // A step may replay an effect: its type has one, its author declared
+            // one, a workflow it reaches has one, or the definition is unpinned.
+            let mut effects = Vec::new();
+            for (index, step) in &matches {
+                let reached = if unpinned {
+                    None
+                } else {
+                    super::sub_workflow_step::reachable_effect(conn, &run_id, step)?
+                };
+                if let Some(reached) = &reached {
+                    tracing::info!(run_id = %run_id, step = %step.name, "interrupted sub-workflow step may replay an effect: {reached}");
+                }
+                if unpinned
+                    || uncertain_side_effect_type(&step.step_type).is_some()
+                    || step.external_effect
+                    || reached.is_some()
+                {
+                    effects.push((*index, format!("{:?}", step.step_type)));
+                }
+            }
             if unpinned {
-                tracing::info!(run_id = %run_id, step = %step.name, "interrupted run has no pinned definitions: its step may replay an effect");
-                return Ok(InterruptedStep::Effect(step_name, index, step_type));
+                tracing::info!(run_id = %run_id, step = %step_name, "interrupted run has no pinned definitions: its step may replay an effect");
             }
-            let reached = super::sub_workflow_step::reachable_effect(conn, &run_id, step)?;
-            if let Some(reached) = &reached {
-                tracing::info!(run_id = %run_id, step = %step.name, "interrupted sub-workflow step may replay an effect: {reached}");
-            }
-            let effect = uncertain_side_effect_type(&step.step_type).is_some()
-                || step.external_effect
-                || reached.is_some();
-            Ok(if effect {
-                InterruptedStep::Effect(step_name, index, step_type)
-            } else {
-                InterruptedStep::Quiet
+            let in_on_failure = |index: usize| index >= workflow.steps.len();
+            Ok(match effects.as_slice() {
+                [] => InterruptedStep::Quiet,
+                // Two steps share the name and one may have an effect: which
+                // one was in flight cannot be told.
+                _ if matches.len() > 1 => InterruptedStep::Unknown(step_name),
+                // A compensation step is never what a resume runs again: asking
+                // to confirm it would confirm a replay that does not happen.
+                [(index, _)] if in_on_failure(*index) => InterruptedStep::Unknown(step_name),
+                [(index, step_type)] => InterruptedStep::Effect(step_name, *index, step_type.clone()),
+                _ => InterruptedStep::Unknown(step_name),
             })
         })
         .await
