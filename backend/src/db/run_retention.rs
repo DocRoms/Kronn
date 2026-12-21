@@ -116,7 +116,9 @@ fn not_referenced(alias: &str, class: Option<RunClass>) -> String {
 /// The runs retention may touch, as a WHERE clause on `alias`. `?1` is the
 /// cutoff: an RFC 3339 instant, compared as text like every stored timestamp.
 /// A run that still owns a worktree (`workspace_path`) is left alone, and so
-/// is a child whose parent can still resume and read it.
+/// is a child whose parent can still resume and read it, and a Failed run
+/// resumable from its failed step with its children (KT-2088: its dedicated
+/// pin, never any pin it kept).
 pub fn eligible_runs(alias: &str) -> String {
     eligible_runs_of(alias, None)
 }
@@ -132,8 +134,14 @@ fn eligible_runs_of(alias: &str, class: Option<RunClass>) -> String {
              SELECT 1 FROM workflow_runs parent
               WHERE parent.id = {alias}.parent_run_id
                 AND parent.status NOT IN ({TERMINAL_STATUSES})
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM workflow_run_pins resumable
+              WHERE resumable.run_id IN ({alias}.id, {alias}.parent_run_id)
+                AND resumable.kind = '{RESUMABLE}'
          ){}",
-        not_referenced(alias, class)
+        not_referenced(alias, class),
+        RESUMABLE = crate::db::workflow_run_pins::RESUMABLE_FAILURE,
     )
 }
 
