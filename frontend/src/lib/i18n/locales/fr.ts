@@ -256,6 +256,7 @@ const fr: TranslationDict = {
   "pages.import.warning.skill": "Skill manquant : {0}",
   "pages.import.warning.profile": "Profil manquant : {0}",
   "pages.import.warning.directive": "Directive manquante : {0}",
+  "pages.import.warning.ambiguous_binding_id": "Un texte d’étape cite `{0}`, que la directive et le profil ont reçu séparément : corrigez-le avec l’id voulu",
   "pages.import.warning.model_connection": "Connexion modèle manquante : {0}",
   "pages.import.warning.plugin_connection": "Connexion plugin manquante : {0}",
   "disc.docArtifactCreate": "En faire un Artifact",

@@ -280,6 +280,36 @@ pub fn replace_pasted_ids(step: &mut WorkflowStep, replace: Replace<'_>) -> anyh
     Ok(count)
 }
 
+/// The whole ids `step` pastes in its texts (typed fields aside) that `wanted`
+/// answers true for, each once.
+pub fn pasted_ids_where(step: &WorkflowStep, wanted: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let found = std::cell::RefCell::new(BTreeSet::new());
+    let mut copy = step.clone();
+    let note = |id: &str| {
+        if wanted(id) {
+            found.borrow_mut().insert(id.to_string());
+        }
+        None
+    };
+    // Answering `None`, it rewrites nothing and cannot fail on the copy.
+    let _ = replace_pasted_ids(&mut copy, &note);
+    found.into_inner().into_iter().collect()
+}
+
+/// [`pasted_ids_where`] over one text, a Quick Prompt's template.
+pub fn pasted_ids_in_text_where(text: &str, wanted: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let found = std::cell::RefCell::new(BTreeSet::new());
+    let note = |id: &str| {
+        if wanted(id) {
+            found.borrow_mut().insert(id.to_string());
+        }
+        None
+    };
+    let mut copy = text.to_owned();
+    replace_pasted_ids_in_text(&mut copy, &note);
+    found.into_inner().into_iter().collect()
+}
+
 /// [`replace_pasted_ids`] over one text, a Quick Prompt's template.
 pub fn replace_pasted_ids_in_text(text: &mut String, replace: Replace<'_>) -> usize {
     match replace_in(text, replace) {
