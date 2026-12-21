@@ -53,6 +53,29 @@ Release notes for 0.9.3 and earlier are available in the
   view opens its root run, which resumes it and shows what that may replay.
   A guard, budget, time-limit or safety stop, a cancellation, an owner's
   rejection or a compensation stays final, each with its own code (KT-2088).
+- Workflows: a new `on_result` action, `Guard`, stops a run on purpose (an Exec
+  gate that exits 2 with "NOT MERGEABLE", a precondition not met). The step and
+  the run end `StoppedByGuard`: no `on_failure` rollback, no failure counted, and
+  the step output stays as the reason. The run detail names the step that stopped
+  it and why.
+- Workflows: an Agent or Exec step takes `max_duration_secs` ("Max duration" in
+  the step editor), a wall-clock ceiling that, unlike `stall_timeout_secs`,
+  fires even while the step keeps producing output. Past it the step is killed
+  and fails with `Maximum duration exceeded (Ns)`, keeps its partial output (and
+  the last complete answer when a repair, escalation or debate call was cut) and
+  is not retried; a declared `on_timeout` routes the run as it does for a stall.
+  A repair, escalation, debate or shadow-merge condense call spends what remains
+  of the same ceiling. Absent = unchanged. `0`, more than 86400 (24 h), or a step
+  type other than Agent or Exec, is refused at save.
+- Workflows: a Gate can offer several request-changes targets
+  (`gate_request_changes_targets`, e.g. `["recette", "develop"]`). The operator
+  picks one when asking for changes (`target` on the run decision, first of the
+  list by default, a step outside it is refused), and the comment still reaches
+  the chosen step. Each target must exist, once, come before the gate and not be
+  the gate. The single
+  `gate_request_changes_target` keeps working as a one-choice list. The choices
+  come from the workflow revision the run was started with
+  (`GET /api/workflows/{id}/runs/{run_id}/gate-choices`).
 
 ### Changed
 
@@ -90,6 +113,19 @@ Release notes for 0.9.3 and earlier are available in the
 - Approvals: `npm` and `pnpm` lines are read as every supported version (npm
   10 to 12, pnpm 9 to 12) reads them. When versions differ, the strictest
   reading counts, so a few more lines wait for a human (KT-2584).
+- Shared runs: a run stopped by a `Guard` rule is reported `stopped_by_guard`
+  (migration 331), where API clients used to see `timeout`. Rows written before
+  keep `timeout`.
+- Live Pages: a dataset write over 8 MiB of serialized JSON is refused, on every
+  path (`initial` values, artifact import and its time-series points,
+  PublishPageData); writes of that size used to pass. Override with
+  `KRONN_PAGE_DATASET_MAX_BYTES`.
+- Workflows: each shadow of an Agent step runs in its own throwaway git worktree
+  (`.kronn/worktrees/shadow-…`, branch `kronn/shadow-…`) made from the main
+  execution's HEAD and its uncommitted work, never in the main `work_dir`. It is
+  removed with its branch when the shadow ends, or at the next boot after a
+  restart. Untracked nested repositories and ignored files are not carried; a
+  non-git `work_dir` gets no shadow.
 
 ### Fixed
 
@@ -153,6 +189,16 @@ Release notes for 0.9.3 and earlier are available in the
   npm 9 (KT-2624).
 - Mermaid: a diagram open in full screen follows the latest render and the
   theme (KT-2605).
+- Audit: with the docs in a nested folder (`docs/kronn`), the source fingerprint
+  excluded a root folder of the same last name and counted the published
+  `checksums.json` as source, so the checksum baseline publication always failed.
+  The docs folder is now taken relative to the project root.
+- MCP: the sync no longer writes its config files back into the folder of a
+  project that is gone (a removed worktree), which recreated an empty folder.
+- Workflows: a Claude result flagged `is_error` whose turn completed with a model
+  answer keeps that answer as the step's output (the turn's tokens and cost
+  included), instead of failing a step whose work was done. A turn that carried a
+  CLI-written error line still fails.
 
 ### Internal
 
@@ -422,22 +468,6 @@ Release notes for 0.9.3 and earlier are available in the
 - Workers: a worker whose provider cannot be reached is parked once a probe of
   its endpoint fails too, and resumed when the endpoint answers; one still
   refused after 30 minutes is escalated (KT-1777).
-- Workflows: an Agent or Exec step takes `max_duration_secs` ("Max duration" in
-  the step editor), a wall-clock ceiling that, unlike `stall_timeout_secs`,
-  fires even while the step keeps producing output. Past it the step is killed
-  and fails with `Maximum duration exceeded (Ns)`, keeps its partial output and
-  is not retried; a declared `on_timeout` routes the run as it does for a stall.
-  A repair, escalation or debate call spends what remains of the same ceiling.
-  Absent = unchanged. `0`, or a step type other than Agent or Exec, is refused
-  at save.
-- Workflows: a Gate can offer several request-changes targets
-  (`gate_request_changes_targets`, e.g. `["recette", "develop"]`). The operator
-  picks one when asking for changes (`target` on the run decision, first of the
-  list by default, a step outside it is refused), and the comment still reaches
-  the chosen step. Each target must exist, once, and not be the gate. The single
-  `gate_request_changes_target` keeps working as a one-choice list. The choices
-  come from the workflow revision the run was started with
-  (`GET /api/workflows/{id}/runs/{run_id}/gate-choices`).
 - Workflows: a Claude Code Agent step can drive the owner's Chrome through
   Claude in Chrome (`agent_settings.owner_browser`, "Owner's browser" in the
   step editor). Only a human grants it: an agent that gives it to a step, or
