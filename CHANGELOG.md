@@ -29,8 +29,22 @@ Release notes for 0.9.3 and earlier are available in the
   the build gate, compile and test time per validation, the dependencies
   compiled or checked, and the delay to the first Kronn validation result
   (KT-1727, measurement).
+- Rooms: the Access panel names the projects Claude Code would leave closed,
+  now and with the project being picked or requested, and says so when it
+  cannot check (KT-1971).
+- Workflows: readiness warnings show on the workflow page and above the
+  editor, apart from the blockers, with what to change (KT-2559).
+- Task workers: an escalated worker that ended without delivering can be
+  resumed once on the same worker; any other escalation refuses the resume
+  with a code naming the call that works (KT-1708).
 
 ### Changed
+
+- Task workers: a validation the environment refuses the same way twice posts
+  one decision card instead of rerunning; a gate that fails only because the
+  sandbox refused a loopback connection, or names a test target that does not
+  exist, is held for the principal with what to change, and never sent back
+  to the worker (KT-1485, KT-2251).
 
 - Model tiers: the middle tier is named « Normal » (Éco / Normal / Avancé), so
   it no longer reads like the « Standard » access level shown beside it
@@ -53,7 +67,38 @@ Release notes for 0.9.3 and earlier are available in the
   wakes both (KT-2515); an OpenRouter connection is accepted as a task worker
   (KT-2537).
 - Shadows: the merged result's refusal note reads in the interface language
-  (KT-2498).
+  (KT-2498). The merge finds the worktree a step created, so it no longer
+  refuses every real run (KT-1960, KT-1947); a step that fails before it
+  starts says why no merge ran (KT-1938); two shadows can be compared when the
+  main execution has no output (KT-2219). A run ends only after its shadows,
+  within its own time limit, so a shadow no longer outlives its run or reads
+  a workspace the next item moved (KT-2489, KT-2197).
+- Claude Code: a room with many granted projects launches, and the refusal
+  names the grants to reduce (KT-1971); its sandbox starts in a deep worktree
+  (KT-2487).
+- Browser plugins: Chrome DevTools starts on a profile of its own, so two
+  agents no longer block each other, and the Docker image installs the
+  browser the pinned Playwright server drives. A failed plugin call shows its
+  own error in the turn, a plugin that failed to start is listed, and a missing
+  Playwright browser names the install command of the version that runs (shown
+  to copy, never run by Kronn) (KT-1975).
+- Export and import: a script whose code variable is named like a secret keeps
+  its code, only a literal secret is masked and its line is named (KT-2126).
+  Custom directives and profiles named in a step text, a payload or a Quick
+  Prompt travel with the export and follow their new id on import; when a
+  directive and a profile end up with different ids, the preview says it may
+  happen and the import says which text to fix (KT-1843).
+- Audit: a repository that already declares an agent through one of its files
+  gets no second path for that agent (KT-2566).
+- Rooms and runs: worker, quota, network and time-limit notices, and the
+  merged-result reasons, follow the room or interface language (KT-2560).
+- Interface: a project or Quick Prompt created outside the open tab appears
+  without a reload (KT-2557); the author kind, `#id` pill and routing receipt
+  of every message bubble read at 4.5:1 (KT-2561); the Artifact import
+  notices keep their list bullets inside their box.
+- Workflows: readiness checks a triggered run in the project it will run in
+  (KT-2564). An HTTP request's final status names the earlier failed attempts
+  and keeps the provider's answer (KT-2564).
 - Access: below full access, a sandboxed agent is told that instruction files
   stay closed in any letter case (KT-2545).
 - Rooms: a message addressed to a CLI is no longer lost when another process
@@ -74,6 +119,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Docs: `make docs-reanchor` maps each citation from the commit that wrote it,
   so a second run never moves a citation twice and a homonym never captures it
   (KT-2565).
+- CI runs the publication-authority E2E spec on its own sandbox backend and
+  the real popup-attachment spec (KT-2562). The sixty-project room test no
+  longer depends on the length of TMPDIR (KT-2460). The testing guide says how
+  tests stay away from the host's MCP configuration.
 
 ## [0.15.4] - 2026-12-20
 
