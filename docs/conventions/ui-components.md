@@ -692,7 +692,7 @@ native one) or a joined CLI session.
 `[src: file: frontend/src/components/ParticipantsStrip.tsx:48#ParticipantsStrip]`
 `[src: file: frontend/src/components/HeaderScrollLine.tsx:28#HeaderScrollLine]`
 `[src: file: frontend/src/components/ChatHeader.tsx:314-318#DiscussionAccessChip]`
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2038-2044#WorkflowAccessChip]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2040-2046#WorkflowAccessChip]`
 `[src: file: frontend/src/lib/stripOverflow.ts:5#measureStripOverflow]`
 `[src: file: frontend/src/lib/stripOverflow.ts:15#measureChipsOutOfView]`
 `[src: file: frontend/src/components/DiscParticipantsHeader.tsx:125-128#participantRole]`
