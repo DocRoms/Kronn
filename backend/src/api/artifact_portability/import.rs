@@ -554,6 +554,8 @@ fn remap_value_counted(
                     crate::core::skill_bundle::remap_payload(payload, skills.ids);
                 }
                 pasted_ids += crate::core::export_report::replace_pasted_ids(step, pasted)?;
+                let by_name = |id: &str| skills.bindings.named_target(id);
+                crate::core::export_report::replace_pasted_ids(step, &by_name)?;
             }
             let maps = crate::workflows::refs::RefRemaps {
                 pages: &map[&ResourceKind::Artifact],
@@ -578,6 +580,11 @@ fn remap_value_counted(
             pasted_ids += crate::core::export_report::replace_pasted_ids_in_text(
                 &mut prompt.prompt_template,
                 pasted,
+            );
+            let by_name = |id: &str| skills.bindings.named_target(id);
+            crate::core::export_report::replace_pasted_ids_in_text(
+                &mut prompt.prompt_template,
+                &by_name,
             );
             crate::core::skill_bundle::remap_ids(&mut prompt.skill_ids, skills.ids);
             skills

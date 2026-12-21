@@ -311,6 +311,23 @@ impl BindingIds {
     }
 }
 
+impl BindingIds {
+    /// The new id of a directive or a profile a text names by its old id,
+    /// when it is the same for both kinds: an id both kinds map apart cannot
+    /// be told from the text, and is [`BindingIds::ambiguous`].
+    pub fn named_target(&self, id: &str) -> Option<String> {
+        match (self.directives.get(id), self.profiles.get(id)) {
+            (Some(d), Some(p)) if d != p => None,
+            (Some(target), _) | (_, Some(target)) if target != id => Some(target.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn ambiguous(&self, id: &str) -> bool {
+        matches!((self.directives.get(id), self.profiles.get(id)), (Some(d), Some(p)) if d != p)
+    }
+}
+
 /// The ids a preview can tell: those of the local entries reused.
 pub fn predicted_ids(decisions: &[BindingImportDecision]) -> BindingIds {
     let mut ids = BindingIds::default();
@@ -1016,6 +1033,52 @@ mod tests {
         assert_eq!(
             profiles.into_iter().map(|p| p.id).collect::<Vec<_>>(),
             ["custom-lead", "custom-pm"]
+        );
+    }
+
+    /// KT-1843 — an import that gives a bundled directive a new id (a local
+    /// one says something else under the same id) rewrites the id a script
+    /// names, and says when a directive and a profile took apart an id.
+    #[test]
+    #[serial]
+    fn an_id_collision_at_import_rewrites_the_id_a_script_names() {
+        let _scratch = Scratch::new();
+        apply(&[directive("custom-tone", "Tone", "Local text.")], &[]).unwrap();
+        let ids = apply(
+            &[directive("custom-tone", "Tone", "Bundled text, other.")],
+            &[profile("custom-tone", "Tone", "A persona.")],
+        )
+        .unwrap();
+        let (new_directive, new_profile) = (
+            ids.directives["custom-tone"].clone(),
+            ids.profiles["custom-tone"].clone(),
+        );
+        assert_ne!(
+            new_directive, "custom-tone",
+            "the local directive kept its id"
+        );
+        // The profile did not collide: the id is told apart by kind.
+        assert_eq!(new_profile, "custom-tone");
+        assert!(ids.ambiguous("custom-tone"));
+        assert_eq!(ids.named_target("custom-tone"), None);
+
+        // A directive alone: the script follows it, a longer id stays.
+        let alone = BindingIds {
+            directives: ids.directives.clone(),
+            profiles: HashMap::new(),
+        };
+        assert!(!alone.ambiguous("custom-tone"));
+        let mut step: crate::models::WorkflowStep = serde_json::from_value(serde_json::json!({
+            "name": "s", "exec_command": "python3",
+            "exec_args": ["-c", "D = ['custom-tone', 'custom-tone-extra']"],
+        }))
+        .unwrap();
+        let by_name = |id: &str| alone.named_target(id);
+        let count = crate::core::export_report::replace_pasted_ids(&mut step, &by_name).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(
+            step.exec_args[1],
+            format!("D = ['{new_directive}', 'custom-tone-extra']")
         );
     }
 

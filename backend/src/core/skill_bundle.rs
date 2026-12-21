@@ -579,6 +579,30 @@ pub fn ids_named_in_step(step: &crate::models::WorkflowStep, out: &mut BTreeSet<
     }
 }
 
+/// Where each whole custom id written in `text` sits, pin excluded: the
+/// ranges [`ids_in_text`] reads, for a rewrite.
+pub fn custom_id_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(found) = text[from..].find("custom-") {
+        let start = from + found;
+        from = start + "custom-".len();
+        if text[..start].chars().next_back().is_some_and(part) {
+            continue;
+        }
+        let rest = &text[start..];
+        let end = rest.find(|c: char| !part(c)).unwrap_or(rest.len());
+        let id = rest[..end].trim_end_matches('-');
+        if id.len() == "custom".len() || id.contains('_') {
+            continue;
+        }
+        from = start + id.len();
+        spans.push(start..start + id.len());
+    }
+    spans
+}
+
 /// [`remap_ids`] for the values of a JsonData `payload`: a value equal to a
 /// bundled skill id becomes the local id; keys and other values stay.
 pub fn remap_payload(payload: &mut serde_json::Value, remap: &HashMap<String, String>) {
