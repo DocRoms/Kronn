@@ -84,13 +84,15 @@ loopback, so the same test passes there.
 
 When it is selected anyway, the worker can do nothing about it (KT-2251). A
 red `cargo test` or `cargo nextest` gate whose every failing test says the
-sandbox refused its loopback socket (a refused `bind`, or a connection to
-`127.0.0.1`, `[::1]` or `localhost` refused or unreachable) is held as an
-environment cause, never sent back to the worker. The hold names those tests
+sandbox refused its loopback socket (a refused `bind`, or a connection
+refused or unreachable, to `localhost`, a `127.x.x.x` address or `::1`) is
+held as an environment cause, never sent back to the worker. Only the test's
+own failure counts, and only the exact host of its URL or address: a remote
+name that merely contains `localhost` keeps the gate red. The hold names those tests
 and says to keep them out of the gate. A real failure next to them, or more
 failures than the stored output explains one by one, keeps the gate the
 worker's. With full access no sandbox runs the gate, and the rule is off.
-[src: file: backend/src/api/orchestration.rs:10838-10874#loopback_refused_tests]
+[src: file: backend/src/api/orchestration.rs:10867-10903#loopback_refused_tests]
 
 Kronn's own autoCode dry runs, which call a loopback stub, probe a loopback
 connect once and skip with an explicit message where it is refused.

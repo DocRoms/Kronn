@@ -4760,6 +4760,20 @@ fn a_gate_that_fails_only_on_loopback_refusals_is_held_as_the_environment() {
         ]),
         "{nextest}"
     );
+
+    // Any 127.x address and `::1` are loopback hosts too, read as hosts.
+    let other_hosts = kt2251_cargo_test_output(&[
+        (
+            "a::ipv6",
+            "error trying to connect: tcp connect error: Connection refused (os error 61) to [::1]:8080",
+        ),
+        ("a::lo2", "failed to connect to 127.0.0.2:5432: Operation not permitted"),
+    ]);
+    assert_eq!(
+        loopback_refused_tests(&other_hosts),
+        Some(vec!["a::ipv6".to_string(), "a::lo2".to_string()]),
+        "{other_hosts}"
+    );
 }
 
 /// KT-2251 — a real failure next to loopback refusals, or failures the summary
@@ -4804,7 +4818,24 @@ fn a_gate_with_one_real_failure_next_to_loopback_refusals_stays_the_workers() {
         "Failed to bind 0.0.0.0:8080: Os { code: 1, kind: PermissionDenied, message: \"Operation not permitted\" }",
     )]);
     assert!(logged.contains("WARN retry"), "{logged}");
-    for output in [mixed, unexplained, asserted, logged, wide_bind] {
+    // A remote host whose URL path or name merely contains `localhost`.
+    let remote_path = kt2251_cargo_test_output(&[(
+        "a::remote_path",
+        "error sending request for url (https://api.example.test/localhost)",
+    )]);
+    let remote_name = kt2251_cargo_test_output(&[(
+        "a::remote_name",
+        "failed to connect to localhost.example.test",
+    )]);
+    for output in [
+        mixed,
+        unexplained,
+        asserted,
+        logged,
+        wide_bind,
+        remote_path,
+        remote_name,
+    ] {
         let failure = ValidationFailure {
             command: "cargo test --lib".into(),
             exit_code: Some(101),
