@@ -4762,6 +4762,7 @@ async fn execute_run_body(
     timeout_clock.store(run);
     let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);
     let terminal_snapshot_run_id = (!paused && !resumable).then(|| run.id.clone());
+    let resumable_run_id = resumable.then(|| run.id.clone());
     let db5 = db.clone();
     db5.with_conn(move |conn| {
         let updated = crate::db::workflows::update_run_progress(conn, snap)?;
@@ -4773,6 +4774,9 @@ async fn execute_run_body(
                 Utc::now(),
             )?;
             super::run_pins::purge(conn, run_id)?;
+        }
+        if let Some(run_id) = resumable_run_id.as_deref().filter(|_| updated) {
+            crate::db::workflow_run_pins::mark_resumable_failure(conn, run_id)?;
         }
         Ok(updated)
     })
@@ -5417,6 +5421,7 @@ async fn try_claim_paused_run_row(
                     &candidate.id,
                     &candidate.step_results,
                 )?;
+                crate::db::workflow_run_pins::clear_resumable_failure(conn, &candidate.id)?;
             }
             if let (true, Some(opener)) = (claimed, &opener) {
                 crate::db::trust::record_opener(

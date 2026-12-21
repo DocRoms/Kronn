@@ -5919,3 +5919,64 @@ async fn a_resume_past_the_period_is_refused_without_a_restart() {
         RunStatus::Failed
     );
 }
+
+/// KT-2088 review — a resumable failure in the main checkout keeps its outputs:
+/// the real compactor leaves it alone while its resume pin stands, and trims it
+/// once the expiry purged that pin.
+#[tokio::test]
+#[serial_test::parallel]
+async fn run_retention_keeps_a_resumable_failure_until_it_expires() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-retention".into();
+    let mut broken = fake_step("broken");
+    broken.step_type = StepType::JsonData;
+    broken.json_data_payload = None;
+    workflow.steps = vec![
+        json_data_step("first", serde_json::json!({ "n": 1 })),
+        broken,
+    ];
+    let mut run = pending_run("run-kt2088-retention", &workflow.id);
+    insert_wf_and_run(&state, &workflow, &run).await;
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        &tokens,
+        &agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(run.status, RunStatus::Failed, "{:?}", run.step_results);
+    assert!(run.workspace_path.is_none(), "a run in the main checkout");
+    assert!(crate::workflows::failed_resume::is_resumable(&run));
+
+    let later = chrono::Utc::now() + chrono::Duration::days(10);
+    let cutoff = crate::db::run_retention::cutoff(later, 1);
+    let compact = |state: crate::AppState, cutoff: String| async move {
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::run_retention::compact_run_payloads_chunk(conn, &cutoff, 10)
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(
+        compact(state.clone(), cutoff.clone()).await,
+        0,
+        "kept for its resume"
+    );
+    assert_eq!(
+        crate::workflows::failed_resume::expire(&state.db, 7, later).await,
+        1
+    );
+    assert_eq!(
+        compact(state.clone(), cutoff).await,
+        1,
+        "trimmed once released"
+    );
+}

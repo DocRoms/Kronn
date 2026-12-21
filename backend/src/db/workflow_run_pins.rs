@@ -92,6 +92,30 @@ pub fn copy_dependencies(conn: &Connection, from_run: &str, to_run: &str) -> Res
     )?)
 }
 
+/// KT-2088 — the pin kind that marks a Failed run resumable from its failed
+/// step: run retention leaves the run, and the children it reads, alone while it
+/// exists. The pin purge (at expiry, or at the run's next end) removes it.
+pub const RESUMABLE_FAILURE: &str = "resumable_failure";
+
+/// KT-2088 — marks `run_id` resumable from its failed step.
+pub fn mark_resumable_failure(conn: &Connection, run_id: &str) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO workflow_run_pins (run_id, kind, resource_id, content_json)
+         VALUES (?1, ?2, '', '{}')",
+        params![run_id, RESUMABLE_FAILURE],
+    )?;
+    Ok(())
+}
+
+/// KT-2088 — `run_id` is resumed: it is no longer a failure to protect.
+pub fn clear_resumable_failure(conn: &Connection, run_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM workflow_run_pins WHERE run_id = ?1 AND kind = ?2",
+        params![run_id, RESUMABLE_FAILURE],
+    )?;
+    Ok(())
+}
+
 pub fn purge(conn: &Connection, run_id: &str) -> Result<usize> {
     Ok(conn.execute(
         "DELETE FROM workflow_run_pins WHERE run_id = ?1",
