@@ -8789,7 +8789,13 @@ def call_workflow_resume_run(args):
     # Option<Json<T>> extractor rejects an empty JSON body. Current backends
     # accept both forms, so this remains backward-compatible.
     # An agent never confirms replaying an uncertain effect: only a human does,
-    # from the run's view (KT-2088, owner's decision).
+    # from the run's view (KT-2088, owner's decision). Refused before any call.
+    if args.get("retry_uncertain_effect"):
+        raise RuntimeError(
+            "workflow_resume_run: run_resume_human_confirmation_required — only a human "
+            "confirms replaying a step whose external effect may already have happened, "
+            "from the run's view; tell them which step and why"
+        )
     body = {}
     occurrence = args.get("failure_occurrence")
     if isinstance(occurrence, str) and occurrence:

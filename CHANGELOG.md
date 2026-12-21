@@ -62,8 +62,9 @@ Release notes for 0.9.3 and earlier are available in the
   `retry_uncertain_effect` and, to confirm a failed run's external effect,
   `failure_occurrence`, the occurrence of the failure the caller read: a
   missing one answers `run_resume_occurrence_required`, a superseded one
-  `run_resume_stale`; from an agent, `retry_uncertain_effect` is refused, and
-  the `workflow_resume_run` tool no longer takes it (KT-2088).
+  `run_resume_stale`; from an agent, `retry_uncertain_effect: true` is refused
+  (`run_resume_human_confirmation_required`), and the `workflow_resume_run`
+  tool refuses it before any call (KT-2088).
 - Model tiers: the middle tier is named « Normal » (Éco / Normal / Avancé), so
   it no longer reads like the « Standard » access level shown beside it
   (KT-2543).
