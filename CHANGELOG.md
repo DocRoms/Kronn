@@ -38,6 +38,15 @@ Release notes for 0.9.3 and earlier are available in the
 - Task workers: an escalated worker that ended without delivering can be
   resumed once on the same worker; any other escalation refuses the resume
   with a code naming the call that works (KT-1708).
+- Workflows: a failed run resumes from its failed step, in the same run, with
+  « Reprendre depuis l'étape en échec », the `workflow_resume_run` tool or
+  `POST /api/workflow-runs/:id/resume`. Only that step runs again: the earlier
+  outputs are reused. The run keeps its worktree, artifacts, definition and
+  outputs for `server.interrupted_worktree_ttl_days`, safe from run retention.
+  A step with an external effect asks for a confirmation bound to the failure
+  the caller read. A guard, budget, time-limit or safety stop, a cancellation,
+  an owner's rejection or a compensation stays final, each with its own code
+  (KT-2088).
 
 ### Changed
 
@@ -46,7 +55,12 @@ Release notes for 0.9.3 and earlier are available in the
   sandbox refused a loopback connection, or names a test target that does not
   exist, is held for the principal with what to change, and never sent back
   to the worker (KT-1485, KT-2251).
-
+- HTTP API: `POST /api/workflow-runs/:id/resume` refuses a body field it does
+  not declare (`validation`) instead of ignoring it. The body takes
+  `retry_uncertain_effect` and, to confirm a failed run's external effect,
+  `failure_occurrence`, the occurrence of the failure the caller read: a
+  missing one answers `run_resume_occurrence_required`, a superseded one
+  `run_resume_stale` (KT-2088).
 - Model tiers: the middle tier is named « Normal » (Éco / Normal / Avancé), so
   it no longer reads like the « Standard » access level shown beside it
   (KT-2543).
