@@ -169,7 +169,7 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/pages/PagesPage.tsx:324-328#artifactRebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:8838-8853#call_workflow_clone]
+[src: file: backend/scripts/disc-introspection-mcp.py:8843-8858#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:800-802#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
@@ -370,7 +370,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10287-10313#delete_run]
+[src: file: backend/src/api/workflows.rs:10342-10368#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -1093,7 +1093,7 @@ fence carries one intention.
 [src: file: frontend/src/hooks/useLivePageActions.ts:174-218#handleIntent]
 [src: file: frontend/src/hooks/useLivePageActions.ts:287-299#anyInFlight]
 [src: file: frontend/src/components/LivePageActionOverlay.tsx:54#Escape]
-[src: file: frontend/src/components/DiscussionActionCard.tsx:40-42#relaunch]
+[src: file: frontend/src/components/DiscussionActionCard.tsx:41-43#relaunch]
 
 When authoring a local row move after an action succeeds, preserve the row's
 detail fields and update any separate detail dataset and in-memory index before
@@ -1146,7 +1146,7 @@ binding and the card follows it. A placeholder is shown as an example
 (`e.g. …`), since an empty field sends nothing, unless its author already
 phrased it as an example or an instruction.
 [src: file: frontend/src/lib/live-page-sandbox.ts:466-473#openSlot]
-[src: file: frontend/src/components/DiscussionActionCard.tsx:80-90#examplePlaceholder]
+[src: file: frontend/src/components/DiscussionActionCard.tsx:81-91#examplePlaceholder]
 
 Once launched, a card tells what the run produced, the same way on an Artifact and
 in a Discussion. A workflow's steps are listed (name, type, status, duration)
@@ -1164,7 +1164,7 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:10312-10352#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10762#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10800#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:396-403#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records

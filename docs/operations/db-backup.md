@@ -74,8 +74,8 @@ and pinned. `[src: file: backend/src/db/migrations.rs:1676-1686#has_pending]`
 
 Step outputs are almost all of a workflow run's weight, and `workflow_runs`
 was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
-`[src: file: backend/src/db/run_retention.rs:180-206#compact_run_payloads_chunk]`
-`[src: file: backend/src/db/run_retention.rs:555-573#delete_runs_chunk]`
+`[src: file: backend/src/db/run_retention.rs:190-216#compact_run_payloads_chunk]`
+`[src: file: backend/src/db/run_retention.rs:565-583#delete_runs_chunk]`
 `[src: file: backend/src/core/run_retention.rs:39-40#FIRST_PASS_DELAY]`
 
 - **Payload retention.** Every 6 h (first pass 10 min after boot, never
@@ -103,7 +103,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   parent ended, a run whose worktree is gone, or a run without a worktree past
   `server.interrupted_worktree_ttl_days`. One whose worktree is still on disk is
   left to the worktree reclaim. It is then trimmed like any finished run.
-  `[src: file: backend/src/db/run_retention.rs:298-303#abandoned_interrupted_runs]`
+  `[src: file: backend/src/db/run_retention.rs:308-313#abandoned_interrupted_runs]`
 - **Step output cap (KT-2142).** When a run reaches a final status other than
   `Interrupted`, each step output over `server.run_step_output_max_kib` (default
   256, `0` = whole) is stored as its first and last halves around a note of what
@@ -136,7 +136,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   nothing until a human enables it.
   `[src: file: backend/src/core/run_retention.rs:167-185#window_hours]`
   `[src: file: backend/src/core/run_retention.rs:244-284#run_pass]`
-  `[src: file: backend/src/db/workflows.rs:3213-3224#retention_from_column]`
+  `[src: file: backend/src/db/workflows.rs:3327-3338#retention_from_column]`
 
 Never trimmed, whatever their age: runs that are not `Success`, `Partial`,
 `Failed`, `Cancelled` or `StoppedByGuard` (so not `Running`, `Pending`,
@@ -181,7 +181,7 @@ and free sizes, the ten workflows storing the most (`octet_length` reads record
 headers, no payload), the uncompacted runs grouped by what holds them
 (`not_finished`, `rated`, `worktree`, `parent_resumable`,
 `referenced:<table>.<column>`, `scheduled_window`, `manual_window`), the policy
-and the progress. `[src: file: backend/src/db/run_retention.rs:458-460#retention_holds]`
+and the progress. `[src: file: backend/src/db/run_retention.rs:468-470#retention_holds]`
 
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,

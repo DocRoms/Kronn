@@ -159,7 +159,7 @@ isolates the run in that project's worktree (KT-851):
   [src: file: backend/src/workflows/project_scope.rs:15-60#resolve_run_project]
   [src: file: backend/src/workflows/project_scope.rs:62-81#scheduled_projects]
   [src: file: backend/src/workflows/project_scope.rs:83-128#tracker_project]
-  [src: file: backend/src/workflows/mod.rs:333-343#tracker_project].
+  [src: file: backend/src/workflows/mod.rs:334-344#tracker_project].
 - The run records its project (`workflow_runs.project_id`, KT-1015) and runs
   in that project's checkout or worktree, with its environment. A
   multi-project sub-workflow follows its parent run's project when it serves
@@ -211,7 +211,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
 [src: file: backend/src/api/workflows.rs:2083-2162#pin_exec_script_files]
-[src: file: backend/src/workflows/runner.rs:1662-1699#carrying_repository]
+[src: file: backend/src/workflows/runner.rs:1693-1730#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
 
 **Implementation note (KT-920, 0.15.0).** Templated step fields read the

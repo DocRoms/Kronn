@@ -354,7 +354,7 @@ run tree, each with its agent's state and the head of its latest answer. A
 Quick API reads as its summary line and a table of its first rows, a Quick
 Exec's flat JSON output as key → value; the raw payload stays folded under
 the details.
-`[src: file: backend/src/db/kronn_action_engine.rs:219-256#reconcile_from_agent_turn]`
+`[src: file: backend/src/db/kronn_action_engine.rs:233-270#reconcile_from_agent_turn]`
 `[src: file: frontend/src/lib/runResultPreview.ts:80-86#flatEntries]`
 `[src: file: frontend/src/lib/runResultPreview.ts:88-100#quickApiPreview]`
 
@@ -376,7 +376,7 @@ path; `kronn-action` is the canonical contract for new agent proposals.
 
 `[src: file: backend/src/db/discussion_actions.rs:439-565#ingest_message_actions]`
 `[src: file: backend/src/db/discussion_actions.rs:753-797#claim_launch]`
-`[src: file: backend/src/db/kronn_action_engine.rs:321-444#claim_launch]`
+`[src: file: backend/src/db/kronn_action_engine.rs:335-458#claim_launch]`
 `[src: file: backend/src/db/kronn_action_engine.rs:143-178#stale]`
 `[src: file: backend/src/api/discussion_actions.rs:69-102#claim_launch]`
 `[src: file: frontend/src/components/DiscussionActionCard.tsx:148-171#provenanceLabel]`
@@ -393,7 +393,7 @@ long-lived right pane so their internal scroll areas remain stable.
 Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2007#DetailHeader]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2008#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:4130#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:4649#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:5078#DetailHeader]`
@@ -707,7 +707,7 @@ returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
 `[src: file: backend/src/api/workflows.rs:7940-7972#validate_initial_run_state]`
 `[src: file: backend/src/api/workflows.rs:9122-9136#list_runs_by_state_visible]`
-`[src: file: backend/src/db/workflows.rs:1730-1766#list_runs_by_state_visible]`
+`[src: file: backend/src/db/workflows.rs:1840-1876#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).
 

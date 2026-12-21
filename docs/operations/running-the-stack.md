@@ -44,7 +44,7 @@ stack, not to start a task. Content verbatim.
   [src: file: scripts/dev-backend-supervisor.sh:221-229#readiness_status]
   [src: file: lib/ui.sh:381-400#wait_for_process_http_ready]
   [src: file: backend/src/main.rs:413-419#prepare_plugins_in]
-  [src: file: backend/src/main.rs:1061#TcpListener]
+  [src: file: backend/src/main.rs:1080#TcpListener]
 - The desktop app and native CLI share configuration, but the desktop's free
   listener port is process-local (`ServerConfig.runtime_port`, excluded from
   serialization). The persisted `server.port` remains the CLI preference;
