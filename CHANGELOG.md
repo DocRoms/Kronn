@@ -29,9 +29,10 @@ Release notes for 0.9.3 and earlier are available in the
   the build gate, compile and test time per validation, the dependencies
   compiled or checked, and the delay to the first Kronn validation result
   (KT-1727, measurement).
-- Rooms: the Access panel names the projects Claude Code would leave closed,
-  now and with the project being picked or requested, and says so when it
-  cannot check (KT-1971).
+- Rooms: the Access panel marks « Closed to Claude Code » on the row of each
+  granted project its sandbox cannot open with the others, says so before a
+  project is picked or a request approved, and says so when it cannot check
+  (KT-1971).
 - Workflows: readiness warnings show on the workflow page and above the
   editor, apart from the blockers, with what to change (KT-2559).
 - Task workers: an escalated worker that ended without delivering can be
