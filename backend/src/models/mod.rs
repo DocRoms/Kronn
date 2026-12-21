@@ -398,6 +398,9 @@ pub enum ApiErrorCode {
     /// KT-2088 — replaying a step whose external effect may already have
     /// happened is confirmed by a human only: an agent's resume asked it.
     RunResumeHumanConfirmationRequired,
+    /// KT-2088 — what a resume would run again cannot be told
+    /// (`error_params.step`): refused whatever the consent.
+    RunResumeUnknownReplay,
 }
 
 impl ApiErrorCode {
@@ -507,6 +510,7 @@ impl ApiErrorCode {
             ApiErrorCode::RunResumeHumanConfirmationRequired => {
                 "run_resume_human_confirmation_required"
             }
+            ApiErrorCode::RunResumeUnknownReplay => "run_resume_unknown_replay",
         }
     }
 }

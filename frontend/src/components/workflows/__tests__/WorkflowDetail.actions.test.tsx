@@ -22,6 +22,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { buildApiMock } from '../../../test/apiMock';
 import { expectOnePrimary } from '../../../test/onePrimary';
 import { workflows as workflowsApi } from '../../../lib/api';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { getUILocale, t as translate } from '../../../lib/i18n';
 
 const { cancelRun, resumeRun, decideRun, listBatchRunSummaries, getRun } = vi.hoisted(() => ({
@@ -900,6 +901,25 @@ describe('WorkflowDetail — compact run rows', () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith('wf.resumeRootRunMissing', 'error'));
     expect(onNavigateToRun).not.toHaveBeenCalled();
     expect(resumeRun).not.toHaveBeenCalled();
+  });
+
+  // KT-2088 — a refused resume says why: an old run whose replay cannot be
+  // told keeps its button, and would otherwise explain nothing.
+  it('says why a resume is refused', async () => {
+    const toast = vi.fn();
+    resumeRun.mockRejectedValue(new ApiRequestError('cannot be told', 'run_resume_unknown_replay', {
+      error_code: 'run_resume_unknown_replay',
+      error_params: { step: 'renamed' },
+    }));
+    renderDetail({
+      runs: [mkRun({ id: 'old-run', status: 'Interrupted', finished_at: null })],
+      focusRunId: 'old-run',
+      toast,
+    });
+
+    fireEvent.click(await screen.findByText('wf.resumeRun'));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('refusal.runResumeUnknownReplay', 'error'));
   });
 
   it('#11 — focusRunId auto-expands the targeted (otherwise-collapsed) run', () => {

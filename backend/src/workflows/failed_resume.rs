@@ -59,6 +59,9 @@ pub enum FailedResumeRefusal {
     /// An agent asked to replay an effect that may already have happened: only
     /// a human confirms that (owner's decision, 21/12).
     HumanConfirmationRequired,
+    /// What a resume would run again cannot be told: the step in flight is not
+    /// in the run's definition, or the record of its effect cannot be read.
+    UnknownReplay { step: String },
 }
 
 impl FailedResumeRefusal {
@@ -76,6 +79,7 @@ impl FailedResumeRefusal {
             Self::Stale => ApiErrorCode::RunResumeStale,
             Self::OccurrenceRequired => ApiErrorCode::RunResumeOccurrenceRequired,
             Self::HumanConfirmationRequired => ApiErrorCode::RunResumeHumanConfirmationRequired,
+            Self::UnknownReplay { .. } => ApiErrorCode::RunResumeUnknownReplay,
         }
     }
 
@@ -117,6 +121,11 @@ impl FailedResumeRefusal {
                  already have happened is confirmed by a human only, from the run's view: an \
                  agent's resume never carries retry_uncertain_effect"
                 .into(),
+            Self::UnknownReplay { step } => format!(
+                "what a resume would run again cannot be told: step '{step}' is not in the \
+                 run's definition, or the record of its effect cannot be read; re-trigger the \
+                 workflow for a fresh run"
+            ),
         }
     }
 
@@ -133,6 +142,9 @@ impl FailedResumeRefusal {
             Self::UncertainEffect { step, step_type } => {
                 params.insert("step".into(), step.clone());
                 params.insert("step_type".into(), step_type.clone());
+            }
+            Self::UnknownReplay { step } => {
+                params.insert("step".into(), step.clone());
             }
             _ => {}
         }
@@ -196,7 +208,7 @@ pub fn mark(
     workflow: &Workflow,
     run: &mut WorkflowRun,
     inherited_workspace: bool,
-    sub_workflow_effects: &std::collections::HashSet<String>,
+    sub_workflow_effects: &std::collections::HashSet<usize>,
 ) -> bool {
     run.state.remove(RESUMABLE_FAILURE_STATE_KEY);
     if run.status != RunStatus::Failed
@@ -219,7 +231,7 @@ pub fn mark(
         return false;
     };
     let step = step.clone();
-    let reaches_effect = sub_workflow_effects.contains(&step.name);
+    let reaches_effect = sub_workflow_effects.contains(&index);
     if super::runner::record_failed_step_intent(run, &step, index, reaches_effect).is_err() {
         return false;
     }

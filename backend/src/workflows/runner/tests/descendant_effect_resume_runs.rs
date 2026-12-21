@@ -585,7 +585,10 @@ async fn kt2088_descendant_the_reachability_walk_fails_closed() {
         .unwrap();
     let mut root = make_workflow_with_artifacts(Default::default());
     root.id = "wf-walk-root".into();
-    root.steps = vec![json_data_step("only", serde_json::json!({ "n": 1 }))];
+    root.steps = vec![
+        call("to_a", "wf-walk-a", false),
+        call("to_compensated", "wf-walk-compensated", false),
+    ];
     let run = pending_run("run-walk-root", &root.id);
     insert_wf_and_run(&state, &root, &run).await;
     let (pinned, snapshot) = (root.clone(), run.clone());
@@ -615,15 +618,20 @@ async fn kt2088_descendant_the_reachability_walk_fails_closed() {
         }
     };
     assert_eq!(
-        reach("run-unpinned", "wf-walk-a").await,
+        reach("run-walk-root", "wf-walk-a").await,
         None,
         "a cycle ends"
     );
-    assert!(reach("run-unpinned", "wf-walk-compensated").await.is_some());
-    assert!(reach("run-unpinned", "wf-walk-missing").await.is_some());
+    assert!(reach("run-walk-root", "wf-walk-compensated")
+        .await
+        .is_some());
     assert!(
-        reach("run-walk-root", "wf-walk-a").await.is_some(),
+        reach("run-walk-root", "wf-walk-missing").await.is_some(),
         "a workflow the run's pins do not hold"
+    );
+    assert!(
+        reach("run-unpinned", "wf-walk-a").await.is_some(),
+        "a run with no pinned definitions"
     );
 }
 
@@ -908,4 +916,340 @@ async fn kt2088_descendant_a_root_interrupted_in_a_marked_step_without_the_inten
     claim_interrupted_run(&tree.state, &mut confirmed, true)
         .await
         .expect("claimed once a human confirms");
+}
+
+// ─── Security review: every directly resumable run fails closed ────────────
+
+async fn pin(state: &crate::AppState, workflow: &Workflow, run: &WorkflowRun) {
+    let (pinned, snapshot) = (workflow.clone(), run.clone());
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::workflows::run_pins::pin_or_load(conn, &pinned, &snapshot)?
+                .map_err(anyhow::Error::msg)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// A step its author marked `external_effect` (a JsonData: no test runs an agent).
+fn marked(name: &str) -> WorkflowStep {
+    let mut step = json_data_step(name, serde_json::json!({ "n": 1 }));
+    step.external_effect = true;
+    step
+}
+
+fn data(name: &str) -> WorkflowStep {
+    json_data_step(name, serde_json::json!({ "n": 1 }))
+}
+
+/// An Interrupted root of `steps` and `on_failure`, its `done` steps finished,
+/// stopped in `in_flight` as an earlier version left it: no intent recorded;
+/// pinned unless `unpinned`.
+async fn interrupted_root(
+    key: &str,
+    steps: Vec<WorkflowStep>,
+    on_failure: Vec<WorkflowStep>,
+    done: &[&str],
+    in_flight: &str,
+    unpinned: bool,
+) -> Tree {
+    let (state, _, _) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = format!("wf-{key}");
+    workflow.steps = steps;
+    workflow.on_failure = on_failure;
+    let mut run = pending_run(&format!("run-{key}"), &workflow.id);
+    run.status = RunStatus::Interrupted;
+    run.finished_at = Some(chrono::Utc::now());
+    run.step_results = done.iter().map(|name| fake_result(name)).collect();
+    run.step_results.push(placeholder(in_flight));
+    insert_wf_and_run(&state, &workflow, &run).await;
+    if !unpinned {
+        pin(&state, &workflow, &run).await;
+    }
+    Tree {
+        state,
+        run_id: run.id,
+        control: tempfile::TempDir::new().unwrap(),
+        _repo: None,
+    }
+}
+
+fn refused_with(outcomes: &[Outcome], code: &str) -> bool {
+    outcomes
+        .iter()
+        .all(|outcome| !outcome.accepted && outcome.code.as_deref() == Some(code))
+}
+
+/// 1. A child or a batch run is never resumed directly: its old in-flight
+/// effect would replay with no human. Refused typed, nothing claimed.
+#[tokio::test]
+#[serial_test::parallel]
+async fn kt2088_review_a_child_or_batch_run_is_not_resumed_directly() {
+    let tree = interrupted_root(
+        "kt2088-review-child-root",
+        vec![call("call", "wf-kt2088-review-child", false)],
+        vec![],
+        &[],
+        "call",
+        false,
+    )
+    .await;
+    let child_wf = insert_workflow(
+        &tree.state,
+        "wf-kt2088-review-child",
+        vec![marked("publish")],
+    )
+    .await;
+    let mut child = pending_run("run-kt2088-review-child", &child_wf.id);
+    child.run_type = "subworkflow".into();
+    child.parent_run_id = Some(tree.run_id.clone());
+    child.status = RunStatus::Interrupted;
+    child.step_results = vec![placeholder("publish")];
+    let mut batch = pending_run("run-kt2088-review-batch", &child_wf.id);
+    batch.run_type = "batch".into();
+    batch.status = RunStatus::Interrupted;
+    batch.step_results = vec![placeholder("publish")];
+    let rows = vec![child.clone(), batch.clone()];
+    tree.state
+        .db
+        .with_conn(move |conn| {
+            for row in &rows {
+                crate::db::workflows::insert_run(conn, row)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (id, code) in [
+        (&child.id, "run_resume_child"),
+        (&batch.id, "run_resume_batch"),
+    ] {
+        let direct = Tree {
+            state: tree.state.clone(),
+            run_id: id.clone(),
+            control: tempfile::TempDir::new().unwrap(),
+            _repo: None,
+        };
+        let outcomes = vec![
+            human(&direct, false).await,
+            human(&direct, true).await,
+            agent(&direct, false).await,
+        ];
+        assert!(refused_with(&outcomes, code), "{code}: {outcomes:#?}");
+        assert!(
+            outcomes
+                .iter()
+                .all(|outcome| outcome.status == RunStatus::Interrupted),
+            "{outcomes:#?}"
+        );
+    }
+}
+
+/// 2. An old run stopped in an `on_failure` step with an effect asks the human.
+#[tokio::test]
+#[serial_test::parallel]
+async fn kt2088_review_an_old_run_stopped_in_an_on_failure_step_needs_a_human() {
+    let tree = interrupted_root(
+        "kt2088-review-on-failure",
+        vec![data("first")],
+        vec![marked("undo")],
+        &["first"],
+        "undo",
+        false,
+    )
+    .await;
+    let outcomes = vec![human(&tree, false).await, agent(&tree, false).await];
+    assert!(
+        refused_with(&outcomes, "run_resume_uncertain_effect")
+            && outcomes
+                .iter()
+                .all(|outcome| outcome.params.get("step").map(String::as_str) == Some("undo")),
+        "{outcomes:#?}"
+    );
+}
+
+/// 2. An old run with no pinned definition: the step it stopped in, as the
+/// live definition names it, asks the human whatever its type; a step the live
+/// definition no longer names cannot be told, and is refused even confirmed.
+#[tokio::test]
+#[serial_test::parallel]
+async fn kt2088_review_an_unpinned_old_run_fails_closed() {
+    let known = interrupted_root(
+        "kt2088-review-unpinned-known",
+        vec![data("first"), data("think")],
+        vec![],
+        &["first"],
+        "think",
+        true,
+    )
+    .await;
+    let outcomes = vec![human(&known, false).await, agent(&known, false).await];
+    assert!(
+        refused_with(&outcomes, "run_resume_uncertain_effect")
+            && outcomes
+                .iter()
+                .all(|outcome| outcome.params.get("step").map(String::as_str) == Some("think")),
+        "{outcomes:#?}"
+    );
+    let mut confirmed = kt2088_stored(&known.state, &known.run_id).await;
+    claim_interrupted_run(&known.state, &mut confirmed, true)
+        .await
+        .expect("claimed once a human confirms");
+
+    for (key, unpinned) in [
+        ("kt2088-review-unpinned-renamed", true),
+        ("kt2088-review-pinned-unknown", false),
+    ] {
+        let unknown = interrupted_root(
+            key,
+            vec![data("first")],
+            vec![],
+            &["first"],
+            "renamed",
+            unpinned,
+        )
+        .await;
+        let outcomes = vec![
+            human(&unknown, false).await,
+            human(&unknown, true).await,
+            agent(&unknown, false).await,
+        ];
+        assert!(
+            refused_with(&outcomes, "run_resume_unknown_replay")
+                && outcomes
+                    .iter()
+                    .all(|outcome| outcome.status == RunStatus::Interrupted),
+            "{key}: {outcomes:#?}"
+        );
+    }
+}
+
+/// 4. An intent record that cannot be read is refused, never read as none.
+#[tokio::test]
+#[serial_test::parallel]
+async fn kt2088_review_an_unreadable_intent_is_refused() {
+    let interrupted = interrupted_root(
+        "kt2088-review-unreadable",
+        vec![data("first"), data("second")],
+        vec![],
+        &["first"],
+        "second",
+        false,
+    )
+    .await;
+    let mut failed_wf = make_workflow_with_artifacts(Default::default());
+    failed_wf.id = "wf-kt2088-review-unreadable-failed".into();
+    failed_wf.steps = vec![data("first"), data("second")];
+    let mut failed = pending_run("run-kt2088-review-unreadable-failed", &failed_wf.id);
+    failed.status = RunStatus::Failed;
+    failed.finished_at = Some(chrono::Utc::now());
+    failed.step_results.push(fake_result("first"));
+    let mut second = fake_result("second");
+    second.status = RunStatus::Failed;
+    failed.step_results.push(second);
+    assert!(crate::workflows::failed_resume::mark(
+        &failed_wf,
+        &mut failed,
+        false,
+        &Default::default()
+    ));
+    insert_wf_and_run(&interrupted.state, &failed_wf, &failed).await;
+    pin(&interrupted.state, &failed_wf, &failed).await;
+    for id in [interrupted.run_id.clone(), failed.id.clone()] {
+        let mut stored = kt2088_stored(&interrupted.state, &id).await;
+        stored
+            .state
+            .insert(UNCERTAIN_SIDE_EFFECT_STATE_KEY.into(), "{not-json".into());
+        let snap = crate::db::workflows::RunProgressSnapshot::from_run(&stored);
+        interrupted
+            .state
+            .db
+            .with_conn(move |conn| crate::db::workflows::update_run_progress(conn, snap))
+            .await
+            .unwrap();
+        let tree = Tree {
+            state: interrupted.state.clone(),
+            run_id: id.clone(),
+            control: tempfile::TempDir::new().unwrap(),
+            _repo: None,
+        };
+        let outcomes = vec![
+            human(&tree, false).await,
+            human(&tree, true).await,
+            agent(&tree, false).await,
+        ];
+        assert!(
+            refused_with(&outcomes, "run_resume_unknown_replay"),
+            "{id}: {outcomes:#?}"
+        );
+    }
+}
+
+/// 3. A run with no pinned definitions reads live ones, which may change under
+/// it: its SubWorkflow step counts as reaching an effect.
+#[tokio::test]
+#[serial_test::parallel]
+async fn kt2088_review_an_unpinned_walk_fails_closed() {
+    let (state, _, _) = test_state_and_configs();
+    insert_workflow(&state, "wf-kt2088-review-quiet", vec![data("only")]).await;
+    let reached = state
+        .db
+        .with_conn(|conn| {
+            crate::workflows::sub_workflow_step::reachable_effect(
+                conn,
+                "run-kt2088-review-unpinned",
+                &call("call", "wf-kt2088-review-quiet", false),
+            )
+        })
+        .await
+        .unwrap();
+    assert!(reached.is_some(), "{reached:?}");
+}
+
+/// 6. A walk past its node limit stops and counts as an effect.
+#[test]
+#[serial_test::parallel]
+fn kt2088_review_a_walk_past_its_limit_fails_closed() {
+    on_big_stack(async {
+        let (state, _, _) = test_state_and_configs();
+        let mut hub_steps = Vec::new();
+        for leaf in 0..300 {
+            let id = format!("wf-kt2088-review-leaf-{leaf}");
+            insert_workflow(&state, &id, vec![data("only")]).await;
+            hub_steps.push(call(&format!("call_{leaf}"), &id, false));
+        }
+        insert_workflow(&state, "wf-kt2088-review-hub", hub_steps).await;
+        let mut root = make_workflow_with_artifacts(Default::default());
+        root.id = "wf-kt2088-review-wide".into();
+        root.steps = vec![call("call", "wf-kt2088-review-hub", false)];
+        let run = pending_run("run-kt2088-review-wide", &root.id);
+        insert_wf_and_run(&state, &root, &run).await;
+        pin(&state, &root, &run).await;
+        let reached = state
+            .db
+            .with_conn(|conn| {
+                crate::workflows::sub_workflow_step::reachable_effect(
+                    conn,
+                    "run-kt2088-review-wide",
+                    &call("call", "wf-kt2088-review-hub", false),
+                )
+            })
+            .await
+            .unwrap();
+        assert!(
+            reached.as_deref().is_some_and(|why| why.contains("limit")),
+            "{reached:?}"
+        );
+    });
+}
+
+/// 5. What a SubWorkflow step reaches never marks a step of another type.
+#[test]
+fn kt2088_review_a_reached_effect_marks_only_a_sub_workflow_step() {
+    let mut run = pending_run("run-kt2088-review-type", "wf");
+    assert!(!record_side_effect_intent(&mut run, &data("only"), 0, true).unwrap());
+    assert!(!run.state.contains_key(UNCERTAIN_SIDE_EFFECT_STATE_KEY));
 }
