@@ -7910,7 +7910,12 @@ export type MigrateDocsStatus = "migrated" | "already_migrated" | "not_applicabl
 /**
  * A selected shadow that did not contribute, and why.
  */
-export type MissingShadow = { shadow_id: string, label: string, reason: string, };
+export type MissingShadow = { shadow_id: string, label: string,
+/**
+ * A code the UI translates, then `: <detail>` when there is one (the wait
+ * for `still_running`, what stopped the shadow otherwise).
+ */
+reason: string, };
 
 /**
  * KT-1693 — the fallback set on one mode row of an agent.
