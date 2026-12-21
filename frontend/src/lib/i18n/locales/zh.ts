@@ -9691,7 +9691,7 @@ const zh: TranslationDict = {
   "access.projects.leftOutIfOpened.one": "加上此项目后，{1} 将对 Claude Code 保持关闭：它的沙箱一次只能保护有限数量的项目。",
   "access.projects.leftOutIfOpened.other": "加上此项目后，{1} 将对 Claude Code 保持关闭：它的沙箱一次只能保护有限数量的项目。",
   "access.projects.leftOutIfOpenedSelf": "此项目将对 Claude Code 保持关闭：它的沙箱无法在已授予的项目之外再打开它。",
-  "access.projects.leftOutLowerEdit": "把项目从“修改”改为“读取”也会占用更少空间。",
+  "access.projects.leftOutLowerEdit": "每个打开的项目都会占用此沙箱数量有限的规则。“修改”项目比“读取”项目占用更多，因为 Kronn 还必须阻止写入其密钥、Git 钩子和代理设置：把一个项目改为“读取”可以腾出空间。",
   "access.projects.closedToClaude": "对 Claude Code 关闭",
   "access.projects.closedToClaudeHint": "已授予此讨论，但 Claude Code 的沙箱无法与其他项目一起打开它：Claude Code 看不到它。",
   "access.projects.leftOutUnknown": "Kronn 无法确认此讨论中哪些项目对 Claude Code 保持关闭。",
