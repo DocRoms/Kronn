@@ -1496,9 +1496,8 @@ TOOLS = [
     {
         "name": "workflow_resume_run",
         "description": (
-            "Resume an INTERRUPTED run from the step after the last completed one, "
-            "or a FAILED one from its failed step; earlier steps are reused, "
-            "never rerun, in the kept worktree. "
+            "Resume an INTERRUPTED run, or a FAILED one from its failed step "
+            "(earlier steps reused, never rerun). "
             "See tool_manual({tool: \"workflow_resume_run\"})."
         ),
         "inputSchema": {
@@ -1506,6 +1505,7 @@ TOOLS = [
             "properties": {
                 "run_id": {"type": "string"},
                 "retry_uncertain_effect": {"type": "boolean"},
+                "failure_occurrence": {"type": "string"},
             },
             "required": ["run_id"],
         },
@@ -8792,6 +8792,9 @@ def call_workflow_resume_run(args):
     body = {}
     if args.get("retry_uncertain_effect") is True:
         body["retry_uncertain_effect"] = True
+    occurrence = args.get("failure_occurrence")
+    if isinstance(occurrence, str) and occurrence:
+        body["failure_occurrence"] = occurrence
     return _unwrap(_http("POST", f"/api/workflow-runs/{rid}/resume", body))
 
 
@@ -10642,7 +10645,12 @@ TOOL_MANUALS = {
         "run started with and its pinned definition are reused: an edit of the workflow since "
         "is not picked up. It keeps its worktree, artifacts, pins and values for "
         "`server.interrupted_worktree_ttl_days` (7 days by default), then only a new run is "
-        "possible. Refused, each with its `error_code`: a sub-workflow child "
+        "possible, and a resume asked past it is refused even before a restart. "
+        "**Bind the resume to the failure you read**: pass `failure_occurrence`, the "
+        "`occurrence` of the run's `state[\"__kronn.resumable_failure\"]` "
+        "(`workflow_run_get`); a run that failed again since (another step, or the same one) "
+        "is refused with `run_resume_stale`, and so is a request whose own copy of the run "
+        "is older than the claim. Refused, each with its `error_code`: a sub-workflow child "
         "(`run_resume_child`, `error_params.parent_run_id` names the run to resume), a batch "
         "(`run_resume_batch`: retry it), a guard, budget, time-limit or safety stop or a "
         "cancellation (`run_resume_terminal_stop`), a rejection at a Gate "
@@ -10651,7 +10659,8 @@ TOOL_MANUALS = {
         "worktree gone (`run_resume_worktree_gone`), a pinned definition gone "
         "(`run_resume_definition_gone`).\n\n"
         "**A step that may already have had its effect** (an Exec, ApiCall, Notify, "
-        "publication, a TaskBoard add…) is replayed only with `retry_uncertain_effect: true`: "
+        "publication, a TaskBoard add…, or any step its author marked `external_effect`, an "
+        "Agent that posts for example) is replayed only with `retry_uncertain_effect: true`: "
         "without it the answer is `run_resume_uncertain_effect` (Failed run) or a refusal "
         "naming the step (Interrupted run). Ask the human before confirming: the effect "
         "may happen twice. Validations and approvals still apply to the replayed step. One "
