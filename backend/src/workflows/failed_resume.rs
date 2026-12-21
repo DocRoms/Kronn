@@ -212,6 +212,12 @@ pub fn failure(run: &WorkflowRun) -> Option<ResumableFailure> {
         .and_then(|raw| serde_json::from_str(raw).ok())
 }
 
+/// Whether the failure `marker` records is past `ttl_days` at `now` (`0` keeps
+/// it): the same deadline the boot expiry applies, checked at request time.
+pub fn expired(marker: &ResumableFailure, ttl_days: u32, now: DateTime<Utc>) -> bool {
+    ttl_days > 0 && now - marker.failed_at >= chrono::Duration::days(i64::from(ttl_days))
+}
+
 /// Whether `run` is a Failed run still resumable from its failed step.
 pub fn is_resumable(run: &WorkflowRun) -> bool {
     run.status == RunStatus::Failed && run.state.contains_key(RESUMABLE_FAILURE_STATE_KEY)

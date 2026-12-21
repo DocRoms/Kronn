@@ -5879,3 +5879,43 @@ async fn a_stale_resume_request_never_replays_an_earlier_failure() {
     );
     drop(repo);
 }
+
+/// KT-2088 review — the period is checked when the resume is asked, not only
+/// at boot: a server up for longer refuses a resume past it.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_resume_past_the_period_is_refused_without_a_restart() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, _workflow, run) = kt2088_failed_run(&state, "kt2088-late").await;
+    let stored = kt2088_stored(&state, &run.id).await;
+    let mut marker = crate::workflows::failed_resume::failure(&stored).unwrap();
+    marker.failed_at = chrono::Utc::now() - chrono::Duration::days(10);
+    let mut aged = stored.state.clone();
+    aged.insert(
+        crate::workflows::failed_resume::RESUMABLE_FAILURE_STATE_KEY.into(),
+        serde_json::to_string(&marker).unwrap(),
+    );
+    let (id, state_json) = (run.id.clone(), serde_json::to_string(&aged).unwrap());
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE workflow_runs SET state = ?2 WHERE id = ?1",
+                rusqlite::params![id, state_json],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let answer = kt2088_resume_api(&state, &run.id, true).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_not_resumable"),
+        "{:?}",
+        answer.error
+    );
+    assert_eq!(
+        kt2088_stored(&state, &run.id).await.status,
+        RunStatus::Failed
+    );
+}
