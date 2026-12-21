@@ -1329,6 +1329,78 @@ const SCRIPT_SECRETS: &[(&str, &str, &str, &str, &str)] = &[
         r#"$password = "hunter2-php";"#,
         "hunter2-php",
     ),
+    // A variable glued to a key is expanded into it, never assigned.
+    (
+        "glued_braced",
+        "bash",
+        "-c",
+        r#"curl -d "password${ENV}=hunter2-a" https://x"#,
+        "hunter2-a",
+    ),
+    (
+        "glued_braced_lines",
+        "bash",
+        "-c",
+        "set -e\ncurl -d \"password${ENV}=hunter2-a\" https://x\n",
+        "hunter2-a",
+    ),
+    (
+        "glued_plain",
+        "bash",
+        "-c",
+        r#"eval "api_key$N=hunter2-b""#,
+        "hunter2-b",
+    ),
+    (
+        "glued_plain_lines",
+        "bash",
+        "-c",
+        "set -e\neval \"api_key$N=hunter2-b\"\n",
+        "hunter2-b",
+    ),
+    // Compound assignments.
+    (
+        "php_concat",
+        "php",
+        "-r",
+        r#"$password .= "hunter2-c";"#,
+        "hunter2-c",
+    ),
+    (
+        "php_coalesce",
+        "php",
+        "-r",
+        r#"$password ??= "hunter2-d";"#,
+        "hunter2-d",
+    ),
+    (
+        "perl_defined_or",
+        "perl",
+        "-e",
+        r#"$password //= "hunter2-e";"#,
+        "hunter2-e",
+    ),
+    (
+        "perl_or",
+        "perl",
+        "-e",
+        r#"$password ||= "hunter2-f";"#,
+        "hunter2-f",
+    ),
+    (
+        "perl_plus",
+        "perl",
+        "-e",
+        r#"$password += "hunter2-plus";"#,
+        "hunter2-plus",
+    ),
+    (
+        "perl_braced",
+        "perl",
+        "-e",
+        r#"${password} = "hunter2-g";"#,
+        "hunter2-g",
+    ),
 ];
 
 #[test]
@@ -1360,6 +1432,50 @@ fn a_standalone_secret_argument_is_still_masked() {
     assert_eq!(masked_args("tool", &["TOKEN=abc123def456ghi"]), [REDACTED]);
 }
 
+/// A script reading the environment reads as before the `$name =` reading:
+/// a reference alone is kept, a line the key-value reader flags is masked.
+#[test]
+fn an_environment_reference_in_a_script_reads_as_before() {
+    for (script, kept) in [
+        (r#"curl -H "Authorization: Bearer $TOKEN" https://x"#, true),
+        (
+            "set -e\ncurl -H \"Authorization: Bearer $TOKEN\" https://x\n",
+            true,
+        ),
+        ("password=$PASSWORD", true),
+        ("password=$PASSWORD ./run.sh", false),
+        ("set -e\npassword=$PASSWORD ./run.sh\n", false),
+    ] {
+        let expected = if kept { script } else { REDACTED };
+        assert_eq!(
+            masked_args("bash", &["-c", script]),
+            ["-c", expected],
+            "{script}"
+        );
+    }
+    assert_eq!(
+        masked_args("tool", &["password=$PASSWORD"]),
+        ["password=$PASSWORD"]
+    );
+}
+
+/// The same reading on a Quick Exec's arguments and a step's setup command.
+#[test]
+fn a_quick_exec_or_setup_script_holding_a_secret_is_masked_whole() {
+    let mut qe = exec(&["-r", r#"$password .= "hunter2-qe";"#]);
+    qe.command = "php".into();
+    redact_quick_exec(&mut qe, &mut vec![]).unwrap();
+    assert_eq!(qe.args, ["-r", REDACTED]);
+    let mut step = WorkflowStep {
+        name: "run".into(),
+        exec_setup_command: Some("perl".into()),
+        exec_setup_args: vec!["-e".into(), r#"$password ||= "hunter2-setup";"#.into()],
+        ..WorkflowStep::default()
+    };
+    redact_steps("wf-1", "Nightly", std::iter::once(&mut step), &mut vec![]);
+    assert_eq!(step.exec_setup_args, ["-e", REDACTED]);
+}
+
 /// The redactor a failed plugin call's answer goes through
 /// (`tool_trace::safe_excerpt`), on the header and URL shapes it must mask.
 #[test]
@@ -1371,6 +1487,7 @@ fn the_audit_redactor_masks_header_and_url_credentials_across_lines() {
             "aHVudGVyMi1iYXNpYw==",
         ),
         ("Cookie: sid=hunter2-cookie; theme=dark", "hunter2-cookie"),
+        ("X-Api-Key: hunter2-xapikey", "hunter2-xapikey"),
         (
             "GET https://user:hunter2-userinfo@mcp.local/x failed",
             "hunter2-userinfo",

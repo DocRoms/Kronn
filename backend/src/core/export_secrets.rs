@@ -1039,23 +1039,34 @@ fn shell_reference(value: &str) -> bool {
 }
 
 /// A shell line without its variables (`$TOKEN`, `${token}`), which the shell
-/// expands at run time: only the rest can hold a literal. A variable followed
-/// by `=` is the name a perl or php script assigns (`$password = q{…}`): kept.
+/// expands at run time: only the rest can hold a literal. A variable a perl or
+/// php statement assigns (`$password = q{…}`, `my $token .= "…"`) is the name
+/// of its value: read as `password = …`. One glued to a word
+/// (`password${ENV}=`) is expanded into it.
 fn without_shell_variables(line: &str) -> String {
     static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)")
-            .expect("a valid pattern")
+        Regex::new(
+            r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))([ \t]*[.?/|&+*%^-]*=[=~]?)?",
+        )
+        .expect("a valid pattern")
     });
     VARIABLE
         .replace_all(line, |found: &regex_lite::Captures<'_>| {
-            let whole = found.get(0).expect("the whole match");
-            let rest = line[whole.end()..].trim_start_matches([' ', '\t']);
-            let assigned =
-                rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=~");
-            if assigned {
-                whole.as_str().to_owned()
+            let at = found.get(0).map_or(0, |whole| whole.start());
+            let name = found
+                .get(1)
+                .or(found.get(2))
+                .map_or("", |name| name.as_str());
+            let operator = found.get(3).map_or("", |operator| operator.as_str());
+            let starts = line[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| c.is_whitespace() || ";({[,'\"".contains(c));
+            // `==`, `===`, `=~` compare; `!=` is no operator here.
+            if starts && operator.ends_with('=') && !operator.ends_with("==") {
+                format!("{name} =")
             } else {
-                String::new()
+                operator.to_owned()
             }
         })
         .into_owned()
