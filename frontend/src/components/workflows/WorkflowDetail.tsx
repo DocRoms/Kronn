@@ -73,7 +73,9 @@ async function rootRunOf(run: WorkflowRun): Promise<{ workflowId: string; runId:
   // Sub-workflows nest five deep at most; the bound only ends a broken chain.
   for (let depth = 0; workflowId && runId && depth < 8; depth++) {
     const parent = await workflowsApi.getRun(workflowId, runId);
-    if (!parent?.parent_run_id || !parent.parent_workflow_id) return { workflowId, runId };
+    // A parent that cannot be read is no root to open.
+    if (!parent) return null;
+    if (!parent.parent_run_id || !parent.parent_workflow_id) return { workflowId, runId };
     workflowId = parent.parent_workflow_id;
     runId = parent.parent_run_id;
   }
@@ -2708,10 +2710,14 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
               onOpenRootRun={run.parent_run_id && onNavigateToRun ? async () => {
                 try {
                   const root = await rootRunOf(run);
-                  if (root) onNavigateToRun(root.workflowId, root.runId);
+                  if (root) {
+                    onNavigateToRun(root.workflowId, root.runId);
+                    return;
+                  }
                 } catch (e) {
                   console.warn('root run not found:', e);
                 }
+                toast?.(t('wf.resumeRootRunMissing'), 'error');
               } : undefined}
               onResume={async (retryUncertainEffect = false) => {
                 try {
