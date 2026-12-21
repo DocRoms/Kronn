@@ -393,6 +393,8 @@ pub enum ApiErrorCode {
     RunResumeUncertainEffect,
     /// The run failed again since the resume request read it.
     RunResumeStale,
+    /// A confirmation of a failed step's effect that names no failure.
+    RunResumeOccurrenceRequired,
 }
 
 impl ApiErrorCode {
@@ -498,6 +500,7 @@ impl ApiErrorCode {
             ApiErrorCode::RunResumeDefinitionGone => "run_resume_definition_gone",
             ApiErrorCode::RunResumeUncertainEffect => "run_resume_uncertain_effect",
             ApiErrorCode::RunResumeStale => "run_resume_stale",
+            ApiErrorCode::RunResumeOccurrenceRequired => "run_resume_occurrence_required",
         }
     }
 }

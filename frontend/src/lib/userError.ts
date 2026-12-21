@@ -197,6 +197,7 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   run_resume_definition_gone: [{ key: 'refusal.runResumeDefinitionGone', params: [] }],
   run_resume_uncertain_effect: [{ key: 'refusal.runResumeUncertainEffect', params: ['step', 'step_type'] }],
   run_resume_stale: [{ key: 'refusal.runResumeStale', params: [] }],
+  run_resume_occurrence_required: [{ key: 'refusal.runResumeOccurrenceRequired', params: [] }],
 };
 
 /** Whether the interface words this refusal itself (its code is in the table). */

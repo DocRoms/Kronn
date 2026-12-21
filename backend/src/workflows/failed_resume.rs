@@ -53,6 +53,9 @@ pub enum FailedResumeRefusal {
     /// The run failed again since the request read it: the request, and any
     /// consent it carries, is about an earlier failure.
     Stale,
+    /// A confirmation of the failed step's effect that names no failure: it
+    /// could be a consent given for an earlier one.
+    OccurrenceRequired,
 }
 
 impl FailedResumeRefusal {
@@ -68,6 +71,7 @@ impl FailedResumeRefusal {
             Self::DefinitionGone => ApiErrorCode::RunResumeDefinitionGone,
             Self::UncertainEffect { .. } => ApiErrorCode::RunResumeUncertainEffect,
             Self::Stale => ApiErrorCode::RunResumeStale,
+            Self::OccurrenceRequired => ApiErrorCode::RunResumeOccurrenceRequired,
         }
     }
 
@@ -100,6 +104,10 @@ impl FailedResumeRefusal {
             ),
             Self::Stale => "the run failed again since this request read it: read it again, \
                  then resume the failure it shows now"
+                .into(),
+            Self::OccurrenceRequired => "confirming the effect of a failed step needs the \
+                 failure it is about: pass failure_occurrence, the occurrence of the run's \
+                 resumable failure"
                 .into(),
         }
     }

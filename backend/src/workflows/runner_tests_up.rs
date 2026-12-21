@@ -5980,3 +5980,103 @@ async fn run_retention_keeps_a_resumable_failure_until_it_expires() {
         "trimmed once released"
     );
 }
+
+/// The API's answer to a resume of `run_id` with `body` as sent.
+async fn kt2088_resume_api_body(
+    state: &crate::AppState,
+    run_id: &str,
+    body: serde_json::Value,
+) -> crate::models::ApiResponse<crate::api::workflows::ResumeRunResponse> {
+    let axum::Json(answer) = crate::api::workflows::resume_interrupted_as(
+        state.clone(),
+        run_id.into(),
+        crate::api::workflows::WorkflowWriter::Human,
+        axum::body::Bytes::from(body.to_string()),
+    )
+    .await;
+    answer
+}
+
+/// KT-2088 review — a request naming a failure is about that failure: once the
+/// run is Interrupted (resumed, then stopped), it is stale and resumes nothing;
+/// an Interrupted resume that names no failure is unchanged.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_request_naming_a_failure_never_resumes_an_interrupted_run() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-interrupted-b".into();
+    workflow.steps = vec![json_data_step("only", serde_json::json!({ "n": 1 }))];
+    let mut run = pending_run("run-kt2088-interrupted-b", &workflow.id);
+    run.status = RunStatus::Interrupted;
+    insert_wf_and_run(&state, &workflow, &run).await;
+
+    let answer = kt2088_resume_api_for(&state, &run.id, true, "failure-a").await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_stale"),
+        "{:?}",
+        answer.error
+    );
+    assert_eq!(
+        kt2088_stored(&state, &run.id).await.status,
+        RunStatus::Interrupted
+    );
+
+    let answer = kt2088_resume_api(&state, &run.id, false).await;
+    assert!(
+        answer.success,
+        "an Interrupted resume naming no failure: {:?}",
+        answer.error
+    );
+}
+
+/// KT-2088 review — a misspelled or mistyped field is refused, never read as
+/// « no failure named ».
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_mistyped_resume_request_is_refused() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-mistyped".into();
+    workflow.steps = vec![json_data_step("only", serde_json::json!({ "n": 1 }))];
+    let mut run = pending_run("run-kt2088-mistyped", &workflow.id);
+    run.status = RunStatus::Interrupted;
+    insert_wf_and_run(&state, &workflow, &run).await;
+    for body in [
+        serde_json::json!({ "retry_uncertain_effect": true, "failure_occurence": "failure-a" }),
+        serde_json::json!({ "retry_uncertain_effect": true, "failure_occurrence": 7 }),
+    ] {
+        let answer = kt2088_resume_api_body(&state, &run.id, body.clone()).await;
+        assert_eq!(
+            answer.error_code.as_deref(),
+            Some("validation"),
+            "{body}: {:?}",
+            answer.error
+        );
+    }
+    assert_eq!(
+        kt2088_stored(&state, &run.id).await.status,
+        RunStatus::Interrupted
+    );
+}
+
+/// KT-2088 review — confirming a failed step's effect binds to the failure it
+/// is about: a confirmation that names none is refused, one that names it runs.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_confirmation_that_names_no_failure_is_refused() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, _workflow, run) = kt2088_failed_run(&state, "kt2088-unbound").await;
+    let answer = kt2088_resume_api(&state, &run.id, true).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_occurrence_required"),
+        "{:?}",
+        answer.error
+    );
+    let stored = kt2088_stored(&state, &run.id).await;
+    assert_eq!(stored.status, RunStatus::Failed);
+    let answer = kt2088_resume_api_for(&state, &run.id, true, &kt2088_occurrence(&stored)).await;
+    assert!(answer.success, "{:?}", answer.error);
+}

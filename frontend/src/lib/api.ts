@@ -3243,7 +3243,7 @@ export const workflows = {
    *  binds the request to the failure the caller read. */
   resumeRun: (
     runId: string,
-    request: ResumeInterruptedRequest & { failure_occurrence?: string } = { retry_uncertain_effect: false },
+    request: ResumeInterruptedRequest = { retry_uncertain_effect: false },
   ) =>
     api<{ run_id: string; new_status: string }>(
       'POST', `/workflow-runs/${runId}/resume`, request

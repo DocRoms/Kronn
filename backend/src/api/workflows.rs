@@ -9656,6 +9656,7 @@ pub struct ResumeRunResponse {
 }
 
 #[derive(Debug, Default, serde::Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct ResumeInterruptedRequest {
     /// Explicit operator acknowledgement that a mechanically side-effecting
@@ -9663,6 +9664,12 @@ pub struct ResumeInterruptedRequest {
     /// the resume fail-closed.
     #[serde(default)]
     pub retry_uncertain_effect: bool,
+    /// KT-2088 — the failure the caller read (the `occurrence` of the run's
+    /// resumable failure): required to confirm a Failed run's effect, refused
+    /// on a run that is not Failed any more.
+    #[serde(default)]
+    #[ts(optional)]
+    pub failure_occurrence: Option<String>,
 }
 
 fn parse_resume_interrupted_request(
@@ -9722,14 +9729,18 @@ async fn resume_interrupted_held(
     payload: Bytes,
     opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Json<ApiResponse<ResumeRunResponse>> {
-    let retry_uncertain_effect = match parse_resume_interrupted_request(&payload) {
-        Ok(request) => request.retry_uncertain_effect,
+    // A field this request does not know, or of another type, is refused: a
+    // misspelled occurrence must never read as « none given » (KT-2088).
+    let request = match parse_resume_interrupted_request(&payload) {
+        Ok(request) => request,
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "Invalid resume request JSON: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Validation,
+                format!("Invalid resume request JSON: {error}"),
+            ))
         }
     };
+    let retry_uncertain_effect = request.retry_uncertain_effect;
     let run_id_for_db = run_id.clone();
     let mut run = match state
         .db
@@ -9768,6 +9779,12 @@ async fn resume_interrupted_held(
         return Json(ApiResponse::err(AGENT_RESUME_REFUSAL));
     }
 
+    // KT-2088 — a request naming a failure is about that failure: once the run
+    // is no longer Failed (resumed, then interrupted or waiting), it is stale.
+    if request.failure_occurrence.is_some() && run.status != RunStatus::Failed {
+        let refusal = crate::workflows::failed_resume::FailedResumeRefusal::Stale;
+        return Json(ApiResponse::err_coded(refusal.code(), refusal.message()));
+    }
     // KT-2088 — a terminal stop is final; a Failed run resumes from its failed
     // step, in the same run, when it kept what that needs.
     if matches!(run.status, RunStatus::StoppedByGuard | RunStatus::Cancelled) {
@@ -9782,22 +9799,10 @@ async fn resume_interrupted_held(
     }
     if run.status == RunStatus::Failed {
         use crate::workflows::runner::FailedResumeError;
-        // KT-2088 — the failure the caller read, when it says: its request and
-        // its consent hold for that failure only.
-        #[derive(serde::Deserialize, Default)]
-        struct FailureOccurrence {
-            #[serde(default)]
-            failure_occurrence: Option<String>,
-        }
-        let read: FailureOccurrence = if payload.iter().all(u8::is_ascii_whitespace) {
-            FailureOccurrence::default()
-        } else {
-            serde_json::from_slice(&payload).unwrap_or_default()
-        };
         match crate::workflows::runner::claim_failed_occurrence(
             &state,
             &mut run,
-            read.failure_occurrence.as_deref(),
+            request.failure_occurrence.as_deref(),
             retry_uncertain_effect,
             opener,
         )
