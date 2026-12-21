@@ -370,7 +370,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10342-10368#delete_run]
+[src: file: backend/src/api/workflows.rs:10349-10375#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -483,7 +483,7 @@ block and the workflow definition), so approvals stay valid; deleting a dataset
 a button binds needs `force`, after which that button fails at launch.
 `[src: file: backend/src/api/live_pages.rs:779-811#delete_dataset]`
 `[src: file: backend/src/api/live_pages.rs:815-848#update_dataset]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:8193-8200#call_page_delete_dataset]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:8192-8199#call_page_delete_dataset]`
 
 CSV export normalizes that retained JSON into tabular rows: top-level arrays
 become rows, a single array inside an object envelope is expanded while scalar
@@ -1606,7 +1606,7 @@ object or array is stored as that value, by `page_create` and `page_add_dataset`
 in the native tools and the bridge alike; any other string stays a string. Stored
 as text, a model's double-encoded rows would reach the Artifact as one string.
 [src: file: backend/src/api/agent_page_tools.rs:54-66#unwrap_dataset_json_text]
-[src: file: backend/scripts/disc-introspection-mcp.py:8052-8068#_unwrap_dataset_json_text]
+[src: file: backend/scripts/disc-introspection-mcp.py:8051-8067#_unwrap_dataset_json_text]
 
 ## Scope sequence
 

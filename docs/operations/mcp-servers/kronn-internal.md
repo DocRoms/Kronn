@@ -253,7 +253,7 @@ thread again: ask before renaming a room you did not open.
    origin's own acknowledged cursor is restored rather than replacing it with
    the child's cursor.
    `[src: file: backend/scripts/disc-introspection-mcp.py:3639-3675#_durable_session_id]`
-   `[src: file: backend/scripts/disc-introspection-mcp.py:6703-6785#call_disc_find_by_session]`
+   `[src: file: backend/scripts/disc-introspection-mcp.py:6702-6784#call_disc_find_by_session]`
    `[src: file: backend/src/db/cli_worker_bindings.rs:190-280#resume_after_orchestrator_return]`
    `[src: file: backend/scripts/disc-introspection-mcp.py:5740-5806#call_disc_link]`
    `[src: file: backend/scripts/disc-introspection-mcp.py:5808-5852#call_disc_transfer_session]`
@@ -294,7 +294,7 @@ thread again: ask before renaming a room you did not open.
    cooperating agents but cannot intercept a CLI that runs Git without asking.
    `[src: file: backend/src/api/disc_workspace.rs:381-520#disc_workspace_set]` `[src: file: backend/src/api/disc_workspace.rs:522-695#disc_workspace_history_lease]`
    `[src: file: backend/src/db/sql/101_discussion_workspaces.sql:8-34#discussion_workspaces]`
-   `[src: file: backend/scripts/disc-introspection-mcp.py:6814-6896#call_disc_workspace_get]`
+   `[src: file: backend/scripts/disc-introspection-mcp.py:6813-6895#call_disc_workspace_get]`
 5. **Planning** (0.9.1–0.9.3) — `plan_get`, `task_list`, `task_get` and
    `task_changes` provide compact, on-demand task context. Narrow
    `task_create`, `task_update`, `task_update_dod`, `task_link_discussion` and
@@ -395,7 +395,7 @@ owning public object is the addressable boundary.
 
 [src: file: backend/src/db/id_resolver.rs:29-248#select_unique]
 [src: file: backend/src/api/id_resolver.rs:88-115#resolve]
-[src: file: backend/scripts/disc-introspection-mcp.py:4770-4775#call_resolve_id]
+[src: file: backend/scripts/disc-introspection-mcp.py:4769-4774#call_resolve_id]
 
 ## Planning context discipline
 
@@ -651,7 +651,7 @@ retried. The tool cannot advance provisioning- or review-owned checkpoints.
 [src: file: backend/src/api/orchestration.rs:25198-25356#compact_next_action]
 [src: file: backend/src/api/orchestration.rs:21258-21365#resume_blocked_apply]
 [src: file: backend/src/api/orchestration.rs:25181-25232#task_exec_resume]
-[src: file: backend/scripts/disc-introspection-mcp.py:6347-6425#call_task_exec_status]
+[src: file: backend/scripts/disc-introspection-mcp.py:6346-6424#call_task_exec_status]
 
 `task_exec_resume` (and the human `POST /resume`) does not hold the request for
 the integration (KT-2225). The resume runs on a task the request does not own.
@@ -889,7 +889,7 @@ agent-type/alias matching or any other permissive resolution if either is missin
 [src: file: backend/src/api/orchestration.rs:12096-12478#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:12245-12249#worker_cli_session_id]
 [src: file: backend/src/api/orchestration.rs:26640-26641#source_binding_session_id]
-[src: file: backend/scripts/disc-introspection-mcp.py:6481-6527#call_task_exec_accept_worker_offer]
+[src: file: backend/scripts/disc-introspection-mcp.py:6480-6526#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
 `AwaitingReview` while the CLI is already in its principal room. The legacy
@@ -1063,7 +1063,7 @@ These reads reuse the existing list endpoints and do not mutate the library.
   already exists; an explicit third-party lookup remains a pure read. IDs are
   opaque and must never be guessed.
 [src: file: backend/scripts/disc-introspection-mcp.py:5740-5763#call_disc_link]
-[src: file: backend/scripts/disc-introspection-mcp.py:6703-6785#call_disc_find_by_session]
+[src: file: backend/scripts/disc-introspection-mcp.py:6702-6784#call_disc_find_by_session]
 
 ## Disk usage
 
@@ -1085,14 +1085,14 @@ pair returns `not_found`. After a restart, `workflow_run_get` and
 its recorded `terminal_stop` even with empty output. When retention closes
 an abandoned run, the run becomes `Failed` and the step stays `Interrupted`.
 Check for external effects before retrying an interrupted operation.
-[src: file: backend/scripts/disc-introspection-mcp.py:8728-8772#call_workflow_run_get]
+[src: file: backend/scripts/disc-introspection-mcp.py:8727-8771#call_workflow_run_get]
 
 `workflow_run_get` preserves the API's stored `agent_provenance` attempt history
 alongside compact step metadata while still truncating long step outputs.
 Missing/null provenance stays absent for historical runs; an explicit empty
 attempt list is preserved. The bridge does not look up today's model settings
 or infer attempts from output text.
-[src: file: backend/scripts/disc-introspection-mcp.py:8756-8759#agent_provenance]
+[src: file: backend/scripts/disc-introspection-mcp.py:8755-8758#agent_provenance]
 
 A recorded arbitration answer does not by itself restart its originating
 workflow: without a declared `resume`, no follow-up run is launched. When
@@ -1243,7 +1243,7 @@ Reads are bounded on the server: `workflow_runs` returns at most 500 lean
 summaries, and `workflow_run_get` truncates step outputs. `task_list`,
 `disc_list` and `disc_search` take `limit` (and `cursor` where offered).
 [src: file: backend/src/db/workflows.rs:1388-1395#MAX_RUNS_UNPAGINATED]
-[src: file: backend/scripts/disc-introspection-mcp.py:8709-8743#call_workflow_runs]
+[src: file: backend/scripts/disc-introspection-mcp.py:8708-8742#call_workflow_runs]
 [src: file: backend/scripts/disc-introspection-mcp.py:4849-4862#call_task_list]
 
 ## Joined CLI worktrees
@@ -1256,7 +1256,7 @@ summaries, and `workflow_run_get` truncates step outputs. `task_list`,
   durable-key overrides are refused before HTTP. A missing joined session is
   an error, never a reason to select another participant or reassign a worktree.
   Restore this caller's binding before retrying; do not substitute a peer's id.
-  `[src: file: backend/scripts/disc-introspection-mcp.py:6787-6812#_workspace_identity]`
+  `[src: file: backend/scripts/disc-introspection-mcp.py:6786-6811#_workspace_identity]`
   `[src: file: backend/src/api/disc_workspace.rs:280-305#session_context]`
 - Call `disc_workspace_set({task_ref: "KT-140"})` from the worktree root (or
   pass an explicit `workspace_path`) whenever the CLI changes worktree or
@@ -1441,7 +1441,7 @@ the newest ten, oldest first, with their `total`; each item gives the
 `message_id`, the author's role and provider and a 160-character excerpt,
 and `disc_get_message` reads the whole turn.
 [src: file: backend/src/api/disc_invite.rs:2163-2205#open_addressed_turns] [src: file: backend/src/api/disc_introspection.rs:324-332#DiscussionMetaReply]
-[src: file: backend/scripts/disc-introspection-mcp.py:4715-4722#open_addressed]
+[src: file: backend/scripts/disc-introspection-mcp.py:4714-4721#open_addressed]
 [src: file: backend/src/api/disc_invite.rs:6910-6914#disc_meta_lists_the_turns_a_cli_has_not_closed]
 `withheld_by_routing` separately reports how many newer peer turns were omitted
 because they target another identity; their content stays private, but cursor
