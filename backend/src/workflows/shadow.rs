@@ -503,16 +503,22 @@ pub fn registry_prefix(run_id: &str) -> String {
     format!("shadow:{run_id}:")
 }
 
+type ShadowRegistry = std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>;
+
 /// How many shadows of `run_id` are still running: each leaves the registry
 /// when its task ends, after its last write.
-fn running_shadows(state: &AppState, run_id: &str) -> usize {
+fn running_in(registry: &ShadowRegistry, run_id: &str) -> usize {
     let prefix = registry_prefix(run_id);
-    state.cancel_registry.lock().map_or(0, |registry| {
+    registry.lock().map_or(0, |registry| {
         registry
             .keys()
             .filter(|key| key.starts_with(&prefix))
             .count()
     })
+}
+
+fn running_shadows(state: &AppState, run_id: &str) -> usize {
+    running_in(&state.cancel_registry, run_id)
 }
 
 /// Waits until no shadow of `run_id` runs any more (KT-2197, KT-2489), or
@@ -522,18 +528,30 @@ pub async fn wait_for_run_shadows_until(
     run_id: &str,
     deadline: tokio::time::Instant,
 ) -> bool {
-    let shadows = running_shadows(state, run_id);
+    wait_until_in(&state.cancel_registry, run_id, deadline).await
+}
+
+async fn wait_until_in(
+    registry: &ShadowRegistry,
+    run_id: &str,
+    deadline: tokio::time::Instant,
+) -> bool {
+    let shadows = running_in(registry, run_id);
     if shadows == 0 {
         return true;
     }
     tracing::info!(run_id, shadows, "waiting for the run's shadows to end");
-    while running_shadows(state, run_id) > 0 {
-        if tokio::time::Instant::now() >= deadline {
+    loop {
+        // The deadline first: a shadow that ended past it did not end in time.
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
             return false;
         }
-        tokio::time::sleep(super::shadow_merge::poll_interval()).await;
+        if running_in(registry, run_id) == 0 {
+            return true;
+        }
+        tokio::time::sleep(super::shadow_merge::poll_interval().min(deadline - now)).await;
     }
-    true
 }
 
 /// Stops every shadow of `run_id` still running and waits until their tasks
@@ -1524,6 +1542,38 @@ pub fn comparisons(
 }
 
 pub use crate::db::legacy_shadow::{legacy_shadow_to_steps, migrate_workflow_shadows};
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    /// KT-2197 — the last shadow ends after the run's deadline, before the
+    /// next poll: the wait says the limit came first.
+    #[tokio::test(start_paused = true)]
+    async fn a_shadow_that_ends_past_the_deadline_did_not_end_in_time() {
+        let poll = super::super::shadow_merge::poll_interval();
+        for (ends_after, in_time) in [(poll * 7 / 2, true), (poll * 4 + poll * 3 / 4, false)] {
+            let registry = std::sync::Arc::new(ShadowRegistry::default());
+            registry.lock().unwrap().insert(
+                registry_key("run-1", 1, "late"),
+                tokio_util::sync::CancellationToken::new(),
+            );
+            let start = tokio::time::Instant::now();
+            let deadline = start + poll * 4 + poll / 2;
+            let ending = registry.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep_until(start + ends_after).await;
+                ending.lock().unwrap().clear();
+            });
+            assert_eq!(
+                wait_until_in(&registry, "run-1", deadline).await,
+                in_time,
+                "{ends_after:?}"
+            );
+            assert!(tokio::time::Instant::now() <= deadline, "{ends_after:?}");
+        }
+    }
+}
 
 #[cfg(test)]
 mod answer_cut_tests {
