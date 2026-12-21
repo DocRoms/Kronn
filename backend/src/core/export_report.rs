@@ -153,15 +153,30 @@ pub type Replace<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// `text` with each whole id `replace` answers for rewritten, and how many
 /// were; `None` when none is. Case does not matter.
 fn replace_in(text: &str, replace: Replace<'_>) -> Option<(String, usize)> {
+    // Uuids, and the custom ids (skills, directives, profiles) a text names:
+    // `replace` answers only for the ids it knows.
+    let mut found: Vec<(usize, usize)> = uuid_starts(text)
+        .into_iter()
+        .map(|start| (start, start + 36))
+        .chain(
+            crate::core::skill_bundle::custom_id_spans(text)
+                .into_iter()
+                .map(|span| (span.start, span.end)),
+        )
+        .collect();
+    found.sort_unstable();
     let mut output = String::with_capacity(text.len());
     let mut last = 0;
     let mut count = 0;
-    for start in uuid_starts(text) {
-        let id = text[start..start + 36].to_ascii_lowercase();
+    for (start, end) in found {
+        if start < last {
+            continue;
+        }
+        let id = text[start..end].to_ascii_lowercase();
         if let Some(target) = replace(&id).filter(|target| *target != id) {
             output.push_str(&text[last..start]);
             output.push_str(&target);
-            last = start + 36;
+            last = end;
             count += 1;
         }
     }

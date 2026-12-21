@@ -7513,8 +7513,20 @@ async fn import_workflow_written(
         Ok(ids) => ids,
         Err(error) => return Json(ApiResponse::err(error)),
     };
+    // KT-1843 — a directive or profile a text only names takes its new id too,
+    // unless both kinds map the id apart: then the notice says to fix it.
+    let by_name = |id: &str| binding_ids.named_target(id);
+    let mut ambiguous_names = std::collections::BTreeSet::new();
     for w in &mut prepared {
         for step in w.steps.iter_mut().chain(w.on_failure.iter_mut()) {
+            if req.keep_pasted != Some(true) {
+                if let Err(error) = crate::core::export_report::replace_pasted_ids(step, &by_name) {
+                    return Json(ApiResponse::err(error.to_string()));
+                }
+                let mut named = std::collections::BTreeSet::new();
+                crate::core::skill_bundle::ids_named_in_step(step, &mut named);
+                ambiguous_names.extend(named.into_iter().filter(|id| binding_ids.ambiguous(id)));
+            }
             crate::core::skill_bundle::remap_ids(&mut step.skill_ids, &skill_ids);
             binding_ids.remap(&mut step.profile_ids, &mut step.directive_ids);
             if let Some(payload) = step.json_data_payload.as_mut() {
@@ -7531,6 +7543,12 @@ async fn import_workflow_written(
         }
     }
     for qp in &mut qps_to_insert {
+        if req.keep_pasted != Some(true) {
+            crate::core::export_report::replace_pasted_ids_in_text(
+                &mut qp.prompt_template,
+                &by_name,
+            );
+        }
         crate::core::skill_bundle::remap_ids(&mut qp.skill_ids, &skill_ids);
         binding_ids.remap(&mut qp.profile_ids, &mut qp.directive_ids);
     }
@@ -7539,7 +7557,22 @@ async fn import_workflow_written(
     }
     let mut missing = missing_skills(prepared.iter(), &qps_to_insert, &Default::default());
     missing.extend(repository_skills.missing);
-    let missing_notice = missing_skills_notice(&missing);
+    let missing_notice =
+        missing_skills_notice(&missing)
+            .into_iter()
+            .chain((!ambiguous_names.is_empty()).then(|| {
+                format!(
+                    "A step text names an id that a directive and a profile of the file \
+                 received apart: {}. It was left as written; edit it to the id you mean.",
+                    ambiguous_names
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }));
+    let missing_notice = missing_notice.collect::<Vec<_>>().join("\n");
+    let missing_notice = Some(missing_notice).filter(|notice| !notice.is_empty());
 
     // Insert every bundled dependency before the workflows that reference it.
     let qps = qps_to_insert;
