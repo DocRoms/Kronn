@@ -622,6 +622,7 @@ describe('ArtifactImportDialog', () => {
       await inspect();
       fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirm' }));
       const listed = await screen.findByTestId('import-result-warnings');
+      expect(listed.querySelector('strong')).toHaveTextContent('pages.import.result.warningsTitle');
       expect(listed).toHaveTextContent('pages.import.warning.ambiguous_binding_id');
       expect(onImported).not.toHaveBeenCalled();
     });
