@@ -93,7 +93,7 @@ The old CI catalogue failure was a 220-byte increase in the media tool
 declaration. Compact guidance retains the source, ordering, limit and slot
 contracts. At the time of this measurement, the catalogue used 84,389 bytes,
 61 bytes below the previous ceiling. Subsequent reductions lowered the ceiling again.
-[src: file: backend/scripts/ci/mcp_surface_budget.py:215#CATALOGUE_MAX_BYTES]
+[src: file: backend/scripts/ci/mcp_surface_budget.py:217#CATALOGUE_MAX_BYTES]
 [src: file: backend/scripts/disc-introspection-mcp.py:2378]
 
 The October 21 video evidence is historical; no new real generation was run

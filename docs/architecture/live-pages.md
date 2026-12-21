@@ -169,7 +169,7 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/pages/PagesPage.tsx:324-328#artifactRebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:8843-8858#call_workflow_clone]
+[src: file: backend/scripts/disc-introspection-mcp.py:8849-8864#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:800-802#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
@@ -1164,7 +1164,7 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:10312-10352#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10800#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10806#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:396-403#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
