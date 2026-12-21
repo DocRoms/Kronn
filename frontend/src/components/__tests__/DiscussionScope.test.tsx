@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { expectOnePrimary } from '../../test/onePrimary';
-import type { CodeEdit, DiscussionScope, ReadEdit, DiscussionProjectGrant, DiscussionScopeRequest, Project, TrustLevel } from '../../types/generated';
+import type { CodeEdit, DiscussionScope, ReadEdit, DiscussionProjectGrant, DiscussionScopeRequest, LeftOutProject, Project, TrustLevel } from '../../types/generated';
 import en from '../../lib/i18n/locales/en';
 import es from '../../lib/i18n/locales/es';
 import fr from '../../lib/i18n/locales/fr';
@@ -73,9 +73,15 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const renderSection = (primaryProjectId: string | null = 'p1') => render(
-  <DiscussionScopeSection discussionId="d1" primaryProjectId={primaryProjectId} projects={projects} toast={toast} t={t} />,
+const renderSection = (primaryProjectId: string | null = 'p1', shown: Project[] = projects) => render(
+  <DiscussionScopeSection discussionId="d1" primaryProjectId={primaryProjectId} projects={shown} toast={toast} t={t} />,
 );
+
+/** KT-1971 — what the left-out check answers: each project by id and name. */
+const left = (...ids: string[]): LeftOutProject[] => ids.map(id => ({
+  project_id: id,
+  name: (projects as unknown as { id: string; name: string }[]).find(project => project.id === id)?.name ?? id,
+}));
 
 beforeEach(() => {
   [...Object.values(api), ...Object.values(trustApi)].forEach(fn => fn.mockReset());
@@ -199,7 +205,7 @@ describe('DiscussionScopeSection', () => {
   it('names the projects Claude Code leaves closed, and those a grant would close before it is saved', async () => {
     api.scope.mockResolvedValue(scope({ grants: [grant({ project_id: 'p2', access: 'code' })] }));
     api.scopeLeftOut.mockImplementation((_id: string, candidate: unknown) =>
-      Promise.resolve(candidate ? ['api', 'infra'] : ['api']));
+      Promise.resolve(candidate ? left('p2', 'p3') : left('p2')));
     renderSection();
     const leftOut = await screen.findByTestId('disc-scope-left-out');
     // « api » is open for editing: moving it to Read is advised too.
@@ -224,7 +230,7 @@ describe('DiscussionScopeSection', () => {
       grant({ id: 'g1', project_id: 'p1', project_name: 'front' }),
       grant({ id: 'g2', project_id: 'p3', project_name: 'infra' }),
     ] }));
-    api.scopeLeftOut.mockResolvedValue(['infra']);
+    api.scopeLeftOut.mockResolvedValue(left('p3'));
     renderSection();
     const closed = await screen.findByTestId('disc-scope-closed-g2');
     expect(closed.textContent).toBe('access.projects.closedToClaude');
@@ -236,10 +242,36 @@ describe('DiscussionScopeSection', () => {
       .toBe('access.projects.leftOut:1|collection.confirm.itemName:infra');
   });
 
+  // Two projects may share a name (paths are unique, names are not): the
+  // marks and the before/after comparison go by project id.
+  it('marks only the closed one of two projects with the same name', async () => {
+    const twins = [...projects, { id: 'p4', name: 'api', path: '/p4' }] as unknown as Project[];
+    api.scope.mockResolvedValue(scope({ grants: [
+      grant({ id: 'g2', project_id: 'p2', project_name: 'api' }),
+      grant({ id: 'g4', project_id: 'p4', project_name: 'api' }),
+    ] }));
+    api.scopeLeftOut.mockResolvedValue([{ project_id: 'p4', name: 'api' }]);
+    renderSection('p1', twins);
+    await screen.findByTestId('disc-scope-closed-g4');
+    expect(screen.queryByTestId('disc-scope-closed-g2')).toBeNull();
+  });
+
+  it('warns that a picked project stays closed when a namesake already is', async () => {
+    const twins = [...projects, { id: 'p4', name: 'api', path: '/p4' }] as unknown as Project[];
+    api.scope.mockResolvedValue(scope({ grants: [grant({ id: 'g2', project_id: 'p2', project_name: 'api' })] }));
+    api.scopeLeftOut.mockImplementation((_id: string, candidate: unknown) => Promise.resolve(candidate
+      ? [{ project_id: 'p2', name: 'api' }, { project_id: 'p4', name: 'api' }]
+      : [{ project_id: 'p2', name: 'api' }]));
+    renderSection('p1', twins);
+    await screen.findByTestId('disc-scope-left-out');
+    fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p4' } });
+    expect((await screen.findByTestId('disc-scope-add-left-out')).textContent).toBe('access.projects.leftOutIfOpenedSelf');
+  });
+
   it('says the requested project itself would stay closed, apart from the others', async () => {
     api.scope.mockResolvedValue(scope({ requests: [request({ access: 'code' })] }));
     api.scopeLeftOut.mockImplementation((_id: string, candidate: unknown) =>
-      Promise.resolve(candidate ? ['api', 'infra'] : []));
+      Promise.resolve(candidate ? left('p2', 'p3') : []));
     renderSection();
     await waitFor(() => expect(screen.getByTestId('disc-scope-request-left-out-r1').textContent)
       .toBe('access.projects.leftOutIfOpenedSelf access.projects.leftOutIfOpened:1|collection.confirm.itemName:infra'));
@@ -247,8 +279,8 @@ describe('DiscussionScopeSection', () => {
 
   it('opens a project only once the check for that very selection answered', async () => {
     api.scope.mockResolvedValue(scope());
-    const first = deferred<string[]>();
-    const second = deferred<string[]>();
+    const first = deferred<LeftOutProject[]>();
+    const second = deferred<LeftOutProject[]>();
     api.scopeLeftOut.mockImplementation((_id: string, candidate: { project_id: string } | null) => {
       if (!candidate) return Promise.resolve([]);
       return candidate.project_id === 'p2' ? first.promise : second.promise;
@@ -263,7 +295,7 @@ describe('DiscussionScopeSection', () => {
     // Another project picked meanwhile: the first answer, late, is dropped.
     fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p3' } });
     await waitFor(() => expect(api.scopeLeftOut).toHaveBeenCalledWith('d1', { project_id: 'p3', access: 'read' }));
-    await act(async () => first.resolve(['front']));
+    await act(async () => first.resolve(left('p1')));
     expect(open()).toBeDisabled();
     expect(screen.queryByTestId('disc-scope-add-left-out')).toBeNull();
     await act(async () => second.resolve([]));
@@ -284,7 +316,7 @@ describe('DiscussionScopeSection', () => {
 
   it('warns before approving a request that would leave projects closed', async () => {
     api.scope.mockResolvedValue(scope({ requests: [request({ access: 'code' })] }));
-    const answer = deferred<string[]>();
+    const answer = deferred<LeftOutProject[]>();
     api.scopeLeftOut.mockImplementation((_id: string, candidate: unknown) => (candidate ? answer.promise : Promise.resolve([])));
     renderSection();
     await screen.findByText('access.requests.approveCode');
@@ -293,7 +325,7 @@ describe('DiscussionScopeSection', () => {
       expect(screen.getByText(label).closest('button')).toBeDisabled();
     }
     expect(screen.getByText('disc.scopeDecline').closest('button')).not.toBeDisabled();
-    await act(async () => answer.resolve(['infra']));
+    await act(async () => answer.resolve(left('p3')));
     expect(screen.getByTestId('disc-scope-request-left-out-r1').textContent)
       .toBe('access.projects.leftOutIfOpened:1|collection.confirm.itemName:infra');
     await enabled('access.requests.approveCode');
@@ -301,7 +333,7 @@ describe('DiscussionScopeSection', () => {
 
   it('names six projects left closed and counts the others', async () => {
     api.scope.mockResolvedValue(scope({ grants: [grant({})] }));
-    api.scopeLeftOut.mockResolvedValue(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+    api.scopeLeftOut.mockResolvedValue(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(name => ({ project_id: `id-${name}`, name })));
     renderSection();
     const text = (await screen.findByTestId('disc-scope-left-out')).textContent ?? '';
     expect(text.startsWith('access.projects.leftOut:8|')).toBe(true);

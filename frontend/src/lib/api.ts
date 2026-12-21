@@ -5,7 +5,7 @@ import type { PublishRequest, PublishResult, RoomPublication } from '../types/ge
 import type { BackupInventory, BackupPurgeItem, CompactNowResult, DatabaseDiskReport, RetentionProgress } from '../types/generated';
 import type { ComfyUiConfig, ComfyUiStatus, ExternalApiConnection, SetComfyUiSlotsRequest, SetComfyUiSettingsRequest, SetComfyUiModelFamilyRequest } from '../types/generated';
 import type {
-  DecideScopeRequest, DiscussionProjectGrant, DiscussionScope, GrantDiscussionProjectRequest,
+  DecideScopeRequest, DiscussionProjectGrant, DiscussionScope, GrantDiscussionProjectRequest, LeftOutProject,
   RevokeDiscussionProjectRequest, RevokeWorkflowScopeRequest, ScopeAccess, SetWorkflowScopeRequest, WorkflowScope,
 } from '../types/generated';
 import type { DocProvenanceReport } from '../types/generated';
@@ -2710,7 +2710,7 @@ export const discussions = {
   /** KT-1971 — the granted projects a Claude Code launch of the room leaves
    *  closed (its sandbox carries only so many), `candidate` granted too when
    *  given: what the « Accès » panel warns about before a grant is saved. */
-  scopeLeftOut: (id: string, candidate: { project_id: string; access: ScopeAccess } | null) => api<string[]>(
+  scopeLeftOut: (id: string, candidate: { project_id: string; access: ScopeAccess } | null) => api<LeftOutProject[]>(
     'GET',
     `/discussions/${encodeURIComponent(id)}/scope/left-out`
       + (candidate

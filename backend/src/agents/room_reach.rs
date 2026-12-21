@@ -395,12 +395,18 @@ pub fn plan_with(
 
 /// KT-1971 — the granted projects a Claude Code launch in `work_dir` leaves
 /// closed, its sandbox carrying only so many: what the scope panel warns of.
-pub fn left_out_of_claude(work_dir: &Path, reach: RoomReach) -> Vec<String> {
+pub fn left_out_of_claude(
+    work_dir: &Path,
+    reach: RoomReach,
+) -> Vec<crate::models::discussion_scope::LeftOutProject> {
     plan(&AgentType::ClaudeCode, Some(work_dir), false, reach)
         .granted
         .into_iter()
         .filter(|entry| entry.files == Files::BeyondTheSandbox)
-        .map(|entry| entry.project.name)
+        .map(|entry| crate::models::discussion_scope::LeftOutProject {
+            project_id: entry.project.id,
+            name: entry.project.name,
+        })
         .collect()
 }
 
@@ -3368,7 +3374,21 @@ mod tests {
             requestable: vec![],
         };
         let names: Vec<String> = (open.len()..10).map(|n| format!("project-{n}")).collect();
-        assert_eq!(left_out_of_claude(&work, reach), names);
+        let left_out = left_out_of_claude(&work, reach);
+        let left_out_names: Vec<String> = left_out.iter().map(|p| p.name.clone()).collect();
+        assert_eq!(left_out_names, names);
+        // Each comes with its own id: two projects may share a name.
+        for project in &left_out {
+            let granted = room
+                .plan
+                .granted
+                .iter()
+                .find(|e| e.project.id == project.project_id);
+            assert_eq!(
+                granted.map(|e| e.project.name.as_str()),
+                Some(project.name.as_str())
+            );
+        }
     }
 
     #[cfg(unix)] // VerifiedCheckout::verify refuses Windows in check_platform
