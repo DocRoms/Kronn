@@ -874,6 +874,34 @@ describe('WorkflowDetail — compact run rows', () => {
     vi.unstubAllGlobals();
   });
 
+  // KT-2088 — a root that cannot be read is said, not silently skipped.
+  it('says so when the root run of a child cannot be found', async () => {
+    const onNavigateToRun = vi.fn();
+    const toast = vi.fn();
+    const child = mkRun({
+      id: 'child-run',
+      workflow_id: 'child-wf',
+      status: 'Interrupted',
+      run_type: 'subworkflow',
+      parent_run_id: 'gone-run',
+      parent_workflow_id: 'gone-wf',
+    });
+    getRun.mockResolvedValue(null);
+    renderDetail({
+      workflow: mkWorkflow({ id: 'child-wf' }),
+      runs: [child],
+      focusRunId: child.id,
+      onNavigateToRun,
+      toast,
+    });
+
+    fireEvent.click(await screen.findByTestId('resume-from-root-run'));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('wf.resumeRootRunMissing', 'error'));
+    expect(onNavigateToRun).not.toHaveBeenCalled();
+    expect(resumeRun).not.toHaveBeenCalled();
+  });
+
   it('#11 — focusRunId auto-expands the targeted (otherwise-collapsed) run', () => {
     renderDetail({
       runs: [
