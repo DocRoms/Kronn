@@ -1055,7 +1055,7 @@ definition from the database — keep it, and the step provenance names the agen
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
 `[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:232-289#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1483-1503#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8316-8318#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8316-8372#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8086#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/api/workflows.rs:8319-8321#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8316-8372#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8089#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:
