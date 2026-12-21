@@ -29,7 +29,11 @@ const detail: LivePageDetail = {
 vi.mock('../../lib/api', () => ({
   pages: { get: vi.fn(), data: vi.fn(), actions: vi.fn(), actionLaunches: vi.fn(() => Promise.resolve([])), getAction: vi.fn(), cancelAction: vi.fn(), launchAction: vi.fn() },
   // The card reads a workflow's Agent steps (KT-1025); none here.
-  workflows: { get: vi.fn(() => Promise.resolve({ steps: [] })) },
+  workflows: {
+    get: vi.fn(() => Promise.resolve({ steps: [] })),
+    // A failed run that kept nothing to resume from: the card offers no resume.
+    getRun: vi.fn(() => Promise.resolve({ status: 'Failed', state: {}, run_type: 'linear', parent_run_id: null })),
+  },
   agents: { detect: vi.fn(() => Promise.resolve([])) },
   runsApi: {
     outcome: vi.fn(() => Promise.resolve({ discussion_count: 0, discussions: [] })),

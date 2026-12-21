@@ -5565,11 +5565,20 @@ async fn a_failed_child_or_batch_is_refused_typed() {
     let mut workflow = make_workflow_with_artifacts(Default::default());
     workflow.id = "wf-kt2088-shapes".into();
     workflow.steps = vec![json_data_step("only", serde_json::json!({ "n": 1 }))];
+    // The parent exists: `parent_run_id` is a foreign key.
+    let mut parent = pending_run("run-kt2088-parent", &workflow.id);
+    parent.status = RunStatus::Failed;
+    insert_wf_and_run(&state, &workflow, &parent).await;
     let mut child = pending_run("run-kt2088-child", &workflow.id);
     child.status = RunStatus::Failed;
     child.run_type = "subworkflow".into();
     child.parent_run_id = Some("run-kt2088-parent".into());
-    insert_wf_and_run(&state, &workflow, &child).await;
+    let row = child.clone();
+    state
+        .db
+        .with_conn(move |conn| crate::db::workflows::insert_run(conn, &row))
+        .await
+        .unwrap();
     let answer = kt2088_resume_api(&state, &child.id, true).await;
     assert_eq!(
         answer.error_code.as_deref(),
