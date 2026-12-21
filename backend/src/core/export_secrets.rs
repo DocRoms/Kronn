@@ -1039,37 +1039,44 @@ fn shell_reference(value: &str) -> bool {
 }
 
 /// A shell line without its variables (`$TOKEN`, `${token}`), which the shell
-/// expands at run time: only the rest can hold a literal. A variable a perl or
-/// php statement assigns (`$password = q{…}`, `my $token .= "…"`) is the name
-/// of its value: read as `password = …`. One glued to a word
-/// (`password${ENV}=`) is expanded into it.
+/// expands at run time: only the rest can hold a literal. A variable an
+/// assignment operator follows (`$password = q{…}`, `$token .= "…"`) is the
+/// name of its value: read as `password = …`, its spacing kept. One glued to a
+/// word (`password${ENV}=`, `api-key-$ENV=`) is expanded into it.
 fn without_shell_variables(line: &str) -> String {
     static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))([ \t]*[.?/|&+*%^-]*=[=~]?)?",
+            r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(?:([ \t]*)([.?/|&+*%^-]*=[=~]?))?",
         )
         .expect("a valid pattern")
     });
-    VARIABLE
-        .replace_all(line, |found: &regex_lite::Captures<'_>| {
-            let at = found.get(0).map_or(0, |whole| whole.start());
-            let name = found
-                .get(1)
-                .or(found.get(2))
-                .map_or("", |name| name.as_str());
-            let operator = found.get(3).map_or("", |operator| operator.as_str());
-            let starts = line[..at]
-                .chars()
-                .next_back()
-                .is_none_or(|c| c.is_whitespace() || ";({[,'\"".contains(c));
-            // `==`, `===`, `=~` compare; `!=` is no operator here.
-            if starts && operator.ends_with('=') && !operator.ends_with("==") {
-                format!("{name} =")
-            } else {
-                operator.to_owned()
-            }
-        })
-        .into_owned()
+    let mut out = String::with_capacity(line.len());
+    let mut at = 0;
+    for found in VARIABLE.captures_iter(line) {
+        let Some(whole) = found.get(0) else {
+            continue;
+        };
+        out.push_str(&line[at..whole.start()]);
+        at = whole.end();
+        let part = |index| found.get(index).map_or("", |part| part.as_str());
+        let (space, operator) = (part(3), part(4));
+        // Read as the readers get it: a variable glued to one stripped is glued too.
+        let glued = out
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
+        // `==`, `===` and `=~` compare.
+        if !glued && operator.ends_with('=') && !operator.ends_with("==") {
+            out.push_str(if part(1).is_empty() { part(2) } else { part(1) });
+            out.push_str(space);
+            out.push('=');
+        } else {
+            out.push_str(space);
+            out.push_str(operator);
+        }
+    }
+    out.push_str(&line[at..]);
+    out
 }
 
 /// `-HX-Api-Key: abc`, `-H"Cookie: sid=abc"`: a header attached to `-H`.
