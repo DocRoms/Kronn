@@ -118,7 +118,9 @@ fn not_referenced(alias: &str, class: Option<RunClass>) -> String {
 /// A run that still owns a worktree (`workspace_path`) is left alone, and so
 /// is a child whose parent can still resume and read it, and a Failed run
 /// resumable from its failed step with its children (KT-2088: its dedicated
-/// pin, never any pin it kept).
+/// pin, never any pin it kept). Not its grandchildren: a grandchild's result
+/// was brought back into its parent's saved result, which is what a resume
+/// replays (see `a_resumable_failure_protects_its_children_not_grandchildren`).
 pub fn eligible_runs(alias: &str) -> String {
     eligible_runs_of(alias, None)
 }
@@ -1503,5 +1505,43 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(cutoff(now, 30), "2026-09-05T12:00:00+00:00");
+    }
+
+    /// KT-2088 — a resumable failure A protects its child B, not B's child C.
+    /// C's result already lives in B's saved result, which A's resume replays:
+    /// compacting C leaves B whole.
+    #[test]
+    fn a_resumable_failure_protects_its_children_not_grandchildren() {
+        let conn = db();
+        run(&conn, "a", "Failed", "linear", Some(OLD));
+        run(&conn, "b", "Success", "subworkflow", Some(OLD));
+        run(&conn, "c", "Success", "subworkflow", Some(OLD));
+        conn.execute_batch(
+            "UPDATE workflow_runs SET parent_run_id = 'a' WHERE id = 'b';
+             UPDATE workflow_runs SET parent_run_id = 'b' WHERE id = 'c';",
+        )
+        .unwrap();
+        crate::db::workflow_run_pins::mark_resumable_failure(&conn, "a").unwrap();
+        let results = |id: &str| -> String {
+            conn.query_row(
+                "SELECT step_results_json FROM workflow_runs WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let (a, b) = (results("a"), results("b"));
+
+        assert_eq!(compact_run_payloads_chunk(&conn, CUTOFF, 10).unwrap(), 1);
+        assert_eq!(results("a"), a, "the resumable failure is whole");
+        assert_eq!(
+            results("b"),
+            b,
+            "the saved result its resume replays is whole"
+        );
+        assert!(
+            results("c").contains(REMOVED_OUTPUT),
+            "the grandchild is trimmed"
+        );
     }
 }
