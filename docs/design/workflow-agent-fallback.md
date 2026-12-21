@@ -120,7 +120,7 @@ three coarse discussion outcomes (`Finished { success }`, `PreflightFailed`,
 `RuntimeUnavailable`). The richer rate-limit/auth/server detection is a
 presentation helper that scans raw output after execution; it is not a routing
 contract. [src: file: backend/src/agents/runner.rs:4641-4642#start_agent_with_config]
-[src: file: backend/src/api/discussions/streaming.rs:1740-1745#AgentExecutionOutcome]
+[src: file: backend/src/api/discussions/streaming.rs:1745-1750#AgentExecutionOutcome]
 [src: file: backend/src/api/discussions/orchestration.rs:1403-1543#detect_agent_error_hint]
 
 Fallback first needs a runner-level, provider-normalized error such as:
@@ -191,7 +191,7 @@ the fallback router should reuse the same principle. Agent and Batch Quick
 Prompt steps are currently outside that uncertain-effect journal, so they need
 an equivalent durable attempt intent before automatic fallback can be
 restart-safe. [src: file: backend/src/workflows/runner.rs:529-551#uncertain_side_effect_type]
-[src: file: backend/src/workflows/runner.rs:5271-5280#retry_uncertain_effect]
+[src: file: backend/src/workflows/runner.rs:5401-5410#retry_uncertain_effect]
 
 Additional workflow invariants:
 
@@ -249,14 +249,14 @@ The current spawn audit found these distinct Kronn-owned paths:
 
 | Current spawn path | What it covers |
 |---|---|
-| Discussion streaming | Normal replies, manual/forced runs, durable dispatch, and Quick Prompt / Batch Quick Prompt child discussions. HTTP tools are attached here, on workflow Agent steps and on audit steps. [src: file: backend/src/api/discussions/streaming.rs:5626-5670#native_http_tools] |
+| Discussion streaming | Normal replies, manual/forced runs, durable dispatch, and Quick Prompt / Batch Quick Prompt child discussions. HTTP tools are attached here, on workflow Agent steps and on audit steps. [src: file: backend/src/api/discussions/streaming.rs:5631-5675#native_http_tools] |
 | Debate pre-summary | Compresses the shared context before debate. [src: file: backend/src/api/discussions/orchestration.rs:629-725#ToolFreeSummary] |
 | Debate participants | Starts every participant/round independently. [src: file: backend/src/api/discussions/orchestration.rs:803-1020#start_agent_with_config] |
 | Debate final synthesis | Starts the primary synthesis agent. [src: file: backend/src/api/discussions/orchestration.rs:966-1123#synthesis_external_http] |
 | Automatic discussion summary | None any more: removed in 0.13.0, a summary only exists on demand. [src: file: backend/src/models/discussions.rs:566-590#SummaryStrategy] |
 | Explicit discussion summary | User-triggered summary path. [src: file: backend/src/api/disc_introspection.rs:782-981#generate_summary_on_demand] |
-| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:465-749#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2300-2541#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4314-4406#execute_step] |
-| Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:327-380#audit_tier] [src: file: backend/src/api/audit/full.rs:1933-1947#start] |
+| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:465-749#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2300-2541#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4414-4506#execute_step] |
+| Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:327-380#audit_tier] [src: file: backend/src/api/audit/full.rs:1934-1948#start] |
 | Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:496-519#audit_tier] [src: file: backend/src/api/audit/drift.rs:1214-1224#start] |
 
 Audits still refuse Vibe, which has no file tools Kronn can scope to the
@@ -292,7 +292,7 @@ fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
 [src: file: backend/src/models/workflows.rs:2495-2574#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:1820-1844#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:5552-5574#selected_attempt]
+[src: file: backend/src/workflows/runner.rs:5682-5704#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:
 

@@ -8,7 +8,7 @@ workflow steps, stored IDs and sandbox event names keep their established
 contracts. An Artifact is the same persisted resource; renaming its product
 label does not migrate or duplicate it. Code identifiers keep
 “page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
-[src: file: frontend/src/lib/i18n/locales/en.ts:395-396#nav.pages]
+[src: file: frontend/src/lib/i18n/locales/en.ts:397-398#nav.pages]
 [src: file: frontend/src/lib/live-page-navigation.ts:50-55#standaloneLivePageUrl]
 
 ## Portable JSON bundles
@@ -153,11 +153,11 @@ with `follow_cited=false` and imports with `keep_pasted`, so a clone's scripts
 keep calling the originals.
 [src: file: backend/src/core/export_graph.rs:222-224#walk]
 [src: file: backend/src/core/export_graph.rs:306-308#rows]
-[src: file: backend/src/core/export_report.rs:369-372#report]
-[src: file: backend/src/core/export_report.rs:243-246#replace_pasted_ids]
-[src: file: backend/src/core/export_report.rs:520-523#replace_pasted_ids_in_files]
+[src: file: backend/src/core/export_report.rs:414-417#report]
+[src: file: backend/src/core/export_report.rs:258-261#replace_pasted_ids]
+[src: file: backend/src/core/export_report.rs:565-568#replace_pasted_ids_in_files]
 [src: file: backend/src/core/skill_bundle.rs:288-291#same_but_pasted]
-[src: file: backend/src/core/binding_bundle.rs:360-362#apply_decided]
+[src: file: backend/src/core/binding_bundle.rs:440-442#apply_decided]
 [src: file: backend/src/core/bridge_token.rs:1898-1902#ReadScope]
 [src: file: backend/src/core/bridge_token.rs:1929-1934#keeps_whole]
 [src: file: backend/src/db/resource_identities.rs:85-85#CopyKind]
@@ -165,13 +165,13 @@ keep calling the originals.
 [src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
 [src: file: backend/src/db/resource_identities.rs:172-176#import_copies]
 [src: file: backend/src/api/artifact_portability.rs:210-212#export_bundle_without]
-[src: file: backend/src/api/artifact_portability/import.rs:505-508#remap_value_counted]
-[src: file: backend/src/api/artifact_portability/import.rs:1015-1018#identical]
+[src: file: backend/src/api/artifact_portability/import.rs:535-538#remap_value_counted]
+[src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/pages/PagesPage.tsx:324-328#artifactRebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py:8838-8853#call_workflow_clone]
-[src: file: backend/src/api/artifact_portability/import.rs:763-765#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:1157-1159#digest]
+[src: file: backend/src/api/artifact_portability/import.rs:800-802#approved_quick_exec_ids]
+[src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
@@ -183,7 +183,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:144-148#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1358#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1421#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts:327-346#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -230,7 +230,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1305-1325#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1723-1725#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1798-1800#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -370,7 +370,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10233-10259#delete_run]
+[src: file: backend/src/api/workflows.rs:10287-10313#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -1121,10 +1121,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:22610-22811#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:23996-24038#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:24292-24340#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:24342-24412#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:23089-23290#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:24475-24517#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:24771-24819#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:24821-24891#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1164,7 +1164,7 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:10312-10352#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10737#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10762#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:396-403#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1203,7 +1203,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7581-7583#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7635-7637#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1251,7 +1251,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:7844-8040#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:7898-8094#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1464,9 +1464,9 @@ sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:252#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1767-1772#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:1842-1847#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
-[src: file: backend/src/api/artifact_portability/import.rs:1790-1794#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:1865-1869#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by
@@ -1525,7 +1525,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:674-695#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs:1145-1188#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1356-1366#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1360-1370#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

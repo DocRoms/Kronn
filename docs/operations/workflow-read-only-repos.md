@@ -24,7 +24,7 @@ permission-pattern characters, overlap with the working directory, unsupported
 agents and native Windows launches are rejected before dispatch. The list does
 not accept workflow template expressions.
 [src: file: backend/src/agents/read_only_repos.rs:3097-3336#resolve_with_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:4099-4129#canonical_directory]
+[src: file: backend/src/agents/read_only_repos.rs:4160-4190#canonical_directory]
 [src: file: backend/src/api/workflow_step_schema.json:18#read_only_repos]
 
 Claude receives `--add-dir` together with `Edit` deny rules and sandbox
@@ -36,7 +36,7 @@ It keeps the standard broad filesystem read access; the declared directories
 are never added as writable roots, including when they live under a temporary
 directory; where Kronn's own profile replaces Codex's sandbox, it denies them again
 after the temp allows (KT-2451). `--strict-config` rejects unsupported Codex settings.
-[src: file: backend/src/agents/read_only_repos.rs:4001-4127#args]
+[src: file: backend/src/agents/read_only_repos.rs:4062-4188#args]
 [Claude permission rules](https://code.claude.com/docs/en/permissions)
 [Claude sandbox](https://code.claude.com/docs/en/sandboxing)
 [Codex permissions](https://learn.chatgpt.com/docs/permissions)
@@ -69,9 +69,9 @@ container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:5380-5381#read_only_repos]
 [src: file: backend/src/agents/runner.rs:6261-6264#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5544-5546#launch_policy]
-[src: file: backend/src/agents/read_only_repos.rs:3701-3711#apply]
-[src: file: backend/src/agents/runner.rs:16516-16525#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16753-16757#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/read_only_repos.rs:3720-3730#apply]
+[src: file: backend/src/agents/runner.rs:16534-16543#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16774-16778#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:138-155#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -79,8 +79,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16344-16363#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16528-16542#is_codex]
+[src: file: backend/src/agents/runner.rs:16362-16381#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16546-16560#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -494,7 +494,7 @@ path, since the cwd is the copy. The copy goes with the artifacts directory.
 The automated policy and dispatch regressions use temporary repositories and
 fake CLI processes. They verify declarations and arguments; they do not prove
 vendor sandbox enforcement.
-[src: file: backend/src/agents/read_only_repos.rs:4147-4168#fixture]
+[src: file: backend/src/agents/read_only_repos.rs:4208-4229#fixture]
 [src: file: backend/tests/adapter_worker_policy.rs:41#default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries]
 
 The dispatch regression checks initial and resumed Codex adapter arguments:

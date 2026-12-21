@@ -87,7 +87,7 @@ host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1802-1871#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1230-1234#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7491-7522#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:12670-12677#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py:12695-12702#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -168,7 +168,7 @@ on the root turn, or no marker), computed from `message_targets`.
 [src: file: backend/src/api/discussions/crud.rs:722-734#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/api/discussions/crud.rs:1249-1253#attach_discussion_participants]
-[src: file: backend/src/api/discussions/streaming.rs:2917-3029#independent_sibling_notice]
+[src: file: backend/src/api/discussions/streaming.rs:2922-3034#independent_sibling_notice]
 [src: file: backend/src/api/discussions/streaming.rs:2817-2872#discussion_at_dispatch_trigger]
 [src: file: backend/src/api/discussions/streaming.rs:2875-2910#thread_under_trigger]
 [src: file: backend/src/db/discussions.rs:2405-2429#already_scheduled]
@@ -339,7 +339,7 @@ the model its tier maps to.
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
   [src: file: backend/src/api/discussions/crud.rs:840-887#replace_message_targets]
-  [src: file: backend/src/api/discussions/runtime.rs:1142-1161#dispatch_target_tier]
+  [src: file: backend/src/api/discussions/runtime.rs:1265-1284#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.
 - `messages.target_agent` remains the first-target compatibility projection.

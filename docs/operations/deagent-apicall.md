@@ -121,7 +121,7 @@ Omitting the field (or `{"type": "Json"}`) keeps the JSON behaviour unchanged.
 [src: file: backend/src/workflows/api_call_binary.rs:51-97#resolve_binary_policy]
 [src: file: backend/src/workflows/api_call_binary.rs:101-150#read_binary_body]
 [src: file: backend/src/workflows/api_call_binary.rs:152-157#binary_summary]
-[src: file: backend/src/api/workflows.rs:1517-1518#resolve_binary_policy]
+[src: file: backend/src/api/workflows.rs:1535-1536#resolve_binary_policy]
 
 `base64` and `data_uri` carry the same bytes. Use `api_extract` to keep the one
 you need, for example `{"path": "$.data_uri"}` for an Artifact image, so the payload
@@ -281,7 +281,7 @@ error naming each workflow and step to edit. This covers direct `quick_api_id`
 fields, `CollectApiData` sources and `on_failure` steps; several source aliases
 in one step count once in the deletion impact preview. No workflow is rewritten
 automatically. [src: file: backend/src/db/quick_apis.rs:236-304#delete_quick_api]
-[src: file: backend/src/api/quick_apis.rs:257-274#QuickApiInUse]
+[src: file: backend/src/api/quick_apis.rs:265-282#QuickApiInUse]
 
 The workflow wizard flags references already missing from the saved catalogue,
 including old deletions or imported workflows. It waits for a successful

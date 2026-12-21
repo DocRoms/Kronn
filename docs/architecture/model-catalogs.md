@@ -131,7 +131,7 @@ session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
 [src: file: backend/src/agents/runner.rs:6757-6811#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2046-2055#offers_model_catalogue]
+[src: file: backend/src/acp.rs:2048-2057#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2058-2089#select_model]
 
 ## Launch safety and UI
@@ -151,7 +151,7 @@ authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1347-1357#retained_claude_model]
 [src: file: backend/src/api/discussions/streaming.rs:5186-5232#preflight_resolve]
-[src: file: backend/src/workflows/runner.rs:1766-1851#preflight_resolve]
+[src: file: backend/src/workflows/runner.rs:1855-1940#preflight_resolve]
 [src: file: backend/src/workflows/steps.rs:1582-1635#preflight_workflow_launch]
 
 A comparison's TARGET decides which connection its run uses (KT-672). A row
@@ -220,8 +220,8 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:15535-15575#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:15665-15696#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15553-15593#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15683-15714#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs:6072-6100#adapter_task_worker_args]
@@ -263,7 +263,7 @@ when it was not. QPs with no effort or only whitespace keep the old behavior.
 [src: file: backend/src/db/sql/176_discussion_effort_snapshots.sql:1-8#discussion_effort_snapshots]
 [src: file: backend/src/api/discussions/crud.rs:787-820#capture]
 [src: file: backend/src/api/discussions/crud.rs:897-905#UnresolvedQuickPromptEffort]
-[src: file: backend/src/api/discussions/streaming.rs:5081-5134#for_run]
+[src: file: backend/src/api/discussions/streaming.rs:5086-5139#for_run]
 [src: file: backend/src/db/discussion_effort.rs:56-76#for_run]
 
 These snapshots are local execution state, not a portable QP setting. Exporting
