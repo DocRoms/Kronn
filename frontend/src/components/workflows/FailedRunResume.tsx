@@ -3,7 +3,7 @@ import type { WorkflowRun } from '../../types/generated';
 import { workflows as workflowsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import { localizedRefusal } from '../../lib/userError';
-import { resumableFailure } from '../../lib/failedRunResume';
+import { resumableFailure, resumeRequest } from '../../lib/failedRunResume';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { ResumeFailedRunButton } from './ResumeFailedRunButton';
 
@@ -31,7 +31,8 @@ export function FailedRunResume({ workflowId, runId, onResumed }: Props) {
     setBusy(true);
     setError(null);
     try {
-      await workflowsApi.resumeRun(runId, { retry_uncertain_effect: retryUncertainEffect });
+      if (!run) return;
+      await workflowsApi.resumeRun(runId, resumeRequest(run, retryUncertainEffect));
       onResumed?.();
     } catch (e) {
       setError(localizedRefusal(e, t));

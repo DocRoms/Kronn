@@ -1,3 +1,4 @@
+import { resumeRequest } from '../../lib/failedRunResume';
 import { useState, useRef, useEffect, useMemo, Fragment } from 'react';
 import { StepShadowCompareView } from './StepShadowCompare';
 import { WithStepShadows } from './useStepShadows';
@@ -2692,9 +2693,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
               onResume={async (retryUncertainEffect = false) => {
                 try {
                   const resumeRunId = run.parent_run_id ?? run.id;
-                  await workflowsApi.resumeRun(resumeRunId, {
-                    retry_uncertain_effect: retryUncertainEffect,
-                  });
+                  await workflowsApi.resumeRun(resumeRunId, resumeRequest(run, retryUncertainEffect));
                   onRefresh();
                   if (run.parent_run_id && run.parent_workflow_id) {
                     onNavigateToRun?.(run.parent_workflow_id, resumeRunId);

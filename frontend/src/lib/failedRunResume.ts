@@ -27,16 +27,30 @@ export function uncertainSideEffectIntent(run: Pick<WorkflowRun, 'state'>): Unce
   }
 }
 
-/** KT-2088 — the failed step a Failed run resumes from, while it keeps what that
- *  needs; `null` for any other run (a child, a batch, an expired one). */
-export function resumableFailure(run: ResumeState): { step_name: string } | null {
+/** KT-2088 — the failed step a Failed run resumes from, and the failure it
+ *  is (`occurrence`, sent with the resume so it never acts on a later one), while
+ *  the run keeps what that needs; `null` for any other run. */
+export function resumableFailure(run: ResumeState): { step_name: string; occurrence: string | null } | null {
   if (run.status !== 'Failed' || run.run_type === 'batch' || run.parent_run_id) return null;
   const raw = run.state?.[RESUMABLE_FAILURE_STATE_KEY];
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { step_name?: unknown };
-    return typeof parsed.step_name === 'string' ? { step_name: parsed.step_name } : null;
+    const parsed = JSON.parse(raw) as { step_name?: unknown; occurrence?: unknown };
+    if (typeof parsed.step_name !== 'string') return null;
+    const occurrence = typeof parsed.occurrence === 'string' && parsed.occurrence ? parsed.occurrence : null;
+    return { step_name: parsed.step_name, occurrence };
   } catch {
     return null;
   }
+}
+
+/** KT-2088 — the resume request of a run: a Failed one names the failure read. */
+export function resumeRequest(
+  run: ResumeState,
+  retryUncertainEffect: boolean,
+): { retry_uncertain_effect: boolean; failure_occurrence?: string } {
+  const occurrence = resumableFailure(run)?.occurrence;
+  return occurrence
+    ? { retry_uncertain_effect: retryUncertainEffect, failure_occurrence: occurrence }
+    : { retry_uncertain_effect: retryUncertainEffect };
 }

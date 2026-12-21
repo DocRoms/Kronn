@@ -9782,9 +9782,22 @@ async fn resume_interrupted_held(
     }
     if run.status == RunStatus::Failed {
         use crate::workflows::runner::FailedResumeError;
-        match crate::workflows::runner::claim_failed_run_opened(
+        // KT-2088 — the failure the caller read, when it says: its request and
+        // its consent hold for that failure only.
+        #[derive(serde::Deserialize, Default)]
+        struct FailureOccurrence {
+            #[serde(default)]
+            failure_occurrence: Option<String>,
+        }
+        let read: FailureOccurrence = if payload.iter().all(u8::is_ascii_whitespace) {
+            FailureOccurrence::default()
+        } else {
+            serde_json::from_slice(&payload).unwrap_or_default()
+        };
+        match crate::workflows::runner::claim_failed_occurrence(
             &state,
             &mut run,
+            read.failure_occurrence.as_deref(),
             retry_uncertain_effect,
             opener,
         )

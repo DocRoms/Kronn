@@ -3239,7 +3239,12 @@ export const workflows = {
     ),
   /** A2 — resume an Interrupted run (backend restart/crash). Atomic claim
    *  backend-side: a double-click gets one resume + one error. */
-  resumeRun: (runId: string, request: ResumeInterruptedRequest = { retry_uncertain_effect: false }) =>
+  /** KT-2088 — a Failed run resumes from its failed step; `failure_occurrence`
+   *  binds the request to the failure the caller read. */
+  resumeRun: (
+    runId: string,
+    request: ResumeInterruptedRequest & { failure_occurrence?: string } = { retry_uncertain_effect: false },
+  ) =>
     api<{ run_id: string; new_status: string }>(
       'POST', `/workflow-runs/${runId}/resume`, request
     ),

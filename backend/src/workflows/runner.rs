@@ -5332,21 +5332,22 @@ pub async fn try_claim_interrupted_run_row_opened(
     deadline: Option<chrono::DateTime<Utc>>,
     opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Result<std::result::Result<(), String>> {
-    try_claim_paused_run_row(state, run, deadline, opener, false).await
+    try_claim_paused_run_row(state, run, deadline, opener, None).await
 }
 
 /// [`try_claim_interrupted_run_row_opened`], which also takes a Failed run
-/// when `failed_step_resume` says the caller checked it (KT-2088).
+/// when the caller checked it and names the failure it read (`failed_marker`,
+/// KT-2088): the claim only lands on that exact failure.
 async fn try_claim_paused_run_row(
     state: &AppState,
     run: &mut WorkflowRun,
     deadline: Option<chrono::DateTime<Utc>>,
     opener: Option<crate::db::trust::TrustOrigin>,
-    failed_step_resume: bool,
+    failed_marker: Option<String>,
 ) -> Result<std::result::Result<(), String>> {
     use anyhow::anyhow;
     let resumable = matches!(run.status, RunStatus::Interrupted | RunStatus::WaitingQuota)
-        || (failed_step_resume && run.status == RunStatus::Failed);
+        || (failed_marker.is_some() && run.status == RunStatus::Failed);
     if !resumable {
         return Err(anyhow!(
             "Run {} is {:?} — only Interrupted or quota-waiting runs can be resumed",
@@ -5390,16 +5391,25 @@ async fn try_claim_paused_run_row(
                     return Ok(Err(reason));
                 }
             }
-            let claimed = crate::db::workflows::claim_paused_run_status(
-                conn,
-                &candidate.id,
-                &from_status,
-                quota_wait
-                    .as_ref()
-                    .map(|(index, id)| (*index, id.as_deref())),
-                &candidate.state,
-                candidate.concurrency_key.as_deref(),
-            )?;
+            let claimed = match (&from_status, failed_marker.as_deref()) {
+                (RunStatus::Failed, Some(marker)) => crate::db::workflows::claim_failed_run_status(
+                    conn,
+                    &candidate.id,
+                    marker,
+                    &candidate.state,
+                    candidate.concurrency_key.as_deref(),
+                )?,
+                _ => crate::db::workflows::claim_paused_run_status(
+                    conn,
+                    &candidate.id,
+                    &from_status,
+                    quota_wait
+                        .as_ref()
+                        .map(|(index, id)| (*index, id.as_deref())),
+                    &candidate.state,
+                    candidate.concurrency_key.as_deref(),
+                )?,
+            };
             // KT-2088 — the failed step's result is the placeholder the resume replays.
             if claimed && from_status == RunStatus::Failed {
                 crate::db::workflows::store_claimed_step_results(
@@ -5492,6 +5502,19 @@ pub async fn claim_failed_run_opened(
     retry_uncertain_effect: bool,
     opener: Option<crate::db::trust::TrustOrigin>,
 ) -> std::result::Result<(), FailedResumeError> {
+    claim_failed_occurrence(state, run, None, retry_uncertain_effect, opener).await
+}
+
+/// [`claim_failed_run_opened`] for the failure `occurrence` a request read
+/// (`None`: the one `run` holds): a request, and its consent, about another
+/// failure of the run is refused as stale.
+pub async fn claim_failed_occurrence(
+    state: &AppState,
+    run: &mut WorkflowRun,
+    occurrence: Option<&str>,
+    retry_uncertain_effect: bool,
+    opener: Option<crate::db::trust::TrustOrigin>,
+) -> std::result::Result<(), FailedResumeError> {
     use super::failed_resume::{self, FailedResumeRefusal as Refusal};
     let refused = |refusal: Refusal| -> std::result::Result<(), FailedResumeError> {
         Err(FailedResumeError::Refused(refusal))
@@ -5519,8 +5542,16 @@ pub async fn claim_failed_run_opened(
         .step_results
         .iter()
         .any(|result| result.output == crate::db::run_retention::REMOVED_OUTPUT);
+    let marker = failed_resume::failure(run);
     if !failed_resume::is_resumable(run) || trimmed {
         return refused(Refusal::NotResumable);
+    }
+    if occurrence.is_some_and(|occurrence| {
+        marker
+            .as_ref()
+            .is_none_or(|marker| marker.occurrence != occurrence)
+    }) {
+        return refused(Refusal::Stale);
     }
     if pinned.is_none() {
         return refused(Refusal::DefinitionGone);
@@ -5543,17 +5574,33 @@ pub async fn claim_failed_run_opened(
         }
     }
     check_resume_preconditions(run, retry_uncertain_effect).map_err(FailedResumeError::Failed)?;
-    run.state.remove(failed_resume::RESUMABLE_FAILURE_STATE_KEY);
+    let read = run
+        .state
+        .remove(failed_resume::RESUMABLE_FAILURE_STATE_KEY)
+        .unwrap_or_default();
     if let Some(failed) = run.step_results.last_mut() {
         failed.status = RunStatus::Pending;
     }
     let id = run.id.clone();
-    try_claim_paused_run_row(state, run, None, opener, true)
-        .await
-        .map_err(FailedResumeError::Failed)?
-        .map_err(|reason| {
-            FailedResumeError::Failed(anyhow::anyhow!("Run {id} cannot resume: {reason}"))
-        })
+    match try_claim_paused_run_row(state, run, None, opener, Some(read)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(reason)) => Err(FailedResumeError::Failed(anyhow::anyhow!(
+            "Run {id} cannot resume: {reason}"
+        ))),
+        Err(error) => {
+            // Still Failed, but not on the failure read: it failed again since.
+            let lookup = id.clone();
+            let current = state
+                .db
+                .with_read_conn(move |conn| crate::db::workflows::get_run(conn, &lookup))
+                .await
+                .map_err(FailedResumeError::Failed)?;
+            if current.is_some_and(|current| current.status == RunStatus::Failed) {
+                return Err(FailedResumeError::Refused(Refusal::Stale));
+            }
+            Err(FailedResumeError::Failed(error))
+        }
+    }
 }
 
 /// The refusals every top-level resume applies, manual or after a quota reset
