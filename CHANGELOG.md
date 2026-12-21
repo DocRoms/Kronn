@@ -43,12 +43,14 @@ Release notes for 0.9.3 and earlier are available in the
   `POST /api/workflow-runs/:id/resume`. Only that step runs again: the earlier
   outputs are reused. The run keeps its worktree, artifacts, definition and
   outputs for `server.interrupted_worktree_ttl_days`, safe from run retention.
-  A step with an external effect is replayed only once a human confirms it,
-  bound to the failure read; an agent's resume never carries that consent
+  A step with an external effect, or a sub-workflow step whose workflows (at
+  any depth) have one, is replayed only once a human confirms it, bound to
+  the failure read; an agent's resume never carries that consent
   (`run_resume_human_confirmation_required`), for a failed or an interrupted
-  run. A guard, budget, time-limit or safety stop, a cancellation,
-  an owner's rejection or a compensation stays final, each with its own code
-  (KT-2088).
+  run. An interrupted sub-workflow run's view opens its root run, which
+  resumes it and shows what that may replay. A guard, budget, time-limit or
+  safety stop, a cancellation, an owner's rejection or a compensation stays
+  final, each with its own code (KT-2088).
 
 ### Changed
 
