@@ -1630,4 +1630,64 @@ mod tests {
             vec!["{\"kind\":\"workflow\"}\n"]
         );
     }
+
+    /// KT-2088 — a failed workflow run resumed from its failed step runs again:
+    /// its action follows it, Failed → Running → Succeeded, on the same id.
+    #[test]
+    fn a_failed_workflow_action_follows_its_resumed_run() {
+        let conn = connection();
+        insert_all_target_kinds(&conn);
+        let content = "```kronn-action\n{\"kind\":\"workflow\",\"target_id\":\"wf-1\"}\n```";
+        insert_message_row(&conn, "msg-wf", content);
+        ingest_message_actions(&conn, "disc-1", "msg-wf", content).unwrap();
+        let shared = |status: crate::models::SharedRunStatus| {
+            let now = Utc::now();
+            crate::db::shared_runs::upsert(
+                &conn,
+                &crate::models::SharedRun {
+                    exec_details: None,
+                    id: "run-wf".into(),
+                    kind: crate::models::SharedRunKind::Workflow,
+                    source_id: "wf-1".into(),
+                    project_id: None,
+                    discussion_id: None,
+                    status,
+                    started_at: Some(now),
+                    finished_at: Some(now),
+                    duration_ms: None,
+                    result: None,
+                    diagnostic: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+            )
+            .unwrap();
+        };
+        shared(crate::models::SharedRunStatus::Failed);
+        conn.execute(
+            "UPDATE discussion_actions SET state = 'failed', shared_run_id = 'run-wf'
+             WHERE id = 'action:msg-wf:0'",
+            [],
+        )
+        .unwrap();
+        let state = || {
+            get(
+                kronn_action_engine::Reconcile::Persisted,
+                &conn,
+                "action:msg-wf:0",
+            )
+            .unwrap()
+            .unwrap()
+            .state
+        };
+        assert_eq!(state(), DiscussionActionState::Failed);
+        shared(crate::models::SharedRunStatus::Running);
+        assert_eq!(
+            state(),
+            DiscussionActionState::Running,
+            "the resumed run runs"
+        );
+        shared(crate::models::SharedRunStatus::Success);
+        assert_eq!(state(), DiscussionActionState::Succeeded);
+    }
 }

@@ -109,25 +109,37 @@ describe('DiscussionActionCard', () => {
   it('resumes a failed workflow run from its failed step while it can', async () => {
     const failedRun = {
       id: 'run-9', workflow_id: 'wf-9', status: 'Failed', run_type: 'linear', parent_run_id: null,
-      state: { '__kronn.resumable_failure': JSON.stringify({ version: 1, step_name: 'second', step_type: 'JsonData' }) },
+      state: {
+        '__kronn.resumable_failure': JSON.stringify({
+          version: 1, step_name: 'second', step_type: 'JsonData', occurrence: 'failure-a',
+        }),
+      },
     };
     catalog.getRun.mockImplementation(() => Promise.resolve(failedRun));
     catalog.resumeRun.mockResolvedValue({ run_id: 'run-9', new_status: 'Running' });
-    const running = action({ kind: 'workflow', target_id: 'wf-9', state: 'running', shared_run_id: 'run-9' });
+    const failed = action({ kind: 'workflow', target_id: 'wf-9', state: 'failed', shared_run_id: 'run-9' });
+    const running = { ...failed, state: 'running' as const };
+    const succeeded = { ...failed, state: 'succeeded' as const };
     mocks.get.mockResolvedValue(running);
     const onChanged = vi.fn();
-    render(
-      <DiscussionActionCard
-        action={action({ kind: 'workflow', target_id: 'wf-9', state: 'failed', shared_run_id: 'run-9' })}
-        onChanged={onChanged}
-        onOpenDiscussion={vi.fn()}
-      />,
+    const { rerender } = render(
+      <DiscussionActionCard action={failed} onChanged={onChanged} onOpenDiscussion={vi.fn()} />,
     );
     expand();
     fireEvent.click(await screen.findByTestId('resume-failed-run'));
-    await waitFor(() => expect(catalog.resumeRun).toHaveBeenCalledWith('run-9', { retry_uncertain_effect: false }));
+    // The request names the failure it read, so it never acts on a later one.
+    await waitFor(() => expect(catalog.resumeRun).toHaveBeenCalledWith(
+      'run-9', { retry_uncertain_effect: false, failure_occurrence: 'failure-a' },
+    ));
     expect(catalog.getRun).toHaveBeenCalledWith('wf-9', 'run-9');
+    // The same action id goes up to the card: Running, then Succeeded.
     await waitFor(() => expect(onChanged).toHaveBeenCalledWith(running));
+    rerender(<DiscussionActionCard action={running} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    expect(screen.queryByTestId('resume-failed-run')).toBeNull();
+    expect(screen.getByTestId(`discussion-action-${failed.id}`)).toHaveAttribute('data-detail', 'running');
+    rerender(<DiscussionActionCard action={succeeded} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    expect(screen.queryByTestId('resume-failed-run')).toBeNull();
+    expect(screen.getByTestId(`discussion-action-${failed.id}`)).toHaveAttribute('data-detail', 'succeeded');
   });
 
   it('offers no resume for a failed run that cannot resume, nor for a success', async () => {
