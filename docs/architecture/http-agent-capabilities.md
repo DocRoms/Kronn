@@ -50,8 +50,8 @@ MCP bridge. HTTP agents have none of that: they are a request/response loop, and
 capability they appear to have is a **tool Kronn executes server-side on their behalf**.
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
-any MCP environment is built [src: file: backend/src/agents/runner.rs:10908-10933#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15392-15409#insert_claude_mcp_config].
+any MCP environment is built [src: file: backend/src/agents/runner.rs:10918-10951#start_ollama_http_with_idle], and
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15410-15427#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -163,7 +163,7 @@ including projects added later and those with a saved read or planning grant.
 Returning to Standard or Trusted restores the saved permissions on the next
 check. A worker still runs in the checkout assigned to its task.
 [src: file: backend/src/db/discussion_scope.rs:137#room_runs_workers_on]
-[src: file: backend/src/db/discussion_scope.rs:350#scope_for_caller]
+[src: file: backend/src/db/discussion_scope.rs:407#scope_for_caller]
 [src: file: backend/src/api/agent_tools_http_roots_tests.rs:257#full_access_temporarily_supersedes_a_read_grant]
 
 For a task in another repository, pass its `project_id` to `agent_list`.
@@ -172,9 +172,9 @@ that project. Omit the id for the room's own repository. Copy an available
 `worker` into `task_exec_prepare`, including the exact session id for a CLI.
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
-[src: file: backend/src/api/orchestration.rs:24204-24234#target_aware_task_worker_catalogue_for_discussion]
-[src: file: backend/src/api/orchestration.rs:19164-19167#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:28563-28564#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:24683-24713#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:19524-19527#worker_static_refusal]
+[src: file: backend/src/api/orchestration.rs:29084-29085#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -206,7 +206,7 @@ implementation detail:
   When other projects are granted, the HTTP prompt identifies the primary project as
   `.` and lists the additional grants separately. Full access still excludes the primary
   project's main checkout from an isolated discussion's additional roots
-  [src: file: backend/src/agents/room_reach.rs:773-839#http_room_access].
+  [src: file: backend/src/agents/room_reach.rs:784-850#http_room_access].
 - **Network**: `web_fetch` refuses private and loopback addresses before any request
   [src: file: backend/src/api/agent_workspace_tools.rs:571-599#check_fetch_url], times out at 20s
   [src: file: backend/src/api/agent_workspace_tools.rs:46-48#FETCH_TIMEOUT_SECS], and caps the body at 256 KB
@@ -273,9 +273,9 @@ attempt history. The execution waits in `ChangesRequested` and the parent
 discussion receives a request to select a worker with Git access through
 `task_exec_reassign`. The hold survives restarts. Choosing another HTTP worker
 is refused for this attempt. A failed validation can still return to the same worker.
-[src: file: backend/src/db/orchestration.rs:11460-11462#awaiting_git_worker]
-[src: file: backend/src/api/orchestration.rs:10043-10195#send_merge_conflict]
-[src: file: backend/src/db/orchestration.rs:6653-6758#commit_integration_rework]
+[src: file: backend/src/db/orchestration.rs:11812-11814#awaiting_git_worker]
+[src: file: backend/src/api/orchestration.rs:10076-10228#send_merge_conflict]
+[src: file: backend/src/db/orchestration.rs:6919-7024#commit_integration_rework]
 
 The general HTTP agent can check `git_status` up to 24 times by default, enough to check
 each repository before and after the 12 possible commits. Workers and audits retain the
@@ -331,7 +331,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:12659-12767#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:12677-12785#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs:117-205#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -355,7 +355,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:11391#apply_http]
+[src: file: backend/src/agents/runner.rs:11409#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -369,7 +369,7 @@ overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:591-644#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
 [src: file: backend/src/workflows/steps.rs:1785-1789#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:14790-14794#validate]
+[src: file: backend/src/agents/runner.rs:14808-14812#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -478,8 +478,8 @@ one.
 **Stopping.** An HTTP agent's request and tool loop are a task, not a process:
 killing the lifeline PID does not stop it. A Full audit therefore registers a
 cancellation token per step, and `cancel_audit` trips it
-[src: file: backend/src/api/audit/full.rs:1949-1954#agent_cancels]
-[src: file: backend/src/api/audit/full.rs:4787-4790#agent_cancels]. Since KT-927 the partial audit does
+[src: file: backend/src/api/audit/full.rs:1950-1955#agent_cancels]
+[src: file: backend/src/api/audit/full.rs:4788-4791#agent_cancels]. Since KT-927 the partial audit does
 the same, and so does an ACP agent, whose PID is a lifeline too: see
 [auditing with an ACP agent](audit-acp-agents.md).
 
@@ -573,7 +573,7 @@ response>, "excerpt": "<start of the original>", "note": "…"}`, with the large
 excerpt that keeps the envelope inside the budget once embedded in `messages`. An
 envelope shortened again keeps the original size it reports. Content that is not
 JSON keeps the plain cut and its note
-[src: file: backend/src/agents/runner.rs:9080-9087#truncated_json_envelope]
+[src: file: backend/src/agents/runner.rs:9081-9088#truncated_json_envelope]
 [src: file: backend/src/agents/runner_test_tests_up.rs:3762-3765#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
 
 What this does not show: how often a model writes the extract it is shown, or
@@ -601,7 +601,7 @@ Cron and Tracker drafts default to concurrency 1. The existing workflow HTTP
 handlers validate steps, references, allowlists and stored command bindings.
 [src: file: backend/src/api/agent_workflow_tools.rs:63-120#draft_patch]
 [src: file: backend/src/api/agent_workflow_tools.rs:217-219#enabled]
-[src: file: backend/src/api/workflows.rs:4197-4257#validate_step_references]
+[src: file: backend/src/api/workflows.rs:4215-4275#validate_step_references]
 
 The canonical schema lives in `workflow_step_schema.json`. MCP reads the complete
 contract from `GET /api/workflows/step-schema`; native agents receive the same

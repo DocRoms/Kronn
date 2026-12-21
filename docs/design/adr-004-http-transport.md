@@ -26,7 +26,7 @@ agent, regardless of which named connection backs it. It replaces an inline
 ternary that used to live inside `start_ollama_http`, mirroring
 `acp::resolve_acp_route` being the sole ACP route decision point.
 [src: file: backend/src/http_transport.rs:28-41]
-[src: file: backend/src/agents/runner.rs:11040-11043#resolve_chat_codec] (call site)
+[src: file: backend/src/agents/runner.rs:11058-11061#resolve_chat_codec] (call site)
 
 ### Pre-dispatch capability gate
 
@@ -129,7 +129,7 @@ synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1073-1081#ch
 Workflow Agent steps: the connection resolver
 [src: file: backend/src/workflows/steps.rs:1421-1461#resolve_step_connection],
 the run-start check
-[src: file: backend/src/workflows/runner.rs:1764-1819#resolve_step_connection],
+[src: file: backend/src/workflows/runner.rs:1853-1908#resolve_step_connection],
 the check immediately before dispatch
 [src: file: backend/src/workflows/steps.rs:1581-1593#preflight_workflow_launch]
 and the preflight on the `http:<connection-id>` target and effective model

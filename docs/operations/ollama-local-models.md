@@ -169,7 +169,7 @@ or parent-milestone section: a bounded edit has neither.
 `[src: file: backend/src/api/agent_workspace_tools.rs:2380-2397#validate_range_indentation]`
 `[src: file: backend/src/agents/runner.rs:1401-1415#structural_refusal]`
 `[src: file: backend/src/agents/runner.rs:1417-1434#worker_repair_iteration_limit]`
-`[src: file: backend/src/api/orchestration.rs:14959-14970#worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:15319-15330#worker_scope]`
 
 For a pure insertion, do not make the worker reproduce a paragraph inside a
 replacement range. Use one verified anchor line:
@@ -212,8 +212,8 @@ range. When anything outside the range changed, the range was deleted
 entirely, or it grew past 200 lines, the rework is refused with
 `stale range: …; relaunch with a new worker_scope`, naming the launch range
 and the observed change.
-`[src: file: backend/src/api/orchestration.rs:5467-5535#reanchor_worker_scope]`
-`[src: file: backend/src/api/orchestration.rs:5591-5648#reanchor_execution_scope]`
+`[src: file: backend/src/api/orchestration.rs:5481-5549#reanchor_worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:5605-5662#reanchor_execution_scope]`
 `task_exec_status` now exposes `usage.http` — cumulative HTTP traffic, context peak, and per-phase detail — without prompts or arguments.
 
 Native HTTP delivery — and delivery from a spawned host CLI worker that uses
@@ -303,9 +303,9 @@ call. Its command-builder branch is a non-inference `echo` sentinel,
 like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3697-3702#is_http_chat_agent]
-[src: file: backend/src/agents/runner.rs:10907-10932#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15556-15569#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:15894-15899#Ollama]
+[src: file: backend/src/agents/runner.rs:10917-10950#start_ollama_http_with_idle]
+[src: file: backend/src/agents/runner.rs:15574-15587#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:15912-15917#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -513,7 +513,7 @@ the model has been loaded at two different windows, the cache cost measured on
 the server replaces the computed one in the formula of KT-943 (and, off Apple
 Silicon, the 70 %-of-memory rule: what is left of 70 % of memory after the
 weights, over that cost)
-[src: file: backend/src/agents/runner.rs:7971-7991#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:7994-8010#RAM_SHARE_FOR_MODEL].
+[src: file: backend/src/agents/runner.rs:7972-7992#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:7994-8010#RAM_SHARE_FOR_MODEL].
 
 So the 32K ceiling is a worker's and not a discussion's, and a discussion on this
 Mac is at the ceiling resolved above — the model's whole 262,144 when its
@@ -685,8 +685,8 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 `Continue` may keep invalid raw output. Prompt-based output is not a guarantee
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
-`[src: file: backend/src/agents/runner.rs:10672-10706#rejects_structured_output]`
-`[src: file: backend/src/agents/runner.rs:11438-11476#format_fallback_notice]`
+`[src: file: backend/src/agents/runner.rs:10679-10713#rejects_structured_output]`
+`[src: file: backend/src/agents/runner.rs:11456-11494#format_fallback_notice]`
 `[src: file: backend/src/workflows/steps.rs:1327-1350#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)

@@ -50,7 +50,7 @@ the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs:6072-6100#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4329-4347#task_worker_route_policy]
 [src: file: backend/src/agents/runner.rs:5418#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:16748-16758#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16769-16779#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -106,13 +106,13 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:15011-15062#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:15029-15080#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:11877-11887#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:11902-11912#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -170,11 +170,11 @@ lists it under its own name, with the CLI's detail when it gives one, else
 status).
 [src: file: backend/src/agents/tool_trace.rs:10-24#MARKER]
 [src: file: backend/src/agents/runner.rs:6560-6576#acp_call_marker]
-[src: file: backend/src/agents/tool_trace.rs:41-64#ToolCallTimer]
-[src: file: backend/src/agents/tool_trace.rs:82-139#safe_excerpt]
-[src: file: backend/src/agents/tool_trace.rs:194-227#from_acp]
-[src: file: backend/src/agents/tool_trace.rs:229-293#from_codex]
-[src: file: backend/src/agents/tool_trace.rs:295-370#from_claude_line]
+[src: file: backend/src/agents/tool_trace.rs:53-76#ToolCallTimer]
+[src: file: backend/src/agents/tool_trace.rs:94-151#safe_excerpt]
+[src: file: backend/src/agents/tool_trace.rs:212-245#from_acp]
+[src: file: backend/src/agents/tool_trace.rs:247-311#from_codex]
+[src: file: backend/src/agents/tool_trace.rs:313-502#from_claude_line]
 [src: file: backend/src/agents/tool_trace.rs:372-411#collect]
 [src: file: backend/src/api/discussions/streaming.rs:992-1040#lift_acp_tool_calls]
 
@@ -239,7 +239,7 @@ project path never reuses that identifier.
   implementation limit, not a claim that no vendor interface supports callbacks.
   [src: file: backend/src/acp/permission_broker.rs:577-591#decide_tool_call_permission]
   [src: file: backend/src/acp/permission_broker.rs:900-927#session_policy]
-  [src: file: backend/src/acp/claude_adapter.rs:429-431#claude_skip_permissions]
+  [src: file: backend/src/acp/claude_adapter.rs:421-423#claude_skip_permissions]
   [src: file: backend/src/acp/codex_adapter.rs:164-176#codex_sandbox]
   A scoped live request must also match the bound ACP protocol session and
   identify either an authorized MCP server/tool or at least one path wholly
@@ -286,7 +286,7 @@ project path never reuses that identifier.
   user prompt, the history attaches them only when that prompt has one
   response. Unattributed calls remain in a separate disclosure. An MCP call
   can finish while the service it contacted rejected the request.
-  [src: file: backend/src/api/discussions/streaming.rs:7618-7645#saved_tool_call]
+  [src: file: backend/src/api/discussions/streaming.rs:7633-7660#saved_tool_call]
   [src: file: frontend/src/lib/discussionMessageGrouping.ts:54-112#groupMessagesWithToolFold]
   [src: file: frontend/src/components/ToolCallsGroup.tsx:52-93#ToolCallsGroup]
   [src: file: frontend/src/hooks/useTurnLogs.ts:7-29#useTurnLogs]
@@ -380,7 +380,7 @@ project path never reuses that identifier.
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
   [src: file: backend/src/agents/runner.rs:7256-7329#acp_project_mcp_servers]
-  [src: file: backend/src/acp/claude_adapter.rs:182-307#initialize]
+  [src: file: backend/src/acp/claude_adapter.rs:174-299#initialize]
   [src: file: backend/src/acp/codex_adapter.rs:283-424#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
   is a limit of Kronn's current event mapping, not a claim that the protocol
@@ -407,7 +407,7 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   only `kronn-internal` started with `--step-tools=<list>`, with one
   `--allowedTools mcp__kronn-internal__<tool>` per tool and
   `ENABLE_TOOL_SEARCH=false` in the CLI's environment; no Kronn tool means
-  `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:212-244#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:444-453#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:259-272#allowed_tools]
+  `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:212-244#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:436-445#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:259-272#allowed_tools]
 - Codex adapter: the MCP override holds only `kronn-internal` with
   `enabled_tools`, or `mcp_servers={}`; `cli` is refused at save.
   [src: file: backend/src/acp/codex_adapter.rs:283-313#codex_project_mcp_override]
