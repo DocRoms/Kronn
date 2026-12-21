@@ -467,14 +467,15 @@ describe('KT-1902 — the footer at 400 px', () => {
 
   it('KT-2255 — the author kind is one small muted rule, never larger than the author name', () => {
     const page = cssText(join(HERE, '..', '..', 'pages', 'DiscussionsPage.css'));
-    // One class rule sizes both « · humain » and « · suivi automatisé ».
-    expect(page).toMatch(/(?:^|\})\s*\.disc-msg-author-kind\s*\{[^}]*font-size:\s*var\(--kr-fs-xs\)[^}]*font-weight:\s*400[^}]*opacity:\s*0?\.55/);
-    // The orchestrator only recolours it, readable on its violet tint (KT-2502);
-    // it sets no size of its own.
-    const orchestratorKind = page.match(/\.disc-msg-bubble\[data-role="orchestrator"\] \.disc-msg-author-kind\s*\{([^}]*)\}/);
-    expect(orchestratorKind).not.toBeNull();
-    expect(orchestratorKind![1]).toMatch(/color:\s*var\(--kr-text-secondary\)/);
-    expect(orchestratorKind![1]).not.toMatch(/font-size/);
+    // One class rule sizes both « · humain » and « · suivi automatisé »; it is
+    // muted by its colour, not by an opacity that fails 4.5:1 (KT-2561).
+    const kind = page.match(/(?:^|\})\s*\.disc-msg-author-kind\s*\{([^}]*)\}/);
+    expect(kind).not.toBeNull();
+    expect(kind![1]).toMatch(/font-size:\s*var\(--kr-fs-xs\)[^}]*font-weight:\s*400[^}]*color:\s*var\(--kr-text-secondary\)/);
+    expect(kind![1]).not.toMatch(/opacity/);
+    // That secondary tone reads on the orchestrator's violet tint too (KT-2502,
+    // measured by orchestratorBubbleContrast): no bubble role resizes the kind.
+    expect(page).not.toMatch(/\[data-role="[a-z]+"\] \.disc-msg-author-kind\s*\{[^}]*font-size/);
 
     const human = renderBubble(message({ role: 'User', agent_type: null, author_pseudo: 'Sam' }));
     const orchestrator = renderBubble(message({ id: 'o-1', role: 'User', agent_type: null, author_pseudo: 'Orchestrateur' }));
