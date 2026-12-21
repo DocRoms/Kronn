@@ -393,7 +393,7 @@ long-lived right pane so their internal scroll areas remain stable.
 Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2008#DetailHeader]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2023#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:4130#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:4649#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:5078#DetailHeader]`
@@ -707,7 +707,7 @@ returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
 `[src: file: backend/src/api/workflows.rs:7940-7972#validate_initial_run_state]`
 `[src: file: backend/src/api/workflows.rs:9122-9136#list_runs_by_state_visible]`
-`[src: file: backend/src/db/workflows.rs:1840-1876#list_runs_by_state_visible]`
+`[src: file: backend/src/db/workflows.rs:1854-1890#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).
 

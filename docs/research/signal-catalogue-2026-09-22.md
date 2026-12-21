@@ -10,7 +10,7 @@ prompt style.
 [src: file: backend/src/api/signal_catalog.rs:10-64#catalogue]
 [src: file: backend/src/api/signal_catalog.rs:66-69#get]
 [src: file: backend/src/api/agent_tools.rs:5295-5297#signals]
-[src: file: backend/scripts/disc-introspection-mcp.py:11297-11298#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:11299-11300#signals]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:579#decision]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:275-339]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:24-72]
