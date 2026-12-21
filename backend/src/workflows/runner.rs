@@ -572,14 +572,25 @@ pub fn record_side_effect_intent(
     step_index: usize,
     reaches_effect: bool,
 ) -> Result<bool> {
+    let reaches_effect = reaches_effect && step.step_type == StepType::SubWorkflow;
     let step_type = match uncertain_side_effect_type(&step.step_type) {
         Some(step_type) => step_type.to_string(),
         None if step.external_effect || reaches_effect => format!("{:?}", step.step_type),
         None => return Ok(false),
     };
+    insert_side_effect_intent(run, &step.name, step_index, step_type)?;
+    Ok(true)
+}
+
+fn insert_side_effect_intent(
+    run: &mut WorkflowRun,
+    step_name: &str,
+    step_index: usize,
+    step_type: String,
+) -> Result<()> {
     let intent = SideEffectIntent {
         version: 1,
-        step_name: step.name.clone(),
+        step_name: step_name.to_string(),
         step_index,
         step_type,
         started_at: Utc::now(),
@@ -588,7 +599,7 @@ pub fn record_side_effect_intent(
         UNCERTAIN_SIDE_EFFECT_STATE_KEY.to_string(),
         serde_json::to_string(&intent)?,
     );
-    Ok(true)
+    Ok(())
 }
 
 fn uncertain_side_effect_intent(run: &WorkflowRun) -> Option<SideEffectIntent> {
@@ -597,19 +608,20 @@ fn uncertain_side_effect_intent(run: &WorkflowRun) -> Option<SideEffectIntent> {
         .and_then(|raw| serde_json::from_str(raw).ok())
 }
 
-/// KT-2088 — the SubWorkflow steps of `workflow`, as `run_id` loads their
-/// workflows, whose replay may replay an external effect.
-async fn sub_workflow_effect_steps(
+/// KT-2088 — the indexes of `workflow`'s SubWorkflow steps whose replay may
+/// replay an external effect, as `run_id` loads their workflows. A SubWorkflow
+/// step never runs in `on_failure`.
+pub(crate) async fn sub_workflow_effect_steps(
     state: &AppState,
     workflow: &Workflow,
     run_id: &str,
-) -> Result<std::collections::HashSet<String>> {
-    let steps: Vec<WorkflowStep> = workflow
+) -> Result<std::collections::HashSet<usize>> {
+    let steps: Vec<(usize, WorkflowStep)> = workflow
         .steps
         .iter()
-        .chain(workflow.on_failure.iter())
-        .filter(|step| step.step_type == StepType::SubWorkflow)
-        .cloned()
+        .enumerate()
+        .filter(|(_, step)| step.step_type == StepType::SubWorkflow)
+        .map(|(index, step)| (index, step.clone()))
         .collect();
     if steps.is_empty() {
         return Ok(Default::default());
@@ -619,10 +631,12 @@ async fn sub_workflow_effect_steps(
         .db
         .with_read_conn(move |conn| {
             let mut effects = std::collections::HashSet::new();
-            for step in steps {
-                if let Some(reached) = super::sub_workflow_step::reachable_effect(conn, &run_id, &step)? {
+            for (index, step) in steps {
+                if let Some(reached) =
+                    super::sub_workflow_step::reachable_effect(conn, &run_id, &step)?
+                {
                     tracing::debug!(run_id = %run_id, step = %step.name, "sub-workflow step may replay an effect: {reached}");
-                    effects.insert(step.name);
+                    effects.insert(index);
                 }
             }
             Ok(effects)
@@ -630,42 +644,63 @@ async fn sub_workflow_effect_steps(
         .await
 }
 
-/// KT-2088 — an Interrupted run whose resume replays a step that may already
-/// have had its external effect, refused until a human confirms it.
+/// KT-2088 — a resume refused for a reason its caller words with a typed code
+/// (`refusal`); `message` is the sentence for agents and logs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UncertainEffectRefusal {
-    pub step: String,
-    pub step_type: String,
+pub struct ResumeRefused {
+    pub refusal: super::failed_resume::FailedResumeRefusal,
+    pub message: String,
 }
 
-impl std::fmt::Display for UncertainEffectRefusal {
+impl std::fmt::Display for ResumeRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Step '{}' ({}) started before the crash, but its external effect has no durable result. Refusing an automatic replay; only a human confirms replaying it, from the run's view.",
-            self.step, self.step_type
-        )
+        f.write_str(&self.message)
     }
 }
 
-impl std::error::Error for UncertainEffectRefusal {}
+impl std::error::Error for ResumeRefused {}
 
-/// KT-2088 — the step an Interrupted run stopped in, when replaying it may
-/// replay an external effect (its type's, the one its author declared, or one
-/// of the workflows a SubWorkflow step reaches), read on the definitions the
-/// resume runs, and whether it is a SubWorkflow step's. A SubWorkflow step of
-/// a run with no pinned definitions counts as one.
-async fn interrupted_effect_step(
-    state: &AppState,
-    run: &WorkflowRun,
-) -> Result<Option<(usize, WorkflowStep, bool)>> {
+fn resume_refused(
+    refusal: super::failed_resume::FailedResumeRefusal,
+    message: String,
+) -> anyhow::Error {
+    anyhow::Error::new(ResumeRefused { refusal, message })
+}
+
+/// KT-2088 — a resume whose replay cannot be told (the step in flight is not
+/// found, or its record cannot be read): refused whatever the consent.
+fn unknown_replay(step: &str) -> anyhow::Error {
+    let refusal = super::failed_resume::FailedResumeRefusal::UnknownReplay {
+        step: step.to_string(),
+    };
+    let message = refusal.message();
+    resume_refused(refusal, message)
+}
+
+/// What a resume of an Interrupted run stopped in a step can tell of it.
+enum InterruptedStep {
+    /// Its replay has no effect to ask about.
+    Quiet,
+    /// Its replay may have one: `(name, index, type)` of the intent to record.
+    Effect(String, usize, String),
+    /// The step its run names cannot be found: what would run again is unknown.
+    Unknown(String),
+}
+
+/// KT-2088 — the step an Interrupted run stopped in (`steps` or `on_failure`),
+/// read on the definition the resume runs: its replay may replay an external
+/// effect when its type has one, its author declared one, or a workflow a
+/// SubWorkflow step reaches has one. Without pinned definitions any step it
+/// stopped in counts, as the live one may have changed; a step that cannot be
+/// found is unknown.
+async fn interrupted_effect_step(state: &AppState, run: &WorkflowRun) -> Result<InterruptedStep> {
     let Some(last) = run.step_results.last().filter(|last| {
         matches!(
             last.status,
             RunStatus::Running | RunStatus::Pending | RunStatus::WaitingQuota
         )
     }) else {
-        return Ok(None);
+        return Ok(InterruptedStep::Quiet);
     };
     let (run_id, workflow_id, step_name) = (
         run.id.clone(),
@@ -679,30 +714,34 @@ async fn interrupted_effect_step(
             let unpinned = pinned.is_none();
             let Some(workflow) = pinned.or(crate::db::workflows::get_workflow(conn, &workflow_id)?)
             else {
-                return Ok(None);
+                return Ok(InterruptedStep::Unknown(step_name));
             };
             let Some((index, step)) = workflow
                 .steps
                 .iter()
+                .chain(workflow.on_failure.iter())
                 .enumerate()
                 .find(|(_, step)| step.name == step_name)
             else {
-                return Ok(None);
+                return Ok(InterruptedStep::Unknown(step_name));
             };
-            let reached = match step.step_type {
-                StepType::SubWorkflow if unpinned => {
-                    Some("the run has no pinned definitions".to_string())
-                }
-                StepType::SubWorkflow => {
-                    super::sub_workflow_step::reachable_effect(conn, &run_id, step)?
-                }
-                _ => None,
-            };
+            let step_type = format!("{:?}", step.step_type);
+            if unpinned {
+                tracing::info!(run_id = %run_id, step = %step.name, "interrupted run has no pinned definitions: its step may replay an effect");
+                return Ok(InterruptedStep::Effect(step_name, index, step_type));
+            }
+            let reached = super::sub_workflow_step::reachable_effect(conn, &run_id, step)?;
             if let Some(reached) = &reached {
                 tracing::info!(run_id = %run_id, step = %step.name, "interrupted sub-workflow step may replay an effect: {reached}");
             }
-            let own = uncertain_side_effect_type(&step.step_type).is_some() || step.external_effect;
-            Ok((own || reached.is_some()).then(|| (index, step.clone(), reached.is_some())))
+            let effect = uncertain_side_effect_type(&step.step_type).is_some()
+                || step.external_effect
+                || reached.is_some();
+            Ok(if effect {
+                InterruptedStep::Effect(step_name, index, step_type)
+            } else {
+                InterruptedStep::Quiet
+            })
         })
         .await
 }
@@ -725,10 +764,12 @@ async fn record_interrupted_step_intent(
     {
         return Ok(());
     }
-    let Some((index, step, reaches_effect)) = interrupted_effect_step(state, run).await? else {
-        return Ok(());
+    let (name, index, step_type) = match interrupted_effect_step(state, run).await? {
+        InterruptedStep::Quiet => return Ok(()),
+        InterruptedStep::Unknown(step) => return Err(unknown_replay(&step)),
+        InterruptedStep::Effect(name, index, step_type) => (name, index, step_type),
     };
-    record_side_effect_intent(run, &step, index, reaches_effect)?;
+    insert_side_effect_intent(run, &name, index, step_type)?;
     if !retry_uncertain_effect {
         let (id, kept) = (run.id.clone(), run.state.clone());
         state
@@ -2954,7 +2995,7 @@ async fn execute_run_body(
             run,
             step,
             step_idx,
-            sub_workflow_effects.contains(&step.name),
+            sub_workflow_effects.contains(&step_idx),
         )?;
         if side_effect_intent_recorded {
             timeout_clock.store(run);
@@ -5748,7 +5789,12 @@ pub async fn claim_failed_occurrence(
             return refused(Refusal::OccurrenceRequired);
         }
     }
-    check_resume_preconditions(run, retry_uncertain_effect).map_err(FailedResumeError::Failed)?;
+    check_resume_preconditions(run, retry_uncertain_effect).map_err(|error| match error
+        .downcast::<ResumeRefused>(
+    ) {
+        Ok(refused) => FailedResumeError::Refused(refused.refusal),
+        Err(error) => FailedResumeError::Failed(error),
+    })?;
     let read = run
         .state
         .remove(failed_resume::RESUMABLE_FAILURE_STATE_KEY)
@@ -5780,22 +5826,33 @@ pub async fn claim_failed_occurrence(
 
 /// The refusals every top-level resume applies, manual or after a quota reset
 /// (KT-811): children and batches, a vanished worktree, and an external effect
-/// with no durable result (fail-closed, KT-150).
+/// with no durable result (fail-closed, KT-150), or one whose record cannot be
+/// read (KT-2088). Children, batches and effects are refused typed
+/// ([`ResumeRefused`]).
 pub fn check_resume_preconditions(
     run: &mut WorkflowRun,
     retry_uncertain_effect: bool,
 ) -> Result<()> {
+    use super::failed_resume::FailedResumeRefusal as Refusal;
     use anyhow::anyhow;
     if run.run_type == "subworkflow" || run.parent_run_id.is_some() {
-        return Err(anyhow!(
-            "Run {} is a sub-workflow child — resume its parent run instead (the foreach re-runs only the missing items)",
-            run.id
+        return Err(resume_refused(
+            Refusal::Child {
+                parent_run_id: run.parent_run_id.clone().unwrap_or_default(),
+            },
+            format!(
+                "Run {} is a sub-workflow child — resume its parent run instead (the foreach re-runs only the missing items)",
+                run.id
+            ),
         ));
     }
     if run.run_type == "batch" {
-        return Err(anyhow!(
-            "Run {} is a batch fan-out — batch runs cannot be resumed, re-trigger the workflow",
-            run.id
+        return Err(resume_refused(
+            Refusal::Batch,
+            format!(
+                "Run {} is a batch fan-out — batch runs cannot be resumed, re-trigger the workflow",
+                run.id
+            ),
         ));
     }
     if let Some(ws) = run.workspace_path.as_deref() {
@@ -5817,12 +5874,28 @@ pub fn check_resume_preconditions(
             ));
         }
     }
-    if let Some(intent) = uncertain_side_effect_intent(run) {
+    if run.state.contains_key(UNCERTAIN_SIDE_EFFECT_STATE_KEY) {
+        // A record that cannot be read names no step: nothing a human could
+        // confirm, so it is refused whatever the consent.
+        let Some(intent) = uncertain_side_effect_intent(run) else {
+            let step = run
+                .step_results
+                .last()
+                .map_or("?", |result| result.step_name.as_str());
+            return Err(unknown_replay(step));
+        };
         if !retry_uncertain_effect {
-            return Err(anyhow::Error::new(UncertainEffectRefusal {
-                step: intent.step_name,
-                step_type: intent.step_type,
-            }));
+            let message = format!(
+                "Step '{}' ({}) started before the crash, but its external effect has no durable result. Refusing an automatic replay; only a human confirms replaying it, from the run's view.",
+                intent.step_name, intent.step_type
+            );
+            return Err(resume_refused(
+                Refusal::UncertainEffect {
+                    step: intent.step_name,
+                    step_type: intent.step_type,
+                },
+                message,
+            ));
         }
         run.state.remove(UNCERTAIN_SIDE_EFFECT_STATE_KEY);
     }

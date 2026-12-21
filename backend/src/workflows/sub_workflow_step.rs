@@ -825,11 +825,16 @@ fn ended_while_waiting(child_name: &str, status: &RunStatus) -> String {
     }
 }
 
+/// KT-2088 — the most workflows one walk reads before it gives up.
+const MAX_REACHED_WORKFLOWS: usize = 256;
+
 /// KT-2088 — why replaying the SubWorkflow `step` of `run_id` may replay an
 /// external effect: a step of a workflow it reaches, at any depth, through the
 /// definitions the run loads (`run_pins::sub_workflow_for`, as its execution
-/// does), `on_failure` included. A workflow that cannot be loaded counts as
-/// one: only a complete walk proves there is none. `None` for any other step.
+/// does), `on_failure` included. A run with no pinned definitions (live ones
+/// may change under it), a workflow that cannot be loaded or a walk past
+/// [`MAX_REACHED_WORKFLOWS`] counts as one: only a complete walk of pinned
+/// definitions proves there is none. `None` for any other step.
 pub fn reachable_effect(
     conn: &rusqlite::Connection,
     run_id: &str,
@@ -848,11 +853,19 @@ pub fn reachable_effect(
     let Some(first) = target(step) else {
         return Ok(Some(format!("step `{}` names no sub-workflow", step.name)));
     };
+    if !crate::db::workflow_run_pins::has_pin(conn, run_id)? {
+        return Ok(Some("the run has no pinned definitions".into()));
+    }
     let mut visited = std::collections::HashSet::new();
     let mut pending = vec![first];
     while let Some(id) = pending.pop() {
         if !visited.insert(id.clone()) {
             continue;
+        }
+        if visited.len() > MAX_REACHED_WORKFLOWS {
+            return Ok(Some(format!(
+                "sub-workflow walk limit exceeded ({MAX_REACHED_WORKFLOWS} workflows)"
+            )));
         }
         let workflow = match crate::workflows::run_pins::sub_workflow_for(conn, run_id, &id)? {
             Ok(Some(workflow)) => workflow,

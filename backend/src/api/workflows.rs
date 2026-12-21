@@ -9844,16 +9844,10 @@ async fn resume_interrupted_held(
     {
         // Validation + atomic claim — awaited, so the caller's answer reflects
         // whether THIS call won the run.
-        if let Some(uncertain) =
-            e.downcast_ref::<crate::workflows::runner::UncertainEffectRefusal>()
-        {
-            let refusal = crate::workflows::failed_resume::FailedResumeRefusal::UncertainEffect {
-                step: uncertain.step.clone(),
-                step_type: uncertain.step_type.clone(),
-            };
+        if let Some(refused) = e.downcast_ref::<crate::workflows::runner::ResumeRefused>() {
             return Json(
-                ApiResponse::err_coded(refusal.code(), e.to_string())
-                    .with_error_params(refusal.params()),
+                ApiResponse::err_coded(refused.refusal.code(), refused.message.clone())
+                    .with_error_params(refused.refusal.params()),
             );
         }
         return Json(ApiResponse::err(e.to_string()));

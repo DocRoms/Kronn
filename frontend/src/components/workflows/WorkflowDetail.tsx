@@ -2724,10 +2724,10 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   await workflowsApi.resumeRun(run.id, resumeRequest(run, retryUncertainEffect));
                   onRefresh();
                 } catch (e) {
-                  // Claim lost (double-click, benign: the other click won) or
-                  // worktree gone — same silent-refresh convention as onCancel
-                  // above; the precise backend message lands in the console.
-                  console.warn('resumeRun failed:', e);
+                  // KT-2088 — a refusal is said (a run whose resume cannot be told
+                  // keeps its button and would otherwise explain nothing); the
+                  // refresh then shows what changed, e.g. an effect to confirm.
+                  toast?.(localizedRefusal(e, t, tp, locale), 'error');
                   onRefresh();
                 }
               }}
