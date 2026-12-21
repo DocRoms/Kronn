@@ -8483,11 +8483,9 @@ class WorkflowRunHistoryTests(unittest.TestCase):
         self.assertNotIn("retry_uncertain_effect", tool["inputSchema"]["properties"])
         fake = mock.MagicMock(return_value=self._env({"run_id": "r5"}))
         with mock.patch.object(self.mod, "_http", fake):
-            self.mod.call_workflow_resume_run({"run_id": "r5", "retry_uncertain_effect": True})
-        self.assertEqual(
-            fake.call_args.args,
-            ("POST", "/api/workflow-runs/r5/resume", {}),
-        )
+            with self.assertRaisesRegex(RuntimeError, "run_resume_human_confirmation_required"):
+                self.mod.call_workflow_resume_run({"run_id": "r5", "retry_uncertain_effect": True})
+        fake.assert_not_called()
 
     def test_workflow_resume_run_names_the_failure_it_read(self):
         fake = mock.MagicMock(return_value=self._env({"run_id": "r5"}))

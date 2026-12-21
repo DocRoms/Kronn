@@ -212,7 +212,9 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # takes `retry_uncertain_effect`; its refusals moved to its manual: ceiling
 # lowered by 78 B (83_817 -> 83_739). Its `failure_occurrence` binds a resume to
 # the failure read, paid for inside its own description: 26 B less (83_713).
-CATALOGUE_MAX_BYTES = 83_713
+# Only a human confirms an uncertain replay, so the tool drops
+# `retry_uncertain_effect`: 47 B less (83_666).
+CATALOGUE_MAX_BYTES = 83_666
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is
