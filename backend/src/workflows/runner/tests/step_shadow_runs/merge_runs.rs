@@ -395,8 +395,9 @@ async fn a_dead_shadow_never_hangs_the_merge_or_the_run() {
     assert_eq!(report.contributors, ["other"]);
     assert_eq!(report.missing.len(), 1);
     assert_eq!(report.missing[0].shadow_id, "local");
+    // KT-2560: a reason code the run view translates.
     assert!(
-        report.missing[0].reason.contains("still running"),
+        report.missing[0].reason.starts_with("still_running: "),
         "{:?}",
         report.missing
     );
