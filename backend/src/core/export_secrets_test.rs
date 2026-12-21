@@ -1150,73 +1150,149 @@ fn masked_args(command: &str, args: &[&str]) -> Vec<String> {
     step.exec_args
 }
 
-/// KT-2126 — the shapes of a real review pipeline: code names a variable
-/// like a secret and assigns it an expression.
-const CODE_SCRIPT: &str = r#"import re, sys
-TOKEN = re.compile(r"[a-z0-9]+")
-
-
-def split(sid):
-    """Returns {token: [hit lines]} for each id."""
-    base, _, pin = sid.partition('@')
-    token = get_token()
-    return base, pin, token
-"#;
-
-fn script_run(command: &str, flag: &str, script: &str) -> (String, Vec<RedactedField>) {
-    let mut step = step_with_args(command, &[flag, script]);
-    let mut found = vec![];
-    redact_steps("wf-1", "Review", std::iter::once(&mut step), &mut found);
-    (step.exec_args[1].clone(), found)
-}
+/// KT-2126 — a script argument (`python3 -c`, `node -e`, `bash -c` over
+/// several lines) holding a secret-like value: (case, command, flag, script,
+/// value). Whatever wraps the value, the argument is masked whole.
+const SCRIPT_SECRETS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "literal",
+        "python3",
+        "-c",
+        "import re\npassword = \"hunter2-literal\"\nprint(1)\n",
+        "hunter2-literal",
+    ),
+    (
+        "typed",
+        "python3",
+        "-c",
+        "token: str = \"abc123def456\"\n",
+        "abc123def456",
+    ),
+    (
+        "url",
+        "python3",
+        "-c",
+        r#"u = "postgres://admin:hunter2-url@db.local:5432/app""#,
+        "hunter2-url",
+    ),
+    (
+        "dsn",
+        "python3",
+        "-c",
+        r#"dsn = "host=db password=hunter2-dsn""#,
+        "hunter2-dsn",
+    ),
+    (
+        "query",
+        "python3",
+        "-c",
+        r#"u = "https://api.x?api_key=hunter2-query""#,
+        "hunter2-query",
+    ),
+    (
+        "header",
+        "bash",
+        "-c",
+        "echo start\ncurl -H \"X-Api-Key: hunter2-header\" https://x\n",
+        "hunter2-header",
+    ),
+    (
+        "heredoc",
+        "bash",
+        "-c",
+        "cat <<'EOF' > cfg.yml\npassword: hunter2-heredoc\nEOF\n",
+        "hunter2-heredoc",
+    ),
+    (
+        "paren",
+        "python3",
+        "-c",
+        r#"password = ("hunter2-paren")"#,
+        "hunter2-paren",
+    ),
+    (
+        "bytes",
+        "python3",
+        "-c",
+        r#"password = bytes("hunter2-bytes","utf-8")"#,
+        "hunter2-bytes",
+    ),
+    (
+        "b64",
+        "python3",
+        "-c",
+        "import base64\napi_key = base64.b64decode(\"aHVudGVyMi1iNjQ=\")",
+        "aHVudGVyMi1iNjQ=",
+    ),
+    (
+        "concat",
+        "python3",
+        "-c",
+        r#"token = "ab" + "hunter2-concat""#,
+        "hunter2-concat",
+    ),
+    (
+        "annotated",
+        "python3",
+        "-c",
+        r#"token: Annotated[str, "x"] = "hunter2-annot""#,
+        "hunter2-annot",
+    ),
+    (
+        "node",
+        "node",
+        "-e",
+        r#"const c = {api_key: ("hunter2-node")}"#,
+        "hunter2-node",
+    ),
+    (
+        "ruby_q",
+        "ruby",
+        "-e",
+        "token = %q(hunter2-ruby)",
+        "hunter2-ruby",
+    ),
+    (
+        "ruby_big_q",
+        "ruby",
+        "-e",
+        "token = %Q(hunter2-ruby-big)",
+        "hunter2-ruby-big",
+    ),
+    (
+        "nodemon",
+        "nodemon",
+        "-e",
+        "password=hunter2-nodemon",
+        "hunter2-nodemon",
+    ),
+    (
+        "bundle",
+        "bundle",
+        "-e",
+        "token=hunter2-bundle",
+        "hunter2-bundle",
+    ),
+];
 
 #[test]
-fn code_assigning_an_expression_to_a_secret_name_is_no_secret() {
-    for (command, flag) in [("python3", "-c"), ("node", "-e"), ("python", "-c")] {
-        let (script, found) = script_run(command, flag, CODE_SCRIPT);
-        assert_eq!(script, CODE_SCRIPT, "{command}");
-        assert!(found.is_empty(), "{found:?}");
-    }
-}
-
-#[test]
-fn a_script_holding_a_literal_secret_loses_only_that_literal() {
-    let script = format!("{CODE_SCRIPT}\npassword = \"hunter2-literal\"\nprint(pin)\n");
-    let (masked, found) = script_run("python3", "-c", &script);
-    assert_eq!(
-        masked,
-        script.replace("hunter2-literal", REDACTED),
-        "only the literal changes"
-    );
-    let lines = script
-        .lines()
-        .position(|l| l.starts_with("password"))
-        .unwrap()
-        + 1;
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].field, format!("exec_args.1.line.{lines}"));
-    assert_eq!(found[0].kind, "workflow_step");
-    assert_eq!(found[0].name, "Review › run");
-    let vendor = format!("x = 1\nkey = 'ghp_{}'\n", "a1B2".repeat(9));
-    let (masked, found) = script_run("python3", "-c", &vendor);
-    assert!(masked.starts_with("x = 1\nkey = '"), "{masked}");
-    assert!(!masked.contains("ghp_"), "{masked}");
-    assert_eq!(found[0].field, "exec_args.1.line.2");
-    // A typed literal is still a literal.
-    let typed = "token: str = \"abc123def456\"\n";
-    let (masked, found) = script_run("python3", "-c", typed);
-    assert!(!masked.contains("abc123def456"), "{masked}");
-    assert_eq!(found.len(), 1);
+fn a_script_argument_holding_a_secret_is_masked_whole() {
+    let kept: Vec<String> = SCRIPT_SECRETS
+        .iter()
+        .filter_map(|(case, command, flag, script, secret)| {
+            let args = masked_args(command, &[flag, script]);
+            (args[1] != REDACTED).then(|| format!("{case} ({secret}): {:?}", args[1]))
+        })
+        .collect();
+    assert!(kept.is_empty(), "{kept:#?}");
 }
 
 #[test]
 fn a_secret_option_in_a_script_line_never_stays_in_clear() {
-    // A shell line keeps its command-line secrets whole.
     let script = "echo start\ncurl -su admin:hunter2 http://x\n";
-    assert_eq!(script_run("sh", "-c", script).0, REDACTED);
+    assert_eq!(masked_args("sh", &["-c", script])[1], REDACTED);
     let python = "import os\nos.system('mysql -uroot -phunter2')\n";
-    let masked = script_run("python3", "-c", python).0;
-    assert!(!masked.contains("hunter2"), "{masked}");
+    assert_eq!(masked_args("python3", &["-c", python])[1], REDACTED);
 }
 
 #[test]
@@ -1226,6 +1302,33 @@ fn a_standalone_secret_argument_is_still_masked() {
         ["--token", REDACTED]
     );
     assert_eq!(masked_args("tool", &["TOKEN=abc123def456ghi"]), [REDACTED]);
+}
+
+/// The redactor a failed plugin call's answer goes through
+/// (`tool_trace::safe_excerpt`), on the header and URL shapes it must mask.
+#[test]
+fn the_audit_redactor_masks_header_and_url_credentials_across_lines() {
+    let kept: Vec<String> = [
+        ("Authorization: Bearer hunter2-bearer", "hunter2-bearer"),
+        (
+            "Authorization: Basic aHVudGVyMi1iYXNpYw==",
+            "aHVudGVyMi1iYXNpYw==",
+        ),
+        ("Cookie: sid=hunter2-cookie; theme=dark", "hunter2-cookie"),
+        (
+            "GET https://user:hunter2-userinfo@mcp.local/x failed",
+            "hunter2-userinfo",
+        ),
+        ("dial postgres://u:hunter2-pg@db.local/app", "hunter2-pg"),
+    ]
+    .iter()
+    .filter_map(|(line, secret)| {
+        let text = format!("### Error\n{line}\nretry later");
+        let (out, _) = crate::core::redact::redact_for_audit_artifact(&text);
+        out.contains(secret).then(|| format!("{line} -> {out:?}"))
+    })
+    .collect();
+    assert!(kept.is_empty(), "{kept:#?}");
 }
 
 /// A shell line held in one argument hides its options from the

@@ -83,12 +83,10 @@ Release notes for 0.9.3 and earlier are available in the
   own error in the turn, a plugin that failed to start is listed, and a missing
   Playwright browser names the install command of the version that runs (shown
   to copy, never run by Kronn) (KT-1975).
-- Export and import: a script whose code variable is named like a secret keeps
-  its code, only a literal secret is masked and its line is named (KT-2126).
-  Custom directives and profiles named in a step text, a payload or a Quick
-  Prompt travel with the export and follow their new id on import; when a
-  directive and a profile end up with different ids, the preview says it may
-  happen and the import says which text to fix (KT-1843).
+- Export and import: custom directives and profiles named in a step text, a
+  payload or a Quick Prompt travel with the export and follow their new id on
+  import; when a directive and a profile end up with different ids, the
+  preview says it may happen and the import says which text to fix (KT-1843).
 - Audit: a repository that already declares an agent through one of its files
   gets no second path for that agent (KT-2566).
 - Rooms and runs: worker, quota, network and time-limit notices, and the
