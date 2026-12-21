@@ -1521,6 +1521,29 @@ fn a_variable_assigned_after_a_header_or_a_flag_is_masked() {
     assert_eq!(masked_args("bash", &["-c", glued]), ["-c", REDACTED]);
 }
 
+/// The reading without variables and the assignment reading: a line either
+/// flags is masked whole, as an argument and as a command line.
+fn flagged_by(line: &str) -> (bool, bool) {
+    let first = literal_part(&without_shell_variables(line));
+    (suspicious(&first), assigned_suspicious(line, &first))
+}
+
+#[test]
+fn a_line_the_reading_without_variables_alone_flags_stays_masked() {
+    let line = "echo password $X=hunter2-aa";
+    assert_eq!(flagged_by(line), (true, false));
+    assert_eq!(masked_args("bash", &["-c", line]), ["-c", REDACTED]);
+    assert_eq!(masked_line(line), REDACTED);
+}
+
+#[test]
+fn a_line_the_assignment_reading_alone_flags_is_masked() {
+    let line = "set -e\nphp <<EOF\n\\$password = \"hunter2-j\";\nEOF\n";
+    assert_eq!(flagged_by(line), (false, true));
+    assert_eq!(masked_args("bash", &["-c", line]), ["-c", REDACTED]);
+    assert_eq!(masked_line(line), REDACTED);
+}
+
 #[test]
 fn a_script_argument_holding_a_secret_is_masked_whole() {
     let kept: Vec<String> = SCRIPT_SECRETS
