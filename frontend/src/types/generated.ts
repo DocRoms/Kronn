@@ -10852,7 +10852,13 @@ export type ResumeInterruptedRequest = {
  * step may already have committed before the crash. False/missing keeps
  * the resume fail-closed.
  */
-retry_uncertain_effect?: boolean, };
+retry_uncertain_effect?: boolean,
+/**
+ * KT-2088 — the failure the caller read (the `occurrence` of the run's
+ * resumable failure): required to confirm a Failed run's effect, refused
+ * on a run that is not Failed any more.
+ */
+failure_occurrence?: string, };
 
 /**
  * Response for [`resume_interrupted`].
@@ -11630,6 +11636,8 @@ execution_variable_retention_days: number,
 /**
  * Days after which boot reclaims the clean worktree of an `Interrupted`
  * run nobody resumed; its commits stay on a preserved branch. `0` = never.
+ * KT-2088 — the same lifetime for a `Failed` run resumable from its failed
+ * step: past it, its worktree, artifacts, pins and values are released.
  */
 interrupted_worktree_ttl_days: number,
 /**

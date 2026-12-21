@@ -9932,6 +9932,7 @@ const zh: TranslationDict = {
   "refusal.runResumeDefinitionGone": "该运行固定的定义已不存在：继续运行会使用当前定义，而不是其开始时的定义。",
   "refusal.runResumeUncertainEffect": "步骤“{0}”（{1}）可能已产生外部效果：请明确确认重新执行。",
   "refusal.runResumeStale": "自本页面读取以来，该运行再次失败：请重新加载，然后继续它现在显示的失败。",
+  "refusal.runResumeOccurrenceRequired": "确认失败步骤的效果需要指明对应的失败：请重新加载该运行，然后从它显示的失败处确认。",
   "refusal.giveBackUnproven": "尚未在该联系人自己的地址联系到对方。邀请码是公开的，因此只有在本 Kronn 联系到该邀请码中的地址后，才会恢复这些讨论。请等待对方上线后重试。",
   "refusal.messageOriginUnknown": "此共享讨论中的消息早于 Kronn 0.15.4：无法确定作者，因此无法编辑。",
   "refusal.roomNotShared": "主持方尚未与您共享此讨论。请让对方与您共享此讨论。",

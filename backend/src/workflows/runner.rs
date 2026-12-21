@@ -5507,12 +5507,21 @@ pub async fn claim_failed_run_opened(
     retry_uncertain_effect: bool,
     opener: Option<crate::db::trust::TrustOrigin>,
 ) -> std::result::Result<(), FailedResumeError> {
-    claim_failed_occurrence(state, run, None, retry_uncertain_effect, opener).await
+    let occurrence = super::failed_resume::failure(run).map(|marker| marker.occurrence);
+    claim_failed_occurrence(
+        state,
+        run,
+        occurrence.as_deref(),
+        retry_uncertain_effect,
+        opener,
+    )
+    .await
 }
 
-/// [`claim_failed_run_opened`] for the failure `occurrence` a request read
-/// (`None`: the one `run` holds): a request, and its consent, about another
-/// failure of the run is refused as stale.
+/// [`claim_failed_run_opened`] for the failure `occurrence` a request read: a
+/// request, and its consent, about another failure of the run is refused as
+/// stale, and a consent that names no failure is refused. Without a request,
+/// [`claim_failed_run_opened`] binds to the failure its copy of the run holds.
 pub async fn claim_failed_occurrence(
     state: &AppState,
     run: &mut WorkflowRun,
@@ -5579,12 +5588,16 @@ pub async fn claim_failed_occurrence(
             path: path.to_string(),
         });
     }
-    if !retry_uncertain_effect {
-        if let Some(intent) = uncertain_side_effect_intent(run) {
+    if let Some(intent) = uncertain_side_effect_intent(run) {
+        if !retry_uncertain_effect {
             return refused(Refusal::UncertainEffect {
                 step: intent.step_name,
                 step_type: intent.step_type,
             });
+        }
+        // A consent binds to the failure it was given for.
+        if occurrence.is_none() {
+            return refused(Refusal::OccurrenceRequired);
         }
     }
     check_resume_preconditions(run, retry_uncertain_effect).map_err(FailedResumeError::Failed)?;
