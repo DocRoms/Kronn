@@ -158,7 +158,11 @@ On Claude's stream, a failed plugin (MCP server) call is the one exception
 (KT-1975): it keeps the start of its own answer, redacted then cut at 600
 characters, and the turn shows it as that call's result. Without it the reason
 a browser server gave stayed in the CLI's logs. A successful plugin call keeps
-nothing, nor does a failed shell, file or Kronn call.
+nothing, nor does a failed shell, file or Kronn call. When that answer is
+`@playwright/mcp`'s missing-browser error, its fix names the version the
+project's server runs (`npx -y @playwright/mcp@<version> install-browser …`):
+the unpinned command it prints installs the build of the latest release, which
+a pinned server may not drive.
 [src: file: backend/src/agents/tool_trace.rs:10-24#MARKER]
 [src: file: backend/src/agents/runner.rs:6560-6576#acp_call_marker]
 [src: file: backend/src/agents/tool_trace.rs:41-64#ToolCallTimer]

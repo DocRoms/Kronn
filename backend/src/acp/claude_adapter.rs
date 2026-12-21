@@ -166,15 +166,7 @@ impl ClaudeAcpAdapter {
 /// A name as Claude Code writes it in a tool name: every character outside
 /// `[A-Za-z0-9_-]` becomes `_` ("github work" → "github_work").
 fn claude_tool_name(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    crate::agents::tool_trace::claude_tool_segment(name)
 }
 
 #[async_trait]
@@ -501,7 +493,11 @@ impl AcpTransport for ClaudeAcpAdapter {
         let mut tool_calls: u64 = 0;
         let mut chrome_connected = false;
         let mut text_blocks = crate::agents::runner::TextBlockJoiner::default();
-        let mut traces = crate::agents::tool_trace::ClaudeTraceReader::default();
+        // KT-1975 — the plugins as launched, so a failed call names its own fix.
+        let mut traces =
+            serde_json::from_str::<serde_json::Value>(&self.project_mcp_config.lock().await)
+                .map(|config| crate::agents::tool_trace::ClaudeTraceReader::with_plugins(&config))
+                .unwrap_or_default();
         loop {
             match lines.next_line().await {
                 Ok(Some(line)) => {
@@ -858,6 +854,70 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
             event,
             AcpSessionEvent::TextDelta(text) if text.contains("The browser is missing.")
         )));
+    }
+
+    /// KT-1975 — the install Playwright names is its latest release's; the
+    /// turn names the install of the version the project's server runs.
+    #[tokio::test]
+    async fn a_missing_playwright_browser_names_the_pinned_install_in_the_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".mcp.json"),
+            r#"{"mcpServers":{"Playwright":{"command":"npx","args":["-y","@playwright/mcp@0.0.86","--browser","chromium"]}}}"#,
+        )
+        .unwrap();
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            r#"
+cat >/dev/null
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-session","model":"claude-opus-5-5"}'
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_pw","name":"mcp__Playwright__browser_navigate","input":{}}]}}'
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_pw","is_error":true,"content":"Error: Browser \"chrome-for-testing\" is not installed. Run `npx @playwright/mcp install-browser chrome-for-testing` to install"}]}}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Missing."}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":3,"output_tokens":5}}'
+"#,
+        );
+        let adapter = std::sync::Arc::new(ClaudeAcpAdapter {
+            program: fixture.to_string_lossy().into_owned(),
+            ..ClaudeAcpAdapter::new(
+                None,
+                None,
+                false,
+                None,
+                AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-browser"),
+            )
+        });
+        let mut host = AcpHost::new(1, adapter);
+        host.negotiate(AcpInitialize {
+            protocol_version: 1,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            mcp_servers: vec![crate::acp::AcpMcpServer {
+                id: "Playwright".into(),
+                command: "npx".into(),
+                args: ["-y", "@playwright/mcp@0.0.86", "--browser", "chromium"]
+                    .map(String::from)
+                    .to_vec(),
+                allowed_tools: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+        let target = host.create_session().await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        host.prompt(&target, "open the page", tx).await.unwrap();
+        let error = drain(rx)
+            .await
+            .into_iter()
+            .find_map(|event| match event {
+                AcpSessionEvent::ToolTrace(trace) => trace.error,
+                _ => None,
+            })
+            .expect("the failed call's diagnostic");
+        assert!(
+            error
+                .contains("Run `npx -y @playwright/mcp@0.0.86 install-browser chrome-for-testing`"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
