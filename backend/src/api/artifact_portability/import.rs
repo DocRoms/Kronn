@@ -1111,7 +1111,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     let (mut ambiguous_names, mut possible_names) = (BTreeSet::new(), BTreeSet::new());
     for item in &planned {
         if item.entry.disposition == ArtifactImportDisposition::Create {
-            let (value, count) = remap_value_counted(
+            let (_, count) = remap_value_counted(
                 &item.source,
                 &map,
                 &skill_remap,
@@ -1119,7 +1119,9 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
                 &pasted,
             )?;
             pasted_ids_replaced += count;
-            let named = ambiguous_in_value(item.source.kind, &value, &|id| {
+            // Read in the source text: a predicted rewrite of the reused kind
+            // would otherwise hide the id the created kind may leave alone.
+            let named = ambiguous_in_value(item.source.kind, &item.source.value, &|id| {
                 skill_remap.bindings.ambiguous(id) || possible.contains(id)
             });
             for id in named {

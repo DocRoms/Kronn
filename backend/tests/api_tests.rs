@@ -35191,6 +35191,107 @@ async fn artifact_import_warns_of_an_id_a_directive_and_a_profile_receive_apart(
     );
 }
 
+/// KT-1843 — the same id, with the directive REUSED under another id (a local
+/// one says the same) and the profile CREATED: the preview already rewrites the
+/// text for the reused kind, yet must still say the id may be taken apart.
+#[tokio::test]
+async fn artifact_import_warns_when_one_kind_is_reused_under_another_id_and_one_created() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "artifact_import_warns_when_one_kind_is_reused_under_another_id_and_one_created",
+    ) {
+        return;
+    }
+    let (state, _) = workflow_portability_fixture().await;
+    let root = tempfile::tempdir().unwrap();
+    fresh_skill_dir(&root, "source");
+    let save_directive = |name: &str| {
+        kronn::core::directives::save_custom_directive(
+            name,
+            "",
+            "T",
+            &kronn::models::DirectiveCategory::Output,
+            "Source text.",
+            &[],
+        )
+        .unwrap()
+    };
+    let directive = save_directive("Tone");
+    let persona =
+        kronn::core::profiles::save_custom_profile(&kronn::core::profiles::CustomProfileData {
+            name: "Tone",
+            persona_name: "Ton",
+            role: "Sets the tone",
+            avatar: "T",
+            color: "#123456",
+            category: &kronn::models::ProfileCategory::Technical,
+            persona_prompt: "You set the tone.",
+            default_engine: None,
+        })
+        .unwrap();
+    assert_eq!(
+        (directive.as_str(), persona.as_str()),
+        ("custom-tone", "custom-tone")
+    );
+    state
+        .db
+        .with_conn(move |conn| {
+            let mut workflow =
+                kronn::db::workflows::get_workflow(conn, "workflow-portable")?.unwrap();
+            workflow.steps[0].directive_ids = vec!["custom-tone".into()];
+            workflow.steps[0].profile_ids = vec!["custom-tone".into()];
+            workflow.steps[0].prompt_template = "Follow custom-tone.".into();
+            kronn::db::workflows::update_workflow(conn, &workflow)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let app = build_router_with_auth(state.clone(), false);
+    let (_, exported) = get_json(app, "/api/pages/page-portable/export").await;
+    let content = serde_json::to_string(&exported["data"]).unwrap();
+
+    fresh_skill_dir(&root, "target");
+    // Says the same as the bundled directive, under another id: it is reused.
+    let local = save_directive("Local");
+    assert_eq!(local, "custom-local");
+    let target = build_router_with_auth(test_state(), false);
+    let request = |digest: Value| {
+        serde_json::json!({"content": content, "project_id": null, "choices": [],
+                           "approved_quick_exec_ids": ["qe-portable"],
+                           "preview_digest": digest})
+    };
+    let kinds = |response: &Value| -> Vec<String> {
+        response["data"]["warnings"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{response}"))
+            .iter()
+            .filter(|w| {
+                w["id"] == "custom-tone"
+                    && w["kind"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("ambiguous_binding_id")
+            })
+            .map(|w| w["kind"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (_, preview) = post_json(
+        target.clone(),
+        "/api/pages/import/preview",
+        request(Value::Null),
+    )
+    .await;
+    assert_eq!(kinds(&preview), ["ambiguous_binding_id_maybe"], "{preview}");
+    let (_, imported) = post_json(
+        target,
+        "/api/pages/import",
+        request(preview["data"]["digest"].clone()),
+    )
+    .await;
+    assert_eq!(imported["success"], true, "{imported}");
+    assert_eq!(kinds(&imported), ["ambiguous_binding_id"], "{imported}");
+}
+
 /// KT-1843 — an Artifact bundle carries the custom directives and profiles
 /// its workflows, Quick Prompts and Quick APIs bind. Another Kronn creates
 /// each once, points the three at its copies, and a second import adds none.
