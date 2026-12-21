@@ -1401,7 +1401,125 @@ const SCRIPT_SECRETS: &[(&str, &str, &str, &str, &str)] = &[
         r#"${password} = "hunter2-g";"#,
         "hunter2-g",
     ),
+    // An escaped sigil: a heredoc or a nested command.
+    (
+        "heredoc_escaped",
+        "bash",
+        "-c",
+        "set -e\nphp <<EOF\n\\$password = \"hunter2-j\";\nEOF\n",
+        "hunter2-j",
+    ),
+    (
+        "nested_escaped",
+        "bash",
+        "-c",
+        r#"ssh prod "perl -e '\$password = \"hunter2-k\";'""#,
+        "hunter2-k",
+    ),
+    // Any statement boundary.
+    (
+        "chained",
+        "php",
+        "-r",
+        r#"$a=$password="hunter2-l";"#,
+        "hunter2-l",
+    ),
+    (
+        "after_paren",
+        "php",
+        "-r",
+        r#"if($x)$password="hunter2-m";"#,
+        "hunter2-m",
+    ),
+    (
+        "after_or",
+        "perl",
+        "-e",
+        r#"$x||$password="hunter2-n";"#,
+        "hunter2-n",
+    ),
+    (
+        "after_brace",
+        "php",
+        "-r",
+        r#"if($x){}$password="hunter2-o";"#,
+        "hunter2-o",
+    ),
+    (
+        "after_comment",
+        "php",
+        "-r",
+        r#"/*c*/$password="hunter2-p";"#,
+        "hunter2-p",
+    ),
+    // One token after a header or a flag.
+    (
+        "bearer_assigned",
+        "bash",
+        "-c",
+        r#"curl -H "Authorization: Bearer $P=hunter2-q" https://x"#,
+        "hunter2-q",
+    ),
+    (
+        "flag_assigned",
+        "bash",
+        "-c",
+        "tool --api-key $P=hunter2-r",
+        "hunter2-r",
+    ),
+    (
+        "cookie_assigned",
+        "bash",
+        "-c",
+        r#"curl -H "Cookie: $session_id=hunter2-s" https://x"#,
+        "hunter2-s",
+    ),
+    // A default-value expansion.
+    (
+        "default_value",
+        "bash",
+        "-c",
+        "echo ${password:=hunter2-t}",
+        "hunter2-t",
+    ),
+    (
+        "default_value_lines",
+        "bash",
+        "-c",
+        "set -e\necho ${password:=hunter2-t}\n",
+        "hunter2-t",
+    ),
+    // Glued after a variable glued itself.
+    (
+        "glued_twice",
+        "bash",
+        "-c",
+        r#"curl -d "password${A}${B}=hunter2-u" https://x"#,
+        "hunter2-u",
+    ),
 ];
+
+/// A variable assigned right after a header or a secret option is one token
+/// with its value: the argument is masked whole.
+#[test]
+fn a_variable_assigned_after_a_header_or_a_flag_is_masked() {
+    assert_eq!(
+        masked_args("tool", &["--api-key", "$P=hunter2-r"]),
+        ["--api-key", REDACTED]
+    );
+    for header in [
+        "Cookie: $session_id=hunter2-s",
+        "Authorization: Bearer $P=hunter2-q",
+    ] {
+        assert_eq!(
+            masked_args("curl", &["-H", header]),
+            ["-H", REDACTED],
+            "{header}"
+        );
+    }
+    let glued = r#"curl -d "password_$ENV=hunter2-v" https://x"#;
+    assert_eq!(masked_args("bash", &["-c", glued]), ["-c", REDACTED]);
+}
 
 #[test]
 fn a_script_argument_holding_a_secret_is_masked_whole() {
