@@ -395,6 +395,9 @@ pub enum ApiErrorCode {
     RunResumeStale,
     /// A confirmation of a failed step's effect that names no failure.
     RunResumeOccurrenceRequired,
+    /// KT-2088 — replaying a step whose external effect may already have
+    /// happened is confirmed by a human only: an agent's resume asked it.
+    RunResumeHumanConfirmationRequired,
 }
 
 impl ApiErrorCode {
@@ -501,6 +504,9 @@ impl ApiErrorCode {
             ApiErrorCode::RunResumeUncertainEffect => "run_resume_uncertain_effect",
             ApiErrorCode::RunResumeStale => "run_resume_stale",
             ApiErrorCode::RunResumeOccurrenceRequired => "run_resume_occurrence_required",
+            ApiErrorCode::RunResumeHumanConfirmationRequired => {
+                "run_resume_human_confirmation_required"
+            }
         }
     }
 }

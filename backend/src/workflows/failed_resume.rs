@@ -56,6 +56,9 @@ pub enum FailedResumeRefusal {
     /// A confirmation of the failed step's effect that names no failure: it
     /// could be a consent given for an earlier one.
     OccurrenceRequired,
+    /// An agent asked to replay an effect that may already have happened: only
+    /// a human confirms that (owner's decision, 21/12).
+    HumanConfirmationRequired,
 }
 
 impl FailedResumeRefusal {
@@ -72,6 +75,7 @@ impl FailedResumeRefusal {
             Self::UncertainEffect { .. } => ApiErrorCode::RunResumeUncertainEffect,
             Self::Stale => ApiErrorCode::RunResumeStale,
             Self::OccurrenceRequired => ApiErrorCode::RunResumeOccurrenceRequired,
+            Self::HumanConfirmationRequired => ApiErrorCode::RunResumeHumanConfirmationRequired,
         }
     }
 
@@ -99,8 +103,8 @@ impl FailedResumeRefusal {
                  the current one instead of the one the run started with"
                 .into(),
             Self::UncertainEffect { step, step_type } => format!(
-                "step '{step}' ({step_type}) may already have had its external effect: confirm \
-                 retry_uncertain_effect to replay it"
+                "step '{step}' ({step_type}) may already have had its external effect: only a \
+                 human confirms replaying it, from the run's view"
             ),
             Self::Stale => "the run failed again since this request read it: read it again, \
                  then resume the failure it shows now"
@@ -108,6 +112,10 @@ impl FailedResumeRefusal {
             Self::OccurrenceRequired => "confirming the effect of a failed step needs the \
                  failure it is about: pass failure_occurrence, the occurrence of the run's \
                  resumable failure"
+                .into(),
+            Self::HumanConfirmationRequired => "replaying a step whose external effect may \
+                 already have happened is confirmed by a human only, from the run's view: an \
+                 agent's resume never carries retry_uncertain_effect"
                 .into(),
         }
     }

@@ -5775,6 +5775,67 @@ async fn a_failed_agent_step_marked_external_effect_needs_a_confirmation() {
         .expect("claimed once confirmed");
 }
 
+/// KT-2088 — only a human confirms replaying a step whose effect may already
+/// have happened (owner's decision): an agent's request carrying the consent is
+/// refused typed before anything is read or claimed, the run left as it was.
+#[tokio::test]
+#[serial_test::parallel]
+async fn an_agent_never_confirms_replaying_an_uncertain_effect() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-agent-consent".into();
+    let mut publish = fake_step("publish");
+    publish.external_effect = true;
+    workflow.steps = vec![
+        json_data_step("first", serde_json::json!({ "n": 1 })),
+        publish,
+    ];
+    let mut run = pending_run("run-kt2088-agent-consent", &workflow.id);
+    run.status = RunStatus::Failed;
+    run.finished_at = Some(chrono::Utc::now());
+    run.step_results.push(fake_result("first"));
+    let mut failed = fake_result("publish");
+    failed.status = RunStatus::Failed;
+    run.step_results.push(failed);
+    assert!(crate::workflows::failed_resume::mark(
+        &workflow, &mut run, false
+    ));
+    insert_wf_and_run(&state, &workflow, &run).await;
+    let occurrence = kt2088_occurrence(&run);
+    let body = serde_json::json!({
+        "retry_uncertain_effect": true,
+        "failure_occurrence": occurrence,
+    });
+    let axum::Json(answer) = crate::api::workflows::resume_interrupted_as(
+        state.clone(),
+        run.id.clone(),
+        crate::api::workflows::WorkflowWriter::Agent,
+        axum::body::Bytes::from(body.to_string()),
+    )
+    .await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_human_confirmation_required"),
+        "{:?}",
+        answer.error
+    );
+    let stored = kt2088_stored(&state, &run.id).await;
+    assert_eq!(
+        stored.status,
+        RunStatus::Failed,
+        "the run is left as it was"
+    );
+    assert!(crate::workflows::failed_resume::failure(&stored).is_some());
+    // The same consent from a human is taken.
+    let answer = kt2088_resume_api_for(&state, &run.id, true, &occurrence).await;
+    assert_ne!(
+        answer.error_code.as_deref(),
+        Some("run_resume_human_confirmation_required"),
+        "{:?}",
+        answer.error
+    );
+}
+
 /// KT-2088 review — a resume, and its consent, are bound to the failure they
 /// read: once the run failed again, on another step or on the same one, a
 /// stale request is refused typed and replays nothing.

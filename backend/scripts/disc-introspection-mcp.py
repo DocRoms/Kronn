@@ -1504,7 +1504,6 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "run_id": {"type": "string"},
-                "retry_uncertain_effect": {"type": "boolean"},
                 "failure_occurrence": {"type": "string"},
             },
             "required": ["run_id"],
@@ -8789,9 +8788,9 @@ def call_workflow_resume_run(args):
     # Send an explicit object for older Kronn backends whose
     # Option<Json<T>> extractor rejects an empty JSON body. Current backends
     # accept both forms, so this remains backward-compatible.
+    # An agent never confirms replaying an uncertain effect: only a human does,
+    # from the run's view (KT-2088, owner's decision).
     body = {}
-    if args.get("retry_uncertain_effect") is True:
-        body["retry_uncertain_effect"] = True
     occurrence = args.get("failure_occurrence")
     if isinstance(occurrence, str) and occurrence:
         body["failure_occurrence"] = occurrence
@@ -10648,7 +10647,7 @@ TOOL_MANUALS = {
         "possible, and a resume asked past it is refused even before a restart. "
         "**Bind the resume to the failure you read**: pass `failure_occurrence`, the "
         "`occurrence` of the run's `state[\"__kronn.resumable_failure\"]` "
-        "(`workflow_run_get`). It is required with `retry_uncertain_effect` on a Failed run "
+        "(`workflow_run_get`); a human's confirmation of the failed step's effect carries it too "
         "(`run_resume_occurrence_required` without it). A run that failed again since "
         "(another step, or the same one), or that is no longer Failed (resumed, then "
         "interrupted or waiting), refuses it with `run_resume_stale`. A field the request "
@@ -10663,10 +10662,11 @@ TOOL_MANUALS = {
         "(`run_resume_definition_gone`).\n\n"
         "**A step that may already have had its effect** (an Exec, ApiCall, Notify, "
         "publication, a TaskBoard add…, or any step its author marked `external_effect`, an "
-        "Agent that posts for example) is replayed only with `retry_uncertain_effect: true`: "
-        "without it the answer is `run_resume_uncertain_effect` (Failed run) or a refusal "
-        "naming the step (Interrupted run). Ask the human before confirming: the effect "
-        "may happen twice. Validations and approvals still apply to the replayed step. One "
+        "Agent that posts for example) is replayed only once a HUMAN confirms it, from the "
+        "run's view: your resume answers `run_resume_uncertain_effect` (Failed run) or a "
+        "refusal naming the step (Interrupted run). Tell the human which step and why; an "
+        "agent's request carrying `retry_uncertain_effect` is refused "
+        "(`run_resume_human_confirmation_required`). Validations and approvals still apply to the replayed step. One "
         "of two concurrent resumes wins."
     ),
     "task_exec_reassign": (

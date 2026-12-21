@@ -5672,7 +5672,7 @@ pub fn check_resume_preconditions(
     if let Some(intent) = uncertain_side_effect_intent(run) {
         if !retry_uncertain_effect {
             return Err(anyhow!(
-                "Step '{}' ({}) started before the crash, but its external effect has no durable result. Refusing an automatic replay; the operator must explicitly confirm retry_uncertain_effect.",
+                "Step '{}' ({}) started before the crash, but its external effect has no durable result. Refusing an automatic replay; only a human confirms replaying it, from the run's view.",
                 intent.step_name,
                 intent.step_type
             ));

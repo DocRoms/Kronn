@@ -8476,13 +8476,17 @@ class WorkflowRunHistoryTests(unittest.TestCase):
             ("POST", "/api/workflow-runs/r5/resume", {}),
         )
 
-    def test_workflow_resume_run_passes_the_uncertain_effect_confirmation(self):
+    def test_workflow_resume_run_never_confirms_an_uncertain_effect(self):
+        # KT-2088 — only a human confirms replaying an effect that may have
+        # happened: the tool neither declares nor forwards the confirmation.
+        tool = next(t for t in self.mod.TOOLS if t["name"] == "workflow_resume_run")
+        self.assertNotIn("retry_uncertain_effect", tool["inputSchema"]["properties"])
         fake = mock.MagicMock(return_value=self._env({"run_id": "r5"}))
         with mock.patch.object(self.mod, "_http", fake):
             self.mod.call_workflow_resume_run({"run_id": "r5", "retry_uncertain_effect": True})
         self.assertEqual(
             fake.call_args.args,
-            ("POST", "/api/workflow-runs/r5/resume", {"retry_uncertain_effect": True}),
+            ("POST", "/api/workflow-runs/r5/resume", {}),
         )
 
     def test_workflow_resume_run_names_the_failure_it_read(self):
