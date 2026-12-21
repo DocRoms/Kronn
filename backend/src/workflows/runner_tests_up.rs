@@ -5685,3 +5685,56 @@ async fn a_failed_run_whose_outputs_were_trimmed_is_not_resumed() {
         crate::workflows::failed_resume::FailedResumeRefusal::NotResumable
     );
 }
+
+/// KT-2088 review — an Agent step its author marked `external_effect` may have
+/// published before it failed: its resume asks for the confirmation, then runs.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_agent_step_marked_external_effect_needs_a_confirmation() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-agent-effect".into();
+    let mut publish = fake_step("publish");
+    publish.external_effect = true;
+    workflow.steps = vec![
+        json_data_step("first", serde_json::json!({ "n": 1 })),
+        publish,
+    ];
+    let mut run = pending_run("run-kt2088-agent-effect", &workflow.id);
+    run.status = RunStatus::Failed;
+    run.finished_at = Some(chrono::Utc::now());
+    run.step_results.push(fake_result("first"));
+    let mut failed = fake_result("publish");
+    failed.status = RunStatus::Failed;
+    run.step_results.push(failed);
+    assert!(crate::workflows::failed_resume::mark(
+        &workflow, &mut run, false
+    ));
+    insert_wf_and_run(&state, &workflow, &run).await;
+    let (pinned, snapshot) = (workflow.clone(), run.clone());
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::workflows::run_pins::pin_or_load(conn, &pinned, &snapshot)?
+                .map_err(anyhow::Error::msg)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let answer = kt2088_resume_api(&state, &run.id, false).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_uncertain_effect"),
+        "{:?}",
+        answer.error
+    );
+    assert_eq!(
+        answer.error_params.get("step").map(String::as_str),
+        Some("publish")
+    );
+    let mut confirmed = kt2088_stored(&state, &run.id).await;
+    claim_failed_run_opened(&state, &mut confirmed, true, None)
+        .await
+        .expect("claimed once confirmed");
+}

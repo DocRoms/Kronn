@@ -185,7 +185,7 @@ pub fn mark(workflow: &Workflow, run: &mut WorkflowRun, inherited_workspace: boo
         return false;
     };
     let step = step.clone();
-    if super::runner::record_side_effect_intent(run, &step, index).is_err() {
+    if super::runner::record_failed_step_intent(run, &step, index).is_err() {
         return false;
     }
     run.state
