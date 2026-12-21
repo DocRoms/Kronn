@@ -129,8 +129,11 @@ export interface RunDetailProps {
   /** Cancel a Running workflow run. Button is only rendered for Running status. */
   onCancel?: () => void;
   /** A2 — resume an Interrupted run. Button is only rendered for Interrupted
-   *  status; child callbacks delegate the resume to their parent run. */
+   *  status, on a run that is no sub-workflow child. */
   onResume?: (retryUncertainEffect?: boolean) => void;
+  /** KT-2088 — open the root run of a sub-workflow child, which is the one
+   *  that resumes it, with its own decision about effects to replay. */
+  onOpenRootRun?: () => void;
   /** 0.7.0 Phase 4 — submit a gate decision (approve / request_changes / reject). */
   onDecide?: (payload: DecideRunRequest) => Promise<void> | void;
   /** 2026-06-13 — jump to a (sub-)workflow's run list, e.g. from a fan-out
@@ -695,7 +698,7 @@ function ProducedBranchesPanel({
   );
 }
 
-export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel, onResume, onDecide, onNavigateToWorkflow, onNavigateToRun }: RunDetailProps) {
+export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel, onResume, onOpenRootRun, onDecide, onNavigateToWorkflow, onNavigateToRun }: RunDetailProps) {
   const { t, tp, locale } = useT();
   const formatBytes = useFormatBytes();
   const formatSeconds = (ms: number) => formatTenthsOfSecond(ms, locale);
@@ -822,7 +825,23 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
             {t('wf.cancelRun')}
           </button>
         )}
-        {(run.status === 'Interrupted' || run.status === 'WaitingQuota') && run.run_type !== 'batch' && onResume && (
+        {(run.status === 'Interrupted' || run.status === 'WaitingQuota') && run.run_type !== 'batch' && run.parent_run_id && onOpenRootRun && (
+          // KT-2088 — a sub-workflow run resumes with its root run, whose view
+          // shows what that resume may replay: the decision is read there.
+          <button
+            className="wf-run-cancel-btn"
+            data-testid="resume-from-root-run"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenRootRun();
+            }}
+            title={t('wf.resumeFromRootRunHint')}
+          >
+            <RotateCcw size={10} />
+            {t('wf.resumeFromRootRun')}
+          </button>
+        )}
+        {(run.status === 'Interrupted' || run.status === 'WaitingQuota') && run.run_type !== 'batch' && !run.parent_run_id && onResume && (
           <button
             className="wf-run-cancel-btn"
             onClick={(e) => {

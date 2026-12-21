@@ -845,3 +845,67 @@ fn kt2088_descendant_f2_interrupted_root_whose_child_ran_no_effect_resumes() {
         );
     });
 }
+
+/// A root interrupted by an earlier version in an Agent step its author marked
+/// `external_effect` holds no intent: its resume asks the human all the same.
+#[tokio::test]
+#[serial_test::parallel]
+async fn kt2088_descendant_a_root_interrupted_in_a_marked_step_without_the_intent_needs_a_human() {
+    let (state, _, _) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-legacy-marked".into();
+    let mut publish = fake_step("publish");
+    publish.external_effect = true;
+    workflow.steps = vec![
+        json_data_step("first", serde_json::json!({ "n": 1 })),
+        publish,
+    ];
+    let mut run = pending_run("run-kt2088-legacy-marked", &workflow.id);
+    run.status = RunStatus::Interrupted;
+    run.finished_at = Some(chrono::Utc::now());
+    run.step_results = vec![fake_result("first"), placeholder("publish")];
+    insert_wf_and_run(&state, &workflow, &run).await;
+    let (pinned, snapshot) = (workflow.clone(), run.clone());
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::workflows::run_pins::pin_or_load(conn, &pinned, &snapshot)?
+                .map_err(anyhow::Error::msg)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let tree = Tree {
+        state,
+        run_id: run.id.clone(),
+        control: tempfile::TempDir::new().unwrap(),
+        _repo: None,
+    };
+
+    let refused = vec![human(&tree, false).await, agent(&tree, false).await];
+    assert!(
+        refused.iter().all(|outcome| !outcome.accepted
+            && outcome.code.as_deref() == Some("run_resume_uncertain_effect")
+            && outcome.params.get("step").map(String::as_str) == Some("publish")
+            && outcome.params.get("step_type").map(String::as_str) == Some("Agent")
+            && outcome.status == RunStatus::Interrupted),
+        "{refused:#?}"
+    );
+    let agent_consent = agent(&tree, true).await;
+    assert_eq!(
+        agent_consent.code.as_deref(),
+        Some("run_resume_human_confirmation_required"),
+        "{agent_consent:?}"
+    );
+    let mut confirmed = kt2088_stored(&tree.state, &tree.run_id).await;
+    assert!(
+        confirmed
+            .state
+            .contains_key(UNCERTAIN_SIDE_EFFECT_STATE_KEY),
+        "the run's view asks the human: {:?}",
+        confirmed.state
+    );
+    claim_interrupted_run(&tree.state, &mut confirmed, true)
+        .await
+        .expect("claimed once a human confirms");
+}

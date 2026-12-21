@@ -824,30 +824,54 @@ describe('WorkflowDetail — compact run rows', () => {
     expect(screen.getByTestId('wf-run-status-trail')).toBeInTheDocument();
   });
 
-  it('resumes an interrupted child through its parent and opens that parent run', async () => {
+  // KT-2088 — a child resumes with its root run: its view opens the root's,
+  // where the decision about what the resume may replay is read and answered.
+  it.each([
+    ['a child', [] as string[]],
+    ['a grandchild', ['mid-run']],
+  ])('opens the root run from %s and resumes nothing from its view', async (_label, middle) => {
     const onNavigateToRun = vi.fn();
-    const child = mkRun({
-      id: 'child-run',
+    const root = mkRun({ id: 'root-run', workflow_id: 'root-wf', status: 'Interrupted' });
+    const mid = mkRun({
+      id: 'mid-run',
+      workflow_id: 'mid-wf',
       status: 'Interrupted',
       run_type: 'subworkflow',
-      parent_run_id: 'parent-run',
-      parent_workflow_id: 'parent-wf',
-      parent_workflow_name: 'Parent workflow',
+      parent_run_id: 'root-run',
+      parent_workflow_id: 'root-wf',
     });
-    const { props } = renderDetail({
+    const parent = middle.length ? mid : root;
+    const child = mkRun({
+      id: 'child-run',
+      workflow_id: 'child-wf',
+      status: 'Interrupted',
+      run_type: 'subworkflow',
+      parent_run_id: parent.id,
+      parent_workflow_id: parent.workflow_id,
+      parent_workflow_name: 'Parent workflow',
+      state: {
+        '__kronn.uncertain_side_effect': JSON.stringify({ step_name: 'effect', step_type: 'Exec' }),
+      },
+    });
+    const byId: Record<string, WorkflowRun> = { 'root-run': root, 'mid-run': mid, 'child-run': child };
+    getRun.mockImplementation(async (_workflowId: string, runId: string) => byId[runId] ?? null);
+    const confirmRetry = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmRetry);
+    renderDetail({
       workflow: mkWorkflow({ id: 'child-wf' }),
       runs: [child],
       focusRunId: child.id,
       onNavigateToRun,
     });
 
-    fireEvent.click(await screen.findByText('wf.resumeRun'));
+    fireEvent.click(await screen.findByTestId('resume-from-root-run'));
 
-    await waitFor(() => expect(resumeRun).toHaveBeenCalledWith('parent-run', {
-      retry_uncertain_effect: false,
-    }));
-    expect(onNavigateToRun).toHaveBeenCalledWith('parent-wf', 'parent-run');
-    expect(props.onRefresh).toHaveBeenCalled();
+    await waitFor(() => expect(onNavigateToRun).toHaveBeenCalledWith('root-wf', 'root-run'));
+    expect(resumeRun).not.toHaveBeenCalled();
+    expect(confirmRetry).not.toHaveBeenCalled();
+    expect(screen.queryByText('wf.resumeRun')).toBeNull();
+    expect(screen.queryByText('wf.resumeUncertain')).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it('#11 — focusRunId auto-expands the targeted (otherwise-collapsed) run', () => {

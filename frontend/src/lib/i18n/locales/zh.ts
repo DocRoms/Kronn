@@ -9925,6 +9925,8 @@ const zh: TranslationDict = {
   "wf.resumeFailedUncertainTitle": "重新执行步骤“{0}”？",
   "wf.resumeFailedUncertainConfirmLabel": "重新执行该步骤",
   "wf.resumeSubWorkflowEffectNote": "该步骤会运行一个子工作流：其步骤（包括其自身子工作流的步骤）可能会再次执行。",
+  "wf.resumeFromRootRun": "从根运行继续",
+  "wf.resumeFromRootRunHint": "该运行属于子工作流：它随其根运行一起继续。打开根运行，可查看其继续时可能重新执行的内容。",
   "refusal.runResumeChild": "该运行属于子工作流：请继续其父运行（{0}）。",
   "refusal.runResumeBatch": "批处理不能从某个步骤继续：请重新运行它。",
   "refusal.runResumeTerminalStop": "该运行因限制（防护、预算、时长、安全）而停止，或已被取消：继续运行绝不会越过它。",

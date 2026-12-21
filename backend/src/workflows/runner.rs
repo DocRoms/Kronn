@@ -650,13 +650,15 @@ impl std::fmt::Display for UncertainEffectRefusal {
 
 impl std::error::Error for UncertainEffectRefusal {}
 
-/// KT-2088 — the SubWorkflow step an Interrupted run stopped in, when the
-/// workflows it reaches may have an effect, read on the definitions the resume
-/// runs. A run with no pinned definitions counts as one.
-async fn interrupted_sub_workflow_step(
+/// KT-2088 — the step an Interrupted run stopped in, when replaying it may
+/// replay an external effect (its type's, the one its author declared, or one
+/// of the workflows a SubWorkflow step reaches), read on the definitions the
+/// resume runs, and whether it is a SubWorkflow step's. A SubWorkflow step of
+/// a run with no pinned definitions counts as one.
+async fn interrupted_effect_step(
     state: &AppState,
     run: &WorkflowRun,
-) -> Result<Option<(usize, WorkflowStep)>> {
+) -> Result<Option<(usize, WorkflowStep, bool)>> {
     let Some(last) = run.step_results.last().filter(|last| {
         matches!(
             last.status,
@@ -687,27 +689,30 @@ async fn interrupted_sub_workflow_step(
             else {
                 return Ok(None);
             };
-            if step.step_type != StepType::SubWorkflow {
-                return Ok(None);
-            }
-            let reached = if unpinned {
-                Some("the run has no pinned definitions".to_string())
-            } else {
-                super::sub_workflow_step::reachable_effect(conn, &run_id, step)?
+            let reached = match step.step_type {
+                StepType::SubWorkflow if unpinned => {
+                    Some("the run has no pinned definitions".to_string())
+                }
+                StepType::SubWorkflow => {
+                    super::sub_workflow_step::reachable_effect(conn, &run_id, step)?
+                }
+                _ => None,
             };
-            Ok(reached.map(|reached| {
+            if let Some(reached) = &reached {
                 tracing::info!(run_id = %run_id, step = %step.name, "interrupted sub-workflow step may replay an effect: {reached}");
-                (index, step.clone())
-            }))
+            }
+            let own = uncertain_side_effect_type(&step.step_type).is_some() || step.external_effect;
+            Ok((own || reached.is_some()).then(|| (index, step.clone(), reached.is_some())))
         })
         .await
 }
 
-/// KT-2088 — an Interrupted root that stopped in a SubWorkflow step before
-/// that step recorded its intent meets the same decision as one that did: the
-/// intent is recorded now, and kept on the run when the resume is refused, so
-/// its view asks the human.
-async fn record_interrupted_sub_workflow_intent(
+/// KT-2088 — an Interrupted root that stopped in a step before that step
+/// recorded its intent (a SubWorkflow step, or one marked `external_effect`,
+/// interrupted by an earlier version) meets the same decision as one that did:
+/// the intent is recorded now, and kept on the run when the resume is
+/// refused, so its view asks the human.
+async fn record_interrupted_step_intent(
     state: &AppState,
     run: &mut WorkflowRun,
     retry_uncertain_effect: bool,
@@ -720,10 +725,10 @@ async fn record_interrupted_sub_workflow_intent(
     {
         return Ok(());
     }
-    let Some((index, step)) = interrupted_sub_workflow_step(state, run).await? else {
+    let Some((index, step, reaches_effect)) = interrupted_effect_step(state, run).await? else {
         return Ok(());
     };
-    record_side_effect_intent(run, &step, index, true)?;
+    record_side_effect_intent(run, &step, index, reaches_effect)?;
     if !retry_uncertain_effect {
         let (id, kept) = (run.id.clone(), run.state.clone());
         state
@@ -5618,7 +5623,7 @@ pub async fn claim_interrupted_run_opened(
     retry_uncertain_effect: bool,
     opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Result<()> {
-    record_interrupted_sub_workflow_intent(state, run, retry_uncertain_effect).await?;
+    record_interrupted_step_intent(state, run, retry_uncertain_effect).await?;
     check_resume_preconditions(run, retry_uncertain_effect)?;
     let id = run.id.clone();
     try_claim_interrupted_run_row_opened(state, run, None, opener)
