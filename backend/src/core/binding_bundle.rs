@@ -344,6 +344,58 @@ pub fn predicted_ids(decisions: &[BindingImportDecision]) -> BindingIds {
     ids
 }
 
+/// KT-1843 — the written ids of which a directive and a profile of the file
+/// may take apart: a preview cannot tell what a creation will be called when
+/// a local entry already holds the id, nor what a reuse without a known target
+/// will be. Both outcomes known and equal are not listed.
+pub fn possibly_apart(decisions: &[BindingImportDecision]) -> BTreeSet<String> {
+    let local = |kind: BindingKind| -> BTreeSet<String> {
+        match kind {
+            BindingKind::Directive => directives::list_all_directives()
+                .into_iter()
+                .map(|directive| directive.id)
+                .collect(),
+            BindingKind::Profile => profiles::list_all_profiles()
+                .into_iter()
+                .map(|profile| profile.id)
+                .collect(),
+        }
+    };
+    let (taken_directives, taken_profiles) =
+        (local(BindingKind::Directive), local(BindingKind::Profile));
+    // `None`: not predictable yet.
+    let outcome = |decision: &BindingImportDecision, taken: &BTreeSet<String>| match (
+        &decision.existing_id,
+        decision.action,
+    ) {
+        (Some(existing), _) => Some(existing.clone()),
+        (None, SkillImportAction::Create) if !taken.contains(&decision.source_id) => {
+            Some(decision.source_id.clone())
+        }
+        _ => None,
+    };
+    let mut apart = BTreeSet::new();
+    for directive in decisions
+        .iter()
+        .filter(|decision| decision.kind == BindingKind::Directive)
+    {
+        for profile in decisions.iter().filter(|decision| {
+            decision.kind == BindingKind::Profile && decision.source_id == directive.source_id
+        }) {
+            match (
+                outcome(directive, &taken_directives),
+                outcome(profile, &taken_profiles),
+            ) {
+                (Some(a), Some(b)) if a == b => {}
+                _ => {
+                    apart.insert(directive.source_id.clone());
+                }
+            }
+        }
+    }
+    apart
+}
+
 /// A display name no entry uses yet: `name`, else `name (2)`, `name (3)`…
 fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
     let name = name.trim();

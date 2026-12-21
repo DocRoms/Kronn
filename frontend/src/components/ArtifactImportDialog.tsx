@@ -161,7 +161,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
       if (result.allowed_embed_origins.length > 0) void invalidateEmbedAllowedOrigins();
       window.dispatchEvent(new Event('kronn:pages-activated'));
       // Something is left to do: the dialog says what before it opens it.
-      if (result.not_allowed_embed_origins.length > 0 || left.length > 0) {
+      if (result.not_allowed_embed_origins.length > 0 || left.length > 0 || (result.warnings ?? []).length > 0) {
         setFollowUps(left);
         setPartial(result);
       } else onImported(result.artifact);
@@ -282,6 +282,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
       </>}
       {error && <p className="artifact-import-error" role="alert">{error}</p>}
       {partial && <ConnectionImportFollowUps notes={followUps} t={t} />}
+        {partial && (partial.warnings ?? []).length > 0 && <div className="artifact-import-warning" role="note" data-testid="import-result-warnings">
+          <ul>{partial.warnings.map(warning => <li key={`${warning.kind}:${warning.id}`}>{t(`pages.import.warning.${warning.kind}`, warning.id)}</li>)}</ul></div>}
       {partial && partial.not_allowed_embed_origins.length > 0 && <div className="artifact-import-warning" role="alert" data-testid="import-embed-not-allowed">
         <strong>{t('pages.import.embeds.notAllowed')}</strong>
         <ul>{partial.not_allowed_embed_origins.map(origin => <li key={origin}><code>{origin}</code></li>)}</ul>

@@ -273,6 +273,10 @@ pub struct ArtifactImportResult {
     /// from what was stored: a step or trigger on a connection this Kronn
     /// lacks or that cannot run there, a Quick Prompt stored without one.
     pub connection_notes: Vec<ConnectionImportNote>,
+    /// What the stored copies leave to fix, from the ids this import gave:
+    /// an id a text names that a directive and a profile received apart
+    /// (KT-1843).
+    pub warnings: Vec<ArtifactImportWarning>,
 }
 
 /// KT-2203 — one connection an import left to configure, where it is used.

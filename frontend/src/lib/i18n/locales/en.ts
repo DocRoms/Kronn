@@ -257,6 +257,7 @@ const en: TranslationDict = {
   "pages.import.warning.profile": "Missing profile: {0}",
   "pages.import.warning.directive": "Missing directive: {0}",
   "pages.import.warning.ambiguous_binding_id": "A step text names `{0}`, which a directive and a profile received apart: edit it to the id you mean",
+  "pages.import.warning.ambiguous_binding_id_maybe": "A step text may name `{0}`, which a directive and a profile could receive apart: check it after the import",
   "pages.import.warning.model_connection": "Missing model connection: {0}",
   "pages.import.warning.plugin_connection": "Missing plugin connection: {0}",
   "disc.docArtifactCreate": "Make an Artifact",
