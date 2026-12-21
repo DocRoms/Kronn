@@ -186,6 +186,16 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   // name, or its step also waits on a script only the editor approves.
   approval_step_ambiguous: [{ key: 'refusal.approvalStepAmbiguous', params: ['workflow', 'step'] }],
   approval_needs_editor: [{ key: 'refusal.approvalNeedsEditor', params: ['workflow', 'step'] }],
+  // KT-2088 — a Failed run resumed from its failed step, refused.
+  run_resume_child: [{ key: 'refusal.runResumeChild', params: ['parent_run_id'] }],
+  run_resume_batch: [{ key: 'refusal.runResumeBatch', params: [] }],
+  run_resume_terminal_stop: [{ key: 'refusal.runResumeTerminalStop', params: [] }],
+  run_resume_owner_stop: [{ key: 'refusal.runResumeOwnerStop', params: [] }],
+  run_resume_compensated: [{ key: 'refusal.runResumeCompensated', params: [] }],
+  run_resume_not_resumable: [{ key: 'refusal.runResumeNotResumable', params: [] }],
+  run_resume_worktree_gone: [{ key: 'refusal.runResumeWorktreeGone', params: ['path'] }],
+  run_resume_definition_gone: [{ key: 'refusal.runResumeDefinitionGone', params: [] }],
+  run_resume_uncertain_effect: [{ key: 'refusal.runResumeUncertainEffect', params: ['step', 'step_type'] }],
 };
 
 /** Whether the interface words this refusal itself (its code is in the table). */

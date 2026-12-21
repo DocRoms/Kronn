@@ -12,11 +12,13 @@ const mocks = vi.hoisted(() => ({
 const catalog = vi.hoisted(() => ({
   getWorkflow: vi.fn(),
   detect: vi.fn(),
+  getRun: vi.fn((): Promise<unknown> => Promise.reject(new Error('no run'))),
+  resumeRun: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => ({
   discussionActions: mocks,
-  workflows: { get: catalog.getWorkflow },
+  workflows: { get: catalog.getWorkflow, getRun: catalog.getRun, resumeRun: catalog.resumeRun },
   agents: { detect: catalog.detect },
   config: { getAgentAccess: () => Promise.resolve({}) },
   runsApi: {
@@ -97,7 +99,64 @@ function action(overrides: Partial<DiscussionAction> = {}): DiscussionAction {
 }
 
 describe('DiscussionActionCard', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    catalog.getRun.mockImplementation(() => Promise.reject(new Error('no run')));
+  });
+
+  // KT-2088 — the card of a failed workflow run resumes it from its failed step,
+  // only while the run can; a succeeded one stays single-use.
+  it('resumes a failed workflow run from its failed step while it can', async () => {
+    const failedRun = {
+      id: 'run-9', workflow_id: 'wf-9', status: 'Failed', run_type: 'linear', parent_run_id: null,
+      state: { '__kronn.resumable_failure': JSON.stringify({ version: 1, step_name: 'second', step_type: 'JsonData' }) },
+    };
+    catalog.getRun.mockImplementation(() => Promise.resolve(failedRun));
+    catalog.resumeRun.mockResolvedValue({ run_id: 'run-9', new_status: 'Running' });
+    const running = action({ kind: 'workflow', target_id: 'wf-9', state: 'running', shared_run_id: 'run-9' });
+    mocks.get.mockResolvedValue(running);
+    const onChanged = vi.fn();
+    render(
+      <DiscussionActionCard
+        action={action({ kind: 'workflow', target_id: 'wf-9', state: 'failed', shared_run_id: 'run-9' })}
+        onChanged={onChanged}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    expand();
+    fireEvent.click(await screen.findByTestId('resume-failed-run'));
+    await waitFor(() => expect(catalog.resumeRun).toHaveBeenCalledWith('run-9', { retry_uncertain_effect: false }));
+    expect(catalog.getRun).toHaveBeenCalledWith('wf-9', 'run-9');
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(running));
+  });
+
+  it('offers no resume for a failed run that cannot resume, nor for a success', async () => {
+    catalog.getRun.mockImplementation(() => Promise.resolve({
+      id: 'run-9', workflow_id: 'wf-9', status: 'Failed', run_type: 'linear', parent_run_id: null, state: {},
+    }));
+    const { unmount } = render(
+      <DiscussionActionCard
+        action={action({ kind: 'workflow', target_id: 'wf-9', state: 'failed', shared_run_id: 'run-9' })}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    expand();
+    await waitFor(() => expect(catalog.getRun).toHaveBeenCalled());
+    expect(screen.queryByTestId('resume-failed-run')).toBeNull();
+    unmount();
+    catalog.getRun.mockClear();
+    render(
+      <DiscussionActionCard
+        action={action({ kind: 'workflow', target_id: 'wf-9', state: 'succeeded', shared_run_id: 'run-9' })}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    expand();
+    expect(catalog.getRun).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('resume-failed-run')).toBeNull();
+  });
 
   // KT-1903 — a proposed card is open; a launched one folds to its disclosure line.
   const expand = () => {

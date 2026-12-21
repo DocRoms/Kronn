@@ -34,6 +34,8 @@ import {
   tryParseTriageManifest,
   type TriageManifest,
 } from '../../lib/workflowUiUtils';
+import { uncertainSideEffectIntent } from '../../lib/failedRunResume';
+import { ResumeFailedRunButton } from './ResumeFailedRunButton';
 import '../../pages/WorkflowsPage.css';
 
 export type GateDecisionKind = 'approve' | 'request_changes' | 'reject';
@@ -91,27 +93,6 @@ export function QuotaWaitNotice({ wait }: { wait: QuotaWait }) {
   );
 }
 
-const UNCERTAIN_SIDE_EFFECT_STATE_KEY = '__kronn.uncertain_side_effect';
-
-type UncertainSideEffectIntent = {
-  step_name: string;
-  step_type: string;
-};
-
-function uncertainSideEffectIntent(run: WorkflowRun): UncertainSideEffectIntent | null {
-  const raw = run.state?.[UNCERTAIN_SIDE_EFFECT_STATE_KEY];
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<UncertainSideEffectIntent>;
-    return typeof parsed.step_name === 'string' && typeof parsed.step_type === 'string'
-      ? { step_name: parsed.step_name, step_type: parsed.step_type }
-      : null;
-  } catch {
-    // A malformed reserved marker is still uncertain. Do not silently render
-    // the ordinary resume path just because its diagnostic payload is damaged.
-    return { step_name: '?', step_type: '?' };
-  }
-}
 
 export function RunStatusTrail({
   run,
@@ -865,6 +846,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
             {uncertainEffect ? t('wf.resumeUncertain') : quotaWait ? t('wf.quota.resumeNow') : t('wf.resumeRun')}
           </button>
         )}
+        {onResume && <ResumeFailedRunButton run={run} onResume={onResume} />}
         <button
           className="wf-run-delete-btn"
           onClick={(e) => { e.stopPropagation(); onDelete(); }}
