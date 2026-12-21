@@ -6461,6 +6461,16 @@ async fn validate_and_apply(
                 }
                 return outcome;
             }
+            // KT-1485 — a gate naming a target that does not exist is the principal's to
+            // correct: sending the delivery back would only meet the same refusal.
+            if let Some(line) = missing_validation_target(&failure) {
+                let reason = format!(
+                    "validation target not found: `{}` ({line})",
+                    failure.command
+                );
+                let fix = missing_target_fix(&failure.command, &line, reach.lang);
+                return hold_integration(db, exec_id, generic, reason, &fix).await;
+            }
             // KT-2239 — a gate cut by its limit before any failure waits for the
             // principal: rerunning it is not the worker's job.
             if let Some(reason) = validation_timeout_reason(&failure) {
@@ -10914,6 +10924,58 @@ fn loopback_refusal_fix(tests: &[String], lang: RoomLang) -> String {
         format!("{named} failed only because the lane sandbox refuses their loopback sockets (a test server on 127.0.0.1, ::1 or localhost). This is no error in the delivered code, and the worker can do nothing about it. Keep only the ticket's modules in the validation filter, or add `--skip <module>` for these tests (`task_exec_reassign` with `validations`), then resume the integration."),
         format!("{named} fallaron solo porque el sandbox de la lane rechaza sus sockets loopback (un servidor de prueba en 127.0.0.1, ::1 o localhost). No es un error del código entregado, y el worker no puede hacer nada. Deja en el filtro de la validación solo los módulos del ticket, o añade `--skip <module>` para estas pruebas (`task_exec_reassign` con `validations`), y luego reanuda la integración."),
         format!("{named} 失败仅仅是因为 lane 沙箱拒绝了它们的回环套接字（127.0.0.1、::1 或 localhost 上的测试服务器）。这不是所交付代码的错误，worker 对此无能为力。请在验证的过滤条件中只保留该工单的模块，或为这些测试添加 `--skip <module>`（使用带 `validations` 的 `task_exec_reassign`），然后继续集成。"),
+    )
+}
+
+/// KT-1485 — what a runner prints when the target a validation names does not
+/// exist (lower-cased): a make rule, a cargo target or package, a script, a
+/// test file, a test node or a filter that selects nothing.
+const MISSING_TARGET_MARKERS: &[&str] = &[
+    "no rule to make target",
+    "error: no test target named",
+    "error: no bin target named",
+    "error: no example target named",
+    "error: no bench target named",
+    "did not match any packages",
+    "not found in workspace",
+    "missing script:",
+    "error: file or directory not found:",
+    "(no match in any of [",
+    "error: no tests to run",
+    "no test files found, exiting with code",
+    "no tests found, exiting with code",
+    "no tests executed!",
+];
+
+/// KT-1485 — the line saying that the target a red validation names does not
+/// exist: the gate's command is wrong, or names what the worker had to create,
+/// and no rework of the delivery as it is changes that. `None` once a test ran
+/// and failed.
+pub fn missing_validation_target(failure: &ValidationFailure) -> Option<String> {
+    let lower = failure.output.to_ascii_lowercase();
+    if test_runner_failed(&failure.output, &lower) {
+        return None;
+    }
+    failure
+        .output
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            let line = line.to_ascii_lowercase();
+            MISSING_TARGET_MARKERS
+                .iter()
+                .any(|marker| line.contains(marker))
+        })
+        .map(|line| line.chars().take(240).collect())
+}
+
+/// KT-1485 — the fix of a gate that names a target that does not exist.
+fn missing_target_fix(command: &str, line: &str, lang: RoomLang) -> String {
+    lang.pick(
+        format!("La validation `{command}` désigne une cible qui n'existe pas ({line}). Ce n'est pas le code livré qui la fait échouer, et renvoyer le travail au worker n'y changerait rien. Corrigez la commande (`task_exec_reassign` avec `validations`), puis reprenez l'intégration. Si le ticket demandait au worker de créer cette cible, réaffectez-lui l'exécution avec un motif qui le dit (`task_exec_reassign` avec `worker` et `reason`)."),
+        format!("The validation `{command}` names a target that does not exist ({line}). The delivered code is not what makes it fail, and sending the work back to the worker would change nothing. Correct the command (`task_exec_reassign` with `validations`), then resume the integration. If the ticket asked the worker to create that target, reassign the execution to it with a reason that says so (`task_exec_reassign` with `worker` and `reason`)."),
+        format!("La validación `{command}` designa un objetivo que no existe ({line}). No es el código entregado lo que la hace fallar, y devolver el trabajo al worker no cambiaría nada. Corrige el comando (`task_exec_reassign` con `validations`) y luego reanuda la integración. Si el ticket pedía al worker crear ese objetivo, reasígnale la ejecución con un motivo que lo diga (`task_exec_reassign` con `worker` y `reason`)."),
+        format!("验证 `{command}` 指向的目标不存在（{line}）。导致失败的不是所交付的代码，把工作退回给 worker 也不会改变什么。请修正该命令（使用带 `validations` 的 `task_exec_reassign`），然后继续集成。如果工单要求 worker 创建这个目标，请带上说明原因的 `reason` 重新分配给它（使用带 `worker` 和 `reason` 的 `task_exec_reassign`）。"),
     )
 }
 
