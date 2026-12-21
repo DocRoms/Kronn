@@ -1191,7 +1191,13 @@ not_allowed_embed_origins: Array<string>, embed_origins_error: string | null,
  * from what was stored: a step or trigger on a connection this Kronn
  * lacks or that cannot run there, a Quick Prompt stored without one.
  */
-connection_notes: Array<ConnectionImportNote>, };
+connection_notes: Array<ConnectionImportNote>,
+/**
+ * What the stored copies leave to fix, from the ids this import gave:
+ * an id a text names that a directive and a profile received apart
+ * (KT-1843).
+ */
+warnings: Array<ArtifactImportWarning>, };
 
 export type ArtifactImportWarning = { kind: string, id: string, };
 

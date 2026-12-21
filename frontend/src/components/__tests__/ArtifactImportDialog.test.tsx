@@ -37,7 +37,7 @@ const preview: ArtifactImportPreview = {
 const result: ArtifactImportResult = { artifact: {
   id: 'new-a', title: 'Équipe 🦀', slug: 'new-a', project_id: null, current_revision_id: 'new-r', data_revision: 0,
   created_at: '2026-09-23T00:00:00Z', updated_at: '2026-09-23T00:00:00Z', last_published_at: null, pinned: false, archived: false, html_size_bytes: 0,
-}, entries: preview.entries, skills: [], bindings: [], allowed_embed_origins: [], not_allowed_embed_origins: [], embed_origins_error: null, connection_notes: [] };
+}, entries: preview.entries, skills: [], bindings: [], allowed_embed_origins: [], not_allowed_embed_origins: [], embed_origins_error: null, connection_notes: [], warnings: [] };
 const content = JSON.stringify({ kind: 'kronn.artifact', version: 1 });
 const chooseFile = async (text = content, size?: number) => {
   const file = new File([text], 'team.kronn-artifact.json', { type: 'application/json' });
@@ -611,6 +611,19 @@ describe('ArtifactImportDialog', () => {
       expect(onImported).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: 'pages.import.embeds.continue' }));
       expect(onImported).toHaveBeenCalledWith(result.artifact);
+    });
+
+    // KT-1843 — an id a text names that a directive and a profile received
+    // apart is confirmed after the import: the dialog stays open and lists it.
+    it('lists the ids the import confirmed as taken apart before opening the Artifact', async () => {
+      const onImported = vi.fn();
+      mocks.commit.mockResolvedValue({ ...result, warnings: [{ kind: 'ambiguous_binding_id', id: 'custom-tone' }] });
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={onImported} />);
+      await inspect();
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirm' }));
+      const listed = await screen.findByTestId('import-result-warnings');
+      expect(listed).toHaveTextContent('pages.import.warning.ambiguous_binding_id');
+      expect(onImported).not.toHaveBeenCalled();
     });
 
     // Round 3 — the list after import is the server's, read from what it

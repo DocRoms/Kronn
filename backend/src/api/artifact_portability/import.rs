@@ -507,9 +507,8 @@ fn keep_pasted(_: &str) -> Option<String> {
 fn ambiguous_in_value(
     kind: ResourceKind,
     value: &Value,
-    bindings: &crate::core::binding_bundle::BindingIds,
+    ambiguous: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
-    let ambiguous = |id: &str| bindings.ambiguous(id);
     match kind {
         ResourceKind::Workflow => serde_json::from_value::<Workflow>(value.clone())
             .map(|workflow| {
@@ -517,7 +516,7 @@ fn ambiguous_in_value(
                     .steps
                     .iter()
                     .chain(&workflow.on_failure)
-                    .flat_map(|step| crate::core::export_report::pasted_ids_where(step, &ambiguous))
+                    .flat_map(|step| crate::core::export_report::pasted_ids_where(step, ambiguous))
                     .collect()
             })
             .unwrap_or_default(),
@@ -525,7 +524,7 @@ fn ambiguous_in_value(
             .map(|prompt| {
                 crate::core::export_report::pasted_ids_in_text_where(
                     &prompt.prompt_template,
-                    &ambiguous,
+                    ambiguous,
                 )
             })
             .unwrap_or_default(),
@@ -1106,7 +1105,10 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     let mut pasted_ids_replaced = 0;
     // KT-1843 — an id a text names that a directive and a profile of the file
     // received apart cannot be rewritten: the import says which to fix.
-    let mut ambiguous_names = BTreeSet::new();
+    // A preview cannot name every new id: an id that may be taken apart is
+    // reported as possible, one both kinds already map apart as certain.
+    let possible = crate::core::binding_bundle::possibly_apart(&bindings);
+    let (mut ambiguous_names, mut possible_names) = (BTreeSet::new(), BTreeSet::new());
     for item in &planned {
         if item.entry.disposition == ArtifactImportDisposition::Create {
             let (value, count) = remap_value_counted(
@@ -1117,11 +1119,16 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
                 &pasted,
             )?;
             pasted_ids_replaced += count;
-            ambiguous_names.extend(ambiguous_in_value(
-                item.source.kind,
-                &value,
-                &skill_remap.bindings,
-            ));
+            let named = ambiguous_in_value(item.source.kind, &value, &|id| {
+                skill_remap.bindings.ambiguous(id) || possible.contains(id)
+            });
+            for id in named {
+                if skill_remap.bindings.ambiguous(&id) {
+                    ambiguous_names.insert(id);
+                } else {
+                    possible_names.insert(id);
+                }
+            }
         }
     }
     pasted_ids_replaced += crate::core::export_report::replace_pasted_ids_in_files(
@@ -1193,6 +1200,10 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     )?;
     warnings.extend(ambiguous_names.into_iter().map(|id| ArtifactImportWarning {
         kind: "ambiguous_binding_id".into(),
+        id,
+    }));
+    warnings.extend(possible_names.into_iter().map(|id| ArtifactImportWarning {
+        kind: "ambiguous_binding_id_maybe".into(),
         id,
     }));
     let connections = created_connection_needs(
@@ -1467,6 +1478,7 @@ fn commit_plan(
         &request.connection_choices,
     )?;
     let mut connection_notes = Vec::new();
+    let mut confirmed = BTreeSet::new();
     // KT-2206 — the skills, directives and profiles it creates name the
     // copies the file brings, as the scripts do.
     let (mut bundled_skills, mut bundled_directives, mut bundled_profiles) = (
@@ -1544,6 +1556,10 @@ fn commit_plan(
             &skill_remap,
             request.project_id.as_deref(),
         )?;
+        // With the ids this import gave, the ambiguity is certain.
+        confirmed.extend(ambiguous_in_value(item.source.kind, &value, &|id| {
+            binding_ids.ambiguous(id)
+        }));
         value["id"] = json!(item.target_id);
         value["created_at"] = json!(now);
         value["updated_at"] = json!(now);
@@ -1687,6 +1703,13 @@ fn commit_plan(
         not_allowed_embed_origins: Vec::new(),
         embed_origins_error: None,
         connection_notes,
+        warnings: confirmed
+            .into_iter()
+            .map(|id| ArtifactImportWarning {
+                kind: "ambiguous_binding_id".into(),
+                id,
+            })
+            .collect(),
     })
 }
 
@@ -2017,7 +2040,8 @@ mod tests {
             "on_failure": [],
         });
         assert_eq!(
-            ambiguous_in_value(ResourceKind::Workflow, &workflow, &bindings),
+            ambiguous_in_value(ResourceKind::Workflow, &workflow, &|id| bindings
+                .ambiguous(id)),
             ["custom-tone"]
         );
         let prompt = json!({
@@ -2028,7 +2052,8 @@ mod tests {
             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
         });
         assert_eq!(
-            ambiguous_in_value(ResourceKind::QuickPrompt, &prompt, &bindings),
+            ambiguous_in_value(ResourceKind::QuickPrompt, &prompt, &|id| bindings
+                .ambiguous(id)),
             ["custom-tone"]
         );
     }
