@@ -5543,7 +5543,16 @@ pub async fn claim_failed_occurrence(
         .iter()
         .any(|result| result.output == crate::db::run_retention::REMOVED_OUTPUT);
     let marker = failed_resume::failure(run);
-    if !failed_resume::is_resumable(run) || trimmed {
+    let ttl_days = state
+        .config
+        .read()
+        .await
+        .server
+        .interrupted_worktree_ttl_days;
+    let expired = marker
+        .as_ref()
+        .is_none_or(|marker| failed_resume::expired(marker, ttl_days, Utc::now()));
+    if !failed_resume::is_resumable(run) || trimmed || expired {
         return refused(Refusal::NotResumable);
     }
     if occurrence.is_some_and(|occurrence| {
