@@ -391,6 +391,8 @@ pub enum ApiErrorCode {
     RunResumeWorktreeGone,
     RunResumeDefinitionGone,
     RunResumeUncertainEffect,
+    /// The run failed again since the resume request read it.
+    RunResumeStale,
 }
 
 impl ApiErrorCode {
@@ -495,6 +497,7 @@ impl ApiErrorCode {
             ApiErrorCode::RunResumeWorktreeGone => "run_resume_worktree_gone",
             ApiErrorCode::RunResumeDefinitionGone => "run_resume_definition_gone",
             ApiErrorCode::RunResumeUncertainEffect => "run_resume_uncertain_effect",
+            ApiErrorCode::RunResumeStale => "run_resume_stale",
         }
     }
 }

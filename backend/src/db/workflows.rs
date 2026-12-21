@@ -1505,6 +1505,31 @@ pub fn remove_failed_run_state_keys(
     )? == 1)
 }
 
+/// KT-2088 — claims a Failed run for a resume from its failed step only while
+/// it still carries `marker`, the failure the request read: a run that failed
+/// again since (another step, or the same one) is not claimed.
+pub fn claim_failed_run_status(
+    conn: &Connection,
+    run_id: &str,
+    marker: &str,
+    state: &std::collections::HashMap<String, String>,
+    concurrency_key: Option<&str>,
+) -> Result<bool> {
+    let state_json = if state.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(state)?)
+    };
+    let n = conn.execute(
+        "UPDATE workflow_runs
+         SET status = 'Running', finished_at = NULL, state = ?2, concurrency_key = ?3
+         WHERE id = ?1 AND status = 'Failed' AND json_valid(state)
+           AND json_extract(state, '$.\"__kronn.resumable_failure\"') = ?4",
+        params![run_id, state_json, concurrency_key, marker],
+    )?;
+    Ok(n == 1)
+}
+
 /// KT-2088 — the step results of a run its resume just claimed: the failed
 /// step's result is the placeholder the resume replays.
 pub fn store_claimed_step_results(

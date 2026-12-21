@@ -23,6 +23,10 @@ pub struct ResumableFailure {
     pub step_name: String,
     pub step_type: String,
     pub failed_at: DateTime<Utc>,
+    /// One id per failure: a resume, and its consent to replay an effect, are
+    /// bound to the failure they read, never to a later one of the same run.
+    #[serde(default)]
+    pub occurrence: String,
 }
 
 /// Why a Failed run does not resume from its failed step: each one a typed code.
@@ -46,6 +50,9 @@ pub enum FailedResumeRefusal {
     DefinitionGone,
     /// The failed step may already have had its external effect.
     UncertainEffect { step: String, step_type: String },
+    /// The run failed again since the request read it: the request, and any
+    /// consent it carries, is about an earlier failure.
+    Stale,
 }
 
 impl FailedResumeRefusal {
@@ -60,6 +67,7 @@ impl FailedResumeRefusal {
             Self::WorktreeGone { .. } => ApiErrorCode::RunResumeWorktreeGone,
             Self::DefinitionGone => ApiErrorCode::RunResumeDefinitionGone,
             Self::UncertainEffect { .. } => ApiErrorCode::RunResumeUncertainEffect,
+            Self::Stale => ApiErrorCode::RunResumeStale,
         }
     }
 
@@ -90,6 +98,9 @@ impl FailedResumeRefusal {
                 "step '{step}' ({step_type}) may already have had its external effect: confirm \
                  retry_uncertain_effect to replay it"
             ),
+            Self::Stale => "the run failed again since this request read it: read it again, \
+                 then resume the failure it shows now"
+                .into(),
         }
     }
 
@@ -180,6 +191,7 @@ pub fn mark(workflow: &Workflow, run: &mut WorkflowRun, inherited_workspace: boo
         step_name: step.name.clone(),
         step_type: format!("{:?}", step.step_type),
         failed_at: Utc::now(),
+        occurrence: uuid::Uuid::new_v4().to_string(),
     };
     let Ok(json) = serde_json::to_string(&marker) else {
         return false;
@@ -191,6 +203,13 @@ pub fn mark(workflow: &Workflow, run: &mut WorkflowRun, inherited_workspace: boo
     run.state
         .insert(RESUMABLE_FAILURE_STATE_KEY.to_string(), json);
     true
+}
+
+/// The mark of a resumable failure, as `run` holds it.
+pub fn failure(run: &WorkflowRun) -> Option<ResumableFailure> {
+    run.state
+        .get(RESUMABLE_FAILURE_STATE_KEY)
+        .and_then(|raw| serde_json::from_str(raw).ok())
 }
 
 /// Whether `run` is a Failed run still resumable from its failed step.

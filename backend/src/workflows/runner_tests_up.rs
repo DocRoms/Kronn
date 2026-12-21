@@ -5686,6 +5686,33 @@ async fn a_failed_run_whose_outputs_were_trimmed_is_not_resumed() {
     );
 }
 
+/// The API's answer to a resume of `run_id` that names the failure it read.
+async fn kt2088_resume_api_for(
+    state: &crate::AppState,
+    run_id: &str,
+    retry_uncertain_effect: bool,
+    occurrence: &str,
+) -> crate::models::ApiResponse<crate::api::workflows::ResumeRunResponse> {
+    let body = serde_json::json!({
+        "retry_uncertain_effect": retry_uncertain_effect,
+        "failure_occurrence": occurrence,
+    });
+    let axum::Json(answer) = crate::api::workflows::resume_interrupted_as(
+        state.clone(),
+        run_id.into(),
+        crate::api::workflows::WorkflowWriter::Human,
+        axum::body::Bytes::from(body.to_string()),
+    )
+    .await;
+    answer
+}
+
+fn kt2088_occurrence(run: &WorkflowRun) -> String {
+    crate::workflows::failed_resume::failure(run)
+        .expect("a resumable failure")
+        .occurrence
+}
+
 /// KT-2088 review — an Agent step its author marked `external_effect` may have
 /// published before it failed: its resume asks for the confirmation, then runs.
 #[tokio::test]
@@ -5737,4 +5764,118 @@ async fn a_failed_agent_step_marked_external_effect_needs_a_confirmation() {
     claim_failed_run_opened(&state, &mut confirmed, true, None)
         .await
         .expect("claimed once confirmed");
+}
+
+/// KT-2088 review — a resume, and its consent, are bound to the failure they
+/// read: once the run failed again, on another step or on the same one, a
+/// stale request is refused typed and replays nothing.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_stale_resume_request_never_replays_an_earlier_failure() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let repo = git_project(&state, "proj-kt2088-stale").await;
+    let control = tempfile::TempDir::new().unwrap();
+    let ready = control.path().join("ready");
+    let ready_b = control.path().join("ready-b");
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-kt2088-stale".into();
+    workflow.name = "kt2088-stale".into();
+    workflow.project_id = Some("proj-kt2088-stale".into());
+    workflow.workspace_config = Some(WorkspaceConfig {
+        hooks: WorkspaceHooks::default(),
+        require_isolation: true,
+        main_tree_read_only: false,
+        base_ref: None,
+    });
+    workflow.exec_allowlist = vec!["cat".into()];
+    workflow.steps = vec![
+        exec_step("first", "cat", &["README.md"]),
+        exec_step("second", "cat", &[ready.to_str().unwrap()]),
+        exec_step("third", "cat", &[ready_b.to_str().unwrap()]),
+    ];
+    let mut run = pending_run("run-kt2088-stale", &workflow.id);
+    run.project_id = Some("proj-kt2088-stale".into());
+    insert_wf_and_run(&state, &workflow, &run).await;
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        &tokens,
+        &agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let on_a = kt2088_stored(&state, &run.id).await;
+    let occurrence_a = kt2088_occurrence(&on_a);
+
+    // Another request resumes failure A; the run then fails on B.
+    std::fs::write(&ready, "ready").unwrap();
+    let mut resumed = on_a.clone();
+    claim_failed_run_opened(&state, &mut resumed, true, None)
+        .await
+        .expect("the first request wins");
+    resume_interrupted_run(
+        state.clone(),
+        &workflow,
+        &mut resumed,
+        &tokens,
+        &agents,
+        None,
+    )
+    .await
+    .unwrap();
+    let on_b = kt2088_stored(&state, &run.id).await;
+    assert_eq!(on_b.status, RunStatus::Failed);
+    assert_eq!(on_b.step_results.last().unwrap().step_name, "third");
+
+    let mut stale = on_a.clone();
+    let refusal = kt2088_refusal(claim_failed_run_opened(&state, &mut stale, true, None).await);
+    assert_eq!(
+        refusal,
+        crate::workflows::failed_resume::FailedResumeRefusal::Stale
+    );
+    let answer = kt2088_resume_api_for(&state, &run.id, true, &occurrence_a).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_stale"),
+        "{:?}",
+        answer.error
+    );
+    let unchanged = kt2088_stored(&state, &run.id).await;
+    assert_eq!(
+        unchanged.step_results.len(),
+        on_b.step_results.len(),
+        "nothing replayed"
+    );
+    assert_eq!(kt2088_occurrence(&unchanged), kt2088_occurrence(&on_b));
+
+    // A new occurrence of the same failure: a request about the earlier one is stale too.
+    let occurrence_b = kt2088_occurrence(&on_b);
+    let mut again = on_b.clone();
+    claim_failed_run_opened(&state, &mut again, true, None)
+        .await
+        .expect("resumed on B");
+    resume_interrupted_run(state.clone(), &workflow, &mut again, &tokens, &agents, None)
+        .await
+        .unwrap();
+    let on_b_again = kt2088_stored(&state, &run.id).await;
+    assert_eq!(on_b_again.step_results.last().unwrap().step_name, "third");
+    assert_ne!(kt2088_occurrence(&on_b_again), occurrence_b);
+    let mut stale_b = on_b.clone();
+    let refusal = kt2088_refusal(claim_failed_run_opened(&state, &mut stale_b, true, None).await);
+    assert_eq!(
+        refusal,
+        crate::workflows::failed_resume::FailedResumeRefusal::Stale
+    );
+    let answer = kt2088_resume_api_for(&state, &run.id, true, &occurrence_b).await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_stale"),
+        "{:?}",
+        answer.error
+    );
+    drop(repo);
 }
