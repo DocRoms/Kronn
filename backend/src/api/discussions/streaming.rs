@@ -8552,6 +8552,29 @@ mod agent_lifecycle_tests {
         );
     }
 
+    // KT-1975 — a plugin that failed to start made no call; the turn still
+    // lists it, under its own name.
+    #[test]
+    fn a_plugin_that_failed_to_start_lands_in_the_turn() {
+        let init = serde_json::json!({"type":"system","subtype":"init","mcp_servers":[{"name":"Chrome DevTools","status":"failed"}]});
+        let stderr: Vec<String> = crate::agents::tool_trace::ClaudeTraceReader::default()
+            .read(&init.to_string())
+            .into_iter()
+            .map(|trace| trace.marker())
+            .collect();
+        let mut kronn = Vec::new();
+        let mut native = Vec::new();
+        lift_acp_tool_calls(&stderr, &mut kronn, &mut native);
+        assert_eq!(
+            native,
+            vec![
+                "[agent-native: mcp__Chrome_DevTools(status=failed; arguments not reported)]"
+                    .to_string()
+                    .into()
+            ]
+        );
+    }
+
     #[test]
     fn what_the_runtime_writes_is_what_the_transcript_reads() {
         // The two halves live in different files (runner.rs emits, this one

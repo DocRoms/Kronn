@@ -64,6 +64,25 @@ describe('ToolCallsGroup — saved activity', () => {
     expect(screen.queryByText('error')).toBeNull();
   });
 
+  // KT-1975 — a plugin that failed at startup made no call: it is listed by its
+  // own name, with the CLI's detail, or says the CLI gave none.
+  it('lists a plugin that failed at startup by its name, with or without detail', () => {
+    const messages = [
+      '[agent-native: mcp__Playwright(status=failed; arguments not reported)]',
+      '[agent-native: mcp__Chrome_DevTools(status=failed; arguments not reported) → spawn npx ENOENT]',
+    ].map((line, i) => mkMsg(line, '2026-05-22T15:00:00Z', String(i)));
+    render(<ToolCallsGroup messages={messages} t={t} />);
+    fireEvent.click(screen.getByRole('button'));
+    const rows = screen.getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Playwright');
+    expect(rows[0].querySelector('code')).toHaveTextContent('disc.pluginStartup');
+    expect(rows[0]).toHaveTextContent('run.status.failed');
+    expect(rows[0].querySelector('details')).toHaveTextContent('disc.pluginStartNoDetail');
+    expect(rows[1]).toHaveTextContent('Chrome_DevTools');
+    expect(rows[1].querySelector('details')).toHaveTextContent('spawn npx ENOENT');
+    expect(screen.queryByText('mcp__Playwright')).toBeNull();
+  });
+
   it('renders nothing for an empty list (defensive — guards against bad inputs)', () => {
     const { container } = render(<ToolCallsGroup messages={[]} t={t} />);
     expect(container.firstChild).toBeNull();

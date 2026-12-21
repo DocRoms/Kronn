@@ -162,7 +162,10 @@ nothing, nor does a failed shell, file or Kronn call. When that answer is
 `@playwright/mcp`'s missing-browser error, its fix names the version the
 project's server runs (`npx -y @playwright/mcp@<version> install-browser …`):
 the unpinned command it prints installs the build of the latest release, which
-a pinned server may not drive.
+a pinned server may not drive. A plugin Claude's `init` reports as failed to
+start made no call: the turn lists it under its own name, with the CLI's detail
+when it gives one, else « failed to start, no detail from the CLI » (Claude
+2.1.353 gives only the status).
 [src: file: backend/src/agents/tool_trace.rs:10-24#MARKER]
 [src: file: backend/src/agents/runner.rs:6560-6576#acp_call_marker]
 [src: file: backend/src/agents/tool_trace.rs:41-64#ToolCallTimer]

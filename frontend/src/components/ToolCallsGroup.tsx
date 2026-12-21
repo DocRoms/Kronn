@@ -45,8 +45,10 @@ function describe(call: KronnToolCall) {
 
 function toolName(call: KronnToolCall) {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(call.name);
-  const source = mcp?.[1] ?? (call.source === 'kronn-internal' ? 'Kronn' : null);
-  return { source, name: mcp?.[2] ?? call.name };
+  // KT-1975 — a plugin that failed at startup is listed by its own name, with no tool.
+  const server = mcp ? null : /^mcp__(.+)$/.exec(call.name);
+  const source = mcp?.[1] ?? server?.[1] ?? (call.source === 'kronn-internal' ? 'Kronn' : null);
+  return { source, name: mcp?.[2] ?? call.name, startup: server !== null };
 }
 
 export function ToolCallsGroup({ messages, targetMessageId, t }: ToolCallsGroupProps) {
@@ -83,8 +85,9 @@ function ToolHistory({ id, calls, targetMessageId, t }: ToolHistoryProps) {
   const byName = new Map(rows.map(row => [row.call.name, row]));
   const counts = groupToolCallsByName(calls.map(({ call }) => call));
   const tools = counts.map(({ name: value, count }) => {
-    const { name, source } = byName.get(value) ?? { name: value, source: null };
-    return { value, label: `${name}${source ? ` · ${source}` : ''} (${count})` };
+    const { name, source, startup } = byName.get(value) ?? { name: value, source: null, startup: false };
+    const label = startup ? t('disc.pluginStartup') : name;
+    return { value, label: `${label}${source ? ` · ${source}` : ''} (${count})` };
   });
   const statuses = (Object.keys(states) as (keyof typeof states)[]).flatMap(value => {
     const count = rows.filter(row => row.state === value).length;
@@ -109,14 +112,14 @@ function ToolHistory({ id, calls, targetMessageId, t }: ToolHistoryProps) {
       </div>
       {visible.length === 0 ? <p className="disc-tool-empty">{t('disc.noToolMatches')}</p> : (
         <ol key={JSON.stringify([tool, status])}>
-          {visible.map(({ message, call, source, name, input, state }) => {
+          {visible.map(({ message, call, source, name, input, state, startup }) => {
             const duration = message.duration_ms;
-            const response = responseText(call, state, t);
+            const response = responseText(call, state, startup, t);
             return (
               <li key={message.id} data-current={message.id === targetMessageId || undefined}>
                 <div className="disc-tool-heading">
                   {source && <span>{source}</span>}
-                  <code>{name}</code>
+                  <code>{startup ? t('disc.pluginStartup') : name}</code>
                   {duration != null && Number.isFinite(duration) && duration >= 0 && (
                     <time dateTime={`PT${duration / 1000}S`} title={t('disc.toolDuration')}>
                       <Clock size={12} aria-hidden="true" />
@@ -168,10 +171,10 @@ const failureReasons = new Map([
   ['budget_exhausted', 'disc.toolBudgetLimit'],
 ]);
 
-function responseText(call: KronnToolCall, state: keyof typeof states, t: ToolCallsGroupProps['t']) {
+function responseText(call: KronnToolCall, state: keyof typeof states, startup: boolean, t: ToolCallsGroupProps['t']) {
   if (state !== 'failed') return call.result;
   const raw = call.result?.trim();
-  if (!raw || /^error\s*:?$/i.test(raw)) return t('disc.toolFailureUnknown');
+  if (!raw || /^error\s*:?$/i.test(raw)) return t(startup ? 'disc.pluginStartNoDetail' : 'disc.toolFailureUnknown');
   if (call.source !== 'kronn-internal' || !/^error:/i.test(raw)) return raw;
   const reason = raw.slice(6).trim();
   if (call.name === 'git_commit') {

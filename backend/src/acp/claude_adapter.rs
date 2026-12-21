@@ -524,10 +524,16 @@ impl AcpTransport for ClaudeAcpAdapter {
                             .await;
                     }
                     for trace in traces.read(&line) {
-                        if matches!(
-                            trace.status.as_deref(),
-                            Some("completed" | "failed" | "cancelled")
-                        ) {
+                        // A plugin that failed to start opened no call to close.
+                        let start_failure = trace
+                            .id
+                            .starts_with(crate::agents::tool_trace::PLUGIN_START_ID_PREFIX);
+                        if !start_failure
+                            && matches!(
+                                trace.status.as_deref(),
+                                Some("completed" | "failed" | "cancelled")
+                            )
+                        {
                             let _ = events
                                 .send(AcpSessionEvent::ToolCallEnded {
                                     id: Some(trace.id.clone()),
@@ -854,6 +860,52 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
             event,
             AcpSessionEvent::TextDelta(text) if text.contains("The browser is missing.")
         )));
+    }
+
+    /// KT-1975 — a plugin that failed to start made no call; the turn lists
+    /// it under its own name, saying the CLI gave no detail.
+    #[tokio::test]
+    async fn a_plugin_that_failed_to_start_reaches_the_turn_without_a_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            r#"
+cat >/dev/null
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-session","model":"claude-opus-5-5","mcp_servers":[{"name":"Chrome DevTools","status":"failed","source":"dynamic"},{"name":"kronn-internal","status":"connected","source":"dynamic"}]}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"No browser here."}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":3,"output_tokens":5}}'
+"#,
+        );
+        let adapter = std::sync::Arc::new(ClaudeAcpAdapter::new_with_program(
+            fixture.to_string_lossy(),
+            None,
+            false,
+        ));
+        let mut host = AcpHost::new(1, adapter);
+        host.negotiate(init_request(&dir.path().to_string_lossy()))
+            .await
+            .unwrap();
+        let target = host.create_session().await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        host.prompt(&target, "open the page", tx).await.unwrap();
+        let events = drain(rx).await;
+        let traces: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                AcpSessionEvent::ToolTrace(trace) => Some(trace),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(traces.len(), 1, "{events:?}");
+        assert_eq!(traces[0].name.as_deref(), Some("mcp__Chrome_DevTools"));
+        assert_eq!(traces[0].status.as_deref(), Some("failed"));
+        assert_eq!(traces[0].error, None, "Claude gives only the status");
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, AcpSessionEvent::ToolCallEnded { .. })),
+            "no call was opened: {events:?}"
+        );
     }
 
     /// KT-1975 — the install Playwright names is its latest release's; the

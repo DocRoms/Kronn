@@ -387,6 +387,37 @@ pub fn claude_tool_segment(name: &str) -> String {
         .collect()
 }
 
+/// The id of a plugin that failed to start: it made no call to correlate.
+pub const PLUGIN_START_ID_PREFIX: &str = "mcp-start:";
+
+/// KT-1975 — the plugins Claude's `init` reports as failed to start. They made
+/// no call, so each is listed under its own name, with the CLI's detail when it
+/// gives one: Claude 2.1.353 gives only the status.
+fn plugin_start_failures(init: &Value) -> Vec<ToolTraceUpdate> {
+    init.get("mcp_servers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|server| server.get("status").and_then(Value::as_str) == Some("failed"))
+        .filter_map(|server| {
+            let name = server.get("name")?.as_str()?;
+            let detail = server
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            Some(
+                ToolTraceUpdate::new(
+                    &format!("{PLUGIN_START_ID_PREFIX}{name}"),
+                    Some(&format!("mcp__{}", claude_tool_segment(name))),
+                    None,
+                    Some("failed"),
+                )
+                .with_error(detail),
+            )
+        })
+        .collect()
+}
+
 /// The plugin a Claude tool name calls, as Claude writes it
 /// (`mcp__<server>__<tool>`); Kronn's own bridge is not a plugin.
 fn plugin_of(tool: &str) -> Option<&str> {
@@ -399,6 +430,11 @@ impl ClaudeTraceReader {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
             return Vec::new();
         };
+        if event.get("type").and_then(Value::as_str) == Some("system")
+            && event.get("subtype").and_then(Value::as_str) == Some("init")
+        {
+            return plugin_start_failures(&event);
+        }
         if !matches!(
             event.get("type").and_then(Value::as_str),
             Some("assistant" | "user")
@@ -650,6 +686,26 @@ mod tests {
         reader.read(&call("long", "mcp__Docs__lookup"));
         let bounded = reader.read(&result("long", true, &long)).remove(0);
         assert!(bounded.error.unwrap().chars().count() <= MAX_ERROR_CHARS + 1);
+    }
+
+    // KT-1975 — a plugin that failed to start made no call: it is listed under
+    // its own name, with the CLI's detail when there is one.
+    #[test]
+    fn a_plugin_that_failed_to_start_is_listed_with_or_without_detail() {
+        let init = json!({"type":"system","subtype":"init","mcp_servers":[
+            {"name":"Chrome DevTools","status":"failed","source":"dynamic"},
+            {"name":"Context7","status":"connected"},
+            {"name":"Docs","status":"failed","error":"spawn uvx ENOENT token=ghp_abcdefghijklmnopqrstuvwxyz1234567890"},
+        ]});
+        let traces = ClaudeTraceReader::default().read(&init.to_string());
+        assert_eq!(traces.len(), 2, "{traces:?}");
+        assert_eq!(traces[0].id, "mcp-start:Chrome DevTools");
+        assert_eq!(traces[0].name.as_deref(), Some("mcp__Chrome_DevTools"));
+        assert_eq!(traces[0].status.as_deref(), Some("failed"));
+        assert_eq!(traces[0].error, None);
+        let detail = traces[1].error.as_deref().expect("the CLI's detail");
+        assert!(detail.contains("spawn uvx ENOENT"), "{detail}");
+        assert!(!detail.contains("ghp_abcdefghij"), "{detail}");
     }
 
     // KT-1975 — the fix Playwright names installs the browser of its latest
