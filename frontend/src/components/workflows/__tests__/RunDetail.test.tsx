@@ -667,10 +667,9 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
     }
   });
 
-  it('asks before replaying a failed step that may already have had its effect', () => {
+  it('asks before replaying a failed step that may already have had its effect', async () => {
     const onResume = vi.fn();
-    const confirmRetry = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirmRetry);
+    const onToggle = vi.fn();
     const run = mkRun({
       status: 'Failed',
       state: {
@@ -678,14 +677,23 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
         '__kronn.uncertain_side_effect': JSON.stringify({ step_name: 'notify', step_type: 'Notify' }),
       },
     });
-    render(<RunDetail run={run} onDelete={() => {}} onResume={onResume} />);
+    render(<div onClick={onToggle}><RunDetail run={run} onDelete={() => {}} onResume={onResume} /></div>);
+    // This block runs on fake timers: flush the dialog's promise by hand.
     fireEvent.click(screen.getByTestId('resume-failed-run'));
-    expect(confirmRetry).toHaveBeenCalledWith('wf.resumeFailedUncertainConfirm:notify,Notify');
+    let dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveTextContent('wf.resumeFailedUncertainTitle:notify');
+    expect(dialog).toHaveTextContent('wf.resumeFailedUncertainConfirm:notify,Notify');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
+    await act(async () => {});
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(onResume).not.toHaveBeenCalled();
-    confirmRetry.mockReturnValue(true);
     fireEvent.click(screen.getByTestId('resume-failed-run'));
+    dialog = screen.getByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'wf.resumeFailedUncertainConfirmLabel' }));
+    await act(async () => {});
     expect(onResume).toHaveBeenCalledWith(true);
-    vi.unstubAllGlobals();
+    // The dialog's clicks never reach the row around the run.
+    expect(onToggle).not.toHaveBeenCalled();
   });
 
   it('keeps the ordinary resume path for legacy interrupted runs', () => {
