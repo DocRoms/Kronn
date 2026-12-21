@@ -37,7 +37,6 @@ describe('redactedFieldLabel', () => {
     expect(redactedFieldLabel('trigger.api_query.key', frT)).toBe('Paramètre d’URL key');
     expect(redactedFieldLabel('api_body.auth.token', frT)).toBe('Corps de la requête');
     expect(redactedFieldLabel('args.3', frT)).toBe('Argument 4 de la commande');
-    expect(redactedFieldLabel('exec_args.1.line.12', frT)).toBe('Argument 2 de la commande, ligne 12');
     expect(redactedFieldLabel('exec_setup_args.0', frT)).toBe('Argument 1 de la commande de préparation');
     expect(redactedFieldLabel('collect_api_data.sources.0.quick_exec.command', frT)).toBe('Commande');
     expect(redactedFieldLabel('variables.0.control.default_value', frT)).toBe('Variable n° 1');

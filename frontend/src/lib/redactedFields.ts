@@ -39,7 +39,6 @@ const FIELD_LABELS: ReadonlyArray<readonly [RegExp, string, 'index'?]> = [
   [/^exec_setup_command$/, 'imp.redactedField.setupCommand'],
   [/^exec_setup_args\.(\d+)$/, 'imp.redactedField.setupArg', 'index'],
   [/(?:^|\.)(?:exec_)?command$/, 'imp.redactedField.command'],
-  [/(?:^|\.)(?:exec_)?args\.(\d+)\.line\.(\d+)$/, 'imp.redactedField.argLine', 'index'],
   [/(?:^|\.)(?:exec_)?args\.(\d+)$/, 'imp.redactedField.arg', 'index'],
   [/^exec_stdin$/, 'imp.redactedField.stdin'],
   [/^prompt_template$/, 'imp.redactedField.prompt'],
@@ -55,9 +54,7 @@ export function redactedFieldLabel(path: string, t: Translate): string {
     const match = pattern.exec(path);
     if (!match) continue;
     if (match[1] === undefined) return t(key);
-    const first = capture === 'index' ? Number(match[1]) + 1 : match[1];
-    // A script's literal: the line of the argument it sits on.
-    return match[2] === undefined ? t(key, first) : t(key, first, Number(match[2]));
+    return t(key, capture === 'index' ? Number(match[1]) + 1 : match[1]);
   }
   return path;
 }
