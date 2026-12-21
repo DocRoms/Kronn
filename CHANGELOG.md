@@ -47,10 +47,12 @@ Release notes for 0.9.3 and earlier are available in the
   any depth) have one, is replayed only once a human confirms it, bound to
   the failure read; an agent's resume never carries that consent
   (`run_resume_human_confirmation_required`), for a failed or an interrupted
-  run. An interrupted sub-workflow run's view opens its root run, which
-  resumes it and shows what that may replay. A guard, budget, time-limit or
-  safety stop, a cancellation, an owner's rejection or a compensation stays
-  final, each with its own code (KT-2088).
+  run. A resume that cannot tell what it would run again (a step its
+  definition does not name, an unreadable record) is refused whatever the
+  consent (`run_resume_unknown_replay`). An interrupted sub-workflow run's
+  view opens its root run, which resumes it and shows what that may replay.
+  A guard, budget, time-limit or safety stop, a cancellation, an owner's
+  rejection or a compensation stays final, each with its own code (KT-2088).
 
 ### Changed
 
