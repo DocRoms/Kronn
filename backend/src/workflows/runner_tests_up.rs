@@ -5852,6 +5852,60 @@ async fn an_agent_never_confirms_an_interrupted_uncertain_effect() {
     assert!(stored.state.contains_key(UNCERTAIN_SIDE_EFFECT_STATE_KEY));
 }
 
+/// KT-2088 — a step its author marked `external_effect` leaves its intent
+/// before it runs, like a step whose type has an effect: a crash mid-step makes
+/// its replay a human's decision on an Interrupted run too.
+#[test]
+fn a_step_marked_external_effect_leaves_its_intent_before_it_runs() {
+    let mut run = pending_run("run-kt2088-intent", "wf-kt2088-intent");
+    let mut step = fake_step("post");
+    assert!(!record_side_effect_intent(&mut run, &step, 0).unwrap());
+    assert!(!run.state.contains_key(UNCERTAIN_SIDE_EFFECT_STATE_KEY));
+    step.external_effect = true;
+    assert!(record_side_effect_intent(&mut run, &step, 0).unwrap());
+    let intent = run
+        .state
+        .get(UNCERTAIN_SIDE_EFFECT_STATE_KEY)
+        .expect("the intent");
+    assert!(intent.contains("\"step_name\":\"post\""), "{intent}");
+}
+
+/// KT-2088 — an empty occurrence names no failure, and a body that sends the
+/// consent twice is not read at all: both refused before anything changes.
+#[tokio::test]
+#[serial_test::parallel]
+async fn an_empty_occurrence_or_a_repeated_field_is_refused() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, _workflow, run) =
+        kt2088_failed_run(&state, "kt2088-empty-occurrence").await;
+    let answer = kt2088_resume_api_for(&state, &run.id, true, "").await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("run_resume_occurrence_required"),
+        "{:?}",
+        answer.error
+    );
+    let axum::Json(answer) = crate::api::workflows::resume_interrupted_as(
+        state.clone(),
+        run.id.clone(),
+        crate::api::workflows::WorkflowWriter::Human,
+        axum::body::Bytes::from(
+            r#"{"retry_uncertain_effect":false,"retry_uncertain_effect":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(
+        answer.error_code.as_deref(),
+        Some("validation"),
+        "{:?}",
+        answer.error
+    );
+    assert_eq!(
+        kt2088_stored(&state, &run.id).await.status,
+        RunStatus::Failed
+    );
+}
+
 async fn kt2088_resume_as(
     state: &crate::AppState,
     run_id: &str,

@@ -9742,9 +9742,14 @@ async fn resume_interrupted_held(
     };
     // KT-2088 — only a human confirms replaying a step whose external effect
     // may already have happened (owner's decision, 21/12), before any read.
-    if caller == WorkflowWriter::Agent && request.retry_uncertain_effect {
+    if caller != WorkflowWriter::Human && request.retry_uncertain_effect {
         let refusal =
             crate::workflows::failed_resume::FailedResumeRefusal::HumanConfirmationRequired;
+        return Json(ApiResponse::err_coded(refusal.code(), refusal.message()));
+    }
+    // An empty occurrence names no failure: never read as the one stored.
+    if request.failure_occurrence.as_deref() == Some("") {
+        let refusal = crate::workflows::failed_resume::FailedResumeRefusal::OccurrenceRequired;
         return Json(ApiResponse::err_coded(refusal.code(), refusal.message()));
     }
     let retry_uncertain_effect = request.retry_uncertain_effect;

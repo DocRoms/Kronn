@@ -557,39 +557,27 @@ pub fn record_failed_step_intent(
     step: &WorkflowStep,
     step_index: usize,
 ) -> Result<bool> {
-    if record_side_effect_intent(run, step, step_index)? {
-        return Ok(true);
-    }
-    if !step.external_effect {
-        return Ok(false);
-    }
-    let intent = SideEffectIntent {
-        version: 1,
-        step_name: step.name.clone(),
-        step_index,
-        step_type: format!("{:?}", step.step_type),
-        started_at: Utc::now(),
-    };
-    run.state.insert(
-        UNCERTAIN_SIDE_EFFECT_STATE_KEY.to_string(),
-        serde_json::to_string(&intent)?,
-    );
-    Ok(true)
+    record_side_effect_intent(run, step, step_index)
 }
 
+/// The intent a step leaves before it runs, so a crash mid-step never replays
+/// its effect unasked: its type's own external effect, or the one its author
+/// declared (`external_effect`), for an Interrupted run as for a Failed one.
 pub fn record_side_effect_intent(
     run: &mut WorkflowRun,
     step: &WorkflowStep,
     step_index: usize,
 ) -> Result<bool> {
-    let Some(step_type) = uncertain_side_effect_type(&step.step_type) else {
-        return Ok(false);
+    let step_type = match uncertain_side_effect_type(&step.step_type) {
+        Some(step_type) => step_type.to_string(),
+        None if step.external_effect => format!("{:?}", step.step_type),
+        None => return Ok(false),
     };
     let intent = SideEffectIntent {
         version: 1,
         step_name: step.name.clone(),
         step_index,
-        step_type: step_type.to_string(),
+        step_type,
         started_at: Utc::now(),
     };
     run.state.insert(
@@ -5501,6 +5489,8 @@ pub enum FailedResumeError {
 /// effect asks `retry_uncertain_effect`, as an Interrupted one does. Its result
 /// becomes the placeholder [`resume_interrupted_run`] replays; the earlier
 /// results are kept and replayed into the context. One of two callers wins.
+// A test helper: production claims a failed run through `claim_failed_occurrence`.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn claim_failed_run_opened(
     state: &AppState,
     run: &mut WorkflowRun,
