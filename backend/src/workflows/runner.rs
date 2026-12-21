@@ -550,6 +550,33 @@ pub fn uncertain_side_effect_type(step_type: &StepType) -> Option<&'static str> 
     }
 }
 
+/// KT-2088 — the intent a failed step leaves for its resume: its type's own
+/// external effect, or the one its author declared (`external_effect`).
+pub fn record_failed_step_intent(
+    run: &mut WorkflowRun,
+    step: &WorkflowStep,
+    step_index: usize,
+) -> Result<bool> {
+    if record_side_effect_intent(run, step, step_index)? {
+        return Ok(true);
+    }
+    if !step.external_effect {
+        return Ok(false);
+    }
+    let intent = SideEffectIntent {
+        version: 1,
+        step_name: step.name.clone(),
+        step_index,
+        step_type: format!("{:?}", step.step_type),
+        started_at: Utc::now(),
+    };
+    run.state.insert(
+        UNCERTAIN_SIDE_EFFECT_STATE_KEY.to_string(),
+        serde_json::to_string(&intent)?,
+    );
+    Ok(true)
+}
+
 pub fn record_side_effect_intent(
     run: &mut WorkflowRun,
     step: &WorkflowStep,
