@@ -65,6 +65,21 @@ import { Notice } from '../ui/Notice';
 import { formatTenthsOfSecond, tenthsOfSecond } from '../../lib/secondsFormat';
 
 
+/** KT-2088 — the root run of a sub-workflow run, read up its parents: the root
+ *  is the run a resume claims, and its view shows what that resume may replay. */
+async function rootRunOf(run: WorkflowRun): Promise<{ workflowId: string; runId: string } | null> {
+  let workflowId = run.parent_workflow_id;
+  let runId = run.parent_run_id;
+  // Sub-workflows nest five deep at most; the bound only ends a broken chain.
+  for (let depth = 0; workflowId && runId && depth < 8; depth++) {
+    const parent = await workflowsApi.getRun(workflowId, runId);
+    if (!parent?.parent_run_id || !parent.parent_workflow_id) return { workflowId, runId };
+    workflowId = parent.parent_workflow_id;
+    runId = parent.parent_run_id;
+  }
+  return null;
+}
+
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
   const { t, tp, locale } = useT();
   const [metadata, setMetadata] = useState<ExecutionVariableMetadata | null>(null);
@@ -2690,14 +2705,18 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   // so we just swallow silently.
                 }
               }}
+              onOpenRootRun={run.parent_run_id && onNavigateToRun ? async () => {
+                try {
+                  const root = await rootRunOf(run);
+                  if (root) onNavigateToRun(root.workflowId, root.runId);
+                } catch (e) {
+                  console.warn('root run not found:', e);
+                }
+              } : undefined}
               onResume={async (retryUncertainEffect = false) => {
                 try {
-                  const resumeRunId = run.parent_run_id ?? run.id;
-                  await workflowsApi.resumeRun(resumeRunId, resumeRequest(run, retryUncertainEffect));
+                  await workflowsApi.resumeRun(run.id, resumeRequest(run, retryUncertainEffect));
                   onRefresh();
-                  if (run.parent_run_id && run.parent_workflow_id) {
-                    onNavigateToRun?.(run.parent_workflow_id, resumeRunId);
-                  }
                 } catch (e) {
                   // Claim lost (double-click, benign: the other click won) or
                   // worktree gone — same silent-refresh convention as onCancel
