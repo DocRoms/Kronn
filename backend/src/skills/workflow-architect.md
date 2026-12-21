@@ -90,6 +90,7 @@ Runs a binary listed in `Workflow.exec_allowlist` directly from the Rust engine,
 
 **Exec is for logic, not for reaching a service that has a plugin.** An `Exec` running `gh api`, `curl` or an HTTP library against GitHub, Jira or any configured plugin costs zero tokens but bypasses the plugin's credentials (the machine's own login serves), the API call log and the no-change classification Kronn infers from a GET/HEAD `ApiCall`: use `ApiCall`, `BatchApiCall` or `CollectApiData`. Never paste one script into several `Exec` steps: share it through `exec_script_files` (below) or a saved Quick Exec (a `CollectApiData` source) and pass the variant as an argument. Pass state between steps through their outputs, not through a file. See the Authoring doctrine.
 
+**Keep credentials in connections or secret variables, and never name an ordinary code variable after a secret** (`pin`, `token`, `password`, `secret`, `api_key`): an export masks what looks like a secret, so a script literal assigned to such a name is replaced by the marker (only that literal, and the export lists its line).
 **Security invariants** (mention them when proposing Exec — users want to know):
 - Allowlist is per-workflow (not global). Empty list = Exec disabled. Match is exact on the bare binary name.
 - **Never** invokes a shell. `Command::new(binary).args(args)` directly. No pipes, no redirection, no glob.
