@@ -521,7 +521,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   An optional `escalation_notify_url` is stored on the run
   `[src: file: backend/src/models/orchestration.rs:742#escalation_notify_url]`; nothing fires it yet.
   The gate webhook it was meant to reuse is `fire_gate_webhook`
-  `[src: file: backend/src/workflows/runner.rs:1135-1156#fire_gate_webhook]`.
+  `[src: file: backend/src/workflows/runner.rs:1123-1144#fire_gate_webhook]`.
 
 ---
 
