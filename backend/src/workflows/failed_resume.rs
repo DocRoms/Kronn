@@ -122,9 +122,9 @@ impl FailedResumeRefusal {
                  agent's resume never carries retry_uncertain_effect"
                 .into(),
             Self::UnknownReplay { step } => format!(
-                "what a resume would run again cannot be told: step '{step}' is not in the \
-                 run's definition, or the record of its effect cannot be read; re-trigger the \
-                 workflow for a fresh run"
+                "which step a resume would run again cannot be told for '{step}' (not in the \
+                 run's definition, a name two steps share, a compensation step, or a record \
+                 that cannot be read); re-trigger the workflow for a fresh run"
             ),
         }
     }
@@ -190,6 +190,21 @@ pub fn refusal(workflow: Option<&Workflow>, run: &WorkflowRun) -> Option<FailedR
         return Some(FailedResumeRefusal::Compensated);
     }
     let workflow = workflow?;
+    // Two steps share the failed step's name: which one failed, and which one a
+    // resume would run again, cannot be told.
+    if let Some(last) = run.step_results.last() {
+        let shared = workflow
+            .steps
+            .iter()
+            .filter(|step| step.name == last.step_name)
+            .count()
+            > 1;
+        if shared && last.status == RunStatus::Failed && !last.is_rollback {
+            return Some(FailedResumeRefusal::UnknownReplay {
+                step: last.step_name.clone(),
+            });
+        }
+    }
     match failed_step(workflow, run) {
         Some((_, step)) if matches!(step.step_type, StepType::Gate) => {
             Some(FailedResumeRefusal::OwnerStop)
