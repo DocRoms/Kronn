@@ -5750,7 +5750,17 @@ pub(super) async fn make_agent_stream_inner(
                 let mut direct_tool_traces: Vec<String> = Vec::new();
                 let mut tool_timer = crate::agents::tool_trace::ToolCallTimer::default();
                 // One reader for the run: a call's result names it only by id.
-                let mut claude_traces = crate::agents::tool_trace::ClaudeTraceReader::default();
+                // KT-1975 — it knows the plugins as launched, so a failed call
+                // names its own fix.
+                let mut claude_traces = is_stream_json
+                    .then(|| runner::claude_project_mcp_config(&project_path, &session_scope))
+                    .flatten()
+                    .and_then(|path| std::fs::read_to_string(path).ok())
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .map(|config| {
+                        crate::agents::tool_trace::ClaudeTraceReader::with_plugins(&config)
+                    })
+                    .unwrap_or_default();
                 let stall_timeout_min = {
                     let cfg = state.config.read().await;
                     if cfg.server.agent_stall_timeout_min > 0 {

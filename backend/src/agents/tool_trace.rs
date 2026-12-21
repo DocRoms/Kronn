@@ -18,6 +18,10 @@ const MAX_URL_CHARS: usize = 1000;
 const MAX_URL_BYTES: usize = 24 * 1024;
 /// The start of a failed plugin call's answer the turn shows (KT-1975).
 const MAX_ERROR_CHARS: usize = 600;
+/// KT-1975 — the fix `@playwright/mcp` names when its browser is missing. It
+/// names the unpinned package, whose browser build may not be the one the
+/// failing server drives.
+const PLAYWRIGHT_UNPINNED_INSTALL: &str = "npx @playwright/mcp install-browser";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolTraceUpdate {
@@ -317,8 +321,70 @@ pub fn from_claude_line(line: &str) -> Vec<ToolTraceUpdate> {
 #[derive(Debug, Default)]
 pub struct ClaudeTraceReader {
     docs_calls: BTreeSet<String>,
-    /// KT-1975 — the plugin (MCP server) calls still open, by call id.
-    plugin_calls: BTreeSet<String>,
+    /// KT-1975 — the plugin (MCP server) each open call goes to, by call id.
+    plugin_calls: BTreeMap<String, String>,
+    /// KT-1975 — each plugin's launch arguments, by the name its tools carry.
+    plugin_launches: BTreeMap<String, Vec<String>>,
+}
+
+impl ClaudeTraceReader {
+    /// A reader that knows how the run's plugins are launched, from the
+    /// `mcpServers` of the MCP configuration handed to Claude.
+    pub fn with_plugins(config: &Value) -> Self {
+        let plugin_launches = config
+            .get("mcpServers")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(name, entry)| {
+                let args = entry
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                (claude_tool_segment(name), args)
+            })
+            .collect();
+        Self {
+            plugin_launches,
+            ..Self::default()
+        }
+    }
+
+    /// KT-1975 — a missing Playwright browser is fixed by the install of the
+    /// package the failing server runs, so the hint names that version.
+    fn diagnostic(&self, server: &str, text: String) -> String {
+        let pinned = self
+            .plugin_launches
+            .get(server)
+            .into_iter()
+            .flatten()
+            .find(|arg| arg.starts_with("@playwright/mcp@"));
+        match pinned {
+            Some(package) => text.replace(
+                PLAYWRIGHT_UNPINNED_INSTALL,
+                &format!("npx -y {package} install-browser"),
+            ),
+            None => text,
+        }
+    }
+}
+
+/// A server name as Claude Code writes it in a tool name: every character
+/// outside `[A-Za-z0-9_-]` becomes `_` ("github work" → "github_work").
+pub fn claude_tool_segment(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// The plugin a Claude tool name calls, as Claude writes it
@@ -351,8 +417,8 @@ impl ClaudeTraceReader {
                     if name.is_some_and(returns_urls) {
                         self.docs_calls.insert(id.to_owned());
                     }
-                    if name.and_then(plugin_of).is_some() {
-                        self.plugin_calls.insert(id.to_owned());
+                    if let Some(server) = name.and_then(plugin_of) {
+                        self.plugin_calls.insert(id.to_owned(), server.to_owned());
                     }
                     let urls = block
                         .get("input")
@@ -375,9 +441,12 @@ impl ClaudeTraceReader {
                     let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
                     // A plugin that failed says why only in its answer: the turn
                     // shows it, or the reason stays in the CLI's own logs.
-                    let error = (self.plugin_calls.remove(id) && failed)
-                        .then(|| block.get("content").map(result_text))
-                        .flatten();
+                    let error = self
+                        .plugin_calls
+                        .remove(id)
+                        .filter(|_| failed)
+                        .zip(block.get("content"))
+                        .map(|(server, content)| self.diagnostic(&server, result_text(content)));
                     Some(
                         ToolTraceUpdate::new(
                             id,
@@ -581,6 +650,36 @@ mod tests {
         reader.read(&call("long", "mcp__Docs__lookup"));
         let bounded = reader.read(&result("long", true, &long)).remove(0);
         assert!(bounded.error.unwrap().chars().count() <= MAX_ERROR_CHARS + 1);
+    }
+
+    // KT-1975 — the fix Playwright names installs the browser of its latest
+    // release; the turn names the install of the server that failed.
+    #[test]
+    fn a_missing_playwright_browser_names_the_install_of_the_server_that_runs() {
+        let config = json!({"mcpServers": {
+            "Playwright": {"command": "npx", "args": ["-y", "@playwright/mcp@0.0.86", "--browser", "chromium"]},
+            "My browser": {"command": "npx", "args": ["@playwright/mcp"]},
+        }});
+        // As Claude 2.1.353 hands it back from `@playwright/mcp` 0.0.86.
+        let missing = "### Error\nError: Browser \"chrome-for-testing\" is not installed; expected executable at /fixture/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing. Run `npx @playwright/mcp install-browser chrome-for-testing` to install";
+        let shown = |server: &str| {
+            let mut reader = ClaudeTraceReader::with_plugins(&config);
+            reader.read(&json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":format!("mcp__{server}__browser_navigate"),"input":{}}]}}).to_string());
+            reader
+                .read(&json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","is_error":true,"content":missing}]}}).to_string())
+                .remove(0)
+                .error
+                .unwrap()
+        };
+        let pinned = shown("Playwright");
+        assert!(
+            pinned
+                .contains("Run `npx -y @playwright/mcp@0.0.86 install-browser chrome-for-testing`"),
+            "{pinned}"
+        );
+        // A server run unpinned runs what its own hint installs.
+        assert!(shown("My_browser")
+            .contains("Run `npx @playwright/mcp install-browser chrome-for-testing`"));
     }
 
     #[test]
