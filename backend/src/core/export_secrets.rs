@@ -1039,13 +1039,26 @@ fn shell_reference(value: &str) -> bool {
 }
 
 /// A shell line without its variables (`$TOKEN`, `${token}`), which the shell
-/// expands at run time: only the rest can hold a literal.
+/// expands at run time: only the rest can hold a literal. A variable followed
+/// by `=` is the name a perl or php script assigns (`$password = q{…}`): kept.
 fn without_shell_variables(line: &str) -> String {
     static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)")
             .expect("a valid pattern")
     });
-    VARIABLE.replace_all(line, "").into_owned()
+    VARIABLE
+        .replace_all(line, |found: &regex_lite::Captures<'_>| {
+            let whole = found.get(0).expect("the whole match");
+            let rest = line[whole.end()..].trim_start_matches([' ', '\t']);
+            let assigned =
+                rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=~");
+            if assigned {
+                whole.as_str().to_owned()
+            } else {
+                String::new()
+            }
+        })
+        .into_owned()
 }
 
 /// `-HX-Api-Key: abc`, `-H"Cookie: sid=abc"`: a header attached to `-H`.

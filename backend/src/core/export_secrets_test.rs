@@ -1273,6 +1273,62 @@ const SCRIPT_SECRETS: &[(&str, &str, &str, &str, &str)] = &[
         "token=hunter2-bundle",
         "hunter2-bundle",
     ),
+    (
+        "perl_q",
+        "perl",
+        "-e",
+        "$password = q{hunter2-perl}",
+        "hunter2-perl",
+    ),
+    (
+        "perl_qq",
+        "perl",
+        "-e",
+        "$password = qq{hunter2-perl-qq}",
+        "hunter2-perl-qq",
+    ),
+    (
+        "perl_paren",
+        "perl",
+        "-e",
+        "$password = q(hunter2-perl-paren)",
+        "hunter2-perl-paren",
+    ),
+    (
+        "perl_bracket",
+        "perl",
+        "-e",
+        "$password = q[hunter2-perl-bracket]",
+        "hunter2-perl-bracket",
+    ),
+    (
+        "perl_angle",
+        "perl",
+        "-e",
+        "$password = q<hunter2-perl-angle>",
+        "hunter2-perl-angle",
+    ),
+    (
+        "perl_slash",
+        "perl",
+        "-e",
+        "$password = q/hunter2-perl-slash/",
+        "hunter2-perl-slash",
+    ),
+    (
+        "perl_dq",
+        "perl",
+        "-e",
+        r#"my $token = "hunter2-perl-dq";"#,
+        "hunter2-perl-dq",
+    ),
+    (
+        "php_dq",
+        "php",
+        "-r",
+        r#"$password = "hunter2-php";"#,
+        "hunter2-php",
+    ),
 ];
 
 #[test]
