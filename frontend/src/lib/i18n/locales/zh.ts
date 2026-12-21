@@ -9570,6 +9570,8 @@ const zh: TranslationDict = {
   "disc.allToolStates": "所有状态",
   "disc.toolStateUnknown": "状态未知",
   "disc.toolFailureUnknown": "Kronn 未记录本次失败的原因。",
+  "disc.pluginStartup": "启动",
+  "disc.pluginStartNoDetail": "启动失败，CLI 未提供任何详情。",
   "disc.toolRequested": "请求的调用",
   "disc.toolInputUnavailable": "未记录本次调用的参数。",
   "disc.toolCommitUnchanged": "指定文件没有可提交的更改。请用 git_status 核对仓库和文件。",
