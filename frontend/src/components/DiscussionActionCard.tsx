@@ -12,6 +12,7 @@ import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type { DiscussionAction, DiscussionActionValue, LivePageAction, PromptVariable, StepAgentOverride } from '../types/generated';
 import { PromptVariableInput } from './workflows/PromptVariableInput';
 import { RunStatusCard } from './RunStatusCard';
+import { FailedRunResume } from './workflows/FailedRunResume';
 import { RunOutcomePanel } from './RunOutcomePanel';
 import { PendingActivationNotice } from './QuickExecActivation';
 import { usePendingActivations } from '../hooks/usePendingActivations';
@@ -479,6 +480,14 @@ export function KronnActionCard<T extends KronnAction>({
           step in progress and the elapsed time are what the reader came for. */}
       {open && current.shared_run_id && (
         <RunStatusCard runId={current.shared_run_id} />
+      )}
+      {/* KT-2088 — a failed workflow run resumes from its failed step while it can. */}
+      {open && current.kind === 'workflow' && failed && current.shared_run_id && (
+        <FailedRunResume
+          workflowId={current.target_id}
+          runId={current.shared_run_id}
+          onResumed={() => void operations.get(current.id).then(onChanged)}
+        />
       )}
       {open && showOutcome && (
         // A result discussion is the product itself (a Quick Prompt); a run

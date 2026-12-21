@@ -639,6 +639,55 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
     vi.unstubAllGlobals();
   });
 
+  // KT-2088 — a Failed run resumes from its failed step only while it can.
+  it('offers to resume a failed run from its failed step only while it is resumable', () => {
+    const onResume = vi.fn();
+    const failed = mkRun({
+      status: 'Failed',
+      state: {
+        '__kronn.resumable_failure': JSON.stringify({ version: 1, step_name: 'second', step_type: 'JsonData' }),
+      },
+    });
+    const { unmount } = render(<RunDetail run={failed} onDelete={() => {}} onResume={onResume} />);
+    const button = screen.getByTestId('resume-failed-run');
+    expect(button).toHaveAttribute('title', 'wf.resumeFailedHint:second');
+    fireEvent.click(button);
+    expect(onResume).toHaveBeenCalledWith(false);
+    unmount();
+
+    for (const run of [
+      mkRun({ status: 'Failed', state: {} }),
+      mkRun({ status: 'Failed', run_type: 'batch', state: failed.state }),
+      mkRun({ status: 'Failed', parent_run_id: 'parent', state: failed.state }),
+      mkRun({ status: 'Success', state: failed.state }),
+    ]) {
+      const { unmount: drop } = render(<RunDetail run={run} onDelete={() => {}} onResume={onResume} />);
+      expect(screen.queryByTestId('resume-failed-run')).toBeNull();
+      drop();
+    }
+  });
+
+  it('asks before replaying a failed step that may already have had its effect', () => {
+    const onResume = vi.fn();
+    const confirmRetry = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirmRetry);
+    const run = mkRun({
+      status: 'Failed',
+      state: {
+        '__kronn.resumable_failure': JSON.stringify({ version: 1, step_name: 'notify', step_type: 'Notify' }),
+        '__kronn.uncertain_side_effect': JSON.stringify({ step_name: 'notify', step_type: 'Notify' }),
+      },
+    });
+    render(<RunDetail run={run} onDelete={() => {}} onResume={onResume} />);
+    fireEvent.click(screen.getByTestId('resume-failed-run'));
+    expect(confirmRetry).toHaveBeenCalledWith('wf.resumeFailedUncertainConfirm:notify,Notify');
+    expect(onResume).not.toHaveBeenCalled();
+    confirmRetry.mockReturnValue(true);
+    fireEvent.click(screen.getByTestId('resume-failed-run'));
+    expect(onResume).toHaveBeenCalledWith(true);
+    vi.unstubAllGlobals();
+  });
+
   it('keeps the ordinary resume path for legacy interrupted runs', () => {
     const onResume = vi.fn();
     const run = mkRun({

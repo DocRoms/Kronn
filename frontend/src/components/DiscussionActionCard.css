@@ -200,3 +200,32 @@
   }
   .discussion-action-card__row-part { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 }
+
+/* KT-2088 — a failed workflow run resumed from its failed step. */
+.discussion-action-card__resume {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.discussion-action-card__resume-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-radius-sm);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-xs);
+  cursor: pointer;
+}
+
+.discussion-action-card__resume-btn:hover:not(:disabled) {
+  background: var(--kr-bg-hover);
+}
+
+.discussion-action-card__resume-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
