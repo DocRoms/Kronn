@@ -15,7 +15,7 @@ import { ACCESS_LEVEL_ANCHOR, settingsSectionPath } from '../lib/routes';
 import { ACCESS_LEVEL_CHANGED, accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
 import type { ToastFn } from '../hooks/useToast';
 import type {
-  DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest, Project, RoomAgentCodeAccess, ScopeAccess,
+  DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest, LeftOutProject, Project, RoomAgentCodeAccess, ScopeAccess,
 } from '../types/generated';
 import { Button } from './ui/Button';
 import { Notice } from './ui/Notice';
@@ -77,7 +77,7 @@ type LeftOut =
   | { state: 'off' }
   | { state: 'checking' }
   | { state: 'failed' }
-  | { state: 'ready'; names: string[] };
+  | { state: 'ready'; projects: LeftOutProject[] };
 
 /** The room as it is when `project` is null, else with it granted at `access`.
  *  Read again when the grants change; an answer for older inputs is dropped. */
@@ -85,19 +85,19 @@ function useLeftOut(
   discussionId: string, fingerprint: string | undefined, project: string | null, access: ScopeAccess,
 ): LeftOut {
   const key = `${discussionId}\n${fingerprint ?? ''}\n${project ?? ''}\n${access}`;
-  const [loaded, setLoaded] = useState<{ key: string; names: string[] | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; projects: LeftOutProject[] | null } | null>(null);
   useEffect(() => {
     if (fingerprint === undefined) return;
     let live = true;
     Promise.resolve()
       .then(() => discussionsApi.scopeLeftOut(discussionId, project ? { project_id: project, access } : null))
-      .then(names => { if (live) setLoaded({ key, names: Array.isArray(names) ? names : [] }); })
-      .catch(() => { if (live) setLoaded({ key, names: null }); });
+      .then(projects => { if (live) setLoaded({ key, projects: Array.isArray(projects) ? projects : [] }); })
+      .catch(() => { if (live) setLoaded({ key, projects: null }); });
     return () => { live = false; };
   }, [discussionId, fingerprint, project, access, key]);
   if (fingerprint === undefined) return { state: 'off' };
   if (loaded?.key !== key) return { state: 'checking' };
-  return loaded.names ? { state: 'ready', names: loaded.names } : { state: 'failed' };
+  return loaded.projects ? { state: 'ready', projects: loaded.projects } : { state: 'failed' };
 }
 
 /** The first names, quoted, then how many more. */
@@ -112,9 +112,9 @@ function useNameList() {
   };
 }
 
-/** What a grant of `own` would leave closed to Claude Code besides `already`,
- *  said before it is saved, `own` itself first; a check that failed says so
- *  instead of nothing. */
+/** What a grant of project `own` would leave closed to Claude Code besides
+ *  `already` (project ids: two projects may share a name), said before it is
+ *  saved, `own` itself first; a check that failed says so instead of nothing. */
 function LeftOutIfGranted({ preview, already, own, testId }: { preview: LeftOut; already: string[]; own: string; testId: string }) {
   const { t, tp } = useT();
   const names = useNameList();
@@ -122,14 +122,14 @@ function LeftOutIfGranted({ preview, already, own, testId }: { preview: LeftOut;
     return <Notice tone="warning" testId={testId}>{t('access.projects.leftOutUnchecked')}</Notice>;
   }
   if (preview.state !== 'ready') return null;
-  const added = preview.names.filter(name => !already.includes(name));
-  const others = added.filter(name => name !== own);
+  const added = preview.projects.filter(project => !already.includes(project.project_id));
+  const others = added.filter(project => project.project_id !== own);
   if (added.length === 0) return null;
   return (
     <Notice tone="warning" testId={testId}>
       {others.length < added.length && t('access.projects.leftOutIfOpenedSelf')}
       {others.length < added.length && others.length > 0 && ' '}
-      {others.length > 0 && tp('access.projects.leftOutIfOpened', others.length, names(others))}
+      {others.length > 0 && tp('access.projects.leftOutIfOpened', others.length, names(others.map(project => project.name)))}
     </Notice>
   );
 }
@@ -344,7 +344,7 @@ function RequestRow({
   discussionId: string;
   /** The scope fingerprint when the room opens projects to a sandbox. */
   watched: string | undefined;
-  /** What Claude Code already leaves closed. */
+  /** The ids of the projects Claude Code already leaves closed. */
   leftOut: string[];
 }) {
   // A name that matches no project is shown as the agent wrote it: only a decline is possible.
@@ -364,7 +364,7 @@ function RequestRow({
       <span className="disc-scope-reason">{request.reason}</span>
       {known && <span className="disc-scope-reason" data-testid="disc-scope-allows">{accessAllows(t, request.access)}</span>}
       {!known && <span className="disc-scope-reason">{t('disc.scopeUnknownProject')}</span>}
-      {known && <LeftOutIfGranted preview={preview} already={leftOut} own={projectName(projects, request.project_id, request.project_name)} testId={`disc-scope-request-left-out-${request.id}`} />}
+      {known && <LeftOutIfGranted preview={preview} already={leftOut} own={request.project_id ?? ''} testId={`disc-scope-request-left-out-${request.id}`} />}
       <span className="disc-scope-actions">
         {known && request.access === 'code' && (
           <Button size="sm" variant={lead ? 'primary' : 'neutral'} disabled={held} onClick={() => onDecide('code')}>
@@ -429,7 +429,9 @@ export function DiscussionScopeSection({
   // Only where the room opens projects to an agent's sandbox.
   const watched = scope && !scope.full_access_projects && primaryProjectId ? scope.fingerprint : undefined;
   const leftOut = useLeftOut(discussionId, watched, null, 'read');
-  const leftOutNames = leftOut.state === 'ready' ? leftOut.names : [];
+  const leftOutProjects = leftOut.state === 'ready' ? leftOut.projects : [];
+  const leftOutIds = leftOutProjects.map(left => left.project_id);
+  const leftOutNames = leftOutProjects.map(left => left.name);
   // Nothing picked reads nothing more than the room as it is.
   const ifOpened = useLeftOut(discussionId, project ? watched : undefined, project || null, access);
 
@@ -462,7 +464,7 @@ export function DiscussionScopeSection({
           projects={projects}
           // KT-2451 — a room without a project launches no agent on another project.
           codeAccess={primaryProjectId ? scope?.code_access ?? [] : []}
-          closedToClaude={leftOutNames.includes(projectName(projects, grant.project_id, grant.project_name))}
+          closedToClaude={grant.project_id !== null && leftOutIds.includes(grant.project_id)}
           busy={busy}
           t={t}
           onRemove={() => remove(grant)}
@@ -519,7 +521,7 @@ export function DiscussionScopeSection({
               t={t}
               discussionId={discussionId}
               watched={watched}
-              leftOut={leftOutNames}
+              leftOut={leftOutIds}
               onDecide={decision => void run(
                 () => decision
                   ? discussionsApi.approveScopeRequest(discussionId, request.id, { access: decision })
@@ -587,7 +589,7 @@ export function DiscussionScopeSection({
       <p className="disc-scope-reason disc-scope-add-allows" data-access={access} data-testid="disc-scope-add-allows">
         {accessAllows(t, access)}
       </p>
-      {project && <LeftOutIfGranted preview={ifOpened} already={leftOutNames} own={projectName(projects, project)} testId="disc-scope-add-left-out" />}
+      {project && <LeftOutIfGranted preview={ifOpened} already={leftOutIds} own={project} testId="disc-scope-add-left-out" />}
 
       <Journal revoked={revoked} projects={projects} t={t} />
     </div>

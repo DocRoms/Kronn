@@ -435,6 +435,15 @@ pub struct RoomAgentCodeAccess {
 // `AgentType` has no `Eq` of its own; its equality is total all the same.
 impl Eq for RoomAgentCodeAccess {}
 
+/// KT-1971 — a granted project a Claude Code launch leaves closed: its id for
+/// matching (two projects may share a name), its name for display.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LeftOutProject {
+    pub project_id: String,
+    pub name: String,
+}
+
 /// The confirmation a human types to grant write access to every project.
 pub const ALL_PROJECTS_WRITE_CONFIRMATION: &str = "ALL-PROJECTS-WRITE";
 

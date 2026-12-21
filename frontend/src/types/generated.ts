@@ -6716,6 +6716,12 @@ export type LearningScope = "user" | "project";
 export type LearningStatus = "pending" | "validated" | "rejected" | "stale" | "promoted" | "promoting";
 
 /**
+ * KT-1971 — a granted project a Claude Code launch leaves closed: its id for
+ * matching (two projects may share a name), its name for display.
+ */
+export type LeftOutProject = { project_id: string, name: string, };
+
+/**
  * POST /api/trust/quick-exec-blocks/lift — a human lifts one block.
  */
 export type LiftQuickExecBinaryBlockRequest = { project_id: string, binary: string,

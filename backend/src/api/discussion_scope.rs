@@ -96,14 +96,14 @@ pub struct LeftOutQuery {
 
 /// GET /api/discussions/{id}/scope/left-out — KT-1971: the granted projects a
 /// Claude Code launch of the room leaves closed (its sandbox carries only so
-/// many), `project_id` granted too at `access` when named: the panel warns
+/// many), each by id and name, `project_id` granted too at `access` when named: the panel warns
 /// before the grant is saved. Empty when no Claude Code of the room runs in
 /// its sandbox.
 pub async fn left_out(
     State(state): State<AppState>,
     Path(discussion_id): Path<String>,
     axum::extract::Query(query): axum::extract::Query<LeftOutQuery>,
-) -> Reply<Vec<String>> {
+) -> Reply<Vec<crate::models::discussion_scope::LeftOutProject>> {
     let candidate = match (query.project_id, query.access) {
         (Some(project), Some(access)) if !project.trim().is_empty() => Some((project, access)),
         (None, None) => None,
@@ -135,7 +135,7 @@ pub async fn left_out(
     })
     .await;
     match planned {
-        Ok(Ok(names)) => (StatusCode::OK, Json(ApiResponse::ok(names))),
+        Ok(Ok(projects)) => (StatusCode::OK, Json(ApiResponse::ok(projects))),
         // The room's own checkout is gone: its launch refuses anyway.
         Ok(Err(_)) => (StatusCode::OK, Json(ApiResponse::ok(Vec::new()))),
         Err(error) => failure(anyhow::anyhow!("left-out projects: {error}")),
