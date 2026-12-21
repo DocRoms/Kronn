@@ -434,7 +434,7 @@ enum CodexLineEvent {
         /// The item id: its start and its end name the same call.
         id: Option<String>,
         name: String,
-        trace: Option<crate::agents::tool_trace::ToolTraceUpdate>,
+        trace: Option<Box<crate::agents::tool_trace::ToolTraceUpdate>>,
         denied: Option<Box<(String, String)>>,
         ended: bool,
         /// The item's start or end, by category for the live views.
@@ -507,7 +507,7 @@ fn parse_codex_line(line: &str) -> CodexLineEvent {
                         .as_ref()
                         .and_then(|trace| trace.name.clone())
                         .unwrap_or_else(|| kind.to_owned()),
-                    trace,
+                    trace: trace.map(Box::new),
                     denied: approval_denied(&json).map(Box::new),
                     ended: json["type"] == "item.completed",
                     activity,
@@ -780,7 +780,7 @@ impl AcpTransport for CodexAcpAdapter {
                             })
                             .await;
                         if let Some(trace) = trace {
-                            let _ = events.send(AcpSessionEvent::ToolTrace(trace)).await;
+                            let _ = events.send(AcpSessionEvent::ToolTrace(*trace)).await;
                         }
                         if ended {
                             let _ = events.send(AcpSessionEvent::ToolCallEnded { id }).await;
