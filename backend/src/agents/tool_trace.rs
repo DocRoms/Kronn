@@ -1,6 +1,7 @@
 //! Bounded, redacted metadata for native tool calls. Tool output is never copied:
-//! the only thing read out of it is the URLs a documentation tool (Context7)
-//! names, which a run's `url:` citations are held against (KT-1308).
+//! the only things read out of it are the URLs a documentation tool (Context7)
+//! names, which a run's `url:` citations are held against (KT-1308), and the
+//! start of a failed plugin call's answer, its diagnostic (KT-1975).
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,8 @@ const MAX_INPUT_CHARS: usize = 2000;
 const MAX_URLS: usize = 256;
 const MAX_URL_CHARS: usize = 1000;
 const MAX_URL_BYTES: usize = 24 * 1024;
+/// The start of a failed plugin call's answer the turn shows (KT-1975).
+const MAX_ERROR_CHARS: usize = 600;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolTraceUpdate {
@@ -33,6 +36,11 @@ pub struct ToolTraceUpdate {
     /// seen with no URL in it is a lookup that named no page, not a blind spot.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub result_seen: bool,
+    /// KT-1975 — what a failed plugin (MCP) call answered, redacted and
+    /// bounded: the server's own diagnostic, shown in the turn. Nothing else
+    /// of a result is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// One clock per run. A repeated snapshot cannot restart a call, and a
@@ -170,6 +178,7 @@ impl ToolTraceUpdate {
             urls: Vec::new(),
             duration_ms: None,
             result_seen: false,
+            error: None,
         }
     }
 
@@ -180,6 +189,11 @@ impl ToolTraceUpdate {
 
     fn with_result_seen(mut self, seen: bool) -> Self {
         self.result_seen = seen;
+        self
+    }
+
+    fn with_error(mut self, error: Option<String>) -> Self {
+        self.error = error.map(|error| safe_excerpt(&error, MAX_ERROR_CHARS));
         self
     }
 
@@ -303,6 +317,15 @@ pub fn from_claude_line(line: &str) -> Vec<ToolTraceUpdate> {
 #[derive(Debug, Default)]
 pub struct ClaudeTraceReader {
     docs_calls: BTreeSet<String>,
+    /// KT-1975 — the plugin (MCP server) calls still open, by call id.
+    plugin_calls: BTreeSet<String>,
+}
+
+/// The plugin a Claude tool name calls, as Claude writes it
+/// (`mcp__<server>__<tool>`); Kronn's own bridge is not a plugin.
+fn plugin_of(tool: &str) -> Option<&str> {
+    let (server, _) = tool.strip_prefix("mcp__")?.split_once("__")?;
+    (server != "kronn-internal").then_some(server)
 }
 
 impl ClaudeTraceReader {
@@ -328,6 +351,9 @@ impl ClaudeTraceReader {
                     if name.is_some_and(returns_urls) {
                         self.docs_calls.insert(id.to_owned());
                     }
+                    if name.and_then(plugin_of).is_some() {
+                        self.plugin_calls.insert(id.to_owned());
+                    }
                     let urls = block
                         .get("input")
                         .map(|input| input_urls(name.is_some_and(opens_url), input))
@@ -346,21 +372,22 @@ impl ClaudeTraceReader {
                             .unwrap_or_default(),
                         false => Vec::new(),
                     };
+                    let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
+                    // A plugin that failed says why only in its answer: the turn
+                    // shows it, or the reason stays in the CLI's own logs.
+                    let error = (self.plugin_calls.remove(id) && failed)
+                        .then(|| block.get("content").map(result_text))
+                        .flatten();
                     Some(
                         ToolTraceUpdate::new(
                             id,
                             None,
                             None,
-                            Some(
-                                if block.get("is_error").and_then(Value::as_bool) == Some(true) {
-                                    "failed"
-                                } else {
-                                    "completed"
-                                },
-                            ),
+                            Some(if failed { "failed" } else { "completed" }),
                         )
                         .with_urls(urls)
-                        .with_result_seen(true),
+                        .with_result_seen(true)
+                        .with_error(error),
                     )
                 }
                 _ => None,
@@ -384,6 +411,9 @@ pub fn collect(lines: &[String]) -> Vec<ToolTraceUpdate> {
         update.name = update.name.map(|name| safe_excerpt(&name, 200));
         update.input = update.input.map(|input| safe_input(&input));
         update.status = status(update.status.as_deref());
+        update.error = update
+            .error
+            .map(|error| safe_excerpt(&error, MAX_ERROR_CHARS));
         if let Some(&index) = ids.get(&update.id) {
             let record: &mut ToolTraceUpdate = &mut records[index];
             if update.name.is_some() {
@@ -394,6 +424,9 @@ pub fn collect(lines: &[String]) -> Vec<ToolTraceUpdate> {
             }
             record.urls = bounded_urls(record.urls.drain(..).chain(update.urls));
             record.result_seen |= update.result_seen;
+            if update.error.is_some() {
+                record.error = update.error;
+            }
             // A cumulative snapshot cannot reopen a terminal call.
             if !matches!(
                 record.status.as_deref(),
@@ -496,6 +529,58 @@ mod tests {
         assert_eq!(combined[0].name.as_deref(), Some("Bash"));
         assert_eq!(combined[0].status.as_deref(), Some("failed"));
         assert!(!combined[0].marker().contains("fixture-private-result"));
+    }
+
+    // KT-1975 — a plugin whose browser would not start said why only in its
+    // answer: that answer, redacted and bounded, is what the turn shows.
+    #[test]
+    fn a_failed_plugin_call_keeps_its_own_diagnostic_and_nothing_else_does() {
+        let call = |id: &str, name: &str| {
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":{}}]}}).to_string()
+        };
+        let result = |id: &str, failed: bool, text: &str| {
+            json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"is_error":failed,"content":[{"type":"text","text":text}]}]}}).to_string()
+        };
+        let mut reader = ClaudeTraceReader::default();
+        let lines = [
+            call("browser", "mcp__Playwright__browser_navigate"),
+            call("shell", "Bash"),
+            call("kronn", "mcp__kronn-internal__disc_meta"),
+            call("fine", "mcp__Playwright__browser_snapshot"),
+            result(
+                "browser",
+                true,
+                "### Error\nBrowser \"chrome-for-testing\" is not installed. token=ghp_abcdefghijklmnopqrstuvwxyz1234567890",
+            ),
+            result("shell", true, "fixture-private-shell-output"),
+            result("kronn", true, "fixture-private-kronn-output"),
+            result("fine", false, "fixture-private-page"),
+        ];
+        let markers: Vec<String> = lines
+            .iter()
+            .flat_map(|line| reader.read(line))
+            .map(|trace| trace.marker())
+            .collect();
+        let records = collect(&markers);
+        let error_of = |id: &str| {
+            records
+                .iter()
+                .find(|record| record.id == id)
+                .and_then(|record| record.error.clone())
+        };
+        let shown = error_of("browser").expect("the plugin's diagnostic");
+        assert!(shown.contains("is not installed"), "{shown}");
+        assert!(!shown.contains("ghp_abcdefghij"), "redacted: {shown}");
+        assert_eq!(error_of("shell"), None);
+        assert_eq!(error_of("kronn"), None);
+        assert_eq!(error_of("fine"), None);
+        assert!(!markers.concat().contains("fixture-private"));
+
+        let long = "é".repeat(5000);
+        let mut reader = ClaudeTraceReader::default();
+        reader.read(&call("long", "mcp__Docs__lookup"));
+        let bounded = reader.read(&result("long", true, &long)).remove(0);
+        assert!(bounded.error.unwrap().chars().count() <= MAX_ERROR_CHARS + 1);
     }
 
     #[test]

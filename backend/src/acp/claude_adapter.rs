@@ -811,6 +811,55 @@ mod tests {
         )));
     }
 
+    /// KT-1975 — a plugin whose browser would not start said why only in its
+    /// answer; the turn's trace of that call carries it.
+    #[tokio::test]
+    async fn a_failed_plugin_call_reaches_the_turn_with_its_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            r#"
+cat >/dev/null
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-session","model":"claude-opus-5-5","mcp_servers":[{"name":"Playwright","status":"connected"}]}'
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_pw","name":"mcp__Playwright__browser_navigate","input":{"url":"file:///fixture/page.html"}}]}}'
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_pw","is_error":true,"content":[{"type":"text","text":"Error: Browser \"chrome-for-testing\" is not installed. Run `npx @playwright/mcp install-browser chrome-for-testing` to install"}]}]}}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"The browser is missing."}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":3,"output_tokens":5}}'
+"#,
+        );
+        let adapter = std::sync::Arc::new(ClaudeAcpAdapter::new_with_program(
+            fixture.to_string_lossy(),
+            None,
+            false,
+        ));
+        let mut host = AcpHost::new(1, adapter);
+        host.negotiate(init_request(&dir.path().to_string_lossy()))
+            .await
+            .unwrap();
+        let target = host.create_session().await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        host.prompt(&target, "open the page", tx).await.unwrap();
+        let events = drain(rx).await;
+        let failed = events
+            .iter()
+            .find_map(|event| match event {
+                AcpSessionEvent::ToolTrace(trace) if trace.status.as_deref() == Some("failed") => {
+                    Some(trace)
+                }
+                _ => None,
+            })
+            .expect("the failed call's trace");
+        let error = failed.error.as_deref().expect("its diagnostic");
+        assert!(
+            error.contains("Browser \"chrome-for-testing\" is not installed"),
+            "{error}"
+        );
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AcpSessionEvent::TextDelta(text) if text.contains("The browser is missing.")
+        )));
+    }
+
     #[tokio::test]
     async fn prompt_forwards_resolved_effort_to_the_cli() {
         let dir = tempfile::tempdir().unwrap();

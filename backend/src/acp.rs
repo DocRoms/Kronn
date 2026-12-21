@@ -3668,6 +3668,7 @@ mod tests {
                     urls: vec![],
                     duration_ms: None,
                     result_seen: false,
+                    error: None,
                 }),
                 AcpSessionEvent::TextDelta("Bonjour 🦀".into()),
                 AcpSessionEvent::Usage {
@@ -3753,6 +3754,7 @@ mod tests {
                         urls: vec![],
                         duration_ms: None,
                         result_seen: false,
+                        error: None,
                     }),
                 ],
                 "{status}"
@@ -3783,6 +3785,7 @@ mod tests {
                         urls: vec![],
                         duration_ms: None,
                         result_seen: false,
+                        error: None,
                     }),
                 ],
                 "{status} is still the tool call in progress, not its end"
@@ -3813,6 +3816,7 @@ mod tests {
                     urls: vec![],
                     duration_ms: None,
                     result_seen: false,
+                    error: None,
                 }),
             ]
         );

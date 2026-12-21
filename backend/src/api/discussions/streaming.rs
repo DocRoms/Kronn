@@ -1039,8 +1039,13 @@ pub(super) fn lift_acp_tool_calls(
             Some(name) => (&mut *kronn_tool_calls, format!("kronn-internal: {name}")),
             None => (&mut *native_tool_calls, format!("agent-native: {name}")),
         };
+        // KT-1975 — a failed plugin call shows its own diagnostic as its result.
+        let body = match trace.error.as_deref().filter(|_| state == "failed") {
+            Some(error) => format!("[{name}(status={state}; {args}) → {error}]"),
+            None => format!("[{name}(status={state}; {args})]"),
+        };
         bucket.push(ToolTranscript {
-            body: format!("[{name}(status={state}; {args})]"),
+            body,
             duration_ms: trace.duration_ms,
         });
     }
@@ -5744,6 +5749,8 @@ pub(super) async fn make_agent_stream_inner(
                 let mut native_tool_calls: Vec<ToolTranscript> = Vec::new();
                 let mut direct_tool_traces: Vec<String> = Vec::new();
                 let mut tool_timer = crate::agents::tool_trace::ToolCallTimer::default();
+                // One reader for the run: a call's result names it only by id.
+                let mut claude_traces = crate::agents::tool_trace::ClaudeTraceReader::default();
                 let stall_timeout_min = {
                     let cfg = state.config.read().await;
                     if cfg.server.agent_stall_timeout_min > 0 {
@@ -5953,14 +5960,12 @@ pub(super) async fn make_agent_stream_inner(
                                 process.transport.report(report);
                             }
                         }
-                        direct_tool_traces.extend(
-                            crate::agents::tool_trace::from_claude_line(&line)
-                                .into_iter()
-                                .map(|trace| {
-                                    tool_timer
-                                        .marker(trace, run_started_at.elapsed().as_millis() as u64)
-                                }),
-                        );
+                        direct_tool_traces.extend(claude_traces.read(&line).into_iter().map(
+                            |trace| {
+                                tool_timer
+                                    .marker(trace, run_started_at.elapsed().as_millis() as u64)
+                            },
+                        ));
                         // KT-1541 — a task worker's refused tool call is written
                         // into its transcript; no other run's stream is.
                         for tool in runner::claude_permission_denials(&line) {
@@ -8508,6 +8513,32 @@ mod agent_lifecycle_tests {
                 .to_string()
                 .into()],
             "and Kronn's own stays in its bucket, as on the CLI path"
+        );
+    }
+
+    // KT-1975 — the turn shows why a plugin's call failed, as the call's result.
+    #[test]
+    fn a_failed_plugin_call_shows_its_own_diagnostic_in_the_turn() {
+        let mut reader = crate::agents::tool_trace::ClaudeTraceReader::default();
+        let lines = [
+            serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__Chrome_DevTools__new_page","input":{"url":"about:blank"}}]}}),
+            serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Requesting main frame too early!"}]}}),
+        ];
+        let stderr: Vec<String> = lines
+            .iter()
+            .flat_map(|line| reader.read(&line.to_string()))
+            .map(|trace| trace.marker())
+            .collect();
+        let mut kronn = Vec::new();
+        let mut native = Vec::new();
+        lift_acp_tool_calls(&stderr, &mut kronn, &mut native);
+        assert_eq!(
+            native,
+            vec![
+                "[agent-native: mcp__Chrome_DevTools__new_page(status=failed; {\"url\":\"about:blank\"}) → Requesting main frame too early!]"
+                    .to_string()
+                    .into()
+            ]
         );
     }
 
