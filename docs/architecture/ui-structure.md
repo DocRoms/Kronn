@@ -367,7 +367,7 @@ that exits 0 but returns invalid JSON still has a failed run and exit code 0.
 Old records are not backfilled with invented process metadata; timeouts and
 spawn failures have no captured exit code. Signal deaths keep a null code.
 [src: file: backend/src/api/quick_execs.rs:1132-1181#exit_code]
-[src: file: backend/src/models/shared_runs.rs:34-58#exec_details]
+[src: file: backend/src/models/shared_runs.rs:37-61#exec_details]
 [src: file: backend/src/db/sql/187_shared_run_exec_details.sql:1-3#exec_details_json]
 [src: file: frontend/src/components/RunStatusCard.tsx:353-368#execDetails]
 
@@ -480,7 +480,7 @@ saved, the disclosure explicitly says the reason was not recorded.
 `[src: file: frontend/src/components/ToolCallsGroup.tsx:79-126#ToolHistory]`
 `[src: file: backend/src/agents/tool_trace.rs:53-76#ToolCallTimer]`
 `[src: file: backend/src/api/discussions/streaming.rs:7633-7660#saved_tool_call]`
-`[src: file: backend/src/agents/runner.rs:9713-9723#http_tool_duration]`
+`[src: file: backend/src/agents/runner.rs:9786-9796#http_tool_duration]`
 `[src: file: frontend/src/components/ActivityToggle.tsx:6-21#ActivityToggle]`
 `[src: file: frontend/src/components/MessageVariants.tsx:130-185#logsInDetails]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1786-1788#ToolCallsGroup]`
@@ -705,9 +705,9 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:7940-7972#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:9122-9136#list_runs_by_state_visible]`
-`[src: file: backend/src/db/workflows.rs:1854-1890#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:8466-8498#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:9177-9191#list_runs_by_state_visible]`
+`[src: file: backend/src/db/workflows.rs:1855-1891#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).
 

@@ -5,8 +5,8 @@ repository paths. The wizard exposes one path per line in the step's advanced
 settings. An empty or absent list retains the existing launch policy. This is
 an explicit per-step declaration; listing a companion project in documentation
 does not automatically grant access.
-[src: file: backend/src/models/workflows.rs:1322-1326#read_only_repos]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4903-4906#read_only_repos]
+[src: file: backend/src/models/workflows.rs:1338-1342#read_only_repos]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4968-4971#read_only_repos]
 
 ```json
 {
@@ -66,12 +66,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5380-5381#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6261-6264#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5544-5546#launch_policy]
+[src: file: backend/src/agents/runner.rs:5417-5418#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6298-6301#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5581-5583#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3720-3730#apply]
-[src: file: backend/src/agents/runner.rs:16534-16543#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16774-16778#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16604-16613#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16844-16848#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:138-155#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -79,8 +79,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16362-16381#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16546-16560#is_codex]
+[src: file: backend/src/agents/runner.rs:16436-16455#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16616-16630#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -99,7 +99,7 @@ Workflow prompts state that repository paths are locations, not permission
 grants, and list the repositories declared by the current step. This corrects
 the runtime guidance even when companion context mentions other checkouts.
 It does not rewrite separately stored autoCode Quick Prompts or workflows.
-[src: file: backend/src/workflows/steps.rs:288-299#read_only_repos]
+[src: file: backend/src/workflows/steps.rs:433-444#read_only_repos]
 
 I recommend replacing the stored autoCode assertion that the main checkout is
 readable with this wording when that template is available:
@@ -325,7 +325,7 @@ it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/workflows/run_artifacts.rs:202-211#ensure]
-[src: file: backend/src/workflows/steps.rs:244-265#artifacts_read_only_dirs]
+[src: file: backend/src/workflows/steps.rs:394-415#artifacts_read_only_dirs]
 [src: file: backend/src/agents/read_only_repos.rs:3097-3128#resolve_with_dirs]
 
 ```json
@@ -442,7 +442,7 @@ setup output, a `CollectApiData` source and a Quick Exec run keep the
 historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
-[src: file: backend/src/workflows/exec_step.rs:1626-1671#captured_text]
+[src: file: backend/src/workflows/exec_step.rs:1725-1770#captured_text]
 [src: file: backend/src/workflows/exec_step.rs:1745-1762#truncation_marker]
 
 ### Approved repository scripts (KT-918)

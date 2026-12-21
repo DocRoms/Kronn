@@ -967,7 +967,7 @@ the MCP entry's `env_vars`. Kronn writes a narrow `KRONN_*` allowlist into the
 global Codex config and repeats it as a per-run `-c` override, so the dynamic
 discussion/task capability reaches that run immediately without rewriting
 shared config or leaking unrelated host variables.
-`[src: file: backend/src/agents/runner.rs:15330-15380#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2760-2788#KRONN_INTERNAL_CODEX_ENV_VARS]`
+`[src: file: backend/src/agents/runner.rs:15404-15454#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2797-2825#KRONN_INTERNAL_CODEX_ENV_VARS]`
 `[src: file: backend/src/api/discussions/streaming.rs:148-233#cli_task_worker_context]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5960-5992#_spawned_task_worker_context]` `[src: file: backend/scripts/disc-introspection-mcp.py:5990-6003#_spawned_task_worker_mode]`
 
@@ -1347,7 +1347,7 @@ the room transcript. A workflow may therefore inject a launch variable into
 that prompt and also copy it into a note for human traceability: the note's
 channel alone does not establish whether the agent received the same text.
 Inspect the step template and its launch inputs when investigating this case.
-[src: file: backend/src/workflows/steps.rs:267-330#build_step_prompt]
+[src: file: backend/src/workflows/steps.rs:417-480#build_step_prompt]
 [src: file: backend/src/workflows/steps.rs:1367-1372]
 
 Discussion creation currently persists an initial `User`/`main` message even

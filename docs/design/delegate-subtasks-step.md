@@ -15,7 +15,7 @@ only judgement in that loop is reading a delivery against its DoD.
 
 At 0.14.3 no workflow step could delegate: `StepType` had no variant that
 drives a task execution (0.15.0 adds `DelegateSubtasks`).
-`[src: file: backend/src/models/workflows.rs:1651-1654#DelegateSubtasks]`
+`[src: file: backend/src/models/workflows.rs:1683-1686#DelegateSubtasks]`
 
 ## 2. What already exists (and is reused as is)
 
@@ -49,13 +49,13 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   checked out (or by moving the ref when no worktree has it), refusing a dirty
   checkout, and sends a conflict back to the worker.
   `[src: file: backend/src/api/orchestration.rs:5841-6263#run_integration]`
-  `[src: file: backend/src/core/worktree.rs:6441-6463#IntegrationTarget]`
+  `[src: file: backend/src/core/worktree.rs:6457-6479#IntegrationTarget]`
 - **Workflow side.** `on_result` routes on a `[SIGNAL: X]` line among the last
   five of the step output; an Agent step can join a room through `room_id`
   (KT-793); `SubWorkflow` foreach records durable per-item markers.
-  `[src: file: backend/src/workflows/steps.rs:2520-2554#evaluate_conditions]`
-  `[src: file: backend/src/models/workflows.rs:1317-1321#room_id]`
-  `[src: file: backend/src/workflows/sub_workflow_step.rs:1238-1255#record_foreach_done]`
+  `[src: file: backend/src/workflows/steps.rs:2911-2945#evaluate_conditions]`
+  `[src: file: backend/src/models/workflows.rs:1333-1337#room_id]`
+  `[src: file: backend/src/workflows/sub_workflow_step.rs:1236-1253#record_foreach_done]`
 
 So the step does not need a new orchestration engine: it needs a **mechanical
 principal** for a campaign, plus a **reviewer** that is not a long-lived room
@@ -72,7 +72,7 @@ branch. Checked against the code:
   `[src: file: backend/src/models/orchestration.rs:726-733#OrchestrationRun]`
 - Integration targets `run.target_branch`: through the unique worktree that has
   it checked out, or by moving the ref when no worktree has it; the run needs a
-  `project_id`. `[src: file: backend/src/core/worktree.rs:6447-6453#integration_target]`
+  `project_id`. `[src: file: backend/src/core/worktree.rs:6463-6469#integration_target]`
 - Every principal `task_exec_*` route requires the caller to be that
   discussion's principal (`principal_is_authorized`): an active CLI session of
   the discussion, or the room's native agent during its own running turn. The

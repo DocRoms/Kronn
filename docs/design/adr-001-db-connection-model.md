@@ -116,6 +116,6 @@ databases and databases without a WAL reader keep the single-connection
 fallback.
 
 - [src: file: backend/src/db/mod.rs:382-400#with_dedicated_read_conn]
-- [src: file: backend/src/api/workflows.rs:2454-2469#list_with_visibility]
-- [src: file: backend/src/api/workflows.rs:2618-2639#workflow_readiness]
+- [src: file: backend/src/api/workflows.rs:2537-2552#list_with_visibility]
+- [src: file: backend/src/api/workflows.rs:2684-2705#workflow_readiness]
 - [src: file: backend/src/api/workflow_readiness_tests.rs:582-631#workflow_list_releases_the_shared_reader_for_other_screens]

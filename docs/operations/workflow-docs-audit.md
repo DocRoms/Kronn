@@ -2,7 +2,7 @@
 
 Before launching an Agent step, Kronn records content fingerprints of regular
 files in the project's detected documentation directory (`docs/`, `doc/` or
-legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1241-1272#snapshot_docs] [src: file: backend/src/workflows/runner.rs:3186-3213#docs_before] The scope is Git-tracked files and non-ignored untracked files,
+legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1241-1272#snapshot_docs] [src: file: backend/src/workflows/runner.rs:3247-3274#docs_before] The scope is Git-tracked files and non-ignored untracked files,
 enumerated with `git ls-files --cached --others --exclude-standard`; tracked
 files remain included even if an ignore pattern matches them. Non-Git projects
 remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:1165-1239#document_paths]
@@ -78,7 +78,7 @@ shorter than 32 characters and reworded, a part of it without a digit and
 in one case, or in a sensitive file over 4 MiB, which is read by lines only),
 is reported and not blocked. A step
 cancelled or stopped by a guard while it runs is not audited at all
-(KT-1796). [src: file: backend/src/core/docs_write_filter.rs:127-163#possible_secret_lines] [src: file: backend/src/workflows/runner.rs:63-91#possible_secrets_report] [src: file: frontend/src/lib/docsPossibleSecrets.ts:49-54#runPossibleSecrets]
+(KT-1796). [src: file: backend/src/core/docs_write_filter.rs:127-163#possible_secret_lines] [src: file: backend/src/workflows/runner.rs:99-127#possible_secrets_report] [src: file: frontend/src/lib/docsPossibleSecrets.ts:49-54#runPossibleSecrets]
 Unchanged content that was already modified, staged or untracked before the
 step is outside this audit. Changes committed during the step are still checked.
 In a changed document, only the lines the step added are checked: a line the
@@ -109,7 +109,7 @@ the step, clear its condition action and stop normal workflow continuation.
 The persisted step output names the paths and detection reasons without
 copying suspected credentials. Files and index entries remain available for
 inspection. An incomplete snapshot prevents the agent launch; an incomplete
-post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:44-53#fail_document_audit] [src: file: backend/src/workflows/runner.rs:3246-3253#preparation_error] [src: file: backend/src/workflows/runner.rs:3464-3531#audit_docs_writes_asking_upstream]
+post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:80-89#fail_document_audit] [src: file: backend/src/workflows/runner.rs:3288-3295#preparation_error] [src: file: backend/src/workflows/runner.rs:3570-3637#audit_docs_writes_asking_upstream]
 
 Explicit failure compensation and workspace hooks keep their existing
 behavior. This audit is a post-step check, not a sandbox: it cannot undo an
