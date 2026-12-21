@@ -4827,6 +4827,11 @@ fn a_gate_with_one_real_failure_next_to_loopback_refusals_stays_the_workers() {
         "a::remote_name",
         "failed to connect to localhost.example.test",
     )]);
+    // A remote URL whose query only carries `localhost` as a value.
+    let remote_query = kt2251_cargo_test_output(&[(
+        "a::remote_query",
+        "error sending request for url (https://api.example.test/?name=localhost)",
+    )]);
     for output in [
         mixed,
         unexplained,
@@ -4835,6 +4840,7 @@ fn a_gate_with_one_real_failure_next_to_loopback_refusals_stays_the_workers() {
         wide_bind,
         remote_path,
         remote_name,
+        remote_query,
     ] {
         let failure = ValidationFailure {
             command: "cargo test --lib".into(),

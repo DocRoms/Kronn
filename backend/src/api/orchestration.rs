@@ -10763,7 +10763,12 @@ fn make_reported_127(line: &str) -> bool {
 /// socket address's own host, or a bare one, never a part of another name.
 fn names_loopback_host(message: &str) -> bool {
     message
-        .split(|c: char| c.is_whitespace() || "\"'`(){},;=<>".contains(c))
+        .split(|c: char| c.is_whitespace() || "\"'`(){},;<>".contains(c))
+        // A URL stays whole, so a query value is never read as its host.
+        .flat_map(|token| {
+            let url = token.contains("://");
+            token.split(move |c: char| !url && c == '=')
+        })
         .filter_map(host_of)
         .any(|host| {
             host.eq_ignore_ascii_case("localhost")
