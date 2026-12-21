@@ -1039,11 +1039,21 @@ fn shell_reference(value: &str) -> bool {
 }
 
 /// A shell line without its variables (`$TOKEN`, `${token}`), which the shell
-/// expands at run time: only the rest can hold a literal. A variable an
-/// assignment operator follows (`$password = q{…}`, `$token .= "…"`) is the
-/// name of its value: read as `password = …`, its spacing kept. One glued to a
-/// word (`password${ENV}=`, `api-key-$ENV=`) is expanded into it.
+/// expands at run time: only the rest can hold a literal.
 fn without_shell_variables(line: &str) -> String {
+    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)")
+            .expect("a valid pattern")
+    });
+    VARIABLE.replace_all(line, "").into_owned()
+}
+
+/// KT-2126 — the second reading of a shell line or a script, after
+/// [`without_shell_variables`]: a variable an assignment operator follows
+/// (`$password = q{…}`, `$token .= "…"`) is the name of its value, read as
+/// `password = …`, its spacing kept. One glued to a word (`password${ENV}=`,
+/// `api-key-$ENV=`) is expanded into it.
+fn assigned_variables(line: &str) -> String {
     static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(?:([ \t]*)([.?/|&+*%^-]*=[=~]?))?",
@@ -1077,6 +1087,13 @@ fn without_shell_variables(line: &str) -> String {
     }
     out.push_str(&line[at..]);
     out
+}
+
+/// Whether the second reading ([`assigned_variables`]) of `line` flags what
+/// `first`, its reading without variables, left: it only adds to the first.
+fn assigned_suspicious(line: &str, first: &str) -> bool {
+    let second = literal_part(&assigned_variables(line));
+    second != first && suspicious(&second)
 }
 
 /// `-HX-Api-Key: abc`, `-H"Cookie: sid=abc"`: a header attached to `-H`.
@@ -3583,11 +3600,11 @@ impl Scope<'_> {
                 header_secret(header.trim_matches(|c| matches!(c, '"' | '\'')), true)
             });
             // `--token=${TOKEN}`: no literal to read past the name.
-            let shape = match value {
-                Some(value) if !literal_value(value, true) => name.to_owned(),
+            let (shape, whole) = match value {
+                Some(value) if !literal_value(value, true) => (name.to_owned(), false),
                 // r12: an exempted user value is still read for a vendor token.
-                Some(value) if user_exempt => value.to_owned(),
-                _ => literal_part(&without_shell_variables(arg)),
+                Some(value) if user_exempt => (value.to_owned(), false),
+                _ => (literal_part(&without_shell_variables(arg)), true),
             };
             // r14: as on a line, a container option's value may start with `-`.
             let value_word = option_value && container.is_some();
@@ -3610,6 +3627,7 @@ impl Scope<'_> {
                 || suspicious(&shape)
                 || secret_flag_after(arg, programs.clone(), true)
                 || self.keyed_json_secret(arg)
+                || (whole && assigned_suspicious(arg, &shape))
             {
                 self.mask(arg, join(prefix, &index.to_string()));
             }
@@ -3636,9 +3654,11 @@ impl Scope<'_> {
     /// A shell line or a binary: free text, and a literal handed to a secret
     /// option, whatever it looks like.
     fn command(&mut self, field: &str, value: &mut String) {
+        let first = literal_part(&without_shell_variables(value));
         if secret_flag(value, None, true)
-            || suspicious(&literal_part(&without_shell_variables(value)))
+            || suspicious(&first)
             || self.keyed_json_secret(value)
+            || assigned_suspicious(value, &first)
         {
             self.mask(value, field.to_owned());
         }
