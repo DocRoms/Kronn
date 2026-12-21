@@ -2747,7 +2747,14 @@ async fn execute_run_body(
         // KT-2197 — a step that reads a step's shadows reads them settled: a
         // published page never keeps a shadow `running` that has since ended.
         if reads_step_shadows(workflow, step) {
-            if !super::shadow::wait_for_run_shadows_until(&state, &run.id, timeout_deadline).await {
+            let mut in_time =
+                super::shadow::wait_for_run_shadows_until(&state, &run.id, timeout_deadline).await;
+            if in_time {
+                refresh_step_shadows(&state, workflow, run, &mut ctx).await;
+                // The re-read may itself end past the limit.
+                in_time = tokio::time::Instant::now() < timeout_deadline;
+            }
+            if !in_time {
                 let elapsed_secs = timeout_clock.elapsed().as_secs();
                 tracing::warn!(target: "kronn::workflow_guard",
                     run_id = %run.id, kind = "Timeout", step = %step.name,
@@ -2765,7 +2772,6 @@ async fn execute_run_body(
                 stopped_by_guard = true;
                 break;
             }
-            refresh_step_shadows(&state, workflow, run, &mut ctx).await;
         }
 
         // Journal the intent BEFORE invoking a mechanically side-effecting
