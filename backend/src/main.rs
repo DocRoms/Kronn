@@ -587,6 +587,25 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
     // whose final durable reader disappeared during recovery can be purged on
     // this boot instead of remaining visible until the next one. Interrupted
     // runs themselves remain evidence/resumable and are deliberately excluded.
+    // KT-2088 — a Failed run resumable from its failed step keeps its worktree
+    // and what the resume needs for the same lifetime as an Interrupted one;
+    // past it, released here, its worktree goes with the purge below.
+    let resumable_ttl_days = state
+        .config
+        .read()
+        .await
+        .server
+        .interrupted_worktree_ttl_days;
+    let expired =
+        kronn::workflows::failed_resume::expire(&state.db, resumable_ttl_days, chrono::Utc::now())
+            .await;
+    if expired > 0 {
+        tracing::info!(
+            expired,
+            ttl_days = resumable_ttl_days,
+            "Failed runs no longer resumable from their failed step released"
+        );
+    }
     let cleanup_candidates = state
         .db
         .with_conn(kronn::db::workflows::terminal_workspace_cleanup_candidates)

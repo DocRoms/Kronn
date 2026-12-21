@@ -376,6 +376,21 @@ pub enum ApiErrorCode {
     /// environment refusal twice on one candidate waits for its human;
     /// `error_params.key` names the card.
     EnvironmentArbitrationPending,
+    /// KT-2088 — a Failed run resumed from its failed step, refused: a
+    /// sub-workflow child (`error_params.parent_run_id` names the run to
+    /// resume), a batch (`/retry`), a terminal stop, an owner's rejection, a
+    /// compensation that ran, nothing kept to resume, a worktree gone
+    /// (`error_params.path`), a pinned definition gone, or a step that may
+    /// already have had its effect (`error_params.step`, `step_type`).
+    RunResumeChild,
+    RunResumeBatch,
+    RunResumeTerminalStop,
+    RunResumeOwnerStop,
+    RunResumeCompensated,
+    RunResumeNotResumable,
+    RunResumeWorktreeGone,
+    RunResumeDefinitionGone,
+    RunResumeUncertainEffect,
 }
 
 impl ApiErrorCode {
@@ -471,6 +486,15 @@ impl ApiErrorCode {
             ApiErrorCode::ApprovalNeedsEditor => "approval_needs_editor",
             ApiErrorCode::ExecutionEscalated => "execution_escalated",
             ApiErrorCode::EnvironmentArbitrationPending => "environment_arbitration_pending",
+            ApiErrorCode::RunResumeChild => "run_resume_child",
+            ApiErrorCode::RunResumeBatch => "run_resume_batch",
+            ApiErrorCode::RunResumeTerminalStop => "run_resume_terminal_stop",
+            ApiErrorCode::RunResumeOwnerStop => "run_resume_owner_stop",
+            ApiErrorCode::RunResumeCompensated => "run_resume_compensated",
+            ApiErrorCode::RunResumeNotResumable => "run_resume_not_resumable",
+            ApiErrorCode::RunResumeWorktreeGone => "run_resume_worktree_gone",
+            ApiErrorCode::RunResumeDefinitionGone => "run_resume_definition_gone",
+            ApiErrorCode::RunResumeUncertainEffect => "run_resume_uncertain_effect",
         }
     }
 }

@@ -1437,6 +1437,88 @@ pub struct WorkflowWorkspaceCleanupCandidate {
 /// Terminal workflow worktrees left behind by an earlier process are safe to
 /// purge only when no queued/running child retains read ownership. Interrupted
 /// runs are intentionally excluded: they remain manually resumable evidence.
+/// KT-2088 — the run-state key of a Failed run that can resume from its failed
+/// step (`workflows::failed_resume`), until it is resumed or what it kept
+/// expires.
+pub const RESUMABLE_FAILURE_STATE_KEY: &str = "__kronn.resumable_failure";
+
+/// KT-2088 — the resumable Failed runs that finished before `cutoff`. An
+/// unreadable timestamp parses as "now": never old enough.
+pub fn resumable_failures_finished_before(
+    conn: &Connection,
+    cutoff: DateTime<Utc>,
+) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, finished_at FROM workflow_runs
+          WHERE status = 'Failed' AND json_valid(state)
+            AND json_extract(state, '$.\"__kronn.resumable_failure\"') IS NOT NULL",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, finished_at)| {
+            finished_at
+                .as_ref()
+                .is_some_and(|at| parse_dt(at.clone()) < cutoff)
+        })
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// KT-2088 — removes `keys` from the state of a run that is still Failed.
+/// `false` when it is not (resumed meanwhile).
+pub fn remove_failed_run_state_keys(
+    conn: &Connection,
+    run_id: &str,
+    keys: &[&str],
+) -> Result<bool> {
+    let state: Option<Option<String>> = conn
+        .query_row(
+            "SELECT state FROM workflow_runs WHERE id = ?1 AND status = 'Failed'",
+            [run_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(state) = state else {
+        return Ok(false);
+    };
+    let mut state: std::collections::HashMap<String, String> = state
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    for key in keys {
+        state.remove(*key);
+    }
+    let json = if state.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&state)?)
+    };
+    Ok(conn.execute(
+        "UPDATE workflow_runs SET state = ?2 WHERE id = ?1 AND status = 'Failed'",
+        params![run_id, json],
+    )? == 1)
+}
+
+/// KT-2088 — the step results of a run its resume just claimed: the failed
+/// step's result is the placeholder the resume replays.
+pub fn store_claimed_step_results(
+    conn: &Connection,
+    run_id: &str,
+    step_results: &[StepResult],
+) -> Result<()> {
+    conn.execute(
+        "UPDATE workflow_runs SET step_results_json = ?2 WHERE id = ?1 AND status = 'Running'",
+        params![run_id, serde_json::to_string(step_results)?],
+    )?;
+    Ok(())
+}
+
 pub fn terminal_workspace_cleanup_candidates(
     conn: &Connection,
 ) -> Result<Vec<WorkflowWorkspaceCleanupCandidate>> {
@@ -1447,6 +1529,9 @@ pub fn terminal_workspace_cleanup_candidates(
            JOIN projects project ON project.id = COALESCE(run.project_id, workflow.project_id)
           WHERE run.workspace_path IS NOT NULL
             AND run.status IN ('Success', 'Partial', 'Failed', 'Cancelled', 'StoppedByGuard')
+            -- KT-2088: a Failed run resumable from its failed step keeps it.
+            AND NOT (run.status = 'Failed' AND json_valid(run.state)
+                     AND json_extract(run.state, '$.\"__kronn.resumable_failure\"') IS NOT NULL)
             AND NOT EXISTS (
                 SELECT 1
                   FROM workflow_runs child
@@ -2707,8 +2792,12 @@ impl RunProgressSnapshot {
 /// changed hands beneath us" and stop.
 pub fn update_run_progress(conn: &Connection, mut snap: RunProgressSnapshot) -> Result<bool> {
     // KT-2142 — a run that can no longer resume stores bounded outputs; a
-    // paused or interrupted one keeps them whole, its resume replays them.
-    if snap.status.is_terminal() && snap.status != RunStatus::Interrupted {
+    // paused or interrupted one keeps them whole, its resume replays them,
+    // and so does a Failed run resumable from its failed step (KT-2088).
+    if snap.status.is_terminal()
+        && snap.status != RunStatus::Interrupted
+        && !snap.state.contains_key(RESUMABLE_FAILURE_STATE_KEY)
+    {
         crate::models::cap_step_outputs(
             &mut snap.step_results,
             crate::core::disk_usage::step_output_max_bytes(),

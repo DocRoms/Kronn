@@ -1,0 +1,243 @@
+//! KT-2088 — a Failed run resumed from its failed step, in the same run.
+//!
+//! A top-level run that stopped on one of its own steps keeps what a resume
+//! needs (its worktree, artifacts, pinned definition, values and whole step
+//! outputs) for `server.interrupted_worktree_ttl_days`. The resume replays that
+//! step only: the earlier steps' outputs are reused, never recomputed. A
+//! terminal stop (guard, budget, time limit, safety, cancellation), an owner's
+//! rejection at a Gate or a compensation that ran is final.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::models::{ApiErrorCode, RunStatus, StepType, Workflow, WorkflowRun, WorkflowStep};
+
+pub use crate::db::workflows::RESUMABLE_FAILURE_STATE_KEY;
+
+/// What the key holds: the step the resume replays.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResumableFailure {
+    pub version: u8,
+    pub step_name: String,
+    pub step_type: String,
+    pub failed_at: DateTime<Utc>,
+}
+
+/// Why a Failed run does not resume from its failed step: each one a typed code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FailedResumeRefusal {
+    /// A sub-workflow child: its parent run is resumed instead.
+    Child { parent_run_id: String },
+    /// A batch fan-out keeps `/retry`.
+    Batch,
+    /// A guard, budget, time-limit or safety stop, or a cancellation.
+    TerminalStop { reason: String },
+    /// The owner rejected the run at a Gate.
+    OwnerStop,
+    /// Its `on_failure` compensation ran and undid the earlier steps.
+    Compensated,
+    /// It did not stop on a failed step of its own, or what it kept expired.
+    NotResumable,
+    /// Its worktree is gone: resuming would run in the main checkout.
+    WorktreeGone { path: String },
+    /// Its pinned definition is gone: the resume would read the live one.
+    DefinitionGone,
+    /// The failed step may already have had its external effect.
+    UncertainEffect { step: String, step_type: String },
+}
+
+impl FailedResumeRefusal {
+    pub fn code(&self) -> ApiErrorCode {
+        match self {
+            Self::Child { .. } => ApiErrorCode::RunResumeChild,
+            Self::Batch => ApiErrorCode::RunResumeBatch,
+            Self::TerminalStop { .. } => ApiErrorCode::RunResumeTerminalStop,
+            Self::OwnerStop => ApiErrorCode::RunResumeOwnerStop,
+            Self::Compensated => ApiErrorCode::RunResumeCompensated,
+            Self::NotResumable => ApiErrorCode::RunResumeNotResumable,
+            Self::WorktreeGone { .. } => ApiErrorCode::RunResumeWorktreeGone,
+            Self::DefinitionGone => ApiErrorCode::RunResumeDefinitionGone,
+            Self::UncertainEffect { .. } => ApiErrorCode::RunResumeUncertainEffect,
+        }
+    }
+
+    /// The sentence for agents and logs; the interface words the code itself.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Child { parent_run_id } => format!(
+                "this run is a sub-workflow child: resume its parent run {parent_run_id} instead"
+            ),
+            Self::Batch => "a batch fan-out is not resumed: retry it (`/retry`)".into(),
+            Self::TerminalStop { reason } => {
+                format!("the run ended on a terminal stop, which a resume never bypasses: {reason}")
+            }
+            Self::OwnerStop => "the run was rejected at a Gate: that decision is final".into(),
+            Self::Compensated => {
+                "the run's on_failure compensation already ran and undid its earlier steps".into()
+            }
+            Self::NotResumable => "the run did not stop on a failed step of its own, or what a \
+                 resume needs expired (server.interrupted_worktree_ttl_days)"
+                .into(),
+            Self::WorktreeGone { path } => format!(
+                "worktree `{path}` no longer exists: refusing to resume in the main checkout"
+            ),
+            Self::DefinitionGone => "the run's pinned definition is gone: a resume would run \
+                 the current one instead of the one the run started with"
+                .into(),
+            Self::UncertainEffect { step, step_type } => format!(
+                "step '{step}' ({step_type}) may already have had its external effect: confirm \
+                 retry_uncertain_effect to replay it"
+            ),
+        }
+    }
+
+    /// The values the interface's sentence names.
+    pub fn params(&self) -> BTreeMap<String, String> {
+        let mut params = BTreeMap::new();
+        match self {
+            Self::Child { parent_run_id } => {
+                params.insert("parent_run_id".into(), parent_run_id.clone());
+            }
+            Self::WorktreeGone { path } => {
+                params.insert("path".into(), path.clone());
+            }
+            Self::UncertainEffect { step, step_type } => {
+                params.insert("step".into(), step.clone());
+                params.insert("step_type".into(), step_type.clone());
+            }
+            _ => {}
+        }
+        params
+    }
+}
+
+/// The step a Failed run stopped on when it is a step of its own that failed:
+/// its last result, Failed, no rollback, naming a step of `workflow`.
+fn failed_step<'a>(workflow: &'a Workflow, run: &WorkflowRun) -> Option<(usize, &'a WorkflowStep)> {
+    let last = run.step_results.last()?;
+    if last.status != RunStatus::Failed || last.is_rollback {
+        return None;
+    }
+    workflow
+        .steps
+        .iter()
+        .enumerate()
+        .find(|(_, step)| step.name == last.step_name)
+}
+
+/// Why `run` may not resume from its failed step, judged on the run and its
+/// pinned `workflow` alone (without it, what needs the steps is not judged);
+/// `None` when it may.
+pub fn refusal(workflow: Option<&Workflow>, run: &WorkflowRun) -> Option<FailedResumeRefusal> {
+    if run.run_type == "subworkflow" || run.parent_run_id.is_some() {
+        return Some(FailedResumeRefusal::Child {
+            parent_run_id: run.parent_run_id.clone().unwrap_or_default(),
+        });
+    }
+    if run.run_type == "batch" {
+        return Some(FailedResumeRefusal::Batch);
+    }
+    if let Some(reason) = super::safety::run_terminal_stop(run) {
+        return Some(FailedResumeRefusal::TerminalStop { reason });
+    }
+    if matches!(run.status, RunStatus::Cancelled | RunStatus::StoppedByGuard) {
+        return Some(FailedResumeRefusal::TerminalStop {
+            reason: format!("the run is {:?}", run.status),
+        });
+    }
+    if run.step_results.iter().any(|result| result.is_rollback) {
+        return Some(FailedResumeRefusal::Compensated);
+    }
+    let workflow = workflow?;
+    match failed_step(workflow, run) {
+        Some((_, step)) if matches!(step.step_type, StepType::Gate) => {
+            Some(FailedResumeRefusal::OwnerStop)
+        }
+        Some(_) => None,
+        None => Some(FailedResumeRefusal::NotResumable),
+    }
+}
+
+/// At the end of a run, before its terminal write: a Failed top-level run that
+/// stopped on one of its own steps is marked resumable from it, and its failed
+/// step's possible external effect is recorded as the Interrupted resume reads
+/// it. Returns whether it is resumable: what it keeps is not cleaned up then.
+pub fn mark(workflow: &Workflow, run: &mut WorkflowRun, inherited_workspace: bool) -> bool {
+    run.state.remove(RESUMABLE_FAILURE_STATE_KEY);
+    if run.status != RunStatus::Failed
+        || inherited_workspace
+        || refusal(Some(workflow), run).is_some()
+    {
+        return false;
+    }
+    let Some((index, step)) = failed_step(workflow, run) else {
+        return false;
+    };
+    let marker = ResumableFailure {
+        version: 1,
+        step_name: step.name.clone(),
+        step_type: format!("{:?}", step.step_type),
+        failed_at: Utc::now(),
+    };
+    let Ok(json) = serde_json::to_string(&marker) else {
+        return false;
+    };
+    let step = step.clone();
+    if super::runner::record_side_effect_intent(run, &step, index).is_err() {
+        return false;
+    }
+    run.state
+        .insert(RESUMABLE_FAILURE_STATE_KEY.to_string(), json);
+    true
+}
+
+/// Whether `run` is a Failed run still resumable from its failed step.
+pub fn is_resumable(run: &WorkflowRun) -> bool {
+    run.status == RunStatus::Failed && run.state.contains_key(RESUMABLE_FAILURE_STATE_KEY)
+}
+
+/// KT-2088 — at boot: resumable Failed runs that finished more than `ttl_days`
+/// ago give up what they kept for the resume (the mark, the pinned definition,
+/// the value snapshots, the artifacts); the terminal-run purge that follows
+/// takes their worktree. `0` keeps them. Returns how many were released.
+pub async fn expire(db: &crate::db::Database, ttl_days: u32, now: DateTime<Utc>) -> usize {
+    if ttl_days == 0 {
+        return 0;
+    }
+    let cutoff = now - chrono::Duration::days(i64::from(ttl_days));
+    let released = db
+        .with_conn(move |conn| {
+            let ids = crate::db::workflows::resumable_failures_finished_before(conn, cutoff)?;
+            let mut released = Vec::new();
+            for id in ids {
+                let keys = [
+                    RESUMABLE_FAILURE_STATE_KEY,
+                    super::runner::UNCERTAIN_SIDE_EFFECT_STATE_KEY,
+                ];
+                if !crate::db::workflows::remove_failed_run_state_keys(conn, &id, &keys)? {
+                    continue;
+                }
+                super::run_pins::purge(conn, &id)?;
+                crate::db::execution_variable_snapshots::purge_run_lifetime_snapshot(
+                    conn, "workflow", &id, now,
+                )?;
+                released.push(id);
+            }
+            Ok(released)
+        })
+        .await;
+    match released {
+        Ok(ids) => {
+            for id in &ids {
+                super::run_artifacts::remove(id);
+            }
+            ids.len()
+        }
+        Err(error) => {
+            tracing::warn!("resumable failed runs not expired: {error}");
+            0
+        }
+    }
+}

@@ -1203,19 +1203,23 @@ pub async fn execute_run_with_notify_policy(
     ))
     .await;
     // KT-910 — the artifacts directory goes with the run once it can no
-    // longer execute; a paused or interrupted run keeps it.
-    if !matches!(
-        run.status,
-        RunStatus::Pending
-            | RunStatus::Running
-            | RunStatus::WaitingApproval
-            | RunStatus::WaitingQuota
-            | RunStatus::Interrupted
-    ) || (result.is_err()
+    // longer execute; a paused or interrupted run keeps it, and so does a
+    // Failed run resumable from its failed step (KT-2088).
+    let resumable = super::failed_resume::is_resumable(run);
+    if !resumable
         && !matches!(
             run.status,
-            RunStatus::WaitingApproval | RunStatus::WaitingQuota
-        ))
+            RunStatus::Pending
+                | RunStatus::Running
+                | RunStatus::WaitingApproval
+                | RunStatus::WaitingQuota
+                | RunStatus::Interrupted
+        )
+        || (result.is_err()
+            && !matches!(
+                run.status,
+                RunStatus::WaitingApproval | RunStatus::WaitingQuota
+            ))
     {
         super::run_artifacts::remove(&run.id);
     }
@@ -4724,10 +4728,13 @@ async fn execute_run_body(
         }
         run.finished_at = Some(Utc::now());
     }
+    // KT-2088 — a run that stopped on a failed step of its own keeps what a
+    // resume from that step needs: worktree, artifacts, pins and values.
+    let resumable = !paused && super::failed_resume::mark(workflow, run, is_inherited_workspace);
 
     timeout_clock.store(run);
     let snap = crate::db::workflows::RunProgressSnapshot::from_run(run);
-    let terminal_snapshot_run_id = (!paused).then(|| run.id.clone());
+    let terminal_snapshot_run_id = (!paused && !resumable).then(|| run.id.clone());
     let db5 = db.clone();
     db5.with_conn(move |conn| {
         let updated = crate::db::workflows::update_run_progress(conn, snap)?;
@@ -4792,7 +4799,7 @@ async fn execute_run_body(
     } else {
         0
     };
-    if !paused && !is_inherited_workspace && active_child_dispatches == 0 {
+    if !paused && !resumable && !is_inherited_workspace && active_child_dispatches == 0 {
         if let Some(ws) = workspace {
             // KT-1806 — a success keeps uncommitted work too: a step's output
             // can be files that no later step committed.
@@ -5298,8 +5305,22 @@ pub async fn try_claim_interrupted_run_row_opened(
     deadline: Option<chrono::DateTime<Utc>>,
     opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Result<std::result::Result<(), String>> {
+    try_claim_paused_run_row(state, run, deadline, opener, false).await
+}
+
+/// [`try_claim_interrupted_run_row_opened`], which also takes a Failed run
+/// when `failed_step_resume` says the caller checked it (KT-2088).
+async fn try_claim_paused_run_row(
+    state: &AppState,
+    run: &mut WorkflowRun,
+    deadline: Option<chrono::DateTime<Utc>>,
+    opener: Option<crate::db::trust::TrustOrigin>,
+    failed_step_resume: bool,
+) -> Result<std::result::Result<(), String>> {
     use anyhow::anyhow;
-    if !matches!(run.status, RunStatus::Interrupted | RunStatus::WaitingQuota) {
+    let resumable = matches!(run.status, RunStatus::Interrupted | RunStatus::WaitingQuota)
+        || (failed_step_resume && run.status == RunStatus::Failed);
+    if !resumable {
         return Err(anyhow!(
             "Run {} is {:?} — only Interrupted or quota-waiting runs can be resumed",
             run.id,
@@ -5352,6 +5373,14 @@ pub async fn try_claim_interrupted_run_row_opened(
                 &candidate.state,
                 candidate.concurrency_key.as_deref(),
             )?;
+            // KT-2088 — the failed step's result is the placeholder the resume replays.
+            if claimed && from_status == RunStatus::Failed {
+                crate::db::workflows::store_claimed_step_results(
+                    conn,
+                    &candidate.id,
+                    &candidate.step_results,
+                )?;
+            }
             if let (true, Some(opener)) = (claimed, &opener) {
                 crate::db::trust::record_opener(
                     conn,
@@ -5412,6 +5441,92 @@ pub async fn claim_interrupted_run_opened(
     try_claim_interrupted_run_row_opened(state, run, None, opener)
         .await?
         .map_err(|reason| anyhow::anyhow!("Run {id} cannot resume: {reason}"))
+}
+
+/// KT-2088 — why a Failed run is not claimed for a resume from its failed step.
+#[derive(Debug)]
+pub enum FailedResumeError {
+    /// A typed refusal the caller words.
+    Refused(super::failed_resume::FailedResumeRefusal),
+    /// The claim itself failed (lost to another caller, the concurrency limit,
+    /// a read error).
+    Failed(anyhow::Error),
+}
+
+/// KT-2088 — validates and atomically claims a Failed run (`Failed → Running`)
+/// for a resume from its failed step, with the checks only a failure has, then
+/// those of [`check_resume_preconditions`]: the failed step's possible external
+/// effect asks `retry_uncertain_effect`, as an Interrupted one does. Its result
+/// becomes the placeholder [`resume_interrupted_run`] replays; the earlier
+/// results are kept and replayed into the context. One of two callers wins.
+pub async fn claim_failed_run_opened(
+    state: &AppState,
+    run: &mut WorkflowRun,
+    retry_uncertain_effect: bool,
+    opener: Option<crate::db::trust::TrustOrigin>,
+) -> std::result::Result<(), FailedResumeError> {
+    use super::failed_resume::{self, FailedResumeRefusal as Refusal};
+    let refused = |refusal: Refusal| -> std::result::Result<(), FailedResumeError> {
+        Err(FailedResumeError::Refused(refusal))
+    };
+    if run.run_type == "subworkflow" || run.parent_run_id.is_some() {
+        return refused(Refusal::Child {
+            parent_run_id: run.parent_run_id.clone().unwrap_or_default(),
+        });
+    }
+    if run.run_type == "batch" {
+        return refused(Refusal::Batch);
+    }
+    let id = run.id.clone();
+    let pinned = state
+        .db
+        .with_read_conn(move |conn| super::run_pins::pinned_workflow(conn, &id))
+        .await
+        .map_err(FailedResumeError::Failed)?;
+    if let Some(refusal) = failed_resume::refusal(pinned.as_ref(), run) {
+        return refused(refusal);
+    }
+    // An isolated run's outputs are never trimmed; a run in the main checkout's
+    // may be, and a resume never replays outputs run retention removed.
+    let trimmed = run
+        .step_results
+        .iter()
+        .any(|result| result.output == crate::db::run_retention::REMOVED_OUTPUT);
+    if !failed_resume::is_resumable(run) || trimmed {
+        return refused(Refusal::NotResumable);
+    }
+    if pinned.is_none() {
+        return refused(Refusal::DefinitionGone);
+    }
+    if let Some(path) = run
+        .workspace_path
+        .as_deref()
+        .filter(|path| !std::path::Path::new(path).exists())
+    {
+        return refused(Refusal::WorktreeGone {
+            path: path.to_string(),
+        });
+    }
+    if !retry_uncertain_effect {
+        if let Some(intent) = uncertain_side_effect_intent(run) {
+            return refused(Refusal::UncertainEffect {
+                step: intent.step_name,
+                step_type: intent.step_type,
+            });
+        }
+    }
+    check_resume_preconditions(run, retry_uncertain_effect).map_err(FailedResumeError::Failed)?;
+    run.state.remove(failed_resume::RESUMABLE_FAILURE_STATE_KEY);
+    if let Some(failed) = run.step_results.last_mut() {
+        failed.status = RunStatus::Pending;
+    }
+    let id = run.id.clone();
+    try_claim_paused_run_row(state, run, None, opener, true)
+        .await
+        .map_err(FailedResumeError::Failed)?
+        .map_err(|reason| {
+            FailedResumeError::Failed(anyhow::anyhow!("Run {id} cannot resume: {reason}"))
+        })
 }
 
 /// The refusals every top-level resume applies, manual or after a quota reset
