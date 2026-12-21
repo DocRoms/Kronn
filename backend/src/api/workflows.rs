@@ -7523,9 +7523,9 @@ async fn import_workflow_written(
                 if let Err(error) = crate::core::export_report::replace_pasted_ids(step, &by_name) {
                     return Json(ApiResponse::err(error.to_string()));
                 }
-                let mut named = std::collections::BTreeSet::new();
-                crate::core::skill_bundle::ids_named_in_step(step, &mut named);
-                ambiguous_names.extend(named.into_iter().filter(|id| binding_ids.ambiguous(id)));
+                ambiguous_names.extend(crate::core::export_report::pasted_ids_where(step, &|id| {
+                    binding_ids.ambiguous(id)
+                }));
             }
             crate::core::skill_bundle::remap_ids(&mut step.skill_ids, &skill_ids);
             binding_ids.remap(&mut step.profile_ids, &mut step.directive_ids);
@@ -7548,6 +7548,10 @@ async fn import_workflow_written(
                 &mut qp.prompt_template,
                 &by_name,
             );
+            ambiguous_names.extend(crate::core::export_report::pasted_ids_in_text_where(
+                &qp.prompt_template,
+                &|id| binding_ids.ambiguous(id),
+            ));
         }
         crate::core::skill_bundle::remap_ids(&mut qp.skill_ids, &skill_ids);
         binding_ids.remap(&mut qp.profile_ids, &mut qp.directive_ids);

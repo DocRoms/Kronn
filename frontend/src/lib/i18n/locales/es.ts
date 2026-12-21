@@ -256,6 +256,7 @@ const es: TranslationDict = {
   "pages.import.warning.skill": "Skill ausente: {0}",
   "pages.import.warning.profile": "Perfil ausente: {0}",
   "pages.import.warning.directive": "Directiva ausente: {0}",
+  "pages.import.warning.ambiguous_binding_id": "Un texto de paso cita `{0}`, que una directiva y un perfil recibieron por separado: edítalo con el id que quieres",
   "pages.import.warning.model_connection": "Conexión de modelo ausente: {0}",
   "pages.import.warning.plugin_connection": "Conexión de plugin ausente: {0}",
   "disc.docArtifactCreate": "Crear un Artifact",

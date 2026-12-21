@@ -1061,6 +1061,12 @@ mod tests {
         assert_eq!(new_profile, "custom-tone");
         assert!(ids.ambiguous("custom-tone"));
         assert_eq!(ids.named_target("custom-tone"), None);
+        // A Quick Prompt's template reports it too; the typed lists do not.
+        let in_template = crate::core::export_report::pasted_ids_in_text_where(
+            "Act as custom-tone, not custom-tone-extra.",
+            &|id| ids.ambiguous(id),
+        );
+        assert_eq!(in_template, ["custom-tone"]);
 
         // A directive alone: the script follows it, a longer id stays.
         let alone = BindingIds {

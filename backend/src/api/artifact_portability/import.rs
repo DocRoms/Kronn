@@ -502,6 +502,37 @@ fn keep_pasted(_: &str) -> Option<String> {
     None
 }
 
+/// The ids a remapped workflow's steps or Quick Prompt's template name in
+/// their texts that a directive and a profile of the file received apart.
+fn ambiguous_in_value(
+    kind: ResourceKind,
+    value: &Value,
+    bindings: &crate::core::binding_bundle::BindingIds,
+) -> Vec<String> {
+    let ambiguous = |id: &str| bindings.ambiguous(id);
+    match kind {
+        ResourceKind::Workflow => serde_json::from_value::<Workflow>(value.clone())
+            .map(|workflow| {
+                workflow
+                    .steps
+                    .iter()
+                    .chain(&workflow.on_failure)
+                    .flat_map(|step| crate::core::export_report::pasted_ids_where(step, &ambiguous))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        ResourceKind::QuickPrompt => serde_json::from_value::<QuickPrompt>(value.clone())
+            .map(|prompt| {
+                crate::core::export_report::pasted_ids_in_text_where(
+                    &prompt.prompt_template,
+                    &ambiguous,
+                )
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 /// [`remap_value`], with how many ids of bundled objects pasted in a step's
 /// text or a Quick Prompt's template it rewrote as `pasted` says (KT-2206).
 fn remap_value_counted(
@@ -1073,16 +1104,24 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     let index = remap_index(&map);
     let pasted = |id: &str| index.get(id).cloned();
     let mut pasted_ids_replaced = 0;
+    // KT-1843 — an id a text names that a directive and a profile of the file
+    // received apart cannot be rewritten: the import says which to fix.
+    let mut ambiguous_names = BTreeSet::new();
     for item in &planned {
         if item.entry.disposition == ArtifactImportDisposition::Create {
-            pasted_ids_replaced += remap_value_counted(
+            let (value, count) = remap_value_counted(
                 &item.source,
                 &map,
                 &skill_remap,
                 request.project_id.as_deref(),
                 &pasted,
-            )?
-            .1;
+            )?;
+            pasted_ids_replaced += count;
+            ambiguous_names.extend(ambiguous_in_value(
+                item.source.kind,
+                &value,
+                &skill_remap.bindings,
+            ));
         }
     }
     pasted_ids_replaced += crate::core::export_report::replace_pasted_ids_in_files(
@@ -1146,12 +1185,16 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             taken.insert(item.entry.name.clone());
         }
     }
-    let warnings = execution_requirements(
+    let mut warnings = execution_requirements(
         conn,
         &planned,
         &bundled_skill_ids,
         request.project_id.as_deref(),
     )?;
+    warnings.extend(ambiguous_names.into_iter().map(|id| ArtifactImportWarning {
+        kind: "ambiguous_binding_id".into(),
+        id,
+    }));
     let connections = created_connection_needs(
         conn,
         &planned,
@@ -1948,6 +1991,46 @@ mod tests {
         let body: Value = serde_json::from_str(&actions[0].1).unwrap();
         assert_eq!(body["values"][0]["value"], "<b>old</b>");
         assert!(!actions[0].1.contains('<'));
+    }
+
+    /// KT-1843 — an id a text names that a directive and a profile of the file
+    /// received apart is reported, in a workflow's steps and in a Quick Prompt's
+    /// template; the typed lists and an id with one meaning are not.
+    #[test]
+    fn an_id_a_text_names_that_two_kinds_took_apart_is_reported() {
+        let bindings = crate::core::binding_bundle::BindingIds {
+            directives: HashMap::from([
+                ("custom-tone".to_string(), "custom-tone-2".to_string()),
+                ("custom-only".to_string(), "custom-only-2".to_string()),
+            ]),
+            profiles: HashMap::from([("custom-tone".to_string(), "custom-tone".to_string())]),
+        };
+        let workflow = json!({
+            "id": "wf-1", "name": "Review", "project_id": null,
+            "trigger": {"type": "Manual"}, "actions": [],
+            "safety": {"sandbox": false, "require_approval": false},
+            "enabled": true,
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+            "steps": [{"name": "s", "exec_command": "python3",
+                       "exec_args": ["-c", "D = ['custom-tone', 'custom-only']"],
+                       "directive_ids": ["custom-tone"]}],
+            "on_failure": [],
+        });
+        assert_eq!(
+            ambiguous_in_value(ResourceKind::Workflow, &workflow, &bindings),
+            ["custom-tone"]
+        );
+        let prompt = json!({
+            "id": "qp-1", "name": "Daily", "icon": "x",
+            "prompt_template": "Use custom-tone and custom-only.",
+            "variables": [], "agent": "ClaudeCode", "project_id": null,
+            "directive_ids": ["custom-tone"],
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        });
+        assert_eq!(
+            ambiguous_in_value(ResourceKind::QuickPrompt, &prompt, &bindings),
+            ["custom-tone"]
+        );
     }
 
     #[test]

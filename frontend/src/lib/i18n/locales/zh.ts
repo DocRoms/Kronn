@@ -258,6 +258,7 @@ const zh: TranslationDict = {
   "pages.import.warning.skill": "缺少 Skill：{0}",
   "pages.import.warning.profile": "缺少配置角色：{0}",
   "pages.import.warning.directive": "缺少指令：{0}",
+  "pages.import.warning.ambiguous_binding_id": "某个步骤的文本引用了 `{0}`，指令和配置文件分别获得了不同的 ID：请改成你想要的 ID",
   "pages.import.warning.model_connection": "缺少模型连接：{0}",
   "pages.import.warning.plugin_connection": "缺少插件连接：{0}",
   "disc.docArtifactCreate": "创建 Artifact",
