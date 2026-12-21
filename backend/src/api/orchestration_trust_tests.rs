@@ -567,3 +567,21 @@ async fn the_setting_or_a_human_s_docker_reopens_it_to_a_level_s_validations() {
         assert!(cause.is_none_or(|cause| cause.fix != DOCKER_HELD_FIX));
     }
 }
+
+/// KT-2251 review — a URL keeps its own host: a query value naming
+/// `localhost` is not the host the connection went to.
+#[test]
+fn a_url_query_value_is_never_read_as_its_loopback_host() {
+    for remote in [
+        "error sending request for url (https://api.example.test/?name=localhost)",
+        "error sending request for url (https://api.example.test/?a=1&host=127.0.0.1)",
+    ] {
+        assert!(!names_loopback_host(remote), "{remote}");
+    }
+    for local in [
+        "error sending request for url (http://localhost:8080/?name=x)",
+        "tcp connect error: addr=127.0.0.1:5432",
+    ] {
+        assert!(names_loopback_host(local), "{local}");
+    }
+}
