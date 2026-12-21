@@ -43,8 +43,10 @@ Release notes for 0.9.3 and earlier are available in the
   `POST /api/workflow-runs/:id/resume`. Only that step runs again: the earlier
   outputs are reused. The run keeps its worktree, artifacts, definition and
   outputs for `server.interrupted_worktree_ttl_days`, safe from run retention.
-  A step with an external effect asks for a confirmation bound to the failure
-  the caller read. A guard, budget, time-limit or safety stop, a cancellation,
+  A step with an external effect is replayed only once a human confirms it,
+  bound to the failure read; an agent's resume never carries that consent
+  (`run_resume_human_confirmation_required`), for a failed or an interrupted
+  run. A guard, budget, time-limit or safety stop, a cancellation,
   an owner's rejection or a compensation stays final, each with its own code
   (KT-2088).
 
@@ -60,7 +62,8 @@ Release notes for 0.9.3 and earlier are available in the
   `retry_uncertain_effect` and, to confirm a failed run's external effect,
   `failure_occurrence`, the occurrence of the failure the caller read: a
   missing one answers `run_resume_occurrence_required`, a superseded one
-  `run_resume_stale` (KT-2088).
+  `run_resume_stale`; from an agent, `retry_uncertain_effect` is refused, and
+  the `workflow_resume_run` tool no longer takes it (KT-2088).
 - Model tiers: the middle tier is named « Normal » (Éco / Normal / Avancé), so
   it no longer reads like the « Standard » access level shown beside it
   (KT-2543).
