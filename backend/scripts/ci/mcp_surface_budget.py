@@ -208,7 +208,10 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # KT-2563: `disc_meta` names `open_addressed`, paid for by the `disc_get_message`
 # argument descriptions its own description already carries: ceiling lowered by
 # 93 B (83_910 -> 83_817).
-CATALOGUE_MAX_BYTES = 83_817
+# KT-2088: `workflow_resume_run` resumes a Failed run from its failed step and
+# takes `retry_uncertain_effect`; its refusals moved to its manual: ceiling
+# lowered by 78 B (83_817 -> 83_739).
+CATALOGUE_MAX_BYTES = 83_739
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is

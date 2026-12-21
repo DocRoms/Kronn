@@ -1496,17 +1496,16 @@ TOOLS = [
     {
         "name": "workflow_resume_run",
         "description": (
-            "Resume an INTERRUPTED run (backend restart/crash killed it "
-            "mid-flight). Continues from the step after the last completed "
-            "one, re-attached to the preserved worktree; a foreach step "
-            "re-runs only the items not yet done. Refused when the run is "
-            "not Interrupted, is a sub-workflow child (resume the parent) "
-            "or a batch, or when its worktree is gone."
+            "Resume an INTERRUPTED run from the step after the last completed one, "
+            "or a FAILED one from its failed step; earlier steps are reused, "
+            "never rerun, in the kept worktree. "
+            "See tool_manual({tool: \"workflow_resume_run\"})."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "run_id": {"type": "string"},
+                "retry_uncertain_effect": {"type": "boolean"},
             },
             "required": ["run_id"],
         },
@@ -8787,10 +8786,13 @@ def call_workflow_resume_run(args):
     rid = args.get("run_id")
     if not rid:
         raise RuntimeError("workflow_resume_run: missing required 'run_id'")
-    # Send an explicit empty object for older Kronn backends whose
+    # Send an explicit object for older Kronn backends whose
     # Option<Json<T>> extractor rejects an empty JSON body. Current backends
     # accept both forms, so this remains backward-compatible.
-    return _unwrap(_http("POST", f"/api/workflow-runs/{rid}/resume", {}))
+    body = {}
+    if args.get("retry_uncertain_effect") is True:
+        body["retry_uncertain_effect"] = True
+    return _unwrap(_http("POST", f"/api/workflow-runs/{rid}/resume", body))
 
 
 def call_workflow_update(args):
@@ -10630,6 +10632,30 @@ TOOL_MANUALS = {
         "environment_arbitration_pending` (`error_params.key` names the card) until it is "
         "answered. « Environment repaired: relaunch » reruns the validations on the same "
         "candidate, and the integration lands if they pass."
+    ),
+    "workflow_resume_run": (
+        "**Interrupted run** (a backend restart or crash killed it mid-flight): it continues "
+        "from the step after the last completed one, re-attached to its preserved worktree; a "
+        "foreach step reruns only the items not done yet.\n\n"
+        "**Failed run** (KT-2088): a top-level run that stopped on a failed step of its own "
+        "resumes from that step, in the same run. The earlier steps' outputs, the values the "
+        "run started with and its pinned definition are reused: an edit of the workflow since "
+        "is not picked up. It keeps its worktree, artifacts, pins and values for "
+        "`server.interrupted_worktree_ttl_days` (7 days by default), then only a new run is "
+        "possible. Refused, each with its `error_code`: a sub-workflow child "
+        "(`run_resume_child`, `error_params.parent_run_id` names the run to resume), a batch "
+        "(`run_resume_batch`: retry it), a guard, budget, time-limit or safety stop or a "
+        "cancellation (`run_resume_terminal_stop`), a rejection at a Gate "
+        "(`run_resume_owner_stop`), an `on_failure` compensation that ran "
+        "(`run_resume_compensated`), nothing kept to resume (`run_resume_not_resumable`), a "
+        "worktree gone (`run_resume_worktree_gone`), a pinned definition gone "
+        "(`run_resume_definition_gone`).\n\n"
+        "**A step that may already have had its effect** (an Exec, ApiCall, Notify, "
+        "publication, a TaskBoard add…) is replayed only with `retry_uncertain_effect: true`: "
+        "without it the answer is `run_resume_uncertain_effect` (Failed run) or a refusal "
+        "naming the step (Interrupted run). Ask the human before confirming: the effect "
+        "may happen twice. Validations and approvals still apply to the replayed step. One "
+        "of two concurrent resumes wins."
     ),
     "task_exec_reassign": (
         "Principal-only, and ONE change per call: pass a `worker`, `validations` or "
