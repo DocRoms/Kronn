@@ -2038,7 +2038,7 @@ async fn uncertain_api_notify_and_exec_steps_refuse_automatic_resume() {
         run.status = RunStatus::Running;
         insert_wf_and_run(&state, &workflow, &run).await;
 
-        assert!(record_side_effect_intent(&mut run, &step, 0).unwrap());
+        assert!(record_side_effect_intent(&mut run, &step, 0, false).unwrap());
         let snapshot = crate::db::workflows::RunProgressSnapshot::from_run(&run);
         let interrupted_id = run_id.clone();
         state
@@ -2095,7 +2095,7 @@ async fn explicit_uncertain_retry_is_still_claimed_exactly_once() {
     workflow.steps = vec![step.clone()];
     let mut run = pending_run("run-uncertain-retry", &workflow.id);
     run.status = RunStatus::Interrupted;
-    assert!(record_side_effect_intent(&mut run, &step, 0).unwrap());
+    assert!(record_side_effect_intent(&mut run, &step, 0, false).unwrap());
     insert_wf_and_run(&state, &workflow, &run).await;
 
     let mut first = run.clone();
@@ -4882,6 +4882,8 @@ async fn the_step_editor_reads_each_file_state() {
 
 #[path = "runner/tests/approval_denial_runs.rs"]
 mod approval_denial_runs;
+#[path = "runner/tests/descendant_effect_resume_runs.rs"]
+mod descendant_effect_resume_runs;
 #[path = "runner/tests/gate_guard_runs.rs"]
 mod gate_guard_runs;
 #[path = "runner/tests/http_step_preflight_runs.rs"]
@@ -5744,7 +5746,10 @@ async fn a_failed_agent_step_marked_external_effect_needs_a_confirmation() {
     failed.status = RunStatus::Failed;
     run.step_results.push(failed);
     assert!(crate::workflows::failed_resume::mark(
-        &workflow, &mut run, false
+        &workflow,
+        &mut run,
+        false,
+        &Default::default()
     ));
     insert_wf_and_run(&state, &workflow, &run).await;
     let (pinned, snapshot) = (workflow.clone(), run.clone());
@@ -5859,10 +5864,10 @@ async fn an_agent_never_confirms_an_interrupted_uncertain_effect() {
 fn a_step_marked_external_effect_leaves_its_intent_before_it_runs() {
     let mut run = pending_run("run-kt2088-intent", "wf-kt2088-intent");
     let mut step = fake_step("post");
-    assert!(!record_side_effect_intent(&mut run, &step, 0).unwrap());
+    assert!(!record_side_effect_intent(&mut run, &step, 0, false).unwrap());
     assert!(!run.state.contains_key(UNCERTAIN_SIDE_EFFECT_STATE_KEY));
     step.external_effect = true;
-    assert!(record_side_effect_intent(&mut run, &step, 0).unwrap());
+    assert!(record_side_effect_intent(&mut run, &step, 0, false).unwrap());
     let intent = run
         .state
         .get(UNCERTAIN_SIDE_EFFECT_STATE_KEY)

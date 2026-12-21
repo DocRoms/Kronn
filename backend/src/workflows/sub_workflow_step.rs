@@ -825,6 +825,69 @@ fn ended_while_waiting(child_name: &str, status: &RunStatus) -> String {
     }
 }
 
+/// KT-2088 — why replaying the SubWorkflow `step` of `run_id` may replay an
+/// external effect: a step of a workflow it reaches, at any depth, through the
+/// definitions the run loads (`run_pins::sub_workflow_for`, as its execution
+/// does), `on_failure` included. A workflow that cannot be loaded counts as
+/// one: only a complete walk proves there is none. `None` for any other step.
+pub fn reachable_effect(
+    conn: &rusqlite::Connection,
+    run_id: &str,
+    step: &WorkflowStep,
+) -> anyhow::Result<Option<String>> {
+    if step.step_type != crate::models::StepType::SubWorkflow {
+        return Ok(None);
+    }
+    let target = |step: &WorkflowStep| {
+        step.sub_workflow_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(String::from)
+    };
+    let Some(first) = target(step) else {
+        return Ok(Some(format!("step `{}` names no sub-workflow", step.name)));
+    };
+    let mut visited = std::collections::HashSet::new();
+    let mut pending = vec![first];
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id.clone()) {
+            continue;
+        }
+        let workflow = match crate::workflows::run_pins::sub_workflow_for(conn, run_id, &id)? {
+            Ok(Some(workflow)) => workflow,
+            Ok(None) => return Ok(Some(format!("sub-workflow `{id}` not found"))),
+            Err(reason) => return Ok(Some(reason)),
+        };
+        for reached in workflow.steps.iter().chain(workflow.on_failure.iter()) {
+            if let Some(step_type) = super::runner::uncertain_side_effect_type(&reached.step_type) {
+                return Ok(Some(format!(
+                    "`{}` › `{}` ({step_type})",
+                    workflow.name, reached.name
+                )));
+            }
+            if reached.external_effect {
+                return Ok(Some(format!(
+                    "`{}` › `{}` (external_effect)",
+                    workflow.name, reached.name
+                )));
+            }
+            if reached.step_type == crate::models::StepType::SubWorkflow {
+                match target(reached) {
+                    Some(next) => pending.push(next),
+                    None => {
+                        return Ok(Some(format!(
+                            "`{}` › `{}` names no sub-workflow",
+                            workflow.name, reached.name
+                        )))
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// KT-2339 — what a foreach step fails with when its run has no git worktree.
 pub const FOREACH_NEEDS_WORKTREE: &str =
     "SubWorkflow foreach requires the parent to run in a git worktree (the items file lives there).";

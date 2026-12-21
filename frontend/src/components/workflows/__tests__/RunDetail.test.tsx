@@ -696,6 +696,40 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
     expect(onToggle).not.toHaveBeenCalled();
   });
 
+  // KT-2088 — replaying a SubWorkflow step says its sub-workflows run again.
+  it('says that a sub-workflow runs again when the step to replay is one', async () => {
+    const intent = JSON.stringify({ step_name: 'call', step_type: 'SubWorkflow' });
+    const confirmRetry = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirmRetry);
+    const { unmount } = render(
+      <RunDetail
+        run={mkRun({ status: 'Interrupted', finished_at: null, state: { '__kronn.uncertain_side_effect': intent } })}
+        onDelete={() => {}}
+        onResume={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText('wf.resumeUncertain'));
+    expect(confirmRetry).toHaveBeenCalledWith(
+      'wf.resumeUncertainConfirm:call,SubWorkflow wf.resumeSubWorkflowEffectNote',
+    );
+    vi.unstubAllGlobals();
+    unmount();
+
+    const failed = mkRun({
+      status: 'Failed',
+      state: {
+        '__kronn.resumable_failure': JSON.stringify({ version: 1, step_name: 'call', step_type: 'SubWorkflow' }),
+        '__kronn.uncertain_side_effect': intent,
+      },
+    });
+    render(<RunDetail run={failed} onDelete={() => {}} onResume={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('resume-failed-run'));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'wf.resumeFailedUncertainConfirm:call,SubWorkflow wf.resumeSubWorkflowEffectNote',
+    );
+    await act(async () => {});
+  });
+
   it('keeps the ordinary resume path for legacy interrupted runs', () => {
     const onResume = vi.fn();
     const run = mkRun({

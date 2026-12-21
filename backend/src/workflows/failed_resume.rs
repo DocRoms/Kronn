@@ -190,8 +190,14 @@ pub fn refusal(workflow: Option<&Workflow>, run: &WorkflowRun) -> Option<FailedR
 /// At the end of a run, before its terminal write: a Failed top-level run that
 /// stopped on one of its own steps is marked resumable from it, and its failed
 /// step's possible external effect is recorded as the Interrupted resume reads
-/// it. Returns whether it is resumable: what it keeps is not cleaned up then.
-pub fn mark(workflow: &Workflow, run: &mut WorkflowRun, inherited_workspace: bool) -> bool {
+/// it, a SubWorkflow step named in `sub_workflow_effects` included. Returns
+/// whether it is resumable: what it keeps is not cleaned up then.
+pub fn mark(
+    workflow: &Workflow,
+    run: &mut WorkflowRun,
+    inherited_workspace: bool,
+    sub_workflow_effects: &std::collections::HashSet<String>,
+) -> bool {
     run.state.remove(RESUMABLE_FAILURE_STATE_KEY);
     if run.status != RunStatus::Failed
         || inherited_workspace
@@ -213,7 +219,8 @@ pub fn mark(workflow: &Workflow, run: &mut WorkflowRun, inherited_workspace: boo
         return false;
     };
     let step = step.clone();
-    if super::runner::record_failed_step_intent(run, &step, index).is_err() {
+    let reaches_effect = sub_workflow_effects.contains(&step.name);
+    if super::runner::record_failed_step_intent(run, &step, index, reaches_effect).is_err() {
         return false;
     }
     run.state
