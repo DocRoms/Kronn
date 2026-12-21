@@ -10749,8 +10749,37 @@ fn make_reported_127(line: &str) -> bool {
     })
 }
 
-/// KT-2251 — the hosts a test's mock server listens on (lower-cased).
-const LOOPBACK_HOSTS: &[&str] = &["127.0.0.1", "[::1]", "localhost"];
+/// KT-2251 — whether `message` names a loopback host as a host: a URL's or a
+/// socket address's own host, or a bare one, never a part of another name.
+fn names_loopback_host(message: &str) -> bool {
+    message
+        .split(|c: char| c.is_whitespace() || "\"'`(){},;=<>".contains(c))
+        .filter_map(host_of)
+        .any(|host| {
+            host.eq_ignore_ascii_case("localhost")
+                || host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
+}
+
+/// The host a token names: after a URL scheme and its user, inside IPv6
+/// brackets, before a port or a path.
+fn host_of(token: &str) -> Option<&str> {
+    let token = token.trim_end_matches(['.', ':']);
+    let rest = token.split_once("://").map_or(token, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if let Some(inner) = authority.strip_prefix('[') {
+        return inner.split_once(']').map(|(host, _)| host);
+    }
+    if authority.parse::<std::net::Ipv6Addr>().is_ok() {
+        return Some(authority);
+    }
+    authority.split(':').next().filter(|host| !host.is_empty())
+}
 
 /// KT-2251 — how a refused or unreachable connection reads (lower-cased).
 const CONNECT_REFUSALS: &[&str] = &[
@@ -10793,7 +10822,7 @@ fn is_loopback_refusal(block: &str) -> bool {
     if message.starts_with("assertion") {
         return false;
     }
-    let loopback = LOOPBACK_HOSTS.iter().any(|host| message.contains(host));
+    let loopback = names_loopback_host(&message);
     let bind_refused = message.contains("bind")
         && [
             "operation not permitted",
