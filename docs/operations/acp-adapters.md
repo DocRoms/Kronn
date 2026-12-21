@@ -154,6 +154,11 @@ argument of a real, fully understood invocation, never for text that merely ment
 wrapper option value such as `xargs -I curl`). Input masking covers sensitive JSON keys
 and the shared credential patterns before truncation; it is heuristic, not a
 guarantee that arbitrary user content is secret-free.
+On Claude's stream, a failed plugin (MCP server) call is the one exception
+(KT-1975): it keeps the start of its own answer, redacted then cut at 600
+characters, and the turn shows it as that call's result. Without it the reason
+a browser server gave stayed in the CLI's logs. A successful plugin call keeps
+nothing, nor does a failed shell, file or Kronn call.
 [src: file: backend/src/agents/tool_trace.rs:10-24#MARKER]
 [src: file: backend/src/agents/runner.rs:6560-6576#acp_call_marker]
 [src: file: backend/src/agents/tool_trace.rs:41-64#ToolCallTimer]

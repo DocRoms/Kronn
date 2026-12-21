@@ -6577,6 +6577,7 @@ pub fn acp_call_marker(id: Option<&str>, name: &str) -> String {
         duration_ms: None,
         urls: Vec::new(),
         result_seen: false,
+        error: None,
     }
     .marker()
 }

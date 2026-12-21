@@ -1365,6 +1365,7 @@ mod tests {
                 urls: vec![],
                 duration_ms: None,
                 result_seen: false,
+                error: None,
             }
             .marker()
         };
@@ -1568,6 +1569,7 @@ mod tests {
                 urls: vec![],
                 duration_ms: None,
                 result_seen: false,
+                error: None,
             }
             .marker()
         };
