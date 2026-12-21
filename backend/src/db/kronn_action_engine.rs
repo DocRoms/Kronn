@@ -115,10 +115,15 @@ pub fn reconcile(
     core: &mut ActionCore,
     mode: Reconcile,
 ) -> Result<()> {
-    if !matches!(
-        core.state,
-        DiscussionActionState::Launching | DiscussionActionState::Running
-    ) {
+    // KT-2088 — a failed workflow run resumed from its failed step runs again:
+    // its action follows it out of `failed`.
+    let resumable = core.state == DiscussionActionState::Failed && core.shared_run_id.is_some();
+    if !resumable
+        && !matches!(
+            core.state,
+            DiscussionActionState::Launching | DiscussionActionState::Running
+        )
+    {
         return Ok(());
     }
     if core.shared_run_id.is_none() {
@@ -187,6 +192,15 @@ pub fn reconcile(
         SharedRunStatus::Cancelled => DiscussionActionState::Cancelled,
         SharedRunStatus::PreflightFailed => DiscussionActionState::PreflightFailed,
     };
+    // A failed action moves only when its run went on.
+    if resumable
+        && !matches!(
+            next,
+            DiscussionActionState::Running | DiscussionActionState::Succeeded
+        )
+    {
+        return Ok(());
+    }
     if next == core.state && run.diagnostic == core.diagnostic {
         return Ok(());
     }
