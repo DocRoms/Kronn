@@ -10,8 +10,8 @@ roots. [src: file: backend/src/api/mcps.rs:2536-2543#sync_pids]
 [src: file: backend/src/api/mcps.rs:3818-3829#secrets_changed]
 [src: file: backend/src/api/mcps.rs:4077-4084#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
-[src: file: backend/src/core/mcp_scanner.rs:3185-3188#registry]
-[src: file: backend/src/core/mcp_scanner.rs:4514-4524#sync_all_projects]
+[src: file: backend/src/core/mcp_scanner.rs:3192-3195#registry]
+[src: file: backend/src/core/mcp_scanner.rs:4521-4531#sync_all_projects]
 
 `backend/tests/api_tests.rs` is a module of the single integration binary
 (`backend/tests/it.rs`), and nextest runs each of its tests in its own process. Its ordinary
@@ -64,8 +64,8 @@ override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:43-55]
 [src: file: backend/src/core/mcp_scanner_test.rs:58-107#HOST_ENV]
 [src: file: backend/src/core/mcp_scanner_test.rs:3515-3594#unavailable_command_is_skipped_by_codex_and_copilot_writers]
 [src: file: backend/src/core/mcp_scanner_test.rs:3731-3764#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
-[src: file: backend/src/core/mcp_scanner.rs:6553-6600#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
-[src: file: backend/src/core/mcp_scanner.rs:6602-6661#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
+[src: file: backend/src/core/mcp_scanner.rs:6560-6607#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
+[src: file: backend/src/core/mcp_scanner.rs:6609-6668#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
 
 Host-discovery and agent-auth unit tests that change `KRONN_HOST_HOME` are
 serial and restore the saved value; they exercise discovery/auth reads rather

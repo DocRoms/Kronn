@@ -165,12 +165,12 @@ keep calling the originals.
 [src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
 [src: file: backend/src/db/resource_identities.rs:172-176#import_copies]
 [src: file: backend/src/api/artifact_portability.rs:210-212#export_bundle_without]
-[src: file: backend/src/api/artifact_portability/import.rs:535-538#remap_value_counted]
+[src: file: backend/src/api/artifact_portability/import.rs:537-540#remap_value_counted]
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/pages/PagesPage.tsx:324-328#artifactRebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:8849-8864#call_workflow_clone]
-[src: file: backend/src/api/artifact_portability/import.rs:800-802#approved_quick_exec_ids]
+[src: file: backend/scripts/disc-introspection-mcp.py:8854-8869#call_workflow_clone]
+[src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
 
@@ -183,7 +183,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:144-148#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1421#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1423#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts:327-346#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -370,7 +370,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10366-10392#delete_run]
+[src: file: backend/src/api/workflows.rs:10548-10574#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -438,6 +438,7 @@ workflow side is graded per step: see « Heavy step outputs » in
 
 A single dataset write is capped at 8 MiB of serialized JSON (#893), on every
 path: `initial` values (`page_create`, `page_add_dataset`, artifact import),
+each time-series point an artifact import brings (one point, one write),
 and each PublishPageData write (a collection upsert is checked on its merged
 result). Override with `KRONN_PAGE_DATASET_MAX_BYTES` (bytes). The refusal names
 the dataset, the size and the limit. Every page load ships the whole dataset,
@@ -446,7 +447,7 @@ before the limit are neither changed nor rejected on read, but a collection
 already over it refuses every later upsert, even of one small item, since the
 merged result is what is checked: its PublishPageData step fails until a Replace
 or a Clear brings the dataset back under the limit.
-`[src: file: backend/src/db/live_pages.rs:1315-1321#max_dataset_write_bytes]`
+`[src: file: backend/src/db/live_pages.rs:1328-1334#max_dataset_write_bytes]`
 
 JSON is the dataset payload format. Snapshot and collection values are stored
 as one JSON value. Time-series observations are stored as individual rows so a
@@ -618,7 +619,7 @@ open views, like deleting one; declaring an existing dataset again changes
 nothing and tells nobody. A repository re-import that replaces the datasets
 of a stored Artifact always moves the revision, even when the file declares no
 dataset, so a reader that sends no `revision` still gets the full state.
-`[src: file: backend/src/db/live_pages.rs:819-934#add_live_page_dataset]`
+`[src: file: backend/src/db/live_pages.rs:822-940#add_live_page_dataset]`
 `[src: file: backend/src/api/live_pages.rs:684-739#add_dataset]`
 `[src: file: backend/src/db/live_page_datasets.rs:202-210#clear_live_page_datasets]`
 
@@ -948,7 +949,7 @@ revision with `content_changed: false`, updates `last_published_at`, and
 leaves the revision, the ledger and the datasets (their `updated_at`
 included) untouched: a dataset's "last write" is the last write that changed
 it.
-`[src: file: backend/src/db/live_pages.rs:1123-1134#data_revision]`
+`[src: file: backend/src/db/live_pages.rs:1131-1142#data_revision]`
 Dedupe keys make replayed append writes
 idempotent. Retention is enforced in the same transaction with `max_points`
 and optional `max_age_days`; the initial implementation deletes the oldest raw
@@ -1215,7 +1216,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7638-7640#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7703-7705#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1263,7 +1264,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:7898-8094#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:7966-8162#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1476,7 +1477,7 @@ sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:252#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1842-1847#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:1844-1849#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
 [src: file: backend/src/api/artifact_portability/import.rs:1865-1869#not_allowed_embed_origins]
 

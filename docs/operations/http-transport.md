@@ -38,16 +38,16 @@ counters through `AgentProcess`, which Full and partial audits consume. Each
 provider response contributes once, even when a stream repeats cumulative usage
 frames. Unreported usage stays unknown. Sums cover reported values only; they
 are not an independent billing reconciliation.
-[src: file: backend/src/agents/runner.rs:10333-10344#cached_prompt_tokens]
-[src: file: backend/src/agents/runner.rs:2130-2137#reported_usage_counters] [src: file: backend/src/agents/runner.rs:11898-11920#task_usage]
+[src: file: backend/src/agents/runner.rs:10403-10414#cached_prompt_tokens]
+[src: file: backend/src/agents/runner.rs:2154-2161#reported_usage_counters] [src: file: backend/src/agents/runner.rs:11968-11990#task_usage]
 A cost the provider reports itself (OpenRouter's `usage.cost`, requested with
 `usage.include` on OpenRouter only; Claude Code's `total_cost_usd`) is summed
 per response as integer micro-USD and exposed by `reported_cost_usd_micros`;
 `None` means unknown, never zero (KT-997). If any response of the run reported
 no cost, the sum is partial and the run's cost is `None` as well.
 [src: file: backend/src/agents/chat_codec.rs:162#cost_usd_micros]
-[src: file: backend/src/agents/runner.rs:9582-9588#request_provider_cost]
-[src: file: backend/src/agents/runner.rs:2127-2132#cost_incomplete]
+[src: file: backend/src/agents/runner.rs:9656-9662#request_provider_cost]
+[src: file: backend/src/agents/runner.rs:2151-2156#cost_incomplete]
 [src: file: backend/src/api/audit/full.rs:2264#reported_cost_usd_micros]
 [src: file: backend/src/api/audit/drift.rs:1392#reported_cost_usd_micros]
 
@@ -71,9 +71,9 @@ spent 1 500 000 cumulative input tokens (`KRONN_HTTP_AUDIT_STEP_INPUT_BUDGET`;
 the estimated prompt counts when the provider reports no usage). Tool results
 are not clamped on this wire, and discussion round caps still follow the
 advertised window (KT-998).
-[src: file: backend/src/agents/runner.rs:9594-9596#HOSTED_STEP_CTX_BUDGET]
-[src: file: backend/src/agents/runner.rs:9598-9600#HOSTED_AUDIT_STEP_INPUT_BUDGET]
-[src: file: backend/src/agents/runner.rs:14173-14188#audit_budget_spent]
+[src: file: backend/src/agents/runner.rs:9664-9666#HOSTED_STEP_CTX_BUDGET]
+[src: file: backend/src/agents/runner.rs:9668-9670#HOSTED_AUDIT_STEP_INPUT_BUDGET]
+[src: file: backend/src/agents/runner.rs:14243-14258#audit_budget_spent]
 
 Full audits check changed documents against the final documentary gate during
 each step. Comma-bundled file references (including a repeated `file:` prefix)
@@ -114,7 +114,7 @@ Partial files remain in place. This failure does not automatically retry the
 request after tool execution or replay that effect (KT-955).
 [src: file: backend/src/agents/http_diagnostics.rs:36-50#failure_summary]
 [src: file: backend/src/api/audit/validation.rs:259-299#with_http_diagnostics]
-[src: file: backend/src/agents/runner.rs:10380-10384#HTTP_PROVIDER_MAX_ATTEMPTS]
+[src: file: backend/src/agents/runner.rs:10450-10454#HTTP_PROVIDER_MAX_ATTEMPTS]
 
 A request that fails before any HTTP status names, for each attempt, what
 ended it, after how long, and the transport error chain without the URL. A
@@ -245,8 +245,8 @@ behaviour is the same as for a joined CLI; see
   [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection]
   [src: file: backend/src/api/discussions/orchestration.rs:675-683#checked_launch_connection]
   [src: file: backend/src/api/discussions/orchestration.rs:1073-1081#checked_launch_connection]
-  [src: file: backend/src/workflows/steps.rs:1425-1465#resolve_step_connection]
-  [src: file: backend/src/workflows/steps.rs:1582-1635#preflight_workflow_launch]
+  [src: file: backend/src/workflows/steps.rs:1700-1740#resolve_step_connection]
+  [src: file: backend/src/workflows/steps.rs:1860-1913#preflight_workflow_launch]
 - **Mid-thread `@mention` autocomplete doesn't suggest connection aliases.**
   The composer's autocomplete only lists built-in agents; typing a
   connection's exact alias (e.g. `@groq`) still dispatches correctly — the

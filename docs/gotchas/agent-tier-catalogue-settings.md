@@ -92,7 +92,7 @@ that distinction, including an existing historical identity assigned to another
 tier and a refusal for the explicitly configured unavailable model.
 [src: file: backend/tests/model_catalog_migration.rs:220-271#an_existing_historical_identity_keeps_its_other_tier_and_explicit_configuration]
 [src: file: backend/tests/model_catalog_migration.rs:273-332#one_configured_identity_can_still_resolve_multiple_explicit_tiers]
-[src: file: backend/src/agents/runner.rs:3739-3811#configured_model_flag]
+[src: file: backend/src/agents/runner.rs:3776-3848#configured_model_flag]
 
 Qualification on backend tree `189eb0f577ac44372ea5e85540ff5052321729e7`:
 the first five migration controls produced four failures on unchanged code;
@@ -262,7 +262,7 @@ supplies availability, provenance and reasoning modes for the exact runtime.
 Operators can enter an unknown ID explicitly. Unavailable entries stay
 disabled and a saved reasoning mode absent from the catalogue stays visible.
 [src: file: frontend/src/components/ModelCatalogPicker.tsx:28-75#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4764-4779#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4829-4844#ModelCatalogPicker]
 
 The regressions exercise the actual form payload, explicit unknown Unicode IDs,
 reload failures, namespace switching, disabled entries and per-model reasoning.
@@ -282,7 +282,7 @@ clears it for a connectionless agent. A change between two connections of the
 same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-486#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:460-489#renderAgentTierPicker]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1599-1631#changeStepAgent]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:2164-2195#changeQuickPromptAgent]
 
@@ -304,9 +304,9 @@ agent or tier change clears the old model and reasoning override while retaining
 configuration. The callback updates only the compensation step, not the main
 pipeline. Search, exact connection namespaces, provenance and unavailable tiers
 therefore share the existing picker behavior.
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-486#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5256-5259#updateRb]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-461#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:460-489#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5339-5342#updateRb]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:460-464#renderAgentTierPicker]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1040-1104#recover]
 
 Five picker controls failed against the previous compensation form; the

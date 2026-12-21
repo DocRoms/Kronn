@@ -67,13 +67,13 @@ Three Docker services behind nginx gateway:
 - **Path resolution**: `resolve_host_path` uses Docker mount priority (prefers /host-home over /home/priol).
 - **macOS Docker agent bootstrap (0.3.5)**: on macOS hosts, host-mounted binaries are Darwin (macOS) executables that cannot run in the Linux container. `entrypoint.sh` detects `KRONN_HOST_OS=macOS` and installs Linux versions of Claude Code (npm), Codex (npm), and Kiro (curl) inside the container. `find_binary()` skips host-mounted Darwin binaries for `claude`, `codex`, `copilot`, `kiro-cli` when `host_is_macos()`. `~/.npm/bin` is mounted at `/host-bin/npm` via `KRONN_NPM_BIN` env var (auto-detected by Makefile `npm bin -g`).
 
-- **Ollama local LLM (0.4.0)**: unlike other agents (CLI spawn), Ollama uses HTTP API streaming (`POST OLLAMA_HOST/api/chat`). System context (MCP, skills, profiles, directives) is sent as `role: system`, user prompt as `role: user` — the model doesn't confuse context with question. The system context also states the concrete runtime model and maps `Ollama` / `@ollama` to self, so a weaker local model cannot copy a Claude identity from another participant's history. LiteLLM receives the equivalent route/alias identity guard. [src: file: backend/src/agents/runner.rs:3703-3718#http_agent_identity_context] Token tracking from `prompt_eval_count` + `eval_count` in the `done: true` response chunk. Cost: always $0. Docker: `OLLAMA_HOST` env var resolves to `host.docker.internal:11434` (macOS/Windows) or requires `OLLAMA_HOST=0.0.0.0 ollama serve` on WSL/Linux. Health endpoint returns contextual hints per environment. Setup wizard in Settings with 4 states (install → launch → pull models → model picker). `api/ollama.rs` for health+models, execution in `runner.rs:start_ollama_http()`.
+- **Ollama local LLM (0.4.0)**: unlike other agents (CLI spawn), Ollama uses HTTP API streaming (`POST OLLAMA_HOST/api/chat`). System context (MCP, skills, profiles, directives) is sent as `role: system`, user prompt as `role: user` — the model doesn't confuse context with question. The system context also states the concrete runtime model and maps `Ollama` / `@ollama` to self, so a weaker local model cannot copy a Claude identity from another participant's history. LiteLLM receives the equivalent route/alias identity guard. [src: file: backend/src/agents/runner.rs:3740-3755#http_agent_identity_context] Token tracking from `prompt_eval_count` + `eval_count` in the `done: true` response chunk. Cost: always $0. Docker: `OLLAMA_HOST` env var resolves to `host.docker.internal:11434` (macOS/Windows) or requires `OLLAMA_HOST=0.0.0.0 ollama serve` on WSL/Linux. Health endpoint returns contextual hints per environment. Setup wizard in Settings with 4 states (install → launch → pull models → model picker). `api/ollama.rs` for health+models, execution in `runner.rs:start_ollama_http()`.
 - **LiteLLM private reasoning (0.9.5)**: OpenAI-compatible streams pass
   through a stateful leading-block filter. Initial `<think>` and `<thinking>`
   content is withheld even when tags are split across chunks or never closed;
   once visible answer content starts, identically named literal tags are
   preserved. The same final sanitizer runs on persisted discussion output.
-  [src: file: backend/src/agents/runner.rs:9916-10026#LeadingThinkingFilter]
+  [src: file: backend/src/agents/runner.rs:9991-10101#LeadingThinkingFilter]
   [src: file: backend/src/api/discussions/streaming.rs:6642-6643#strip_leading_thinking_blocks]
 
 ### Discussions
@@ -222,15 +222,18 @@ regular discussion replies, orchestration rounds and silent orchestration
 summaries; changing them requires no backend restart. The agent process is also
 killed on client-requested cancellation. Partial responses retain an explicit
 timeout notice.
-[src: file: backend/src/models/setup.rs:1148-1152#agent_global_timeout_min]
+[src: file: backend/src/models/setup.rs:1150-1154#agent_global_timeout_min]
 
 A workflow Agent or Exec step may also declare `max_duration_secs`, its own
 wall-clock ceiling: unlike `stall_timeout_secs` it fires even while the step is
 still producing output. The process is killed, the step fails with
-`Maximum duration exceeded (Ns)` and keeps its partial output, it is not
-retried, and a declared `on_timeout` routes the run exactly as it does for a
-stall (Goto a recovery step, or Stop). A repair, escalation or debate call
-spends what remains of the same ceiling, never a new one. Absent = no ceiling. Set it below the
+`Maximum duration exceeded (Ns)` and keeps its partial output (after the last
+complete answer, when a repair, escalation or debate call is the one cut), it
+is not retried, and a declared `on_timeout` routes the run exactly as it does
+for a stall (Goto a recovery step, or Stop). A repair, escalation, debate or
+shadow-merge condense call spends what remains of the same ceiling, never a new
+one; a condense pass cut by it leaves the main output standing. Absent = no
+ceiling; saves refuse `0` and anything over 86400 s (24 h). Set it below the
 run's own guard so the step is cut on its own instead of the whole run being
 stopped.
 [src: file: backend/src/models/setup.rs:1376-1389#MAX_AGENT_GLOBAL_TIMEOUT_MIN]
@@ -270,7 +273,7 @@ is still cut, by its own (wider) bound, with a reason naming the tool instead
 of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:45-58#TOOL_TIMEOUT_MULTIPLIER] [src: file: backend/src/agents/idle_watchdog.rs:131-170#begin_tool]
 [src: file: backend/src/agents/idle_watchdog.rs:290-303#tool_stall_reason]
-[src: file: backend/src/agents/runner.rs:6911#IdleWatchdog] [src: file: backend/src/agents/runner.rs:6959-6974#begin_tool]
+[src: file: backend/src/agents/runner.rs:6981#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7044-7059#begin_tool]
 [src: file: backend/src/agents/runner_idle_test.rs:1935-2058#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
 [src: file: backend/src/acp.rs:1654-1668#ToolCallEnded] [src: file: backend/src/acp.rs:511-516#Activity]
 
@@ -423,7 +426,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   CLI's own sandbox and permission rules
   ([Workflow Agent read-only repositories](../operations/workflow-read-only-repos.md)).
 - Steps can use `mode: debate` for multi-agent discussion at any point.
-- Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2544#set_launch_variables]`
+- Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2586#set_launch_variables]`
 - Deterministic Artifact pipelines can fan out over saved Quick APIs and
   shell-free, allowlisted CLI collectors with `CollectApiData`, reshape typed JSON with a bounded JSONPath recipe in
   `TransformData`, then atomically publish datasets with `PublishPageData`.
@@ -465,8 +468,8 @@ pass (a frequent schedule adds no fire during the repeated hour).
   Neither worktree nor lock: `main_tree_read_only: true` without
   `require_isolation`, hooks or `base_ref`, for workflows that never write the
   checkout (KT-787); no separate mode exists for it.
-  [src: file: backend/src/workflows/runner.rs:498-507#workflow_requests_workspace]
-  [src: file: backend/src/workflows/runner.rs:2331-2340#writes_main_tree]
+  [src: file: backend/src/workflows/runner.rs:534-543#workflow_requests_workspace]
+  [src: file: backend/src/workflows/runner.rs:2355-2364#writes_main_tree]
 - **Starting point (`workspace_config.base_ref`, KT-798).** Without it a
   worktree starts from the main checkout's HEAD, which may lag its remote.
   With it (`origin/main`, a tag, a SHA), a value naming a configured remote's
@@ -611,11 +614,11 @@ pass (a frequent schedule adds no fire during the repeated hour).
   [src: file: backend/src/workflows/quota_wait.rs:306-340#park]
   [src: file: backend/src/workflows/quota_wait.rs:183-223#wake_due_runs]
   [src: file: backend/src/workflows/quota_wait.rs:197-240#wake_one]
-  [src: file: backend/src/workflows/runner.rs:5642-5692#check_resume_preconditions]
-  [src: file: backend/src/workflows/runner.rs:406-451#WorkflowTimeoutClock]
-  [src: file: backend/src/workflows/runner.rs:455-471#checkpoint]
+  [src: file: backend/src/workflows/runner.rs:5960-6010#check_resume_preconditions]
+  [src: file: backend/src/workflows/runner.rs:442-487#WorkflowTimeoutClock]
+  [src: file: backend/src/workflows/runner.rs:491-507#checkpoint]
   [src: file: backend/src/workflows/quota_wait.rs:233-276#reschedule_after_deadline]
-  [src: file: backend/src/workflows/runner.rs:3980-4005#plan_wait]
+  [src: file: backend/src/workflows/runner.rs:4054-4079#plan_wait]
 - **A quota-paused run is visible, re-checked and movable (KT-1657).**
   `WaitingQuota` counts toward a workflow's concurrency limit, so a paused run
   can refuse a launch: the refusal names the blocking runs (workflow, state,
@@ -735,7 +738,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
 
   Isolation itself stays the workflow's decision: inheriting a recipe never
   turns a read-only fan-out into an isolated run.
-  [src: file: backend/src/workflows/runner.rs:477-501#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6739-6751#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
+  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6853-6865#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
 
 **MCP injection:**
 - `read_all_mcp_contexts()` reads `.mcp.json` and per-project MCP context files (`docs/operations/mcp-servers/*.md`).
@@ -921,7 +924,7 @@ NoTemplate → TemplateInstalled → Audited → Validated
 - **TODO counting**: `scanner::count_ai_todos()` walks `docs/*.md` files and counts `<!-- TODO` occurrences. Exposed as `Project.ai_todo_count` (computed on-the-fly by `enrich_audit_status()`).
 - **Template install** (`POST /api/projects/:id/install-template`): copies `docs/` skeleton + redirectors (CLAUDE.md, .cursorrules, etc.) non-destructively, injects bootstrap prompt block (`KRONN:BOOTSTRAP:START` to `KRONN:BOOTSTRAP:END`).
 - **AI audit** (`POST /api/projects/:id/full-audit`): SSE-streamed chained analysis — 9 foundation steps (`ANALYSIS_STEPS`) then the 7 focused sub-audits, 16 steps total under a single per-project lease. Each step runs an agent call with `full_access: true` and default profiles (Architect + Tech Lead + Mentor) for multi-perspective analysis. Bootstrap block removed before audit starts. Resume is by `resume_run_id` (server-derived kind + contiguous checkpoint). The legacy `/ai-audit` route was removed in 0.9.0. **Detached runs**: full, specialized and partial audit producers run independently of their SSE subscribers, so closing the interface or MCP bridge does not stop them. A backend restart still interrupts a running audit; boot reconciliation preserves its persisted checkpoint, and `audit_status` reports whether a `resume_run_id` is available. `[src: file: backend/src/api/audit/mod.rs:76-83#detach_sse_stream]` `[src: file: backend/src/api/audit/full.rs:3979#detach_sse_stream]` `[src: file: backend/src/api/audit/drift.rs:2468#detach_sse_stream]` `[src: file: backend/src/db/audit_runs.rs:910-941#reconcile_stale_runs]` `[src: file: backend/scripts/disc-introspection-mcp.py:11066-11080#audit_launch]`
-- **What an agent prompt names about other repos (KT-926)**: a prompt goes to the model provider, which may be a remote service, so the only repo besides the project at hand that a Kronn prompt names is one the user explicitly linked to it (`Project.linked_repos`, a voluntary declaration). No prompt carries the list of the machine's other Kronn projects (name + absolute path): not a Full or partial audit step, not the audit's validation and briefing discussions, not any other discussion, orchestration round or workflow Agent step. The candidate-pool block (`format_kronn_projects_universe_for_prompt`), its wiring (`compute_companion_context`, the `extra_context` argument of `execute_step` and `build_step_prompt`) and its instructions — read another repo's `docs/AGENTS.md`, write a `## Suggested companion repos` section into the audited repo's own `docs/AGENTS.md` — are gone; what an audit records about neighbouring repos comes from what the audited repo says (manifests, compose files, `.gitmodules`, imports). A linked repo is named inline in every Full / partial audit step (`format_linked_repos_for_prompt`) and, for discussions and workflow Agent steps, read from `docs/linked-repos.md` (pull, not inlined — 0.8.4 #295). Pinned by running the real entry points on a scripted `claude` with three other projects registered and reading the prompt it was handed: both audit pipelines `[src: file: backend/src/api/audit/agent_launch_tests.rs:1257-1337#step_prompts_of]`, discussions including the audit briefing and validation `[src: file: backend/src/api/discussions/companion_privacy_tests.rs:220-229#no_discussion_names_an_unlinked_kronn_project]`, a workflow Agent step `[src: file: backend/src/workflows/runner_tests_up.rs:1665-1724#an_agent_step_prompt_names_no_unlinked_kronn_project]`, over the shared fixture `[src: file: backend/src/api/other_projects_fixture.rs:1-24#KT-926]`. An earlier audit's `## Suggested companion repos` section in a `docs/AGENTS.md` is left as it is.
+- **What an agent prompt names about other repos (KT-926)**: a prompt goes to the model provider, which may be a remote service, so the only repo besides the project at hand that a Kronn prompt names is one the user explicitly linked to it (`Project.linked_repos`, a voluntary declaration). No prompt carries the list of the machine's other Kronn projects (name + absolute path): not a Full or partial audit step, not the audit's validation and briefing discussions, not any other discussion, orchestration round or workflow Agent step. The candidate-pool block (`format_kronn_projects_universe_for_prompt`), its wiring (`compute_companion_context`, the `extra_context` argument of `execute_step` and `build_step_prompt`) and its instructions — read another repo's `docs/AGENTS.md`, write a `## Suggested companion repos` section into the audited repo's own `docs/AGENTS.md` — are gone; what an audit records about neighbouring repos comes from what the audited repo says (manifests, compose files, `.gitmodules`, imports). A linked repo is named inline in every Full / partial audit step (`format_linked_repos_for_prompt`) and, for discussions and workflow Agent steps, read from `docs/linked-repos.md` (pull, not inlined — 0.8.4 #295). Pinned by running the real entry points on a scripted `claude` with three other projects registered and reading the prompt it was handed: both audit pipelines `[src: file: backend/src/api/audit/agent_launch_tests.rs:1257-1337#step_prompts_of]`, discussions including the audit briefing and validation `[src: file: backend/src/api/discussions/companion_privacy_tests.rs:220-229#no_discussion_names_an_unlinked_kronn_project]`, a workflow Agent step `[src: file: backend/src/workflows/runner_tests_up.rs:1667-1726#an_agent_step_prompt_names_no_unlinked_kronn_project]`, over the shared fixture `[src: file: backend/src/api/other_projects_fixture.rs:1-24#KT-926]`. An earlier audit's `## Suggested companion repos` section in a `docs/AGENTS.md` is left as it is.
 - **Validation**: creates a Discussion with title "Validation audit AI" and a locked prompt — inserted in the SAME transaction as the run's terminal status, with the agent spawned only after that commit. The AI asks questions about ambiguities/TODOs, updates `docs/` files after each answer. Frontend detects validation-in-progress by matching discussion title + project_id. Project page only shows "validation en cours" + link (no validate button).
 - **Partial validation (KT-931)**: a Full run some of whose steps failed still gets this validation discussion, for the steps that succeeded — it just stays `Interrupted` (only a run where every step succeeded can earn the Validated badge), and the prompt's leading block names the steps a resume will redo. The one gate: the founding step (`docs/AGENTS.md`'s own step, step 1 of the chain, found by its `target_file` rather than a hard-coded index) must itself have succeeded — without the entry point the documentation has nowhere to start from, so that case gets no validation discussion at all, only the usual resumable-run checkpoint. A run where nothing succeeded, or whose documentary-optimization pass found an invented link, also gets none. `[src: file: backend/src/api/audit/full.rs:3438-3452#validation_wanted]` `[src: file: backend/src/api/audit/full.rs:4013-4025#founding_step_index]`
 - **Completion detection**: the prompt instructs the AI to include `KRONN:VALIDATION_COMPLETE` in its final message. The backend parses it once and stamps it durably on the audit run (KT-1122); the frontend reads that verdict (`GET /api/projects/:id/validation-state`) and shows a green banner with "Marquer l'audit comme valide" button — only in the discussion view, and only when the server would accept it (otherwise it shows the reason). See [audit-run-states](audit-run-states.md).
@@ -1065,8 +1068,8 @@ approval check, so a Gate approval or an interrupted resume — which reload the
 definition from the database — keep it, and the step provenance names the agent
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
-`[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:232-289#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1710-1730#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8319-8321#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8316-8372#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8089#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:232-289#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1752-1772#apply_from_run]`
+`[src: file: backend/src/api/workflows.rs:8384-8386#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8384-8440#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8154#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:
@@ -1086,5 +1089,5 @@ resumed run, a key removed while a Gate waits, shadows and the shadow-merge
 condenser, `on_failure` steps, fallback links (a link the rule refuses is
 skipped like one that cannot launch). The refusal names the step and, for a
 child, the sub-workflow it lives in.
-`[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1983#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
-`[src: file: backend/src/workflows/steps.rs:1555-1564#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1554-1566#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:400-430#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:915-921#select_refusing]`
+`[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:2019#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
+`[src: file: backend/src/workflows/steps.rs:1816-1831#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1842-1854#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:321-351#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:918-924#select_refusing]`
