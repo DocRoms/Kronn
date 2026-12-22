@@ -588,6 +588,25 @@ mod tests {
         assert_eq!(vault.account, KEYCHAIN_ACCOUNT);
     }
 
+    /// A locked or missing keychain may hold the key: "unavailable", never
+    /// "empty", or a new key would replace it.
+    #[cfg(target_os = "linux")] // only on Linux is there no keychain to open
+    #[test]
+    #[serial]
+    fn a_platform_without_a_keychain_is_unavailable_and_never_empty() {
+        let vault = OsKeychain::kronn();
+        let read = vault.retrieve().unwrap_err();
+        assert!(
+            matches!(read.downcast_ref::<VaultError>(), Some(VaultError::Unavailable(why)) if why.contains("no OS keychain")),
+            "{read:#}"
+        );
+        let write = vault.store("deadbeef").unwrap_err();
+        assert!(format!("{write:#}").contains("no OS keychain"), "{write:#}");
+
+        let ks = KeyStore::from_vaults(vec![Box::new(vault)]);
+        assert!(matches!(ks.lookup(), KeyLookup::Unreadable(_)));
+    }
+
     #[test]
     #[serial]
     fn primary_prefers_env_over_vaults() {
