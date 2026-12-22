@@ -290,10 +290,10 @@ class E2eContainerWorkflowTests(unittest.TestCase):
         # Pull requests restore (exact key, then the same-OS prefix) and never
         # save: an Actions cache saved by a pull request is private to it and
         # only evicts the shared main cache from the 10 GB budget.
-        self.assertIn("uses: actions/cache/restore@v4", hot_cache)
+        self.assertIn("uses: actions/cache/restore@v6", hot_cache)
         self.assertIn("restore-keys: cargo-hot-v3-${{ runner.os }}-", hot_cache)
         for workflow_text in (workflow, build):
-            saves = list(re.finditer(r"uses: actions/cache/save@v4", workflow_text))
+            saves = list(re.finditer(r"uses: actions/cache/save@v6", workflow_text))
             self.assertTrue(saves)
             for save in saves:
                 step = workflow_text.rfind("      - name:", 0, save.start())
@@ -440,7 +440,7 @@ class E2eContainerWorkflowTests(unittest.TestCase):
         # run would see a hit and never replace it. The backend's own save is
         # gated by its verified `ready` marker instead.
         for text in (workflow, build):
-            for save in re.finditer(r"uses: actions/cache/save@v4", text):
+            for save in re.finditer(r"uses: actions/cache/save@v6", text):
                 start = text.rfind("      - name:", 0, save.start())
                 condition = text[start:save.start()]
                 if "steps.mark-backend-cache.outputs.ready == 'true'" in condition:

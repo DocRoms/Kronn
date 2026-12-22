@@ -64,7 +64,7 @@ jobs:
       run: ${{ steps.label.outputs.run }}
     steps:
       # Sparse: the script is all this job needs.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           sparse-checkout: scripts/ci
@@ -100,7 +100,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -112,7 +112,7 @@ jobs:
       - name: Restore cargo registry and bounded backend build (hot)
         if: github.event_name != 'workflow_dispatch' || inputs.cache_mode == 'hot'
         id: cache-backend-hot
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -204,7 +204,7 @@ jobs:
       # it must never restore compiled artifacts or a broad fallback key.
       - name: Cache cargo registry (cold, isolated)
         if: github.event_name == 'workflow_dispatch' && inputs.cache_mode == 'cold'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -263,7 +263,7 @@ jobs:
 
       - name: Upload the instrumented test archive
         if: github.event_name != 'push'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-test-archive
           path: ${{ runner.temp }}/kronn-tests.tar.zst
@@ -298,7 +298,7 @@ jobs:
 
       - name: Save cargo registry and bounded backend build (main)
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-backend-hot.outputs.cache-hit != 'true' && steps.mark-backend-cache.outputs.ready == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry
@@ -323,7 +323,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           # Both parents of the pull request's merge commit, for the doc-citation scope.
@@ -335,7 +335,7 @@ jobs:
           tool: cargo-nextest
 
       - name: Download the instrumented test archive
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: backend-test-archive
           path: ${{ runner.temp }}
@@ -386,7 +386,7 @@ jobs:
 
       - name: Upload coverage profiles
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-profraw-${{ matrix.shard }}
           path: ${{ runner.temp }}/profraw/*.profraw
@@ -398,7 +398,7 @@ jobs:
       # relative to the workspace root.
       - name: Upload nextest JUnit report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-junit-${{ matrix.shard }}
           path: backend/target/nextest/ci/junit.xml
@@ -414,7 +414,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -429,13 +429,13 @@ jobs:
           tool: cargo-llvm-cov,cargo-nextest
 
       - name: Download the instrumented test archive
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: backend-test-archive
           path: ${{ runner.temp }}
 
       - name: Download every shard's coverage profiles
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: backend-profraw-*
           merge-multiple: true
@@ -498,7 +498,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - name: Install Rust toolchain
@@ -510,7 +510,7 @@ jobs:
       # No sccache here — it hashes deps/flags, not source content.
       - name: Restore cargo registry and clippy dependencies
         id: cache-clippy
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -533,7 +533,7 @@ jobs:
         run: cargo test --workspace --doc
       - name: Save cargo registry and clippy dependencies (main)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-clippy.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry
@@ -613,7 +613,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -637,7 +637,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
@@ -663,12 +663,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.15'
 
@@ -701,7 +701,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -788,7 +788,7 @@ jobs:
     # 30 min cancelled a green suite partway through.
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -832,7 +832,7 @@ jobs:
       # at 18. ci-build.yml builds the real release profile.
       - name: Restore cargo registry and the e2e backend dependencies
         id: cache-e2e-dev
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -849,7 +849,7 @@ jobs:
 
       - name: Save cargo registry and the e2e backend dependencies (main)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-e2e-dev.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry
@@ -968,7 +968,7 @@ jobs:
 
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report
           path: frontend/playwright-report/
@@ -976,7 +976,7 @@ jobs:
 
       - name: Upload test artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-test-results
           path: frontend/test-results/
@@ -984,7 +984,7 @@ jobs:
 
       - name: Upload backend logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-logs
           path: /tmp/backend.log
@@ -996,7 +996,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           submodules: recursive
@@ -1026,7 +1026,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -1037,7 +1037,7 @@ jobs:
       # second, network-dependent sccache bootstrap to this security gate.
       - name: Cache cargo-audit binary
         id: cache-audit
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-audit
           key: cargo-audit-${{ runner.os }}-v0.21
@@ -1137,7 +1137,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - name: Publish backend critical-path timing

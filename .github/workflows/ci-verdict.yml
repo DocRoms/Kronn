@@ -47,7 +47,7 @@ jobs:
       pull-requests: read
     steps:
       # First: the superseding step below needs the scripts even when the guard fails.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Require the ci-test label
         env:
           GH_TOKEN: ${{ github.token }}
@@ -82,7 +82,7 @@ jobs:
       pull-requests: read
     steps:
       # First: the superseding step below needs the scripts even when the guard fails.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Require the ci-build label
         env:
           GH_TOKEN: ${{ github.token }}

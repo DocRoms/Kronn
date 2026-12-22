@@ -111,7 +111,7 @@ jobs:
       - name: Install Windows document-rendering libraries
         if: matrix.os == 'windows-latest'
         id: msys2
-        uses: msys2/setup-msys2@v2.32.0
+        uses: msys2/setup-msys2@v2.35.0
         with:
           update: false
           # Python.org/Visual Studio builds use UCRT. MSYS2 recommends UCRT64
@@ -422,7 +422,7 @@ jobs:
 
       - name: Create Release
         if: inputs.release_tag == ''
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           draft: true
