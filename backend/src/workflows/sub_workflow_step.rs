@@ -444,13 +444,7 @@ async fn prepare_child(
         }
         Ok(Err(reason)) => return Err(fail(step, start, reason)),
         Ok(Ok(Some(w))) => w,
-        Ok(Ok(None)) => {
-            return Err(fail(
-                step,
-                start,
-                format!("Sub-workflow `{target}` not found (deleted? wrong id?)."),
-            ))
-        }
+        Ok(Ok(None)) => return Err(fail(step, start, child_not_found(&target))),
         Err(e) => {
             return Err(fail(
                 step,
@@ -1315,13 +1309,7 @@ async fn execute_foreach(
         }
         Ok(Err(reason)) => return fail(step, start, reason),
         Ok(Ok(Some(w))) => w,
-        Ok(Ok(None)) => {
-            return fail(
-                step,
-                start,
-                format!("Sub-workflow `{target}` not found (deleted? wrong id?)."),
-            )
-        }
+        Ok(Ok(None)) => return fail(step, start, child_not_found(target)),
         Err(e) => {
             return fail(
                 step,
@@ -2016,6 +2004,12 @@ async fn execute_foreach(
         },
         condition_action,
     }
+}
+
+/// Why a child that no longer exists cannot start, in the step's words and in
+/// the run preflight's.
+pub(super) fn child_not_found(target: &str) -> String {
+    format!("Sub-workflow `{target}` not found (deleted? wrong id?).")
 }
 
 /// SubWorkflow is forbidden in an `on_failure` rollback chain (spec arbitrage

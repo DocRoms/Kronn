@@ -1196,3 +1196,133 @@ async fn http_step_preflight_a_childs_step_whose_quick_prompt_cannot_load_is_ref
         "{refusal}"
     );
 }
+
+#[tokio::test]
+async fn http_step_preflight_a_sub_workflow_that_cannot_load_is_refused_before_any_step_runs() {
+    // #1170 — the run used to start, and fail only when it reached the child.
+    let start = |name: &str, target: &str| {
+        let mut step = fake_step(name);
+        step.step_type = StepType::SubWorkflow;
+        step.sub_workflow_id = Some(target.into());
+        step
+    };
+    let child = |id: &str, name: &str, steps: Vec<WorkflowStep>| {
+        let mut wf = make_workflow_with_artifacts(Default::default());
+        wf.id = id.into();
+        wf.name = name.into();
+        wf.steps = steps;
+        wf
+    };
+    let run_with = |id: &'static str, target: &str, children: Vec<Workflow>| {
+        run_after_gate_with(
+            id,
+            vec![start("lancer", target)],
+            Setup {
+                connections: Vec::new(),
+                keys: Vec::new(),
+            },
+            Extras {
+                children,
+                ..Extras::default()
+            },
+        )
+    };
+
+    let deleted = run_with("child-deleted", "wf-gone", vec![]).await;
+    let refusal = refused_before_any_step(&deleted, "lancer");
+    for part in ["Sub-workflow(s) that cannot load", "`wf-gone`"] {
+        assert!(refusal.contains(part), "{part} missing from: {refusal}");
+    }
+    assert!(!refusal.contains("Quick Prompt(s)"), "{refusal}");
+
+    let nested = child("wf-mid", "milieu", vec![start("descendre", "wf-gone")]);
+    let nested = run_with("child-deleted-below", "wf-mid", vec![nested]).await;
+    let refusal = refused_before_any_step(&nested, "descendre");
+    for part in ["sub-workflow `milieu` (step 'lancer')", "`wf-gone`"] {
+        assert!(refusal.contains(part), "{part} missing from: {refusal}");
+    }
+}
+
+#[tokio::test]
+async fn http_step_preflight_reports_a_child_the_pin_refuses_and_leaves_a_disabled_one_to_its_step()
+{
+    // #1170 — a child created after the run was pinned is not in its pin.
+    let (state, _, _) = test_state_and_configs();
+    let wf = starting("wf-late-parent", "wf-late");
+    let run = pending_run("run-late", &wf.id);
+    insert_wf_and_run(&state, &wf, &run).await;
+    let (pinned_wf, pinned_run) = (wf.clone(), run.clone());
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::workflows::run_pins::pin_or_load(conn, &pinned_wf, &pinned_run)
+        })
+        .await
+        .unwrap()
+        .expect("pinned");
+    let mut late = make_workflow_with_artifacts(Default::default());
+    late.id = "wf-late".into();
+    insert_workflow(&state, late).await;
+    let planned = crate::workflows::run_preflight::planned_agent_steps(&state, &wf, &run).await;
+    assert_eq!(planned.len(), 1);
+    assert_eq!(planned[0].step.name, "lancer");
+    let reason = planned[0].unloaded.as_deref().expect("reported");
+    assert!(reason.contains("wf-late"), "{reason}");
+
+    // Before any pin, a child that does not exist is named the same way.
+    let wf = starting("wf-gone-parent", "wf-gone");
+    let run = pending_run("run-gone", &wf.id);
+    let planned = crate::workflows::run_preflight::planned_agent_steps(&state, &wf, &run).await;
+    assert_eq!(planned.len(), 1);
+    let reason = planned[0].unloaded.as_deref().expect("reported");
+    assert!(reason.contains("`wf-gone` not found"), "{reason}");
+
+    // Its references were recorded in another project than the one it runs in.
+    let projects = tempfile::tempdir().unwrap();
+    for project in ["proj-kept", "proj-other"] {
+        insert_project_at(&state, project, &projects.path().join(project)).await;
+    }
+    let mut prompt = quick_prompt("qp-kept", None);
+    prompt.name = "Kept Prompt".into();
+    prompt.project_id = Some("proj-kept".into());
+    state
+        .db
+        .with_conn(move |conn| crate::db::quick_prompts::insert_quick_prompt(conn, &prompt))
+        .await
+        .unwrap();
+    let mut shared = make_workflow_with_artifacts(Default::default());
+    shared.id = "wf-shared".into();
+    shared.steps = vec![qp_step("jeu-enfant", "ref:prompt:kept-prompt")];
+    insert_workflow(&state, shared).await;
+    let mut wf = starting("wf-shared-parent", "wf-shared");
+    wf.project_id = Some("proj-kept".into());
+    let mut run = pending_run("run-shared", &wf.id);
+    run.project_id = wf.project_id.clone();
+    insert_wf_and_run(&state, &wf, &run).await;
+    let (pinned_wf, pinned_run) = (wf.clone(), run.clone());
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::workflows::run_pins::pin_or_load(conn, &pinned_wf, &pinned_run)
+        })
+        .await
+        .unwrap()
+        .expect("pinned");
+    wf.project_id = Some("proj-other".into());
+    let planned = crate::workflows::run_preflight::planned_agent_steps(&state, &wf, &run).await;
+    assert_eq!(planned.len(), 1);
+    let reason = planned[0].unloaded.as_deref().expect("reported");
+    for part in ["`wf-shared` cannot be loaded", "in project `proj-other`"] {
+        assert!(reason.contains(part), "{part} missing from: {reason}");
+    }
+
+    let mut disabled = make_workflow_with_artifacts(Default::default());
+    disabled.id = "wf-off".into();
+    disabled.enabled = false;
+    disabled.steps = vec![qp_step("jeu-enfant", "ref:prompt:no-such-prompt")];
+    insert_workflow(&state, disabled).await;
+    let wf = starting("wf-off-parent", "wf-off");
+    let run = pending_run("run-off", &wf.id);
+    let planned = crate::workflows::run_preflight::planned_agent_steps(&state, &wf, &run).await;
+    assert!(planned.is_empty(), "left to its step");
+}

@@ -458,6 +458,7 @@ Bookkeeping vars `{{__subwf_item_id__}}` (= the item's `id`) and `{{__subwf_item
 - **`Goto` never crosses the parent/child boundary.** A child's `on_result.Goto` can only target steps **inside that child**; the parent's gates/conditions can only target parent steps. To "send back for changes" into a child, target the **SubWorkflow step itself** (re-runs the whole child, which re-enters its own loop) — not a step name living inside the child.
 - **Child inherits the parent's `project_id`** (so linked_repos, project MCPs, and the `[TRIAGE]` addendum apply inside the child). When you compose parent+child, give them the **same** `project_id`.
 - **Forbidden in `on_failure`** (rollback chain) — same deadlock reasoning as `Gate`.
+- **A child that cannot load refuses the whole run, before its first step** — deleted, or absent from the definitions the run pinned when it started. The rule does not look at whether the step is conditional or its foreach empty; the refusal names the step and the child. A disabled child fails only its own step. `[src: file: backend/src/workflows/run_preflight.rs:323#planned_agent_steps_at]`
 
 **Composing parent + child — you must create the child FIRST.** A `SubWorkflow` step needs `sub_workflow_id` of an **already-persisted** workflow. Two ways:
 - **MCP / autonomous** — call `workflow_create_draft` for the child first, read back its `id`, then create the parent with `sub_workflow_id: "<that id>"`.

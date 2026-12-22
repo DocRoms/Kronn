@@ -24,8 +24,9 @@ use crate::AppState;
 pub struct PlannedStep {
     /// The step as it will run: hydrated from its Quick Prompt when it loads.
     pub step: WorkflowStep,
-    /// Why its Quick Prompt did not load: the step fails at dispatch in these
-    /// words, so its connection is not judged here.
+    /// Why its Quick Prompt, or the child a `SubWorkflow` step starts, did not
+    /// load: the step fails at dispatch for that reason, so its connection is
+    /// not judged here.
     pub unloaded: Option<String>,
     /// A `BatchQuickPrompt` step, read as the step its items run.
     pub batch: bool,
@@ -305,9 +306,10 @@ fn run_depth(run: &WorkflowRun) -> usize {
 }
 
 /// The Agent steps `run` of `workflow` will certainly start, the workflow's
-/// own first, then its sub-workflows' (pinned revisions, KT-1096). A disabled
-/// or missing child, or one whose references do not resolve in its project,
-/// is left to the step that starts it.
+/// own first, then its sub-workflows' (pinned revisions, KT-1096). A child that
+/// cannot load (deleted, or refused by the pin: not in it, or its references not
+/// recorded for its project) is reported as its `SubWorkflow` step, `unloaded` (#1170);
+/// a disabled one is left to that step.
 pub async fn planned_agent_steps(
     state: &AppState,
     workflow: &Workflow,
@@ -390,16 +392,28 @@ pub async fn planned_agent_steps_at(
                     else {
                         continue;
                     };
+                    let child_id = target.clone();
                     let parent_run = run_id.to_string();
                     let parent_project = current.project_id.clone();
                     let child = state
                         .db
                         .with_read_conn(move |conn| {
-                            let Ok(Some(mut child)) =
-                                super::run_pins::sub_workflow_for(conn, &parent_run, &target)?
-                            else {
-                                return Ok(None);
+                            let mut child = match super::run_pins::sub_workflow_for(
+                                conn,
+                                &parent_run,
+                                &target,
+                            )? {
+                                Ok(Some(child)) => child,
+                                Ok(None) => {
+                                    return Ok(Err(super::sub_workflow_step::child_not_found(
+                                        &target,
+                                    )))
+                                }
+                                Err(reason) => return Ok(Err(reason)),
                             };
+                            if !child.enabled {
+                                return Ok(Ok(child));
+                            }
                             // Read as the child run will read it: in its
                             // project, its references resolved as the run
                             // pinned them (a child run inherits its parent's
@@ -422,24 +436,40 @@ pub async fn planned_agent_steps_at(
                                     project_id.as_deref(),
                                 )?;
                             }
-                            Ok(Some(child))
+                            Ok(Ok(child))
                         })
-                        .await;
-                    if let Ok(Some(child)) = child {
-                        // Each child once in each project it runs in: a cycle,
-                        // or a child started twice, is judged a single time.
-                        if !child.enabled
-                            || !seen.insert((child.id.clone(), child.project_id.clone()))
-                        {
+                        .await
+                        .unwrap_or_else(|error| {
+                            Err(format!(
+                                "sub-workflow `{child_id}` cannot be loaded: {error}"
+                            ))
+                        });
+                    let child = match child {
+                        Ok(child) => child,
+                        Err(reason) => {
+                            planned.push(PlannedStep {
+                                step: step.clone(),
+                                unloaded: Some(reason),
+                                batch: false,
+                                within: within.clone(),
+                                position,
+                                sub_workflow: sub_workflow.clone(),
+                            });
                             continue;
                         }
-                        let here = format!("sub-workflow `{}` (step '{}')", child.name, step.name);
-                        let path = match &within {
-                            None => here,
-                            Some(parent) => format!("{parent} › {here}"),
-                        };
-                        queue.push_back((child, Some(path), depth.saturating_add(1)));
+                    };
+                    // Each child once in each project it runs in: a cycle,
+                    // or a child started twice, is judged a single time.
+                    if !child.enabled || !seen.insert((child.id.clone(), child.project_id.clone()))
+                    {
+                        continue;
                     }
+                    let here = format!("sub-workflow `{}` (step '{}')", child.name, step.name);
+                    let path = match &within {
+                        None => here,
+                        Some(parent) => format!("{parent} › {here}"),
+                    };
+                    queue.push_back((child, Some(path), depth.saturating_add(1)));
                 }
                 _ => {}
             }

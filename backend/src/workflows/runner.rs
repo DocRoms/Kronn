@@ -2030,6 +2030,7 @@ async fn execute_run_body(
             // with no local binary or legacy base_url.
             let mut unusable_connections: Vec<String> = Vec::new();
             let mut unloaded: Vec<String> = Vec::new();
+            let mut unloaded_children: Vec<String> = Vec::new();
             // The owner's browser (Full trust, host, Claude adapter) is asked
             // here too: a run below Full is refused before its earlier steps run.
             let mut browser_refusals: Vec<String> = Vec::new();
@@ -2043,7 +2044,12 @@ async fn execute_run_body(
                 // nothing else (it is not read as it would run). A child's is
                 // read with this run's pins, which its run inherits.
                 if let Some(error) = &planned_step.unloaded {
-                    unloaded.push(planned_step.describe(format!("'{}': {error}", step.name)));
+                    let reason = planned_step.describe(format!("'{}': {error}", step.name));
+                    if step.step_type == StepType::SubWorkflow {
+                        unloaded_children.push(reason);
+                    } else {
+                        unloaded.push(reason);
+                    }
                     continue;
                 }
                 if let Some(refusal) =
@@ -2079,6 +2085,7 @@ async fn execute_run_body(
             if !missing.is_empty()
                 || !unusable_connections.is_empty()
                 || !unloaded.is_empty()
+                || !unloaded_children.is_empty()
                 || !browser_refusals.is_empty()
             {
                 let mut reasons = Vec::new();
@@ -2098,6 +2105,12 @@ async fn execute_run_body(
                     reasons.push(format!(
                         "Quick Prompt(s) that cannot load: {}.",
                         unloaded.join("; ")
+                    ));
+                }
+                if !unloaded_children.is_empty() {
+                    reasons.push(format!(
+                        "Sub-workflow(s) that cannot load: {}.",
+                        unloaded_children.join("; ")
                     ));
                 }
                 if !browser_refusals.is_empty() {
@@ -2121,7 +2134,11 @@ async fn execute_run_body(
             let mut catalog_failures = Vec::new();
             for step in planned
                 .iter()
-                .filter(|planned_step| planned_step.within.is_none() && !planned_step.batch)
+                .filter(|planned_step| {
+                    planned_step.within.is_none()
+                        && !planned_step.batch
+                        && planned_step.step.step_type != StepType::SubWorkflow
+                })
                 .map(|planned_step| &planned_step.step)
                 .filter(|step| super::steps::native_full_access_refusal_for(&step.agent).is_none())
             {
