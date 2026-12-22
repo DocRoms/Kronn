@@ -8,17 +8,16 @@ use std::{
 use tokio::sync::RwLock;
 
 use kronn::{
-    build_router,
+    AppState, DEFAULT_MAX_CONCURRENT_AGENTS, build_router,
     core::{config, mcp_scanner},
     db::Database,
     models::{ApiKey, AppConfig},
     workflows::WorkflowEngine,
-    AppState, DEFAULT_MAX_CONCURRENT_AGENTS,
 };
 
 // Embed frontend/dist/ into the binary at compile time.
 // This ensures the desktop app works regardless of install location.
-use include_dir::{include_dir, Dir};
+use include_dir::{Dir, include_dir};
 mod port;
 mod tray_labels;
 static FRONTEND_DIST: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../frontend/dist");
@@ -78,10 +77,13 @@ mod wake_lock {
     #[cfg(target_os = "windows")]
     unsafe fn windows_set_execution_state(flags: u32) {
         #[link(name = "kernel32")]
-        extern "system" {
+        unsafe extern "system" {
             fn SetThreadExecutionState(esFlags: u32) -> u32;
         }
-        SetThreadExecutionState(flags);
+        // SAFETY: the flags go by value; the call has no memory precondition.
+        unsafe {
+            SetThreadExecutionState(flags);
+        }
     }
 
     #[cfg(test)]
@@ -422,19 +424,19 @@ fn enrich_path() -> StartupLog {
     // Step 0: ensure HOME is set BEFORE we start building paths from $HOME.
     // Some Tauri macOS launches strip HOME — recover it from $USER if missing.
     #[cfg(unix)]
-    if kronn::core::child_env::var("HOME").is_err() {
-        if let Ok(user) = kronn::core::child_env::var("USER") {
-            #[cfg(target_os = "macos")]
-            let home_guess = format!("/Users/{}", user);
-            #[cfg(not(target_os = "macos"))]
-            let home_guess = format!("/home/{}", user);
-            if std::path::Path::new(&home_guess).is_dir() {
-                kronn::core::child_env::set_var("HOME", &home_guess);
-                log.push((
-                    tracing::Level::WARN,
-                    format!("HOME was not set, recovered to {home_guess}"),
-                ));
-            }
+    if kronn::core::child_env::var("HOME").is_err()
+        && let Ok(user) = kronn::core::child_env::var("USER")
+    {
+        #[cfg(target_os = "macos")]
+        let home_guess = format!("/Users/{}", user);
+        #[cfg(not(target_os = "macos"))]
+        let home_guess = format!("/home/{}", user);
+        if std::path::Path::new(&home_guess).is_dir() {
+            kronn::core::child_env::set_var("HOME", &home_guess);
+            log.push((
+                tracing::Level::WARN,
+                format!("HOME was not set, recovered to {home_guess}"),
+            ));
         }
     }
 
@@ -766,10 +768,10 @@ async fn start_backend(
             Ok(runs)
         })
         .await;
-    if let Ok(n) = cleaned {
-        if n > 0 {
-            tracing::warn!("Orphan scan: {} runs marked Failed", n);
-        }
+    if let Ok(n) = cleaned
+        && n > 0
+    {
+        tracing::warn!("Orphan scan: {} runs marked Failed", n);
     }
 
     // Requeue durable agent jobs interrupted by the previous desktop process.
@@ -790,30 +792,30 @@ async fn start_backend(
         .db
         .with_conn(kronn::db::discussions::recover_partial_responses)
         .await;
-    if let Ok(ids) = recovered {
-        if !ids.is_empty() {
-            tracing::warn!("Partial recovery: {} discussion(s)", ids.len());
-            let _ = state
-                .ws_broadcast
-                .send(kronn::models::WsMessage::PartialResponseRecovered {
-                    discussion_ids: ids,
-                });
-        }
+    if let Ok(ids) = recovered
+        && !ids.is_empty()
+    {
+        tracing::warn!("Partial recovery: {} discussion(s)", ids.len());
+        let _ = state
+            .ws_broadcast
+            .send(kronn::models::WsMessage::PartialResponseRecovered {
+                discussion_ids: ids,
+            });
     }
 
     let awaiting = state
         .db
         .with_conn(kronn::db::discussions::reconcile_awaiting_agents)
         .await;
-    if let Ok(ids) = awaiting {
-        if !ids.is_empty() {
-            tracing::warn!("Awaiting-agent reconcile: {} discussion(s)", ids.len());
-            let _ = state
-                .ws_broadcast
-                .send(kronn::models::WsMessage::AgentRunsInterrupted {
-                    discussion_ids: ids,
-                });
-        }
+    if let Ok(ids) = awaiting
+        && !ids.is_empty()
+    {
+        tracing::warn!("Awaiting-agent reconcile: {} discussion(s)", ids.len());
+        let _ = state
+            .ws_broadcast
+            .send(kronn::models::WsMessage::AgentRunsInterrupted {
+                discussion_ids: ids,
+            });
     }
 
     // KT-2118 — the boot recovery of task workers (the sessions a previous run
@@ -1080,15 +1082,14 @@ fn reserve_backend_port() -> std::io::Result<port::ChosenPort> {
         );
     }
     let chosen = port::choose_port(persisted.port(), port::bind_loopback)?;
-    if port::should_persist(&persisted) {
-        if let Some(path) = path.as_deref() {
-            if let Err(error) = port::write_persisted(path, chosen.port) {
-                tracing::warn!(
-                    "Cannot save the desktop port to {}: {error}",
-                    path.display()
-                );
-            }
-        }
+    if port::should_persist(&persisted)
+        && let Some(path) = path.as_deref()
+        && let Err(error) = port::write_persisted(path, chosen.port)
+    {
+        tracing::warn!(
+            "Cannot save the desktop port to {}: {error}",
+            path.display()
+        );
     }
     tracing::info!(
         "Embedded backend port {} ({})",
@@ -1314,12 +1315,12 @@ fn main() {
 
                 // Double-click tray icon → show window
                 tray.on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::DoubleClick { .. } = event {
-                        if let Some(w) = tray.app_handle().get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.unminimize();
-                            let _ = w.set_focus();
-                        }
+                    if let TrayIconEvent::DoubleClick { .. } = event
+                        && let Some(w) = tray.app_handle().get_webview_window("main")
+                    {
+                        let _ = w.show();
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
                     }
                 });
             }
@@ -1616,17 +1617,23 @@ mod enrich_path_tests {
             serde_json::from_str(include_str!("../capabilities/backend-origin.json")).unwrap();
 
         assert_eq!(local["windows"], serde_json::json!(["main"]));
-        assert!(local["permissions"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("allow-wait-for-backend")));
+        assert!(
+            local["permissions"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("allow-wait-for-backend"))
+        );
         assert_eq!(
             remote["remote"]["urls"],
             serde_json::json!(["http://127.0.0.1:*"])
         );
         assert_eq!(
             remote["permissions"],
-            serde_json::json!(["allow-restart-app", "allow-pick-folders"])
+            serde_json::json!([
+                "allow-restart-app",
+                "allow-pick-folders",
+                "allow-set-tray-language"
+            ])
         );
         assert_eq!(remote["windows"], serde_json::json!(["main"]));
         assert_eq!(remote["local"], serde_json::json!(false));
