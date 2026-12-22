@@ -598,6 +598,45 @@ mod tests {
         );
     }
 
+    /// Next firings in UTC, for comparisons across zones.
+    fn next_in(expr: &str, tz: Tz, after: &str, count: usize) -> Vec<DateTime<Utc>> {
+        next_fires(expr, tz, at(after), count)
+            .unwrap()
+            .iter()
+            .map(|occ| occ.with_timezone(&Utc))
+            .collect()
+    }
+
+    #[test]
+    fn weekday_and_day_of_month_schedules_cross_month_ends_and_dst() {
+        // From Thursday 30 July, the next Mondays at 09:00 are in August.
+        let mondays = next_in("0 9 * * 1", Tz::UTC, "2026-07-30T12:00:00Z", 2);
+        assert_eq!(
+            mondays,
+            [at("2026-08-03T09:00:00Z"), at("2026-08-10T09:00:00Z")]
+        );
+        // The crate's own six-field form (Sunday = 1) names the same Mondays.
+        assert_eq!(
+            next_in("0 0 9 * * 2", Tz::UTC, "2026-07-30T12:00:00Z", 2),
+            mondays
+        );
+        // Paris leaves summer time on Sunday 25 October: 09:00 stays local.
+        assert_eq!(
+            next_in("0 9 * * 1", PARIS, "2026-10-20T00:00:00Z", 2),
+            [at("2026-10-26T08:00:00Z"), at("2026-11-02T08:00:00Z")]
+        );
+        // A 31st skips the months without one.
+        assert_eq!(
+            next_in("0 12 31 * *", Tz::UTC, "2026-04-15T00:00:00Z", 2),
+            [at("2026-05-31T12:00:00Z"), at("2026-07-31T12:00:00Z")]
+        );
+        // The seven-field form bounded to 2026 stops at its last Monday.
+        assert_eq!(
+            next_in("0 0 9 * * Mon 2026", Tz::UTC, "2026-12-25T00:00:00Z", 2),
+            [at("2026-12-28T09:00:00Z")]
+        );
+    }
+
     #[test]
     fn a_zone_without_dst_keeps_a_fixed_offset() {
         let seven = cron("0 7 * * *", None);

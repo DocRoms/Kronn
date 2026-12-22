@@ -573,6 +573,61 @@ mod tests {
     }
 }
 
+/// Messages sealed by Kronn 0.15.4 (aes-gcm 0.10.3), kept verbatim: every
+/// crate bump must still open them, so stored secrets survive the upgrade.
+#[cfg(all(test, feature = "full-tests"))]
+pub(crate) mod fixtures_0_15_4 {
+    pub const KEY_HEX: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    pub const PLAINTEXT: &str =
+        "kronn 0.15.4 fixture: a secret sealed before the aes-gcm 0.11 bump";
+    pub const SEALED: &str = "bQ7J6H8sJ+bH3lCpE/5bkvaOhUCPdMDU8WGlGYmoO3QTuPR5HWpUYWZX3cum3lQdgoDU0a1FW3esS6RaSEW6gkbKQKRYjzOt0YVjQdzGQpRXuENV48G4H8F3gOSThw==";
+    pub const BYTES: &[u8] = b"fixture bytes \x00\x01\xff";
+    pub const AAD: &[u8] = b"kronn-fixture-aad:project/42";
+    pub const SEALED_AAD: &str = "CUpQL60cd20MuGjbPIXt96vQHRHIQz47Z39sp3rSFvVj/3djNauBea2Vf54W";
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod format_fixtures {
+    use super::fixtures_0_15_4::*;
+    use super::*;
+
+    #[test]
+    fn messages_sealed_by_0_15_4_still_open() {
+        let key = parse_secret(KEY_HEX).unwrap();
+        assert_eq!(decrypt(SEALED, &key).unwrap(), PLAINTEXT);
+        assert_eq!(decrypt_bytes_aad(SEALED_AAD, &key, AAD).unwrap(), BYTES);
+    }
+
+    #[test]
+    fn a_0_15_4_message_refuses_another_context() {
+        let key = parse_secret(KEY_HEX).unwrap();
+        assert!(decrypt_bytes_aad(SEALED_AAD, &key, b"kronn-fixture-aad:project/43").is_err());
+        assert!(decrypt_bytes_aad(SEALED_AAD, &key, b"").is_err());
+        let mut other = key;
+        other[0] ^= 1;
+        assert!(decrypt(SEALED, &other).is_err());
+    }
+
+    #[test]
+    fn new_messages_keep_the_0_15_4_envelope() {
+        let key = parse_secret(KEY_HEX).unwrap();
+        // Standard base64 of a 12-byte nonce, the ciphertext, a 16-byte tag.
+        for (old, new, len) in [
+            (SEALED, encrypt(PLAINTEXT, &key).unwrap(), PLAINTEXT.len()),
+            (
+                SEALED_AAD,
+                encrypt_bytes_aad(BYTES, &key, AAD).unwrap(),
+                BYTES.len(),
+            ),
+        ] {
+            assert_eq!(B64.decode(old).unwrap().len(), NONCE_LEN + len + 16);
+            assert_eq!(B64.decode(&new).unwrap().len(), NONCE_LEN + len + 16);
+        }
+        let resealed = encrypt_bytes_aad(BYTES, &key, AAD).unwrap();
+        assert_eq!(decrypt_bytes_aad(&resealed, &key, AAD).unwrap(), BYTES);
+    }
+}
+
 #[cfg(all(test, feature = "full-tests"))]
 mod proptests {
     use super::*;

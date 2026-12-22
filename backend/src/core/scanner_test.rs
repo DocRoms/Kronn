@@ -659,6 +659,27 @@ mod tests {
         );
     }
 
+    /// The depth bound holds on a deep tree (walkdir 3 keeps a descriptor per
+    /// level): a repository is found down to the bound and never below it; a
+    /// bound above 10 is clamped.
+    #[tokio::test]
+    async fn a_deep_tree_is_walked_only_down_to_the_depth_bound() {
+        let root = tempfile::tempdir().unwrap();
+        let levels = |n: usize| -> std::path::PathBuf { (0..n).map(|l| format!("d{l}")).collect() };
+        std::fs::create_dir_all(root.path().join("shallow/.git")).unwrap();
+        std::fs::create_dir_all(root.path().join(levels(7)).join("mid/.git")).unwrap();
+        std::fs::create_dir_all(root.path().join(levels(40)).join("buried/.git")).unwrap();
+        let roots = [root.path().to_string_lossy().into_owned()];
+        let mut found = Vec::new();
+        for depth in [4, 64] {
+            let repos = scan_paths_with_depth(&roots, &[], depth).await.unwrap();
+            let mut names: Vec<String> = repos.into_iter().map(|repo| repo.name).collect();
+            names.sort();
+            found.push(names);
+        }
+        assert_eq!(found, [vec!["shallow"], vec!["mid", "shallow"]]);
+    }
+
     /// Local-only repositories sharing a directory name remain distinct.
     #[tokio::test]
     async fn two_local_repositories_sharing_a_name_are_two_repositories() {
