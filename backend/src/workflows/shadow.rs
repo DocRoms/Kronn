@@ -1460,6 +1460,25 @@ fn cut(output: String) -> String {
     format!("{}\n{CUT_MARKER}{} bytes]", &output[..end], end)
 }
 
+/// The shadow's time limit, in seconds. Its own budget replaces the workflow's
+/// timeout and the main step's maximum duration, which its copy of the step
+/// carries: a slow local model may outlast the main step, which never waits.
+fn time_limit(
+    varied: &mut WorkflowStep,
+    shadow: &StepShadow,
+    workflow_timeout: Option<u64>,
+) -> u64 {
+    let own = shadow
+        .budget
+        .as_ref()
+        .and_then(|budget| budget.max_duration_secs);
+    if own.is_some() {
+        varied.max_duration_secs = None;
+    }
+    own.or(workflow_timeout)
+        .unwrap_or(crate::models::DEFAULT_GUARD_TIMEOUT_SECS)
+}
+
 /// One shadow: prepares its copy of the step, runs it under its time budget and
 /// records how it ended.
 async fn run_one(
@@ -1530,19 +1549,14 @@ async fn run_one(
         &mut feedback_state,
     );
 
-    // Its time budget replaces the workflow's timeout, so a slow local model
-    // may outlast the main step, which never waits for it.
-    let limit = shadow
-        .budget
-        .as_ref()
-        .and_then(|budget| budget.max_duration_secs)
-        .or_else(|| {
-            workflow
-                .guards
-                .as_ref()
-                .and_then(|guards| guards.timeout_seconds)
-        })
-        .unwrap_or(crate::models::DEFAULT_GUARD_TIMEOUT_SECS);
+    let limit = time_limit(
+        &mut varied,
+        shadow,
+        workflow
+            .guards
+            .as_ref()
+            .and_then(|guards| guards.timeout_seconds),
+    );
     let full_access = crate::core::access_launch::step_full_access(
         Some(&state.db),
         Some(&workflow.id),
@@ -2190,6 +2204,50 @@ mod wait_tests {
             );
             assert!(tokio::time::Instant::now() <= deadline, "{ends_after:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod time_limit_tests {
+    use super::*;
+
+    fn shadow(budget: serde_json::Value) -> StepShadow {
+        serde_json::from_value(serde_json::json!({ "id": "local", "budget": budget })).unwrap()
+    }
+
+    fn step_of_ten_minutes() -> WorkflowStep {
+        WorkflowStep {
+            max_duration_secs: Some(600),
+            ..WorkflowStep::default()
+        }
+    }
+
+    #[test]
+    fn a_shadow_budget_replaces_the_main_steps_maximum_duration() {
+        let mut step = step_of_ten_minutes();
+        let shadow = shadow(serde_json::json!({ "max_duration_secs": 2_400 }));
+        assert_eq!(time_limit(&mut step, &shadow, Some(3_600)), 2_400);
+        assert_eq!(step.max_duration_secs, None);
+    }
+
+    #[test]
+    fn a_shadow_without_a_time_budget_keeps_the_step_and_workflow_limits() {
+        for budget in [
+            serde_json::Value::Null,
+            serde_json::json!({ "max_tokens": 5 }),
+        ] {
+            let mut step = step_of_ten_minutes();
+            assert_eq!(time_limit(&mut step, &shadow(budget), Some(3_600)), 3_600);
+            assert_eq!(step.max_duration_secs, Some(600));
+        }
+        assert_eq!(
+            time_limit(
+                &mut step_of_ten_minutes(),
+                &shadow(serde_json::Value::Null),
+                None
+            ),
+            crate::models::DEFAULT_GUARD_TIMEOUT_SECS
+        );
     }
 }
 

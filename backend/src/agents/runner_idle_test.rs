@@ -364,6 +364,7 @@ async fn start_native(
         None,
         None,
         None,
+        false,
         cancel,
         None,
         None,
@@ -624,6 +625,7 @@ async fn a_local_tool_running_longer_than_the_idle_delay_is_not_mistaken_for_a_s
         Some(executor),
         None,
         None,
+        false,
         None,
         None,
         None,
@@ -2087,6 +2089,7 @@ fn spawn_with_progress(
             executor,
             None,
             None,
+            false,
             None,
             None,
             None,
@@ -2439,6 +2442,132 @@ async fn transport_failure(base: &str, timeout: Duration) -> (String, usize) {
         assert!(!message.contains(secret), "{message}");
     }
     (message, failure.attempts)
+}
+
+// ─── KT-2633: a workflow step's stream has a silence limit, no total one ─────
+
+/// Four times [`TOTAL`] of steady tokens.
+const LONGER_THAN_TOTAL: Generation = Generation::Alive {
+    first_after: Duration::from_millis(100),
+    every: Duration::from_millis(500),
+    chunks: 16,
+};
+const TOTAL: Duration = Duration::from_secs(2);
+
+/// Text, success and stderr of one run whose total limit is [`TOTAL`].
+async fn run_with_total(
+    until_silent: bool,
+    format: Option<&serde_json::Value>,
+) -> Result<(String, bool, String), String> {
+    let ollama = SimulatedOllama::start(vec![LONGER_THAN_TOTAL]).await;
+    let mut running = start_ollama_http_with_idle(
+        &AgentType::Ollama,
+        "think about it",
+        "",
+        "sim-model",
+        format,
+        Some(&ollama.base),
+        None,
+        None,
+        None,
+        Some(TOTAL),
+        until_silent,
+        None,
+        None,
+        None,
+        None,
+        Some(LIVING_IDLE),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    let text = drain(&mut running).await;
+    let success = running.child.wait().await.expect("lifeline").success();
+    Ok((text, success, stderr_of(&running)))
+}
+
+#[tokio::test]
+#[serial]
+async fn a_stream_bounded_by_silence_outlives_the_total_limit() {
+    let whole = (0..16).map(|i| format!("tok{i}")).collect::<String>();
+    let (text, success, stderr) = run_with_total(true, None).await.expect("the run starts");
+    assert_eq!(text, whole, "{stderr}");
+    assert!(success, "{stderr}");
+
+    // A caller that keeps a total limit (a discussion) is still cut by it.
+    let (text, success, _) = run_with_total(false, None).await.expect("the run starts");
+    assert!(!success && text.len() < whole.len(), "{text}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_request_that_is_not_streamed_keeps_its_total_limit() {
+    let schema = serde_json::json!({"type": "object"});
+    // Cut before or after the headers, depending on where the limit falls.
+    if let Ok((_, success, stderr)) = run_with_total(true, Some(&schema)).await {
+        assert!(!success, "{stderr}");
+    }
+}
+
+/// A 503 whose body starts, then never ends.
+#[tokio::test]
+async fn an_error_reply_that_hangs_keeps_its_status_and_its_retries() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            let (mut read, mut write) = stream.into_split();
+            read_request(&mut read).await;
+            let _ = write
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 100\r\n\r\nbusy")
+                .await;
+            held.push((read, write));
+        }
+    });
+    let client = reqwest::Client::builder().build().unwrap();
+    let stderr = Arc::new(Mutex::new(Vec::new()));
+    let failure = tokio::time::timeout(
+        SETTLE,
+        send_http_agent_request(
+            &client,
+            &base,
+            &serde_json::json!({ "model": "m", "stream": true }),
+            None,
+            "LiteLLM",
+            1,
+            HTTP_PROVIDER_MAX_ATTEMPTS,
+            true,
+            &stderr,
+            Duration::from_secs(3),
+            None,
+        ),
+    )
+    .await
+    .expect("the hanging body is bounded")
+    .expect_err("a 503 is a failure");
+    assert_eq!(
+        failure.status,
+        Some(reqwest::StatusCode::SERVICE_UNAVAILABLE)
+    );
+    assert_eq!(failure.detail, "busy");
+    assert_eq!(failure.attempts, HTTP_PROVIDER_MAX_ATTEMPTS);
+}
+
+#[tokio::test]
+async fn an_error_reply_without_end_is_cut_at_its_size_limit() {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(
+            wiremock::ResponseTemplate::new(400)
+                .set_body_string("x".repeat(ERROR_BODY_MAX_BYTES * 2)),
+        )
+        .mount(&server)
+        .await;
+    let response = reqwest::get(server.uri()).await.unwrap();
+    let body = read_error_body(response, SETTLE).await;
+    assert_eq!(body.len(), ERROR_BODY_MAX_BYTES);
 }
 
 /// Asserts `message` opens with `head`, then names each attempt's cause in

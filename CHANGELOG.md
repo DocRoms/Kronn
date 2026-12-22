@@ -199,6 +199,10 @@ Release notes for 0.9.3 and earlier are available in the
   answer keeps that answer as the step's output (the turn's tokens and cost
   included), instead of failing a step whose work was done. A turn that carried a
   CLI-written error line still fails.
+- Workflows: a step that calls a model over HTTP is stopped when the answer goes
+  silent for its stall delay, no longer because the answer took longer than that
+  delay in total. A shadow's own time budget replaces its step's maximum
+  duration (KT-2633).
 
 ### Internal
 

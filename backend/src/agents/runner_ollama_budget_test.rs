@@ -48,6 +48,7 @@ async fn sent_chat_body(
         None,
         Some(&overrides),
         None,
+        false,
         None,
         None,
         max_tokens,
