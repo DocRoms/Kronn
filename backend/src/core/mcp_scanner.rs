@@ -4531,14 +4531,7 @@ pub fn sync_all_projects(conn: &rusqlite::Connection, secret: &str) {
 
 // ─── local exclude (never the operator's .gitignore) ────────────────────────
 
-/// Keep a Kronn-private path out of `git status` through the repository's
-/// local `info/exclude` (one implementation: `worktree::ensure_local_git_exclude`).
-pub fn ensure_local_exclude(project_path: &str, pattern: &str) {
-    let resolved = resolve_host_path(project_path);
-    if let Err(e) = crate::core::worktree::ensure_local_git_exclude(Path::new(&resolved), pattern) {
-        tracing::debug!("local exclude of '{pattern}' skipped for {project_path}: {e}");
-    }
-}
+pub use crate::core::worktree::ensure_local_exclude;
 
 // ─── MCP context files ──────────────────────────────────────────────────────
 

@@ -218,9 +218,10 @@ Release notes for 0.9.3 and earlier are available in the
   lists with their reason (KT-2584). `cargo deny` checks both Rust graphs, and
   the desktop crate's tests run on every tested pull request (KT-2611).
 - Backend: what an agent may reach (access rule, trust levels, sandboxes, hidden
-  credentials) becomes its own crate, `kronn-access`, between `kronn-l0`
-  and `kronn-l1`. `kronn-l1` goes from 195 000 to 174 000 lines. No change of
-  behaviour (KT-1926, KT-2135).
+  credentials) becomes its own crate, `kronn-access`, and Git, worktrees and a
+  worker's lane become `kronn-git`, both between `kronn-l0` and `kronn-l1`.
+  `kronn-l1` goes from 195 000 to 139 000 lines. No change of behaviour
+  (KT-1926, KT-2135).
 
 ## [0.15.4] - 2026-12-20
 

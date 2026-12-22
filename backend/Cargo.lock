@@ -1810,6 +1810,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "kronn-git"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "directories",
+ "fs2",
+ "inventory",
+ "kronn-access",
+ "kronn-l0",
+ "libc",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "syn 3.0.10",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "unicode-normalization",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
 name = "kronn-l0"
 version = "0.15.4"
 dependencies = [
@@ -1899,6 +1926,7 @@ dependencies = [
  "inventory",
  "keyring-core",
  "kronn-access",
+ "kronn-git",
  "kronn-l0",
  "libc",
  "open",

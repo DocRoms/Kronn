@@ -27,11 +27,10 @@ pub mod agents {
     pub mod tools;
 }
 pub mod api {
-    pub use kronn_l0::api::*;
+    pub use kronn_git::api::*;
     pub mod comfyui;
     pub mod discover;
     pub mod discussion_important;
-    pub mod git_ops;
     pub mod lite_llm;
     pub mod nvidia;
     pub mod ollama_health;
@@ -39,18 +38,13 @@ pub mod api {
     pub mod other_projects_fixture;
 }
 pub mod core {
-    pub use kronn_access::core::*;
+    pub use kronn_git::core::*;
     pub mod access_launch;
-    pub mod agent_user_config;
     pub mod api_access;
     pub mod bridge_token;
     pub mod comfyui_references;
-    pub mod commit_hooks;
-    pub mod commit_policy;
     pub mod context_files;
     pub mod directives;
-    pub mod docs_citations;
-    pub mod git_guard;
     pub mod mcp_scanner;
     pub mod model_catalog;
     pub mod native_files;
@@ -69,10 +63,7 @@ pub mod core {
     pub mod skill_migration;
     pub mod skill_versions;
     pub mod skills;
-    pub mod task_worker_env;
-    pub mod task_worker_lane_settings;
     pub mod uplink_state;
-    pub mod worktree;
 }
 pub mod db {
     pub use kronn_l0::db::*;
@@ -131,7 +122,7 @@ mod uptests {
     #[cfg(test)]
     mod core__checksums__tests;
     #[cfg(test)]
-    mod core__task_worker_sandbox__lane_test;
+    mod core__task_worker_sandbox__exec_test;
     #[cfg(test)]
     mod core__trust__tests;
     #[cfg(test)]

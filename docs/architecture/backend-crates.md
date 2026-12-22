@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of fourteen crates: a base crate, four layers,
-eight feature crates and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of fifteen crates: a base crate, four layers,
+nine feature crates and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -14,7 +14,8 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-redact` (base: the redaction of secrets) | `backend/src/redact.rs` | external crates only |
 | `kronn-l0` | `backend/src/layer0.rs` | `kronn-redact` |
 | `kronn-access` (feature: what an agent may reach) | `backend/src/access.rs` | `kronn-l0` |
-| `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0`, `kronn-access` |
+| `kronn-git` (feature: Git, worktrees, a worker's lane) | `backend/src/git.rs` | `kronn-l0`, `kronn-access` |
+| `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0`, `kronn-access`, `kronn-git` |
 | `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-l0`, `kronn-l1` |
@@ -24,7 +25,7 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-rooms` (feature: the rooms, their invitations and introspection, what a room reaches and the prompts of a discussion) | `backend/src/rooms.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms` |
-| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all thirteen (`kronn-access` through `kronn-l1`) |
+| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all fourteen (`kronn-access` and `kronn-git` through `kronn-l1`) |
 
 `backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
 crates have a manifest each under `backend/crates/l<k>/` whose library path
@@ -56,7 +57,7 @@ without moving a file. Its manifest is `backend/crates/lanes/Cargo.toml`, and
 `kronn-l2` re-exports its modules in `core`, so the paths of the code above do
 not change. What a lower crate needs of a feature moves down with it: the
 `CARGO_BUILD_JOBS` of every worker launch (`worker_build_jobs`) lives in
-`core::task_worker_lane_settings`, in kronn-l1.
+`core::task_worker_lane_settings`, in kronn-git.
 
 KT-2269 moved two more lane modules from kronn-l2 into kronn-lanes: the lane
 seeds a task worktree copies from the main checkout
@@ -85,10 +86,10 @@ the facts it checks (`core::audit_baseline`, `core::audit_detectors`,
 `core::secret_facts`, `core::project_rules`, `core::resolution_proof`), the
 tech-debt index (`core::td_index`) and the docs it writes with their
 provenance (`core::doc_provenance`, `core::docs_folder`, `core::docs_merge`,
-`core::legacy_docs`). Nothing in kronn-l1 uses them; they use kronn-l1's
+`core::legacy_docs`). Nothing in kronn-l1 uses them; they use kronn-git's
 `core::worktree`. `kronn-l2` re-exports its `core` (kronn-l1's and the audit
 modules) in place of kronn-l1's. The citation checker, `core::docs_citations`,
-stays in kronn-l1: the worktree and Git code there use it.
+is in kronn-git: the worktree and Git code there use it.
 
 KT-2269 moved the rest of the audit from kronn-l2 into kronn-audit: the
 validation of an audit (`core::audit_validation`), the cross-agent audit
@@ -248,7 +249,7 @@ only. What tied them to kronn-l1 was cut this way:
 - `core::process_probe` holds the runner of one bounded command, which was in
   `core::task_worker_env`; that module re-exports it.
 - The worker sandbox reads a lane through the trait
-  `core::task_worker_sandbox::SandboxLane`, which kronn-l1's `WorkerLane`
+  `core::task_worker_sandbox::SandboxLane`, which kronn-git's `WorkerLane`
   implements. The lane answers with facts; the policy, and the order in which a
   launch is refused, are built in kronn-access, and no constructor takes a
   policy made elsewhere for a `Confinement`.
@@ -261,20 +262,37 @@ only. What tied them to kronn-l1 was cut this way:
 
 `kronn-l1` re-exports its modules in `agents` and `core`, so their paths do not
 change. The tests that need a real lane, a Quick Exec or the runner are in
-kronn-l1's `mod uptests`. kronn-l1 went from 194 803 lines to 174 456. The
+kronn-l1's `mod uptests`. kronn-l1 went from 194 803 lines to 174 516. The
 manifest is `backend/crates/access/Cargo.toml`.
+
+`kronn-git` is the ninth (KT-1926, KT-2135), between kronn-access and
+kronn-l1. It holds Git as Kronn uses it and the lane a task worker runs in:
+worktrees (`core::worktree`), the guard in front of an agent's git
+(`core::git_guard`), the commit rules and hooks (`core::commit_policy`,
+`core::commit_hooks`), the Git routes (`api::git_ops`), the lane's environment
+and settings (`core::task_worker_env`, `core::task_worker_lane_settings`), the
+agent configuration a lane gives to its worker (`core::agent_user_config`) and
+the citation checker a merge calls (`core::docs_citations`). They use kronn-l0
+and kronn-access. One link to kronn-l1 was cut: `ensure_local_exclude`, which
+the guard calls, moved from `core::mcp_scanner` to `core::worktree`, beside the
+function it wraps; `core::mcp_scanner` re-exports it. `kronn-l1` re-exports
+these modules in `api` and `core`, so their paths do not change. The sandbox
+tests that need a real lane are in kronn-git's `mod uptests`; those that also
+run a Quick Exec, and the check of the lane's variables against the MCP
+bridge's, are in kronn-l1's. kronn-l1 went from 174 516 lines to 138 590. The
+manifest is `backend/crates/git/Cargo.toml`.
 
 Every crate exposes the same paths. A layer root re-exports the layer below
 and adds its own modules:
 
 ```rust
 pub mod core {
-    pub use kronn_access::core::*;
-    pub mod worktree;           // a module owned by this layer
+    pub use kronn_git::core::*;
+    pub mod mcp_scanner;        // a module owned by this layer
 }
 ```
 
-so `crate::core::config` and `crate::core::worktree` are written the
+so `crate::core::config` and `crate::core::mcp_scanner` are written the
 same way in every crate that can see them. The lowest crate that owns part of
 a top-level module declares it in `backend/src/<top>/mod.rs`; the layers above
 declare theirs in their root file.

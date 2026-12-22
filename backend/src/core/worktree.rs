@@ -1580,6 +1580,15 @@ pub fn ensure_local_git_exclude(repo_path: &Path, pattern: &str) -> Result<(), S
     write_local_exclude(git_dir, &exclude, pattern)
 }
 
+/// Keep a Kronn-private path out of `git status` through the repository's
+/// local `info/exclude` ([`ensure_local_git_exclude`]).
+pub fn ensure_local_exclude(project_path: &str, pattern: &str) {
+    let resolved = crate::core::scanner::resolve_host_path(project_path);
+    if let Err(e) = ensure_local_git_exclude(&resolved, pattern) {
+        tracing::debug!("local exclude of '{pattern}' skipped for {project_path}: {e}");
+    }
+}
+
 /// Whether git already ignores `pattern` (a committed rule, or a previous run):
 /// then nothing is written. In a managed worktree git is pinned to its
 /// registration (KT-1745).

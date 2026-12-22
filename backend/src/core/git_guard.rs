@@ -100,7 +100,7 @@ pub fn apply(command: &mut std::process::Command, work_dir: &Path) {
         }
     };
     if let Some(path) = work_dir.to_str() {
-        crate::core::mcp_scanner::ensure_local_exclude(path, ".kronn/bin/");
+        crate::core::worktree::ensure_local_exclude(path, ".kronn/bin/");
     }
     let current = command
         .get_envs()
