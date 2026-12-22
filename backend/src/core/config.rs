@@ -3859,8 +3859,8 @@ image_family = "flux9_future"
         assert_eq!(both.len(), 2);
         assert!(both[0].contains("KRONN_AUTH_TOKEN") && both[1].contains("KRONN_ENCRYPTION_KEK"));
         for main in [
-            include_str!("../main.rs"),
-            include_str!("../../../desktop/src-tauri/src/main.rs"),
+            crate::core::test_mode::repository_source("src/main.rs"),
+            crate::core::test_mode::repository_source("../desktop/src-tauri/src/main.rs"),
         ] {
             assert!(main.contains("warn_secrets_taken_from_env("));
         }
@@ -3870,7 +3870,7 @@ image_family = "flux9_future"
     /// where every child process would inherit it (KT-1006).
     #[test]
     fn main_never_exports_the_admin_token() {
-        let main = include_str!("../main.rs");
+        let main = crate::core::test_mode::repository_source("src/main.rs");
         assert!(!main.contains("set_var(\"KRONN_AUTH_TOKEN\""));
         // `take_env_auth_token` reads and removes it (behaviour tested in
         // credential_store::tests::an_env_auth_token_is_stored_encrypted...).

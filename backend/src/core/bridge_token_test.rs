@@ -180,8 +180,14 @@ fn the_operator_token_helper_compares_digests_only() {
 #[test]
 fn both_auth_paths_compare_the_operator_token_in_constant_time() {
     for (name, source) in [
-        ("lib.rs", include_str!("../lib.rs")),
-        ("api/ws.rs", include_str!("../api/ws.rs")),
+        (
+            "lib.rs",
+            crate::core::test_mode::repository_source("src/lib.rs"),
+        ),
+        (
+            "api/ws.rs",
+            crate::core::test_mode::repository_source("src/api/ws.rs"),
+        ),
     ] {
         assert!(
             source.contains("operator_token_matches("),
@@ -267,7 +273,7 @@ fn every_listed_pattern_is_registered_in_the_router() {
         }
         pairs
     }
-    let routes = registered(include_str!("../lib.rs"));
+    let routes = registered(crate::core::test_mode::repository_source("src/lib.rs"));
     assert!(
         routes.len() > 300,
         "the parser reads the router: {}",

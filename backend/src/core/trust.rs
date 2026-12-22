@@ -185,25 +185,43 @@ mod tests {
         let held_by_their_own_gate = [
             (
                 "bridge_token (credential strip, human-only routes)",
-                include_str!("bridge_token.rs"),
+                crate::core::test_mode::repository_source("src/core/bridge_token.rs"),
             ),
-            ("secret_scrub", include_str!("secret_scrub.rs")),
-            ("redact", include_str!("redact.rs")),
-            ("secret_facts", include_str!("secret_facts.rs")),
-            ("credential_store", include_str!("credential_store.rs")),
-            ("export_secrets", include_str!("export_secrets.rs")),
-            ("mcp_secret_refs", include_str!("mcp_secret_refs.rs")),
+            (
+                "secret_scrub",
+                crate::core::test_mode::repository_source("src/core/secret_scrub.rs"),
+            ),
+            (
+                "redact",
+                crate::core::test_mode::repository_source("src/core/redact.rs"),
+            ),
+            (
+                "secret_facts",
+                crate::core::test_mode::repository_source("src/core/secret_facts.rs"),
+            ),
+            (
+                "credential_store",
+                crate::core::test_mode::repository_source("src/core/credential_store.rs"),
+            ),
+            (
+                "export_secrets",
+                crate::core::test_mode::repository_source("src/core/export_secrets.rs"),
+            ),
+            (
+                "mcp_secret_refs",
+                crate::core::test_mode::repository_source("src/core/mcp_secret_refs.rs"),
+            ),
             (
                 "human_credentials",
-                include_str!("../api/human_credentials.rs"),
+                crate::core::test_mode::repository_source("src/api/human_credentials.rs"),
             ),
             (
                 "federation (a P2P peer)",
-                include_str!("../api/federation.rs"),
+                crate::core::test_mode::repository_source("src/api/federation.rs"),
             ),
             (
                 "disc_portability",
-                include_str!("../api/disc_portability.rs"),
+                crate::core::test_mode::repository_source("src/api/disc_portability.rs"),
             ),
         ];
         for (name, source) in held_by_their_own_gate {
@@ -226,9 +244,9 @@ mod tests {
     /// bridge routes.
     #[test]
     fn the_trust_module_exposes_no_secret_and_no_bridge_route() {
-        let api = include_str!("../api/trust.rs");
+        let api = crate::core::test_mode::repository_source("src/api/trust.rs");
         assert!(!api.contains("BRIDGE_ROUTES"));
-        let storage = include_str!("../db/trust.rs");
+        let storage = crate::core::test_mode::repository_source("src/db/trust.rs");
         for needle in ["token_override", "credential", "api_key"] {
             assert!(!storage.contains(needle), "db::trust touches {needle}");
         }
@@ -238,8 +256,14 @@ mod tests {
     #[test]
     fn the_strong_confirmation_never_reads_a_trust_level() {
         for (name, source) in [
-            ("totp", include_str!("totp.rs")),
-            ("trust_proof", include_str!("trust_proof.rs")),
+            (
+                "totp",
+                crate::core::test_mode::repository_source("src/core/totp.rs"),
+            ),
+            (
+                "trust_proof",
+                crate::core::test_mode::repository_source("src/core/trust_proof.rs"),
+            ),
         ] {
             for needle in ["db::trust", "TrustLevel", "TrustOrigin", "TrustApproval"] {
                 assert!(!source.contains(needle), "{name} reads a trust level");
@@ -309,7 +333,7 @@ mod tests {
     /// `api/trust_gate_tests.rs` are the real protection.
     #[test]
     fn every_level_writer_of_the_trust_routes_passes_the_raise_gates_first() {
-        let api = include_str!("../api/trust.rs");
+        let api = crate::core::test_mode::repository_source("src/api/trust.rs");
         // Every fn, nested ones included: a writer belongs to the nearest.
         let mut fns: Vec<(usize, bool)> = Vec::new();
         let mut offset = 0;

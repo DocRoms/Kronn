@@ -222,6 +222,9 @@ Release notes for 0.9.3 and earlier are available in the
   worker's lane become `kronn-git`, both between `kronn-l0` and `kronn-l1`.
   `kronn-l1` goes from 195 000 to 139 000 lines. No change of behaviour
   (KT-1926, KT-2135).
+- Backend: a change of `main.rs` no longer rebuilds `kronn-l0` and the crates
+  above it: the tests that check the source of another crate read it when they
+  run (KT-2631).
 
 ## [0.15.4] - 2026-12-20
 

@@ -1093,7 +1093,7 @@ async fn a_missing_config_toml_never_offers_a_random_key() {
 /// KRONN_AUTH_TOKEN from their environment.
 #[test]
 fn both_mains_lock_before_loading_and_drop_the_env_token() {
-    let backend = include_str!("../main.rs");
+    let backend = crate::core::test_mode::repository_source("src/main.rs");
     let lock = backend.find("acquire_data_dir_lock()").unwrap();
     let load = backend.find("load_startup_config().await").unwrap();
     assert!(lock < load, "backend: lock before config::load()");
@@ -1106,11 +1106,11 @@ fn both_mains_lock_before_loading_and_drop_the_env_token() {
     );
     assert!(!backend.contains("#[tokio::main]"));
     // C2-30: the desktop applies the same LAN guard; C2-36: full error chain.
-    let desktop_src = include_str!("../../../desktop/src-tauri/src/main.rs");
+    let desktop_src = crate::core::test_mode::repository_source("../desktop/src-tauri/src/main.rs");
     assert!(desktop_src.contains("insecure_lan_boot_error("));
     assert!(desktop_src.contains("stopped during startup: {e:#}"));
 
-    let desktop = include_str!("../../../desktop/src-tauri/src/main.rs");
+    let desktop = crate::core::test_mode::repository_source("../desktop/src-tauri/src/main.rs");
     let main_fn = desktop.find("fn main()").unwrap();
     let take = desktop.find("take_env_auth_token()").unwrap();
     let builder = desktop.find("tauri::Builder::default()").unwrap();

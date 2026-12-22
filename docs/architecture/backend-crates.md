@@ -303,6 +303,10 @@ a higher layer no longer compiles until it is moved up or the call is inverted.
 
 ## Adding or moving a module
 
+- A test that checks the source of another crate reads it when it runs, with
+  `core::test_mode::repository_source("src/main.rs")`. `include_str!` of that
+  file would rebuild the crate that holds the test, and all those above it, at
+  each change of the file (KT-2631).
 - A new module goes in the lowest crate that holds everything it uses, as long
   as that crate stays under the size limit. Declare it in that crate's root
   (`pub mod <top> { … pub mod <name>; }`), or in `<top>/mod.rs` for layer 0 of

@@ -132,3 +132,14 @@ pub fn in_own_process_with(
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// A source of the repository, `path` from `backend/`, read when the test runs.
+/// `include_str!` of a file of another crate would rebuild the crate that holds
+/// the test at each change of that file.
+#[cfg(any(test, feature = "test-support"))]
+pub fn repository_source(path: &str) -> &'static str {
+    let file = std::path::Path::new(crate::BACKEND_DIR).join(path);
+    std::fs::read_to_string(&file)
+        .unwrap_or_else(|error| panic!("{}: {error}", file.display()))
+        .leak()
+}
