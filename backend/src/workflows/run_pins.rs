@@ -894,7 +894,9 @@ fn collect(
         .or_insert_with(|| resolution.clone());
     deps.in_project
         .insert((workflow.id.clone(), project_key(project_id)), resolution);
-    for step in resolved.steps.iter().chain(resolved.on_failure.iter()) {
+    let chain = resolved.steps.iter().map(|step| (step, false));
+    let rollback = resolved.on_failure.iter().map(|step| (step, true));
+    for (step, in_rollback) in chain.chain(rollback) {
         deps.bindings(
             project_id,
             &step.skill_ids,
@@ -954,7 +956,9 @@ fn collect(
                 deps.apis.insert(id.clone(), api);
             }
         }
-        if step.step_type != StepType::SubWorkflow {
+        // A rollback never starts a sub-workflow
+        // (`sub_workflow_step::forbidden_in_rollback`): nothing of it is pinned.
+        if in_rollback || step.step_type != StepType::SubWorkflow {
             continue;
         }
         let Some(target) = step.sub_workflow_id.as_deref().map(str::trim) else {
@@ -1910,5 +1914,33 @@ mod tests {
             .unwrap()
             .expect("pB's repository skill is pinned");
         assert!(stored.contains("B-BODY"), "{stored}");
+    }
+
+    /// #1169 — a rollback never starts a sub-workflow: its child is pinned
+    /// only when a step of the chain starts it too.
+    #[tokio::test]
+    async fn a_rollback_sub_workflow_is_not_pinned_unless_a_step_starts_it() {
+        for also_in_steps in [false, true] {
+            let db = seeded().await;
+            let pinned = db
+                .with_conn(move |conn| {
+                    let mut parent = crate::db::workflows::get_workflow(conn, "parent")?.unwrap();
+                    let start = parent.steps.pop().unwrap();
+                    if also_in_steps {
+                        parent.steps.push(start.clone());
+                    }
+                    parent.on_failure = vec![start];
+                    crate::db::workflows::update_workflow(conn, &parent)?;
+                    let run = crate::db::workflows::get_run(conn, "run-1")?.unwrap();
+                    pin_or_load(conn, &parent, &run)?.map_err(anyhow::Error::msg)?;
+                    Ok((
+                        rows::get(conn, "run-1", WORKFLOW, "child")?.is_some(),
+                        rows::get(conn, "run-1", QUICK_PROMPT, "qp-child")?.is_some(),
+                    ))
+                })
+                .await
+                .unwrap();
+            assert_eq!(pinned, (also_in_steps, also_in_steps));
+        }
     }
 }

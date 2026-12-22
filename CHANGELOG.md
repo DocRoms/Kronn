@@ -144,6 +144,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflows: a sub-workflow step in the rollback chain is refused at save, as
+  the run already refused it, and its child is no longer pinned (#1169).
 - Workflows: an enabled workflow, a Cron in particular, can be disabled from
   its page (KT-2476). An Agent step whose agent answered nothing fails instead
   of succeeding; a tool call the agent was refused is listed in the step
