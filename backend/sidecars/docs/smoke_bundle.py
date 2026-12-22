@@ -99,6 +99,8 @@ def smoke(executable: Path) -> None:
             )
             assert docx.is_file() and docx.stat().st_size > 0, docx_response
             assert pdf.is_file() and pdf.stat().st_size > 0, pdf_response
+            # A PDF, not an error page written under its name.
+            assert pdf.read_bytes().startswith(b"%PDF-"), pdf_response
 
             with zipfile.ZipFile(docx) as archive:
                 document_xml = archive.read("word/document.xml").decode()

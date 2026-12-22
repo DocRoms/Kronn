@@ -145,7 +145,7 @@ jobs:
       - name: Setup Python for bundled document exporter
         uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.15'
           cache: pip
           cache-dependency-path: backend/sidecars/docs/pyproject.toml
 

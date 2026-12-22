@@ -30,7 +30,7 @@ function findPython() {
     const result = spawnSync(program, [...prefix, '--version'], { stdio: 'ignore' });
     if (result.status === 0) return { program, prefix };
   }
-  throw new Error('Python 3.10+ is required to build the bundled document exporter.');
+  throw new Error('Python 3.11+ is required to build the bundled document exporter.');
 }
 
 if (!existsSync(venvPython)) {
