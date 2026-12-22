@@ -40,7 +40,7 @@ KiB of stdout; nonzero exit, invalid output or timeout yields unknown. The
 owned child is killed on cancellation and killed/reaped after a failed probe.
 No package runner, installer or updater is invoked by discovery.
 [src: file: backend/src/core/versions.rs:425-467#installed_version]
-[src: file: backend/src/api/rtk.rs:431-478#ccusage_status]
+[src: file: backend/src/api/rtk.rs:1709-1756#ccusage_status]
 
 ccUsage probes the **same resolved executable** used by Kronn's usage reports:
 an explicit executable, PATH/conventional installation, or an existing npm,

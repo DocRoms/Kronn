@@ -89,7 +89,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
   details; Quick Prompt: versions) and renders them with `DetailSidePanel`;
   `useDetailPanel` gives the « Details » button its state. No detail mounts a
   drawer of its own
-  `[src: file: frontend/src/components/detailPanels.tsx:10#DETAIL_PANELS]`.
+  `[src: file: frontend/src/components/detailPanels.tsx:9-11#DETAIL_PANELS]`.
 - **Beside the page, full screen on a phone.** From 640 px the panel sits
   beside the page: no scrim, not `aria-modal`, Tab not trapped, at least the
   small drawer width and wider when a view needs it (the Git diff). It takes

@@ -303,7 +303,7 @@ agent can raise a level with the confirmation fields alone; enrolling closes it.
 Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
 `with_an_enrolment_the_confirmation_alone_does_not_raise`,
 `the_old_switch_raised_asks_the_strong_confirmation_of_the_trust_routes`.
-[src: file: backend/src/core/trust_proof.rs:525-575#check_inner]
+[src: file: backend/src/core/trust_proof.rs:524-574#check_inner]
 
 - **The code is the proof, whatever the channel.** It is accepted from:
   - the UI (the risk panel's code field, the `proof` body field);
@@ -401,7 +401,7 @@ Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
   `the_first_enrolment_needs_the_admin_secret_and_an_agent_without_it_gets_nothing`,
   `a_pending_enrolment_is_not_replaced_until_it_expires`,
   `the_owner_cancels_a_pending_enrolment_with_the_admin_secret`.
-  [src: file: backend/src/core/trust_proof.rs:425-458#begin_enrolment]
+  [src: file: backend/src/core/trust_proof.rs:424-457#begin_enrolment]
 
 ### Lockout and brute force
 

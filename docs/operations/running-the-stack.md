@@ -56,7 +56,7 @@ stack, not to start a task. Content verbatim.
   desktop build before switching back to desktop mode.
   [src: file: backend/src/models/setup.rs:976-979#runtime_port]
   [src: file: backend/src/models/setup.rs:1290-1293#listening_port]
-  [src: file: desktop/src-tauri/src/main.rs:583-588#configure_embedded_server]
+  [src: file: desktop/src-tauri/src/main.rs:585-590#configure_embedded_server]
 - After changing Rust models with `#[derive(TS)]`: run `make typegen` to regenerate `frontend/src/types/generated.ts`.
 - The project Docker tab reads the machine's hosts file to flag published
   domains that are missing or mapped away from loopback. `make start` snapshots

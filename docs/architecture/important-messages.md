@@ -114,7 +114,7 @@ card is rendered beside the folded report, visible without opening its details.
 Only a matching row with `source_kind: orchestration` enables that path; an
 orchestrator display label or ordinary notification alone renders no card and
 no false refusal notice.
-[src: file: frontend/src/components/MessageBubble.tsx:2311-2318#ImportantMessageCard]
+[src: file: frontend/src/components/MessageBubble.tsx:2313-2320#ImportantMessageCard]
 [src: file: frontend/src/components/ImportantMessageCard.tsx:36-130#ImportantMessageCard]
 [src: file: frontend/src/components/MessageBubble.tsx:1244-1254#serverEventOnly]
 

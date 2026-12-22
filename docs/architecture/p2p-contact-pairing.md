@@ -12,8 +12,8 @@ Status: shipped. Found by KT-1597, see
 - **The refusal says how to re-pair, to both sides.** The text is one constant
   per transport: `PEER_REFUSED` for HTTP routes, `WS_REFUSED_REASON` for the
   WebSocket close reason (123 bytes at most on the wire), `REPAIR_HINT` in the
-  operator's own log. [src: file: backend/src/db/contacts.rs:86]
-  [src: file: backend/src/db/contacts.rs:92]
+  operator's own log. [src: file: backend/src/db/contacts.rs:85]
+  [src: file: backend/src/db/contacts.rs:91]
 - **Later (KT-1242, P2P agents post-1.0):** other people's agents will give their
   view inside a discussion. The design below keeps that open (per-contact
   identity, an authenticated channel, room membership checked per write) and
@@ -37,9 +37,9 @@ password and its verifier:
 | `outbound_secret` | the secret we present to the peer | sending it; it must be clear to be sent, never listed nor returned by an API |
 
 A secret is 256 bits from the OS RNG, hex-encoded
-[src: file: backend/src/db/contacts.rs:102]; it is never derived from the invite
+[src: file: backend/src/db/contacts.rs:101]; it is never derived from the invite
 code or any public value. It is compared as two SHA-256 digests in constant time
-[src: file: backend/src/db/contacts.rs:124]. Migration 297 adds the columns and
+[src: file: backend/src/db/contacts.rs:123]. Migration 297 adds the columns and
 the offer table. [src: file: backend/src/db/sql/297_contact_pairing_secrets.sql:1]
 
 ### Pairing flow
@@ -342,7 +342,7 @@ variant, the contact id, so no public-code path remains.
 - The migration moves every `accepted` / `pending` contact without secrets to
   status `needs_repair`: the row (and so its shared discussions, which point at
   the contact id) stays, but it is neither dialled nor admitted.
-  [src: file: backend/src/db/contacts.rs:67]
+  [src: file: backend/src/db/contacts.rs:66]
 - To re-pair such a contact, the owner clicks Re-pair on its sidebar entry: that
   issues a pairing code bound to the contact and shows it; the other side pastes
   it in Add contact and the row is paired in place (same id, same shared

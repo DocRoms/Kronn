@@ -8,7 +8,7 @@ single `Compiling kronn` line: 52m 48s of pure rustc on one crate for 98 tests
 in [job 116332790208](https://github.com/DocRoms/Kronn/actions/runs/38707823085/job/116332790208).
 The log is silent between the ts-rs warnings of the first seconds and the
 linker warning `__eh_frame section too large (max 16MB)` at the end.
-[src: file: .github/workflows/ci-build.yml:260-275]
+[src: file: .github/workflows/ci-build.yml:270-285]
 
 ## Cause: memory, not CPU
 
@@ -61,7 +61,7 @@ are unchanged. Both portability legs, Windows included, skip the Windows- and
 macOS-only test code outside the four suites: no CI job compiles it any more.
 [src: file: backend/src/core/cmd.rs:891]
 [src: file: backend/src/core/power_guard.rs:255]
-[src: file: backend/Cargo.toml:23-31]
+[src: file: backend/Cargo.toml:26-34]
 
 KT-1744 removed the `kronn = { path = ".", features = ["test-support"] }`
 self dev-dependency. That entry kept default features on, so it silently
