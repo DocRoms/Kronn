@@ -9686,6 +9686,7 @@ async fn answer_elevation(
     strong: crate::api::strong_confirm::Strong,
 ) -> (StatusCode, serde_json::Value) {
     let request = crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec![choice.to_owned()],
         item_answers: vec![],
         text: None,
@@ -9785,6 +9786,7 @@ async fn opening_docker_from_an_elevation_card_needs_the_code_and_refusing_does_
     let code = enrolled.recovery[0].clone();
     let answering = |selected: &[&str], key: &str| {
         crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+            revision: None,
             selected_option_ids: selected.iter().map(|id| (*id).to_owned()).collect(),
             item_answers: vec![],
             text: None,

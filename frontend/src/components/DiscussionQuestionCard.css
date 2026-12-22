@@ -229,3 +229,14 @@
 .disc-question-invalid .ui-thread-card-icon {
   color: var(--kr-error);
 }
+
+/* Leads to another card of the room, inside a sentence. */
+.disc-question-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--kr-accent-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

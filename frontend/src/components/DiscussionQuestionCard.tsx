@@ -16,12 +16,12 @@ import {
 } from '../lib/discussionQuestions';
 import { useT } from '../lib/I18nContext';
 import { agentsRefusalText, configRefusalText } from '../lib/agentLaunch';
-import { findFenceProblem } from '../lib/questionFence';
+import { findFenceProblem, withdrawnKey } from '../lib/questionFence';
 import { QuestionRevealContext } from '../lib/questionReveal';
 import { settingsSectionPath } from '../lib/routes';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { localizedRefusal, userError } from '../lib/userError';
-import type { DiscussionQuestion, DiscussionQuestionAnswer } from '../types/generated';
+import type { DiscussionQuestion, DiscussionQuestionAnswer, DiscussionQuestionEvent } from '../types/generated';
 import { AppLink } from './AppLink';
 import { TRUST_SETTINGS_SECTION } from './TrustLevel';
 import './ui/visuallyHidden.css';
@@ -62,9 +62,14 @@ export function DiscussionQuestionCard({
         discussionId={discussionId}
         question={question}
         pending={questions.filter(candidate => candidate.state === 'pending')}
+        questions={questions}
         onOpenSettingsSection={onOpenSettingsSection}
       />
     );
+  }
+  const takenBack = loading ? null : withdrawnKey(source);
+  if (takenBack !== null) {
+    return <WithdrawalNote questions={questions} messageId={sourceMessageId} cardKey={takenBack} />;
   }
   // Still reading, or nothing was ever recorded. Either way the fence itself
   // is not worth showing as code: it is machine notation.
@@ -109,6 +114,33 @@ function QuestionPlaceholder({ loading, source }: { loading: boolean; source?: s
   );
 }
 
+/** KT-2588 — the message that takes a card back asks nothing: it names the card
+ *  it closed, or says that it closed none. */
+function WithdrawalNote({ questions, messageId, cardKey }: {
+  questions: readonly DiscussionQuestion[];
+  messageId?: string;
+  cardKey: string;
+}) {
+  const { t } = useT();
+  const reveal = useContext(QuestionRevealContext);
+  const card = questions.find(candidate => candidate.key === cardKey
+    && candidate.history.some(event => event.kind === 'withdrawn' && event.message_id === messageId));
+  return (
+    <div className="disc-question-loading" data-testid="disc-question-withdrawal">
+      {card ? <MinusCircle size={13} aria-hidden="true" /> : <AlertOctagon size={13} aria-hidden="true" />}
+      <span>{card ? t('disc.question.withdrawalNote', card.question) : t('disc.question.withdrawalFailed', cardKey)}</span>
+      {card && reveal && (
+        <button type="button" className="disc-question-link" onClick={() => reveal(card)}>
+          {t('disc.question.seeCard')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const lastEvent = (question: DiscussionQuestion, kind: DiscussionQuestionEvent['kind']) =>
+  question.history.filter(event => event.kind === kind).at(-1);
+
 /** KT-1492 — a privilege elevation card, posted by Kronn or by an agent: its key starts with `kronn-elevation-`. */
 const isElevationCard = (question: DiscussionQuestion) => question.key.startsWith('kronn-elevation-');
 
@@ -116,10 +148,13 @@ function QuestionBody({
   discussionId,
   question,
   pending,
+  questions,
   onOpenSettingsSection,
 }: {
   discussionId: string;
   question: DiscussionQuestion;
+  /** Every card of the room: where a replaced one finds its successor. */
+  questions: readonly DiscussionQuestion[];
   /** The room's open cards, oldest first: where previous and next lead. */
   pending: readonly DiscussionQuestion[];
   onOpenSettingsSection?: (sectionId: string) => void;
@@ -157,6 +192,10 @@ function QuestionBody({
   const declined = question.state === 'declined';
   // KT-1955 — refused without a message: closed, no answer, nothing launched.
   const cancelled = question.state === 'cancelled';
+  // KT-2588, KT-2568 — its author took it back: nobody decided anything here.
+  const withdrawn = question.state === 'withdrawn';
+  const replaced = question.state === 'replaced';
+  const takenBack = withdrawn || replaced;
   const items = question.items ?? [];
 
   useEffect(() => {
@@ -201,6 +240,7 @@ function QuestionBody({
     setCommented(false);
     try {
       await discussionsApi.commentQuestion(discussionId, question.id, {
+        revision: question.revision,
         text: body,
         idempotency_key: idempotencyKey.current,
       });
@@ -227,6 +267,7 @@ function QuestionBody({
       // closes the card (KT-1955): nobody is told, nothing is launched. No
       // confirmation either way: the card shows at once who refused and when.
       const updated = await discussionsApi.declineQuestion(discussionId, question.id, {
+        revision: question.revision,
         reason: text.trim() || null,
         idempotency_key: idempotencyKey.current,
       });
@@ -234,6 +275,25 @@ function QuestionBody({
     } catch (cause) {
       setError(userError(cause));
       setRefocusDecline(true);
+      refreshDiscussionQuestions(discussionId);
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
+  };
+
+  const reopen = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSending(true);
+    setError('');
+    try {
+      const updated = await discussionsApi.reopenQuestion(discussionId, question.id, {
+        revision: question.revision,
+      });
+      applyAnsweredQuestion(discussionId, updated);
+    } catch (cause) {
+      setError(userError(cause));
       refreshDiscussionQuestions(discussionId);
     } finally {
       inFlight.current = false;
@@ -252,6 +312,7 @@ function QuestionBody({
     setError('');
     try {
       const updated = await discussionsApi.answerQuestion(discussionId, question.id, {
+        revision: question.revision,
         selected_option_ids: decision ? [decision] : hasItems ? [] : selected,
         item_answers: hasItems
           ? items.flatMap(item => {
@@ -280,19 +341,21 @@ function QuestionBody({
     }
   };
 
-  const detail = answered ? 'answered' : declined ? 'declined' : cancelled ? 'cancelled' : 'pending';
-  const settled = cancelled || Boolean(question.answer);
+  const detail = answered ? 'answered' : declined ? 'declined' : cancelled ? 'cancelled' : takenBack ? question.state : 'pending';
+  const settled = cancelled || takenBack || Boolean(question.answer);
   return (
     <ThreadCard
       kind="question"
       testId={`disc-question-${question.id}`}
       detail={detail}
-      icon={answered ? <CheckCircle2 /> : declined || cancelled ? <MinusCircle /> : <AlertOctagon />}
+      icon={answered ? <CheckCircle2 /> : declined || cancelled || takenBack ? <MinusCircle /> : <AlertOctagon />}
       title={question.question}
-      state={answered ? 'resolved' : declined || cancelled ? 'refused' : 'pending'}
+      state={answered ? 'resolved' : declined || cancelled || takenBack ? 'refused' : 'pending'}
       stateLabel={t(answered ? 'disc.question.answeredTitle'
         // Refused without a message reads as a refusal: same title.
         : declined || cancelled ? 'disc.question.declinedTitle'
+        : withdrawn ? 'disc.question.withdrawnTitle'
+        : replaced ? 'disc.question.replacedTitle'
         : 'disc.question.pendingTitle')}
       meta={(question.task_ref || !settled) && (
         <>
@@ -305,7 +368,7 @@ function QuestionBody({
         </>
       )}
       summary={settled ? questionSummary(question, t) : undefined}
-      footerNote={settled ? undefined : (
+      footerNote={settled && !withdrawn ? undefined : (
         <>
           {error && <p className="disc-question-error" data-testid="disc-question-error">{error}</p>}
           {commented && (
@@ -315,7 +378,13 @@ function QuestionBody({
           )}
         </>
       )}
-      actions={settled ? [] : direct ? [{
+      actions={withdrawn ? [{
+        label: t('disc.question.reopen'),
+        onClick: () => void reopen(),
+        disabled: sending,
+        testId: 'disc-question-reopen',
+        buttonProps: { title: t('disc.question.reopenHint') },
+      }] : settled ? [] : direct ? [{
         label: refusal.label,
         onClick: () => void send(refusal.id),
         disabled: sending,
@@ -376,7 +445,7 @@ function QuestionBody({
           <span className="disc-question-td-errors-text">{question.td_errors}</span>
         </p>
       )}
-      {!cancelled && question.requester_workflow_step && !question.requester_workflow_step.active && (
+      {!cancelled && !takenBack && question.requester_workflow_step && !question.requester_workflow_step.active && (
         <p
           className="disc-question-unread-warning"
           data-testid="disc-question-finished-step-warning"
@@ -406,6 +475,8 @@ function QuestionBody({
 
       {cancelled ? (
         <CancelledSummary question={question} />
+      ) : takenBack ? (
+        <TakenBackSummary question={question} questions={questions} />
       ) : question.answer ? (
         <AnsweredSummary question={question} answer={question.answer} declined={declined} />
       ) : direct ? null : (
@@ -553,6 +624,10 @@ function questionSummary(
     const what = t(question.cancellation?.relayed_answers ? 'disc.question.declinedSilentlyRelayed' : 'disc.question.declinedSilently');
     return by ? `${what} — ${by}` : what;
   }
+  if (question.state === 'withdrawn') return lastEvent(question, 'withdrawn')?.text ?? '';
+  if (question.state === 'replaced') {
+    return t('disc.question.replacedBy', lastEvent(question, 'replaced')?.replaced_by_key ?? '');
+  }
   const answer = question.answer;
   if (!answer) return '';
   const chosen = question.options.filter(option => answer.selected_option_ids.includes(option.id)).map(option => option.label);
@@ -592,6 +667,55 @@ function CancelledSummary({ question }: { question: DiscussionQuestion }) {
       {parked && (
         <p className="disc-question-context" data-testid="disc-question-cancelled-parked">
           {t('disc.question.declinedParked')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A card its author took back: why and where it was decided, or the card that
+ *  took its place, with the answer that reached it too late. */
+function TakenBackSummary({ question, questions }: {
+  question: DiscussionQuestion;
+  questions: readonly DiscussionQuestion[];
+}) {
+  const { t, locale } = useT();
+  const reveal = useContext(QuestionRevealContext);
+  const event = lastEvent(question, question.state === 'replaced' ? 'replaced' : 'withdrawn');
+  const late = lastEvent(question, 'late_answer');
+  const successor = questions.find(candidate => candidate.id === event?.replaced_by);
+  const at = (value: string) => new Date(value).toLocaleString(locale);
+  if (!event) return null;
+  return (
+    <div className="disc-question-answer" data-testid="disc-question-taken-back">
+      {question.state === 'replaced' ? (
+        <p className="disc-question-answer-text">
+          {t('disc.question.replacedBy', successor?.question ?? event.replaced_by_key ?? '')}
+          {successor && reveal && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="disc-question-link"
+                onClick={() => reveal(successor)}
+                data-testid="disc-question-successor"
+              >
+                {t('disc.question.seeCard')}
+              </button>
+            </>
+          )}
+        </p>
+      ) : (
+        <>
+          <p className="disc-question-answer-text">{event.text}</p>
+          <p className="disc-question-context">{t('disc.question.decidedIn', event.decision_ref ?? '')}</p>
+        </>
+      )}
+      <p className="disc-question-answer-meta">{t('disc.question.takenBackBy', event.actor, at(event.at))}</p>
+      {!late && <p className="disc-question-context">{t('disc.question.takenBackNoDecision')}</p>}
+      {late && (
+        <p className="disc-question-context" data-testid="disc-question-late-answer">
+          {t('disc.question.lateAnswer', late.actor, at(late.at), (late.text ?? '').replace(/^- /gm, ''))}
         </p>
       )}
     </div>

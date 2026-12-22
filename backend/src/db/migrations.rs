@@ -1234,6 +1234,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "332_step_shadow_checkout",
         include_str!("sql/332_step_shadow_checkout.sql"),
     ),
+    (
+        "333_discussion_question_withdrawal",
+        include_str!("sql/333_discussion_question_withdrawal.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

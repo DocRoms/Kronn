@@ -7016,6 +7016,13 @@ pub(super) async fn make_agent_stream_inner(
                             );
                             state.agent_dispatch_notify.notify_one();
                         }
+                        // KT-2588 — a card its author took back held a review.
+                        if crate::db::discussion_questions::may_take_back(&agent_msg.content) {
+                            crate::api::discussion_questions::release_held_reviews_in_room(
+                                &state, &disc_id,
+                            )
+                            .await;
+                        }
                         if linked_files_changed {
                             let _ = state.ws_broadcast.send(
                                 crate::models::WsMessage::ContextFilesChanged {

@@ -7,6 +7,7 @@ use axum::{
 use crate::db::discussion_questions::{
     self, AnswerDiscussionQuestionRequest, AnswerError, CommentDiscussionQuestionRequest,
     DeclineDiscussionQuestionRequest, DiscussionQuestion, DiscussionQuestionList,
+    ReopenDiscussionQuestionRequest,
 };
 use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
@@ -534,6 +535,60 @@ pub async fn decline(
     }
 }
 
+/// Put a card its author withdrew back to pending (KT-2588). It decides and
+/// launches nothing. Human-only: this route is on no bridge-token list.
+pub async fn reopen(
+    State(state): State<AppState>,
+    Path((discussion_id, question_id)): Path<(String, String)>,
+    Json(request): Json<ReopenDiscussionQuestionRequest>,
+) -> (StatusCode, Json<ApiResponse<DiscussionQuestion>>) {
+    let pseudo = {
+        let config = state.config.read().await;
+        config.server.pseudo.clone()
+    }
+    .unwrap_or_else(|| "Human".into());
+    let result = state
+        .db
+        .with_conn(move |conn| {
+            Ok(discussion_questions::reopen(
+                conn,
+                &discussion_id,
+                &question_id,
+                &request,
+                &pseudo,
+            ))
+        })
+        .await;
+    match result {
+        Ok(Ok(question)) => (StatusCode::OK, Json(ApiResponse::ok(question))),
+        Ok(Err(AnswerError::NotFound)) => (
+            StatusCode::NOT_FOUND,
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::NotFound,
+                "Discussion question not found",
+            )),
+        ),
+        Ok(Err(AnswerError::Conflict)) => (
+            StatusCode::CONFLICT,
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::Conflict,
+                "This card can no longer be reopened",
+            )),
+        ),
+        Ok(Err(AnswerError::Invalid(message))) => (
+            StatusCode::BAD_REQUEST,
+            Json(ApiResponse::err_coded(ApiErrorCode::Validation, message)),
+        ),
+        Ok(Err(AnswerError::Failed(error))) | Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                error.to_string(),
+            )),
+        ),
+    }
+}
+
 /// Comment on an arbitration without deciding it. The asker receives the text
 /// like an answer; the question stays pending.
 pub async fn comment(
@@ -733,6 +788,7 @@ mod tests {
                     "room",
                     "question:step-question:0",
                     &discussion_questions::AnswerDiscussionQuestionRequest {
+                        revision: None,
                         selected_option_ids: vec!["yes".into()],
                         item_answers: vec![],
                         text: None,
@@ -878,6 +934,7 @@ mod tests {
 
     fn choosing(choice: &str) -> AnswerDiscussionQuestionRequest {
         AnswerDiscussionQuestionRequest {
+            revision: None,
             selected_option_ids: vec![choice.into()],
             item_answers: vec![],
             text: None,

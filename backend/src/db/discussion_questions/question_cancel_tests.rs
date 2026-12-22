@@ -11,6 +11,7 @@ use super::*;
 /// « Refuser » with the field left empty.
 fn blank(key: &str) -> DeclineDiscussionQuestionRequest {
     DeclineDiscussionQuestionRequest {
+        revision: None,
         idempotency_key: key.into(),
         reason: None,
     }
@@ -167,6 +168,7 @@ fn question_cancel_is_idempotent_and_closes_the_card_to_answers_and_refusals() {
             "d",
             "question:m:0",
             &CommentDiscussionQuestionRequest {
+                revision: None,
                 idempotency_key: "c-1".into(),
                 text: "Encore là ?".into(),
             },
@@ -265,6 +267,7 @@ fn question_cancel_is_named_in_the_room_agent_recap_of_its_siblings() {
         "d",
         "question:step-question:1",
         &AnswerDiscussionQuestionRequest {
+            revision: None,
             selected_option_ids: vec!["retry".into()],
             item_answers: vec![],
             text: None,
@@ -394,6 +397,7 @@ fn question_cancel_counts_an_empty_or_whitespace_message_as_blank() {
             "d",
             &format!("question:{id}:0"),
             &DeclineDiscussionQuestionRequest {
+                revision: None,
                 idempotency_key: format!("blank-{id}"),
                 reason: Some(reason.into()),
             },
@@ -439,6 +443,7 @@ fn answer_card(conn: &Connection, index: usize, option: &str) {
         "d",
         &format!("question:step-question:{index}"),
         &AnswerDiscussionQuestionRequest {
+            revision: None,
             selected_option_ids: vec![option.into()],
             item_answers: vec![],
             text: None,

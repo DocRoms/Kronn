@@ -1942,10 +1942,7 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
     dispatches: &[UserDispatchSpec<'_>],
     author_cli_session_id: Option<i64>,
 ) -> Result<(i64, Vec<super::agent_dispatch::AgentDispatchJob>)> {
-    let sort_order = insert_message(tx, discussion_id, msg)?;
-    if let Some(cli_session_id) = author_cli_session_id {
-        set_message_cli_author(tx, &msg.id, cli_session_id)?;
-    }
+    let sort_order = insert_message_by(tx, discussion_id, msg, author_cli_session_id)?;
     // An empty typed list may still carry a legacy `target_agent`
     // compatibility projection on the freshly inserted message. Replacing it
     // with an empty list would erase that projection. With typed targets, the
@@ -3264,6 +3261,17 @@ pub fn insert_message(
     discussion_id: &str,
     msg: &DiscussionMessage,
 ) -> Result<i64> {
+    insert_message_by(conn, discussion_id, msg, None)
+}
+
+/// `author_cli_session_id` is recorded with the row, before the cards of the
+/// message are read: a card is taken back by its author only (KT-2588).
+fn insert_message_by(
+    conn: &Connection,
+    discussion_id: &str,
+    msg: &DiscussionMessage,
+    author_cli_session_id: Option<i64>,
+) -> Result<i64> {
     // 0.9.2-H — an Agent message carrying a `kronn-plan-action` fence persists
     // proposals in the SAME unit as the message row. Callers pass either a
     // Transaction OR a bare &Connection (autocommit), so a SAVEPOINT — nestable
@@ -3277,7 +3285,7 @@ pub fn insert_message(
             || msg.content.contains("kronn-question"))
     {
         conn.execute_batch("SAVEPOINT insert_message_h")?;
-        return match insert_message_inner(conn, discussion_id, msg, true) {
+        return match insert_message_inner(conn, discussion_id, msg, true, author_cli_session_id) {
             Ok(order) => {
                 conn.execute_batch("RELEASE insert_message_h")?;
                 Ok(order)
@@ -3289,7 +3297,7 @@ pub fn insert_message(
             }
         };
     }
-    insert_message_inner(conn, discussion_id, msg, true)
+    insert_message_inner(conn, discussion_id, msg, true, author_cli_session_id)
 }
 
 /// KT-2369 — a message a contact's Kronn delivered. Stored as it reads, but
@@ -3300,7 +3308,7 @@ pub fn insert_peer_message(
     discussion_id: &str,
     msg: &DiscussionMessage,
 ) -> Result<i64> {
-    insert_message_inner(conn, discussion_id, msg, false)
+    insert_message_inner(conn, discussion_id, msg, false, None)
 }
 
 /// KT-2369 — one message as a reload shows it.
@@ -3374,6 +3382,7 @@ fn insert_message_inner(
     discussion_id: &str,
     msg: &DiscussionMessage,
     agent_side: bool,
+    author_cli_session_id: Option<i64>,
 ) -> Result<i64> {
     let next_order: i64 = conn.query_row(
         "UPDATE discussions
@@ -3427,6 +3436,9 @@ fn insert_message_inner(
             msg.kind.stored(),
         ],
     )?;
+    if let Some(cli_session_id) = author_cli_session_id {
+        set_message_cli_author(conn, &msg.id, cli_session_id)?;
+    }
     if let Some(target) = msg.target_agent.as_ref() {
         replace_message_targets(conn, &msg.id, &[MessageTarget::agent(target.clone())])?;
     }

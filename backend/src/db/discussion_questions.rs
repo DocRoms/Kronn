@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use ts_rs::TS;
 
+mod withdrawal;
+pub use withdrawal::{
+    may_take_back, reopen, DiscussionQuestionEvent, DiscussionQuestionEventKind,
+    ReopenDiscussionQuestionRequest,
+};
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -41,6 +47,9 @@ struct QuestionSpec {
     task_ref: Option<String>,
     #[serde(default)]
     resume: Option<QuestionResumeSpec>,
+    /// KT-2568 — the key of the author's own card this one takes the place of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaces: Option<String>,
     /// KT-1348 — the TDs a partial audit card could not record. Written by
     /// Kronn only (an agent's fence carrying it is refused), so it never mixes
     /// with the agent's `context` nor eats its length budget.
@@ -76,6 +85,11 @@ pub enum DiscussionQuestionState {
     /// the asker and nothing resumes: no message, no dispatch, no workflow
     /// launch. The card carries no answer, only who closed it and when.
     Cancelled,
+    /// KT-2588 — its author took it back: the decision was made elsewhere. No
+    /// human answered here and nothing resumes; the human can reopen it.
+    Withdrawn,
+    /// KT-2568 — its author asked a corrected card in its place.
+    Replaced,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -134,6 +148,10 @@ pub struct DiscussionQuestionCancellation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DeclineDiscussionQuestionRequest {
+    /// The revision of the card the human saw; absent, the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revision: Option<u32>,
     pub idempotency_key: String,
     /// Why it is refused. Optional: a human owes no justification, but the
     /// agent reads it, so an empty refusal still has to be actionable.
@@ -145,6 +163,10 @@ pub struct DeclineDiscussionQuestionRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CommentDiscussionQuestionRequest {
+    /// The revision of the card the human saw; absent, the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revision: Option<u32>,
     pub idempotency_key: String,
     pub text: String,
 }
@@ -193,6 +215,10 @@ pub struct DiscussionQuestion {
     pub answer: Option<DiscussionQuestionAnswer>,
     /// Set only when `state` is `cancelled`; such a card never has an answer.
     pub cancellation: Option<DiscussionQuestionCancellation>,
+    /// Grows when the human reopens a withdrawn card; an answer names it.
+    pub revision: u32,
+    /// Withdrawal, replacement, reopening, late answer: oldest first.
+    pub history: Vec<DiscussionQuestionEvent>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -251,6 +277,10 @@ pub fn with_pending_counts(
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct AnswerDiscussionQuestionRequest {
+    /// The revision of the card the human saw; absent, the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revision: Option<u32>,
     #[serde(default)]
     pub selected_option_ids: Vec<String>,
     #[serde(default)]
@@ -394,6 +424,10 @@ fn parse_spec(body: &str) -> Result<QuestionSpec, String> {
     check(
         !spec.question.trim().is_empty(),
         "`question` must not be empty",
+    )?;
+    check(
+        spec.replaces.as_deref().is_none_or(stable_key),
+        "`replaces` must be the key of the card this one takes the place of",
     )?;
     check(
         spec.task_ref
@@ -549,7 +583,7 @@ fn latest_round(
 
 /// The states a round is over in: only then may its key be asked again.
 /// `cancelled` is the state the 0.15.4 UI adds.
-const FINISHED_STATES: [&str; 3] = ["answered", "declined", "cancelled"];
+const FINISHED_STATES: [&str; 5] = ["answered", "declined", "cancelled", "withdrawn", "replaced"];
 
 /// Why `spec` cannot open a round of its key (the first, or the one after
 /// `latest`: round, state, message); `None` when it can.
@@ -600,7 +634,15 @@ fn new_round_refusal(
              new set; do not repost it under any key"
         )),
         Some(owner) => Some(format!("key `{key}` {owner}")),
-        None if FINISHED_STATES.contains(&state) => None,
+        None if FINISHED_STATES.contains(&state) => {
+            withdrawal::waiting_replacement(conn, discussion_id, key)?.map(|by| {
+                format!(
+                    "key `{key}` asks for the same decision as the card `{by}`, which still \
+                     waits for an answer: one of them replaced the other. Replace or withdraw \
+                     `{by}` instead"
+                )
+            })
+        }
         None if state == "pending" => Some(format!("{waiting}, or use a new key")),
         None => Some(format!(
             "key `{key}` is `{state}` in message {source}, neither answered, declined nor \
@@ -671,6 +713,9 @@ fn kronn_card_owner(
     Ok(None)
 }
 
+const UNDO_CARD: &str =
+    "ROLLBACK TO record_discussion_question; RELEASE record_discussion_question";
+
 /// Record the cards of a message's `kronn-question` fences. A fence that
 /// cannot be recorded is returned with its reason — never skipped silently
 /// (KT-1401) — for the caller to report on the message.
@@ -701,6 +746,15 @@ pub fn ingest_message_questions(
         crate::db::orchestration::is_kronn_docker_elevation_message(conn, message_id)?;
     let mut keys_in_message = std::collections::HashSet::new();
     for (index, body) in question_fences(content).into_iter().take(64).enumerate() {
+        if withdrawal::is_withdrawal(&body) {
+            invalid.extend(withdrawal::withdraw(
+                conn,
+                discussion_id,
+                message_id,
+                &body,
+            )?);
+            continue;
+        }
         let spec = match parse_spec(&body) {
             Ok(spec) => spec,
             Err(reason) => {
@@ -745,6 +799,22 @@ pub fn ingest_message_questions(
             });
             continue;
         }
+        // KT-2568 — both cards change or neither does.
+        conn.execute_batch("SAVEPOINT record_discussion_question")?;
+        let id = format!("question:{message_id}:{index}");
+        if let Some(replaced) = spec.replaces.as_deref() {
+            let new = (id.as_str(), spec.key.as_str());
+            if let Some(reason) =
+                withdrawal::replace(conn, discussion_id, message_id, replaced, new)?
+            {
+                conn.execute_batch("RELEASE record_discussion_question")?;
+                invalid.push(crate::core::anti_halluc::InvalidCard {
+                    key: Some(spec.key.clone()),
+                    reason: format!("not recorded, `replaces` cannot apply: {reason}"),
+                });
+                continue;
+            }
+        }
         let latest = latest_round(conn, discussion_id, &spec.key)?;
         if let Some(reason) = new_round_refusal(
             conn,
@@ -753,6 +823,7 @@ pub fn ingest_message_questions(
             latest.as_ref(),
             from_kronn_elevation,
         )? {
+            conn.execute_batch(UNDO_CARD)?;
             invalid.push(crate::core::anti_halluc::InvalidCard {
                 key: Some(spec.key.clone()),
                 reason,
@@ -770,7 +841,7 @@ pub fn ingest_message_questions(
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)
              ON CONFLICT DO NOTHING",
             params![
-                format!("question:{message_id}:{index}"),
+                id,
                 discussion_id,
                 message_id,
                 index as i64,
@@ -780,7 +851,10 @@ pub fn ingest_message_questions(
                 now
             ],
         )?;
-        if inserted == 0 {
+        if inserted == 1 {
+            conn.execute_batch("RELEASE record_discussion_question")?;
+        } else {
+            conn.execute_batch(UNDO_CARD)?;
             invalid.push(crate::core::anti_halluc::InvalidCard {
                 key: Some(spec.key.clone()),
                 reason: format!("key `{}` is already taken in this discussion", spec.key),
@@ -815,7 +889,8 @@ pub fn report_invalid_cards(
 pub fn list(conn: &Connection, discussion_id: &str) -> Result<DiscussionQuestionList> {
     let mut statement = conn.prepare(
         "SELECT id, source_message_id, fence_index, payload_json, state, answer_json, created_at, updated_at,
-                resume_state, resume_run_id, resume_error, cancelled_by, cancelled_at
+                resume_state, resume_run_id, resume_error, cancelled_by, cancelled_at,
+                revision, history_json
          FROM discussion_questions WHERE discussion_id = ?1 ORDER BY created_at, id"
     )?;
     let rows = statement.query_map([discussion_id], |r| {
@@ -833,6 +908,8 @@ pub fn list(conn: &Connection, discussion_id: &str) -> Result<DiscussionQuestion
             r.get::<_, Option<String>>(10)?,
             r.get::<_, Option<String>>(11)?,
             r.get::<_, Option<String>>(12)?,
+            r.get::<_, u32>(13)?,
+            r.get::<_, Option<String>>(14)?,
         ))
     })?;
     let mut questions = Vec::new();
@@ -851,6 +928,8 @@ pub fn list(conn: &Connection, discussion_id: &str) -> Result<DiscussionQuestion
             resume_error,
             cancelled_by,
             cancelled_at,
+            revision,
+            history,
         ) = row?;
         let spec: QuestionSpec = serde_json::from_str(&payload)?;
         let state = match state.as_str() {
@@ -858,6 +937,8 @@ pub fn list(conn: &Connection, discussion_id: &str) -> Result<DiscussionQuestion
             "answered" => DiscussionQuestionState::Answered,
             "declined" => DiscussionQuestionState::Declined,
             "cancelled" => DiscussionQuestionState::Cancelled,
+            "withdrawn" => DiscussionQuestionState::Withdrawn,
+            "replaced" => DiscussionQuestionState::Replaced,
             _ => anyhow::bail!("Invalid question state"),
         };
         let requester_workflow_step =
@@ -922,6 +1003,11 @@ pub fn list(conn: &Connection, discussion_id: &str) -> Result<DiscussionQuestion
             state,
             answer: answer.map(|a| serde_json::from_str(&a)).transpose()?,
             cancellation,
+            revision,
+            history: history
+                .map(|h| serde_json::from_str(&h))
+                .transpose()?
+                .unwrap_or_default(),
             created_at,
             updated_at,
         });
@@ -1105,11 +1191,14 @@ fn publish_human_resolution(
 /// One resolved card of a message, as the room's agent reads it with the
 /// others: the question, then what the human chose or said.
 fn recap_line(question: &DiscussionQuestion) -> String {
-    if question.state == DiscussionQuestionState::Cancelled {
-        return format!(
-            "- {} → refusée sans message par un humain",
-            question.question
-        );
+    let closed = match question.state {
+        DiscussionQuestionState::Cancelled => Some("refusée sans message par un humain"),
+        DiscussionQuestionState::Withdrawn => Some("retirée par son auteur"),
+        DiscussionQuestionState::Replaced => Some("remplacée par une autre carte"),
+        _ => None,
+    };
+    if let Some(closed) = closed {
+        return format!("- {} → {closed}", question.question);
     }
     let Some(answer) = question.answer.as_ref() else {
         return String::new();
@@ -1201,12 +1290,11 @@ pub fn claim_resume(
         .into_iter()
         .find(|question| question.id == question_id)
         .ok_or(AnswerError::NotFound)?;
-    // A card refused without a message decided nothing (KT-1955): what it
-    // would resume stays parked on it, never launched as if it had been
-    // answered.
-    if matches!(
+    // Only a human decision launches what a card parks: one refused without a
+    // message (KT-1955), withdrawn or replaced decided nothing.
+    if !matches!(
         question.state,
-        DiscussionQuestionState::Pending | DiscussionQuestionState::Cancelled
+        DiscussionQuestionState::Answered | DiscussionQuestionState::Declined
     ) {
         return Ok(None);
     }
@@ -1303,7 +1391,9 @@ pub fn comment(
         .into_iter()
         .find(|q| q.id == question_id)
         .ok_or(AnswerError::NotFound)?;
-    if question.state != DiscussionQuestionState::Pending {
+    if question.state != DiscussionQuestionState::Pending
+        || !names_revision(&question, request.revision)
+    {
         return Err(AnswerError::Conflict);
     }
     let message_id = format!("question-comment:{question_id}:{}", request.idempotency_key);
@@ -1400,6 +1490,7 @@ pub fn decline_reporting_relay(
             conn,
             discussion_id,
             question_id,
+            request.revision,
             author_pseudo,
             author_avatar_email,
         );
@@ -1472,7 +1563,11 @@ fn decline_inner(
         // An answered question is decided. Refusing it afterwards would rewrite
         // a decision the agent already received. One refused without a
         // message is closed.
-        DiscussionQuestionState::Answered | DiscussionQuestionState::Cancelled => {
+        DiscussionQuestionState::Answered
+        | DiscussionQuestionState::Cancelled
+        | DiscussionQuestionState::Withdrawn
+        | DiscussionQuestionState::Replaced => return Err(AnswerError::Conflict),
+        DiscussionQuestionState::Pending if !names_revision(&question, request.revision) => {
             return Err(AnswerError::Conflict)
         }
         DiscussionQuestionState::Pending => {}
@@ -1542,6 +1637,12 @@ fn decline_inner(
     Ok(question)
 }
 
+/// Whether a request was made on the card as it stands. A request that names no
+/// revision comes from before any reopening.
+fn names_revision(question: &DiscussionQuestion, revision: Option<u32>) -> bool {
+    question.revision == revision.unwrap_or(1)
+}
+
 /// The key a card is stored under. Kronn posts a ceiling or dispute card once,
 /// as round 1, and ingest refuses a later round of it; one stored anyway moves
 /// neither a budget nor a finding.
@@ -1582,6 +1683,7 @@ fn close_without_message(
     conn: &Connection,
     discussion_id: &str,
     question_id: &str,
+    revision: Option<u32>,
     author_pseudo: &str,
     author_avatar_email: Option<&str>,
 ) -> Result<(DiscussionQuestion, bool), AnswerError> {
@@ -1595,10 +1697,8 @@ fn close_without_message(
     let question = find()?;
     match question.state {
         DiscussionQuestionState::Cancelled => return Ok((question, false)),
-        DiscussionQuestionState::Answered | DiscussionQuestionState::Declined => {
-            return Err(AnswerError::Conflict)
-        }
-        DiscussionQuestionState::Pending => {}
+        DiscussionQuestionState::Pending if names_revision(&question, revision) => {}
+        _ => return Err(AnswerError::Conflict),
     }
     conn.execute_batch("SAVEPOINT close_discussion_question")
         .map_err(anyhow::Error::from)?;
@@ -1936,8 +2036,12 @@ fn answer_inner(
     // not offered.
     if matches!(
         question.state,
-        DiscussionQuestionState::Declined | DiscussionQuestionState::Cancelled
-    ) {
+        DiscussionQuestionState::Declined
+            | DiscussionQuestionState::Cancelled
+            | DiscussionQuestionState::Withdrawn
+    ) || (question.state == DiscussionQuestionState::Pending
+        && !names_revision(&question, request.revision))
+    {
         return Err(AnswerError::Conflict);
     }
     if question.state == DiscussionQuestionState::Answered {
@@ -1996,10 +2100,8 @@ fn answer_inner(
         (true, false) => item_labels,
         (true, true) => String::new(),
     };
-    let mut content = format!(
-        "Décision humaine — {}\n\n{}{}{}",
-        question.question,
-        chosen,
+    let said = format!(
+        "{chosen}{}{}",
         if chosen.is_empty() || text.is_none() {
             ""
         } else {
@@ -2007,6 +2109,18 @@ fn answer_inner(
         },
         text.as_deref().unwrap_or("")
     );
+    // KT-2568 — its replacement won: nothing below may apply this answer.
+    if question.state == DiscussionQuestionState::Replaced {
+        return withdrawal::record_late_answer(
+            conn,
+            discussion_id,
+            question,
+            &said,
+            author_pseudo,
+            author_avatar_email,
+        );
+    }
+    let mut content = format!("Décision humaine — {}\n\n{said}", question.question);
 
     // KT-1192 — a briefing card: saved with the others once all are answered.
     if let Some(task_ref) = question
@@ -2256,3 +2370,6 @@ mod tests;
 
 #[cfg(all(test, feature = "full-tests"))]
 mod question_cancel_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+mod withdrawal_tests;

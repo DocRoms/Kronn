@@ -331,6 +331,7 @@ import type {
   AnswerDiscussionQuestionRequest,
   CommentDiscussionQuestionRequest,
   DeclineDiscussionQuestionRequest,
+  ReopenDiscussionQuestionRequest,
   ProviderQuotaState,
 } from '../types/generated';
 import { ApiRequestError } from './apiRequestError';
@@ -2771,6 +2772,17 @@ export const discussions = {
   ) => api<DiscussionQuestion>(
     'POST',
     `/discussions/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/decline`,
+    request,
+  ),
+  /** KT-2588 — puts a card its author withdrew back to pending, under a new
+   *  revision. It decides nothing. */
+  reopenQuestion: (
+    id: string,
+    questionId: string,
+    request: ReopenDiscussionQuestionRequest,
+  ) => api<DiscussionQuestion>(
+    'POST',
+    `/discussions/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/reopen`,
     request,
   ),
 

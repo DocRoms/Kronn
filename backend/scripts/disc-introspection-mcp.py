@@ -10420,7 +10420,16 @@ TOOL_MANUALS = {
         "key in a new message, on purpose: it opens a new round, and a read by key returns "
         "the latest round with the earlier ones in `previous_rounds`. A key still waiting "
         "for an answer is refused (`invalid_cards`): wait until the human answers, "
-        "declines or cancels it, or use a new key. Kronn's ceiling, dispute, "
+        "declines or cancels it, or use a new key. "
+        "Take back only your own pending card. Decided elsewhere (a CLI, by voice): post "
+        '`{"version":1,"withdraw":"<key>","reason":"…","decision_ref":"<ticket, message or place>"}` '
+        "in a `kronn-question` fence. Outdated: post the corrected card with "
+        '`"replaces":"<old key>"`; it may keep the same key. Read both back: '
+        "`invalid_cards` says why nothing changed, for instance because the human answered "
+        "first; that answer stands. state=withdrawn or replaced is never an answer or a "
+        "consent: nothing resumes, and `history` says who, why and which card came next. The "
+        "human can reopen a withdrawn card. An answer that reaches a replaced card late is "
+        "sent to you as such and decides nothing. Kronn's ceiling, dispute, "
         "briefing and elevation cards are never posted again by an agent, under any key, "
         "and `kronn-elevation-docker` keys are Kronn's only. "
         "Read pending cards before asking; pass key to recover a prior answer "

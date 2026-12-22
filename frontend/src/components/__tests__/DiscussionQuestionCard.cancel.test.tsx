@@ -49,6 +49,8 @@ function question(over: Partial<Record<string, unknown>> = {}) {
     state: 'pending',
     answer: null,
     cancellation: null,
+    revision: 1,
+    history: [],
     created_at: '2026-11-18T08:00:00Z',
     updated_at: '2026-11-18T08:00:00Z',
     ...over,
