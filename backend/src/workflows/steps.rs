@@ -2037,10 +2037,12 @@ async fn run_agent_with_timeout(
             model_tiers,
             http_endpoints,
             ollama_context_overrides,
-            // Workflow steps already expose their own timeout; use that exact
-            // value for the initial HTTP request too instead of the discussion
-            // Settings budget or a transport-only constant.
+            // Total limit of a request that is not streamed: nothing arrives
+            // before its end, so silence cannot be told from work.
             http_request_timeout: Some(stall_timeout),
+            // A streamed one is cut on silence only; the step's total time is
+            // `max_duration_secs`.
+            http_stream_until_silent: true,
             // KT-932 — the same delay, but measured against the model's real
             // progress (bytes, ACP frames) and ending with the generation
             // cancelled on the model server, not just the step abandoned.
@@ -4802,6 +4804,135 @@ mod http_native_tool_step_tests {
         assert!(outcome.result.output.contains("unsupported"));
         assert!(provider_a.received_requests().await.unwrap().is_empty());
         assert!(provider_b.received_requests().await.unwrap().is_empty());
+    }
+
+    /// KT-2633 — a stream that goes silent still takes the step's `on_timeout`.
+    #[tokio::test]
+    async fn a_streamed_answer_that_goes_silent_is_routed_by_on_timeout() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = stream.read(&mut [0u8; 65_536]).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"begun\"}}]}\n\n")
+                    .await;
+                held.push(stream);
+            }
+        });
+        let db = crate::db::Database::open_in_memory().unwrap();
+        insert_connection_and_catalog(
+            &db,
+            named_connection("connection-mute", endpoint, "model-mute"),
+            &["chat"],
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_string_lossy();
+        let step = WorkflowStep {
+            stall_timeout_secs: Some(2),
+            on_timeout: Some(ConditionAction::Goto {
+                step_name: "note_failed".into(),
+                max_iterations: None,
+            }),
+            ..named_custom_step("connection-mute", None)
+        };
+        let outcome = execute_step(
+            &step,
+            &project,
+            None,
+            &project,
+            &empty_tokens(),
+            false,
+            &TemplateContext::new(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&db),
+            None,
+            Some("test-run"),
+        )
+        .await;
+
+        let output = &outcome.result.output;
+        assert_eq!(
+            outcome.result.condition_result.as_deref(),
+            Some("on_timeout"),
+            "{output}"
+        );
+        assert!(output.contains("Routed via on_timeout"), "{output}");
+    }
+
+    /// KT-2633 — `stall_timeout_secs` bounds silence, not the whole answer.
+    #[tokio::test]
+    async fn a_streamed_answer_longer_than_the_stall_timeout_completes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const STALL_SECS: u64 = 8;
+        const TOKENS: u64 = 24;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let _ = stream.read(&mut [0u8; 65_536]).await;
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+                        .await;
+                    for index in 0..TOKENS {
+                        let frame =
+                            json!({"choices": [{"delta": {"content": format!("t{index} ")}}]});
+                        let _ = stream
+                            .write_all(format!("data: {frame}\n\n").as_bytes())
+                            .await;
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                    let _ = stream.write_all(b"data: [DONE]\n\n").await;
+                });
+            }
+        });
+        let db = crate::db::Database::open_in_memory().unwrap();
+        insert_connection_and_catalog(
+            &db,
+            named_connection("connection-slow", endpoint, "model-slow"),
+            &["chat"],
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_string_lossy();
+        let step = WorkflowStep {
+            stall_timeout_secs: Some(STALL_SECS),
+            ..named_custom_step("connection-slow", None)
+        };
+        let started = Instant::now();
+        let outcome = execute_step(
+            &step,
+            &project,
+            None,
+            &project,
+            &empty_tokens(),
+            false,
+            &TemplateContext::new(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&db),
+            None,
+            Some("test-run"),
+        )
+        .await;
+
+        let output = &outcome.result.output;
+        assert_eq!(outcome.result.status, RunStatus::Success, "{output}");
+        assert!(started.elapsed() > Duration::from_secs(STALL_SECS));
+        assert!(output.contains("t0 ") && output.contains("t23"), "{output}");
     }
 
     fn big_prompt_step(agent: AgentType, bytes: usize) -> WorkflowStep {

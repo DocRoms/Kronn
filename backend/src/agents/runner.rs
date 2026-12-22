@@ -3333,6 +3333,10 @@ pub struct AgentStartConfig<'a> {
     /// request that happens before an `AgentProcess` exists. Discussion paths
     /// pass the exact visible hosted/local wall-clock budget here.
     pub http_request_timeout: Option<std::time::Duration>,
+    /// KT-2633 — a streamed HTTP answer has no total limit, only `idle_timeout`:
+    /// a model that keeps streaming is never cut. Requests that are not streamed
+    /// keep `http_request_timeout`. Set by callers with their own run ceiling.
+    pub http_stream_until_silent: bool,
     /// KT-932 — how long the model may stay silent before the run is failed and
     /// its generation cancelled: no byte on the HTTP stream, no frame from the
     /// ACP agent. Progress restarts it, so a slow model that keeps talking is
@@ -3450,6 +3454,7 @@ impl<'a> AgentStartConfig<'a> {
             max_tokens_override: None,
             ollama_context_overrides: None,
             http_request_timeout: None,
+            http_stream_until_silent: false,
             idle_timeout: None,
             run_progress: None,
             cancel_token: None,
@@ -5361,6 +5366,7 @@ pub async fn start_agent_classified(
             http_tools,
             config.ollama_context_overrides,
             config.http_request_timeout,
+            config.http_stream_until_silent,
             config.cancel_token.as_ref(),
             config.reasoning_effort_override,
             config.max_tokens_override,
@@ -10814,6 +10820,28 @@ pub fn provider_failure_label(status: Option<reqwest::StatusCode>, detail: &str)
     }
 }
 
+/// Limits on the body of an error reply. The client may have no total timeout
+/// (`http_stream_until_silent`), and a server can answer a status then hang.
+const ERROR_BODY_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+const ERROR_BODY_MAX_BYTES: usize = 256 * 1024;
+
+/// The body of an error reply, or the part that came within the limits: the
+/// status is known already and must not be lost to its body.
+async fn read_error_body(mut response: reqwest::Response, idle: std::time::Duration) -> String {
+    let mut body = Vec::new();
+    let _ = tokio::time::timeout(ERROR_BODY_WITHIN.min(idle), async {
+        while let Ok(Some(chunk)) = response.chunk().await {
+            let room = ERROR_BODY_MAX_BYTES - body.len();
+            body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            if body.len() == ERROR_BODY_MAX_BYTES {
+                break;
+            }
+        }
+    })
+    .await;
+    String::from_utf8_lossy(&body).into_owned()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn send_http_agent_request(
     client: &reqwest::Client,
@@ -10890,7 +10918,7 @@ async fn send_http_agent_request(
             }
             Ok(response) => {
                 let status = response.status();
-                let detail = response.text().await.unwrap_or_default();
+                let detail = read_error_body(response, idle).await;
                 if retry_allowed
                     && attempt < max_attempts
                     && is_transient_provider_failure(Some(status), &detail)
@@ -11042,6 +11070,7 @@ pub async fn start_ollama_http(
         executor,
         ollama_context_overrides,
         http_request_timeout,
+        false,
         parent_cancel,
         reasoning_effort,
         max_tokens,
@@ -11085,6 +11114,7 @@ pub async fn start_ollama_http_with_idle(
     executor: Option<std::sync::Arc<dyn crate::agents::tools::ToolExecutor>>,
     ollama_context_overrides: Option<&std::collections::HashMap<String, u64>>,
     http_request_timeout: Option<std::time::Duration>,
+    http_stream_until_silent: bool,
     parent_cancel: Option<&tokio_util::sync::CancellationToken>,
     reasoning_effort: Option<&str>,
     max_tokens: Option<u64>,
@@ -11286,17 +11316,23 @@ pub async fn start_ollama_http_with_idle(
         };
     let url = codec.endpoint(&base);
 
-    let client = reqwest::Client::builder()
-        .timeout(http_request_timeout.unwrap_or_else(|| {
-            // Direct/test callers without a server config still get a finite
-            // policy. Production discussion paths always pass the Settings
-            // value, including the initial cold-load request.
-            if *agent_type == AgentType::Ollama {
-                std::time::Duration::from_secs(240 * 60)
-            } else {
-                std::time::Duration::from_secs(30 * 60)
-            }
-        }))
+    let total = http_request_timeout.unwrap_or_else(|| {
+        // Direct/test callers without a server config still get a finite
+        // policy. Production discussion paths always pass the Settings
+        // value, including the initial cold-load request.
+        if *agent_type == AgentType::Ollama {
+            std::time::Duration::from_secs(240 * 60)
+        } else {
+            std::time::Duration::from_secs(30 * 60)
+        }
+    });
+    let mut client = reqwest::Client::builder();
+    // `stream` never changes during a run. A streamed answer is bounded by the
+    // idle delay on its headers and on each chunk.
+    if !(http_stream_until_silent && body["stream"].as_bool().unwrap_or(true)) {
+        client = client.timeout(total);
+    }
+    let client = client
         // Connect is bounded separately: without this, a black-holed OLLAMA_HOST
         // (firewall DROP, wrong host.docker.internal) sits in TCP connect for the
         // full request budget before "unreachable" surfaces, instead of failing in 5s like
