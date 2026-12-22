@@ -223,10 +223,25 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
    * is simpler, more reliable across browsers, and trivially scales
    * the diagram to fit the page (CSS in the popup is fully isolated).
    */
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (!svgMarkupRef.current) return;
+    // Opened before any await: a popup needs the click.
     const win = window.open('', '_blank', 'width=900,height=700');
     if (!win) return; // popup blocker — nothing we can do; user must allow popups
+    let svg = svgMarkupRef.current;
+    if (theme === 'dark') {
+      // Paper is white: a diagram drawn for a dark theme is redrawn in dark ink.
+      // The directive sets this drawing only, never the diagrams on screen.
+      try {
+        const mermaid = await getMermaid(theme);
+        const ink = `%%{init: {"theme": "neutral"}}%%\n${sanitizeMermaidSource(source)}`;
+        svg = (await mermaid.render(`kronn-mmd-${id}-print`, ink)).svg;
+      } catch {
+        win.close();
+        return;
+      }
+      if (win.closed) return;
+    }
     win.document.write(`<!DOCTYPE html>
 <html lang="${document.documentElement.lang || 'fr'}">
 <head>
@@ -241,7 +256,7 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
   }
 </style>
 </head>
-<body>${svgMarkupRef.current}<script>window.addEventListener('load',()=>{setTimeout(()=>{window.print();},100);});</script></body>
+<body>${svg}<script>window.addEventListener('load',()=>{setTimeout(()=>{window.print();},100);});</script></body>
 </html>`);
     win.document.close();
   };

@@ -176,7 +176,7 @@
     "components/MermaidDiagram.css": {
       "font-size": 4,
       "radius": 9,
-      "colour": 2
+      "colour": 1
     },
     "components/PlanAllTasksView.css": {
       "font-size": 2,

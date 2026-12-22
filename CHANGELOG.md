@@ -236,6 +236,8 @@ Release notes for 0.9.3 and earlier are available in the
   per turn, so a discussion no longer wakes itself again and again. Sending a
   generated media prompt again keeps the restrictions of its first request
   (KT-2637).
+- Diagrams: the fullscreen view uses the colours of the current theme, and a
+  diagram printed from a dark theme is drawn in dark ink on white (KT-2606).
 
 ### Internal
 
