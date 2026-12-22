@@ -151,7 +151,7 @@ the previous file untouched.
    do"; Settings → Recovery shows the warnings, and the
    app-wide banner shows a locked key, `credentials_unavailable` and
    `config_set_aside`.
-   [src: file: backend/src/core/keystore.rs:293-347#settle_disk_copy] [src: file: backend/src/core/keystore.rs:419-425#enough_copies] [src: file: backend/src/core/keystore.rs:249-254#decrypts_every_column] [src: file: backend/src/core/keystore.rs:430-448#persist] [src: file: backend/src/core/keyvault.rs:455-474#mirror] [src: file: backend/src/core/keystore.rs:387-417#ensure_durable_copy]
+   [src: file: backend/src/core/keystore.rs:293-347#settle_disk_copy] [src: file: backend/src/core/keystore.rs:419-425#enough_copies] [src: file: backend/src/core/keystore.rs:249-254#decrypts_every_column] [src: file: backend/src/core/keystore.rs:430-448#persist] [src: file: backend/src/core/keyvault.rs:482-501#mirror] [src: file: backend/src/core/keystore.rs:387-417#ensure_durable_copy]
 4. `credential_store::boot` loads the stored credentials, moves any still in
    `config.toml` into the table, and generates an auth token only when none
    exists anywhere. Locked key: the store stays off and `config.toml` is left
@@ -546,4 +546,4 @@ rebuild, so macOS would prompt on every restart). To exercise the keychain
 path, including a denied prompt, start the dev backend with
 `KRONN_USE_KEYCHAIN=1`; `KRONN_USE_KEYCHAIN=0` forces the sidecar in a release
 build. Outside macOS and Windows the default is off (no keychain backend).
-[src: file: backend/src/core/keyvault.rs:301-319#use_os_keychain]
+[src: file: backend/src/core/keyvault.rs:328-346#use_os_keychain]

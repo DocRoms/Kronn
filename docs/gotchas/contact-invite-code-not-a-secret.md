@@ -48,7 +48,7 @@ Rules that follow, to keep when touching P2P:
 - Never add a route, a frame or a lookup that turns an invite code into an
   authenticated contact. Go through `authenticate_peer`, or through the contact id
   an admitted connection already holds.
-  [src: file: backend/src/db/contacts.rs:143]
+  [src: file: backend/src/db/contacts.rs:142]
 - Never trust the `from_invite_code` of a relayed frame to pick a contact (the
   FileAttached host is the authenticated peer).
 - Never return `outbound_secret` or `inbound_secret_hash` through an API, an

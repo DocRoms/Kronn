@@ -161,8 +161,8 @@ debug information, disable incremental compilation, and explicitly retain
 debug assertions and overflow checks. A developer needing full debug info may
 use Cargo's explicit command-line override, for example
 `cargo build --config 'profile.dev.debug=true'`; this is a local choice and is
-not a global Cargo setting. [src: file: backend/Cargo.toml:261-272#profile.dev]
-[src: file: desktop/src-tauri/Cargo.toml:49-55#profile.dev]
+not a global Cargo setting. [src: file: backend/Cargo.toml:272-283#profile.dev]
+[src: file: desktop/src-tauri/Cargo.toml:52-58#profile.dev]
 
 Qualification validation resolves a Cargo validation's effective target through
 `cargo metadata` before Quick Exec is allowed to spawn its build. The metadata

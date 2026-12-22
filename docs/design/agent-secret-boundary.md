@@ -276,7 +276,7 @@ environment and the agents' UID.
   trust raises from loopback without an enrolled authenticator.
 
 *The hole it closes.* The bridge token admits `POST /api/quick-execs` and
-`POST /api/quick-execs/{id}/run` [src: file: backend/src/core/bridge_token.rs:701-703],
+`POST /api/quick-execs/{id}/run` [src: file: backend/src/core/bridge_token.rs:700-702],
 and HTTP agents get `qe_create_draft` / `qe_run`. Until 0.15.4 a line carried
 the agent's mark only when a `{{…}}` run value reached a program Kronn does not
 model, so a static line (`python3 -c "print(open('<data dir>/encryption_key').read())"`,
@@ -459,9 +459,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/workflows/exec_step.rs:679-683#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
-    [src: file: backend/src/core/argv_roles.rs:2322-2326#npm_command]; pnpm runs a
+    [src: file: backend/src/core/argv_roles.rs:2354-2364#npm_command]; pnpm runs a
     first word it does not know as a program (`pnpm curl …`), so that word is
-    read as `pnpm exec` [src: file: backend/src/core/argv_roles.rs:2478-2481#package_subcommand];
+    read as `pnpm exec` [src: file: backend/src/core/argv_roles.rs:2594-2597#package_subcommand];
     a Windows program suffix is dropped before any comparison (`npm.cmd`,
     `NPM.CMD.` are `npm`), one list shared with the binary a block records
     [src: file: backend/src/models/setup.rs:769#WINDOWS_PROGRAM_EXTENSIONS];
@@ -476,13 +476,13 @@ the user, outside the vault sandbox, with its output returned to the model.
     - npm's `explore <pkg> …` joins every argument after the package into a
       shell line (`explo`, `explor` included), and the values of `--browser`,
       `--editor`, `--shell`, `--script-shell` and `--git` are programs npm
-      starts [src: file: backend/src/core/argv_roles.rs:2572-2576#PACKAGE_PROGRAM_OPTIONS];
+      starts [src: file: backend/src/core/argv_roles.rs:2713-2717#PACKAGE_PROGRAM_OPTIONS];
     - pnpm has its own option table (`-w` and `-r` are flags; `-C`,
       `--dir`, `--filter`, `--loglevel`… take a value), its command list is
       the one every supported pnpm shares (round 18), and the fallback of
       pnpm 9 to 11 runs the first argument that does not start with `-`, even
       one an option took as its value (`pnpm -C curl start` runs `curl
-      start`) [src: file: backend/src/core/argv_roles.rs:2779#pnpm_fallback_program].
+      start`) [src: file: backend/src/core/argv_roles.rs:2780#pnpm_fallback_program].
       An option pnpm does not model fails closed. So a script shorthand
       (`pnpm build`, `pnpm test`), which pnpm 9 to 11 send through that same
       fallback, waits for a human: agents are told to write `pnpm run
@@ -492,7 +492,7 @@ the user, outside the vault sandbox, with its output returned to the model.
       -y` stay data [src: file: backend/src/core/argv_roles.rs:515#initializer];
     - bun is not installed here and its docs could not be checked for a PATH
       fallback, so a first word bun does not know, and `bun run <name>`, are
-      read like pnpm's fallback: fail closed [src: file: backend/src/core/argv_roles.rs:2490-2494#BUN_COMMANDS].
+      read like pnpm's fallback: fail closed [src: file: backend/src/core/argv_roles.rs:2606-2610#BUN_COMMANDS].
     Round 15 closes the forms the round-14 tables still read as data:
     - pnpm drops a leading `pm` and parses the rest as its argv; `pm` is no
       pnpm command, so anywhere else it goes through the fallback (`pnpm pm
@@ -504,7 +504,7 @@ the user, outside the vault sandbox, with its output returned to the model.
       `--br=x`, `-browser=x`, `---git=x`, `--edito x`, `--scr=x` and
       `--no-browser=x` all set a program option: any name that is one of the
       five, or a prefix of at least two letters of one, counts
-      [src: file: backend/src/core/argv_roles.rs:2578-2585#names_a_program_option];
+      [src: file: backend/src/core/argv_roles.rs:2719-2726#names_a_program_option];
     - when pnpm options Kronn does not model come before the command, every
       word may be the one pnpm reads as its command, so unless every word that
       is not an option is a pnpm command, the word pnpm's fallback would run
@@ -526,7 +526,7 @@ the user, outside the vault sandbox, with its output returned to the model.
       fails closed (`pnpm --reporter --test-pattern env -- curl` runs `env --
       curl`), decided before the command word, which the options may all have
       taken (`pnpm --reporter --filter -C curl` runs `curl`, round 17)
-      [src: file: backend/src/core/argv_roles.rs:2771-2781#misread_value];
+      [src: file: backend/src/core/argv_roles.rs:3082-3092#misread_value];
     - `npm config set`, `npm c set`, `npm set`, `pnpm config set` and `pnpm
       set` write the same program options to the user's config: a key that
       names one (as nopt reads a name, compared on letters and digits, so
@@ -534,7 +534,7 @@ the user, outside the vault sandbox, with its output returned to the model.
       value a program, in the `key value` and `key=value` forms; a run value
       alone may hold both, so it fails closed itself (`set {{kv}}`), and a
       run value after `config` may render `set` (`config {{op}} browser x`)
-      [src: file: backend/src/core/argv_roles.rs:2616-2620#config_set_keys];
+      [src: file: backend/src/core/argv_roles.rs:2757-2761#config_set_keys];
     - `yarn node <args>` runs node, so `node` anywhere in a yarn line counts
       (a block on `node` then holds `yarn node -e …`)
       [src: file: backend/src/core/argv_roles.rs:458#node].
@@ -546,13 +546,13 @@ the user, outside the vault sandbox, with its output returned to the model.
     listed word with a program of that name first on PATH, npm by reading its
     `lib/utils/cmd-list.js`:
     - a word is a pnpm command only if all four pnpm versions treat it as one
-      [src: file: backend/src/core/argv_roles.rs:2447#PNPM_COMMANDS]:
+      [src: file: backend/src/core/argv_roles.rs:2449#PNPM_COMMANDS]:
       `approve-builds`, `ignored-builds`, `clean`, `purge`, `dist-tags`,
       `owners`, `pack-app`, `peers`, `runtime`, `rt`, `sbom`, `ss` and
       `undeprecate` go through the fallback in pnpm 9 or 10, so they are
       read as programs; the words pnpm 9 and 10 pass to npm (`view`, `info`,
       `docs`…) are commands only as the very first argument, after an option
-      their fallback runs them [src: file: backend/src/core/argv_roles.rs:2556#PNPM_FIRST_WORD_COMMANDS];
+      their fallback runs them [src: file: backend/src/core/argv_roles.rs:2557#PNPM_FIRST_WORD_COMMANDS];
       a leading `pm` and `with`, which pnpm 9 and 10 do not know, are also
       read as the program they run there (`pnpm pm install` now waits for a
       human);
@@ -562,14 +562,14 @@ the user, outside the vault sandbox, with its output returned to the model.
       `--workspace-packages`, `--modules-dir`, `--virtual-store-dir`,
       `--global-dir`, `--cache-dir`, beside round 14's) and the flags of all
       four (`--yes`, `--ignore-workspace`, `--sort`…) are in the tables
-      [src: file: backend/src/core/argv_roles.rs:2651#PNPM_VALUE_OPTIONS];
+      [src: file: backend/src/core/argv_roles.rs:2652#PNPM_VALUE_OPTIONS];
       any other option before the command (`--state-dir`, `--userconfig`,
       `--lockfile-dir`… take a value in some versions only) and every npm
       option but `--prefix` and `-w`/`--workspace` may take the next word, so
       each later word is also read as the command, with the words before it
       joined to their option, and every argument keeps its strictest role
       (`pnpm --state-dir s exec {{x}}`, `npm --tag view explore x {{y}}`)
-      [src: file: backend/src/core/argv_roles.rs:2839#package_manager_readings];
+      [src: file: backend/src/core/argv_roles.rs:2849#package_manager_readings];
     - npm resolves an abbreviation against its own list, which differs by
       version (`ad` is `add`, so `install`, in npm 12 alone, which has no
       `adduser`), and spells a camelCase word in kebab case first
@@ -908,7 +908,7 @@ the user, outside the vault sandbox, with its output returned to the model.
 - Activate or refuse a line: `/activate` and `/refuse-activation` are not in the
   bridge table, and they refuse a bridge caller or an agent-marked request.
   With an authenticator enrolled, `/activate` asks the human's strong proof,
-  like the form's tick [src: file: backend/src/core/strong_confirm.rs:88].
+  like the form's tick [src: file: backend/src/core/strong_confirm.rs:86].
   « Tout activer » sends every line it shows in one request, which asks one
   proof for the whole list (a code is good once per 30 s step) and activates
   all the lines or none: one gone, refused or changed since it was read refuses
@@ -920,7 +920,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   [src: file: backend/src/db/quick_execs.rs:457-462#activate_waiting_lines].
   The repository panel's import and Approve, the gate of a repository-held
   Quick Exec, refuse an agent-marked request the same way, and the Approve asks
-  the strong proof too [src: file: backend/src/core/strong_confirm.rs:94]. A
+  the strong proof too [src: file: backend/src/core/strong_confirm.rs:92]. A
   repository import only ever adds the agent mark: the file's mark and the
   stored row's each keep the line the agent's, and a run the file changed (no
   stored row with the same execution) is judged again, so a human's static line
