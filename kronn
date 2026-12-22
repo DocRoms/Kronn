@@ -238,7 +238,7 @@ cmd_start_dev() {
     if [[ -n "$missing" ]]; then
         fail "Missing native-dev prerequisite(s):$missing"
         [[ "$have_cargo" == "1" ]] || printf "  ${DIM}  cargo → curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh${RESET}\n"
-        [[ "$have_node"  == "1" ]] || printf "  ${DIM}  node  → brew install node   (macOS) · Node ≥ 24${RESET}\n"
+        [[ "$have_node"  == "1" ]] || printf "  ${DIM}  node  → brew install node@26   (macOS) · Node 26 (24 works, 25 does not)${RESET}\n"
         [[ "$have_pnpm"  == "1" ]] || printf "  ${DIM}  pnpm  → npm install -g pnpm${RESET}\n"
         [[ "$have_watchexec" == "1" ]] || printf "  ${DIM}  watchexec → brew install watchexec   (macOS) · cargo install --locked watchexec-cli   (Linux / WSL; start-dev hot-reload only)${RESET}\n"
         return 1

@@ -18,24 +18,23 @@ Ad-hoc TS-strict warnings ride alongside:
 - `@typescript-eslint/no-non-null-assertion`
 - `@typescript-eslint/no-explicit-any`
 
-## Current count (2026-11-10)
+## Current count (2026-12-21)
 
-CI pins the ESLint warning budget at **63** (`pnpm lint --max-warnings 63`,
-`.github/workflows/ci-test.yml:698`); it was 72 at the fourth contextual pass
-and can only go down. A local `eslint src/ -f json` run on 2026-11-10 counted
-**55 warnings, 0 errors**, so the ratchet still has 8 warnings of slack to
-tighten:
+CI pins the ESLint warning budget at **60** (`pnpm lint --max-warnings 60`,
+`.github/workflows/ci-test.yml`); it was 72 at the fourth contextual pass, 63
+until the 0.15.5 dependency lot (KT-2584), and can only go down. A local
+`eslint src/` run on 2026-12-21 (ESLint 10.17, eslint-plugin-react-hooks 7.1.1
+`recommended-latest`) counted **60 warnings, 0 errors**, so the ratchet has no
+slack left:
 
 | Rule | Count | Category |
 |---|---|---|
-| `react-hooks/set-state-in-effect` | 36 | Heavy refactor each (often state derived from props) |
-| `react-hooks/immutability` | 9 | Mutation in render / effect |
-| `react-hooks/purity` | 3 | Pure-render rule violations |
+| `react-hooks/set-state-in-effect` | 41 | Heavy refactor each (often state derived from props) |
+| `react-hooks/immutability` | 8 | Mutation in render / effect |
+| `react-hooks/purity` | 4 | Pure-render rule violations |
+| `react-hooks/refs` | 3 | Ref observed during render |
 | `no-restricted-syntax` | 3 | Project-specific restricted patterns |
 | `react-hooks/preserve-manual-memoization` | 1 | Memo broken by inner ref change |
-| `react-hooks/refs` | 1 | Ref observed during render |
-| `react-refresh/only-export-components` | 1 | Fast Refresh boundary |
-| (no rule id) | 1 | Report not tied to a rule |
 
 The first batch brought ten targeted component files to zero warnings without
 disabling a rule: `SourceCodeViewer`, `AiDocViewer`, `AgentQuestionForm`,
