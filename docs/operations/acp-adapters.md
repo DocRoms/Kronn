@@ -20,7 +20,7 @@ own documented, stable, non-interactive flags underneath — `claude --print
 **ACP adapters are the production default for both agents (KT-652).** Direct
 CLI remains an explicit, per-agent compatibility route. This changes transport
 selection, not the number of CLI processes: both still spawn once per turn.
-[src: file: backend/src/acp.rs:197-242#production_route]
+[src: file: backend/src/core/agent_route.rs:23-35#production_route]
 
 ## Explicit compatibility override
 

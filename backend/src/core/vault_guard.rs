@@ -252,7 +252,7 @@ impl LaunchRoots {
         if self.artifacts.is_some() {
             // A mount hides a directory that exists: a run created while the
             // agent lives must find the root already covered.
-            let _ = crate::workflows::run_artifacts::ensure_root();
+            let _ = crate::core::run_dirs::ensure_root();
         }
         self
     }

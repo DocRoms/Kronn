@@ -393,7 +393,7 @@ pub fn effective_access(input: &AccessInput<'_>) -> EffectiveAccess {
             return out;
         }
         let full = input.level == TrustLevel::Full && !input.read_policy;
-        if crate::agents::runner::runs_only_at_full_access(input.agent) && !full {
+        if crate::core::agent_route::runs_only_at_full_access(input.agent) && !full {
             out.launchable = Err(Reason::NativeFullLevelRequired);
             out.reasons = vec![Reason::NativeFullLevelRequired];
             out.reasons

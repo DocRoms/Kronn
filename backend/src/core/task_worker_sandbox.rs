@@ -32,9 +32,7 @@ use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::child_env::ChildRoute;
-use crate::core::task_worker_env::{
-    prepare_launch, ProbeCommand, ProbeOutcome, ProbeRunner, ProcessProbeRunner, WorkerLane,
-};
+use crate::core::process_probe::{ProbeCommand, ProbeOutcome, ProbeRunner, ProcessProbeRunner};
 
 /// macOS' Seatbelt front-end.
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -277,6 +275,31 @@ impl CommandConfinement for Confinement {
     }
 }
 
+/// A worker's lane as the sandbox needs it: where it writes, how it is
+/// provisioned and the environment that comes with it. The lane itself lives
+/// above this crate (`core::task_worker_env::WorkerLane`, the only
+/// implementation, `only_the_worker_lane_describes_a_lane` checks it). The
+/// sandbox opens to writes what `write_roots` and `tmp_dir` answer: a second
+/// implementation is a security decision. What else is opened or hidden, and in
+/// which order a launch is refused, is decided here.
+pub trait SandboxLane: Sized {
+    /// What a provisioned lane was given.
+    type Provisioned;
+
+    /// The lane of a canonical worktree path. Creates nothing.
+    fn for_worktree(worktree: &Path) -> Result<Self, String>;
+    /// The lane of `work_dir`, provisioned for a launch.
+    fn prepare(work_dir: &Path) -> Result<(Self, Self::Provisioned), String>;
+    fn name(&self) -> &str;
+    fn worktree(&self) -> &Path;
+    fn write_roots(&self) -> Vec<PathBuf>;
+    fn tmp_dir(&self) -> PathBuf;
+    fn warnings(provisioned: &Self::Provisioned) -> &[String];
+    fn env(&self, provisioned: &Self::Provisioned) -> Vec<(&'static str, OsString)>;
+    /// The environment of a command that runs in the lane without its sandbox.
+    fn unconfined_env(&self, provisioned: &Self::Provisioned) -> Vec<(&'static str, OsString)>;
+}
+
 /// What a confined command may write. Everything else on disk is read-only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxPolicy {
@@ -304,27 +327,27 @@ pub struct SandboxPolicy {
 impl SandboxPolicy {
     /// The worker's own write roots: its worktree and its lane's Cargo target.
     /// The host's `CARGO_HOME` and dependency caches stay read-only.
-    pub fn for_lane(lane: &WorkerLane) -> Self {
+    pub fn for_lane(lane: &impl SandboxLane) -> Self {
         Self {
             write_roots: lane.write_roots(),
             temp_dir: lane.tmp_dir(),
             docker_socket: None,
             hidden: Vec::new(),
-            read_only: vec![lane.worktree.join(".git")],
-            read_only_git_under: vec![lane.worktree.clone()],
+            read_only: vec![lane.worktree().join(".git")],
+            read_only_git_under: vec![lane.worktree().to_path_buf()],
         }
     }
 
     /// The policy of a task worktree, derived the same way the worker's
     /// sandbox settings derive theirs.
-    pub fn for_worktree(work_dir: &Path) -> Result<Self, String> {
+    pub fn for_worktree<L: SandboxLane>(work_dir: &Path) -> Result<Self, String> {
         let worktree = work_dir.canonicalize().map_err(|error| {
             format!(
                 "cannot canonicalize task worktree {}: {error}",
                 work_dir.display()
             )
         })?;
-        Ok(Self::for_lane(&WorkerLane::for_worktree(&worktree)?))
+        Ok(Self::for_lane(&L::for_worktree(&worktree)?))
     }
 
     /// The directories the command may write: the lane's roots and its own
@@ -410,7 +433,7 @@ pub fn seatbelt_literal(path: &Path) -> Result<String, String> {
 /// - processes: may exec and fork, may signal only its own sandbox;
 /// - terminals: no read, write or ioctl on any tty (`/dev/tty`, `ttysNNN`,
 ///   `ptyXX`, `/dev/console`, `/dev/ptmx`) and no `pseudo-tty`: with the
-///   probe in its own session ([`crate::core::task_worker_env::detach_from_terminal`])
+///   probe in its own session ([`crate::core::process_probe::detach_from_terminal`])
 ///   there is no controlling terminal to inject keystrokes into, and this
 ///   closes the path by name for a terminal it could still reach. `/dev/null`
 ///   and `/dev/fd/N` (its own piped stdio, `/dev/stdout`) are what a build
@@ -952,8 +975,8 @@ impl Confinement {
     /// files (`~/.npmrc`, `~/.docker/config.json`) stay readable here: a package
     /// manager or the Docker CLI that a validation runs fails on a file it is
     /// refused, where the worker's shell is told what it may not run.
-    pub fn for_worktree(work_dir: &Path) -> Result<Self, String> {
-        let confinement = Self::with_mechanism(work_dir, Some(Mechanism::usable_on_host()?))?;
+    pub fn for_worktree<L: SandboxLane>(work_dir: &Path) -> Result<Self, String> {
+        let confinement = Self::prepared::<L>(work_dir, Some(Mechanism::usable_on_host()?))?;
         Ok(confinement.hiding(crate::core::home_credentials::hidden(
             None,
             crate::core::home_credentials::Reach::FullAccess,
@@ -965,7 +988,7 @@ impl Confinement {
     /// the lane is provisioned: nothing is prepared for a host that cannot
     /// confine.
     #[cfg(any(test, feature = "test-support"))]
-    fn with_usable_mechanism(
+    pub fn with_usable_mechanism<L: SandboxLane>(
         work_dir: &Path,
         mechanism: Option<Mechanism>,
         check_usable: impl FnOnce(Mechanism) -> Result<(), String>,
@@ -973,18 +996,30 @@ impl Confinement {
         if let Some(mechanism) = mechanism {
             check_usable(mechanism)?;
         }
-        Self::with_mechanism(work_dir, mechanism)
+        Self::with_mechanism::<L>(work_dir, mechanism)
     }
 
     /// [`Confinement::for_worktree`] with the host's mechanism injected, so the
-    /// refusal of a host without one is testable on any host. Nothing is
-    /// provisioned for a host that has none.
-    pub fn with_mechanism(work_dir: &Path, mechanism: Option<Mechanism>) -> Result<Self, String> {
+    /// refusal of a host without one is testable on any host.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_mechanism<L: SandboxLane>(
+        work_dir: &Path,
+        mechanism: Option<Mechanism>,
+    ) -> Result<Self, String> {
+        Self::prepared::<L>(work_dir, mechanism)
+    }
+
+    /// The confinement of a provisioned lane. Nothing is provisioned for a host
+    /// that has no mechanism.
+    fn prepared<L: SandboxLane>(
+        work_dir: &Path,
+        mechanism: Option<Mechanism>,
+    ) -> Result<Self, String> {
         let mechanism =
             mechanism.ok_or_else(|| no_mechanism_reason("a validation of a worker's tree"))?;
-        let (lane, provisioned) = prepare_launch(work_dir)?;
-        for warning in &provisioned.warnings {
-            tracing::warn!(lane = %lane.name, "task worker lane: {warning}");
+        let (lane, provisioned) = L::prepare(work_dir)?;
+        for warning in L::warnings(&provisioned) {
+            tracing::warn!(lane = %lane.name(), "task worker lane: {warning}");
         }
         let policy = SandboxPolicy::for_lane(&lane);
         create_temp_dir(&policy)?;
@@ -1039,7 +1074,7 @@ impl Confinement {
 
     /// The process that runs `probe` confined: the sealed environment of
     /// `route`, in a session of its own with no controlling terminal
-    /// ([`crate::core::task_worker_env::detach_from_terminal`], the launcher of
+    /// ([`crate::core::process_probe::detach_from_terminal`], the launcher of
     /// the lane's first build), at `probe.priority` (KT-1633). Not started.
     pub fn command(
         &self,
@@ -1055,7 +1090,7 @@ impl Confinement {
         }
         crate::core::child_env::seal(command.as_std_mut(), route, &[]);
         #[cfg(unix)]
-        crate::core::task_worker_env::detach_from_terminal(command.as_std_mut());
+        crate::core::process_probe::detach_from_terminal(command.as_std_mut());
         Ok(command)
     }
 }
@@ -1080,13 +1115,13 @@ pub struct LaneOnly {
 
 impl LaneOnly {
     /// The lane of `work_dir`, provisioned as a sandboxed launch provisions it.
-    pub fn for_worktree(
+    pub fn for_worktree<L: SandboxLane>(
         work_dir: &Path,
         level: Option<crate::core::trust_sandbox::LevelConfinement>,
     ) -> Result<Self, String> {
-        let (lane, provisioned) = prepare_launch(work_dir)?;
-        for warning in &provisioned.warnings {
-            tracing::warn!(lane = %lane.name, "task worker lane: {warning}");
+        let (lane, provisioned) = L::prepare(work_dir)?;
+        for warning in L::warnings(&provisioned) {
+            tracing::warn!(lane = %lane.name(), "task worker lane: {warning}");
         }
         let lane_env = lane
             .unconfined_env(&provisioned)
@@ -1124,7 +1159,7 @@ impl CommandConfinement for LaneOnly {
                 crate::core::child_env::seal(command.as_std_mut(), route, &[]);
                 // Its own group, as the other confinements: a timeout takes the whole tree.
                 #[cfg(unix)]
-                crate::core::task_worker_env::detach_from_terminal(command.as_std_mut());
+                crate::core::process_probe::detach_from_terminal(command.as_std_mut());
                 Ok(command)
             }
         }
@@ -1146,9 +1181,9 @@ impl SandboxedProbeRunner {
     /// The production runner of a task worktree: this host's mechanism, once
     /// proven usable ([`Mechanism::usable_on_host`], the detection a
     /// validation of a worker's tree goes through too), real child processes.
-    pub fn for_worktree(work_dir: &Path) -> Self {
+    pub fn for_worktree<L: SandboxLane>(work_dir: &Path) -> Self {
         Self::with_mechanism_check(
-            SandboxPolicy::for_worktree(work_dir),
+            SandboxPolicy::for_worktree::<L>(work_dir),
             Arc::new(Mechanism::usable_on_host),
             Arc::new(ProcessProbeRunner),
         )

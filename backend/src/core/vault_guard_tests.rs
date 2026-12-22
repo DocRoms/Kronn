@@ -1844,25 +1844,6 @@ fn a_data_dir_no_rule_spells_refuses_every_claude_policy() {
             args, before,
             "a failed fold leaves the arguments as they were"
         );
-        let policy = crate::agents::runner::LaunchPolicy::Claude(strings(&["--settings", &own]));
-        let mut args = strings(&["--print", "prompt"]);
-        let before = args.clone();
-        assert!(policy
-            .apply(
-                &crate::models::AgentType::ClaudeCode,
-                temp.path(),
-                &mut args
-            )
-            .is_err());
-        assert_eq!(args, before);
-        assert!(crate::agents::runner::agent_command(
-            &crate::models::AgentType::ClaudeCode,
-            "p",
-            false,
-            "",
-            None
-        )
-        .is_err());
     });
     match previous {
         Some(value) => crate::core::child_env::set_var("KRONN_DATA_DIR", value),

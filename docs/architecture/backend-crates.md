@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of thirteen crates: a base crate, four layers,
-seven feature crates and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of fourteen crates: a base crate, four layers,
+eight feature crates and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -13,7 +13,8 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 |---|---|---|
 | `kronn-redact` (base: the redaction of secrets) | `backend/src/redact.rs` | external crates only |
 | `kronn-l0` | `backend/src/layer0.rs` | `kronn-redact` |
-| `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0` |
+| `kronn-access` (feature: what an agent may reach) | `backend/src/access.rs` | `kronn-l0` |
+| `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0`, `kronn-access` |
 | `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-l0`, `kronn-l1` |
@@ -23,7 +24,7 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-rooms` (feature: the rooms, their invitations and introspection, what a room reaches and the prompts of a discussion) | `backend/src/rooms.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms` |
-| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all twelve |
+| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all thirteen (`kronn-access` through `kronn-l1`) |
 
 `backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
 crates have a manifest each under `backend/crates/l<k>/` whose library path
@@ -235,17 +236,45 @@ the HTTP roots read, is built under `test-support` as well. After the move
 kronn-l2 is at 189 312 lines and kronn-l3 at 193 290. Its manifest is
 `backend/crates/rooms/Cargo.toml`.
 
+`kronn-access` is the eighth (KT-1926, KT-2135), between kronn-l0 and
+kronn-l1. It holds what an agent may reach and what holds it there: the access rule (`core::access`), what
+a trust level approves (`core::trust`), the OS sandboxes
+(`core::trust_sandbox`, `core::task_worker_sandbox`), the credentials and the
+data directory hidden from an agent (`core::home_credentials`,
+`core::vault_guard`), the run directories it reads (`core::artifacts_reach`)
+and the projects opened to it (`agents::read_only_repos`). They use kronn-l0
+only. What tied them to kronn-l1 was cut this way:
+
+- `core::process_probe` holds the runner of one bounded command, which was in
+  `core::task_worker_env`; that module re-exports it.
+- The worker sandbox reads a lane through the trait
+  `core::task_worker_sandbox::SandboxLane`, which kronn-l1's `WorkerLane`
+  implements. The lane answers with facts; the policy, and the order in which a
+  launch is refused, are built in kronn-access, and no constructor takes a
+  policy made elsewhere for a `Confinement`.
+- `core::run_dirs` holds where the run directories live and how one is opened;
+  `workflows::run_artifacts`, in kronn-l1, keeps the sweep and the migration,
+  which read the database, and re-exports the rest.
+- `core::agent_route` holds how each agent runs (`production_route`), read by
+  the access rule and by the dispatch in `acp`. `BrokerRoot` sits beside
+  `agents::read_only_repos`, which fills it; `acp` re-exports it.
+
+`kronn-l1` re-exports its modules in `agents` and `core`, so their paths do not
+change. The tests that need a real lane, a Quick Exec or the runner are in
+kronn-l1's `mod uptests`. kronn-l1 went from 194 803 lines to 174 456. The
+manifest is `backend/crates/access/Cargo.toml`.
+
 Every crate exposes the same paths. A layer root re-exports the layer below
 and adds its own modules:
 
 ```rust
 pub mod core {
-    pub use kronn_l0::core::*;
-    pub mod access;             // a module owned by this layer
+    pub use kronn_access::core::*;
+    pub mod worktree;           // a module owned by this layer
 }
 ```
 
-so `crate::core::config` and `crate::core::access` are written the
+so `crate::core::config` and `crate::core::worktree` are written the
 same way in every crate that can see them. The lowest crate that owns part of
 a top-level module declares it in `backend/src/<top>/mod.rs`; the layers above
 declare theirs in their root file.
@@ -313,7 +342,7 @@ provider; a test fails when a declared hook is missing from that list.
   `backend/crates/<name>` in a layer or feature crate.
 
 Every crate is a default member of the workspace, so a bare `cargo clippy` or
-`cargo test --lib <filter>` in `backend/` covers the twelve of them; CI and the
+`cargo test --lib <filter>` in `backend/` covers all of them; CI and the
 Makefile still say `--workspace`. The server is built with `-p kronn`, which
 resolves the features of the server and nothing else. Commands: `cargo nextest run
 --workspace`, `cargo clippy --workspace --all-targets`, and `make typegen`

@@ -240,7 +240,7 @@ the fetch keeps; a proxy URL with credentials in it is passed as set.
   worktree**, whatever its role — task workers of any CLI, reviewers and fix
   agents — not only Claude task workers. A linked worktree is a `.git` *file*
   whose `gitdir:` line points at `<common>/worktrees/<name>`
-  (`is_linked_worktree`) [src: file: backend/src/core/task_worker_env.rs:129]:
+  (`is_linked_worktree`) [src: file: backend/src/core/process_probe.rs:26]:
   an agent on the main checkout (`.git` is a directory), in a submodule
   (`gitdir: .../.git/modules/<name>`) or in a `--separate-git-dir` clone gets
   none (`only_a_worktrees_gitdir_makes_a_linked_worktree`). It is applied

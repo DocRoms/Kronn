@@ -341,7 +341,7 @@ fn rule_spells(path: &str) -> bool {
 
 /// KT-2273 — the one text of `path` in a Claude rule or sandbox list: absolute,
 /// UTF-8, no pattern syntax (`* ? [ ] ( ) { } \`) and no control character.
-pub(crate) fn claude_rule_text(path: &Path) -> Result<std::borrow::Cow<'_, str>, String> {
+pub fn claude_rule_text(path: &Path) -> Result<std::borrow::Cow<'_, str>, String> {
     claude_rule_text_on(cfg!(windows), path)
 }
 
@@ -2104,14 +2104,57 @@ pub fn write_is_closed(
         .any(|entry| holds_entry(&names, entry))
 }
 
+/// One directory a native session may touch, canonical.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokerRoot {
+    pub path: PathBuf,
+    pub writable: bool,
+    /// The room's own repository: its `.git` keeps objects, refs and the index
+    /// writable; an opened project's `.git` is closed whole.
+    pub own: bool,
+    /// `core.hooksPath` inside the root: a hook written there runs later.
+    pub hooks: Vec<PathBuf>,
+    /// The own repository's branch at the launch: the only ref a write may move.
+    pub branch: Option<String>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl ReadOnlyRepos {
+    /// The directories this policy opens, for the tests of the launch arguments.
+    pub fn roots_for_tests(&self) -> &[PathBuf] {
+        &self.roots
+    }
+}
+
+impl BrokerRoot {
+    /// A root; the own repository's hooks path and branch are read now, so a
+    /// root built without the launch's policy still closes them.
+    pub fn new(path: PathBuf, writable: bool, own: bool) -> Self {
+        let (mut writable, mut hooks, mut branch) = (writable, Vec::new(), None);
+        if own {
+            match hooks_inside(&path) {
+                Some(found) => hooks = found,
+                None => writable = false,
+            }
+            branch = current_branch(&path);
+        }
+        Self {
+            path,
+            writable,
+            own,
+            hooks,
+            branch,
+        }
+    }
+}
+
 /// KT-2103 — the roots a native ACP agent's permission broker limits it to: the
 /// room's own repository and the validated checkouts, each as the launch opens
 /// it. Built once at the launch, like the Claude and Codex policies.
 pub fn native_room_roots(
     work_dir: &Path,
     checkouts: &[VerifiedCheckout],
-) -> Result<Vec<crate::acp::BrokerRoot>, String> {
-    use crate::acp::BrokerRoot;
+) -> Result<Vec<BrokerRoot>, String> {
     check_room_platform(&AgentType::OpenCode)?;
     let work_dir = canonical_directory(work_dir)?;
     refuse_protected_overlap(&work_dir)?;
@@ -2153,8 +2196,7 @@ pub fn native_room_roots(
 /// KT-2103 — a registered project an HTTP agent reaches at Accès complet, as a
 /// root: `None` for what Kronn never opens (its data, a shared directory). A
 /// `core.hooksPath` at the root leaves it read-only.
-pub fn registered_project_root(path: &Path) -> Option<crate::acp::BrokerRoot> {
-    use crate::acp::BrokerRoot;
+pub fn registered_project_root(path: &Path) -> Option<BrokerRoot> {
     let root = canonical_directory(path).ok()?;
     refuse_protected_overlap(&root).ok()?;
     if is_shared_directory(&root) {
@@ -4586,126 +4628,6 @@ mod tests {
         }
     }
 
-    const OWN_RUN: &str = "3e7f4d85-af84-4c3b-8a0d-4a5b6c7d8e9f";
-    const OTHER_RUN: &str = "4f805e96-b095-4d4c-9b1e-5b6c7d8e9fa0";
-    const LINKED_RUN: &str = "5a916fa7-c1a6-4e5d-8c2f-6c7d8e9fa0b1";
-
-    fn run_dir(run: &str) -> PathBuf {
-        crate::workflows::run_artifacts::ensure(run)
-            .unwrap()
-            .canonicalize()
-            .unwrap()
-    }
-
-    /// The arguments the launch of `agent` gets, the way the adapters build them.
-    fn launch_args(agent: &AgentType, work: &Path, policy: &ReadOnlyRepos) -> Vec<String> {
-        crate::agents::runner::adapter_policy_args(agent, work, policy).unwrap()
-    }
-
-    /// KT-1587 — a directory under the run artifacts root is vetted as it was
-    /// given. One that fails is no grant: not in the typed grant, no
-    /// `--add-dir` (Claude), no read entry (Codex).
-    #[cfg(unix)] // creates symlinks through std::os::unix
-    #[test]
-    #[serial_test::serial]
-    fn a_run_artifacts_path_that_fails_vetting_reaches_no_argument() {
-        let (temp, work, _repo) = fixture();
-        let own = run_dir(OWN_RUN);
-        let other = run_dir(OTHER_RUN);
-        let root = own.parent().unwrap().to_path_buf();
-        let inside = root.join(LINKED_RUN);
-        std::os::unix::fs::symlink(&other, &inside).unwrap();
-        let outside = temp.path().join("link-to-own");
-        std::os::unix::fs::symlink(&own, &outside).unwrap();
-        let refused = [
-            root.join(OTHER_RUN).join("..").join(OWN_RUN),
-            root.join("a").join("..").join(OWN_RUN),
-            inside.clone(),
-            outside,
-            root.clone(),
-        ];
-        for bad in refused {
-            let dirs = [bad.display().to_string()];
-            let policy =
-                ReadOnlyRepos::resolve_with_dirs(&AgentType::ClaudeCode, &work, &[], &dirs)
-                    .unwrap()
-                    .expect("a refused directory still leaves the policy in force");
-            assert!(policy.granted_dirs().is_empty(), "{bad:?}");
-            assert!(policy.roots.is_empty(), "{bad:?}");
-            for agent in [AgentType::ClaudeCode, AgentType::Codex] {
-                let args = launch_args(&agent, &work, &policy);
-                let text = args.join("\n");
-                assert!(
-                    !args.iter().any(|arg| arg == "--add-dir"),
-                    "{bad:?}: {text}"
-                );
-                for run in [&own, &other] {
-                    assert!(!text.contains(run.to_str().unwrap()), "{bad:?}: {text}");
-                }
-            }
-        }
-        let _ = std::fs::remove_file(&inside);
-
-        // The vetted own run is granted, in both agents' arguments.
-        let dirs = [own.display().to_string()];
-        let policy = ReadOnlyRepos::resolve_with_dirs(&AgentType::ClaudeCode, &work, &[], &dirs)
-            .unwrap()
-            .unwrap();
-        assert_eq!(policy.granted_dirs(), std::slice::from_ref(&own));
-        let claude = launch_args(&AgentType::ClaudeCode, &work, &policy);
-        assert!(claude
-            .windows(2)
-            .any(|pair| pair[0] == "--add-dir" && pair[1] == own.to_str().unwrap()));
-        let codex = launch_args(&AgentType::Codex, &work, &policy).join(" ");
-        assert!(codex.contains(&format!(
-            "{}=\"read\"",
-            serde_json::to_string(&own).unwrap()
-        )));
-        assert!(!codex.contains(other.to_str().unwrap()), "{codex}");
-        crate::workflows::run_artifacts::remove(OWN_RUN);
-        crate::workflows::run_artifacts::remove(OTHER_RUN);
-    }
-
-    /// KT-1587 — a root with more run directories than the Read rules can name
-    /// leaves a Claude launch without its grant: the rules deny the root whole,
-    /// and the arguments agree (no `--add-dir <own>` to re-open it).
-    #[test]
-    #[serial_test::serial]
-    #[cfg(unix)] // ReadOnlyRepos::resolve* refuses Windows in check_platform
-    fn a_claude_launch_past_the_rule_cap_has_no_add_dir_for_its_run() {
-        let (_temp, work, _repo) = fixture();
-        let own = run_dir(OWN_RUN);
-        let crowd: Vec<String> = (0..300)
-            .map(|_| uuid::Uuid::new_v4().hyphenated().to_string())
-            .collect();
-        for id in &crowd {
-            run_dir(id);
-        }
-        let dirs = [own.display().to_string()];
-        let policy = ReadOnlyRepos::resolve_with_dirs(&AgentType::ClaudeCode, &work, &[], &dirs)
-            .unwrap()
-            .unwrap();
-        let args = launch_args(&AgentType::ClaudeCode, &work, &policy);
-        for id in &crowd {
-            crate::workflows::run_artifacts::remove(id);
-        }
-        crate::workflows::run_artifacts::remove(OWN_RUN);
-
-        assert!(
-            !args.iter().any(|arg| arg == "--add-dir"),
-            "the withheld grant is not opened by the arguments: {args:?}"
-        );
-        let settings: serde_json::Value =
-            serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1])
-                .unwrap();
-        let root_rule = format!("Read(/{}/**)", own.parent().unwrap().display());
-        let deny = settings["permissions"]["deny"].as_array().unwrap();
-        assert!(
-            deny.iter().any(|rule| rule.as_str() == Some(&root_rule)),
-            "{root_rule} not in {deny:?}"
-        );
-        assert!(settings["sandbox"]["filesystem"]["allowRead"].is_null());
-    }
     // KT-2103 — Standard and Confiance: the room's own repository is editable
     // with no opened project, and Kronn's data stays out of reach.
     // N8 — a confined Claude room hides the secrets of a registered project it does
@@ -5118,67 +5040,6 @@ mod tests {
         std::os::unix::fs::symlink(real.join("settings"), root.join(".kiro/settings")).unwrap();
         let error = refuse_linked_closed_paths(true, &root, false, &[]).unwrap_err();
         assert!(error.contains(".kiro/settings"), "{error}");
-    }
-
-    // RED-R4-1 — a Claude Code launch with no access decision below full
-    // access denies its file tools the registered projects it does not work
-    // in; a name no rule spells blocks reads outside its directories.
-    #[cfg(unix)] // Read() deny rules spell POSIX paths: rule_spells refuses a backslash
-    #[test]
-    fn a_launch_with_no_access_decision_hides_the_registered_projects() {
-        let temp = tempfile::tempdir().unwrap();
-        let base = temp.path().canonicalize().unwrap();
-        let (main, other) = (base.join("main"), base.join("other"));
-        let work = main.join(".kronn/worktrees/x");
-        std::fs::create_dir_all(&work).unwrap();
-        std::fs::create_dir_all(main.join("apps")).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
-        let registered =
-            crate::agents::runner::RegisteredProjects::Known(vec![main.clone(), other.clone()]);
-        let settings_of =
-            |access: Option<&crate::core::access::EffectiveAccess>,
-             full: bool,
-             agent: &AgentType,
-             registered: &crate::agents::runner::RegisteredProjects| {
-                crate::agents::runner::claude_undecided_settings(
-                    agent, false, access, full, &work, registered,
-                )
-                .unwrap()
-                .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap())
-            };
-        let settings = settings_of(None, false, &AgentType::ClaudeCode, &registered).unwrap();
-        let deny: Vec<&str> = settings["permissions"]["deny"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|rule| rule.as_str())
-            .collect();
-        for path in [&other, &main.join("apps")] {
-            assert!(
-                deny.contains(&format!("Read(/{}/**)", path.display()).as_str()),
-                "{deny:?}"
-            );
-        }
-        assert!(
-            !deny.iter().any(|rule| rule.contains(".kronn/worktrees/x")),
-            "{deny:?}"
-        );
-        assert!(settings["permissions"]["blockReadsOutsideWorkingDirectories"].is_null());
-        // Full access, a decided launch or another agent take nothing.
-        assert!(settings_of(None, true, &AgentType::ClaudeCode, &registered).is_none());
-        assert!(settings_of(None, false, &AgentType::Codex, &registered).is_none());
-        // A name no rule spells, or a list not read, blocks reads outside.
-        let odd = base.join("q (old)");
-        std::fs::create_dir_all(&odd).unwrap();
-        let known = crate::agents::runner::RegisteredProjects::Known(vec![odd]);
-        let unknown = crate::agents::runner::RegisteredProjects::Unknown("db".into());
-        for registered in [&known, &unknown] {
-            let settings = settings_of(None, false, &AgentType::ClaudeCode, registered).unwrap();
-            assert_eq!(
-                settings["permissions"]["blockReadsOutsideWorkingDirectories"], true,
-                "{settings}"
-            );
-        }
     }
 
     #[test]
@@ -5974,7 +5835,7 @@ mod tests {
         assert!(closed(".git/refs/heads/main", None));
         assert!(closed(".git/refs/heads/other", Some("main")));
         assert_eq!(current_branch(&work).as_deref(), Some("main"));
-        let root = crate::acp::BrokerRoot::new(work.clone(), true, true);
+        let root = BrokerRoot::new(work.clone(), true, true);
         assert_eq!(root.branch.as_deref(), Some("main"));
         assert_eq!(
             native_room_roots(&work, &[]).unwrap()[0].branch.as_deref(),

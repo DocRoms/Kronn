@@ -3,7 +3,9 @@
 import contextlib
 import importlib.util
 import io
+import os
 import pathlib
+import re
 import tempfile
 import unittest
 
@@ -64,6 +66,16 @@ class CrateSizeTests(unittest.TestCase):
             workspace(root, 100)
             code, _, err = run(root, 300)
         self.assertEqual((code, err), (0, ""))
+
+    def test_ci_runs_the_portability_job_for_every_crate_root(self):
+        backend = pathlib.Path(__file__).resolve().parents[2]
+        workflow = (backend.parent / ".github/workflows/ci-build.yml").read_text(encoding="utf-8")
+        listed = re.search(r"\^backend/src/(\(layer[^)]*\))\\\.rs", workflow)
+        self.assertIsNotNone(listed)
+        for name, root in _mod.crates(str(backend)):
+            stem = os.path.basename(root)[:-3]
+            if name != "kronn":
+                self.assertRegex(stem, f"^{listed.group(1)}$", f"{name} is missing from ci-build.yml")
 
     def test_the_default_limit_is_the_documented_one(self):
         self.assertEqual(_mod.MAX_LINES, 200_000)

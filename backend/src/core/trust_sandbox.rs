@@ -47,7 +47,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::core::child_env::ChildRoute;
-use crate::core::task_worker_env::ProbeCommand;
+use crate::core::process_probe::ProbeCommand;
 use crate::core::task_worker_sandbox::{
     real_path, sandbox_text, seatbelt_literal, CommandConfinement, Mechanism,
 };
@@ -1172,7 +1172,7 @@ impl CommandConfinement for LevelConfinement {
         crate::core::child_env::seal(command.as_std_mut(), route, &[]);
         // Its own session: no terminal, and a timeout takes the whole group.
         #[cfg(unix)]
-        crate::core::task_worker_env::detach_from_terminal(command.as_std_mut());
+        crate::core::process_probe::detach_from_terminal(command.as_std_mut());
         Ok(command)
     }
 }

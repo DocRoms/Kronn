@@ -4271,12 +4271,7 @@ pub const NATIVE_FULL_LEVEL_REQUIRED: &str = "native_full_level_required";
 /// opened to read: nothing would keep them read-only.
 pub const NATIVE_READ_ONLY_UNSUPPORTED: &str = "native_read_only_unsupported";
 
-/// KT-2451 (owner decision 2026-12-17) — a native ACP runtime loads the
-/// repository's plugins and runs its own shell: no system sandbox holds it and
-/// Kronn's broker sees only what it asks, so only Accès complet launches it.
-pub fn runs_only_at_full_access(agent: &AgentType) -> bool {
-    requires_explicit_full_access(agent)
-}
+pub use crate::core::agent_route::runs_only_at_full_access;
 
 /// The refusal of a native agent below Accès complet, in the user's language.
 pub fn native_full_level_refusal_in(agent: &AgentType, language: &str) -> String {

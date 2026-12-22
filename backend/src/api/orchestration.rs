@@ -4941,7 +4941,9 @@ pub fn worker_probe_runner(
     }
     let _ = repo_path;
     std::sync::Arc::new(
-        crate::core::task_worker_sandbox::SandboxedProbeRunner::for_worktree(worktree),
+        crate::core::task_worker_sandbox::SandboxedProbeRunner::for_worktree::<
+            crate::core::task_worker_env::WorkerLane,
+        >(worktree),
     )
 }
 
@@ -11368,7 +11370,8 @@ fn launch_for_reach(
     use crate::core::task_worker_sandbox::LaneOnly;
     match reach {
         ValidationReachLaunch::Host => {
-            LaneOnly::for_worktree(cwd, None).map(ValidationLaunch::InLane)
+            LaneOnly::for_worktree::<crate::core::task_worker_env::WorkerLane>(cwd, None)
+                .map(ValidationLaunch::InLane)
         }
         ValidationReachLaunch::Docker(socket) => {
             validation_launch(cwd).map(|launch| launch.reaching(socket))
@@ -11376,13 +11379,18 @@ fn launch_for_reach(
         // As the user. Under the vault sandbox when the host has one and the
         // owner kept the protection on, otherwise with the backend's rights.
         // The runtimes stay closed unless the project or a human opened Docker.
-        ValidationReachLaunch::TrustHost => {
-            LaneOnly::for_worktree(cwd, crate::core::trust_sandbox::level_confinement())
-                .map(ValidationLaunch::InLane)
-        }
+        ValidationReachLaunch::TrustHost => LaneOnly::for_worktree::<
+            crate::core::task_worker_env::WorkerLane,
+        >(
+            cwd, crate::core::trust_sandbox::level_confinement()
+        )
+        .map(ValidationLaunch::InLane),
         ValidationReachLaunch::TrustHostWithDocker => {
-            LaneOnly::for_worktree(cwd, crate::core::trust_sandbox::confinement())
-                .map(ValidationLaunch::InLane)
+            LaneOnly::for_worktree::<crate::core::task_worker_env::WorkerLane>(
+                cwd,
+                crate::core::trust_sandbox::confinement(),
+            )
+            .map(ValidationLaunch::InLane)
         }
         ValidationReachLaunch::TrustDocker(socket) => validation_launch(cwd)
             .map(|launch| launch.reaching(socket))
@@ -11456,7 +11464,10 @@ impl ValidationLaunch {
 /// The confinement of the tree `cwd` on this host, or why none exists: the
 /// shipped launch of a validation, `Confined` or a refusal, never anything else.
 pub fn host_validation_launch(cwd: &std::path::Path) -> Result<ValidationLaunch, String> {
-    crate::core::task_worker_sandbox::Confinement::for_worktree(cwd).map(ValidationLaunch::Confined)
+    crate::core::task_worker_sandbox::Confinement::for_worktree::<
+        crate::core::task_worker_env::WorkerLane,
+    >(cwd)
+    .map(ValidationLaunch::Confined)
 }
 
 pub fn validation_launch(cwd: &std::path::Path) -> Result<ValidationLaunch, String> {
@@ -11478,10 +11489,10 @@ fn test_validation_launch(cwd: &std::path::Path) -> Result<ValidationLaunch, Str
         .get(cwd)
         .copied();
     match registered {
-        Some(mechanism) => {
-            crate::core::task_worker_sandbox::Confinement::with_mechanism(cwd, mechanism)
-                .map(ValidationLaunch::Confined)
-        }
+        Some(mechanism) => crate::core::task_worker_sandbox::Confinement::with_mechanism::<
+            crate::core::task_worker_env::WorkerLane,
+        >(cwd, mechanism)
+        .map(ValidationLaunch::Confined),
         None => Ok(ValidationLaunch::Unconfined),
     }
 }

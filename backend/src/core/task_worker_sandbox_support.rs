@@ -1,7 +1,7 @@
 //! Helpers of the sandbox tests, shared with the tests of the warm lane
-//! (`kronn-lanes`) that run its first build through this runner.
+//! (`kronn-lanes`) that run its first build through this runner. Those that need
+//! a real lane are in `core::task_worker_env::sandbox_test_support`.
 use super::*;
-use crate::core::task_worker_env::Provisioned;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -54,10 +54,6 @@ pub fn layout() -> Layout {
     }
 }
 
-pub fn policy_of(layout: &Layout) -> SandboxPolicy {
-    SandboxPolicy::for_worktree(&layout.worktree).unwrap()
-}
-
 pub fn probe(program: &str, args: &[&str], cwd: &Path) -> ProbeCommand {
     ProbeCommand {
         program: program.into(),
@@ -68,32 +64,6 @@ pub fn probe(program: &str, args: &[&str], cwd: &Path) -> ProbeCommand {
         priority: crate::core::background_priority::Priority::Normal,
         clean_env: false,
     }
-}
-
-pub fn provisioned() -> Provisioned {
-    Provisioned {
-        frontend_deps: crate::core::task_worker_env::FrontendDeps::NotApplicable,
-        dependency_layers: Vec::new(),
-        cargo_home_ready: false,
-        shared_cargo_home: None,
-        warnings: Vec::new(),
-    }
-}
-
-/// A runner whose host mechanism is `mechanism` driven through `launcher`, the
-/// way the shipped runner drives the host's own through
-/// [`Mechanism::usable_on_host`].
-pub fn runner_with_launcher(
-    layout: &Layout,
-    mechanism: Mechanism,
-    launcher: &'static str,
-    inner: Arc<Recorder>,
-) -> SandboxedProbeRunner {
-    SandboxedProbeRunner::with_mechanism_check(
-        Ok(policy_of(layout)),
-        Arc::new(move || Mechanism::usable_from(Some(mechanism), |m| m.check_launcher(launcher))),
-        inner,
-    )
 }
 
 /// Whether this process may apply the host's sandbox at all: it cannot from
@@ -129,4 +99,28 @@ pub fn outside_dir() -> tempfile::TempDir {
         .prefix(".kronn-sandbox-test-")
         .tempdir_in(crate::BACKEND_DIR)
         .unwrap()
+}
+
+/// The Linux launcher the tests expect at the process level.
+pub const BUBBLEWRAP_LAUNCHER: &str = BWRAP;
+
+/// The host check of the shipped runner ([`Mechanism::usable_on_host`]) with its
+/// mechanism and its launcher given.
+pub fn usable_through(mechanism: Mechanism, launcher: &str) -> Result<Mechanism, String> {
+    Mechanism::usable_from(Some(mechanism), |m| m.check_launcher(launcher))
+}
+
+/// The private check of a launcher, for a confinement built with it.
+pub fn check_launcher(mechanism: Mechanism, launcher: &str) -> Result<(), String> {
+    mechanism.check_launcher(launcher)
+}
+
+/// The directories `policy` really grants.
+pub fn writable_of(policy: &SandboxPolicy) -> Vec<PathBuf> {
+    policy.writable()
+}
+
+/// Creates the policy's temp dir, or says why the command is refused.
+pub fn temp_dir_of(policy: &SandboxPolicy) -> Result<(), String> {
+    create_temp_dir(policy)
 }

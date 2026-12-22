@@ -80,41 +80,7 @@ pub struct AcpSessionScope {
     pub session_label: String,
 }
 
-/// One directory a native session may touch, canonical.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BrokerRoot {
-    pub path: PathBuf,
-    pub writable: bool,
-    /// The room's own repository: its `.git` keeps objects, refs and the index
-    /// writable; an opened project's `.git` is closed whole.
-    pub own: bool,
-    /// `core.hooksPath` inside the root: a hook written there runs later.
-    pub hooks: Vec<PathBuf>,
-    /// The own repository's branch at the launch: the only ref a write may move.
-    pub branch: Option<String>,
-}
-
-impl BrokerRoot {
-    /// A root; the own repository's hooks path and branch are read now, so a
-    /// root built without the launch's policy still closes them.
-    pub fn new(path: PathBuf, writable: bool, own: bool) -> Self {
-        let (mut writable, mut hooks, mut branch) = (writable, Vec::new(), None);
-        if own {
-            match crate::agents::read_only_repos::hooks_inside(&path) {
-                Some(found) => hooks = found,
-                None => writable = false,
-            }
-            branch = crate::agents::read_only_repos::current_branch(&path);
-        }
-        Self {
-            path,
-            writable,
-            own,
-            hooks,
-            branch,
-        }
-    }
-}
+pub use crate::agents::read_only_repos::BrokerRoot;
 
 /// Where a native session may read and write.
 #[derive(Debug, Clone, PartialEq, Eq)]

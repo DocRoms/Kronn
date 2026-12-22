@@ -1861,6 +1861,7 @@ mod tests {
             .collect();
         let expected: std::collections::BTreeMap<String, usize> = [
             // test support only: the scripted agent of the ACP tests
+            ("backend/src/access.rs", 1),
             ("backend/src/acp.rs", 1),
             // raw_async, raw_sync, open_in_system (open::commands, isolated)
             ("backend/src/core/cmd.rs", 3),
