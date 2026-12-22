@@ -134,6 +134,8 @@ Release notes for 0.9.3 and earlier are available in the
   removed with its branch when the shadow ends, or at the next boot after a
   restart. Untracked nested repositories and ignored files are not carried; a
   non-git `work_dir` gets no shadow.
+- Site publication: the upload and the deployment are two jobs, so a deployment
+  no longer looks for an upload that is not listed yet (KT-2628).
 
 ### Fixed
 
