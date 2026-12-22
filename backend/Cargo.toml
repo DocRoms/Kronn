@@ -4,6 +4,9 @@ version.workspace = true
 edition = "2021"
 description = "Self-hosted agentic engineering platform"
 license = "AGPL-3.0-only"
+# Not a crates.io package: cargo-deny treats its path dependencies and
+# license as private.
+publish = false
 # Integration tests are modules of one binary (tests/it.rs): one link of the
 # library instead of one per file.
 autotests = false
@@ -78,14 +81,14 @@ sha2 = { workspace = true }
 sha1 = { workspace = true }
 base64 = { workspace = true }
 image = { workspace = true }
-keyring = { workspace = true }
+keyring-core = { workspace = true }
 argon2 = { workspace = true }
 zeroize = { workspace = true }
+getrandom = { workspace = true }
 fs2 = { workspace = true }
 reqwest = { workspace = true }
 serde_json_path = { workspace = true }
 governor = { workspace = true }
-secrecy = { workspace = true }
 tokio-tungstenite = { workspace = true }
 async-trait = { workspace = true }
 uuid = { workspace = true }
@@ -109,6 +112,10 @@ unicode-normalization = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
+windows-native-keyring-store = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 errno = { workspace = true }
@@ -139,7 +146,7 @@ proptest = { workspace = true }
 [workspace.dependencies]
 # Web framework
 axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
-tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tower-http = { version = "0.7", features = ["cors", "fs", "trace"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "process", "sync", "time", "io-util", "signal"] }
 tokio-util = "0.7"
 
@@ -154,17 +161,17 @@ serde_yaml = "0.9"
 csv = "1"
 
 # Database (embedded)
-rusqlite = { version = "0.41", features = ["bundled", "backup", "trace", "hooks"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "trace", "hooks"] }
 
 # Scheduling
-cron = "0.16"
+cron = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 # Machine timezone (macOS/Windows/Linux); already in the tree through chrono.
 iana-time-zone = "0.1"
 
 # File system
-walkdir = "2"
+walkdir = "3"
 open = "5"              # Open URLs in system browser
 
 # Process management
@@ -176,24 +183,29 @@ futures = "0.3"
 async-stream = "0.3"
 
 # Crypto
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 sha2 = "0.11"
 # RFC 6238 TOTP (the strong confirmation that raises a trust level, KT-1492): HMAC-SHA1.
-sha1 = "0.10"
-base64 = "0.22"
+sha1 = "0.11"
+base64 = "0.23"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # OS keychain (macOS Keychain / Windows Credential Manager) — a backup tier for
-# the encryption key. DELIBERATELY no Linux Secret Service feature: it pulls
-# `libdbus-sys`, a C system dependency (libdbus-1-dev) that broke CI/Docker
-# builds — for a tier that can't work there anyway (no D-Bus daemon in
-# containers/WSL, debug builds skip the keychain). On Linux, `Entry::new`
-# errors → the keyvault probe degrades to the 0600 sidecar, which was already
-# the primary Linux tier in the design matrix.
-keyring = { version = "3", features = ["apple-native", "windows-native"] }
+# the encryption key. keyring 4 is a wrapper whose `v1` feature adds the Linux
+# Secret Service store: the API (`keyring-core`) and the two native stores are
+# taken directly instead. DELIBERATELY no Linux store: that tier can't work in
+# containers/WSL (no D-Bus daemon) and debug builds skip the keychain. On
+# Linux no default store is set, so `Entry::new` errors and the keyvault
+# probe degrades to the 0600 sidecar, the primary Linux tier.
+keyring-core = "1"
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+windows-native-keyring-store = { version = "1", default-features = false }
 # Recovery passphrase → KEK (Argon2id) that wraps the encryption key, so it's
 # recoverable even after total loss of the machine + keychain + sidecar.
-argon2 = "0.5"
+argon2 = "0.6"
 zeroize = "1"           # Wipe derived KEKs / key material from memory after use
+# The OS random source for keys, nonces, salts and tokens (aes-gcm 0.11 no
+# longer re-exports `OsRng`).
+getrandom = "0.4"
 # Advisory exclusive lock on the data dir — exactly one backend per config_dir()
 # (prevents two instances racing on config.toml / the key / the DB).
 fs2 = "0.4"
@@ -204,10 +216,9 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # ApiCall step (désagentification) — JSONPath extraction, rate limiting, retry, secret redaction
 serde_json_path = "0.7"   # RFC 9535 JSONPath, runs on serde_json::Value directly
 governor = "0.10"         # Token-bucket rate limiter, per-(plugin,config) keys
-secrecy = "0.10"          # Wrap decrypted env so it's never Debug-logged
 
 # WebSocket client (for peer-to-peer connections between Kronn instances)
-tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 async-trait = "0.1"
 
 # Utilities
@@ -223,11 +234,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 directories = "6"     # XDG paths
 # Parse a proposed Rust edit before any durable write. `span-locations` makes
 # the refusal actionable for a bounded local-model repair.
-syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+syn = { version = "3", features = ["full", "visit", "extra-traits"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 
 # Document extraction (context files: xlsx, docx, pptx, pdf)
-calamine = "0.39"                                          # Excel spreadsheets
+calamine = "0.40"                                          # Excel spreadsheets
 zip = { version = "9", default-features = false, features = ["deflate"] }  # Office XML (docx, pptx)
 pdf-extract = "0.12"                                        # PDF text extraction (0.12 → lopdf ≥0.42, fixes RUSTSEC-2026-0187)
 
@@ -249,11 +260,11 @@ html5ever = "0.40.1"
 unicode-normalization = "0.1"
 
 # rooted_io reads a file's link count through its handle on Windows.
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 errno = "0.3"   # errno on every unix target, to tell a readdir error from the end
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
-serial_test = "3"
+serial_test = "4"
 tempfile = "3"
 wiremock = "0.6"
 proptest = "1"

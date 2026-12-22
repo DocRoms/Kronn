@@ -1,10 +1,24 @@
 use aes_gcm::{
-    aead::{rand_core::RngCore, Aead, KeyInit, OsRng, Payload},
-    Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit, Payload},
+    Aes256Gcm,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 
 const NONCE_LEN: usize = 12;
+type Nonce = aes_gcm::aead::Nonce<Aes256Gcm>;
+
+/// Fill `buf` from the OS random source. Panics when the OS cannot supply
+/// randomness, as `OsRng::fill_bytes` did before aes-gcm 0.11 dropped it.
+pub fn fill_random(buf: &mut [u8]) {
+    getrandom::fill(buf).expect("the OS random source failed");
+}
+
+/// The nonce at the head of a sealed message; `bytes` is `NONCE_LEN` long.
+fn nonce_of(bytes: &[u8]) -> Result<&Nonce, String> {
+    bytes
+        .try_into()
+        .map_err(|_| "Ciphertext too short".to_string())
+}
 
 /// AES-GCM refuses a message only beyond its length limit (64 GiB).
 fn encryption_failed(e: aes_gcm::Error) -> String {
@@ -16,11 +30,11 @@ fn encryption_failed(e: aes_gcm::Error) -> String {
 pub fn encrypt(plaintext: &str, key: &[u8; 32]) -> Result<String, String> {
     let cipher = Aes256Gcm::new(key.into());
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    fill_random(&mut nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
 
     let ciphertext = cipher
-        .encrypt(nonce, plaintext.as_bytes())
+        .encrypt(&nonce, plaintext.as_bytes())
         .map_err(encryption_failed)?;
 
     let mut combined = nonce_bytes.to_vec();
@@ -39,7 +53,7 @@ pub fn decrypt(encoded: &str, key: &[u8; 32]) -> Result<String, String> {
     }
 
     let (nonce_bytes, ciphertext) = combined.split_at(NONCE_LEN);
-    let nonce = Nonce::from_slice(nonce_bytes);
+    let nonce = nonce_of(nonce_bytes)?;
     let cipher = Aes256Gcm::new(key.into());
 
     let plaintext = cipher
@@ -55,12 +69,12 @@ pub fn decrypt(encoded: &str, key: &[u8; 32]) -> Result<String, String> {
 pub fn encrypt_bytes_aad(plaintext: &[u8], key: &[u8; 32], aad: &[u8]) -> Result<String, String> {
     let cipher = Aes256Gcm::new(key.into());
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    fill_random(&mut nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
 
     let ciphertext = cipher
         .encrypt(
-            nonce,
+            &nonce,
             Payload {
                 msg: plaintext,
                 aad,
@@ -85,7 +99,7 @@ pub fn decrypt_bytes_aad(encoded: &str, key: &[u8; 32], aad: &[u8]) -> Result<Ve
     }
 
     let (nonce_bytes, ciphertext) = combined.split_at(NONCE_LEN);
-    let nonce = Nonce::from_slice(nonce_bytes);
+    let nonce = nonce_of(nonce_bytes)?;
     let cipher = Aes256Gcm::new(key.into());
 
     cipher
@@ -102,7 +116,7 @@ pub fn decrypt_bytes_aad(encoded: &str, key: &[u8; 32], aad: &[u8]) -> Result<Ve
 /// Generate a random 32-byte key, returned as hex string (64 chars).
 pub fn generate_secret() -> String {
     let mut key = [0u8; 32];
-    OsRng.fill_bytes(&mut key);
+    fill_random(&mut key);
     hex::encode(&key)
 }
 

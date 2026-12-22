@@ -18,7 +18,6 @@
 
 use std::path::Path;
 
-use aes_gcm::aead::{rand_core::RngCore, OsRng};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use zeroize::Zeroize;
 
@@ -105,7 +104,7 @@ pub fn wrap_key(key_hex: &str, passphrase: &str) -> Result<RecoveryBlob, String>
     crypto::parse_secret(key_hex)?;
 
     let mut salt = [0u8; SALT_LEN];
-    OsRng.fill_bytes(&mut salt);
+    crate::core::crypto::fill_random(&mut salt);
     let mut kek = derive_kek(passphrase, &salt)?;
     let wrapped = crypto::encrypt(key_hex, &kek);
     kek.zeroize();

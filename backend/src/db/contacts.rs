@@ -1,4 +1,3 @@
-use aes_gcm::aead::{rand_core::RngCore, OsRng};
 use anyhow::Result;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -122,7 +121,7 @@ pub const SECRET_LEN: usize = SECRET_BYTES * 2;
 /// never derived from the invite code or any other public value.
 pub fn generate_secret() -> String {
     let mut bytes = [0u8; SECRET_BYTES];
-    OsRng.fill_bytes(&mut bytes);
+    crate::core::crypto::fill_random(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

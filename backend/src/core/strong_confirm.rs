@@ -15,8 +15,6 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
-use aes_gcm::aead::{rand_core::RngCore, OsRng};
-
 /// The header that carries a grant minted by `POST /api/trust/grants`.
 pub const GRANT_HEADER: &str = "x-kronn-grant";
 /// The JSON body field that may carry the code, for a caller that cannot set a header.
@@ -287,7 +285,7 @@ fn grants() -> &'static Mutex<HashMap<String, Grant>> {
 /// `now`. It lives in memory only: a restart ends every grant.
 pub fn mint(target: &str, now: u64) -> String {
     let mut bytes = [0u8; 24];
-    OsRng.fill_bytes(&mut bytes);
+    crate::core::crypto::fill_random(&mut bytes);
     let token = format!(
         "{GRANT_PREFIX}{}",
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()

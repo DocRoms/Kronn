@@ -48,7 +48,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use aes_gcm::aead::{rand_core::RngCore, OsRng};
 use serde::{Deserialize, Serialize};
 
 use crate::core::{crypto, totp};
@@ -375,7 +374,7 @@ fn seed_of(record: &Record, key: &[u8; 32]) -> Result<Vec<u8>, ProofError> {
 
 fn random_code() -> String {
     let mut bytes = [0u8; 12];
-    OsRng.fill_bytes(&mut bytes);
+    crate::core::crypto::fill_random(&mut bytes);
     let letters: String = bytes
         .iter()
         .map(|b| CODE_ALPHABET[(*b & 31) as usize] as char)
@@ -450,7 +449,7 @@ pub fn begin_enrolment(
         _ => {}
     }
     let mut seed = [0u8; totp::SEED_BYTES];
-    OsRng.fill_bytes(&mut seed);
+    crate::core::crypto::fill_random(&mut seed);
     let secret = totp::base32_encode(&seed);
     let record = Record {
         version: 1,

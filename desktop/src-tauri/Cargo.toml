@@ -4,6 +4,9 @@ version = "0.15.4"
 edition = "2021"
 description = "Kronn Desktop — self-hosted agentic engineering platform"
 license = "AGPL-3.0-only"
+# Not a crates.io package: cargo-deny treats its path dependencies and
+# license as private.
+publish = false
 
 [dependencies]
 # Tauri framework
@@ -21,7 +24,7 @@ kronn = { path = "../../backend" }
 # Async runtime (shared with backend)
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signal"] }
 axum = { version = "0.8", features = ["macros"] }
-tower-http = { version = "0.6", features = ["fs", "set-header"] }
+tower-http = { version = "0.7", features = ["fs", "set-header"] }
 anyhow = "1"
 
 # Shared deps with backend
