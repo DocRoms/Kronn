@@ -2159,7 +2159,7 @@ async fn a_wake_scheduled_while_its_batch_stops_dispatches_nothing() {
     assert!(stopped.success, "{:?}", stopped.error);
 
     // The handler that was in flight when Stop ran finishes now.
-    let wake = crate::api::agent_jobs::schedule_wake(
+    let (wake, _) = crate::api::agent_jobs::schedule_wake(
         &state,
         crate::api::agent_jobs::NativeAgentJobCaller {
             discussion_id: &children[0],

@@ -21519,3 +21519,72 @@ async fn cached_git_history_does_not_spend_the_room_execution_budget() {
         );
     }
 }
+
+#[tokio::test]
+async fn repeated_media_job_status_reads_are_fresh_and_bounded() {
+    use crate::agents::tools::{ToolCall, ToolExecutor, ToolOutcome};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[derive(Default)]
+    struct Status(AtomicUsize);
+    #[async_trait::async_trait]
+    impl ToolExecutor for Status {
+        fn catalogue(&self) -> Vec<serde_json::Value> {
+            vec![serde_json::json!({"type":"function","function":{
+                "name":"media_job_status","description":"poll a job",
+                "parameters":{"type":"object","properties":{"job_id":{"type":"string"}}}
+            }})]
+        }
+        async fn execute(&self, call: &ToolCall) -> ToolOutcome {
+            let status = if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                "running"
+            } else {
+                "failed"
+            };
+            ToolOutcome {
+                call: call.clone(),
+                content: serde_json::json!({"status":status}),
+                ok: true,
+            }
+        }
+    }
+
+    let server = MockServer::start().await;
+    let turns = AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .respond_with(move |_: &wiremock::Request| {
+            let frame = if turns.fetch_add(1, Ordering::SeqCst) == 0 {
+                let calls: Vec<_> = (0..14)
+                    .map(|i| {
+                        serde_json::json!({"index":i,"id":format!("s{i}"),"function":{
+                            "name":"media_job_status","arguments":r#"{"job_id":"j"}"#
+                        }})
+                    })
+                    .collect();
+                serde_json::json!({"choices":[{"index":0,"delta":{"tool_calls":calls}}]})
+                    .to_string()
+            } else {
+                r#"{"choices":[{"index":0,"delta":{"content":"finished"}}]}"#.to_string()
+            };
+            ResponseTemplate::new(200).set_body_string(sse(&[&frame]))
+        })
+        .mount(&server)
+        .await;
+    let tools = std::sync::Arc::new(Status::default());
+    let (_, stderr, ok) = run_with_tools(&server, tools.clone()).await;
+    assert!(ok, "{stderr:?}");
+    let count = tools.0.load(Ordering::SeqCst);
+    assert!((2..=12).contains(&count), "executed {count} reads");
+    let requests = server.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests[1].body).unwrap();
+    let reads: Vec<_> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .collect();
+    assert!(reads[0]["content"].to_string().contains("running"));
+    assert!(reads[1]["content"].to_string().contains("failed"));
+}

@@ -148,6 +148,43 @@ fn map(row: &Row<'_>) -> rusqlite::Result<AgentResumeJobRecord> {
     })
 }
 
+// A timer is a request to check back once. Media completions have their
+// own backend-generated key per result and must not consume this slot.
+const TURN_TIMER: &str = "kind = 'Wake' AND instr(dedupe_key,
+    'agent-resume:' || discussion_id || ':' || target_agent_json || ':media-wake:') != 1";
+
+/// Keep the first timer, including its reason and deadline, across retries,
+/// concurrent calls and restarts. A command job never occupies a timer slot.
+pub(crate) fn create_turn_wake(
+    conn: &Connection,
+    new: NewAgentResumeJob<'_>,
+) -> Result<AgentResumeJobRecord> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let existing = tx
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS} FROM agent_resume_jobs
+                  WHERE discussion_id = ?1 AND target_agent_json = ?2
+                    AND source_dispatch_job_id IS ?3 AND {TURN_TIMER}
+                    AND status IN ('Pending','Running')
+                  ORDER BY created_at, id LIMIT 1"
+            ),
+            params![
+                new.discussion_id,
+                serde_json::to_string(new.target_agent)?,
+                new.source_dispatch_job_id
+            ],
+            map,
+        )
+        .optional()?;
+    let job = match existing {
+        Some(job) => job,
+        None => create(&tx, new)?,
+    };
+    tx.commit()?;
+    Ok(job)
+}
+
 pub fn create(conn: &Connection, new: NewAgentResumeJob<'_>) -> Result<AgentResumeJobRecord> {
     let now = Utc::now().to_rfc3339();
     let target_agent = serde_json::to_string(new.target_agent)?;
@@ -242,12 +279,24 @@ pub fn list_active_for_discussion(
         .map_err(Into::into)
 }
 
+// Check this in both the scan and the atomic claim. A due timer stays
+// pending while its turn is active, so a later call sees the same timer.
+fn source_finished_or_not_timer() -> String {
+    format!(
+        "(NOT ({TURN_TIMER}) OR NOT EXISTS (
+    SELECT 1 FROM agent_dispatch_jobs d
+    WHERE d.id = agent_resume_jobs.source_dispatch_job_id AND d.status IN ('Pending','Running')
+))"
+    )
+}
+
 pub fn list_runnable_ids(conn: &Connection, limit: usize) -> Result<Vec<String>> {
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare(&format!(
         "SELECT id FROM agent_resume_jobs
-         WHERE status = 'Pending' AND scheduled_at <= ?1
+         WHERE status = 'Pending' AND scheduled_at <= ?1 AND {}
          ORDER BY scheduled_at, created_at, id LIMIT ?2",
-    )?;
+        source_finished_or_not_timer()
+    ))?;
     let rows = statement.query_map(
         params![Utc::now().to_rfc3339(), limit.max(1) as i64],
         |row| row.get::<_, String>(0),
@@ -259,9 +308,12 @@ pub fn list_runnable_ids(conn: &Connection, limit: usize) -> Result<Vec<String>>
 pub fn claim(conn: &Connection, id: &str) -> Result<Option<AgentResumeJobRecord>> {
     let now = Utc::now().to_rfc3339();
     let changed = conn.execute(
-        "UPDATE agent_resume_jobs
+        &format!(
+            "UPDATE agent_resume_jobs
          SET status = 'Running', started_at = COALESCE(started_at, ?2), updated_at = ?2
-         WHERE id = ?1 AND status = 'Pending' AND scheduled_at <= ?2",
+         WHERE id = ?1 AND status = 'Pending' AND scheduled_at <= ?2 AND {}",
+            source_finished_or_not_timer()
+        ),
         params![id, now],
     )?;
     if changed == 0 {
@@ -361,6 +413,21 @@ pub fn claim_unless_batch_stopped(
     let Some(job) = claim(&transaction, id)? else {
         return Ok(None);
     };
+    // Older versions could queue several timers before a turn ended.
+    // Claiming one retires its pending siblings in the same transaction.
+    if job.view.kind == AgentResumeJobKind::Wake && job.view.source_dispatch_job_id.is_some() {
+        transaction.execute(
+            &format!(
+                "UPDATE agent_resume_jobs SET status='Cancelled', completed_at=?2, updated_at=?2
+                WHERE status='Pending' AND {TURN_TIMER}
+                  AND (discussion_id, target_agent_json, source_dispatch_job_id) IN (
+                      SELECT discussion_id, target_agent_json, source_dispatch_job_id
+                      FROM agent_resume_jobs WHERE id=?1 AND {TURN_TIMER}
+                  )"
+            ),
+            params![id, Utc::now().to_rfc3339()],
+        )?;
+    }
     if discussion_batch_stopped(&transaction, &job.view.discussion_id)? {
         cancel(&transaction, &job.view.id, &job.view.discussion_id)?;
         transaction.commit()?;

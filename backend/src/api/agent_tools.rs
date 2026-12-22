@@ -1550,7 +1550,7 @@ fn agent_resume_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "agent_schedule_wake",
-            "Schedule one bounded backend-owned wake for external state that cannot notify Kronn. Use command jobs instead of guessed timers for local commands.",
+            "Schedule one wake for external state that cannot notify Kronn. One pending timer per turn, even with a different key. End the turn so the wake can run. For media use wake_when_ready, for local commands use command jobs.",
             json!({
                 "delay_seconds": {"type": "integer", "minimum": 1, "maximum": 604800},
                 "reason": {"type": "string"},
@@ -3537,7 +3537,16 @@ impl KronnToolExecutor {
                     workspace_root: None,
                 };
                 match crate::api::agent_jobs::schedule_wake(&self.state, caller, request).await {
-                    Ok(job) => ok(call, json!(job)),
+                    Ok((job, reused)) => {
+                        let mut content = json!(job);
+                        if reused {
+                            content["reused"] = json!(true);
+                            content["note"] = json!(
+                                "This wake already exists. No new timer was scheduled. End this turn."
+                            );
+                        }
+                        ok(call, content)
+                    }
                     Err(error) => fail(call, error.to_string()),
                 }
             }
@@ -7549,6 +7558,91 @@ mod tests {
                 arguments,
             })
             .await
+    }
+
+    #[tokio::test]
+    async fn twelve_wakes_in_one_turn_leave_one_pending_until_the_turn_finishes() {
+        let (state, _) = planning_room(Vec::new()).await;
+        state.db.with_conn(|conn| {
+            use crate::db::agent_dispatch::{enqueue, NewAgentDispatchJob};
+            let now = chrono::Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO messages (id,discussion_id,role,content,timestamp,sort_order,received_at)
+                 VALUES ('ask','room','User','check',?1,1,?1)",
+                [&now],
+            )?;
+            enqueue(conn, NewAgentDispatchJob {
+                id: "turn",
+                discussion_id: "room",
+                trigger_message_id: "ask",
+                trigger_sort_order: 1,
+                dedupe_key: "turn:ask",
+                agent_override: Some(&AgentType::Ollama),
+                chain_prompt_ids: &[],
+                batch_item: None,
+                group_id: None,
+                group_concurrency_limit: None,
+            })?;
+            conn.execute("UPDATE agent_dispatch_jobs SET status='Running' WHERE id='turn'", [])?;
+            Ok(())
+        }).await.unwrap();
+        let exec = KronnToolExecutor::arc(
+            state.clone(),
+            Some("room".into()),
+            AgentType::Ollama,
+            Some("ask".into()),
+            Some("turn".into()),
+        );
+        let mut first = Value::Null;
+        for n in 1..=12 {
+            // Even a key resembling a media notification is an explicit timer.
+            let key = if n <= 2 {
+                "media-wake:local".to_owned()
+            } else {
+                format!("job-v{n}")
+            };
+            let wake = tool(
+                exec.as_ref(),
+                "agent_schedule_wake",
+                json!({
+                    "reason": format!("check {n}"), "dedupe_key": key, "delay_seconds": n
+                }),
+            )
+            .await;
+            assert!(wake.ok, "{}", wake.content);
+            if n == 1 {
+                first = wake.content;
+                state
+                    .db
+                    .with_conn(|conn| {
+                        conn.execute(
+                            "UPDATE agent_resume_jobs SET scheduled_at='2000-01-01T00:00:00Z'",
+                            [],
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            } else {
+                assert_eq!(wake.content["id"], first["id"]);
+                assert_eq!(wake.content["reason"], "check 1");
+                assert_eq!(wake.content["reused"], true);
+            }
+        }
+        let id = first["id"].as_str().unwrap().to_owned();
+        state
+            .db
+            .with_conn(move |conn| {
+                use crate::db::agent_jobs;
+                assert_eq!(agent_jobs::list_for_discussion(conn, "room")?.len(), 1);
+                assert!(agent_jobs::list_runnable_ids(conn, 32)?.is_empty());
+                assert!(agent_jobs::claim(conn, &id)?.is_none());
+                assert!(crate::db::agent_dispatch::mark_completed(conn, "turn")?);
+                assert_eq!(agent_jobs::list_runnable_ids(conn, 32)?, [id]);
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     async fn edit_task(state: &AppState, reference: &str, fields: Value) {

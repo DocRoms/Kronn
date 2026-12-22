@@ -13432,7 +13432,14 @@ pub async fn start_ollama_http_with_idle(
                             outcome = exec.execute(call) => outcome,
                         };
                         execution_ms = Some(tool_started.elapsed().as_millis() as u64);
-                        seen_calls.insert(signature, (fresh.ok, fresh.content.clone()));
+                        // These calls observe a changing job or the existing wake for
+                        // this turn. They still spend the per-tool and round budgets.
+                        if !matches!(
+                            call.name.as_str(),
+                            "media_job_status" | "agent_resume_status" | "agent_schedule_wake"
+                        ) {
+                            seen_calls.insert(signature, (fresh.ok, fresh.content.clone()));
+                        }
                         fresh
                     }
                 };

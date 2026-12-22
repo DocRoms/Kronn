@@ -228,6 +228,10 @@ Release notes for 0.9.3 and earlier are available in the
 - A workflow run without a project works in an empty directory of its own, removed
   when the run ends, instead of the system's temporary directory. Its shadows now
   run too, each in its own directory (KT-2572).
+- An agent waiting for a job reads its current status and keeps at most one timer
+  per turn, so a discussion no longer wakes itself again and again. Sending a
+  generated media prompt again keeps the restrictions of its first request
+  (KT-2637).
 
 ### Internal
 
