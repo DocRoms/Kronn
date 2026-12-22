@@ -2,29 +2,29 @@
 name = "kronn-docs"
 version = "0.1.0"
 description = "Kronn document-generation sidecar: PDF / DOCX / XLSX / CSV / PPTX from HTML or structured JSON."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
   # HTTP framework + runtime.
-  "fastapi>=0.110,<0.120",
-  "uvicorn[standard]>=0.29,<0.40",
+  "fastapi>=0.168,<0.170",
+  "uvicorn[standard]>=0.58,<0.60",
   # PDF: HTML + CSS + Paged Media → PDF.
-  "weasyprint>=62,<65",
+  "weasyprint>=70,<71",
   # DOCX: render the HTML with the PDF engine, then place each rendered page
   # in Word so browser-only layouts keep their visual appearance.
-  "python-docx>=1.1,<2",
-  "pypdfium2>=5.12,<6",
-  "Pillow>=10,<13",
+  "python-docx>=1.2,<2",
+  "pypdfium2>=5.16,<6",
+  "Pillow>=13,<14",
   # XLSX: pure-Python Excel writer (no libreoffice dep).
-  "XlsxWriter>=3.2,<4",
+  "XlsxWriter>=3.3,<4",
   # PPTX: PowerPoint Open-XML generator.
-  "python-pptx>=1.0,<2",
+  "python-pptx>=1.0.2,<2",
 ]
 
 [project.optional-dependencies]
-# Release-only toolchain. PyInstaller 6.16 added Python 3.14 support; keeping
+# Release-only toolchain. PyInstaller 6.22 supports Python up to 3.15; keeping
 # the upper bound below 7 avoids an unreviewed bundle-format jump.
 bundle = [
-  "pyinstaller>=6.16,<7",
+  "pyinstaller>=6.22,<7",
 ]
 
 [build-system]
