@@ -206,6 +206,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: a Codex run that reasons for a long time without printing anything is
   no longer stopped as inactive, as long as its session file grows. The reason
   for a stop names the signal that was missing (KT-2634).
+- Workflows: a step with a JSON schema is no longer stopped as inactive while its
+  tools work. A model that never answers still follows `on_timeout`. The Test
+  button stops an Agent step after two hours, and each rollback Agent step stops
+  after the run's maximum duration (KT-2217).
 
 ### Internal
 

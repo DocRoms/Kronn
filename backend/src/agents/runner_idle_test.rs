@@ -2597,10 +2597,14 @@ async fn a_stream_bounded_by_silence_outlives_the_total_limit() {
 
 #[tokio::test]
 #[serial]
-async fn a_request_that_is_not_streamed_keeps_its_total_limit() {
+async fn a_request_that_is_not_streamed_has_a_total_limit_unless_silence_bounds_it() {
     let schema = serde_json::json!({"type": "object"});
+    let (_, success, stderr) = run_with_total(true, Some(&schema))
+        .await
+        .expect("the run starts");
+    assert!(success, "{stderr}");
     // Cut before or after the headers, depending on where the limit falls.
-    if let Ok((_, success, stderr)) = run_with_total(true, Some(&schema)).await {
+    if let Ok((_, success, stderr)) = run_with_total(false, Some(&schema)).await {
         assert!(!success, "{stderr}");
     }
 }
