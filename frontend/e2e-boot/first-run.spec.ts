@@ -111,23 +111,27 @@ async function reachDashboard(page: Page, kronn: KronnInstance): Promise<void> {
   }
 }
 
+/** For the first draw of a lazily loaded page only: a Windows runner drew
+ *  Settings 19 s after its last chunk arrived, with no request pending. */
+const FIRST_DRAW = { timeout: 45_000 };
+
 async function openEveryPage(page: Page): Promise<void> {
   await page.locator(NAV.settings).click();
   await expect(page).toHaveURL(/\/config/);
   // KT-1923 — Settings opens on its first sub-page, its sections drawn.
-  await expect(page.locator('#settings-subpage-you-title')).toBeVisible();
+  await expect(page.locator('#settings-subpage-you-title')).toBeVisible(FIRST_DRAW);
   await expect(page.getByTestId('settings-subpage-content-you').locator('.set-section').first()).toBeVisible();
   await expectNoErrorScreen(page);
 
   await page.locator(NAV.projects).click();
   await expect(page).toHaveURL(/\/projects/);
   // KT-1897 — an empty list offers its create action in the bar, the list and the detail.
-  await expect(page.getByRole('button', { name: /Add a project|Ajouter un projet/i }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Add a project|Ajouter un projet/i }).first()).toBeVisible(FIRST_DRAW);
   await expectNoErrorScreen(page);
 
   await page.locator(NAV.discussions).click();
   await expect(page).toHaveURL(/\/discussions/);
-  await expect(page.locator('.disc-sidebar')).toBeVisible();
+  await expect(page.locator('.disc-sidebar')).toBeVisible(FIRST_DRAW);
   await expectNoErrorScreen(page);
 }
 
