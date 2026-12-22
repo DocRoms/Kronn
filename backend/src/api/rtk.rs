@@ -167,6 +167,11 @@ impl Scratch {
         builder
             .create(&dir)
             .map_err(|error| format!("create {}: {error}", dir.display()))?;
+        // One spelling of the folder (macOS links /var to /private/var), so the
+        // paths RTK writes are the ones Kronn replaces.
+        #[cfg(unix)]
+        let dir = std::fs::canonicalize(&dir)
+            .map_err(|error| format!("resolve {}: {error}", dir.display()))?;
         let scratch = Self(dir);
         for agent_dir in [".codex", ".gemini"] {
             std::fs::create_dir(scratch.0.join(agent_dir))
@@ -186,6 +191,7 @@ impl Drop for Scratch {
 fn rtk_in_scratch(scratch: &Path, args: &[&str]) -> std::process::Command {
     let mut cmd = crate::core::cmd::sync_tool_cmd("rtk");
     cmd.args(args)
+        .current_dir(scratch)
         .env("HOME", scratch)
         .env("USERPROFILE", scratch)
         .env("CODEX_HOME", scratch.join(".codex"))
@@ -207,6 +213,39 @@ fn run_rtk_in_scratch(scratch: &Path, args: &[&str]) -> Result<RtkRun, String> {
         .map_err(|error| format!("Failed to spawn rtk for Codex: {error}"))
 }
 
+/// The home whose `.codex` and `.gemini` Kronn edits: `HOME`, or on Windows
+/// `USERPROFILE` when `HOME` gives none. Only an absolute path counts: another
+/// would aim the files at the folder Kronn runs in.
+fn agent_home(
+    home: Option<std::ffi::OsString>,
+    windows_profile: Option<std::ffi::OsString>,
+) -> Result<PathBuf, String> {
+    [home, windows_profile]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::from)
+        .find(|path| path.is_absolute())
+        .map(|path| without_end_slash(&path))
+        .ok_or_else(|| {
+            "no home folder: HOME is missing, empty or not an absolute path. Nothing changed."
+                .to_string()
+        })
+}
+
+/// `/home/me/` as `/home/me`: hook commands are compared as text.
+fn without_end_slash(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
+fn agent_home_from_env() -> Result<PathBuf, String> {
+    let profile = if cfg!(windows) {
+        crate::core::child_env::var_os("USERPROFILE")
+    } else {
+        None
+    };
+    agent_home(crate::core::child_env::var_os("HOME"), profile)
+}
+
 fn codex_reference(home: &Path) -> String {
     format!("@{}", home.join(".codex").join(CODEX_RTK_MD).display())
 }
@@ -216,10 +255,22 @@ fn read_optional(path: &Path) -> Result<Option<String>, String> {
         Ok(bytes) => String::from_utf8(bytes)
             .map(Some)
             .map_err(|_| format!("{} is not UTF-8 text", path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A link whose target is missing is the user's, not an absent file.
+            if std::fs::symlink_metadata(path).is_ok() {
+                return Err(format!(
+                    "{} is a link to a missing file: left as it is, nothing changed",
+                    path.display()
+                ));
+            }
+            Ok(None)
+        }
         Err(error) => Err(format!("read {}: {error}", path.display())),
     }
 }
+
+/// One activation or removal at a time: each reads, then writes, several files.
+static AGENT_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Write, remove or leave `path`, so it reads `content` (`None`: absent).
 fn set_file(path: &Path, content: Option<&str>) -> Result<(), String> {
@@ -229,7 +280,9 @@ fn set_file(path: &Path, content: Option<&str>) -> Result<(), String> {
                 std::fs::create_dir_all(parent)
                     .map_err(|error| format!("create {}: {error}", parent.display()))?;
             }
-            crate::core::atomic_file::atomic_write_shared(path, text)
+            // A dotfile that is a link stays one: its target is written.
+            let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            crate::core::atomic_file::atomic_write_shared(&target, text)
         }
         None => match std::fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -435,21 +488,31 @@ fn remove_codex_instructions(
     if let Some(existing) = &rtk_md_before {
         kept = if !referenced {
             Some("AGENTS.md does not reference it".to_string())
+        } else if sha256_hex(existing) == CODEX_RTK_MD_0_39_SHA256 {
+            remove_rtk_md = true;
+            None
         } else {
-            match managed_rtk_md(home, run) {
-                Ok((_, Some(expected)))
-                    if expected == *existing
-                        || sha256_hex(existing) == CODEX_RTK_MD_0_39_SHA256 =>
-                {
-                    remove_rtk_md = true;
-                    None
+            // Without RTK's own to compare, nothing goes: once the reference is
+            // gone, a retry could no longer tell that RTK.md is RTK's.
+            let expected = match managed_rtk_md(home, run) {
+                Ok((_, Some(expected))) => expected,
+                Ok((outcome, None)) => {
+                    return Ok(FilesOutcome {
+                        success: false,
+                        stdout: outcome.stdout,
+                        stderr: format!(
+                            "rtk could not write its own RTK.md to compare, nothing removed: {}",
+                            outcome.stderr.trim()
+                        ),
+                    })
                 }
-                Ok((_, Some(_))) => Some("it is not the RTK.md this rtk writes".to_string()),
-                Ok((outcome, None)) => Some(format!(
-                    "rtk could not write its own to compare: {}",
-                    outcome.stderr.trim()
-                )),
-                Err(error) => Some(error),
+                Err(error) => return Err(error),
+            };
+            if expected == *existing {
+                remove_rtk_md = true;
+                None
+            } else {
+                Some("it is not the RTK.md this rtk writes".to_string())
             }
         };
     }
@@ -489,8 +552,7 @@ fn remove_codex_instructions(
 fn codex_reference_home(home: &Path, host_home: Option<&Path>) -> PathBuf {
     host_home
         .filter(|path| path.is_absolute() && *path != home)
-        .unwrap_or(home)
-        .to_path_buf()
+        .map_or_else(|| home.to_path_buf(), without_end_slash)
 }
 
 /// The files `rtk init -g --gemini` writes under `~/.gemini`.
@@ -613,11 +675,6 @@ impl OrderedJson {
         }
     }
 
-    /// The same JSON whatever the key order: what makes two hook groups one.
-    fn same_as(&self, other: &OrderedJson) -> bool {
-        self.to_value() == other.to_value()
-    }
-
     fn to_value(&self) -> serde_json::Value {
         match self {
             Self::Null => serde_json::Value::Null,
@@ -632,6 +689,55 @@ impl OrderedJson {
                     .collect(),
             ),
         }
+    }
+
+    /// The hook entries of a hook group (its `hooks` list); none otherwise.
+    fn hook_entries(&self) -> &[OrderedJson] {
+        match self {
+            Self::Object(entries) => match entries.iter().find(|(name, _)| name == "hooks") {
+                Some((_, Self::Array(items))) => items,
+                _ => &[],
+            },
+            _ => &[],
+        }
+    }
+
+    /// The command of a hook entry.
+    fn command(&self) -> Option<&str> {
+        match self {
+            Self::Object(fields) => fields.iter().find_map(|(name, value)| match value {
+                Self::String(command) if name == "command" => Some(command.as_str()),
+                _ => None,
+            }),
+            _ => None,
+        }
+    }
+
+    /// True when both are one hook group but for their entries: same matcher,
+    /// same other fields. RTK's entry is told by its command inside such a
+    /// group, whatever else the user set on it (a timeout, say).
+    fn same_group(&self, group: &OrderedJson) -> bool {
+        !group.hook_entries().is_empty() && self.without_hooks() == group.without_hooks()
+    }
+
+    /// True when this hook group already runs every command of `group`.
+    fn runs_commands_of(&self, group: &OrderedJson) -> bool {
+        self.same_group(group)
+            && group.hook_entries().iter().all(|wanted| {
+                wanted.command().is_some()
+                    && self
+                        .hook_entries()
+                        .iter()
+                        .any(|held| held.command() == wanted.command())
+            })
+    }
+
+    fn without_hooks(&self) -> serde_json::Value {
+        let mut value = self.to_value();
+        if let serde_json::Value::Object(fields) = &mut value {
+            fields.remove("hooks");
+        }
+        value
     }
 
     fn field_mut(&mut self, key: &str) -> Option<&mut OrderedJson> {
@@ -708,8 +814,10 @@ fn gemini_groups(settings: &OrderedJson, scratch: &str, home: &str) -> Vec<(Stri
         .collect()
 }
 
-/// `settings` with RTK's groups: an older form of one (the container's path)
-/// replaced in place, a missing one added last. False when nothing changed.
+/// `settings` with RTK's groups. RTK's group counts even with a hook or an
+/// option the user added to it; in an older form of it (the container's path)
+/// RTK's commands are replaced where they stand; a missing group is added last.
+/// False when nothing changed.
 fn with_gemini_groups(
     settings: &mut OrderedJson,
     groups: &[(String, OrderedJson)],
@@ -727,18 +835,47 @@ fn with_gemini_groups(
                 "Gemini's settings.json `hooks.{event}` is not a list"
             ));
         };
-        if list.iter().any(|item| item.same_as(group)) {
+        if list.iter().any(|item| item.runs_commands_of(group)) {
             continue;
         }
         changed = true;
-        match older
-            .get(index)
-            .and_then(|(_, old)| list.iter().position(|item| item.same_as(old)))
-        {
-            Some(position) => list[position] = group.clone(),
-            None => list.push(group.clone()),
+        let old = older.get(index).map(|(_, old)| old);
+        let moved = old.and_then(|old| {
+            list.iter()
+                .position(|item| item.runs_commands_of(old))
+                .map(|position| (old, position))
+        });
+        let Some((old, position)) = moved else {
+            list.push(group.clone());
+            continue;
+        };
+        // Only the command changes: the user's options and hooks stay.
+        for (from, to) in old.hook_entries().iter().zip(group.hook_entries()) {
+            let (Some(from), Some(to)) = (from.command(), to.command()) else {
+                continue;
+            };
+            let Some(OrderedJson::Array(items)) = list[position].field_mut("hooks") else {
+                continue;
+            };
+            for item in items.iter_mut().filter(|item| item.command() == Some(from)) {
+                if let Some(command) = item.field_mut("command") {
+                    *command = OrderedJson::String(to.to_string());
+                }
+            }
         }
     }
+    // Any other older form would run the hook a second time. A command without
+    // a path reads the same in both forms: it is the current one.
+    let outdated: Vec<_> = older
+        .iter()
+        .filter(|(event, old)| {
+            !groups
+                .iter()
+                .any(|(name, group)| name == event && group.runs_commands_of(old))
+        })
+        .cloned()
+        .collect();
+    changed |= without_gemini_groups(settings, &outdated);
     if !changed {
         // Nothing to add: leave no empty container behind either.
         drop_empty_hooks(settings, groups);
@@ -746,18 +883,36 @@ fn with_gemini_groups(
     Ok(changed)
 }
 
-/// `settings` without RTK's groups, in any of their forms; a list or `hooks`
-/// emptied by that goes too. False when there was nothing to take.
+/// `settings` without RTK's groups, in any of their forms. From RTK's group
+/// the user added a hook to, only RTK's entries leave; a group with another
+/// matcher is the user's and stays as it is. A list or `hooks` emptied by
+/// that goes too. False when there was nothing to take.
 fn without_gemini_groups(settings: &mut OrderedJson, groups: &[(String, OrderedJson)]) -> bool {
     let Some(hooks) = settings.field_mut("hooks") else {
         return false;
     };
     let mut changed = false;
     for (event, group) in groups {
+        let rtks = |entry: &OrderedJson| {
+            entry.command().is_some()
+                && group
+                    .hook_entries()
+                    .iter()
+                    .any(|rtk| rtk.command() == entry.command())
+        };
         if let Some(OrderedJson::Array(list)) = hooks.field_mut(event) {
-            let before = list.len();
-            list.retain(|item| !item.same_as(group));
-            changed |= list.len() != before;
+            list.retain_mut(|item| {
+                if !item.same_group(group) {
+                    return true;
+                }
+                let Some(OrderedJson::Array(held)) = item.field_mut("hooks") else {
+                    return true;
+                };
+                let before = held.len();
+                held.retain(|entry| !rtks(entry));
+                changed |= held.len() != before;
+                held.len() == before || !held.is_empty()
+            });
         }
     }
     if changed {
@@ -868,6 +1023,16 @@ fn gemini_by_rtk(
     if groups.is_empty() {
         return Err("rtk registered no Gemini hook: nothing written".to_string());
     }
+    let folder = scratch.0.file_name().unwrap_or_default().to_string_lossy();
+    if groups
+        .iter()
+        .chain(&older_groups)
+        .any(|(_, group)| group.pretty().contains(folder.as_ref()))
+    {
+        return Err(
+            "rtk's Gemini hook names the temporary folder RTK ran in: nothing written".to_string(),
+        );
+    }
     let by_rtk = GeminiByRtk {
         gemini_md: written_by_rtk(&dir.join(GEMINI_MD), &scratch_path)?,
         hook: written_by_rtk(&dir.join(GEMINI_HOOK), &scratch_path)?,
@@ -878,11 +1043,73 @@ fn gemini_by_rtk(
     Ok((outcome, Some(by_rtk)))
 }
 
-/// Restore every file in `written` to what it was before, newest first.
-fn roll_back(written: &[(PathBuf, Option<String>)]) {
-    for (path, before) in written.iter().rev() {
-        let _ = set_file(path, before.as_deref());
+/// A file as it was before Kronn changed it: its text, its mode and, when it
+/// was a link, what it pointed to.
+struct Was {
+    path: PathBuf,
+    link: Option<PathBuf>,
+    text: Option<String>,
+    mode: Option<u32>,
+}
+
+impl Was {
+    fn new(path: &Path, text: &Option<String>) -> Self {
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::symlink_metadata(path)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+                .map(|meta| meta.permissions().mode() & 0o777)
+        };
+        #[cfg(not(unix))]
+        let mode = None;
+        Self {
+            path: path.to_path_buf(),
+            link: std::fs::read_link(path).ok(),
+            text: text.clone(),
+            mode,
+        }
     }
+}
+
+/// Restore every file in `written` to what it was before, newest first. A
+/// removed file gets its mode back: the hook script must stay executable.
+fn roll_back(written: &[Was]) {
+    for was in written.iter().rev() {
+        // A removed link comes back as one; its target was never touched.
+        #[cfg(unix)]
+        if let Some(target) = &was.link {
+            if std::os::unix::fs::symlink(target, &was.path).is_ok() {
+                continue;
+            }
+        }
+        let restored = set_file(&was.path, was.text.as_deref());
+        #[cfg(unix)]
+        if let (Ok(()), Some(_), Some(mode)) = (restored, &was.text, was.mode) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&was.path, std::fs::Permissions::from_mode(mode));
+        }
+        #[cfg(not(unix))]
+        let _ = (restored, was.mode, &was.link);
+    }
+}
+
+/// Apply each `(path, before, after)` in order with `set`; the first failure
+/// puts back every file already touched.
+fn set_files_or_roll_back(
+    changes: &[(&PathBuf, &Option<String>, Option<String>)],
+    mut set: impl FnMut(&Path, Option<&str>) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut written = Vec::new();
+    for (path, before, after) in changes {
+        written.push(Was::new(path, before));
+        if let Err(error) = set(path, after.as_deref()) {
+            roll_back(&written);
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 /// KT-2584 — RTK (0.39 and 1.4 alike) replaces `~/.gemini/GEMINI.md` on
@@ -940,7 +1167,25 @@ fn activate_gemini_instructions(
     // The hook script before the entry naming it.
     let mut written = Vec::new();
     let mut plan: Vec<(&PathBuf, Option<&WrittenByRtk>, Option<String>)> = Vec::new();
-    if hook_before.is_none() {
+    // A script linked elsewhere is the user's file: said, never re-moded.
+    #[cfg(unix)]
+    if std::fs::read_link(hook_path).is_ok() {
+        use std::os::unix::fs::PermissionsExt;
+        let runs = std::fs::metadata(hook_path)
+            .is_ok_and(|target| target.permissions().mode() & 0o111 != 0);
+        if !runs {
+            return Err(format!(
+                "{} is a link to a file that is not executable: nothing changed. \
+                 Make that file executable, then activate again.",
+                hook_path.display()
+            ));
+        }
+    }
+    // RTK's script, there but not executable, runs nothing: written again.
+    let hook_not_executable = Was::new(hook_path, hook_before)
+        .mode
+        .is_some_and(|mode| mode & 0o111 == 0);
+    if hook_before.is_none() || hook_not_executable {
         plan.push((hook_path, Some(&by_rtk.hook), None));
     }
     if sum_before.is_none() {
@@ -957,13 +1202,13 @@ fn activate_gemini_instructions(
         ));
     }
     for (path, file, text) in plan {
+        let index = paths.iter().position(|known| known == path).unwrap_or(0);
+        written.push(Was::new(path, &before[index]));
         let result = match (file, text) {
             (Some(file), _) => put_written(path, file),
             (None, Some(text)) => set_file(path, Some(&text)),
             (None, None) => Ok(()),
         };
-        let index = paths.iter().position(|known| known == path).unwrap_or(0);
-        written.push((path.clone(), before[index].clone()));
         if let Err(error) = result {
             roll_back(&written);
             return Err(error);
@@ -1006,7 +1251,9 @@ fn remove_gemini_instructions(
         });
     };
     let mut kept = Vec::new();
+    let mut still_named = Vec::new();
     let mut changes: Vec<(usize, Option<String>)> = Vec::new();
+    let mut settings_after = before[0].clone();
     if let Some(text) = &before[0] {
         let mut settings = parse_ordered(text, &paths[0])?;
         let all_forms: Vec<_> = by_rtk
@@ -1016,9 +1263,20 @@ fn remove_gemini_instructions(
             .cloned()
             .collect();
         if without_gemini_groups(&mut settings, &all_forms) {
-            changes.push((0, Some(ordered_text(&settings, Some(text)))));
+            let after = ordered_text(&settings, Some(text));
+            changes.push((0, Some(after.clone())));
+            settings_after = Some(after);
         }
     }
+    // An entry Kronn did not recognise as RTK's still names the script: the
+    // script and its sum stay, so no hook points to a missing file.
+    let script_name = Path::new(GEMINI_HOOK)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let script_named = settings_after
+        .as_deref()
+        .is_some_and(|text| text.contains(&script_name));
     for (index, rtk) in [
         (1, &by_rtk.hook),
         (2, &by_rtk.hook_sum),
@@ -1027,6 +1285,10 @@ fn remove_gemini_instructions(
         let Some(existing) = &before[index] else {
             continue;
         };
+        if script_named && index != 3 {
+            still_named.push(paths[index].display().to_string());
+            continue;
+        }
         let is_rtks =
             *existing == rtk.text || (index == 3 && sha256_hex(existing) == GEMINI_MD_0_39_SHA256);
         if is_rtks {
@@ -1040,14 +1302,11 @@ fn remove_gemini_instructions(
         unchanged_since(path, read)?;
     }
     // The entry first: it never names a missing script.
-    let mut written = Vec::new();
-    for (index, content) in changes {
-        written.push((paths[index].clone(), before[index].clone()));
-        if let Err(error) = set_file(&paths[index], content.as_deref()) {
-            roll_back(&written);
-            return Err(error);
-        }
-    }
+    let changes: Vec<_> = changes
+        .into_iter()
+        .map(|(index, after)| (&paths[index], &before[index], after))
+        .collect();
+    set_files_or_roll_back(&changes, set_file)?;
     // The folder RTK made for its script, when nothing else is in it.
     let _ = std::fs::remove_dir(dir.join("hooks"));
     let mut stdout = format!(
@@ -1056,6 +1315,13 @@ fn remove_gemini_instructions(
     );
     if !kept.is_empty() {
         stdout.push_str(&format!("; kept, not RTK's own: {}", kept.join(", ")));
+    }
+    if !still_named.is_empty() {
+        stdout.push_str(&format!(
+            "; kept, {} still names the hook script in an entry that is not RTK's own: {}",
+            paths[0].display(),
+            still_named.join(", ")
+        ));
     }
     stdout.push('\n');
     Ok(FilesOutcome {
@@ -1090,18 +1356,21 @@ pub async fn activate(
             "rtk binary not found on PATH. Install RTK first.".to_string(),
         ));
     }
-    let home = crate::core::child_env::var("HOME").unwrap_or_else(|_| "<unset>".into());
+    let home = agent_home_from_env();
     let host_home = crate::core::child_env::var_os("KRONN_HOST_HOME").map(PathBuf::from);
 
     // Pre-create `$HOME/.config/rtk` — RTK uses this for its own state
     // (config.toml, telemetry). If the dir chain has to be created and
     // crosses a uid boundary it errors with "Permission denied". Owning
     // it ourselves sidesteps that.
-    let rtk_config_dir = format!("{home}/.config/rtk");
-    if let Err(e) = std::fs::create_dir_all(&rtk_config_dir) {
-        tracing::warn!(
-            "Failed to pre-create {rtk_config_dir}: {e}. Continuing — rtk may handle it."
-        );
+    if let Ok(home) = &home {
+        let rtk_config_dir = home.join(".config").join("rtk");
+        if let Err(e) = std::fs::create_dir_all(&rtk_config_dir) {
+            tracing::warn!(
+                "Failed to pre-create {}: {e}. Continuing — rtk may handle it.",
+                rtk_config_dir.display()
+            );
+        }
     }
 
     let mut per_agent: Vec<RtkAgentActivation> = Vec::new();
@@ -1116,13 +1385,33 @@ pub async fn activate(
         };
         any_ran = true;
 
-        tracing::info!("Spawning: rtk {:?} (agent={:?}, HOME={home})", args, agent);
+        tracing::info!(
+            "Spawning: rtk {:?} (agent={:?}, HOME={home:?})",
+            args,
+            agent
+        );
 
         if matches!(agent, AgentType::Codex | AgentType::GeminiCli) {
-            let home_path = PathBuf::from(&home);
+            let home_path = match &home {
+                Ok(home) => home.clone(),
+                Err(error) => {
+                    record_files(
+                        agent,
+                        Err(error.clone()),
+                        &mut per_agent,
+                        &mut combined_stdout,
+                        &mut combined_stderr,
+                        &mut any_failure,
+                    );
+                    continue;
+                }
+            };
             let reference_home = codex_reference_home(&home_path, host_home.as_deref());
             let gemini = *agent == AgentType::GeminiCli;
             let outcome = tokio::task::spawn_blocking(move || {
+                let _one = AGENT_FILES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let run = |scratch: &Path| run_rtk_in_scratch(scratch, &args);
                 if gemini {
                     activate_gemini_instructions(&home_path, &reference_home, run)
@@ -1221,7 +1510,7 @@ pub async fn deactivate(
             "rtk binary not found on PATH.".to_string(),
         ));
     }
-    let home = crate::core::child_env::var("HOME").unwrap_or_else(|_| "<unset>".into());
+    let home = agent_home_from_env();
     let host_home = crate::core::child_env::var_os("KRONN_HOST_HOME").map(PathBuf::from);
 
     let mut per_agent: Vec<RtkAgentActivation> = Vec::new();
@@ -1237,11 +1526,27 @@ pub async fn deactivate(
         any_ran = true;
 
         if matches!(agent, AgentType::Codex | AgentType::GeminiCli) {
-            let home_path = PathBuf::from(&home);
+            let home_path = match &home {
+                Ok(home) => home.clone(),
+                Err(error) => {
+                    record_files(
+                        agent,
+                        Err(error.clone()),
+                        &mut per_agent,
+                        &mut combined_stdout,
+                        &mut combined_stderr,
+                        &mut any_failure,
+                    );
+                    continue;
+                }
+            };
             let reference_home = codex_reference_home(&home_path, host_home.as_deref());
             let init = rtk_args_for(agent).unwrap_or_default();
             let gemini = *agent == AgentType::GeminiCli;
             let outcome = tokio::task::spawn_blocking(move || {
+                let _one = AGENT_FILES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let run = |scratch: &Path| run_rtk_in_scratch(scratch, &init);
                 if gemini {
                     remove_gemini_instructions(&home_path, &reference_home, run)
@@ -1263,7 +1568,7 @@ pub async fn deactivate(
         }
 
         tracing::info!(
-            "Spawning: rtk {:?} (agent={:?}, HOME={home}, mode=uninstall)",
+            "Spawning: rtk {:?} (agent={:?}, HOME={home:?}, mode=uninstall)",
             args,
             agent
         );
@@ -2292,6 +2597,412 @@ mod tests {
         assert_eq!(read_rel(home.path(), ".gemini/GEMINI.md"), None);
     }
 
+    fn gemini_settings(home: &Path) -> serde_json::Value {
+        serde_json::from_str(&read_rel(home, ".gemini/settings.json").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_hook_the_user_added_to_rtks_group_survives_removal_and_reactivation() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".gemini/settings.json", USER_GEMINI_SETTINGS);
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        let mine = serde_json::json!({"type": "command", "command": "echo also"});
+        let mut settings = gemini_settings(home.path());
+        settings["hooks"]["BeforeTool"][1]["hooks"]
+            .as_array_mut()
+            .unwrap()
+            .push(mine.clone());
+        let mixed = serde_json::to_string_pretty(&settings).unwrap();
+        seed(home.path(), ".gemini/settings.json", &mixed);
+
+        // RTK's entry already runs in that group: nothing added, nothing doubled.
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(
+            read_rel(home.path(), ".gemini/settings.json").unwrap(),
+            mixed
+        );
+
+        remove_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        let settings = gemini_settings(home.path());
+        assert_eq!(
+            settings["hooks"]["BeforeTool"][1],
+            serde_json::json!({"matcher": "run_shell_command", "hooks": [mine]})
+        );
+        assert!(!settings.to_string().contains("rtk-hook-gemini.sh"));
+        assert_eq!(
+            read_rel(home.path(), ".gemini/hooks/rtk-hook-gemini.sh"),
+            None
+        );
+
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        let active = read_rel(home.path(), ".gemini/settings.json").unwrap();
+        assert_eq!(active.matches("rtk-hook-gemini.sh").count(), 1, "{active}");
+        assert_eq!(
+            read_rel(home.path(), ".gemini/hooks/rtk-hook-gemini.sh").unwrap(),
+            RTK_GEMINI_HOOK
+        );
+    }
+
+    #[test]
+    fn inside_docker_a_mixed_group_gets_the_host_path_in_place() {
+        let container = tempfile::tempdir().unwrap();
+        let host = tempfile::tempdir().unwrap();
+        let mine = serde_json::json!({"type": "command", "command": "echo also"});
+        let mut legacy = gemini_entry(container.path());
+        legacy["hooks"].as_array_mut().unwrap().push(mine.clone());
+        seed(
+            container.path(),
+            ".gemini/settings.json",
+            &serde_json::json!({"hooks": {"BeforeTool": [legacy]}}).to_string(),
+        );
+
+        activate_gemini_instructions(container.path(), host.path(), fake_rtk_gemini).unwrap();
+        let mut expected = gemini_entry(host.path());
+        expected["hooks"].as_array_mut().unwrap().push(mine);
+        assert_eq!(
+            gemini_settings(container.path())["hooks"]["BeforeTool"],
+            serde_json::json!([expected])
+        );
+    }
+
+    #[test]
+    fn a_hook_script_another_entry_still_names_is_kept_on_removal() {
+        let home = tempfile::tempdir().unwrap();
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        let script = home.path().join(".gemini/hooks/rtk-hook-gemini.sh");
+        let mut settings = gemini_settings(home.path());
+        settings["hooks"]["AfterTool"] = serde_json::json!([{"hooks": [{"type": "command",
+            "command": format!("{} --verbose", script.display())}]}]);
+        seed(
+            home.path(),
+            ".gemini/settings.json",
+            &serde_json::to_string_pretty(&settings).unwrap(),
+        );
+
+        let outcome =
+            remove_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+
+        assert!(outcome.success, "{}", outcome.stderr);
+        assert!(
+            outcome.stdout.contains("still names the hook script"),
+            "{}",
+            outcome.stdout
+        );
+        let settings = gemini_settings(home.path());
+        assert!(settings["hooks"].get("BeforeTool").is_none(), "{settings}");
+        assert_eq!(
+            read_rel(home.path(), ".gemini/hooks/rtk-hook-gemini.sh").unwrap(),
+            RTK_GEMINI_HOOK
+        );
+        assert_eq!(
+            read_rel(home.path(), ".gemini/hooks/.rtk-hook.sha256").unwrap(),
+            RTK_GEMINI_SUM
+        );
+        assert_eq!(read_rel(home.path(), ".gemini/GEMINI.md"), None);
+    }
+
+    #[test]
+    fn only_an_absolute_path_is_the_agents_home() {
+        let absolute = std::env::temp_dir();
+        let some = |path: &str| Some(std::ffi::OsString::from(path));
+        let own = Some(absolute.clone().into_os_string());
+        assert_eq!(agent_home(own.clone(), None).unwrap(), absolute);
+        for unusable in [None, some(""), some("home/me"), some("<unset>")] {
+            assert!(agent_home(unusable.clone(), None).is_err(), "{unusable:?}");
+            assert_eq!(agent_home(unusable, own.clone()).unwrap(), absolute);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)] // sets file modes with chmod
+    fn a_failed_gemini_removal_gives_the_script_its_mode_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let paths = ["settings.json", "hook.sh", "hook.sum"].map(|name| home.path().join(name));
+        let before = ["{\"hook\": 1}", "#!/bin/sh\n", "sum\n"].map(|text| Some(text.to_string()));
+        for (path, text) in paths.iter().zip(&before) {
+            std::fs::write(path, text.as_deref().unwrap()).unwrap();
+        }
+        std::fs::set_permissions(&paths[1], std::fs::Permissions::from_mode(0o750)).unwrap();
+        let changes = [
+            (&paths[0], &before[0], Some("{}".to_string())),
+            (&paths[1], &before[1], None),
+            (&paths[2], &before[2], None),
+        ];
+
+        let error = set_files_or_roll_back(&changes, |path, text| {
+            if path == paths[2] {
+                assert!(!paths[1].exists());
+                return Err("disk error".to_string());
+            }
+            set_file(path, text)
+        })
+        .unwrap_err();
+
+        assert_eq!(error, "disk error");
+        for (path, text) in paths.iter().zip(&before) {
+            assert_eq!(std::fs::read_to_string(path).ok(), *text);
+        }
+        let mode = std::fs::metadata(&paths[1]).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o750);
+    }
+
+    #[test]
+    fn a_timeout_the_user_set_on_rtks_hook_does_not_make_it_run_twice() {
+        let home = tempfile::tempdir().unwrap();
+        let mut entry = gemini_entry(home.path());
+        entry["hooks"][0]["timeout"] = serde_json::json!(5000);
+        let settings =
+            serde_json::to_string_pretty(&serde_json::json!({"hooks": {"BeforeTool": [entry]}}))
+                .unwrap();
+        seed(home.path(), ".gemini/settings.json", &settings);
+
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(
+            read_rel(home.path(), ".gemini/settings.json").unwrap(),
+            settings
+        );
+    }
+
+    #[test]
+    fn inside_docker_only_the_command_of_a_tuned_hook_moves_to_the_host_path() {
+        let container = tempfile::tempdir().unwrap();
+        let host = tempfile::tempdir().unwrap();
+        let tuned = |home: &Path| {
+            let mut entry = gemini_entry(home);
+            entry["hooks"][0]["timeout"] = serde_json::json!(5000);
+            let mine = serde_json::json!({"type": "command", "command": "echo mine"});
+            entry["hooks"].as_array_mut().unwrap().push(mine);
+            entry
+        };
+        let settings = serde_json::json!({"hooks": {"BeforeTool": [tuned(container.path())]}});
+        seed(
+            container.path(),
+            ".gemini/settings.json",
+            &settings.to_string(),
+        );
+
+        for host_form in [host.path().to_path_buf(), host.path().join("")] {
+            let reference = codex_reference_home(container.path(), Some(&host_form));
+            activate_gemini_instructions(container.path(), &reference, fake_rtk_gemini).unwrap();
+            assert_eq!(
+                gemini_settings(container.path())["hooks"]["BeforeTool"],
+                serde_json::json!([tuned(host.path())])
+            );
+        }
+
+        remove_gemini_instructions(container.path(), host.path(), fake_rtk_gemini).unwrap();
+        let mut left = tuned(host.path());
+        left["hooks"].as_array_mut().unwrap().remove(0);
+        assert_eq!(
+            gemini_settings(container.path())["hooks"]["BeforeTool"],
+            serde_json::json!([left])
+        );
+        let script = ".gemini/hooks/rtk-hook-gemini.sh";
+        assert_eq!(read_rel(container.path(), script), None);
+    }
+
+    #[test]
+    #[cfg(unix)] // creates symlinks and sets modes with chmod
+    fn a_script_linked_to_a_file_that_does_not_run_is_said_and_left() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), "mine.sh", RTK_GEMINI_HOOK);
+        let target = home.path().join("mine.sh");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let script = home.path().join(".gemini/hooks/rtk-hook-gemini.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, &script).unwrap();
+
+        let error = activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini)
+            .err()
+            .unwrap();
+
+        assert!(error.contains("not executable"), "{error}");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644);
+        assert_eq!(read_rel(home.path(), ".gemini/settings.json"), None);
+    }
+
+    #[test]
+    fn inside_docker_the_container_form_goes_when_the_host_form_is_there() {
+        let container = tempfile::tempdir().unwrap();
+        let host = tempfile::tempdir().unwrap();
+        let both = serde_json::json!({"hooks": {"BeforeTool": [
+            gemini_entry(container.path()), gemini_entry(host.path()), gemini_entry(container.path())
+        ]}});
+        seed(container.path(), ".gemini/settings.json", &both.to_string());
+
+        activate_gemini_instructions(container.path(), host.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(
+            gemini_settings(container.path())["hooks"]["BeforeTool"],
+            serde_json::json!([gemini_entry(host.path())])
+        );
+    }
+
+    #[test]
+    #[cfg(unix)] // creates symlinks and sets modes with chmod
+    fn a_linked_dotfile_stays_a_link_and_a_dead_script_is_repaired() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), "dotfiles/settings.json", USER_GEMINI_SETTINGS);
+        seed(
+            home.path(),
+            ".gemini/hooks/rtk-hook-gemini.sh",
+            RTK_GEMINI_HOOK,
+        );
+        let link = home.path().join(".gemini/settings.json");
+        std::os::unix::fs::symlink(home.path().join("dotfiles/settings.json"), &link).unwrap();
+        let script = home.path().join(".gemini/hooks/rtk-hook-gemini.sh");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        let target = read_rel(home.path(), "dotfiles/settings.json").unwrap();
+        assert!(target.contains("rtk-hook-gemini.sh"), "{target}");
+        let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+    }
+
+    #[test]
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    fn a_removal_keeps_the_users_links_and_puts_a_removed_one_back() {
+        use std::os::unix::fs::symlink;
+        let home = tempfile::tempdir().unwrap();
+        let at = |rel: &str| home.path().join(rel);
+        let is_link = |rel: &str| at(rel).symlink_metadata().unwrap().file_type().is_symlink();
+        seed(home.path(), "dotfiles/settings.json", USER_GEMINI_SETTINGS);
+        seed(home.path(), "dotfiles/AGENTS.md", USER_AGENTS);
+        for dir in [".gemini", ".codex"] {
+            std::fs::create_dir_all(at(dir)).unwrap();
+        }
+        symlink(at("dotfiles/settings.json"), at(".gemini/settings.json")).unwrap();
+        symlink(at("dotfiles/AGENTS.md"), at(".codex/AGENTS.md")).unwrap();
+
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        remove_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        activate_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+        remove_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+
+        assert!(is_link(".gemini/settings.json") && is_link(".codex/AGENTS.md"));
+        let settings = read_rel(home.path(), "dotfiles/settings.json").unwrap();
+        assert_eq!(settings, USER_GEMINI_SETTINGS);
+        let agents = read_rel(home.path(), "dotfiles/AGENTS.md").unwrap();
+        assert_eq!(agents, USER_AGENTS);
+
+        // A link removed, then a failure: the link is back, its target intact.
+        use std::os::unix::fs::MetadataExt;
+        let target_inode = || at("dotfiles/AGENTS.md").metadata().unwrap().ino();
+        let inode = target_inode();
+        let (link, other) = (at(".codex/AGENTS.md"), at("other"));
+        let (text, absent) = (Some(agents.clone()), None);
+        let changes = [(&link, &text, None), (&other, &absent, None)];
+        set_files_or_roll_back(&changes, |path, text| {
+            if path == other {
+                return Err("disk error".to_string());
+            }
+            set_file(path, text)
+        })
+        .unwrap_err();
+        assert!(is_link(".codex/AGENTS.md"));
+        assert_eq!(read_rel(home.path(), ".codex/AGENTS.md").unwrap(), agents);
+        assert_eq!(target_inode(), inode, "the target was not written again");
+    }
+
+    #[test]
+    fn a_hook_command_without_a_path_is_added_inside_docker_too() {
+        let group = r#"{"matcher":"m","hooks":[{"type":"command","command":"rtk hook gemini"}]}"#;
+        let group: OrderedJson = serde_json::from_str(group).unwrap();
+        let groups = [("BeforeTool".to_string(), group)];
+        let mut settings: OrderedJson = serde_json::from_str("{}").unwrap();
+        assert!(with_gemini_groups(&mut settings, &groups, &groups).unwrap());
+        assert!(settings.pretty().contains("rtk hook gemini"));
+    }
+
+    #[test]
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    fn a_broken_link_is_left_as_it_is() {
+        let home = tempfile::tempdir().unwrap();
+        for rel in [".gemini/settings.json", ".codex/AGENTS.md"] {
+            let link = home.path().join(rel);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink("missing", &link).unwrap();
+        }
+        let home = home.path();
+        for outcome in [
+            activate_gemini_instructions(home, home, fake_rtk_gemini),
+            remove_gemini_instructions(home, home, fake_rtk_gemini),
+            activate_codex_instructions(home, home, fake_rtk_init),
+            remove_codex_instructions(home, home, fake_rtk_init),
+        ] {
+            assert!(outcome.err().unwrap().contains("link to a missing file"));
+        }
+        for rel in [".gemini/settings.json", ".codex/AGENTS.md"] {
+            let link = home.join(rel);
+            assert_eq!(std::fs::read_link(link).unwrap(), Path::new("missing"));
+        }
+        assert!(!home.join(".gemini/hooks").exists() && !home.join(".codex/RTK.md").exists());
+    }
+
+    #[test]
+    fn a_codex_removal_rtk_cannot_compare_changes_nothing_and_fails() {
+        let home = tempfile::tempdir().unwrap();
+        let agents = format!("{USER_AGENTS}\n{}\n", codex_reference(home.path()));
+        seed(home.path(), ".codex/AGENTS.md", &agents);
+        seed(home.path(), ".codex/RTK.md", "# Another version\n");
+
+        let outcome = remove_codex_instructions(home.path(), home.path(), |_| {
+            Ok(RtkRun {
+                success: false,
+                stdout: Vec::new(),
+                stderr: b"rtk: broken".to_vec(),
+            })
+        })
+        .unwrap();
+
+        assert!(!outcome.success);
+        assert_eq!(read_rel(home.path(), ".codex/AGENTS.md").unwrap(), agents);
+        assert_eq!(
+            read_rel(home.path(), ".codex/RTK.md").unwrap(),
+            "# Another version\n"
+        );
+    }
+
+    #[test]
+    fn rtks_entry_under_another_matcher_is_the_users_group() {
+        let home = tempfile::tempdir().unwrap();
+        let mut custom = gemini_entry(home.path());
+        custom["matcher"] = serde_json::json!("read_file");
+        let user_settings = serde_json::to_string_pretty(
+            &serde_json::json!({"hooks": {"BeforeTool": [custom.clone()]}}),
+        )
+        .unwrap();
+        seed(home.path(), ".gemini/settings.json", &user_settings);
+
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(
+            gemini_settings(home.path())["hooks"]["BeforeTool"],
+            serde_json::json!([custom, gemini_entry(home.path())])
+        );
+
+        let outcome =
+            remove_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(
+            read_rel(home.path(), ".gemini/settings.json").unwrap(),
+            user_settings
+        );
+        assert!(
+            outcome.stdout.contains("still names the hook script"),
+            "{}",
+            outcome.stdout
+        );
+        assert_eq!(
+            read_rel(home.path(), ".gemini/hooks/rtk-hook-gemini.sh").unwrap(),
+            RTK_GEMINI_HOOK
+        );
+    }
+
     #[test]
     fn inside_docker_the_gemini_hook_is_named_by_the_host_path() {
         let container = tempfile::tempdir().unwrap();
@@ -2330,7 +3041,14 @@ mod tests {
     #[ignore = "needs a real rtk on PATH and HOME set to a throwaway folder"]
     async fn activating_twice_then_removing_keeps_third_party_entries() {
         let home = PathBuf::from(std::env::var("KRONN_RTK_PROOF_HOME").expect("proof HOME"));
+        // An empty HOME would send rtk to the real home folder.
+        assert!(
+            home.is_absolute() && home.is_dir(),
+            "a real, absolute folder"
+        );
         assert_eq!(std::env::var("HOME").unwrap(), home.to_str().unwrap());
+        let entries = std::fs::read_dir(&home).unwrap().count();
+        assert_eq!(entries, 0, "a folder nothing else uses");
         let read = |rel: &str| read_rel(&home, rel).unwrap_or_default();
         let json = |rel: &str| serde_json::from_str::<serde_json::Value>(&read(rel)).unwrap();
         let user_hook = serde_json::json!({"type": "command", "command": "echo user-hook"});
