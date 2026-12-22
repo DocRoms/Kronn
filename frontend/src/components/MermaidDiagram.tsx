@@ -168,6 +168,10 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
         if (containerRef.current) {
           containerRef.current.innerHTML = svg;
         }
+        // An open fullscreen view follows a streamed source or a theme switch.
+        if (fullscreenRef.current) {
+          fullscreenRef.current.innerHTML = svg;
+        }
         setRenderResult({ source, error: null });
       } catch (e) {
         if (cancelled) return;
