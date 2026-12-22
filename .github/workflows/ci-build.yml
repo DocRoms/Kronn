@@ -64,7 +64,7 @@ jobs:
     needs: require-ci-build-label
     if: needs.require-ci-build-label.outputs.run == 'true' && github.event_name != 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,6 +113,13 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: cargo clippy --locked -- -D warnings
+      # The desktop suite never ran in PR CI: a capability test stayed red on
+      # main unnoticed (KT-2611).
+      - name: cargo test — desktop crate
+        working-directory: desktop/src-tauri
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --locked
 
 
   # A Linux unit test cannot prove that CPython can load MSYS2's DLL graph.
