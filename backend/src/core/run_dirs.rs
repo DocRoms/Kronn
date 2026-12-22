@@ -12,6 +12,11 @@ use crate::core::task_worker_sandbox::real_path;
 /// what Kronn created, never a directory a person pointed it at.
 const OWN_DIR: &str = "kronn-run-artifacts";
 
+/// Beside it, the empty working directories of the runs without a project
+/// (KT-2572). A root of its own: a launch sees no artifacts directory but the
+/// one it was granted, and its working directory must not be one of those.
+const SCRATCH_DIR: &str = "kronn-run-scratch";
+
 /// Where an operator puts the run directories; the Docker image sets it to a
 /// volume of its own.
 pub const ROOT_ENV: &str = "KRONN_RUN_ARTIFACTS_DIR";
@@ -205,8 +210,100 @@ fn ensure_under(root: &Path, run_id: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Removes the run's directory; a missing one is not an error.
+/// Where the working directories of the runs without a project live.
+pub fn scratch_root() -> Option<PathBuf> {
+    let root = root()?;
+    let key = root.file_name()?;
+    Some(root.parent()?.parent()?.join(SCRATCH_DIR).join(key))
+}
+
+/// Creates (or finds again, for a resumed run) the working directory `name` of
+/// a run without a project, owner-only and outside every protected directory.
+pub fn ensure_scratch(run_id: &str, name: &str) -> std::io::Result<PathBuf> {
+    let root = scratch_root()
+        .filter(|_| safe_run_id(run_id) && safe_run_id(name))
+        .ok_or_else(|| {
+            std::io::Error::other(format!(
+                "no directory of its own can be given to this run; set {ROOT_ENV}"
+            ))
+        })?;
+    #[cfg(unix)]
+    let path = open_root(&root, true)?
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
+        .create_child(run_id)?
+        .create_child(name)?
+        .path()?;
+    #[cfg(not(unix))]
+    let path = root.join(run_id).join(name);
+    let protected = crate::core::trust_sandbox::protected_dirs();
+    if let Some(why) = refusal(&path, &protected) {
+        return Err(std::io::Error::other(format!("{} {why}", path.display())));
+    }
+    // No directory fds here: made once its place was checked.
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+/// Removes one working directory of a run, or all of them without a `name`.
+pub fn remove_scratch(run_id: &str, name: Option<&str>) {
+    let Some(root) = scratch_root().filter(|_| safe_run_id(run_id) && name.is_none_or(safe_run_id))
+    else {
+        return;
+    };
+    #[cfg(unix)]
+    let removed = open_root(&root, false).and_then(|dir| match (dir, name) {
+        (None, _) => Ok(()),
+        (Some(dir), None) => dir.remove_child(run_id),
+        (Some(dir), Some(name)) => match dir.open_child(run_id)? {
+            Some(run) => run.remove_child(name),
+            None => Ok(()),
+        },
+    });
+    #[cfg(not(unix))]
+    let removed = {
+        let run = root.join(run_id);
+        match std::fs::remove_dir_all(name.map_or(run.clone(), |name| run.join(name))) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    };
+    if let Err(error) = removed {
+        tracing::warn!(run_id, "working directory of a run not removed: {error}");
+    }
+}
+
+/// A working directory for a launch that belongs to no run (the Test button),
+/// removed with this value.
+pub struct OwnScratch {
+    id: String,
+    path: PathBuf,
+}
+
+impl OwnScratch {
+    pub fn new() -> std::io::Result<Self> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = ensure_scratch(&id, MAIN_SCRATCH)?;
+        Ok(Self { id, path })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for OwnScratch {
+    fn drop(&mut self) {
+        remove_scratch(&self.id, None);
+    }
+}
+
+/// The working directory the steps of a run without a project share.
+pub const MAIN_SCRATCH: &str = "main";
+
+/// Removes the run's directories; a missing one is not an error.
 pub fn remove(run_id: &str) {
+    remove_scratch(run_id, None);
     if let Some(root) = root().filter(|_| safe_run_id(run_id)) {
         remove_under(&root, run_id);
     }
@@ -334,6 +431,41 @@ mod tests {
         assert!(root.parent().unwrap().ends_with(OWN_DIR));
         let protected = crate::core::trust_sandbox::protected_dirs();
         assert!(protected.iter().all(|closed| !root.starts_with(closed)));
+    }
+
+    /// KT-2572 — the working directory of a run without a project.
+    #[test]
+    fn a_scratch_directory_is_empty_and_apart_from_the_data_and_artifacts() {
+        let data = real_path(&crate::core::config::config_dir().unwrap());
+        let main = ensure_scratch(LIVE, MAIN_SCRATCH).unwrap();
+        let shadow = ensure_scratch(LIVE, "shadow-1").unwrap();
+        for dir in [&main, &shadow] {
+            assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+            assert!(!dir.starts_with(&data) && !data.starts_with(dir), "{dir:?}");
+            let artifacts = real_path(&root().unwrap());
+            assert!(!dir.starts_with(&artifacts) && !artifacts.starts_with(dir));
+            assert_ne!(dir.as_path(), real_path(&std::env::temp_dir()));
+        }
+        assert_ne!(main, shadow);
+
+        // A resumed run finds its files again.
+        std::fs::write(main.join("note"), "kept").unwrap();
+        assert_eq!(ensure_scratch(LIVE, MAIN_SCRATCH).unwrap(), main);
+        assert!(main.join("note").exists());
+
+        remove_scratch(LIVE, Some("shadow-1"));
+        assert!(!shadow.exists() && main.exists());
+        remove(LIVE);
+        assert!(!main.parent().unwrap().exists());
+        for (run, name) in [("..", "main"), (LIVE, "../x"), (LIVE, "")] {
+            assert!(ensure_scratch(run, name).is_err(), "{run:?} {name:?}");
+        }
+
+        let alone = OwnScratch::new().unwrap();
+        let path = alone.path().to_path_buf();
+        assert!(path.is_dir());
+        drop(alone);
+        assert!(!path.exists());
     }
 
     #[test]

@@ -422,6 +422,140 @@ async fn a_shadow_runs_in_its_own_checkout_and_leaves_nothing_behind() {
     assert!(!in_checkout[0].exists(), "the checkout is removed");
 }
 
+/// KT-2572 — with no project, the steps share an empty directory of the run and
+/// each shadow has its own; all go with the run, whose shadows ended before.
+#[tokio::test]
+async fn a_run_without_a_project_works_in_directories_of_its_own() {
+    use crate::agents::runner::test_acp_routes::{route, LAUNCHES};
+    use crate::core::run_dirs;
+    const RUN: &str = "5d0b3f0e-2f0c-4f0d-9a51-7d1a5c1f2572";
+    let fx = fixture("proj-shadow-scratch", scripted("unused")).await;
+    let main = run_dirs::ensure_scratch(RUN, run_dirs::MAIN_SCRATCH).unwrap();
+    let model = scripted("the review");
+    let prompts = model.prompts.clone();
+    let model: std::sync::Arc<dyn crate::acp::AcpTransport> = std::sync::Arc::new(model);
+    let _run = route(&main, model.clone());
+    // The preflight asks before the run has a directory.
+    let _preflight = route(&std::env::temp_dir(), model);
+
+    let mut wf = fx.workflow(vec![shadow_of("one"), shadow_of("two")]);
+    wf.id = "wf-without-project".into();
+    wf.project_id = None;
+    wf.steps.remove(0);
+    wf.steps[0].prompt_template = "Review PR-42".into();
+    let run = fx.run(&wf, RUN).await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let rows = fx.settled(RUN, 2).await;
+    for row in &rows {
+        assert_eq!(row.status, ShadowStatus::Success, "{row:?}");
+    }
+    assert_eq!(prompts_of(&prompts).len(), 4);
+
+    let launches = LAUNCHES.lock().unwrap().clone();
+    assert_eq!(launches.len(), 4, "{launches:?}");
+    assert_eq!(launches.iter().filter(|dir| **dir == main).count(), 2);
+    let apart: std::collections::HashSet<_> = launches.iter().filter(|dir| **dir != main).collect();
+    assert_eq!(apart.len(), 2, "two shadows never share one: {launches:?}");
+    let data = crate::core::config::config_dir().unwrap();
+    let data = data.canonicalize().unwrap_or(data);
+    for dir in &launches {
+        assert_eq!(dir.parent(), main.parent());
+        assert!(!dir.starts_with(&data) && !data.starts_with(dir), "{dir:?}");
+    }
+    assert!(!main.parent().unwrap().exists(), "all go with the run");
+}
+
+/// KT-2572 — a paused run keeps its directories; rejected or cancelled, nothing
+/// executes it any more, and they go once the shadow still running has ended.
+#[tokio::test]
+async fn a_paused_run_without_a_project_leaves_no_directory_once_ended() {
+    use crate::agents::runner::test_acp_routes::{route, route_agent};
+    use crate::core::run_dirs;
+    for (run_id, cancelled) in [
+        ("5d0b3f0e-2f0c-4f0d-9a51-7d1a5c1f0001", false),
+        ("5d0b3f0e-2f0c-4f0d-9a51-7d1a5c1f0002", true),
+    ] {
+        let fx = fixture("proj-paused-scratch", scripted("unused")).await;
+        let main = run_dirs::ensure_scratch(run_id, run_dirs::MAIN_SCRATCH).unwrap();
+        let model: std::sync::Arc<dyn crate::acp::AcpTransport> = std::sync::Arc::new(scripted(
+            "the review\n---ARTIFACT:report---\nkept\n---END_ARTIFACT---",
+        ));
+        let _run = route(&main, model.clone());
+        let _preflight = route(&std::env::temp_dir(), model);
+        let mut slow = scripted("too late");
+        slow.delay = Some(std::time::Duration::from_secs(60));
+        let (asked, dropped) = (slow.prompts.clone(), slow.dropped.clone());
+        let slow: std::sync::Arc<dyn crate::acp::AcpTransport> = std::sync::Arc::new(slow);
+        let _slow = route_agent(&main, &AgentType::Codex, slow);
+        let mut local = shadow_of("local");
+        local.agent = on(AgentType::Codex, "qwen");
+
+        let mut wf = fx.workflow(vec![local]);
+        wf.id = format!("wf-paused-{cancelled}");
+        wf.project_id = None;
+        wf.steps.remove(0);
+        wf.steps[0].prompt_template = "Review PR-42".into();
+        wf.artifacts.insert(
+            "report".into(),
+            crate::models::ArtifactSpec {
+                path: "out/report.md".into(),
+                format: None,
+            },
+        );
+        let mut gate = fake_step("gate");
+        gate.step_type = StepType::Gate;
+        gate.gate_message = Some("Continue?".into());
+        wf.steps[1] = gate;
+        let mut run = fx.run(&wf, run_id).await;
+        assert_eq!(
+            run.status,
+            RunStatus::WaitingApproval,
+            "{:?}",
+            run.step_results
+        );
+        until_asked(&asked).await;
+        assert_eq!(
+            std::fs::read_to_string(main.join("out/report.md"))
+                .unwrap()
+                .trim(),
+            "kept",
+            "a declared artifact is written in the run's directory"
+        );
+        let of_run = main.parent().unwrap().to_path_buf();
+        assert_eq!(std::fs::read_dir(&of_run).unwrap().count(), 2);
+
+        if cancelled {
+            crate::workflows::cancellation::cancel_run_tree(
+                &fx.state,
+                run_id,
+                crate::workflows::cancellation::CancellationScope::RunTree,
+                "stopped",
+            )
+            .await
+            .unwrap();
+        } else {
+            resume_run(
+                fx.state.clone(),
+                &wf,
+                &mut run,
+                GateDecision::Reject { comment: None },
+                &fx.tokens,
+                &fx.agents,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        until("the run's directory goes", || !of_run.exists()).await;
+        assert_eq!(
+            dropped.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the shadow was stopped first"
+        );
+        assert!(shadow_keys(&fx.state).is_empty(), "and its task had ended");
+    }
+}
+
 #[tokio::test]
 async fn a_shadow_without_its_own_checkout_fails_and_never_runs_in_the_main_tree() {
     let fx = fixture("proj-shadow-no-checkout", scripted("the review")).await;

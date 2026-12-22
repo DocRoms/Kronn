@@ -225,6 +225,9 @@ Release notes for 0.9.3 and earlier are available in the
   again. The add form shows a plugin's sign-in help even when it asks for no key,
   no longer asks for the keys of an older configuration, and a key the catalogue
   dropped can be removed. MindsDB is removed: its package does not exist (KT-2625).
+- A workflow run without a project works in an empty directory of its own, removed
+  when the run ends, instead of the system's temporary directory. Its shadows now
+  run too, each in its own directory (KT-2572).
 
 ### Internal
 

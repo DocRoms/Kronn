@@ -93,7 +93,7 @@ pub async fn cancel_run_tree(
             if scope == CancellationScope::RunTree {
                 take_registered_token(state, run_id, &mut tokens.0)?;
             }
-            take_step_shadows(state, run_id, &[], &mut tokens.0)?;
+            signal_step_shadows(state, run_id, &[], &mut tokens.0)?;
             return Err(error);
         }
     };
@@ -177,18 +177,25 @@ pub async fn cancel_run_tree(
 
     // A failed settlement still stops the run: the tokens are taken and
     // signalled all the same.
+    let mut without_runner = Vec::new();
     let run_cancelled_in_memory = if scope == CancellationScope::RunTree {
-        take_registered_token(state, run_id, &mut tokens.0)?
+        let taken = take_registered_token(state, run_id, &mut tokens.0)?;
+        if !taken {
+            without_runner.push(run_id.to_string());
+        }
+        taken
     } else {
         false
     };
     // Descendant runners are stopped with the rest, their rows settled above.
     for descendant in &descendant_run_ids {
-        take_registered_token(state, descendant, &mut tokens.0)?;
+        if !take_registered_token(state, descendant, &mut tokens.0)? {
+            without_runner.push(descendant.clone());
+        }
     }
     // The step shadows of the run and of its descendants run detached from the
     // runners: they stop here, or they would go on spending and writing.
-    take_step_shadows(state, run_id, &descendant_run_ids, &mut tokens.0)?;
+    signal_step_shadows(state, run_id, &descendant_run_ids, &mut tokens.0)?;
     let mut child_discs_cancelled = 0u32;
     for discussion_id in &child_disc_ids {
         child_discs_cancelled +=
@@ -215,6 +222,10 @@ pub async fn cancel_run_tree(
         }
     }
     drop(tokens);
+    if !without_runner.is_empty() {
+        // Off this call: a shadow may take a moment to close its checkout.
+        tokio::spawn(remove_directories(state.clone(), without_runner));
+    }
     let (forced_parent, child_dispatches_settled, _) = settled?;
     state.agent_dispatch_notify.notify_waiters();
     Ok(CancellationOutcome {
@@ -246,8 +257,28 @@ impl Drop for SignalOnDrop {
     }
 }
 
-/// Takes every registered step shadow token of `run_id` and of `descendants`.
-fn take_step_shadows(
+/// KT-2572 — a cancelled run nobody executes (paused at a Gate, waiting for a
+/// quota) has no exit that removes its directories: they go here, once its
+/// shadows have ended. A run that still executes removes its own.
+async fn remove_directories(state: AppState, run_ids: Vec<String>) {
+    for run_id in run_ids {
+        let lookup = run_id.clone();
+        let stored = state
+            .db
+            .with_read_conn(move |conn| crate::db::workflows::get_run(conn, &lookup))
+            .await;
+        // Only what this cancellation ended: a Failed run may still resume.
+        if matches!(stored, Ok(Some(run)) if run.status == crate::models::RunStatus::Cancelled) {
+            super::shadow::stop_run_shadows(&state, &run_id).await;
+            super::run_artifacts::remove(&run_id);
+        }
+    }
+}
+
+/// Collects every step shadow token of `run_id` and of `descendants`. Their
+/// entries stay: a shadow leaves the registry when its task has ended, which
+/// is what the end of its run waits for.
+fn signal_step_shadows(
     state: &AppState,
     run_id: &str,
     descendants: &[String],
@@ -257,19 +288,18 @@ fn take_step_shadows(
         .chain(descendants.iter().map(String::as_str))
         .map(super::shadow::registry_prefix)
         .collect();
-    let taken: Vec<_> = {
-        let mut registry = state
+    let signalled: Vec<_> = {
+        let registry = state
             .cancel_registry
             .lock()
             .map_err(|_| anyhow::anyhow!("cancel registry poisoned"))?;
-        let keys: Vec<String> = registry
-            .keys()
-            .filter(|key| prefixes.iter().any(|prefix| key.starts_with(prefix)))
-            .cloned()
-            .collect();
-        keys.iter().filter_map(|key| registry.remove(key)).collect()
+        registry
+            .iter()
+            .filter(|(key, _)| prefixes.iter().any(|prefix| key.starts_with(prefix)))
+            .map(|(_, token)| token.clone())
+            .collect()
     };
-    out.extend(taken);
+    out.extend(signalled);
     Ok(())
 }
 

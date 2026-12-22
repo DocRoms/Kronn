@@ -1480,19 +1480,12 @@ pub async fn execute_run_with_notify_policy(
                 RunStatus::WaitingApproval | RunStatus::WaitingQuota
             ))
     {
+        // A shadow still running works in a directory of the run: it goes first.
+        super::shadow::stop_run_shadows(&state, &run.id).await;
         super::run_artifacts::remove(&run.id);
     }
-    // An error settles the run as failed: its shadows are stopped, then its
-    // worktree goes now, not at the next boot. An inherited worktree belongs
-    // to the parent run.
-    if result.is_err()
-        && !matches!(
-            run.status,
-            RunStatus::WaitingApproval | RunStatus::WaitingQuota
-        )
-    {
-        super::shadow::stop_run_shadows(&state, &run.id).await;
-    }
+    // An error settles the run as failed: its worktree goes now, not at the
+    // next boot. An inherited worktree belongs to the parent run.
     if result.is_err()
         && !is_inherited_workspace
         && !matches!(
@@ -2184,6 +2177,30 @@ async fn execute_run_body(
         }
     }
 
+    // KT-2572 — without a project, agents and data commands work in an empty
+    // directory of this run's own, never the system's temporary directory or
+    // the backend's; the artifacts it declares are written there as well.
+    // `work_dir` stays empty: this run has no project directory.
+    let writes_files = !workflow.artifacts.is_empty()
+        || workflow
+            .steps
+            .iter()
+            .chain(&workflow.on_failure)
+            .any(|step| matches!(step.step_type, StepType::Agent | StepType::CollectApiData));
+    let scratch_dir = if project_path.is_empty() && writes_files {
+        match crate::core::run_dirs::ensure_scratch(&run.id, crate::core::run_dirs::MAIN_SCRATCH) {
+            Ok(dir) => Some(dir.to_string_lossy().into_owned()),
+            Err(error) => {
+                let msg = format!("Workflow refuses to start — no working directory: {error}");
+                refuse_at_preflight(&state, run, msg, "Preflight", &emit).await?;
+                broadcast_run_state(&run.status, run.step_results.len() as i32 - 1, None);
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
+
     let mut safety_baseline_error: Option<String> = None;
 
     // Create or attach workspace (if we have a project path). An inherited or
@@ -2484,6 +2501,8 @@ async fn execute_run_body(
                 project_path.clone()
             }
         });
+
+    let agent_dir = scratch_dir.unwrap_or_else(|| work_dir.clone());
 
     if super::safety::limits_set(&workflow.safety) {
         let refusal = if let Some(error) = safety_baseline_error.take() {
@@ -3344,7 +3363,7 @@ async fn execute_run_body(
                                 .map(|_| super::shadow::ShadowInput {
                                     project_path: project_path.clone(),
                                     project_id: workflow.project_id.clone(),
-                                    work_dir: work_dir.clone(),
+                                    work_dir: agent_dir.clone(),
                                     tokens: tokens_config.clone(),
                                     agents: agents_config.clone(),
                                     ollama_context_overrides: ollama_context_overrides.clone(),
@@ -3478,7 +3497,7 @@ async fn execute_run_body(
                                 &current_step,
                                 &project_path,
                                 workflow.project_id.as_deref(),
-                                &work_dir,
+                                &agent_dir,
                                 tokens_config,
                                 full_access,
                                 &ctx,
@@ -3758,7 +3777,7 @@ async fn execute_run_body(
                                 run.id.clone(),
                             ),
                             &workflow.exec_allowlist,
-                            &work_dir,
+                            &agent_dir,
                             &api_caller,
                         )
                         .await
@@ -4006,7 +4025,7 @@ async fn execute_run_body(
         let (extracted, extracted_state) =
             super::template::extract_step_markers(&outcome.result.output);
         if !extracted.is_empty() {
-            persist_declared_artifacts(workflow, &extracted, std::path::Path::new(&work_dir));
+            persist_declared_artifacts(workflow, &extracted, std::path::Path::new(&agent_dir));
         }
 
         // 0.7.0 Phase 6 — durable state. `set_step_output` already
@@ -4792,7 +4811,7 @@ async fn execute_run_body(
                                     rb_step,
                                     &project_path,
                                     workflow.project_id.as_deref(),
-                                    &work_dir,
+                                    &agent_dir,
                                     tokens_config,
                                     full_access,
                                     &ctx,
@@ -4901,7 +4920,7 @@ async fn execute_run_body(
                                 run.id.clone(),
                             ),
                             &workflow.exec_allowlist,
-                            &work_dir,
+                            &agent_dir,
                             &api_caller,
                         )
                         .await
@@ -5377,6 +5396,8 @@ pub async fn resume_run(
             .send(crate::models::WsMessage::SharedRunUpdated {
                 run_id: run.id.clone(),
             });
+        // No execution follows to remove them: this end is the run's.
+        super::run_artifacts::remove(&run.id);
         // Reject still preserves anything the agent committed — the
         // operator's "no" is on the gate, not on the work already on disk.
         if let Err(e) = reclaim_run_worktree(&state, workflow, run).await {
