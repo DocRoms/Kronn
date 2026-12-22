@@ -311,6 +311,30 @@ mod tests {
         assert_eq!(recovered, key);
     }
 
+    /// Argon2id output and a recovery code written by Kronn 0.15.4 (argon2
+    /// 0.5.3, aes-gcm 0.10.3), kept verbatim: a bump must derive the same KEK.
+    const FIXTURE_PASSPHRASE: &str = "correct horse battery staple fixture";
+    const FIXTURE_SALT: &[u8; SALT_LEN] = b"kronn-fixt-salt!";
+    const FIXTURE_KEK: &str = "64d41fea9a1748f935939f66e0328c37e62bd9da89195571245dc4f367d0df7f";
+    const FIXTURE_CODE: &str = "KRECOV1.OLbHQ5ZVAQ6vHVVLSFGNsg==.Dw9hAYj5UQrTxXwz/6oVWHzqwjQUO+pS1ulPekr4nMA1rTQRZnQqaPSsbkBU/b0/mNJAsJhz655JJ+8BDcozeJs1xVM4QYvnyEA1leQbwP+cjXXXj0bXUeeV8uw=.7b0a2278c2971791.0205c6c84ad19a06";
+
+    #[test]
+    fn the_kdf_derives_the_0_15_4_key() {
+        let kek = derive_kek(FIXTURE_PASSPHRASE, FIXTURE_SALT).unwrap();
+        let hex: String = kek.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, FIXTURE_KEK);
+    }
+
+    #[test]
+    fn a_0_15_4_recovery_code_still_restores_its_key() {
+        let blob = from_code(FIXTURE_CODE).unwrap();
+        assert_eq!(
+            unwrap_key(&blob, FIXTURE_PASSPHRASE).unwrap(),
+            crypto::fixtures_0_15_4::KEY_HEX
+        );
+        assert!(unwrap_key(&blob, "another passphrase").is_err());
+    }
+
     #[test]
     fn wrong_passphrase_is_rejected() {
         let key = a_key();
