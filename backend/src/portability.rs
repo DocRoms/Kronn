@@ -19,11 +19,9 @@
     allow(dead_code, unused_imports)
 )]
 
-pub use kronn_l1::{
-    acp, agents, api, debug_without_secrets, delivery, http_transport, models, state, workflows,
-};
+pub use kronn_resources::{acp, agents, api, debug_without_secrets, delivery, models, workflows};
 pub mod core {
-    pub use kronn_l1::core::*;
+    pub use kronn_resources::core::*;
     pub mod binding_bundle;
     pub mod connection_import;
     pub mod export_graph;
@@ -32,13 +30,11 @@ pub mod core {
     pub mod skill_bundle;
 }
 pub mod db {
-    pub use kronn_l1::db::*;
+    pub use kronn_resources::db::*;
     pub mod repository_bundles;
 }
 
 pub use crate::db::Database;
-pub use crate::models::AppConfig;
-pub use crate::state::*;
 
 /// The `backend/` folder: this crate's manifest sits two folders below it.
 pub const BACKEND_DIR: &str = {

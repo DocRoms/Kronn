@@ -17,15 +17,15 @@
     allow(dead_code, unused_imports)
 )]
 
-pub use kronn_l1::{
+pub use kronn_agents::{
     acp, agents, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
 };
 pub mod api {
-    pub use kronn_l1::api::*;
+    pub use kronn_agents::api::*;
     pub mod agent_workspace_tools;
 }
 pub mod core {
-    pub use kronn_l1::core::*;
+    pub use kronn_agents::core::*;
     pub mod integration_seed;
     pub mod task_worker_dep_fetch;
     pub mod task_worker_lane_seeds;

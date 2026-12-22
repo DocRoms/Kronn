@@ -18,10 +18,10 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-resources` (feature: the reusable definitions and their storage) | `backend/src/resources.rs` | `kronn-l0`, `kronn-access`, `kronn-git` |
 | `kronn-agents` (feature: the agent runners and what connects them) | `backend/src/agent_runtime.rs` | `kronn-l0`, `kronn-access`, `kronn-git`, `kronn-resources` |
 | `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0`, `kronn-access`, `kronn-git`, `kronn-resources`, `kronn-agents` |
-| `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-l0`, `kronn-l1` |
-| `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-l1` |
-| `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-l0`, `kronn-l1` |
-| `kronn-federation` (feature: the WebSocket bus and the federation between instances) | `backend/src/federation.rs` | `kronn-l0`, `kronn-l1` |
+| `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-l0`, `kronn-agents` |
+| `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-agents` |
+| `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-l0`, `kronn-resources` |
+| `kronn-federation` (feature: the WebSocket bus and the federation between instances) | `backend/src/federation.rs` | `kronn-l0`, `kronn-agents` |
 | `kronn-l2` | `backend/src/layer2.rs` | `kronn-l0`, `kronn-l1`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
@@ -89,8 +89,7 @@ the facts it checks (`core::audit_baseline`, `core::audit_detectors`,
 tech-debt index (`core::td_index`) and the docs it writes with their
 provenance (`core::doc_provenance`, `core::docs_folder`, `core::docs_merge`,
 `core::legacy_docs`). Nothing in kronn-l1 uses them; they use kronn-git's
-`core::worktree`. `kronn-l2` re-exports its `core` (kronn-l1's and the audit
-modules) in place of kronn-l1's. The citation checker, `core::docs_citations`,
+`core::worktree`. `kronn-l2` re-exports its `core` beside kronn-l1's. The citation checker, `core::docs_citations`,
 is in kronn-git: the worktree and Git code there use it.
 
 KT-2269 moved the rest of the audit from kronn-l2 into kronn-audit: the
@@ -336,6 +335,16 @@ Its root file is `agent_runtime.rs`: `agents.rs` would clash with the folder
 `backend/src/agents/`. kronn-l1 keeps what runs a workflow step and calls an
 API. It went from 107 323 lines to 36 267. The manifest is
 `backend/crates/agents/Cargo.toml`.
+
+With these four crates, `kronn-lanes`, `kronn-audit` and `kronn-federation`
+depend on kronn-agents, and `kronn-portability` on kronn-resources, no longer on
+kronn-l1: they compile beside it, and a change in the execution of a workflow
+step does not rebuild them. The sections above describe each of them as it was
+extracted, when the modules it uses were in kronn-l1. What is left in
+kronn-l1 is the execution of a workflow step (`workflows::steps`,
+`workflows::triage`), the calls to an API and who may make them
+(`workflows::api_call_executor`, `core::api_access`), Quick Execs, the launch
+of a batch, and a few endpoints and tables nothing below reads.
 
 Every crate exposes the same paths. A layer root re-exports the layer below
 and adds its own modules:

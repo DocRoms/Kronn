@@ -55,8 +55,9 @@ pub mod api {
     pub mod workflows;
 }
 pub mod core {
-    pub use kronn_audit::core::*; // kronn-l1's core and the audit modules
+    pub use kronn_audit::core::*;
     pub use kronn_federation::core::ws_client;
+    pub use kronn_l1::core::*;
     pub use kronn_lanes::core::{
         integration_seed, task_worker_lane_warm, task_worker_seed_align, task_worker_seed_portable,
         task_worker_warm_plan, task_worker_warm_skip, warm_beacon,
