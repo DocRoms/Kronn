@@ -4375,7 +4375,9 @@ def _http(method, path, body=None, timeout=180):
     url = f"{_backend_url()}{path}"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, method=method, data=data)
-    req.add_header("Content-Type", "application/json")
+    # The backend refuses an empty body labelled JSON on a write (KT-2602).
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
     _authorize(req)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
