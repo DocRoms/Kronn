@@ -26,6 +26,7 @@ RTK (Rust Token Killer, `github.com/rtk-docs/rtk`) is a Rust shell-output compre
 - **`backend/src/api/rtk.rs`** — two endpoints:
   - `POST /api/rtk/activate` — body `{ agents: AgentType[] }`. Filters to RTK-supported agents (Claude Code / Codex / Gemini CLI), spawns one `rtk init` per agent with the right flag matrix:
     - Claude Code: `rtk init -g --auto-patch --hook-only`
+    - Codex and Gemini: `rtk init` runs only in a throwaway HOME, and Kronn copies back what it manages (KT-2584, KT-2612): Codex's `RTK.md` and its reference in `AGENTS.md`, never a Codex hook; Gemini's hook script, its sum, its entry in `settings.json`, and `GEMINI.md` only when absent or RTK's own. Files that changed since Kronn read them, a link to a missing file or a missing home stop it before any write; after a failed write Kronn tries to put every file back (links only on Unix). **Limit**: Kronn's own calls run one at a time, but an edit another program makes between that last check and the write can still be lost.
     - Codex: `rtk init -g --codex --auto-patch` (no `--hook-only` — incompatible with `--codex`, same for `--gemini`)
     - Gemini: `rtk init -g --gemini --auto-patch`
     `--auto-patch` is mandatory for non-interactive. Returns `{ success, stdout, stderr, per_agent: RtkAgentActivation[] }` with stdout/stderr concatenated by agent for toast display.
@@ -33,7 +34,7 @@ RTK (Rust Token Killer, `github.com/rtk-docs/rtk`) is a Rust shell-output compre
 
 - **Pre-flight** — `POST /api/rtk/activate` calls `std::fs::create_dir_all($HOME/.config/rtk)` before spawning, because in Docker the chain `~/.config/rtk/` may not exist and RTK errors out with "Permission denied" when mkdir crosses a uid boundary. The Dockerfile also pre-creates `/home/kronn/.config` and `chown`s it to the app user.
 
-- **`backend/Dockerfile`** — RTK 0.37.1 pinned, curl-installed, `dpkg --print-architecture` pattern shared with `glab`, `bun`, `uv`. arm64 target (`aarch64-unknown-linux-musl`) already wired even though compose publishes x86_64 today.
+- **`backend/Dockerfile`** — RTK pinned (`rtk-oss`), curl-installed, `dpkg --print-architecture` pattern shared with `glab`, `bun`, `uv`. arm64 target (`aarch64-unknown-linux-musl`) already wired even though compose publishes x86_64 today.
 
 - **`docker-compose.yml`** — bind mounts `~/.config/rtk` and `~/.local/share/rtk` rw. Without these the `rtk gain` call inside the container reads an empty SQLite while the user's real stats live on the host.
 
