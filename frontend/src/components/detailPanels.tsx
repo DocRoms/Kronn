@@ -6,8 +6,9 @@ import type { ReactNode } from 'react';
 import { SidePanelShell, type SidePanelShellProps } from './SidePanelShell';
 import { detailPanelDomId } from './useDetailPanel';
 
-/** Every detail's panels, in rail order. */
-export const DETAIL_PANELS = {
+/** Every detail's panels, in rail order. Kept unexported: a component file
+ *  exporting an object breaks Fast Refresh (react/only-export-components). */
+const DETAIL_PANELS = {
   discussion: ['settings', 'access', 'plan', 'assets', 'notes', 'git', 'terminal'],
   workflow: ['details'],
   project: ['properties', 'audits'],

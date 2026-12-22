@@ -469,9 +469,9 @@ jobs:
           ../scripts/check-keymgmt-coverage.sh
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       # The ts-rs export tests were dealt across the shards; replay just them
       # here so every binding is regenerated in one checkout.
@@ -618,9 +618,9 @@ jobs:
           ref: ${{ inputs.ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: jscpd — code duplication ceiling
         # Config (threshold, ignores, formats) is in .jscpd.json at repo root.
@@ -673,9 +673,9 @@ jobs:
           python-version: '3.12'
 
       - name: Setup Node.js for CI SLO regression test
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Run backend CI SLO unit test
         run: node scripts/ci/test_backend_ci_slo.mjs
@@ -706,18 +706,18 @@ jobs:
           ref: ${{ inputs.ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Setup pnpm
-        # The pnpm version is read from `frontend/package.json`'s
-        # `packageManager` field (currently pnpm@11.21.0). Passing
-        # `version:` here on top of it makes `pnpm/action-setup@v4`
-        # error with `Multiple versions of pnpm specified` — leave
-        # this section as-is so the package.json stays the single
+        # The pnpm version is read from the root package.json's
+        # `packageManager` field (currently pnpm@12.30.1, the same pin as
+        # frontend/package.json). Do not pass `version:` here too: a
+        # different one makes `pnpm/action-setup` fail with `Multiple
+        # versions of pnpm specified`, so the package.json stays the single
         # source of truth.
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -778,11 +778,11 @@ jobs:
     # from mcr.microsoft.com (fast, reliable, layer-cached by the runner).
     #
     # Image tag MUST match the resolved `@playwright/test` version in
-    # frontend/pnpm-lock.yaml (currently 1.59.1) — a mismatch makes the
+    # frontend/pnpm-lock.yaml (currently 1.66.1) — a mismatch makes the
     # runner think the baked-in browser is the wrong build and re-trigger
     # the very download we're avoiding. Bump both in lockstep.
     container:
-      image: mcr.microsoft.com/playwright:v1.62.1-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --user root
     # A cold release build took ~17 min and the suite ~8-12 min on the runner:
     # 30 min cancelled a green suite partway through.
@@ -812,9 +812,11 @@ jobs:
 
       # Do not wrap this release build in sccache: E2E reliability must not
       # depend on downloading an optional compiler-cache executable.
-      - name: Enable corepack (provides pnpm pinned by package.json)
+      # The image's Node (26) ships without Corepack: install the pnpm that the
+      # root package.json's `packageManager` pins.
+      - name: Install pnpm (the version package.json pins)
         if: github.event_name != 'push'
-        run: corepack enable
+        run: npm install -g "$(node -p "require('./package.json').packageManager")"
 
       - name: Install frontend dependencies
         if: github.event_name != 'push'
@@ -1055,18 +1057,18 @@ jobs:
         run: cargo audit
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Setup pnpm
-        # The pnpm version is read from `frontend/package.json`'s
-        # `packageManager` field (currently pnpm@11.21.0). Passing
-        # `version:` here on top of it makes `pnpm/action-setup@v4`
-        # error with `Multiple versions of pnpm specified` — leave
-        # this section as-is so the package.json stays the single
+        # The pnpm version is read from the root package.json's
+        # `packageManager` field (currently pnpm@12.30.1, the same pin as
+        # frontend/package.json). Do not pass `version:` here too: a
+        # different one makes `pnpm/action-setup` fail with `Multiple
+        # versions of pnpm specified`, so the package.json stays the single
         # source of truth.
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Install frontend dependencies
         working-directory: frontend

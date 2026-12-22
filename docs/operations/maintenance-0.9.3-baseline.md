@@ -60,8 +60,9 @@ Playwright, Testing Library, Vite plugin, ESLint and TypeScript ESLint packages,
 plus the root Tauri JavaScript API. Exact transitive overrides close advisories
 in `adm-zip`, `postcss`, `flatted`, `brace-expansion`, `dompurify`, `protobufjs`
 and `sharp`. Major updates remain protected by the complete frontend
-typecheck/lint/test/build gate.
-[src: file: frontend/pnpm-workspace.yaml:75-81#overrides]
+typecheck/lint/test/build gate. Since 0.15.5 (KT-2584) the block is empty:
+the parents' own ranges reach every patched release.
+[src: file: frontend/pnpm-workspace.yaml:21-29#overrides]
 
 `pnpm audit --audit-level=moderate` now passes and is mandatory in both the
 regular CI and aggregate dependency-review workflow. The review deliberately

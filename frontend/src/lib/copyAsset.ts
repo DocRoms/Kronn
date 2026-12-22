@@ -6,8 +6,11 @@ export type CopyKind = 'text' | 'image' | 'video';
 export type CopyRefusal = 'insecure' | 'unsupported' | 'video_unsupported' | 'too_large' | 'denied';
 
 export class CopyAssetError extends Error {
-  constructor(readonly reason: CopyRefusal) {
+  readonly reason: CopyRefusal;
+
+  constructor(reason: CopyRefusal) {
     super(reason);
+    this.reason = reason;
   }
 }
 

@@ -3,8 +3,13 @@
  * sent one and the answer itself, for a refusal that carries more than text.
  */
 export class ApiRequestError extends Error {
-  constructor(message: string, readonly code?: string, readonly body?: unknown) {
+  readonly code?: string;
+  readonly body?: unknown;
+
+  constructor(message: string, code?: string, body?: unknown) {
     super(message);
     this.name = 'ApiRequestError';
+    this.code = code;
+    this.body = body;
   }
 }

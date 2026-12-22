@@ -36,19 +36,19 @@ function label(key: string, fallback: string): string {
 }
 
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { error: null };
+  override state: State = { error: null };
 
   static getDerivedStateFromError(error: Error): State {
     return { error };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  override componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Uncaught error:', error, info);
     // An error must never stay hidden under the start-up screen.
     finishBootScreen();
   }
 
-  render() {
+  override render() {
     if (!this.state.error) {
       return this.props.children;
     }

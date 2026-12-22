@@ -83,7 +83,10 @@ describe('text attachments in the shared carousel', () => {
   });
 
   it('copies the whole original text from the carousel in a secure context', async () => {
-    class FakeItem { constructor(readonly items: Record<string, Blob | Promise<Blob>>) {} }
+    class FakeItem {
+      readonly items: Record<string, Blob | Promise<Blob>>;
+      constructor(items: Record<string, Blob | Promise<Blob>>) { this.items = items; }
+    }
     const copied: string[] = [];
     const write = vi.fn(async (items: FakeItem[]) => {
       for (const item of items) copied.push(await (await item.items['text/plain']).text());

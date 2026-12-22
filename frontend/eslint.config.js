@@ -49,7 +49,7 @@ const configs = tseslint.config(
       'react-refresh': reactRefresh,
     },
     rules: {
-      ...reactHooks.configs.recommended.rules,
+      ...reactHooks.configs['recommended-latest'].rules,
       // React Fast Refresh wants component-only files. Hook + Provider in
       // one file (useTour + TourProvider, useToast + ToastContainer, etc.)
       // is the documented Context pattern across the codebase — splitting

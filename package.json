@@ -1,6 +1,6 @@
 {
 	"devDependencies": {
-		"@tauri-apps/api": "^2.11.1"
+		"@tauri-apps/api": "^2.13.0"
 	},
-	"packageManager": "pnpm@11.21.0"
+	"packageManager": "pnpm@12.30.1"
 }

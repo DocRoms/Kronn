@@ -199,12 +199,11 @@ export function ApiCallAiHelper({
   // initial stream. The user opened the bubble to type, give them the
   // cursor without an extra click.
   useEffect(() => {
-    if (phase === 'chatting' && !minimized) {
-      // RAF defer because the textarea may not be in the DOM yet on
-      // the same tick as the phase change.
-      const id = requestAnimationFrame(() => inputRef.current?.focus());
-      return () => cancelAnimationFrame(id);
-    }
+    if (phase !== 'chatting' || minimized) return undefined;
+    // RAF defer because the textarea may not be in the DOM yet on
+    // the same tick as the phase change.
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
   }, [phase, minimized, streaming]);
 
   // Auto-scroll to the bottom on new content. Use `behavior: 'auto'` (jump,

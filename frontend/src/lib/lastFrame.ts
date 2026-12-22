@@ -15,9 +15,12 @@ export type LastFrameFailure =
   | 'encode';    // the canvas refused to serialise
 
 export class LastFrameError extends Error {
-  constructor(readonly cause_: LastFrameFailure) {
+  readonly cause_: LastFrameFailure;
+
+  constructor(cause_: LastFrameFailure) {
     super(`last-frame extraction failed: ${cause_}`);
     this.name = 'LastFrameError';
+    this.cause_ = cause_;
   }
 }
 

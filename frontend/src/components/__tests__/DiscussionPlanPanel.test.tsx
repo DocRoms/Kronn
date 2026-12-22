@@ -1326,8 +1326,13 @@ describe('DiscussionPlanPanel', () => {
         return { height, width: 320, top: 0, left: 0, right: 320, bottom: height, x: 0, y: 0, toJSON: () => ({}) };
       });
       vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(480);
+      // @tanstack/virtual-core 3.22 sizes the viewport from clientHeight.
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains('plan-all-scroll') ? 480 : 60;
+      });
       vi.stubGlobal('ResizeObserver', class {
-        constructor(private callback: ResizeObserverCallback) {}
+        private callback: ResizeObserverCallback;
+        constructor(callback: ResizeObserverCallback) { this.callback = callback; }
         observe(element: Element) {
           this.callback([{ target: element, contentRect: element.getBoundingClientRect() } as ResizeObserverEntry], this as unknown as ResizeObserver);
         }

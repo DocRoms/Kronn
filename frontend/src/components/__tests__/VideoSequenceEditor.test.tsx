@@ -68,7 +68,8 @@ const lines = () => [...document.querySelectorAll('[data-drop]')]
 
 /** Every row is on screen as soon as it is observed. */
 class VisibleRows {
-  constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+  private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void;
+  constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) { this.callback = callback; }
   observe() { this.callback([{ isIntersecting: true }]); }
   disconnect() {}
 }

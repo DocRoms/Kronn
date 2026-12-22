@@ -27,8 +27,8 @@
 
 ## TypeScript / React (frontend)
 
-- **Node**: >= 23.6.0 (native TS support). Version managed via `fnm` or `.node-version`.
-- **Target**: ES2020, strict mode.
+- **Node**: 24, or 26 and later (`engines`); `.node-version`, CI and the frontend image use 26. Version managed via `fnm` or `.node-version`.
+- **Target**: ES2022 (Vite 8's build target supports all of it), strict mode, plus `verbatimModuleSyntax` and `erasableSyntaxOnly` (no `enum`, `namespace` or constructor parameter property), `noImplicitOverride` and `noImplicitReturns`.
 - **Bundler**: Vite 8 with code splitting (React.lazy + Suspense, vendor chunks).
 - **Icons**: Lucide React (`lucide-react`).
 - **Types**: import from `../types/generated` — never define API types manually. Use `type` imports (`import type { ... }`).
@@ -41,8 +41,8 @@
 - **Error boundaries**: wrap lazy-loaded routes with `ErrorBoundary` (see App.tsx).
 - **Routing**: React Router 8 in Data mode — a new page, a new `/:id` or a deep link starts from `docs/architecture/ui-structure.md` § Routing, including its three « Back must win » rules. Paths live only in `lib/routes.ts`; components navigate with `useKronnNavigate()`, never `useNavigate` or a literal path; never add a `#hash` route — a hash is only an in-page anchor (a section or a setting of one page), and a jump to an anchor of the page you are on replaces the address instead of adding a history entry, while a scroll-spy highlight never writes the address; never hand a selection to another page through `sessionStorage` — one-shot arrival intents travel as history state (`routes/useLocationIntent.ts`). A page owned by its route reports its selection through a callback and follows the address it is given. Legacy `#…` links stay mapped in `lib/legacyRoutes.ts`: never drop an entry, stored Artifacts, messages and bookmarks still carry them. Anything that opens a view with an address must open it in a new tab on a modified or middle click: a real `<a href>` where the element allows it (`components/AppLink.tsx`, with the path from `lib/routes.ts`), else `newTabClickProps(path)` from `lib/newTabNavigation.ts` (`getItemPath` for a `CollectionShell` list). A page that remembers its last visit leaves the bare address to its route; a selection it lets go because the loaded list does not know it is reported as `restore`, so the address is replaced rather than pushed. Every dashboard page renders inside `routes/RouteShell.tsx` (its own `ErrorBoundary` zone + `Suspense` loader); whole-window views inside `routes/FullscreenShell.tsx`. Tests of anything under the dashboard outlet use `src/test/routerWrapper.tsx`.
 - **SSE handling**: use `_streamSSE` from `api.ts` with `AbortController` cancellation. Keep controller cleanup with the lifecycle owner; discussion streams intentionally survive page-tab switches and are cleaned on completion or explicit Stop.
-- **Linter**: ESLint 10 (`pnpm lint`) is authoritative; Oxlint (`pnpm lint:fast`) is the zero-warning fast gate. ESLint requires zero errors and CI pins its warning count as a ratchet: cleanup lowers the budget, new warnings fail.
-- **Tests**: Vitest 4 (`pnpm test`). Use Testing Library for component tests and wrap state-triggering calls in `act()`. Prefer `src/test/apiMock.ts` over inline API mock factories — see `docs/testing-quality.md`.
+- **Linter**: ESLint 10 (`pnpm lint`) is authoritative; Oxlint (`pnpm lint:fast`, its correctness category on) is the zero-warning fast gate. ESLint requires zero errors and CI pins its warning count as a ratchet: cleanup lowers the budget, new warnings fail.
+- **Tests**: Vitest 5 (`pnpm test`). Use Testing Library for component tests and wrap state-triggering calls in `act()`. Prefer `src/test/apiMock.ts` over inline API mock factories — see `docs/testing-quality.md`.
 - **Coverage**: `pnpm test:coverage` — @vitest/coverage-v8 with enforced thresholds.
 - **Build**: `pnpm build` (native TypeScript check + Vite build)
 

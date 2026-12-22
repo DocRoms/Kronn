@@ -4,7 +4,8 @@ import { COPY_TEXT_MAX_BYTES, browserCopyEnv, copyAsset, CopyAssetError, copyRef
 class FakeClipboardItem {
   static accepted = new Set(['image/png', 'text/plain']);
   static supports(type: string) { return FakeClipboardItem.accepted.has(type); }
-  constructor(readonly items: Record<string, Blob | Promise<Blob>>) {}
+  readonly items: Record<string, Blob | Promise<Blob>>;
+  constructor(items: Record<string, Blob | Promise<Blob>>) { this.items = items; }
 }
 
 /** Like a browser: the write settles once every item payload has resolved. */

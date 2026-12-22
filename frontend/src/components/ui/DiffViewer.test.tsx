@@ -67,7 +67,8 @@ beforeEach(() => {
     get(this: HTMLElement) { return this.classList.contains('ui-diff') ? width : 0; },
   });
   vi.stubGlobal('ResizeObserver', class {
-    constructor(private cb: () => void) { observers.push(() => this.cb()); }
+    private cb: () => void;
+    constructor(cb: () => void) { this.cb = cb; observers.push(() => this.cb()); }
     observe() {}
     disconnect() {}
   });
