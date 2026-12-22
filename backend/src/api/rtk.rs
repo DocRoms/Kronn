@@ -5,9 +5,9 @@
 //! `rtk init -g` to wire the user's agent configs, and reads `rtk gain
 //! --format json` for the dashboard counter.
 //!
-//! RTK owns the agent config format. Kronn only normalizes the absolute
-//! Codex companion path that RTK emits inside Docker so the bind-mounted
-//! config remains valid from the host as well.
+//! RTK owns the agent config format, except for Codex and Gemini: there RTK
+//! runs in a throwaway HOME and Kronn copies back only what it manages (see
+//! `activate_codex_instructions`, `activate_gemini_instructions`).
 
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -64,8 +64,9 @@ pub struct RtkActivateRequest {
 ///     (only the hook .sh + GEMINI.md companion land). The user's CTA looked
 ///     successful but the agent never picked up the hook. Codex still
 ///     rejects the combination: `rtk: --codex cannot be combined with
-///     --auto-patch` — that flow only writes AGENTS.md, no settings.json
-///     patch to authorize.
+///     --auto-patch`. Up to RTK 0.49 that flow only wrote AGENTS.md; since
+///     0.50 it also registers a hook, so Kronn runs it in a throwaway HOME
+///     (see `activate_codex_instructions`).
 ///   - `--hook-only` is **Claude-only** (skip the RTK.md companion). Passing
 ///     it with `--codex` or `--gemini` errors out with "cannot be combined".
 ///   - Net: per-agent matrix is one well-known shape per agent.
@@ -119,47 +120,949 @@ fn rtk_uninstall_args_for(agent_type: &AgentType) -> Option<Vec<&'static str>> {
     }
 }
 
-fn normalize_codex_rtk_reference(home: &Path, host_home: Option<&Path>) -> Result<bool, String> {
-    let Some(host_home) = host_home.filter(|path| path.is_absolute() && *path != home) else {
-        return Ok(false);
+/// RTK's instruction file for Codex, referenced from `AGENTS.md`.
+const CODEX_RTK_MD: &str = "RTK.md";
+
+/// KT-2584 — sha256 of the files RTK 0.39.0 wrote (Kronn 0.15.4's image), so an
+/// activation made then is still recognised as RTK's own after the upgrade.
+const CODEX_RTK_MD_0_39_SHA256: &str =
+    "49c368c302c6f63d089f4c1085b242fc50fe22ce5bc34dada6478083000e7c6f";
+const GEMINI_MD_0_39_SHA256: &str =
+    "9fe007d9d7ca790f35b48bd12099e1b3a1dae05caf296dba3ddbe2621ddb02dc";
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// One RTK run, whatever started it.
+struct RtkRun {
+    success: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// What a Codex or Gemini activation or removal reports.
+struct FilesOutcome {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+/// A private folder under the temporary directory, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Self, String> {
+        let dir = std::env::temp_dir().join(format!("kronn-rtk-codex-{}", uuid::Uuid::new_v4()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder
+            .create(&dir)
+            .map_err(|error| format!("create {}: {error}", dir.display()))?;
+        let scratch = Self(dir);
+        for agent_dir in [".codex", ".gemini"] {
+            std::fs::create_dir(scratch.0.join(agent_dir))
+                .map_err(|error| format!("create {}/{agent_dir}: {error}", scratch.0.display()))?;
+        }
+        Ok(scratch)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `rtk` with every home it reads pointed at `scratch`: it writes nowhere else.
+fn rtk_in_scratch(scratch: &Path, args: &[&str]) -> std::process::Command {
+    let mut cmd = crate::core::cmd::sync_tool_cmd("rtk");
+    cmd.args(args)
+        .env("HOME", scratch)
+        .env("USERPROFILE", scratch)
+        .env("CODEX_HOME", scratch.join(".codex"))
+        .env("XDG_CONFIG_HOME", scratch.join(".config"))
+        .env("XDG_DATA_HOME", scratch.join(".local/share"))
+        .env("RTK_TELEMETRY_DISABLED", "1")
+        .stdin(std::process::Stdio::null());
+    cmd
+}
+
+fn run_rtk_in_scratch(scratch: &Path, args: &[&str]) -> Result<RtkRun, String> {
+    rtk_in_scratch(scratch, args)
+        .output()
+        .map(|out| RtkRun {
+            success: out.status.success(),
+            stdout: out.stdout,
+            stderr: out.stderr,
+        })
+        .map_err(|error| format!("Failed to spawn rtk for Codex: {error}"))
+}
+
+fn codex_reference(home: &Path) -> String {
+    format!("@{}", home.join(".codex").join(CODEX_RTK_MD).display())
+}
+
+fn read_optional(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| format!("{} is not UTF-8 text", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("read {}: {error}", path.display())),
+    }
+}
+
+/// Write, remove or leave `path`, so it reads `content` (`None`: absent).
+fn set_file(path: &Path, content: Option<&str>) -> Result<(), String> {
+    match content {
+        Some(text) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("create {}: {error}", parent.display()))?;
+            }
+            crate::core::atomic_file::atomic_write_shared(path, text)
+        }
+        None => match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("remove {}: {error}", path.display()))
+            }
+            _ => Ok(()),
+        },
+    }
+}
+
+/// Refuse to write over a file someone changed since Kronn read it.
+fn unchanged_since(path: &Path, read: &Option<String>) -> Result<(), String> {
+    if read_optional(path)? == *read {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} changed while Kronn prepared it: nothing written",
+            path.display()
+        ))
+    }
+}
+
+/// `AGENTS.md` with the reference to RTK.md: rewritten in place when it is
+/// there (an older form included, e.g. the container's path), otherwise added
+/// at the end as `\n@…\n`, which [`without_codex_reference`] takes off exactly.
+fn with_codex_reference(content: &str, reference: &str, older: &[String]) -> String {
+    let mut seen = false;
+    let mut out = String::with_capacity(content.len() + reference.len() + 2);
+    for line in content.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        if bare.trim() == reference || older.iter().any(|old| bare.trim() == old) {
+            if !seen {
+                seen = true;
+                out.push_str(reference);
+                out.push_str(&line[bare.len()..]);
+            }
+            continue;
+        }
+        out.push_str(line);
+    }
+    if !seen {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(reference);
+        out.push('\n');
+    }
+    out
+}
+
+fn holds_codex_reference(content: &str, references: &[String]) -> bool {
+    content
+        .lines()
+        .any(|line| references.iter().any(|reference| line.trim() == reference))
+}
+
+/// `AGENTS.md` without the reference: the text it was added to, byte for byte,
+/// when it is still the last line; else every line holding it is dropped. An
+/// empty result stays an empty file: the file itself is the user's.
+fn without_codex_reference(content: &str, references: &[String]) -> String {
+    let mut rest = content.to_string();
+    if let Some(added) = references
+        .iter()
+        .find_map(|reference| rest.strip_suffix(&format!("\n{reference}\n")))
+    {
+        rest = added.to_string();
+    }
+    let kept: String = rest
+        .split_inclusive('\n')
+        .filter(|line| {
+            let bare = line.trim_end_matches(['\n', '\r']).trim();
+            !references.iter().any(|reference| bare == reference)
+        })
+        .collect();
+    kept
+}
+
+/// RTK.md as this `rtk` writes it for Codex, from a run in a throwaway HOME,
+/// with RTK's report. `None` when RTK failed: its report says why.
+fn managed_rtk_md(
+    home: &Path,
+    run: impl FnOnce(&Path) -> Result<RtkRun, String>,
+) -> Result<(FilesOutcome, Option<String>), String> {
+    let scratch = Scratch::new()?;
+    let scratch_path = scratch.0.display().to_string();
+    let rtk = run(&scratch.0)?;
+    let shown = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes).replace(&scratch_path, &home.display().to_string())
+    };
+    let outcome = FilesOutcome {
+        success: rtk.success,
+        stdout: shown(&rtk.stdout),
+        stderr: shown(&rtk.stderr),
+    };
+    if !outcome.success {
+        return Ok((outcome, None));
+    }
+    let rtk_md = read_optional(&scratch.0.join(".codex").join(CODEX_RTK_MD))?
+        .ok_or_else(|| "rtk wrote no RTK.md for Codex: nothing written".to_string())?;
+    if rtk_md.contains(&scratch_path) {
+        return Err("RTK.md names the temporary folder RTK ran in: nothing written".to_string());
+    }
+    Ok((outcome, Some(rtk_md)))
+}
+
+/// KT-2584 — Codex runs RTK's hook (`rtk hook codex`, written since RTK 0.50)
+/// with whichever `rtk` its own PATH finds, which Kronn cannot vouch for: in
+/// Docker it is the host's, and one older than 0.50 exits 2, which Codex reads
+/// as « block » for every shell call. So `rtk init --codex` runs only in a
+/// throwaway HOME; Kronn copies back RTK.md and adds its reference to
+/// AGENTS.md, as RTK 0.39 did, and never reads or writes the user's hooks.
+/// An RTK.md already there and different is someone else's: left alone.
+fn activate_codex_instructions(
+    home: &Path,
+    reference_home: &Path,
+    run: impl FnOnce(&Path) -> Result<RtkRun, String>,
+) -> Result<FilesOutcome, String> {
+    let agents_path = home.join(".codex/AGENTS.md");
+    let rtk_md_path = home.join(".codex").join(CODEX_RTK_MD);
+    let agents_before = read_optional(&agents_path)?;
+    let rtk_md_before = read_optional(&rtk_md_path)?;
+
+    let (outcome, rtk_md) = managed_rtk_md(home, run)?;
+    let Some(rtk_md) = rtk_md else {
+        return Ok(outcome);
+    };
+    let reference = codex_reference(reference_home);
+    let older: Vec<String> = [codex_reference(home)]
+        .into_iter()
+        .filter(|old| *old != reference)
+        .collect();
+    let all_forms: Vec<String> = std::iter::once(reference.clone())
+        .chain(older.iter().cloned())
+        .collect();
+    // 0.39's text counts as RTK's only for the very file AGENTS.md names.
+    let referenced = agents_before
+        .as_deref()
+        .is_some_and(|content| holds_codex_reference(content, &all_forms));
+    let replaces_0_39 = referenced
+        && rtk_md_before
+            .as_deref()
+            .is_some_and(|existing| sha256_hex(existing) == CODEX_RTK_MD_0_39_SHA256);
+    if !replaces_0_39
+        && rtk_md_before
+            .as_ref()
+            .is_some_and(|existing| *existing != rtk_md)
+    {
+        return Ok(FilesOutcome {
+            success: false,
+            stdout: String::new(),
+            stderr: format!(
+                "{} already exists and is not the RTK.md this rtk writes: left as it is, \
+                 nothing changed. Move it aside, then activate again.",
+                rtk_md_path.display()
+            ),
+        });
+    }
+    let agents = with_codex_reference(agents_before.as_deref().unwrap_or(""), &reference, &older);
+
+    unchanged_since(&agents_path, &agents_before)?;
+    unchanged_since(&rtk_md_path, &rtk_md_before)?;
+    // RTK.md first: the reference never points at a missing file.
+    if rtk_md_before.as_deref() != Some(rtk_md.as_str()) {
+        set_file(&rtk_md_path, Some(&rtk_md))?;
+    }
+    if agents_before.as_deref() != Some(agents.as_str()) {
+        if let Err(error) = set_file(&agents_path, Some(&agents)) {
+            let _ = set_file(&rtk_md_path, rtk_md_before.as_deref());
+            return Err(error);
+        }
+    }
+    Ok(outcome)
+}
+
+/// The inverse of [`activate_codex_instructions`]: the reference leaves
+/// AGENTS.md, and RTK.md goes only when it is exactly what this `rtk` writes
+/// and AGENTS.md referenced it; otherwise it is kept and the answer says why.
+/// RTK's own `--uninstall` never runs here: it would take the user's hooks too
+/// and leaves AGENTS.md short of its last newline.
+fn remove_codex_instructions(
+    home: &Path,
+    reference_home: &Path,
+    run: impl FnOnce(&Path) -> Result<RtkRun, String>,
+) -> Result<FilesOutcome, String> {
+    let agents_path = home.join(".codex/AGENTS.md");
+    let rtk_md_path = home.join(".codex").join(CODEX_RTK_MD);
+    let agents_before = read_optional(&agents_path)?;
+    let rtk_md_before = read_optional(&rtk_md_path)?;
+
+    let mut references = vec![codex_reference(reference_home)];
+    if codex_reference(home) != references[0] {
+        references.push(codex_reference(home));
+    }
+    let referenced = agents_before
+        .as_deref()
+        .is_some_and(|content| holds_codex_reference(content, &references));
+    let agents = agents_before
+        .as_deref()
+        .map(|content| without_codex_reference(content, &references));
+
+    let mut kept = None;
+    let mut remove_rtk_md = false;
+    if let Some(existing) = &rtk_md_before {
+        kept = if !referenced {
+            Some("AGENTS.md does not reference it".to_string())
+        } else {
+            match managed_rtk_md(home, run) {
+                Ok((_, Some(expected)))
+                    if expected == *existing
+                        || sha256_hex(existing) == CODEX_RTK_MD_0_39_SHA256 =>
+                {
+                    remove_rtk_md = true;
+                    None
+                }
+                Ok((_, Some(_))) => Some("it is not the RTK.md this rtk writes".to_string()),
+                Ok((outcome, None)) => Some(format!(
+                    "rtk could not write its own to compare: {}",
+                    outcome.stderr.trim()
+                )),
+                Err(error) => Some(error),
+            }
+        };
+    }
+
+    unchanged_since(&agents_path, &agents_before)?;
+    unchanged_since(&rtk_md_path, &rtk_md_before)?;
+    // The reference first: it never points at a missing file.
+    if agents != agents_before {
+        set_file(&agents_path, agents.as_deref())?;
+    }
+    if remove_rtk_md {
+        if let Err(error) = set_file(&rtk_md_path, None) {
+            let _ = set_file(&agents_path, agents_before.as_deref());
+            return Err(error);
+        }
+    }
+    let mut stdout = format!(
+        "RTK instructions removed for Codex: the reference in {}",
+        agents_path.display()
+    );
+    match (&kept, remove_rtk_md) {
+        (Some(why), _) => stdout.push_str(&format!("; {} kept: {why}", rtk_md_path.display())),
+        (None, true) => stdout.push_str(&format!(", {}", rtk_md_path.display())),
+        (None, false) => {}
+    }
+    stdout.push('\n');
+    Ok(FilesOutcome {
+        success: true,
+        stdout,
+        stderr: String::new(),
+    })
+}
+
+/// The home the copied files name paths under: the host's inside Docker, where
+/// `~/.codex` and `~/.gemini` are the host's folders, mounted (the entrypoint
+/// links the host's home to the container's, so the path resolves in both).
+fn codex_reference_home(home: &Path, host_home: Option<&Path>) -> PathBuf {
+    host_home
+        .filter(|path| path.is_absolute() && *path != home)
+        .unwrap_or(home)
+        .to_path_buf()
+}
+
+/// The files `rtk init -g --gemini` writes under `~/.gemini`.
+const GEMINI_MD: &str = "GEMINI.md";
+const GEMINI_HOOK: &str = "hooks/rtk-hook-gemini.sh";
+const GEMINI_HOOK_SUM: &str = "hooks/.rtk-hook.sha256";
+const GEMINI_SETTINGS: &str = "settings.json";
+
+/// JSON in its own key order, for a file Kronn edits in place (Gemini's
+/// settings.json): read through `serde_json::Value` its keys would be sorted.
+#[derive(Debug, Clone, PartialEq)]
+enum OrderedJson {
+    Null,
+    Bool(bool),
+    Number(serde_json::Number),
+    String(String),
+    Array(Vec<OrderedJson>),
+    Object(Vec<(String, OrderedJson)>),
+}
+
+impl<'de> Deserialize<'de> for OrderedJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = OrderedJson;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a JSON value")
+            }
+            fn visit_unit<E>(self) -> Result<OrderedJson, E> {
+                Ok(OrderedJson::Null)
+            }
+            fn visit_bool<E>(self, value: bool) -> Result<OrderedJson, E> {
+                Ok(OrderedJson::Bool(value))
+            }
+            fn visit_i64<E>(self, value: i64) -> Result<OrderedJson, E> {
+                Ok(OrderedJson::Number(value.into()))
+            }
+            fn visit_u64<E>(self, value: u64) -> Result<OrderedJson, E> {
+                Ok(OrderedJson::Number(value.into()))
+            }
+            fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<OrderedJson, E> {
+                serde_json::Number::from_f64(value)
+                    .map(OrderedJson::Number)
+                    .ok_or_else(|| E::custom("a number JSON cannot hold"))
+            }
+            fn visit_str<E>(self, value: &str) -> Result<OrderedJson, E> {
+                Ok(OrderedJson::String(value.to_string()))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<OrderedJson, A::Error> {
+                let mut items = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(OrderedJson::Array(items))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<OrderedJson, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry::<String, OrderedJson>()? {
+                    entries.push(entry);
+                }
+                Ok(OrderedJson::Object(entries))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl OrderedJson {
+    /// The layout Gemini CLI and RTK write (two-space indent), so a file in
+    /// that layout reads back byte for byte once Kronn's entry is gone again.
+    fn pretty(&self) -> String {
+        let mut out = String::new();
+        self.write_pretty(&mut out, 0);
+        out
+    }
+
+    fn write_pretty(&self, out: &mut String, depth: usize) {
+        let pad = |out: &mut String, depth: usize| out.push_str(&"  ".repeat(depth));
+        match self {
+            Self::Null => out.push_str("null"),
+            Self::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+            Self::Number(value) => out.push_str(&value.to_string()),
+            Self::String(value) => {
+                out.push_str(&serde_json::Value::from(value.as_str()).to_string())
+            }
+            Self::Array(items) if items.is_empty() => out.push_str("[]"),
+            Self::Object(entries) if entries.is_empty() => out.push_str("{}"),
+            Self::Array(items) => {
+                out.push_str("[\n");
+                for (index, item) in items.iter().enumerate() {
+                    pad(out, depth + 1);
+                    item.write_pretty(out, depth + 1);
+                    out.push_str(if index + 1 < items.len() { ",\n" } else { "\n" });
+                }
+                pad(out, depth);
+                out.push(']');
+            }
+            Self::Object(entries) => {
+                out.push_str("{\n");
+                for (index, (key, value)) in entries.iter().enumerate() {
+                    pad(out, depth + 1);
+                    out.push_str(&serde_json::Value::from(key.as_str()).to_string());
+                    out.push_str(": ");
+                    value.write_pretty(out, depth + 1);
+                    out.push_str(if index + 1 < entries.len() {
+                        ",\n"
+                    } else {
+                        "\n"
+                    });
+                }
+                pad(out, depth);
+                out.push('}');
+            }
+        }
+    }
+
+    /// The same JSON whatever the key order: what makes two hook groups one.
+    fn same_as(&self, other: &OrderedJson) -> bool {
+        self.to_value() == other.to_value()
+    }
+
+    fn to_value(&self) -> serde_json::Value {
+        match self {
+            Self::Null => serde_json::Value::Null,
+            Self::Bool(value) => serde_json::Value::Bool(*value),
+            Self::Number(value) => serde_json::Value::Number(value.clone()),
+            Self::String(value) => serde_json::Value::String(value.clone()),
+            Self::Array(items) => items.iter().map(Self::to_value).collect(),
+            Self::Object(entries) => serde_json::Value::Object(
+                entries
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.to_value()))
+                    .collect(),
+            ),
+        }
+    }
+
+    fn field_mut(&mut self, key: &str) -> Option<&mut OrderedJson> {
+        match self {
+            Self::Object(entries) => entries
+                .iter_mut()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
+    /// The field `key`, added last when missing.
+    fn field_or_insert(&mut self, key: &str, empty: OrderedJson) -> Option<&mut OrderedJson> {
+        let Self::Object(entries) = self else {
+            return None;
+        };
+        if !entries.iter().any(|(name, _)| name == key) {
+            entries.push((key.to_string(), empty));
+        }
+        self.field_mut(key)
+    }
+
+    fn remove_field(&mut self, key: &str) {
+        if let Self::Object(entries) = self {
+            entries.retain(|(name, _)| name != key);
+        }
+    }
+
+    fn replace_in_strings(&mut self, from: &str, to: &str) {
+        match self {
+            Self::String(value) => *value = value.replace(from, to),
+            Self::Array(items) => items
+                .iter_mut()
+                .for_each(|item| item.replace_in_strings(from, to)),
+            Self::Object(entries) => entries
+                .iter_mut()
+                .for_each(|(_, value)| value.replace_in_strings(from, to)),
+            _ => {}
+        }
+    }
+}
+
+fn parse_ordered(text: &str, path: &Path) -> Result<OrderedJson, String> {
+    serde_json::from_str(text).map_err(|error| format!("{} is not JSON: {error}", path.display()))
+}
+
+/// The JSON text of `value`, ending like `like` did (with or without `\n`).
+fn ordered_text(value: &OrderedJson, like: Option<&str>) -> String {
+    let mut text = value.pretty();
+    if like.is_some_and(|old| old.ends_with('\n')) {
+        text.push('\n');
+    }
+    text
+}
+
+/// RTK's hook groups, event by event, out of the settings.json it wrote in
+/// `scratch`, naming the hook script under `home` instead.
+fn gemini_groups(settings: &OrderedJson, scratch: &str, home: &str) -> Vec<(String, OrderedJson)> {
+    let mut settings = settings.clone();
+    settings.replace_in_strings(scratch, home);
+    let Some(OrderedJson::Object(events)) = settings.field_mut("hooks").cloned() else {
+        return Vec::new();
+    };
+    events
+        .into_iter()
+        .flat_map(|(event, groups)| match groups {
+            OrderedJson::Array(groups) => groups
+                .into_iter()
+                .map(|group| (event.clone(), group))
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// `settings` with RTK's groups: an older form of one (the container's path)
+/// replaced in place, a missing one added last. False when nothing changed.
+fn with_gemini_groups(
+    settings: &mut OrderedJson,
+    groups: &[(String, OrderedJson)],
+    older: &[(String, OrderedJson)],
+) -> Result<bool, String> {
+    let Some(hooks) = settings.field_or_insert("hooks", OrderedJson::Object(Vec::new())) else {
+        return Err("Gemini's settings.json is not a JSON object".to_string());
+    };
+    let mut changed = false;
+    for (index, (event, group)) in groups.iter().enumerate() {
+        let Some(OrderedJson::Array(list)) =
+            hooks.field_or_insert(event, OrderedJson::Array(Vec::new()))
+        else {
+            return Err(format!(
+                "Gemini's settings.json `hooks.{event}` is not a list"
+            ));
+        };
+        if list.iter().any(|item| item.same_as(group)) {
+            continue;
+        }
+        changed = true;
+        match older
+            .get(index)
+            .and_then(|(_, old)| list.iter().position(|item| item.same_as(old)))
+        {
+            Some(position) => list[position] = group.clone(),
+            None => list.push(group.clone()),
+        }
+    }
+    if !changed {
+        // Nothing to add: leave no empty container behind either.
+        drop_empty_hooks(settings, groups);
+    }
+    Ok(changed)
+}
+
+/// `settings` without RTK's groups, in any of their forms; a list or `hooks`
+/// emptied by that goes too. False when there was nothing to take.
+fn without_gemini_groups(settings: &mut OrderedJson, groups: &[(String, OrderedJson)]) -> bool {
+    let Some(hooks) = settings.field_mut("hooks") else {
+        return false;
+    };
+    let mut changed = false;
+    for (event, group) in groups {
+        if let Some(OrderedJson::Array(list)) = hooks.field_mut(event) {
+            let before = list.len();
+            list.retain(|item| !item.same_as(group));
+            changed |= list.len() != before;
+        }
+    }
+    if changed {
+        drop_empty_hooks(settings, groups);
+    }
+    changed
+}
+
+fn drop_empty_hooks(settings: &mut OrderedJson, groups: &[(String, OrderedJson)]) {
+    let Some(hooks) = settings.field_mut("hooks") else {
+        return;
+    };
+    for (event, _) in groups {
+        if matches!(hooks.field_mut(event), Some(OrderedJson::Array(list)) if list.is_empty()) {
+            hooks.remove_field(event);
+        }
+    }
+    if matches!(hooks, OrderedJson::Object(entries) if entries.is_empty()) {
+        settings.remove_field("hooks");
+    }
+}
+
+/// A file as RTK wrote it in the throwaway HOME: its text and its mode.
+struct WrittenByRtk {
+    text: String,
+    mode: Option<u32>,
+}
+
+fn written_by_rtk(path: &Path, scratch: &str) -> Result<WrittenByRtk, String> {
+    let text = read_optional(path)?
+        .ok_or_else(|| format!("rtk wrote no {}: nothing written", path.display()))?;
+    if text.contains(scratch) {
+        return Err(format!(
+            "{} names the temporary folder RTK ran in: nothing written",
+            path.display()
+        ));
+    }
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .ok()
+            .map(|meta| meta.permissions().mode() & 0o777)
+    };
+    #[cfg(not(unix))]
+    let mode = None;
+    Ok(WrittenByRtk { text, mode })
+}
+
+/// Write `file` at `path` with RTK's mode (the hook script must stay executable).
+fn put_written(path: &Path, file: &WrittenByRtk) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    set_file(path, Some(&file.text))?;
+    #[cfg(unix)]
+    if let Some(mode) = file.mode {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .map_err(|error| format!("set the mode of {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// What RTK writes for Gemini, from a run in a throwaway HOME, with its hook
+/// groups named under `home` and, when it differs, under `older_home`.
+struct GeminiByRtk {
+    gemini_md: WrittenByRtk,
+    hook: WrittenByRtk,
+    hook_sum: WrittenByRtk,
+    groups: Vec<(String, OrderedJson)>,
+    older_groups: Vec<(String, OrderedJson)>,
+}
+
+fn gemini_by_rtk(
+    home: &Path,
+    reference_home: &Path,
+    run: impl FnOnce(&Path) -> Result<RtkRun, String>,
+) -> Result<(FilesOutcome, Option<GeminiByRtk>), String> {
+    let scratch = Scratch::new()?;
+    let scratch_path = scratch.0.display().to_string();
+    let rtk = run(&scratch.0)?;
+    let shown = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes).replace(&scratch_path, &home.display().to_string())
+    };
+    let outcome = FilesOutcome {
+        success: rtk.success,
+        stdout: shown(&rtk.stdout),
+        stderr: shown(&rtk.stderr),
+    };
+    if !outcome.success {
+        return Ok((outcome, None));
+    }
+    let dir = scratch.0.join(".gemini");
+    let settings_path = dir.join(GEMINI_SETTINGS);
+    let settings = parse_ordered(
+        &read_optional(&settings_path)?.unwrap_or_else(|| "{}".to_string()),
+        &settings_path,
+    )?;
+    let reference = reference_home.display().to_string();
+    let groups = gemini_groups(&settings, &scratch_path, &reference);
+    let older_groups = if reference_home == home {
+        Vec::new()
+    } else {
+        gemini_groups(&settings, &scratch_path, &home.display().to_string())
+    };
+    if groups.is_empty() {
+        return Err("rtk registered no Gemini hook: nothing written".to_string());
+    }
+    let by_rtk = GeminiByRtk {
+        gemini_md: written_by_rtk(&dir.join(GEMINI_MD), &scratch_path)?,
+        hook: written_by_rtk(&dir.join(GEMINI_HOOK), &scratch_path)?,
+        hook_sum: written_by_rtk(&dir.join(GEMINI_HOOK_SUM), &scratch_path)?,
+        groups,
+        older_groups,
+    };
+    Ok((outcome, Some(by_rtk)))
+}
+
+/// Restore every file in `written` to what it was before, newest first.
+fn roll_back(written: &[(PathBuf, Option<String>)]) {
+    for (path, before) in written.iter().rev() {
+        let _ = set_file(path, before.as_deref());
+    }
+}
+
+/// KT-2584 — RTK (0.39 and 1.4 alike) replaces `~/.gemini/GEMINI.md` on
+/// install and deletes it on removal, the user's own one included. So `rtk
+/// init --gemini` runs in a throwaway HOME too. Kronn brings back RTK's hook
+/// (`rtk hook gemini`, the same script 0.39 wrote, named under the host's home
+/// inside Docker), merges its entry into settings.json and writes GEMINI.md
+/// only when it is absent or RTK's own (this version's or 0.39's): a GEMINI.md
+/// of the user's is kept, and the hook alone is installed.
+fn activate_gemini_instructions(
+    home: &Path,
+    reference_home: &Path,
+    run: impl FnOnce(&Path) -> Result<RtkRun, String>,
+) -> Result<FilesOutcome, String> {
+    let dir = home.join(".gemini");
+    let paths = [GEMINI_HOOK, GEMINI_HOOK_SUM, GEMINI_MD, GEMINI_SETTINGS].map(|rel| dir.join(rel));
+    let before = paths
+        .iter()
+        .map(|path| read_optional(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [hook_path, sum_path, md_path, settings_path] = &paths;
+    let [hook_before, sum_before, md_before, settings_before] = &before[..] else {
+        unreachable!("four paths, four reads");
     };
 
-    let agents_path = home.join(".codex/AGENTS.md");
-    let content = std::fs::read_to_string(&agents_path)
-        .map_err(|error| format!("read {}: {error}", agents_path.display()))?;
-    let container_reference = format!("@{}", home.join(".codex/RTK.md").display());
-    let host_reference = format!("@{}", host_home.join(".codex/RTK.md").display());
-
-    let mut changed = false;
-    let mut host_reference_seen = false;
-    let mut lines = Vec::new();
-    for line in content.lines() {
-        let normalized = if line.trim() == container_reference {
-            changed = true;
-            host_reference.as_str()
-        } else {
-            line
-        };
-
-        if normalized.trim() == host_reference {
-            if host_reference_seen {
-                changed = true;
-                continue;
-            }
-            host_reference_seen = true;
+    let (mut outcome, by_rtk) = gemini_by_rtk(home, reference_home, run)?;
+    let Some(by_rtk) = by_rtk else {
+        return Ok(outcome);
+    };
+    for (path, existing, rtk) in [
+        (hook_path, hook_before, &by_rtk.hook),
+        (sum_path, sum_before, &by_rtk.hook_sum),
+    ] {
+        if existing.as_ref().is_some_and(|text| *text != rtk.text) {
+            return Ok(FilesOutcome {
+                success: false,
+                stdout: String::new(),
+                stderr: format!(
+                    "{} already exists and is not the one this rtk writes: left as it is, \
+                     nothing changed. Move it aside, then activate again.",
+                    path.display()
+                ),
+            });
         }
-        lines.push(normalized);
+    }
+    let md_is_rtks = md_before.as_deref().is_none_or(|text| {
+        *text == by_rtk.gemini_md.text || sha256_hex(text) == GEMINI_MD_0_39_SHA256
+    });
+    let mut settings = parse_ordered(settings_before.as_deref().unwrap_or("{}"), settings_path)?;
+    let settings_changed = with_gemini_groups(&mut settings, &by_rtk.groups, &by_rtk.older_groups)?;
+
+    for (path, read) in paths.iter().zip(&before) {
+        unchanged_since(path, read)?;
+    }
+    // The hook script before the entry naming it.
+    let mut written = Vec::new();
+    let mut plan: Vec<(&PathBuf, Option<&WrittenByRtk>, Option<String>)> = Vec::new();
+    if hook_before.is_none() {
+        plan.push((hook_path, Some(&by_rtk.hook), None));
+    }
+    if sum_before.is_none() {
+        plan.push((sum_path, Some(&by_rtk.hook_sum), None));
+    }
+    if md_is_rtks && md_before.as_deref() != Some(by_rtk.gemini_md.text.as_str()) {
+        plan.push((md_path, Some(&by_rtk.gemini_md), None));
+    }
+    if settings_changed {
+        plan.push((
+            settings_path,
+            None,
+            Some(ordered_text(&settings, settings_before.as_deref())),
+        ));
+    }
+    for (path, file, text) in plan {
+        let result = match (file, text) {
+            (Some(file), _) => put_written(path, file),
+            (None, Some(text)) => set_file(path, Some(&text)),
+            (None, None) => Ok(()),
+        };
+        let index = paths.iter().position(|known| known == path).unwrap_or(0);
+        written.push((path.clone(), before[index].clone()));
+        if let Err(error) = result {
+            roll_back(&written);
+            return Err(error);
+        }
+    }
+    if !md_is_rtks {
+        outcome.stdout.push_str(&format!(
+            "\n{} is the user's own: kept as it is, RTK's instructions not added (hook only).\n",
+            md_path.display()
+        ));
+    }
+    Ok(outcome)
+}
+
+/// The inverse of [`activate_gemini_instructions`]: RTK's entry leaves
+/// settings.json, and each file of RTK's goes only when it is exactly what
+/// this `rtk` writes (or, for GEMINI.md, what 0.39 wrote); otherwise it is
+/// kept and the answer says why. RTK's own `--uninstall` never runs.
+fn remove_gemini_instructions(
+    home: &Path,
+    reference_home: &Path,
+    run: impl FnOnce(&Path) -> Result<RtkRun, String>,
+) -> Result<FilesOutcome, String> {
+    let dir = home.join(".gemini");
+    let paths = [GEMINI_SETTINGS, GEMINI_HOOK, GEMINI_HOOK_SUM, GEMINI_MD].map(|rel| dir.join(rel));
+    let before = paths
+        .iter()
+        .map(|path| read_optional(path))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let (outcome, by_rtk) = gemini_by_rtk(home, reference_home, run)?;
+    let Some(by_rtk) = by_rtk else {
+        return Ok(FilesOutcome {
+            success: false,
+            stdout: outcome.stdout,
+            stderr: format!(
+                "rtk could not write its own files to compare, nothing removed: {}",
+                outcome.stderr.trim()
+            ),
+        });
+    };
+    let mut kept = Vec::new();
+    let mut changes: Vec<(usize, Option<String>)> = Vec::new();
+    if let Some(text) = &before[0] {
+        let mut settings = parse_ordered(text, &paths[0])?;
+        let all_forms: Vec<_> = by_rtk
+            .groups
+            .iter()
+            .chain(&by_rtk.older_groups)
+            .cloned()
+            .collect();
+        if without_gemini_groups(&mut settings, &all_forms) {
+            changes.push((0, Some(ordered_text(&settings, Some(text)))));
+        }
+    }
+    for (index, rtk) in [
+        (1, &by_rtk.hook),
+        (2, &by_rtk.hook_sum),
+        (3, &by_rtk.gemini_md),
+    ] {
+        let Some(existing) = &before[index] else {
+            continue;
+        };
+        let is_rtks =
+            *existing == rtk.text || (index == 3 && sha256_hex(existing) == GEMINI_MD_0_39_SHA256);
+        if is_rtks {
+            changes.push((index, None));
+        } else {
+            kept.push(paths[index].display().to_string());
+        }
     }
 
-    if !changed {
-        return Ok(false);
+    for (path, read) in paths.iter().zip(&before) {
+        unchanged_since(path, read)?;
     }
-
-    let mut updated = lines.join("\n");
-    updated.push('\n');
-    crate::core::mcp_scanner::atomic_write(&agents_path, &updated)
-        .map_err(|error| format!("write {}: {error}", agents_path.display()))?;
-    Ok(true)
+    // The entry first: it never names a missing script.
+    let mut written = Vec::new();
+    for (index, content) in changes {
+        written.push((paths[index].clone(), before[index].clone()));
+        if let Err(error) = set_file(&paths[index], content.as_deref()) {
+            roll_back(&written);
+            return Err(error);
+        }
+    }
+    // The folder RTK made for its script, when nothing else is in it.
+    let _ = std::fs::remove_dir(dir.join("hooks"));
+    let mut stdout = format!(
+        "RTK removed for Gemini: its entry in {}",
+        paths[0].display()
+    );
+    if !kept.is_empty() {
+        stdout.push_str(&format!("; kept, not RTK's own: {}", kept.join(", ")));
+    }
+    stdout.push('\n');
+    Ok(FilesOutcome {
+        success: true,
+        stdout,
+        stderr: String::new(),
+    })
 }
 
 /// POST /api/rtk/activate
@@ -215,25 +1118,36 @@ pub async fn activate(
 
         tracing::info!("Spawning: rtk {:?} (agent={:?}, HOME={home})", args, agent);
 
+        if matches!(agent, AgentType::Codex | AgentType::GeminiCli) {
+            let home_path = PathBuf::from(&home);
+            let reference_home = codex_reference_home(&home_path, host_home.as_deref());
+            let gemini = *agent == AgentType::GeminiCli;
+            let outcome = tokio::task::spawn_blocking(move || {
+                let run = |scratch: &Path| run_rtk_in_scratch(scratch, &args);
+                if gemini {
+                    activate_gemini_instructions(&home_path, &reference_home, run)
+                } else {
+                    activate_codex_instructions(&home_path, &reference_home, run)
+                }
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("RTK activation stopped: {error}")));
+            record_files(
+                agent,
+                outcome,
+                &mut per_agent,
+                &mut combined_stdout,
+                &mut combined_stderr,
+                &mut any_failure,
+            );
+            continue;
+        }
+
         match crate::core::cmd::tool_cmd("rtk").args(&args).output().await {
             Ok(out) => {
-                let mut success = out.status.success();
+                let success = out.status.success();
                 let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-                let mut stderr = String::from_utf8_lossy(&out.stderr).to_string();
-
-                if success && *agent == AgentType::Codex {
-                    if let Err(error) =
-                        normalize_codex_rtk_reference(Path::new(&home), host_home.as_deref())
-                    {
-                        success = false;
-                        if !stderr.is_empty() && !stderr.ends_with('\n') {
-                            stderr.push('\n');
-                        }
-                        stderr.push_str(&format!(
-                            "RTK activated, but Kronn could not make its Codex instructions host-compatible: {error}"
-                        ));
-                    }
-                }
+                let stderr = String::from_utf8_lossy(&out.stderr).to_string();
 
                 if success {
                     tracing::info!("rtk hook activated for {:?}", agent);
@@ -308,6 +1222,7 @@ pub async fn deactivate(
         ));
     }
     let home = crate::core::child_env::var("HOME").unwrap_or_else(|_| "<unset>".into());
+    let host_home = crate::core::child_env::var_os("KRONN_HOST_HOME").map(PathBuf::from);
 
     let mut per_agent: Vec<RtkAgentActivation> = Vec::new();
     let mut combined_stdout = String::new();
@@ -320,6 +1235,32 @@ pub async fn deactivate(
             continue;
         };
         any_ran = true;
+
+        if matches!(agent, AgentType::Codex | AgentType::GeminiCli) {
+            let home_path = PathBuf::from(&home);
+            let reference_home = codex_reference_home(&home_path, host_home.as_deref());
+            let init = rtk_args_for(agent).unwrap_or_default();
+            let gemini = *agent == AgentType::GeminiCli;
+            let outcome = tokio::task::spawn_blocking(move || {
+                let run = |scratch: &Path| run_rtk_in_scratch(scratch, &init);
+                if gemini {
+                    remove_gemini_instructions(&home_path, &reference_home, run)
+                } else {
+                    remove_codex_instructions(&home_path, &reference_home, run)
+                }
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("RTK removal stopped: {error}")));
+            record_files(
+                agent,
+                outcome,
+                &mut per_agent,
+                &mut combined_stdout,
+                &mut combined_stderr,
+                &mut any_failure,
+            );
+            continue;
+        }
 
         tracing::info!(
             "Spawning: rtk {:?} (agent={:?}, HOME={home}, mode=uninstall)",
@@ -386,6 +1327,38 @@ pub async fn deactivate(
         stderr: combined_stderr,
         per_agent,
     }))
+}
+
+/// Fold a Codex activation or removal into the per-agent answer.
+fn record_files(
+    agent: &AgentType,
+    outcome: Result<FilesOutcome, String>,
+    per_agent: &mut Vec<RtkAgentActivation>,
+    combined_stdout: &mut String,
+    combined_stderr: &mut String,
+    any_failure: &mut bool,
+) {
+    let outcome = outcome.unwrap_or_else(|error| FilesOutcome {
+        success: false,
+        stdout: String::new(),
+        stderr: error,
+    });
+    if !outcome.success {
+        tracing::warn!("rtk for {:?} failed: {}", agent, outcome.stderr.trim());
+        *any_failure = true;
+    }
+    if !outcome.stdout.trim().is_empty() {
+        combined_stdout.push_str(&format!("[{:?}] {}\n", agent, outcome.stdout.trim()));
+    }
+    if !outcome.stderr.trim().is_empty() {
+        combined_stderr.push_str(&format!("[{:?}] {}\n", agent, outcome.stderr.trim()));
+    }
+    per_agent.push(RtkAgentActivation {
+        agent_type: agent.clone(),
+        success: outcome.success,
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+    });
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -694,55 +1667,733 @@ mod tests {
         assert!(rtk_uninstall_args_for(&AgentType::Kiro).is_none());
     }
 
-    #[test]
-    fn codex_rtk_reference_uses_host_home_after_docker_activation() {
-        let container_home = tempfile::tempdir().unwrap();
-        let host_home = tempfile::tempdir().unwrap();
-        let codex_dir = container_home.path().join(".codex");
-        std::fs::create_dir_all(&codex_dir).unwrap();
-        let agents_path = codex_dir.join("AGENTS.md");
+    // ── Codex: RTK in a throwaway HOME (KT-2584) ──────────────────────
+
+    const USER_AGENTS: &str = "# Mine\n\nAlways answer in French.\n";
+    // A user's own hooks, one of them the very command RTK writes, another on
+    // another event: Kronn must leave this file alone.
+    const USER_HOOKS: &str = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook codex"}]}],"SessionStart":[{"hooks":[{"type":"command","command":"echo hello"}]}]}}"#;
+    const RTK_MD: &str = "<!-- rtk-owned: written by `rtk init --codex` -->\n\n# Command output\n";
+
+    fn seed(home: &Path, rel: &str, content: &str) {
+        let path = home.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    fn read_rel(home: &Path, rel: &str) -> Option<String> {
+        std::fs::read_to_string(home.join(rel)).ok()
+    }
+
+    /// What `rtk init -g --codex` 1.4 leaves in its HOME: RTK.md, the
+    /// reference in AGENTS.md and its hook. Kronn takes only RTK.md from it.
+    fn fake_rtk_init(scratch: &Path) -> Result<RtkRun, String> {
+        let codex = scratch.join(".codex");
+        std::fs::write(codex.join("RTK.md"), RTK_MD).unwrap();
         std::fs::write(
-            &agents_path,
-            format!(
-                "@{}\n",
-                container_home.path().join(".codex/RTK.md").display()
-            ),
+            codex.join("AGENTS.md"),
+            format!("@{}\n", codex.join("RTK.md").display()),
         )
         .unwrap();
+        std::fs::write(
+            codex.join("hooks.json"),
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook codex"}]}]}}"#,
+        )
+        .unwrap();
+        Ok(RtkRun {
+            success: true,
+            stdout: format!(
+                "RTK configured for Codex CLI.\n  RTK.md: {}\n",
+                codex.join("RTK.md").display()
+            )
+            .into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
 
-        assert!(
-            normalize_codex_rtk_reference(container_home.path(), Some(host_home.path())).unwrap()
+    #[test]
+    fn a_codex_activation_never_touches_the_users_hooks() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".codex/hooks.json", USER_HOOKS);
+        seed(home.path(), ".codex/AGENTS.md", USER_AGENTS);
+
+        let outcome = activate_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+
+        assert!(outcome.success, "{}", outcome.stderr);
+        assert_eq!(
+            read_rel(home.path(), ".codex/hooks.json").unwrap(),
+            USER_HOOKS
+        );
+        assert_eq!(read_rel(home.path(), ".codex/RTK.md").unwrap(), RTK_MD);
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            format!("{USER_AGENTS}\n{}\n", codex_reference(home.path()))
+        );
+        // RTK's report names the real folder, not the one it ran in.
+        assert!(outcome.stdout.contains(&home.path().display().to_string()));
+        assert!(!outcome.stdout.contains("kronn-rtk-codex-"));
+    }
+
+    #[test]
+    fn activating_twice_then_removing_restores_the_files_byte_for_byte() {
+        for agents in [Some(USER_AGENTS), Some("# Mine\n\nNo last newline"), None] {
+            let home = tempfile::tempdir().unwrap();
+            seed(home.path(), ".codex/hooks.json", USER_HOOKS);
+            if let Some(agents) = agents {
+                seed(home.path(), ".codex/AGENTS.md", agents);
+            }
+
+            for _ in 0..2 {
+                activate_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+            }
+            let reference = codex_reference(home.path());
+            let active = read_rel(home.path(), ".codex/AGENTS.md").unwrap();
+            assert_eq!(active.matches(&reference).count(), 1, "{active}");
+            remove_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+
+            // Absent before: Kronn cannot tell it created the file, which stays, empty.
+            assert_eq!(
+                read_rel(home.path(), ".codex/AGENTS.md").as_deref(),
+                Some(agents.unwrap_or(""))
+            );
+            assert_eq!(
+                read_rel(home.path(), ".codex/hooks.json").unwrap(),
+                USER_HOOKS
+            );
+            assert_eq!(read_rel(home.path(), ".codex/RTK.md"), None);
+        }
+    }
+
+    #[test]
+    fn an_rtk_failure_after_writing_leaves_the_real_home_as_it_was() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".codex/hooks.json", USER_HOOKS);
+        seed(home.path(), ".codex/AGENTS.md", USER_AGENTS);
+
+        let outcome = activate_codex_instructions(home.path(), home.path(), |scratch| {
+            fake_rtk_init(scratch)?;
+            Ok(RtkRun {
+                success: false,
+                stdout: Vec::new(),
+                stderr: b"rtk: failed after writing".to_vec(),
+            })
+        })
+        .unwrap();
+
+        assert!(!outcome.success);
+        assert_eq!(
+            read_rel(home.path(), ".codex/hooks.json").unwrap(),
+            USER_HOOKS
         );
         assert_eq!(
-            std::fs::read_to_string(agents_path).unwrap(),
-            format!("@{}\n", host_home.path().join(".codex/RTK.md").display())
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            USER_AGENTS
+        );
+        assert_eq!(read_rel(home.path(), ".codex/RTK.md"), None);
+    }
+
+    #[test]
+    fn instructions_naming_the_temporary_folder_are_not_copied() {
+        let home = tempfile::tempdir().unwrap();
+        let error = activate_codex_instructions(home.path(), home.path(), |scratch| {
+            let run = fake_rtk_init(scratch)?;
+            std::fs::write(
+                scratch.join(".codex/RTK.md"),
+                format!("Logs go to {}/.local/share/rtk\n", scratch.display()),
+            )
+            .unwrap();
+            Ok(run)
+        })
+        .err()
+        .expect("refused");
+
+        assert!(error.contains("temporary folder"), "{error}");
+        assert_eq!(read_rel(home.path(), ".codex/RTK.md"), None);
+        assert_eq!(read_rel(home.path(), ".codex/AGENTS.md"), None);
+    }
+
+    #[test]
+    fn a_file_changed_while_rtk_ran_is_not_written_over() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".codex/AGENTS.md", USER_AGENTS);
+        let real = home.path().to_path_buf();
+
+        let error = activate_codex_instructions(home.path(), home.path(), |scratch| {
+            seed(&real, ".codex/AGENTS.md", "# Edited meanwhile\n");
+            fake_rtk_init(scratch)
+        })
+        .err()
+        .expect("refused");
+
+        assert!(error.contains("changed while Kronn prepared it"), "{error}");
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            "# Edited meanwhile\n"
+        );
+        assert_eq!(read_rel(home.path(), ".codex/RTK.md"), None);
+    }
+
+    #[test]
+    fn inside_docker_agents_md_names_the_host_path_and_removal_takes_every_form() {
+        let container = tempfile::tempdir().unwrap();
+        let host = tempfile::tempdir().unwrap();
+        // An activation made before Kronn wrote the host path.
+        seed(
+            container.path(),
+            ".codex/AGENTS.md",
+            &format!("{USER_AGENTS}\n{}\n", codex_reference(container.path())),
+        );
+
+        activate_codex_instructions(container.path(), host.path(), fake_rtk_init).unwrap();
+        assert_eq!(
+            read_rel(container.path(), ".codex/AGENTS.md").unwrap(),
+            format!("{USER_AGENTS}\n{}\n", codex_reference(host.path()))
+        );
+
+        remove_codex_instructions(container.path(), host.path(), fake_rtk_init).unwrap();
+        assert_eq!(
+            read_rel(container.path(), ".codex/AGENTS.md").unwrap(),
+            USER_AGENTS
         );
     }
 
     #[test]
-    fn codex_rtk_reference_deduplicates_a_previous_host_entry() {
-        let container_home = tempfile::tempdir().unwrap();
-        let host_home = tempfile::tempdir().unwrap();
-        let codex_dir = container_home.path().join(".codex");
-        std::fs::create_dir_all(&codex_dir).unwrap();
-        let agents_path = codex_dir.join("AGENTS.md");
-        let host_reference = format!("@{}", host_home.path().join(".codex/RTK.md").display());
+    fn a_different_rtk_md_survives_activation_and_removal() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".codex/RTK.md", "# My own notes\n");
+        seed(home.path(), ".codex/AGENTS.md", USER_AGENTS);
+
+        let outcome = activate_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+        assert!(!outcome.success);
+        assert!(
+            outcome.stderr.contains("left as it is"),
+            "{}",
+            outcome.stderr
+        );
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            USER_AGENTS
+        );
+
+        remove_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+        assert_eq!(
+            read_rel(home.path(), ".codex/RTK.md").unwrap(),
+            "# My own notes\n"
+        );
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            USER_AGENTS
+        );
+    }
+
+    #[test]
+    fn a_removal_with_no_reference_keeps_rtk_md() {
+        let home = tempfile::tempdir().unwrap();
+        // RTK's very text, but nothing points at it: not Kronn's to take.
+        seed(home.path(), ".codex/RTK.md", RTK_MD);
+        seed(home.path(), ".codex/AGENTS.md", USER_AGENTS);
+
+        let outcome = remove_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+
+        assert!(
+            outcome.stdout.contains("does not reference it"),
+            "{}",
+            outcome.stdout
+        );
+        assert_eq!(read_rel(home.path(), ".codex/RTK.md").unwrap(), RTK_MD);
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            USER_AGENTS
+        );
+    }
+
+    #[test]
+    fn an_empty_agents_md_stays_an_empty_file() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".codex/AGENTS.md", "");
+
+        activate_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+        remove_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").as_deref(),
+            Some("")
+        );
+        assert_eq!(read_rel(home.path(), ".codex/RTK.md"), None);
+    }
+
+    #[test]
+    fn an_edited_rtk_md_is_kept_and_the_answer_says_why() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".codex/AGENTS.md", USER_AGENTS);
+        activate_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+        seed(
+            home.path(),
+            ".codex/RTK.md",
+            "# Command output\n\nMy rule too.\n",
+        );
+
+        let outcome = remove_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+
+        assert!(
+            outcome.stdout.contains("is not the RTK.md this rtk writes"),
+            "{}",
+            outcome.stdout
+        );
+        assert_eq!(
+            read_rel(home.path(), ".codex/RTK.md").unwrap(),
+            "# Command output\n\nMy rule too.\n"
+        );
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            USER_AGENTS
+        );
+    }
+
+    #[test]
+    fn the_reference_helpers_invert_each_other() {
+        let reference = "@/h/.codex/RTK.md".to_string();
+        for content in ["", "x", "x\n", "a\n\nb\n"] {
+            let added = with_codex_reference(content, &reference, &[]);
+            assert_eq!(with_codex_reference(&added, &reference, &[]), added);
+            assert_eq!(
+                without_codex_reference(&added, std::slice::from_ref(&reference)),
+                content
+            );
+        }
+    }
+
+    // ── Codex: what RTK 0.39 wrote is RTK's, for the file AGENTS.md names ──
+
+    const CODEX_RTK_MD_0_39: &str = include_str!("fixtures/rtk-0.39.0-codex-RTK.md");
+    const GEMINI_MD_0_39: &str = include_str!("fixtures/rtk-0.39.0-GEMINI.md");
+
+    #[test]
+    fn the_0_39_fixtures_are_the_hashed_ones() {
+        assert_eq!(sha256_hex(CODEX_RTK_MD_0_39), CODEX_RTK_MD_0_39_SHA256);
+        assert_eq!(sha256_hex(GEMINI_MD_0_39), GEMINI_MD_0_39_SHA256);
+    }
+
+    #[test]
+    fn a_referenced_0_39_rtk_md_is_replaced_then_removed() {
+        let home = tempfile::tempdir().unwrap();
+        // As Kronn 0.15.4 left it: 0.39's RTK.md, referenced from AGENTS.md.
+        seed(home.path(), ".codex/RTK.md", CODEX_RTK_MD_0_39);
+        seed(
+            home.path(),
+            ".codex/AGENTS.md",
+            &format!("{USER_AGENTS}\n{}\n", codex_reference(home.path())),
+        );
+
+        let outcome = activate_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+        assert!(outcome.success, "{}", outcome.stderr);
+        assert_eq!(read_rel(home.path(), ".codex/RTK.md").unwrap(), RTK_MD);
+
+        seed(home.path(), ".codex/RTK.md", CODEX_RTK_MD_0_39);
+        remove_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+        assert_eq!(read_rel(home.path(), ".codex/RTK.md"), None);
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            USER_AGENTS
+        );
+    }
+
+    #[test]
+    fn an_unreferenced_0_39_rtk_md_is_neither_replaced_nor_removed() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".codex/RTK.md", CODEX_RTK_MD_0_39);
+        seed(home.path(), ".codex/AGENTS.md", USER_AGENTS);
+
+        let outcome = activate_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+        assert!(!outcome.success);
+        remove_codex_instructions(home.path(), home.path(), fake_rtk_init).unwrap();
+
+        assert_eq!(
+            read_rel(home.path(), ".codex/RTK.md").unwrap(),
+            CODEX_RTK_MD_0_39
+        );
+        assert_eq!(
+            read_rel(home.path(), ".codex/AGENTS.md").unwrap(),
+            USER_AGENTS
+        );
+    }
+
+    // ── Gemini: RTK in a throwaway HOME too (KT-2584) ──────────────────
+
+    const RTK_GEMINI_MD: &str = "# Command output\n\nRe-run as `rtk bypass <cmd>`.\n";
+    const RTK_GEMINI_HOOK: &str = "#!/bin/bash\nexec rtk hook gemini\n";
+    const RTK_GEMINI_SUM: &str =
+        "e401666129b4fce7d2abb287944dd0b14b4559597c8cceffc007de73487bdad0  rtk-hook-gemini.sh\n";
+    // Two-space layout, the user's own key order, a hook of the user's on the
+    // very event RTK uses and one on another event.
+    const USER_GEMINI_SETTINGS: &str = r#"{
+  "theme": "Dracula",
+  "hooks": {
+    "AfterTool": [
+      {
+        "matcher": "x",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo mine"
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo before"
+          }
+        ]
+      }
+    ]
+  },
+  "a": 1
+}"#;
+
+    /// What `rtk init -g --gemini --auto-patch` 1.4 leaves in its HOME
+    /// (captured from the real binary): the hook script, its sum, GEMINI.md
+    /// and a settings.json naming the script by its absolute path.
+    fn fake_rtk_gemini(scratch: &Path) -> Result<RtkRun, String> {
+        let dir = scratch.join(".gemini");
+        std::fs::create_dir_all(dir.join("hooks")).unwrap();
+        std::fs::write(dir.join("GEMINI.md"), RTK_GEMINI_MD).unwrap();
+        std::fs::write(dir.join("hooks/rtk-hook-gemini.sh"), RTK_GEMINI_HOOK).unwrap();
+        std::fs::write(dir.join("hooks/.rtk-hook.sha256"), RTK_GEMINI_SUM).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: PathBuf, mode| {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+            };
+            mode(dir.join("hooks/rtk-hook-gemini.sh"), 0o755);
+            mode(dir.join("hooks/.rtk-hook.sha256"), 0o444);
+        }
+        let script = dir.join("hooks/rtk-hook-gemini.sh");
         std::fs::write(
-            &agents_path,
+            dir.join("settings.json"),
             format!(
-                "@{}\n{host_reference}\n",
-                container_home.path().join(".codex/RTK.md").display()
+                r#"{{"hooks":{{"BeforeTool":[{{"matcher":"run_shell_command","hooks":[{{"type":"command","command":"{}"}}]}}]}}}}"#,
+                script.display()
             ),
         )
         .unwrap();
+        Ok(RtkRun {
+            success: true,
+            stdout: format!(
+                "Gemini CLI hook installed (global).\n  Hook: {}\n",
+                script.display()
+            )
+            .into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
 
-        assert!(
-            normalize_codex_rtk_reference(container_home.path(), Some(host_home.path())).unwrap()
+    fn gemini_entry(home: &Path) -> serde_json::Value {
+        serde_json::json!({"matcher": "run_shell_command", "hooks": [{"type": "command",
+            "command": home.join(".gemini/hooks/rtk-hook-gemini.sh").display().to_string()}]})
+    }
+
+    #[test]
+    fn the_ordered_json_reads_back_the_two_space_layout_byte_for_byte() {
+        let path = Path::new("settings.json");
+        assert_eq!(
+            parse_ordered(USER_GEMINI_SETTINGS, path).unwrap().pretty(),
+            USER_GEMINI_SETTINGS
+        );
+        assert_eq!(parse_ordered("{}", path).unwrap().pretty(), "{}");
+    }
+
+    #[test]
+    fn a_users_gemini_md_and_settings_survive_activation_and_removal() {
+        let home = tempfile::tempdir().unwrap();
+        seed(
+            home.path(),
+            ".gemini/GEMINI.md",
+            "# Mine\n\nKeep diffs small.\n",
+        );
+        seed(home.path(), ".gemini/settings.json", USER_GEMINI_SETTINGS);
+
+        let outcome =
+            activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        assert!(outcome.success, "{}", outcome.stderr);
+        assert!(outcome.stdout.contains("hook only"), "{}", outcome.stdout);
+        assert_eq!(
+            read_rel(home.path(), ".gemini/GEMINI.md").unwrap(),
+            "# Mine\n\nKeep diffs small.\n"
+        );
+        let settings: serde_json::Value =
+            serde_json::from_str(&read_rel(home.path(), ".gemini/settings.json").unwrap()).unwrap();
+        assert_eq!(settings["theme"], "Dracula");
+        assert_eq!(
+            settings["hooks"]["AfterTool"][0]["hooks"][0]["command"],
+            "echo mine"
+        );
+        assert_eq!(settings["hooks"]["BeforeTool"][0]["matcher"], "read_file");
+        assert_eq!(
+            settings["hooks"]["BeforeTool"][1],
+            gemini_entry(home.path())
         );
         assert_eq!(
-            std::fs::read_to_string(agents_path).unwrap(),
-            format!("{host_reference}\n")
+            read_rel(home.path(), ".gemini/hooks/rtk-hook-gemini.sh").unwrap(),
+            RTK_GEMINI_HOOK
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script = std::fs::metadata(home.path().join(".gemini/hooks/rtk-hook-gemini.sh"));
+            assert_eq!(script.unwrap().permissions().mode() & 0o777, 0o755);
+        }
+
+        remove_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(
+            read_rel(home.path(), ".gemini/GEMINI.md").unwrap(),
+            "# Mine\n\nKeep diffs small.\n"
+        );
+        assert_eq!(
+            read_rel(home.path(), ".gemini/settings.json").unwrap(),
+            USER_GEMINI_SETTINGS
+        );
+        assert_eq!(
+            read_rel(home.path(), ".gemini/hooks/rtk-hook-gemini.sh"),
+            None
+        );
+        assert_eq!(
+            read_rel(home.path(), ".gemini/hooks/.rtk-hook.sha256"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_empty_gemini_md_stays_an_empty_file() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".gemini/GEMINI.md", "");
+
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        remove_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+
+        assert_eq!(
+            read_rel(home.path(), ".gemini/GEMINI.md").as_deref(),
+            Some("")
+        );
+    }
+
+    #[test]
+    fn gemini_activating_twice_then_removing_gives_back_identical_files() {
+        for settings in [
+            Some(USER_GEMINI_SETTINGS),
+            Some("{\n  \"theme\": \"Dracula\"\n}\n"),
+            None,
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            if let Some(settings) = settings {
+                seed(home.path(), ".gemini/settings.json", settings);
+            }
+
+            for _ in 0..2 {
+                let outcome =
+                    activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini)
+                        .unwrap();
+                assert!(outcome.success, "{}", outcome.stderr);
+            }
+            let active = read_rel(home.path(), ".gemini/settings.json").unwrap();
+            assert_eq!(active.matches("rtk-hook-gemini.sh").count(), 1, "{active}");
+            assert_eq!(
+                read_rel(home.path(), ".gemini/GEMINI.md").unwrap(),
+                RTK_GEMINI_MD
+            );
+            remove_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+
+            let left = read_rel(home.path(), ".gemini/settings.json");
+            match settings {
+                Some(settings) => assert_eq!(left.as_deref(), Some(settings)),
+                // Created by the activation: an empty object is what remains.
+                None => assert_eq!(left.as_deref(), Some("{}")),
+            }
+            assert_eq!(read_rel(home.path(), ".gemini/GEMINI.md"), None);
+            assert_eq!(
+                read_rel(home.path(), ".gemini/hooks/rtk-hook-gemini.sh"),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_gemini_failure_after_rtk_wrote_leaves_the_real_home_as_it_was() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".gemini/GEMINI.md", "# Mine\n");
+        seed(home.path(), ".gemini/settings.json", USER_GEMINI_SETTINGS);
+
+        let outcome = activate_gemini_instructions(home.path(), home.path(), |scratch| {
+            fake_rtk_gemini(scratch)?;
+            Ok(RtkRun {
+                success: false,
+                stdout: Vec::new(),
+                stderr: b"rtk: failed after writing".to_vec(),
+            })
+        })
+        .unwrap();
+
+        assert!(!outcome.success);
+        assert_eq!(
+            read_rel(home.path(), ".gemini/GEMINI.md").unwrap(),
+            "# Mine\n"
+        );
+        assert_eq!(
+            read_rel(home.path(), ".gemini/settings.json").unwrap(),
+            USER_GEMINI_SETTINGS
+        );
+        assert!(!home.path().join(".gemini/hooks").exists());
+    }
+
+    #[test]
+    fn a_0_39_gemini_md_is_replaced_then_removed() {
+        let home = tempfile::tempdir().unwrap();
+        seed(home.path(), ".gemini/GEMINI.md", GEMINI_MD_0_39);
+
+        activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(
+            read_rel(home.path(), ".gemini/GEMINI.md").unwrap(),
+            RTK_GEMINI_MD
+        );
+
+        seed(home.path(), ".gemini/GEMINI.md", GEMINI_MD_0_39);
+        remove_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(read_rel(home.path(), ".gemini/GEMINI.md"), None);
+    }
+
+    #[test]
+    fn a_hook_script_that_is_not_rtks_stops_the_activation() {
+        let home = tempfile::tempdir().unwrap();
+        seed(
+            home.path(),
+            ".gemini/hooks/rtk-hook-gemini.sh",
+            "#!/bin/sh\necho mine\n",
+        );
+        seed(home.path(), ".gemini/settings.json", USER_GEMINI_SETTINGS);
+
+        let outcome =
+            activate_gemini_instructions(home.path(), home.path(), fake_rtk_gemini).unwrap();
+
+        assert!(!outcome.success);
+        assert!(
+            outcome.stderr.contains("left as it is"),
+            "{}",
+            outcome.stderr
+        );
+        assert_eq!(
+            read_rel(home.path(), ".gemini/settings.json").unwrap(),
+            USER_GEMINI_SETTINGS
+        );
+        assert_eq!(read_rel(home.path(), ".gemini/GEMINI.md"), None);
+    }
+
+    #[test]
+    fn inside_docker_the_gemini_hook_is_named_by_the_host_path() {
+        let container = tempfile::tempdir().unwrap();
+        let host = tempfile::tempdir().unwrap();
+        // As RTK left it when it ran in the container: the container's path.
+        let legacy = serde_json::json!({"hooks": {"BeforeTool": [gemini_entry(container.path())]}});
+        seed(
+            container.path(),
+            ".gemini/settings.json",
+            &serde_json::to_string_pretty(&legacy).unwrap(),
+        );
+
+        activate_gemini_instructions(container.path(), host.path(), fake_rtk_gemini).unwrap();
+        let settings: serde_json::Value =
+            serde_json::from_str(&read_rel(container.path(), ".gemini/settings.json").unwrap())
+                .unwrap();
+        assert_eq!(
+            settings["hooks"]["BeforeTool"],
+            serde_json::json!([gemini_entry(host.path())])
+        );
+
+        remove_gemini_instructions(container.path(), host.path(), fake_rtk_gemini).unwrap();
+        assert_eq!(
+            read_rel(container.path(), ".gemini/settings.json").unwrap(),
+            "{}"
+        );
+    }
+
+    // KT-2584 — the real `rtk` driven through Kronn's own handlers, in a
+    // throwaway HOME: activating twice then removing leaves every third-party
+    // hook and instruction in place, byte for byte for Codex and Gemini. Run it at each
+    // RTK bump: `KRONN_RTK_PROOF_HOME=<empty dir> HOME=<same dir>
+    // PATH=<dir of the rtk under test>:$PATH cargo nextest run --run-ignored only
+    // -E 'test(activating_twice_then_removing_keeps_third_party_entries)'`.
+    #[tokio::test]
+    #[ignore = "needs a real rtk on PATH and HOME set to a throwaway folder"]
+    async fn activating_twice_then_removing_keeps_third_party_entries() {
+        let home = PathBuf::from(std::env::var("KRONN_RTK_PROOF_HOME").expect("proof HOME"));
+        assert_eq!(std::env::var("HOME").unwrap(), home.to_str().unwrap());
+        let read = |rel: &str| read_rel(&home, rel).unwrap_or_default();
+        let json = |rel: &str| serde_json::from_str::<serde_json::Value>(&read(rel)).unwrap();
+        let user_hook = serde_json::json!({"type": "command", "command": "echo user-hook"});
+        seed(
+            &home,
+            ".claude/settings.json",
+            r#"{"permissions":{"allow":["Bash(ls:*)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo user-hook"}]}]}}"#,
+        );
+        seed(&home, ".codex/hooks.json", USER_HOOKS);
+        seed(&home, ".codex/AGENTS.md", USER_AGENTS);
+        seed(&home, ".gemini/settings.json", USER_GEMINI_SETTINGS);
+        seed(&home, ".gemini/GEMINI.md", "# Mine\n\nKeep diffs small.\n");
+        let agents = vec![
+            AgentType::ClaudeCode,
+            AgentType::Codex,
+            AgentType::GeminiCli,
+        ];
+        let mentions = |text: &str, needle: &str| text.matches(needle).count();
+
+        for _ in 0..2 {
+            let response = activate(Json(RtkActivateRequest {
+                agents: agents.clone(),
+            }))
+            .await
+            .0
+            .data
+            .expect("activation answer");
+            assert!(response.success, "{}", response.stderr);
+        }
+        let claude = read(".claude/settings.json");
+        assert_eq!(mentions(&claude, "rtk hook claude"), 1, "{claude}");
+        assert_eq!(mentions(&claude, "echo user-hook"), 1, "{claude}");
+        assert_eq!(read(".codex/hooks.json"), USER_HOOKS);
+        let agents_md = read(".codex/AGENTS.md");
+        assert!(agents_md.starts_with(USER_AGENTS), "{agents_md}");
+        assert_eq!(mentions(&agents_md, "RTK.md"), 1, "{agents_md}");
+        assert!(!read(".codex/RTK.md").is_empty());
+        let gemini = json(".gemini/settings.json");
+        assert_eq!(gemini["theme"], "Dracula");
+        assert_eq!(
+            gemini["hooks"]["AfterTool"][0]["hooks"][0]["command"],
+            "echo mine"
+        );
+        assert_eq!(gemini["hooks"]["BeforeTool"][1], gemini_entry(&home));
+        assert_eq!(read(".gemini/GEMINI.md"), "# Mine\n\nKeep diffs small.\n");
+        assert!(!read(".gemini/hooks/rtk-hook-gemini.sh").is_empty());
+
+        let response = deactivate(Json(RtkActivateRequest { agents }))
+            .await
+            .0
+            .data
+            .expect("removal answer");
+        assert!(response.success, "{}", response.stderr);
+        let claude = json(".claude/settings.json");
+        assert_eq!(claude["permissions"]["allow"][0], "Bash(ls:*)");
+        assert_eq!(claude["hooks"]["PreToolUse"][0]["hooks"][0], user_hook);
+        assert!(!read(".claude/settings.json").contains("rtk"));
+        assert_eq!(read(".codex/hooks.json"), USER_HOOKS);
+        assert_eq!(read(".codex/AGENTS.md"), USER_AGENTS);
+        assert_eq!(read_rel(&home, ".codex/RTK.md"), None);
+        assert_eq!(read(".gemini/settings.json"), USER_GEMINI_SETTINGS);
+        assert_eq!(read(".gemini/GEMINI.md"), "# Mine\n\nKeep diffs small.\n");
+        assert_eq!(read_rel(&home, ".gemini/hooks/rtk-hook-gemini.sh"), None);
     }
 
     #[test]
