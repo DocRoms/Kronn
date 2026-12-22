@@ -12,11 +12,13 @@ const backendTarget = process.env.KRONN_VITE_BACKEND_URL ?? process.env.KRONN_BA
 const backendAgent = new URL(backendTarget).protocol === 'https:'
   ? new HttpsAgent({ keepAlive: true })
   : new HttpAgent({ keepAlive: true });
+const devPort = Number(process.env.VITE_DEV_PORT ?? 5173);
 
 export default defineConfig({
   // Linked node_modules can span multiple checkouts. Sharing Vite's deps there
   // lets a second optimizer invalidate the live server's lazy imports (504).
-  cacheDir: process.env.VITE_CACHE_DIR || '.vite',
+  // One folder per port: Vite also locks it against a second dev server.
+  cacheDir: process.env.VITE_CACHE_DIR || (devPort === 5173 ? '.vite' : `.vite/port-${devPort}`),
   plugins: [react(), framePolicyPlugin(backendTarget), nativeBuildPlugin()],
   worker: {
     format: 'es',
@@ -43,7 +45,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: Number(process.env.VITE_DEV_PORT ?? 5173),
+    port: devPort,
     // The backend accepts the WebSocket only from this exact port (KT-1033):
     // never fall back to another one.
     strictPort: true,

@@ -147,8 +147,8 @@ Release notes for 0.9.3 and earlier are available in the
   kept, a linked settings file stays a link, and after a failure Kronn tries to
   put every file back with its mode. What Kronn 0.15.4 activated is recognised (KT-2612). Without a usable
   home folder, the activation says so and writes nothing (KT-2623).
-- Docker image: the npm plugin servers start on Linux and WSL hosts too; `npx`
-  stopped on a missing folder (KT-2610).
+- Docker image: `npx` no longer stops on a missing global package folder on
+  Linux and WSL hosts (KT-2610).
 - Docker image: Node 26 and npm 11 replace Debian's Node 20, out of support, and
   npm 9 (KT-2624).
 - Mermaid: a diagram open in full screen follows the latest render and the
