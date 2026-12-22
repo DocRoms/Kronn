@@ -8,6 +8,7 @@ pub mod adapter_process;
 pub mod bridge_env;
 pub mod claude_adapter;
 pub mod codex_adapter;
+mod codex_session_watch;
 pub mod permission_broker;
 
 use async_trait::async_trait;
@@ -574,6 +575,11 @@ pub trait AcpTransport: Send + Sync {
     /// the run's reader. Empty where the runtime decides its own tools.
     fn permission_denials(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// KT-2634 — the sign of life this runtime lacks besides its output, worded
+    /// to complete a stall reason. `None` when the output is the only one.
+    fn missing_signal(&self) -> Option<&'static str> {
+        None
     }
 }
 
@@ -2091,6 +2097,10 @@ impl AcpHost {
 
     pub fn permission_denials(&self) -> Vec<String> {
         self.transport.permission_denials()
+    }
+
+    pub fn missing_signal(&self) -> Option<&'static str> {
+        self.transport.missing_signal()
     }
 
     /// Refuse an optional session feature unless the runtime negotiated it.

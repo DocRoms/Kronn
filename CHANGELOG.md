@@ -203,6 +203,9 @@ Release notes for 0.9.3 and earlier are available in the
   silent for its stall delay, no longer because the answer took longer than that
   delay in total. A shadow's own time budget replaces its step's maximum
   duration (KT-2633).
+- Agents: a Codex run that reasons for a long time without printing anything is
+  no longer stopped as inactive, as long as its session file grows. The reason
+  for a stop names the signal that was missing (KT-2634).
 
 ### Internal
 

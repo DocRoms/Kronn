@@ -7152,6 +7152,10 @@ pub async fn run_acp_session(
                             0 => idle_watchdog::NO_FIRST_TOKEN.to_owned(),
                             beats => format!("after {beats} event(s)"),
                         };
+                        let progress = match host.missing_signal() {
+                            Some(missing) => format!("{progress}, {missing}"),
+                            None => progress,
+                        };
                         idle_watchdog::stall_reason(&event_agent_label, idle.limit(), &progress)
                     }
                 };
