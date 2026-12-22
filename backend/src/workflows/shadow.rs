@@ -2292,6 +2292,13 @@ mod checkout_tests {
         String::from_utf8_lossy(&out.stdout).to_string()
     }
 
+    async fn assert_carries_new_txt(main: &std::path::Path) {
+        let snapshot = snapshot_main(main.to_str().unwrap()).await.unwrap();
+        let patch = String::from_utf8_lossy(&snapshot.patch);
+        assert!(patch.contains("+++ b/new.txt"), "{patch}");
+        assert!(patch.contains("+one") && patch.contains("+two"), "{patch}");
+    }
+
     /// A new LF file in a repository that converts to CRLF: git's conversion
     /// warning on stderr must not stop every shadow.
     #[tokio::test]
@@ -2301,8 +2308,7 @@ mod checkout_tests {
         git(main.path(), &["add", ".gitattributes"]);
         git(main.path(), &["commit", "-q", "-m", "attr"]);
         std::fs::write(main.path().join("new.txt"), "one\ntwo\n").unwrap();
-        let snapshot = snapshot_main(main.path().to_str().unwrap()).await;
-        assert!(snapshot.is_ok(), "{:?}", snapshot.err());
+        assert_carries_new_txt(main.path()).await;
     }
 
     #[tokio::test]
@@ -2310,8 +2316,7 @@ mod checkout_tests {
         let main = repo_with_commit();
         git(main.path(), &["config", "core.autocrlf", "true"]);
         std::fs::write(main.path().join("new.txt"), "one\ntwo\n").unwrap();
-        let snapshot = snapshot_main(main.path().to_str().unwrap()).await;
-        assert!(snapshot.is_ok(), "{:?}", snapshot.err());
+        assert_carries_new_txt(main.path()).await;
     }
 
     fn repo_with_commit() -> tempfile::TempDir {
