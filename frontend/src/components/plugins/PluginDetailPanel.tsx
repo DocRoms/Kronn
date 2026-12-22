@@ -12,8 +12,8 @@ import { StatusBadge } from '../ui/StatusBadge';
 import type { StatusTone } from '../ui/statusTones';
 import { useConfirm } from '../ui/useConfirm';
 import type { McpConfigDisplay, PluginInterface } from '../../types/generated';
-import { linkify } from '../../lib/linkify';
 import { pluginCredentialKeys } from '../../lib/pluginCredentials';
+import { PluginCredentialHelp } from './PluginCredentialHelp';
 import { CustomApiForm } from './CustomApiForm';
 import { PluginScopeEditor } from './PluginScopeEditor';
 import { PluginAccessPolicyEditor } from './PluginAccessPolicyEditor';
@@ -521,7 +521,9 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
           {availableInterfaces.map(pluginInterface => <div className="mcp-credential-origin-row" key={pluginInterface}>
             <span className="mcp-access-label">{t(`mcp.interface.${pluginInterface}`)}</span>
             <span>{t(cfg.credential_source === 'stored'
-              ? 'mcp.credentialOrigin.stored'
+              // The catalogue asks for no key: the agent's own CLI signs in.
+              ? (pluginInterface === 'mcp' && def && pluginCredentialKeys(def).length === 0
+                ? 'mcp.credentialOrigin.cliOwn' : 'mcp.credentialOrigin.stored')
               : cfg.credential_source === 'cli_token'
                 ? 'mcp.credentialOrigin.cliToken'
                 : pluginInterface === 'cli'
@@ -596,30 +598,29 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
           const credentialKind = cfg.credential_source === 'cli_token' ? 'cli' : 'api';
           const displayEnvKeys = pluginCredentialKeys(def, cfg.env_keys);
           const hasAnything = displayEnvKeys.length > 0 || def?.token_help;
+          // Stored keys the catalogue dropped stay listed, but no longer sign in.
+          const asksKeys = (def ? pluginCredentialKeys(def) : displayEnvKeys).length > 0;
           return hasAnything ? (
           <div className="mcp-detail-section mcp-credential-fields" data-kind={credentialKind} data-detail-tab="credentials">
             <h3 className="mcp-detail-section-title">
               {credentialKind === 'cli' ? <Terminal size={12} /> : <Key size={12} />}
-              {t(credentialKind === 'cli' ? 'mcp.credentials.cliTitle' : 'mcp.credentials.apiTitle')}
+              {t(!asksKeys ? 'mcp.credentials.signInTitle' : credentialKind === 'cli' ? 'mcp.credentials.cliTitle' : 'mcp.credentials.apiTitle')}
               {displayEnvKeys.length > 0 && editingEnvId !== cfg.id && <IconButton size="sm" style={{ marginLeft: 4 }} label={t('mcp.editKeys')} icon={<Pencil size={11} />} onClick={() => handleStartEditSecrets(cfg.id)} />}
             </h3>
-            <div className="mcp-credential-explainer" data-kind={credentialKind} role="note">
+            {asksKeys && <div className="mcp-credential-explainer" data-kind={credentialKind} role="note">
               {credentialKind === 'cli' ? <Terminal size={14} /> : <Key size={14} />}
               <span>
                 <strong>{t(credentialKind === 'cli' ? 'mcp.credentials.cliRecommended' : 'mcp.credentials.apiUsedByKronn')}</strong>
                 <small>{t(credentialKind === 'cli' ? 'mcp.credentials.cliOptionalHint' : 'mcp.credentials.apiHint')}</small>
               </span>
-            </div>
-            {def?.token_help && (() => {
-              const helpKey = `mcp.help.${def.id}`;
-              const translated = t(helpKey);
-              const helpText = translated !== helpKey ? translated : def.token_help;
-              return <p className="mcp-credential-help" style={{ whiteSpace: 'pre-wrap' }}>{linkify(helpText)}</p>;
-            })()}
+            </div>}
+            <PluginCredentialHelp definition={def} t={t} />
             {def?.token_url && <a href={def.token_url} target="_blank" rel="noopener noreferrer" className="mcp-secrets-token-link mb-4"><ExternalLink size={10} /> {t('mcp.getToken')}</a>}
             {displayEnvKeys.map(k => {
               const stored = cfg.env_keys.includes(k);
               const invalid = isInvalidEnvKey(k) || k === cfg.env_invalid;
+              // The catalogue no longer asks for it: kept until the owner removes it.
+              const unexpected = !!def && (cfg.registry_drift?.unexpected_env_keys.includes(k) ?? false);
               // A variable removed while editing leaves on save.
               if (editingEnvId === cfg.id && stored && !(k in editingEnv)) return null;
               return (
@@ -630,7 +631,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                   <div className="flex-row gap-3">
                     <input className="input mcp-input-mono flex-1" value={editingEnvId === cfg.id ? (editingEnv[k] ?? '') : stored ? '••••••••' : ''} onChange={e => setEditingEnv(prev => ({ ...prev, [k]: e.target.value }))} type={editingEnvId === cfg.id && visibleFields.has(k) ? 'text' : 'password'} placeholder={stored ? t('mcp.value') : t('mcp.credentials.notStored')} readOnly={editingEnvId !== cfg.id} onClick={() => { if (editingEnvId !== cfg.id) handleStartEditSecrets(cfg.id); }} />
                     <IconButton size="sm" label={visibleFields.has(k) ? t('mcp.hide') : t('mcp.show')} icon={<Eye size={12} style={{ color: visibleFields.has(k) ? 'var(--kr-accent-ink)' : 'var(--kr-text-ghost)' }} />} onClick={async () => { if (editingEnvId !== cfg.id) { const ok = await handleStartEditSecrets(cfg.id); if (!ok) return; setVisibleFields(prev => new Set(prev).add(k)); } else { toggleFieldVisibility(k); } }} />
-                    {invalid && editingEnvId === cfg.id && <IconButton size="sm" label={t('mcp.envInvalid.remove')} icon={<Trash2 size={12} />} onClick={() => removeEnvKey(k)} data-testid="mcp-env-invalid-remove" />}
+                    {(invalid || unexpected) && editingEnvId === cfg.id && <IconButton size="sm" label={t('mcp.envInvalid.remove')} icon={<Trash2 size={12} />} onClick={() => removeEnvKey(k)} data-testid="mcp-env-invalid-remove" />}
                   </div>
                 </div>
               );

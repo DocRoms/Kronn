@@ -7,6 +7,7 @@ import { onActivationKey } from '../../lib/keyboardActivation';
 import { pluginKind } from '../../lib/pluginKind';
 import { RegistryKindBadge } from './PluginKindBadge';
 import { pluginCredentialKeys, pluginCredentialKind } from '../../lib/pluginCredentials';
+import { PluginCredentialHelp } from './PluginCredentialHelp';
 import { CustomApiForm } from './CustomApiForm';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
@@ -69,7 +70,10 @@ const ENV_PLACEHOLDERS: Record<string, string> = {
   REDIS_URL: 'redis://localhost:6379',
   // PostgreSQL
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
-  POSTGRES_CONNECTION_STRING: 'postgresql://user:pass@localhost:5432/db',
+  POSTGRES_HOST: 'localhost',
+  POSTGRES_PORT: '5432',
+  POSTGRES_DATABASE: 'my_database',
+  BIGQUERY_PROJECT: 'my-gcp-project-id',
   // Chartbeat (API plugin)
   CHARTBEAT_API_KEY: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (32-char key from chartbeat.com account)',
   CHARTBEAT_HOST: 'domain.tld (the site tracked in Chartbeat)',
@@ -428,7 +432,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
                               <span className={`mcp-origin-badge ${m.official ? 'mcp-origin-official' : 'mcp-origin-community'}`}>
                                 {m.official ? t('mcp.official') : t('mcp.community')} — {m.publisher}
                               </span>
-                              {(m.env_keys.length > 0 || m.token_help) && (
+                              {(pluginCredentialKind(m) === 'cli' || pluginCredentialKeys(m).length > 0) && (
                                 pluginCredentialKind(m) === 'cli'
                                   ? <span className="mcp-credential-kind" data-kind="cli"><Terminal size={9} /> {t('mcp.credentials.cliBadge')}</span>
                                   : <span className="mcp-credential-kind" data-kind="api"><Key size={9} /> {t('mcp.credentials.apiBadge')}</span>
@@ -462,16 +466,18 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
           </div>
           {/* Env vars */}
           {(() => {
+            // A new config asks what the catalogue asks today: the keys of an
+            // older config of the same plugin may no longer be read.
             const envKeys = pluginCredentialKeys(
               selectedDef,
-              mcpOverview.configs.find(c => c.server_id === addMcpSelected)?.env_keys ?? [],
+              selectedDef ? [] : mcpOverview.configs.find(c => c.server_id === addMcpSelected)?.env_keys ?? [],
             );
             const credentialKind = pluginCredentialKind(selectedDef);
-            return envKeys.length > 0 ? (
+            return envKeys.length > 0 || selectedDef?.token_help || selectedDef?.token_url ? (
             <div className="mb-5 mcp-credential-fields" data-kind={credentialKind}>
               <div className="flex-row gap-4 mb-3">
                 <label className="mcp-field-label mcp-field-label-inline">
-                  {t(credentialKind === 'cli' ? 'mcp.credentials.cliTitle' : 'mcp.credentials.apiTitle')}
+                  {t(envKeys.length === 0 ? 'mcp.credentials.signInTitle' : credentialKind === 'cli' ? 'mcp.credentials.cliTitle' : 'mcp.credentials.apiTitle')}
                 </label>
                 {selectedDef?.token_url && (
                   <a
@@ -484,17 +490,15 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
                     {t(credentialKind === 'cli' ? 'mcp.credentials.createFallback' : 'mcp.getToken')}
                   </a>
                 )}
-                {!selectedDef?.token_url && selectedDef?.token_help && (
-                  <span className="mcp-token-hint">{selectedDef.token_help}</span>
-                )}
               </div>
-              <div className="mcp-credential-explainer" data-kind={credentialKind} role="note">
+              {envKeys.length > 0 && <div className="mcp-credential-explainer" data-kind={credentialKind} role="note">
                 {credentialKind === 'cli' ? <Terminal size={14} /> : <Key size={14} />}
                 <span>
                   <strong>{t(credentialKind === 'cli' ? 'mcp.credentials.cliRecommended' : 'mcp.credentials.apiUsedByKronn')}</strong>
                   <small>{t(credentialKind === 'cli' ? 'mcp.credentials.cliOptionalHint' : 'mcp.credentials.apiHint')}</small>
                 </span>
-              </div>
+              </div>}
+              <PluginCredentialHelp definition={selectedDef} t={t} />
               {envKeys.map(k => {
                 const isVisible = addVisibleFields.has(k);
                 // Prefer per-plugin metadata (api_spec.config_keys) over

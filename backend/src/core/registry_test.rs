@@ -220,7 +220,6 @@ mod tests {
             // Compute
             "mcp-google-colab",
             // Data Federation
-            "mcp-mindsdb",
             // Cloud — containers
             "mcp-kubernetes",
             // Search
@@ -296,8 +295,8 @@ mod tests {
         assert!(m.tags.contains(&"sql".to_string()));
         assert!(m.tags.contains(&"gcp".to_string()));
         assert!(
-            m.env_keys.contains(&"GOOGLE_PROJECT_ID".to_string()),
-            "BigQuery requires GOOGLE_PROJECT_ID"
+            m.env_keys.contains(&"BIGQUERY_PROJECT".to_string()),
+            "BigQuery requires BIGQUERY_PROJECT"
         );
     }
 
@@ -326,7 +325,6 @@ mod tests {
         let m = reg.iter().find(|m| m.id == "mcp-neon").unwrap();
         assert!(m.tags.contains(&"postgres".to_string()));
         assert!(m.tags.contains(&"serverless".to_string()));
-        assert!(m.env_keys.contains(&"NEON_API_KEY".to_string()));
     }
 
     #[test]
@@ -334,8 +332,6 @@ mod tests {
         let reg = builtin_registry();
         let m = reg.iter().find(|m| m.id == "mcp-datadog").unwrap();
         assert!(m.tags.contains(&"monitoring".to_string()));
-        assert!(m.env_keys.contains(&"DD_API_KEY".to_string()));
-        assert!(m.env_keys.contains(&"DD_APP_KEY".to_string()));
     }
 
     #[test]
@@ -428,19 +424,46 @@ mod tests {
         assert!(m.token_url.is_some());
     }
 
+    // KT-2625 — each of these was started, or its address called, and answered.
+    // The launches they replace printed a help text, crashed, or named a package
+    // or an address that does not exist.
     #[test]
-    fn linear_uses_sse_transport() {
+    fn servers_that_never_started_are_launched_as_their_publisher_says() {
         let reg = builtin_registry();
-        let m = reg.iter().find(|m| m.id == "mcp-linear").unwrap();
-        match &m.transport {
-            McpTransport::Sse { url } => {
-                assert!(
-                    url.contains("linear.app"),
-                    "Linear SSE URL should point to linear.app"
-                );
+        let launch = |id: &str| {
+            let entry = reg.iter().find(|m| m.id == id).expect(id);
+            match &entry.transport {
+                McpTransport::Stdio { command, args } => format!("{command} {}", args.join(" ")),
+                McpTransport::Streamable { url } => {
+                    assert!(entry.env_keys.is_empty(), "{id} signs in with OAuth");
+                    assert_eq!(entry.token_url, None, "{id} has no key to get");
+                    url.clone()
+                }
+                other => panic!("{id}: {other:?}"),
             }
-            _ => panic!("Linear should use SSE transport"),
+        };
+        for (id, expected) in [
+            ("mcp-azure", "npx -y @azure/mcp@4.0.0-beta.14 server start"),
+            ("mcp-gcloud", "npx -y @google-cloud/gcloud-mcp@0.5.3"),
+            (
+                "mcp-bigquery",
+                "npx -y @toolbox-sdk/server@1.21.0 --prebuilt bigquery --stdio",
+            ),
+            (
+                "mcp-postgres",
+                "npx -y @toolbox-sdk/server@1.21.0 --prebuilt postgres --stdio",
+            ),
+            ("mcp-sqlite", "uvx --with mcp<2 mcp-server-sqlite"),
+            ("mcp-drawio", "npx -y @drawio/mcp@1.15.2"),
+            ("mcp-neon", "https://mcp.neon.tech/mcp"),
+            ("mcp-stripe", "https://mcp.stripe.com"),
+            ("mcp-cloudflare", "https://mcp.cloudflare.com/mcp"),
+            ("mcp-datadog", "https://mcp.datadoghq.com/v1/mcp"),
+            ("mcp-linear", "https://mcp.linear.app/mcp"),
+        ] {
+            assert_eq!(launch(id), expected, "{id}");
         }
+        assert!(reg.iter().all(|m| m.id != "mcp-mindsdb"));
     }
 
     // ─── Search function ────────────────────────────────────────────────────────
@@ -715,21 +738,12 @@ mod tests {
             McpTransport::Stdio { command, args } => {
                 assert_eq!(command, "npx");
                 assert!(
-                    args.iter().any(|a| a.contains("drawio-mcp")),
-                    "draw.io MCP args should reference drawio-mcp package"
+                    args.iter().any(|a| a.starts_with("@drawio/mcp@")),
+                    "draw.io MCP args should reference the @drawio/mcp package"
                 );
             }
             _ => panic!("draw.io MCP should use Stdio transport"),
         }
-    }
-
-    #[test]
-    fn mindsdb_mcp_configuration() {
-        let reg = builtin_registry();
-        let m = reg.iter().find(|m| m.id == "mcp-mindsdb").unwrap();
-        assert_eq!(m.name, "MindsDB");
-        assert!(m.env_keys.contains(&"MINDS_API_KEY".to_string()));
-        assert!(m.tags.contains(&"database".to_string()));
     }
 
     // ── Publisher / official tests ──

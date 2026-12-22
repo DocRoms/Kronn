@@ -237,6 +237,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uvx /usr/local/bin/uvx
 # same hooks and filters, no engine). Telemetry stays off without a prompt.
 ARG RTK_VERSION=1.4.0
 ENV RTK_TELEMETRY_DISABLED=1
+# .NET tools such as the Azure MCP server stop at start without ICU (KT-2625).
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 RUN ARCH=$(dpkg --print-architecture) && \
     case "$ARCH" in \
       amd64) RTK_TARGET=x86_64-unknown-linux-musl ;; \

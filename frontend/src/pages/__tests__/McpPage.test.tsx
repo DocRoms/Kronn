@@ -1480,6 +1480,87 @@ describe('McpPage', () => {
     expect(document.body.textContent).toContain('A test server');
   });
 
+  // KT-2625 — a plugin that signs in through the browser has no key to ask for,
+  // and one whose keys changed asks for the new ones only.
+  describe('a plugin whose sign-in changed (KT-2625)', () => {
+    const definition = (id: string, name: string, extra: Partial<McpDefinition>): McpDefinition => ({
+      id, name, description: name, transport: { Streamable: { url: `https://mcp.example.com/${id}` } },
+      env_keys: [], tags: ['database'], token_url: null, token_help: null, publisher: name, official: true, ...extra,
+    } as McpDefinition);
+    const neon = definition('mcp-neon', 'Neon', { token_help: 'OAuth via browser on first connection' });
+    const bigquery = definition('mcp-bigquery', 'BigQuery', {
+      env_keys: ['BIGQUERY_PROJECT'], token_url: 'https://console.example.com', token_help: 'Not available on Linux ARM64',
+    });
+    const drift = (stored: string[], expected: string[]) => ({
+      orphaned: false, stored_env_keys: stored, expected_env_keys: expected,
+      unexpected_env_keys: stored.filter(k => !expected.includes(k)),
+      missing_env_keys: expected.filter(k => !stored.includes(k)),
+    });
+    const overview: McpOverview = {
+      servers: [makeServer('mcp-neon', 'Neon'), makeServer('mcp-bigquery', 'BigQuery')],
+      configs: [
+        makeConfig('old-neon', 'mcp-neon', 'Neon', { env_keys: ['NEON_API_KEY'], registry_drift: drift(['NEON_API_KEY'], []) }),
+        makeConfig('old-bq', 'mcp-bigquery', 'BigQuery', { env_keys: ['GOOGLE_PROJECT_ID'], registry_drift: drift(['GOOGLE_PROJECT_ID'], ['BIGQUERY_PROJECT']) }),
+      ],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+    };
+    const show = () => wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[neon, bigquery]} refetchMcps={noop} />);
+    const pick = (name: string) => {
+      fireEvent.click(getAddPluginButton());
+      const card = [...document.querySelectorAll<HTMLElement>('.mcp-registry-card')].find(c => c.querySelector('.mcp-registry-card-name')?.textContent === name)!;
+      const badge = card.querySelector('.mcp-credential-kind');
+      fireEvent.click(card);
+      return badge;
+    };
+
+    it('adds a browser sign-in plugin with its help and no field, even with an older config', () => {
+      show();
+      expect(pick('Neon')).toBeNull();
+      const block = document.querySelector<HTMLElement>('.mcp-credential-fields')!;
+      expect(block).toHaveTextContent('Connexion');
+      expect(block).toHaveTextContent('OAuth via browser on first connection');
+      expect(block.querySelector('input')).toBeNull();
+      expect(block.querySelector('.mcp-credential-explainer')).toBeNull();
+    });
+
+    it.each([[[]], [['NEON_API_KEY']]])('says the local CLI holds the connection when no key is asked (stored: %j)', stored => {
+      const clean = { ...overview, configs: [makeConfig('new-neon', 'mcp-neon', 'Neon', { env_keys: stored })] };
+      wrap(<McpPage projects={[]} mcpOverview={clean} mcpRegistry={[neon]} refetchMcps={noop} />);
+      openPlugin('Neon');
+      const origin = document.querySelector('.mcp-credential-origin-row')!;
+      expect(origin).toHaveTextContent('Connexion propre au CLI local.');
+      const block = document.querySelector('.mcp-credential-fields')!;
+      expect(block).toHaveTextContent('Connexion');
+      expect(block).not.toHaveTextContent('Utilisé directement par Kronn');
+      expect(block.querySelectorAll('input')).toHaveLength(stored.length);
+    });
+
+    it('asks for the new variable only, with the help beside the link', () => {
+      show();
+      expect(pick('BigQuery')).not.toBeNull();
+      const block = document.querySelector<HTMLElement>('.mcp-credential-fields')!;
+      expect(block).toHaveTextContent('BIGQUERY_PROJECT');
+      expect(block).not.toHaveTextContent('GOOGLE_PROJECT_ID');
+      expect(block).toHaveTextContent('Not available on Linux ARM64');
+      expect(within(block).getByRole('link')).toHaveAttribute('href', 'https://console.example.com');
+    });
+
+    it('keeps the old value of an existing config and lets its owner remove it', async () => {
+      vi.mocked(mcpsApi.revealSecrets).mockResolvedValue([{ key: 'GOOGLE_PROJECT_ID', masked_value: 'old-project' }] as never);
+      show();
+      openPlugin('BigQuery');
+      const block = document.querySelector<HTMLElement>('.mcp-credential-fields')!;
+      expect(block).toHaveTextContent('GOOGLE_PROJECT_ID');
+      expect(block).toHaveTextContent('BIGQUERY_PROJECT');
+      expect(screen.queryByTestId('mcp-env-invalid-remove')).toBeNull();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Modifier les clés' })); });
+      fireEvent.click(screen.getByTestId('mcp-env-invalid-remove'));
+      expect(block).not.toHaveTextContent('GOOGLE_PROJECT_ID');
+      expect(block).toHaveTextContent('BIGQUERY_PROJECT');
+      expect(mcpsApi.updateConfig).not.toHaveBeenCalled();
+    });
+  });
+
   it('makes every registry card a keyboard stop that Enter or Space opens (KT-2006)', () => {
     const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
     const registry: McpDefinition[] = [
