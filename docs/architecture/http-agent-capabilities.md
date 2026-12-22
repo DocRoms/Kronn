@@ -174,7 +174,7 @@ A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
 [src: file: backend/src/api/orchestration.rs:24694-24724#target_aware_task_worker_catalogue_for_discussion]
 [src: file: backend/src/api/orchestration.rs:19535-19538#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:29095-29096#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:28973-28974#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 

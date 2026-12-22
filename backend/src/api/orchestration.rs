@@ -27735,12 +27735,7 @@ pub async fn human_review(
 #[cfg(all(test, feature = "full-tests"))]
 pub mod tests {
     use super::*;
-    use crate::models::{
-        AgentType, AiAuditStatus, AiConfigStatus, CreatePlanningDodItem, CreatePlanningTaskRequest,
-        PlanningTaskStatus, Project, ValidationSpec,
-    };
-    use std::path::Path;
-    use std::process::Command;
+    use crate::models::{AgentType, ValidationSpec};
     use std::sync::Arc;
 
     // KT-2118 — a dispatch escalated with processes left names them, its lane,
@@ -27941,8 +27936,6 @@ pub mod tests {
         let out = insert_before_tests("## 测试\nkronn\n".into(), "部分\n", RoomLang::Zh);
         assert!(out.starts_with("部分\n## 测试\n"), "{out}");
     }
-    use std::time::Duration;
-    use tokio::sync::RwLock;
 
     #[tokio::test]
     async fn a_room_native_agent_is_principal_only_for_its_own_running_turn() {
@@ -28273,121 +28266,6 @@ pub mod tests {
             matches!(outcome, ReviewOutcome::NotAddressed),
             "a stranger stays opaque"
         );
-    }
-
-    /// `(endpoint, success, error, error_code)` of one principal lifecycle call.
-    type LifecycleAnswer = (&'static str, bool, Option<String>, Option<String>);
-
-    /// Call status, review, cancel, resume and reassign on `exec_id` with one
-    /// room-agent identity, optionally ALSO naming a CLI session (`mixed`).
-    async fn every_principal_call(
-        state: &AppState,
-        exec_id: &str,
-        room: SpawnedAgentCaller,
-        mixed: bool,
-    ) -> Vec<LifecycleAnswer> {
-        let (agent, session) = if mixed {
-            ("Codex".to_string(), "cli-session".to_string())
-        } else {
-            (String::new(), String::new())
-        };
-        let caller = || TaskExecCallerRequest {
-            source_agent: agent.clone(),
-            source_session_id: session.clone(),
-            spawned_agent: None,
-            room_agent: Some(room.clone()),
-        };
-        fn answer<T: Serialize>(name: &'static str, r: ApiResponse<T>) -> LifecycleAnswer {
-            (name, r.success, r.error, r.error_code)
-        }
-        let Json(status) = task_exec_status(
-            State(state.clone()),
-            Path(exec_id.to_string()),
-            None,
-            Json(TaskExecStatusRequest {
-                caller: caller(),
-                ..Default::default()
-            }),
-        )
-        .await;
-        let Json(review) = review(
-            State(state.clone()),
-            None,
-            Json(ReviewRequest {
-                task_execution_id: exec_id.to_string(),
-                decision: serde_json::json!({
-                    "version": "1", "task_ref": "KT-1", "decision": "approve"
-                }),
-                source_agent: mixed.then(|| agent.clone()),
-                source_session_id: mixed.then(|| session.clone()),
-                room_agent: Some(room.clone()),
-            }),
-        )
-        .await;
-        let Json(cancel) = task_exec_cancel(
-            State(state.clone()),
-            Path(exec_id.to_string()),
-            None,
-            Json(TaskExecCancelRequest {
-                source_agent: agent.clone(),
-                source_session_id: session.clone(),
-                room_agent: Some(room.clone()),
-                reason: "stop".into(),
-                cleanup_policy: None,
-            }),
-        )
-        .await;
-        let Json(resume) = task_exec_resume(
-            State(state.clone()),
-            Path(exec_id.to_string()),
-            None,
-            Json(caller()),
-        )
-        .await;
-        let Json(reassign) = task_exec_reassign(
-            State(state.clone()),
-            Path(exec_id.to_string()),
-            Json(TaskExecReassignRequest {
-                source_agent: agent.clone(),
-                source_session_id: session.clone(),
-                room_agent: Some(room.clone()),
-                worker: None,
-                validations: Some(Vec::new()),
-                extend_review_rounds: None,
-                reason: "retry".into(),
-            }),
-        )
-        .await;
-        vec![
-            answer("status", status),
-            answer("review", review),
-            answer("cancel", cancel),
-            answer("resume", resume),
-            answer("reassign", reassign),
-        ]
-    }
-
-    /// The execution row plus its event and review journals: a refused call
-    /// must leave all three exactly as they were.
-    async fn execution_state(db: &std::sync::Arc<Database>, exec_id: &str) -> serde_json::Value {
-        let id = exec_id.to_string();
-        db.with_conn(move |conn| {
-            let execution = crate::db::orchestration::get_task_execution(conn, &id)?;
-            let count = |table: &str| -> anyhow::Result<i64> {
-                Ok(conn.query_row(
-                    &format!("SELECT COUNT(*) FROM {table} WHERE task_execution_id = ?1"),
-                    [&id],
-                    |row| row.get(0),
-                )?)
-            };
-            Ok(serde_json::json!({
-                "execution": execution,
-                "events": count("task_execution_events")?,
-                "reviews": count("task_execution_reviews")?,
-            }))
-        })
-        .await
-        .unwrap()
     }
 
     #[test]

@@ -450,33 +450,4 @@ pub mod tests {
         assert!(render_key("{{ticketKey}}", &vars, &two_lines).is_err());
         assert_eq!(normalize_key(Some("  ".into())), None);
     }
-
-    fn run_for(id: &str, project: &str, status: crate::models::RunStatus) -> WorkflowRun {
-        serde_json::from_value(serde_json::json!({
-            "id": id, "workflow_id": "wf-scope", "status": status,
-            "trigger_context": null, "step_results": [], "tokens_used": 0,
-            "workspace_path": null, "started_at": "2026-01-01T00:00:00Z",
-            "finished_at": null, "run_type": "linear", "batch_total": 0,
-            "batch_completed": 0, "batch_failed": 0, "batch_no_response": 0,
-            "batch_name": null, "parent_run_id": null, "state": {},
-            "produced_branches": [], "concurrency_key": null,
-            "project_id": project
-        }))
-        .unwrap()
-    }
-
-    /// A run parked on a provider quota, as KT-811 leaves it.
-    fn quota_run(id: &str, parent: Option<&str>, wake_at: Option<&str>) -> WorkflowRun {
-        let mut run = run_for(id, "p", crate::models::RunStatus::WaitingQuota);
-        run.parent_run_id = parent.map(String::from);
-        run.step_results = vec![serde_json::from_value(serde_json::json!({
-            "step_name": "Agent", "status": "WaitingQuota", "output": "", "duration_ms": 0,
-            "quota_wait": {
-                "id": "w1", "reset_at": "2026-11-11T02:00:00Z",
-                "wake_at": wake_at, "attempt": 1
-            }
-        }))
-        .unwrap()];
-        run
-    }
 }
