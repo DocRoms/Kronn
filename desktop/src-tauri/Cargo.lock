@@ -2647,6 +2647,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "kronn-git"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "directories",
+ "fs2",
+ "inventory",
+ "kronn-access",
+ "kronn-l0",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
 name = "kronn-l0"
 version = "0.15.4"
 dependencies = [
@@ -2729,6 +2748,7 @@ dependencies = [
  "inventory",
  "keyring-core",
  "kronn-access",
+ "kronn-git",
  "kronn-l0",
  "libc",
  "open",
