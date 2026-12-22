@@ -216,6 +216,8 @@ Release notes for 0.9.3 and earlier are available in the
   after the run's maximum duration (KT-2217).
 - MCP: `page_delete_dataset` and `qp_delete` no longer fail with "invalid JSON
   body" (KT-2602).
+- Workflows: an Exec output that an Agent's prompt reads is cut at 512 KB instead
+  of 100 KB, so a review receives the whole patch (KT-2594).
 
 ### Internal
 

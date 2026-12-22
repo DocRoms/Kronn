@@ -3712,11 +3712,7 @@ async fn execute_run_body(
                         &ctx,
                         workflow.project_id.as_deref(),
                         carrying_repository.as_deref(),
-                        super::exec_step::output_limit_for(
-                            step,
-                            &workflow.steps,
-                            &workflow.on_failure,
-                        ),
+                        super::exec_step::output_limit_in_run(step, &workflow.steps, &workflow.on_failure, &state.db, Some(&run.id)).await,
                     )
                     .await
                 }
@@ -4854,11 +4850,14 @@ async fn execute_run_body(
                         &ctx,
                         workflow.project_id.as_deref(),
                         carrying_repository.as_deref(),
-                        super::exec_step::output_limit_for(
+                        super::exec_step::output_limit_in_run(
                             rb_step,
                             &workflow.steps,
                             &workflow.on_failure,
-                        ),
+                            &state.db,
+                            Some(&run.id),
+                        )
+                        .await,
                     )
                     .await
                 }

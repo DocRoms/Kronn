@@ -61,6 +61,9 @@ pub const MAX_COLLECT_OUTPUT_BYTES: usize = 1024 * 1024;
 /// Limit for a step a `PublishPageData` reads: a page needs the whole
 /// document, and 2 MiB is also what `POST /api/pages/{id}/publish` accepts.
 pub const MAX_PUBLISH_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+/// Limit for a step an Agent's prompt reads (KT-2594): several times a large
+/// patch, and still far under what a prompt may weigh.
+pub const MAX_AGENT_INPUT_BYTES: usize = 512 * 1024;
 /// Start of every truncation marker, whatever the limit.
 pub const TRUNCATION_MARKER_PREFIX: &str = "[TRUNCATED: kept ";
 
@@ -402,7 +405,8 @@ fn source_producer<'a>(
 
 /// Output limit for `step` in a workflow made of `steps` and `on_failure`:
 /// raised to [`MAX_PUBLISH_OUTPUT_BYTES`] when a `PublishPageData` write reads
-/// it, by name or as `previous_step`. Best effort, from list order: a jump can
+/// it, by name or as `previous_step`, and to [`MAX_AGENT_INPUT_BYTES`] when an
+/// Agent's prompt does. Best effort, from list order: a jump can
 /// change what `previous_step` holds, and the publish then refuses a cut
 /// output from what the run recorded, never publishes it.
 pub fn output_limit_for(
@@ -431,9 +435,70 @@ pub fn output_limit_for(
     };
     if read_in(steps, on_failure) || read_in(on_failure, steps) {
         MAX_PUBLISH_OUTPUT_BYTES
+    } else if prompt_reads(step, steps, on_failure) || prompt_reads(step, on_failure, steps) {
+        MAX_AGENT_INPUT_BYTES
     } else {
         MAX_OUTPUT_BYTES
     }
+}
+
+/// Whether an Agent step of `sequence` puts the stdout of `exec` in its prompt.
+fn prompt_reads(exec: &WorkflowStep, sequence: &[WorkflowStep], other: &[WorkflowStep]) -> bool {
+    let lineage = StepLineage { sequence, other };
+    sequence
+        .iter()
+        .filter(|agent| agent.step_type == StepType::Agent)
+        .any(|agent| {
+            std::iter::once(&agent.prompt_template)
+                .chain(agent.quick_prompt_variables.values())
+                .filter_map(|template| super::template::placeholder_paths(template).ok())
+                .flatten()
+                .filter(|path| {
+                    [
+                        "output",
+                        "data",
+                        "data_json",
+                        "data.stdout",
+                        "data_json.stdout",
+                    ]
+                    .iter()
+                    .any(|field| path.ends_with(&format!(".{field}")))
+                })
+                .any(|path| {
+                    source_producer(&path, &agent.name, lineage)
+                        .is_some_and(|producer| producer.name == exec.name)
+                })
+        })
+}
+
+/// [`output_limit_for`] in a run: a prompt kept in a Quick Prompt is loaded to
+/// see what it reads. One that cannot be loaded raises nothing here; its own
+/// step says why.
+pub async fn output_limit_in_run(
+    step: &WorkflowStep,
+    steps: &[WorkflowStep],
+    on_failure: &[WorkflowStep],
+    db: &crate::db::Database,
+    run_id: Option<&str>,
+) -> usize {
+    let limit = output_limit_for(step, steps, on_failure);
+    let by_reference = |agent: &WorkflowStep| {
+        agent.step_type == StepType::Agent
+            && agent.quick_prompt_id.is_some()
+            && agent.prompt_template.trim().is_empty()
+    };
+    if limit > MAX_OUTPUT_BYTES || !steps.iter().chain(on_failure).any(by_reference) {
+        return limit;
+    }
+    let mut steps = steps.to_vec();
+    let mut on_failure = on_failure.to_vec();
+    for agent in steps.iter_mut().chain(on_failure.iter_mut()) {
+        if by_reference(agent) {
+            let _ = super::quick_prompt_hydrate::hydrate_step_from_quick_prompt(agent, db, run_id)
+                .await;
+        }
+    }
+    output_limit_for(step, &steps, &on_failure)
 }
 
 /// A workflow Exec step: the workflow author chose the command, so it gets
@@ -2221,6 +2286,47 @@ mod tests {
             MAX_PUBLISH_OUTPUT_BYTES
         );
         assert_eq!(output_limit_for(&exec, &steps, &[]), MAX_OUTPUT_BYTES);
+    }
+
+    #[test]
+    fn an_output_an_agent_prompt_reads_gets_a_higher_limit() {
+        let exec = exec_step("write_ctx", Some("cat"), vec![], None);
+        let limit = |prompt: &str, variable: Option<&str>| {
+            let agent = WorkflowStep {
+                name: "reason".into(),
+                step_type: StepType::Agent,
+                prompt_template: prompt.into(),
+                quick_prompt_variables: variable
+                    .map(|value| ("ctx".to_string(), value.to_string()))
+                    .into_iter()
+                    .collect(),
+                ..WorkflowStep::default()
+            };
+            output_limit_for(&exec, &[exec.clone(), agent], &[])
+        };
+        for read in [
+            "{{steps.write_ctx.data.stdout}}",
+            "Review: {{ steps.write_ctx.data.stdout ?? \"none\" }}",
+            "{{previous_step.data.stdout}}",
+            "{{previous_step.data_json.stdout}}",
+            "{{steps.write_ctx.data_json.stdout}}",
+            "{{steps.write_ctx.output}}",
+        ] {
+            assert_eq!(limit(read, None), MAX_AGENT_INPUT_BYTES, "{read}");
+        }
+        assert_eq!(
+            limit("{{ctx}}", Some("{{steps.write_ctx.data.stdout}}")),
+            MAX_AGENT_INPUT_BYTES
+        );
+        for other in [
+            "steps.write_ctx.data.stdout",
+            "{{steps.write_ctx.data.stdout_file}}",
+            "{{steps.write_ctx.data.exit_code}}",
+            "{{steps.write_ctx.status}}",
+            "{{steps.elsewhere.data.stdout}}",
+        ] {
+            assert_eq!(limit(other, None), MAX_OUTPUT_BYTES, "{other}");
+        }
     }
 
     #[tokio::test]
