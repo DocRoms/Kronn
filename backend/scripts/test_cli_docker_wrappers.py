@@ -105,6 +105,18 @@ class AzureDockerWrapperTests(unittest.TestCase):
         self.assertIn("host", result.stderr)
 
 
+class ImageNodeVersionTests(unittest.TestCase):
+    def test_backend_and_frontend_images_share_one_node_major(self):
+        majors = {
+            name: set(re.findall(r"\bnode:(\d+)-", (ROOT / name / "Dockerfile").read_text()))
+            for name in ("backend", "frontend")
+        }
+        self.assertEqual(len(majors["backend"]), 1, majors)
+        self.assertEqual(majors["backend"], majors["frontend"])
+        # Debian's own Node would come back, years older.
+        self.assertNotRegex(DOCKERFILE.read_text(), r"(?m)^[^#\n]*\bnodejs\b")
+
+
 class E2eContainerWorkflowTests(unittest.TestCase):
     def test_ci_jobs_have_hard_bounded_timeouts(self):
         jobs = {

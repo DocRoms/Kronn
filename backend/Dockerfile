@@ -90,8 +90,10 @@ RUN printf '%s\n' \
       'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
       > /etc/apt/sources.list.d/debian-backports.sources \
     && apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl gnupg nodejs npm python3 python3-pip python3-venv \
+    ca-certificates curl gnupg python3 python3-pip python3-venv \
     make gh openssh-client unzip \
+    # Loaded by the Node.js binary copied below.
+    libatomic1 libstdc++6 \
     # `setpriv` (util-linux) drops root to the host user in entrypoint.sh.
     util-linux \
     # kronn-docs sidecar (WeasyPrint) runtime libs. WeasyPrint renders via
@@ -106,6 +108,14 @@ RUN printf '%s\n' \
     && rm -rf /var/lib/apt/lists/* \
     # Fail the build, not every container start, if the privilege drop is absent.
     && setpriv --version
+
+# Node.js and npm from the official image, for the agents and the npm MCP
+# servers: Debian's Node 20 is out of support.
+COPY --from=node:26-trixie-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:26-trixie-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && node --version && npm --version && npx --version
 
 # Microsoft 365's API-only plugin obtains a delegated Graph token from Azure
 # CLI. Microsoft supports Bookworm packages (the runtime itself is Trixie), so
