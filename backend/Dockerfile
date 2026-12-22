@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 # ── Build stage ───────────────────────────────────────────────────────────────
-FROM rust:1-slim AS builder
+# The builder's Debian is the runtime's (trixie): a binary linked against a newer
+# glibc than the runtime ships would not start.
+FROM rust:1-slim-trixie AS builder
 WORKDIR /build
 
 # CARGO_PROFILE: "release" for prod (LTO, slow), "fast" for dev (no LTO, ~4x faster)
@@ -92,10 +94,10 @@ RUN printf '%s\n' \
     make gh openssh-client unzip \
     # `setpriv` (util-linux) drops root to the host user in entrypoint.sh.
     util-linux \
-    # kronn-docs sidecar (WeasyPrint) runtime libs. WeasyPrint >=62 renders via
+    # kronn-docs sidecar (WeasyPrint) runtime libs. WeasyPrint renders via
     # Pango + HarfBuzz; the older cairo/gdk-pixbuf libs are kept as a harmless
-    # superset so any pinned version in the <65 range resolves. fonts-dejavu-core
-    # gives WeasyPrint a default font so PDFs aren't glyphless.
+    # superset. fonts-dejavu-core gives WeasyPrint a default font so PDFs
+    # aren't glyphless.
     libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
     libgdk-pixbuf-2.0-0 libcairo2 libffi8 fonts-dejavu-core libfontconfig1 \
     && apt-get install -y --no-install-recommends \
@@ -110,7 +112,7 @@ RUN printf '%s\n' \
 # pin that signed repository suite and the exact CLI version for reproducible
 # amd64/arm64 images. `/usr/bin/az` is wrapped below to read the host's mounted
 # `~/.azure` profile; stdout remains the short-lived token consumed in memory.
-ARG AZURE_CLI_VERSION=2.88.0
+ARG AZURE_CLI_VERSION=2.94.1
 RUN mkdir -p /etc/apt/keyrings \
     && curl -sLS https://packages.microsoft.com/keys/microsoft.asc \
       | gpg --dearmor > /etc/apt/keyrings/microsoft.gpg \
@@ -138,35 +140,44 @@ RUN chmod 0755 /usr/bin/az
 # GTK/X11/alsa stack), and the non-root `kronn` agent has no working sudo/apt —
 # so `mcp__Playwright__browser_navigate` failed with "missing libraries" and the
 # browser could never launch (only the host CLI, with a full desktop, worked).
-# Bake the browser AND its deps into the image, in a shared world-rwx path that
-# the kronn-run MCP both reads from and (if its pinned build differs) can refresh.
+# Bake the browser AND its deps into the image, in a shared path the kronn-run
+# MCP reads from.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-# Two distinct things: (1) the apt system libs Chromium needs (version-
-# independent), and (2) the EXACT browser the Playwright MCP drives. The MCP
-# (even invoked as `--browser chromium`) uses the **chrome-for-testing** build,
-# a different artifact than `playwright install chromium` — so we install THAT
-# one via the MCP's own command. Without it, `browser_navigate` returned
-# "Browser chrome-for-testing is not installed" and the agent's browser tooling
-# never worked. World-rwx so the kronn agent reads it (and can refresh if a
-# newer MCP pins a different build). KT-1975 — the version is the catalogue's
-# (`core/registry.rs`, PLAYWRIGHT_MCP_PACKAGE): an upstream release must not
-# install a build the pinned server does not drive.
-ARG PLAYWRIGHT_MCP_VERSION=0.0.86
-RUN npx -y playwright@latest install-deps chromium \
+# Two distinct things: (1) the apt system libs Chromium needs, and (2) the EXACT
+# browser the Playwright MCP drives. The MCP (even invoked as `--browser
+# chromium`) uses the **chrome-for-testing** build, a different artifact than
+# `playwright install chromium` — so we install THAT one via the MCP's own
+# command. Without it, `browser_navigate` returned "Browser chrome-for-testing
+# is not installed" and the agent's browser tooling never worked. KT-1975 — the
+# version is the catalogue's (`core/registry.rs`, PLAYWRIGHT_MCP_PACKAGE): an
+# upstream release must not install a build the pinned server does not drive.
+# KT-2597 — `install-deps` runs the `playwright` that same MCP version depends
+# on, never a floating one. The tree is root-owned and read-only to the runtime
+# user: Playwright writes there only to install, and the pinned build is here.
+ARG PLAYWRIGHT_MCP_VERSION=0.0.88
+RUN npx -y -p "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" playwright install-deps chromium \
     && npx -y "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" install-browser chrome-for-testing \
-    && chmod -R a+rwx /ms-playwright \
+    && chown -R root:root /ms-playwright \
+    && chmod -R u+rwX,go+rX,go-w /ms-playwright \
     && rm -rf /var/lib/apt/lists/*
 
-# Install glab (GitLab CLI) for MR creation
+# Install glab (GitLab CLI) for MR creation and `glab mcp serve`. Held at
+# 1.130.0: 1.131.0 removed `glab mcp serve`, which the catalogue's GitLab
+# server (`mcp-gitlab` in core/registry.rs) still launches.
+ARG GLAB_VERSION=1.130.0
 RUN ARCH=$(dpkg --print-architecture) && \
-    curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v1.52.0/downloads/glab_1.52.0_linux_${ARCH}.deb" -o /tmp/glab.deb && \
-    dpkg -i /tmp/glab.deb && rm /tmp/glab.deb
+    cd /tmp && \
+    curl -fsSLO "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${ARCH}.deb" && \
+    curl -fsSLo glab-checksums "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/checksums.txt" && \
+    sha256sum --ignore-missing --check glab-checksums && \
+    dpkg -i "glab_${GLAB_VERSION}_linux_${ARCH}.deb" && \
+    rm -f "glab_${GLAB_VERSION}_linux_${ARCH}.deb" glab-checksums
 
 # Fastly's official MCP server shells out to the Fastly CLI. Bake both pinned
 # Go binaries so the registry entry works in Docker without user-side installs.
 # The wrapper below points the Linux CLI at the host's read-only Fastly profile;
 # the API token never becomes a Docker env var or a Kronn config value.
-ARG FASTLY_CLI_VERSION=15.4.0
+ARG FASTLY_CLI_VERSION=18.0.0
 ARG FASTLY_MCP_VERSION=0.1.11
 RUN ARCH=$(dpkg --print-architecture) && \
     case "$ARCH" in \
@@ -189,37 +200,48 @@ COPY scripts/fastly-docker-wrapper.sh /usr/local/bin/fastly
 RUN chmod 0755 /usr/local/bin/fastly
 
 # Install Bun for MCP servers and agent tooling that require it.
+ARG BUN_VERSION=1.5.0
 RUN BUN_ARCH=$(dpkg --print-architecture | sed 's/amd64/x64/' | sed 's/arm64/aarch64/') && \
-    curl -fsSL "https://github.com/oven-sh/bun/releases/latest/download/bun-linux-${BUN_ARCH}.zip" -o /tmp/bun.zip && \
-    unzip -o /tmp/bun.zip -d /tmp/bun && \
-    mv /tmp/bun/bun-linux-${BUN_ARCH}/bun /usr/local/bin/bun && \
+    cd /tmp && \
+    curl -fsSLO "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-${BUN_ARCH}.zip" && \
+    curl -fsSLo bun-checksums "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/SHASUMS256.txt" && \
+    sha256sum --ignore-missing --check bun-checksums && \
+    unzip -o "bun-linux-${BUN_ARCH}.zip" -d /tmp/bun && \
+    mv "/tmp/bun/bun-linux-${BUN_ARCH}/bun" /usr/local/bin/bun && \
     chmod +x /usr/local/bin/bun && \
-    rm -rf /tmp/bun /tmp/bun.zip
+    rm -rf /tmp/bun "bun-linux-${BUN_ARCH}.zip" bun-checksums
 
 # Install uv (pinned version) as root, then make available to kronn user
-COPY --from=ghcr.io/astral-sh/uv:0.5.14 /uv /usr/local/bin/uv
-COPY --from=ghcr.io/astral-sh/uv:0.5.14 /uvx /usr/local/bin/uvx
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uvx /usr/local/bin/uvx
 
 # Install RTK (Rust Token Killer) — compresses shell outputs from agents
-# before they reach the LLM context. Pinned: RTK is 0.x, each bump is
-# manual + validated against regression fixtures in backend/tests.
-ARG RTK_VERSION=0.39.0
+# before they reach the LLM context. Pinned: each bump is manual + validated
+# against regression fixtures in backend/tests. Since RTK 1.0 the `rtk-<target>`
+# download also carries a BUSL-1.1 engine; the image redistributes RTK, so it
+# takes the `rtk-oss-<target>` edition (Apache-2.0 only, same `rtk` binary,
+# same hooks and filters, no engine). Telemetry stays off without a prompt.
+ARG RTK_VERSION=1.4.0
+ENV RTK_TELEMETRY_DISABLED=1
 RUN ARCH=$(dpkg --print-architecture) && \
     case "$ARCH" in \
       amd64) RTK_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RTK_TARGET=aarch64-unknown-linux-gnu ;; \
       *) echo "Unsupported arch for RTK: $ARCH" && exit 1 ;; \
     esac && \
-    curl -fsSL -o /tmp/rtk.tar.gz "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-${RTK_TARGET}.tar.gz" && \
-    tar -xzf /tmp/rtk.tar.gz -C /usr/local/bin rtk && \
+    cd /tmp && \
+    curl -fsSLO "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-oss-${RTK_TARGET}.tar.gz" && \
+    curl -fsSLo rtk-checksums "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/checksums.txt" && \
+    sha256sum --ignore-missing --check rtk-checksums && \
+    tar -xzf "rtk-oss-${RTK_TARGET}.tar.gz" -C /usr/local/bin rtk && \
     chmod +x /usr/local/bin/rtk && \
-    rm /tmp/rtk.tar.gz
+    rm -f "rtk-oss-${RTK_TARGET}.tar.gz" rtk-checksums
 
 # Install ccusage (agent CLI usage/cost reporter) globally so `GET /api/usage`
 # can shell out to it with zero runtime npx fetch — same "pre-installed, pinned"
 # discipline as RTK above. Reads the CLIs' local JSONL logs (Claude / Codex /
 # Gemini …) and reports real token + cache breakdown with up-to-date pricing.
-ARG CCUSAGE_VERSION=20.0.5
+ARG CCUSAGE_VERSION=20.1.4
 RUN npm install -g ccusage@${CCUSAGE_VERSION} && npm cache clean --force \
     # ccusage 20.x ships a native binary it tries to `chmod +x` on first run.
     # The backend runs as the non-root `kronn` user, who can't chmod a
@@ -254,7 +276,9 @@ RUN mkdir -p /data /run-artifacts && chown kronn:kronn /data /run-artifacts
 # Pre-create directories that volumes will mount into
 # A new named volume copies its mount point's owner: without these, Claude
 # Code cannot save a session and every resumed discussion turn fails.
-RUN mkdir -p /home/kronn/.local/bin /home/kronn/.local/share/uv \
+# `.local/lib` is npm's global tree under NPM_CONFIG_PREFIX: `npx` reads it and
+# stops on ENOENT, so no npm MCP server started until an `npm install -g` ran.
+RUN mkdir -p /home/kronn/.local/bin /home/kronn/.local/lib /home/kronn/.local/share/uv \
     /home/kronn/.npm /home/kronn/.cache/uv /home/kronn/.config \
     /home/kronn/.claude/projects /home/kronn/.claude/sessions \
     && chown -R kronn:kronn /home/kronn/.local /home/kronn/.npm /home/kronn/.cache /home/kronn/.config \

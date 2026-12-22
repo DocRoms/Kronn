@@ -540,6 +540,11 @@ pub async fn savings() -> Json<ApiResponse<RtkSavings>> {
         Err(_) => return Json(ApiResponse::ok(empty)),
     };
 
+    Json(ApiResponse::ok(savings_from(&json)))
+}
+
+/// The counters of a parsed `rtk gain --all --format json`.
+fn savings_from(json: &serde_json::Value) -> RtkSavings {
     // RTK 0.37 shape (validated against a real `rtk gain --all --format json`):
     //   { "summary": { "total_commands": N, "total_saved": N,
     //                  "avg_savings_pct": N.NN, ... },
@@ -553,26 +558,26 @@ pub async fn savings() -> Json<ApiResponse<RtkSavings>> {
         .and_then(|s| s.get("total_saved").and_then(|v| v.as_u64()))
         .unwrap_or_else(|| {
             pick_u64(
-                &json,
+                json,
                 &["tokens_saved", "total_tokens_saved", "savings", "gain"],
             )
         });
     let sample_count = summary
         .and_then(|s| s.get("total_commands").and_then(|v| v.as_u64()))
-        .unwrap_or_else(|| pick_u64(&json, &["sample_count", "samples", "n", "count"]));
+        .unwrap_or_else(|| pick_u64(json, &["sample_count", "samples", "n", "count"]));
     let ratio_percent = summary
         .and_then(|s| s.get("avg_savings_pct").and_then(|v| v.as_f64()))
         .map(|r| r as f32)
-        .or_else(|| pick_f32(&json, &["ratio_percent", "ratio", "compression_ratio"]))
+        .or_else(|| pick_f32(json, &["ratio_percent", "ratio", "compression_ratio"]))
         .map(|r| if r <= 1.0 { r * 100.0 } else { r })
         .unwrap_or(0.0);
 
-    Json(ApiResponse::ok(RtkSavings {
+    RtkSavings {
         available: true,
         total_tokens_saved,
         ratio_percent,
         sample_count,
-    }))
+    }
 }
 
 fn pick_u64(json: &serde_json::Value, keys: &[&str]) -> u64 {
@@ -788,23 +793,38 @@ mod tests {
           "monthly": []
         }"#;
         let json: serde_json::Value = serde_json::from_str(raw).unwrap();
-        let summary = json.get("summary").unwrap();
+        let savings = savings_from(&json);
 
-        let total = summary
-            .get("total_saved")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let count = summary
-            .get("total_commands")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let ratio = summary
-            .get("avg_savings_pct")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0) as f32;
+        assert_eq!(savings.total_tokens_saved, 689_089);
+        assert_eq!(savings.sample_count, 203);
+        assert!((savings.ratio_percent - 96.452_44).abs() < 0.01);
+    }
 
-        assert_eq!(total, 689_089);
-        assert_eq!(count, 203);
-        assert!((ratio - 96.452_44).abs() < 0.01);
+    // KT-2584 — verbatim `rtk gain --all --format json` of rtk-oss 1.4.0 (the
+    // image's), five commands in a scratch HOME. 1.x excludes oversized outputs
+    // from the rate, so only this run's own figures are compared.
+    #[test]
+    fn reads_the_rtk_1_4_gain_shape() {
+        let raw = r#"{
+          "summary": {
+            "total_commands": 5,
+            "total_input": 789,
+            "total_output": 425,
+            "total_saved": 364,
+            "avg_savings_pct": 46.134347275031686,
+            "total_time_ms": 352,
+            "avg_time_ms": 70,
+            "oversized_excluded": 0
+          },
+          "daily": [{"date": "2026-12-21", "commands": 5, "input_tokens": 789, "output_tokens": 425, "saved_tokens": 364, "savings_pct": 46.134347275031686, "total_time_ms": 352, "avg_time_ms": 70}],
+          "weekly": [{"week_start": "2026-12-21", "week_end": "2026-12-27", "commands": 5, "input_tokens": 789, "output_tokens": 425, "saved_tokens": 364, "savings_pct": 46.134347275031686, "total_time_ms": 352, "avg_time_ms": 70}],
+          "monthly": [{"month": "2026-12", "commands": 5, "input_tokens": 789, "output_tokens": 425, "saved_tokens": 364, "savings_pct": 46.134347275031686, "total_time_ms": 352, "avg_time_ms": 70}]
+        }"#;
+        let savings = savings_from(&serde_json::from_str(raw).unwrap());
+
+        assert!(savings.available);
+        assert_eq!(savings.total_tokens_saved, 364);
+        assert_eq!(savings.sample_count, 5);
+        assert!((savings.ratio_percent - 46.134_35).abs() < 0.01);
     }
 }
