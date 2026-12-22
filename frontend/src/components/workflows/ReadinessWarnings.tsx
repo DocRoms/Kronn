@@ -12,6 +12,7 @@ const KNOWN_KINDS: readonly string[] = [
   'exec_bypasses_plugin',
   'foreach_parent_in_other_project',
   'unreachable_signal',
+  'missing_step_data',
 ];
 
 interface ReadinessWarningsProps {
@@ -44,7 +45,7 @@ export function ReadinessWarnings({ workflowId, warnings }: ReadinessWarningsPro
                 {known ? t(`wf.warnings.${warning.kind}.fix`) : warning.action}
               </p>
               {known && (
-                <details className="wf-warn-detail">
+                <details className="wf-warn-detail" open={warning.kind === 'missing_step_data'}>
                   <summary>{t('wf.warnings.detail')}</summary>
                   <p>{warning.message}</p>
                 </details>

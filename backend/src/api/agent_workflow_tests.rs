@@ -356,3 +356,33 @@ fn the_authoring_tools_point_at_the_doctrine() {
         assert!(manual.contains("authoring_doctrine"), "{tool}: {manual}");
     }
 }
+
+#[tokio::test]
+async fn routed_data_draft_warns_without_blocking_and_update_clears_the_warning() {
+    let state = super::super::quick_prompt_tests::state_with_prompts().await;
+    let executor = KronnToolExecutor::new(state, Some("room-a".into()));
+    let mut skipped = draft();
+    skipped["steps"][0]["on_result"] = json!([{
+        "contains":"OK", "action":{"type":"Goto", "step_name":"done"}
+    }]);
+    let created = call(&executor, "workflow_create_draft", skipped).await;
+    assert!(created.ok, "{}", created.content);
+    let assessment = &created.content["kronn_readiness"];
+    assert_eq!(assessment["ready"], true);
+    let warning = &assessment["warnings"][0];
+    assert_eq!(warning["kind"], "missing_step_data");
+    assert_eq!(warning["steps"], json!(["shape", "done"]));
+    assert!(warning["message"]
+        .as_str()
+        .unwrap()
+        .contains("steps.shape.data"));
+    let fixed = call(
+        &executor,
+        "workflow_update",
+        json!({"workflow_id":created.content["id"], "steps": draft()["steps"]}),
+    )
+    .await;
+    assert!(fixed.ok, "{}", fixed.content);
+    let warnings = &fixed.content["kronn_readiness"]["warnings"];
+    assert!(warnings.is_null() || warnings == &json!([]), "{warnings}");
+}

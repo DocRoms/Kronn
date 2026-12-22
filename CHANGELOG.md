@@ -76,6 +76,10 @@ Release notes for 0.9.3 and earlier are available in the
   `gate_request_changes_target` keeps working as a one-choice list. The choices
   come from the workflow revision the run was started with
   (`GET /api/workflows/{id}/runs/{run_id}/gate-choices`).
+- The workflow editor, save response and `workflow_validate` now warn when
+  a routed HTTP error or a jump can leave a step without the data it reads.
+  The warning names the route and variable and suggests a fallback such as
+  `?? "null"`. Saving still works (KT-2636).
 
 ### Changed
 

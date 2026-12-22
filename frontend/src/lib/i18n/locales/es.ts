@@ -6903,6 +6903,8 @@ const es: TranslationDict = {
   'wf.warnings.exec_bypasses_plugin.fix': 'Use un paso de API (ApiCall, BatchApiCall o CollectApiData) para que se apliquen las credenciales, el registro de llamadas y la clasificación de cambios del plugin.',
   'wf.warnings.foreach_parent_in_other_project.title': 'Un workflow que ejecuta este en foreach está en otro proyecto',
   'wf.warnings.foreach_parent_in_other_project.fix': 'Mueva ese workflow al proyecto de este, haga que el alcance de proyecto de este admita su proyecto, o devuelva este a donde estaba.',
+  'wf.warnings.missing_step_data.title': 'Un paso puede quedarse sin datos',
+  'wf.warnings.missing_step_data.fix': 'Añade un valor alternativo como ?? "null" a la variable u omite el paso que la lee en esta ruta.',
   'wf.warnings.unreachable_signal.title': 'Una regla espera una señal que su paso nunca emite',
   'wf.warnings.unreachable_signal.fix': 'Ramifique según una señal que el paso emite: una regla solo reconoce una última línea [SIGNAL: valor]. En un paso Exec, termine con un código de salida propio y ramifique según exit_<código>.',
   'wf.unsafeSetup': 'setup',

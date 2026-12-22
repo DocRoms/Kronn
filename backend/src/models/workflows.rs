@@ -3262,6 +3262,8 @@ pub enum WorkflowWarningKind {
     ForeachParentInOtherProject,
     /// KT-2482 — an `on_result` rule names a signal its step never emits.
     UnreachableSignal,
+    /// A route can reach a reader before its input is available.
+    MissingStepData,
 }
 
 /// An advisory finding: the workflow can still start, but it was built against

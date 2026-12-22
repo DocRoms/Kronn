@@ -14946,6 +14946,25 @@ class WorkflowUpdateStepTests(unittest.TestCase):
     def setUp(self):
         self.mod = _load_module()
 
+    def test_missing_step_data_warning_survives_save_and_validation(self):
+        warning = {"kind": "missing_step_data", "steps": ["fetch_ticket", "write_ctx"],
+                   "message": "write_ctx reads steps.fetch_ticket.data_json after ERROR → Goto write_ctx",
+                   "action": 'Add ?? "null"'}
+        verdict = dict(WorkflowReadinessTests.READINESS, ready=True, blockers=[], warnings=[warning],
+                       human_approval_count=0, summary="READY")
+        self.mod._http = mock.Mock(side_effect=[
+            {"success": True, "data": {"id": "wf1"}, "readiness": verdict},
+            {"success": True, "data": verdict},
+        ])
+        saved = self.mod.call_workflow_update_step({
+            "workflow_id": "wf1", "step_name": "write_ctx",
+            "fields": {"exec_stdin": "{{steps.fetch_ticket.data_json}}"},
+        })
+        checked = self.mod.call_workflow_validate({"workflow_id": "wf1"})
+        for result in (saved["kronn_readiness"], checked):
+            self.assertTrue(result["ready"])
+            self.assertEqual(result["warnings"], [warning])
+
     def test_sends_only_the_step_fields_to_the_patch_route(self):
         http = mock.Mock(return_value={"success": True, "data": {"id": "wf 1"}})
         with mock.patch.object(self.mod, "_http", http):

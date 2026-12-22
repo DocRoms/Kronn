@@ -453,6 +453,11 @@ pass (a frequent schedule adds no fire during the repeated hour).
   step with `OK|SUBWF_FAILED` (a foreach adds `PARTIAL` and `SKIPPED`): readiness,
   which a save returns, warns (`unreachable_signal`) about a rule of these two
   step types that names another value (KT-2482).
+  Readiness also reports `missing_step_data` when a routed ApiCall error
+  returns only text or a Goto or Skip bypasses the step that supplies the data.
+  A fallback such as `{{steps.lookup.data_json ?? "null"}}` covers that read.
+  The warning allows saving and leaves strict rendering unchanged (KT-2636).
+  `[src: file: backend/src/workflows/readiness/routed_data.rs:178-228#warnings]`
   A sub-workflow child stopped by a Guard still fails its parent step, which then runs the parent's `on_failure` rollback.
 - **Per-step agent config**: optional `AgentSettings { model, reasoning_effort, max_tokens }` override.
 - **Stall detection**: configurable timeout — kill step if no agent output for N seconds.
