@@ -513,7 +513,7 @@ pub fn save_custom_profile(data: &CustomProfileData) -> Result<String, String> {
     let file_content = render_profile_markdown(data);
 
     let path = dir.join(format!("{}.md", slug));
-    crate::core::mcp_scanner::atomic_write(&path, &file_content)
+    crate::core::atomic_file::atomic_write(&path, &file_content)
         .map_err(|e| format!("Cannot write profile: {}", e))?;
 
     Ok(id)
@@ -541,7 +541,7 @@ pub fn update_custom_profile(id: &str, data: &CustomProfileData) -> Result<Strin
     }
 
     let file_content = render_profile_markdown(data);
-    crate::core::mcp_scanner::atomic_write(&path, &file_content)
+    crate::core::atomic_file::atomic_write(&path, &file_content)
         .map_err(|e| format!("Cannot write profile: {}", e))?;
 
     Ok(id.to_string())

@@ -483,7 +483,7 @@ pub async fn file_request(
         .unwrap_or_else(|| "@agent".into());
     let asker = bridge
         .as_ref()
-        .map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(caller));
+        .map(|axum::Extension(caller)| caller.trust_origin());
     let settings = file_tool_settings(&state).await;
     match state
         .db

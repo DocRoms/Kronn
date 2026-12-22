@@ -56,16 +56,6 @@ impl TrustOrigin {
             ..Self::default()
         }
     }
-
-    /// The launch behind a bridge token.
-    pub fn from_caller(caller: &crate::core::bridge_token::BridgeCaller) -> Self {
-        Self {
-            discussion_ids: caller.own_discussions.clone(),
-            workflow_run_id: caller.own_run.clone(),
-            workflow_id: None,
-            project_id: caller.project.clone(),
-        }
-    }
 }
 
 fn scope_key(scope: TrustScope, scope_id: Option<&str>) -> String {
@@ -2631,10 +2621,6 @@ pub fn migrate_agent_switches_for_tests(
 ) -> Result<usize> {
     migrate_agent_switches(conn, switches)
 }
-
-#[cfg(test)]
-#[path = "trust_tests.rs"]
-mod trust_tests;
 
 #[cfg(test)]
 #[path = "trust_journal_tests.rs"]

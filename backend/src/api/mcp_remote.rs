@@ -153,7 +153,7 @@ pub async fn workflow_trigger(
     let run_id = Uuid::new_v4().to_string();
     let opener = bridge
         .as_ref()
-        .map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(caller));
+        .map(|axum::Extension(caller)| caller.trust_origin());
     if let Some(opener) = opener.clone() {
         let opened = run_id.clone();
         let recorded = state
@@ -549,9 +549,7 @@ pub async fn qp_run(
     Json(req): Json<McpQpRunRequest>,
 ) -> Json<ApiResponse<McpQpRunResponse>> {
     // A token's estimate counts only its project's launches.
-    let opener = bridge
-        .as_ref()
-        .map(|caller| crate::db::trust::TrustOrigin::from_caller(&caller.0));
+    let opener = bridge.as_ref().map(|caller| caller.0.trust_origin());
     qp_run_scoped(&state, bridge.map(|caller| caller.0.project), req, opener).await
 }
 
@@ -728,7 +726,7 @@ pub async fn qp_run_scoped(
         )
     };
 
-    let items = vec![crate::db::workflows::BatchItemInput {
+    let items = vec![crate::db::batch_launch::BatchItemInput {
         title: title.clone(),
         prompt: qp.prompt_template.clone(),
         agent_override: None,
@@ -742,9 +740,9 @@ pub async fn qp_run_scoped(
             if let Some(opener) = &opener {
                 crate::db::trust::record_opener(conn, opened, opener)?;
             }
-            let created = crate::db::workflows::create_batch_run_with_launch_settings(
+            let created = crate::db::batch_launch::create_batch_run_with_launch_settings(
                 conn,
-                crate::db::workflows::CreateBatchRunInput {
+                crate::db::batch_launch::CreateBatchRunInput {
                     quick_prompt: &qp_for_create,
                     items,
                     batch_name: Some(batch_name),
@@ -912,9 +910,7 @@ pub async fn qp_batch_run(
     Json(req): Json<McpQpBatchRunRequest>,
 ) -> Json<ApiResponse<McpQpBatchRunResponse>> {
     // A token's estimate counts only its project's launches.
-    let opener = bridge
-        .as_ref()
-        .map(|caller| crate::db::trust::TrustOrigin::from_caller(&caller.0));
+    let opener = bridge.as_ref().map(|caller| caller.0.trust_origin());
     let metrics_scope = bridge.map(|caller| caller.0.project);
     if req.qp_id.is_empty() {
         return Json(ApiResponse::err("qp_id is required"));
@@ -1050,11 +1046,11 @@ pub async fn qp_batch_run(
     if let Err(error) = prepared {
         return Json(ApiResponse::err(error.to_string()));
     }
-    let items: Vec<crate::db::workflows::BatchItemInput> = req
+    let items: Vec<crate::db::batch_launch::BatchItemInput> = req
         .items
         .iter()
         .enumerate()
-        .map(|(idx, item)| crate::db::workflows::BatchItemInput {
+        .map(|(idx, item)| crate::db::batch_launch::BatchItemInput {
             title: default_batch_item_title(&qp.name, idx, item.title.as_deref()),
             prompt: qp.prompt_template.clone(),
             agent_override: None,
@@ -1085,9 +1081,9 @@ pub async fn qp_batch_run(
             if let Some(opener) = &opener {
                 crate::db::trust::record_opener(conn, opened, opener)?;
             }
-            let created = crate::db::workflows::create_batch_run_with_identities(
+            let created = crate::db::batch_launch::create_batch_run_with_identities(
                 conn,
-                crate::db::workflows::CreateBatchRunInput {
+                crate::db::batch_launch::CreateBatchRunInput {
                     quick_prompt: &qp_for_create,
                     items,
                     batch_name: Some(batch_name),

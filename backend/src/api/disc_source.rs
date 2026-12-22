@@ -83,8 +83,7 @@ pub async fn disc_create(
     Json(req): Json<DiscCreateRequest>,
 ) -> Json<ApiResponse<DiscCreateResponse>> {
     // A room an agent opens is held to that agent's level.
-    let opener =
-        bridge.map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(&caller));
+    let opener = bridge.map(|axum::Extension(caller)| caller.trust_origin());
     // Idempotency: if a binding for this (agent, session) is already
     // open, return its disc rather than creating a duplicate. This is
     // what makes `disc_create` safe to call on every CLI session

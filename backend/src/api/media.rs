@@ -383,9 +383,7 @@ pub async fn generate(
         prompt: prompt.clone(),
         params: params.clone(),
         source_message_id: req.message_id.clone(),
-        opener: bridge
-            .as_ref()
-            .map(|caller| crate::db::trust::TrustOrigin::from_caller(&caller.0)),
+        opener: bridge.as_ref().map(|caller| caller.0.trust_origin()),
         // A bridge-token caller's new discussion lands in its own project.
         new_discussion_project: bridge.and_then(|caller| caller.0.project),
         scheduled_at: now,

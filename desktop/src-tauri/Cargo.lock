@@ -2750,6 +2750,7 @@ dependencies = [
  "kronn-access",
  "kronn-git",
  "kronn-l0",
+ "kronn-resources",
  "libc",
  "open",
  "pdf-extract",
@@ -3007,6 +3008,28 @@ dependencies = [
  "toml",
  "tracing",
  "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "kronn-resources"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "inventory",
+ "kronn-access",
+ "kronn-git",
+ "kronn-l0",
+ "regex-lite",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "toml",
+ "tracing",
  "uuid",
 ]
 

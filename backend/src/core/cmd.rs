@@ -1882,6 +1882,7 @@ mod tests {
             ("backend/src/portability.rs", 1),
             ("backend/src/federation.rs", 1),
             ("backend/src/git.rs", 1),
+            ("backend/src/resources.rs", 1),
             ("backend/src/artifacts.rs", 1),
             ("backend/src/audit.rs", 1),
             ("backend/src/plugins.rs", 1),

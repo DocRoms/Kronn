@@ -1,0 +1,45 @@
+[package]
+name = "kronn-resources"
+description = "Kronn backend, feature crate: reusable definitions, their references and storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_resources"
+path = "../../src/resources.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "kronn-l0/test-support", "kronn-access/test-support", "kronn-git/test-support"]
+
+[dependencies]
+tempfile = { workspace = true, optional = true }
+kronn-l0 = { path = "../l0", default-features = false }
+kronn-access = { path = "../access", default-features = false }
+kronn-git = { path = "../git", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+sha2 = { workspace = true }
+uuid = { workspace = true }
+regex-lite = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
+kronn-access = { path = "../access", default-features = false, features = ["test-support"] }
+kronn-git = { path = "../git", default-features = false, features = ["test-support"] }
+tempfile = { workspace = true }
+serial_test = { workspace = true }
+# The tests serialize `Arc` values (serde `rc`).
+serde = { workspace = true, features = ["rc"] }

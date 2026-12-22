@@ -38,52 +38,34 @@ pub mod api {
     pub mod other_projects_fixture;
 }
 pub mod core {
-    pub use kronn_git::core::*;
+    pub use kronn_resources::core::*;
     pub mod access_launch;
     pub mod api_access;
+    pub mod bridge_origin;
     pub mod bridge_token;
     pub mod comfyui_references;
     pub mod context_files;
-    pub mod directives;
     pub mod mcp_scanner;
     pub mod model_catalog;
-    pub mod native_files;
     pub mod net_expose;
     pub mod ollama_registry;
     pub mod operator_secret;
     pub mod peer_links;
-    pub mod profiles;
     pub mod prompt_limit;
     pub mod quick_exec;
-    pub mod repository_resources;
-    pub mod repository_skills;
-    pub mod resource_refs;
-    pub mod resource_snapshot;
     pub mod skill_guide;
-    pub mod skill_migration;
-    pub mod skill_versions;
-    pub mod skills;
     pub mod uplink_state;
 }
 pub mod db {
-    pub use kronn_l0::db::*;
+    pub use kronn_resources::db::*;
+    pub mod batch_launch;
     pub mod default_contents;
     pub mod discussion_effort;
     pub mod discussion_important;
     pub mod discussion_launch_settings;
-    pub mod discussion_scope_grants;
     pub mod human_credentials;
     pub mod lite_llm_model_failures;
-    pub mod live_pages;
     pub mod model_catalog;
-    pub mod project_skill_references;
-    pub mod quick_apis;
-    pub mod quick_execs;
-    pub mod quick_prompts;
-    pub mod resource_identities;
-    pub mod shared_runs;
-    pub mod trust;
-    pub mod workflows;
 }
 pub use kronn_l0::debug_without_secrets;
 pub use kronn_l0::delivery;
@@ -91,17 +73,13 @@ pub mod http_transport;
 pub use kronn_l0::models;
 pub mod state;
 pub mod workflows {
-    pub use kronn_l0::workflows::*;
+    pub use kronn_resources::workflows::*;
     pub mod api_auth_failure;
     pub mod api_call_binary;
     pub mod api_call_executor;
-    pub mod refs;
     pub mod run_artifacts;
-    pub mod run_scope;
-    pub mod step_output_format;
     pub mod step_room;
     pub mod steps;
-    pub mod template;
     pub mod triage;
 }
 
@@ -129,6 +107,8 @@ mod uptests {
     mod core__vault_guard__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__resource_changes__tests;
+    #[cfg(test)]
+    mod db__trust__trust_tests;
 }
 
 /// The `backend/` folder: this crate's manifest sits two folders below it.

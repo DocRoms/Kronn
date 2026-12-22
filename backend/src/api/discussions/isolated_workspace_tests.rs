@@ -101,13 +101,13 @@ async fn isolated_batch(state: &AppState, titles: &[&str], base: Option<&str>) -
             if !known {
                 crate::db::quick_prompts::insert_quick_prompt(conn, &qp)?;
             }
-            let created = crate::db::workflows::create_batch_run(
+            let created = crate::db::batch_launch::create_batch_run(
                 conn,
-                crate::db::workflows::CreateBatchRunInput {
+                crate::db::batch_launch::CreateBatchRunInput {
                     quick_prompt: &qp,
                     items: titles
                         .iter()
-                        .map(|title| crate::db::workflows::BatchItemInput {
+                        .map(|title| crate::db::batch_launch::BatchItemInput {
                             title: title.clone(),
                             prompt: "Change a.txt".into(),
                             agent_override: None,
@@ -1644,7 +1644,7 @@ async fn retrying_an_isolated_batch_keeps_its_base_branch() {
     let base = state
         .db
         .with_conn(move |conn| {
-            let retried = crate::db::workflows::retry_batch_run(conn, &run_id, None, None)?;
+            let retried = crate::db::batch_launch::retry_batch_run(conn, &run_id, None, None)?;
             crate::db::workflows::batch_base_branch(conn, &retried.run_id)
         })
         .await
