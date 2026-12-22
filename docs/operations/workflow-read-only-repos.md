@@ -345,6 +345,19 @@ A gate rejection ends the run without executing it again: its directory goes
 at the next startup.
 [src: file: backend/src/workflows/run_artifacts.rs:39-60#keeps_directory]
 
+**A run without a project** works in an empty directory of its own (KT-2572),
+`<base>/kronn-run-scratch/<key>/<run id>/main`, never in the system's temporary
+directory or the backend's. Its Agent and Collect API data steps share it, so a
+file one step leaves is there for the next, and a resumed run finds it again.
+Each shadow gets a directory beside it, removed when the shadow ends. A
+sub-workflow is a run of its own, with its own directory. The base, the checks
+and the retention are those of the artifacts directory below; when no directory
+can be made, the run is refused and names `KRONN_RUN_ARTIFACTS_DIR`. An Exec step
+still needs a project. The step editor's Test button gets a directory for the
+time of the test. Off unix the directory is made and removed by path, and one a
+crash left behind stays.
+[src: file: backend/src/core/run_dirs.rs:222-246#ensure_scratch]
+
 Location (KT-1585): each run directory (`<root>/<run id>`, owner-only) lives
 **outside** the Kronn data directory. The vault protection (KT-1495) denies
 that directory to every agent process (Claude `Read(...)` rules and

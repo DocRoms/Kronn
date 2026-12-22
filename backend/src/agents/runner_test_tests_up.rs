@@ -136,6 +136,63 @@ fi
     );
 }
 
+/// KT-2572 — the CLI transport starts in the directory a run without a project
+/// hands it. (ACP: `step_shadow_runs`; an HTTP agent has no working directory.)
+#[cfg(unix)] // runs a POSIX shell script fixture
+#[test]
+#[serial]
+fn a_cli_without_a_project_starts_in_the_directory_of_its_run() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "a_cli_without_a_project_starts_in_the_directory_of_its_run",
+        || async {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = tempfile::tempdir().unwrap();
+            let codex = bin.path().join("codex");
+            std::fs::write(
+                &codex,
+                "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'codex-cli 0.154.0'; exit; }\npwd -P > launched-in\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut paths = vec![bin.path().to_path_buf()];
+            if let Some(value) = std::env::var_os("PATH") {
+                paths.extend(std::env::split_paths(&value));
+            }
+            std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+            std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
+            let scratch = crate::core::run_dirs::OwnScratch::new().unwrap();
+            let tokens = crate::models::setup::TokensConfig {
+                anthropic: None,
+                openai: None,
+                google: None,
+                keys: Vec::new(),
+                disabled_overrides: Vec::new(),
+            };
+            let mut process = start_agent_with_config(AgentStartConfig {
+                mcp_context_override: Some(""),
+                work_dir: scratch.path().to_str(),
+                ..AgentStartConfig::new(
+                    &AgentType::Codex,
+                    "",
+                    "fixture prompt",
+                    &tokens,
+                    crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+                )
+            })
+            .await
+            .unwrap();
+            while process.next_line().await.is_some() {}
+            assert!(process.child.wait().await.unwrap().success());
+            let launched = std::fs::read_to_string(scratch.path().join("launched-in")).unwrap();
+            assert_eq!(
+                std::path::Path::new(launched.trim()),
+                scratch.path().canonicalize().unwrap()
+            );
+        },
+    );
+}
+
 struct NativeRouteFixture {
     created: std::sync::atomic::AtomicUsize,
     resumed: std::sync::atomic::AtomicUsize,

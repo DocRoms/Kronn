@@ -683,7 +683,10 @@ async fn run_step_shadows(
     // before the main execution does: every shadow starts from the step's
     // input, never from its half-done work. A step that runs no agent needs none.
     // Read before any row exists: a run stopped meanwhile leaves none running.
-    let snapshot = if can_run_shadows(step) {
+    // KT-2572 — a run without a project has no tree to copy: each shadow gets
+    // an empty directory of its own instead of a checkout.
+    let without_project = input.project_path.is_empty();
+    let snapshot = if can_run_shadows(step) && !without_project {
         Some(std::sync::Arc::new(
             snapshot_main(&input.work_dir)
                 .await
@@ -761,17 +764,10 @@ async fn run_step_shadows(
                 match opened {
                     Ok(checkout) => Some(checkout),
                     Err(error) => {
-                        let mut row = blank_row(&run, &step, index, &shadow.id);
-                        row.label = shadow.display_label().to_string();
-                        row.status = ShadowStatus::Failed;
-                        row.stopped = Some(format!(
+                        let why = format!(
                             "No isolated checkout for the shadow, so it did not run: {error}"
-                        ));
-                        row.finished_at = Some(now());
-                        let _ = state
-                            .db
-                            .with_conn(move |conn| step_shadows::finish(conn, &row))
-                            .await;
+                        );
+                        settle_unstarted(&state, &run, &step, index, &shadow, why).await;
                         return;
                     }
                 }
@@ -779,6 +775,22 @@ async fn run_step_shadows(
                 None
             };
             let mut shadow_input = (*input).clone();
+            // Named anew each time: a step run again never meets the directory
+            // of a shadow of its earlier run.
+            let scratch = (without_project && can_run_shadows(&step))
+                .then(|| format!("shadow-{index}-{}", uuid::Uuid::new_v4()));
+            if let Some(name) = &scratch {
+                match crate::core::run_dirs::ensure_scratch(&run.id, name) {
+                    Ok(dir) => shadow_input.work_dir = dir.to_string_lossy().into_owned(),
+                    Err(error) => {
+                        let why = format!(
+                            "No directory of its own for the shadow, so it did not run: {error}"
+                        );
+                        settle_unstarted(&state, &run, &step, index, &shadow, why).await;
+                        return;
+                    }
+                }
+            }
             if let Some(checkout) = &checkout {
                 shadow_input.work_dir = checkout.path().to_string_lossy().into_owned();
             }
@@ -830,7 +842,10 @@ async fn run_step_shadows(
                 }
                 Some(Ok(())) => {}
             }
-            // Ended, stopped or crashed: the checkout goes in every case.
+            // Ended, stopped or crashed: its directory goes in every case.
+            if let Some(name) = &scratch {
+                crate::core::run_dirs::remove_scratch(&failed_run.id, Some(name));
+            }
             if let Some(checkout) = checkout {
                 let path = checkout.path().to_path_buf();
                 if close_checkout(checkout).await {
@@ -1379,6 +1394,26 @@ pub(super) async fn close_checkout(checkout: ShadowCheckout) -> bool {
         branch: workspace.branch.clone(),
     };
     remove_recorded(&record).await
+}
+
+/// Settles the row of a shadow that got no directory to run in.
+async fn settle_unstarted(
+    state: &AppState,
+    run: &WorkflowRun,
+    step: &WorkflowStep,
+    index: usize,
+    shadow: &StepShadow,
+    why: String,
+) {
+    let mut row = blank_row(run, step, index, &shadow.id);
+    row.label = shadow.display_label().to_string();
+    row.status = ShadowStatus::Failed;
+    row.stopped = Some(why);
+    row.finished_at = Some(now());
+    let _ = state
+        .db
+        .with_conn(move |conn| step_shadows::finish(conn, &row))
+        .await;
 }
 
 /// Settles the row of a shadow stopped with its run. It is the last write the

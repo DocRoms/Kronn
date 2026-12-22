@@ -9001,21 +9001,21 @@ pub async fn test_step(
     let ollama_context_overrides = cfg.server.ollama_context_overrides.clone();
     drop(cfg);
 
-    // Resolve project path (for MCP context).
-    let project_path = if let Some(pid) = &req.project_id {
-        let id = pid.clone();
-        match state
-            .db
-            .with_conn(move |conn| crate::db::projects::get_project(conn, &id))
-            .await
-        {
-            Ok(Some(p)) => p.path,
-            _ => std::env::temp_dir().to_string_lossy().to_string(),
+    // Resolve project path (for MCP context); empty without a project, as in a run.
+    let project_path = match &req.project_id {
+        Some(pid) => {
+            let id = pid.clone();
+            state
+                .db
+                .with_conn(move |conn| crate::db::projects::get_project(conn, &id))
+                .await
+                .ok()
+                .flatten()
+                .map(|project| project.path)
+                .unwrap_or_default()
         }
-    } else {
-        std::env::temp_dir().to_string_lossy().to_string()
+        None => String::new(),
     };
-    let work_dir = project_path.clone();
 
     // Build template context with mock data
     let mut ctx = crate::workflows::template::TemplateContext::new();
@@ -9080,6 +9080,26 @@ pub async fn test_step(
                 total_steps: 1,
             })
             .await;
+
+        // KT-2572 — without a project, an empty directory of this test's own.
+        let own_scratch = if project_path.is_empty() {
+            match crate::core::run_dirs::OwnScratch::new() {
+                Ok(scratch) => Some(scratch),
+                Err(error) => {
+                    let error = format!("no working directory: {error}");
+                    let _ = tx
+                        .send(crate::workflows::runner::RunEvent::RunError { error })
+                        .await;
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let work_dir = own_scratch.as_ref().map_or_else(
+            || project_path.clone(),
+            |scratch| scratch.path().to_string_lossy().into_owned(),
+        );
 
         // Create a progress channel to stream partial output
         let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel::<String>(256);

@@ -27,7 +27,7 @@ use crate::models::RunStatus;
 pub use crate::core::rooted_fd as fd;
 pub use crate::core::run_dirs::{
     dir_for, ensure, ensure_root, is_run_dir_name, open_run_dir, remove, resolve_root, root,
-    ROOT_ENV,
+    scratch_root, ROOT_ENV,
 };
 
 /// Where versions before KT-1585 kept the run directories, in the data dir.
@@ -83,7 +83,13 @@ pub async fn sweep(
             );
         }
     }
-    sweep_root(&root, db, interrupted_ttl_days, now).await
+    // KT-2572 — the working directories of the runs without a project follow the
+    // same rule: a run that can still execute finds its own again.
+    let scratch = match scratch_root() {
+        Some(scratch) => sweep_root(&scratch, db, interrupted_ttl_days, now).await,
+        None => 0,
+    };
+    scratch + sweep_root(&root, db, interrupted_ttl_days, now).await
 }
 
 /// `dir` opened by `open`, and its run-named entries, off the executor.

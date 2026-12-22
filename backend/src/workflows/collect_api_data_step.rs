@@ -51,13 +51,22 @@ pub async fn execute_collect_api_data_step(
         .clamp(1, MAX_CONCURRENT_LIMIT);
     let semaphore = Arc::new(Semaphore::new(limit as usize));
     let mut handles = Vec::with_capacity(config.sources.len());
-    // Data collectors do not need a repository. Global workflows therefore
-    // get a stable, existing cwd instead of inheriting the backend process cwd.
-    let quick_exec_work_dir = if work_dir.trim().is_empty() {
-        std::env::temp_dir().to_string_lossy().into_owned()
+    // Data collectors do not need a repository. A run without a project gives
+    // its own directory; a test without one gets it here (KT-2572).
+    let own_scratch = if work_dir.trim().is_empty() {
+        match crate::core::run_dirs::OwnScratch::new() {
+            Ok(scratch) => Some(scratch),
+            Err(error) => {
+                return fail_plain(step, started, format!("no working directory: {error}"))
+            }
+        }
     } else {
-        work_dir.to_string()
+        None
     };
+    let quick_exec_work_dir = own_scratch.as_ref().map_or_else(
+        || work_dir.to_string(),
+        |scratch| scratch.path().to_string_lossy().into_owned(),
+    );
 
     // An inline source is approved with its step and written by whoever last
     // wrote that source; a saved Quick Exec carries both itself.

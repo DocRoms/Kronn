@@ -6596,6 +6596,13 @@ pub mod test_acp_routes {
                 dirs.push(canonical);
             }
         }
+        // A run without a project: its shadows work beside its `main` directory.
+        if work_dir
+            .components()
+            .any(|part| part.as_os_str() == "kronn-run-scratch")
+        {
+            dirs.push(work_dir.with_file_name(crate::core::run_dirs::MAIN_SCRATCH));
+        }
         dirs
     }
 
