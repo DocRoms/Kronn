@@ -161,7 +161,7 @@ async fn wake_media_requester(
 
     let reason = media_wake_reason(job);
 
-    crate::api::agent_jobs::schedule_wake(
+    crate::api::agent_jobs::schedule_media_wake(
         state,
         crate::api::agent_jobs::NativeAgentJobCaller {
             discussion_id: &discussion_id,

@@ -16,7 +16,7 @@
 //! backend restart and testable without a model.
 
 use anyhow::Result;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::agent_dispatch::DispatchStatus;
 use crate::db::media_jobs::MediaJob;
@@ -67,6 +67,27 @@ fn is_notification_message(message_id: &str) -> bool {
     message_id.starts_with(RESUME_MESSAGE_PREFIX)
 }
 
+/// A revision reuses the message id. Only the prompt the job itself put in
+/// this room can carry its request forward, never a new message with the same text.
+fn media_prompt_root(
+    conn: &Connection,
+    message_id: &str,
+    room: Option<&str>,
+) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT j.request_root_id FROM messages m
+         JOIN media_jobs j ON j.id = substr(m.source_msg_id, length('kronn-media-anchor:') + 1)
+         WHERE m.id = ?1 AND (?2 IS NULL OR m.discussion_id = ?2)
+           AND m.source_msg_id = 'kronn-media-anchor:' || j.id
+           AND j.message_id = m.id AND j.discussion_id = m.discussion_id
+           AND j.request_root_id IS NOT NULL",
+            rusqlite::params![message_id, room],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// The human request a dispatch belongs to: follows resume notifications back to
 /// the dispatch that armed them, until a dispatch a human message started.
 pub fn request_root(
@@ -75,7 +96,12 @@ pub fn request_root(
     message_id: Option<&str>,
 ) -> Result<Option<String>> {
     let Some(start) = dispatch_id else {
-        return Ok(message_id.map(str::to_string));
+        return match message_id {
+            Some(id) => Ok(Some(
+                media_prompt_root(conn, id, None)?.unwrap_or_else(|| id.to_string()),
+            )),
+            None => Ok(None),
+        };
     };
     let mut current = start.to_string();
     for _ in 0..MAX_HOPS {
@@ -83,6 +109,11 @@ pub fn request_root(
             break;
         };
         let Some(resume_id) = job.trigger_message_id.strip_prefix(RESUME_MESSAGE_PREFIX) else {
+            if let Some(root) =
+                media_prompt_root(conn, &job.trigger_message_id, Some(&job.discussion_id))?
+            {
+                return Ok(Some(root));
+            }
             break;
         };
         let Some(parent) = crate::db::agent_jobs::get(conn, resume_id)?
@@ -411,6 +442,62 @@ mod tests {
             request_root(&conn, Some(&again), None).unwrap().as_deref(),
             Some(again.as_str()),
             "a new human message is a new request"
+        );
+    }
+
+    #[test]
+    fn resending_a_media_prompt_keeps_the_request_but_a_new_human_message_can_switch() {
+        let conn = database();
+        let root = human_request(&conn, 1);
+        job(&conn, "local", &root, "comfy", MediaJobStatus::Failed, &[]);
+        let revision = human_request(&conn, 2);
+        conn.execute(
+            "UPDATE messages SET source_msg_id='kronn-media-anchor:local' WHERE id='u2'",
+            [],
+        )
+        .unwrap();
+        // A marker alone cannot attach an unrelated message to a generation.
+        assert_eq!(
+            request_root(&conn, None, Some("u2")).unwrap().as_deref(),
+            Some("u2")
+        );
+        conn.execute("UPDATE media_jobs SET message_id='u2' WHERE id='local'", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE agent_dispatch_jobs SET dedupe_key='revision:retry' WHERE id=?1",
+            [&revision],
+        )
+        .unwrap();
+        assert_eq!(
+            request_root(&conn, None, Some("u2")).unwrap(),
+            Some(root.clone())
+        );
+        let wake = notification_of(&conn, &revision, 1);
+        for id in [&revision, &wake] {
+            let caller = Caller {
+                dispatch_id: Some(id),
+                message_id: None,
+            };
+            assert_eq!(
+                request_root(&conn, Some(id), None).unwrap(),
+                Some(root.clone())
+            );
+            assert!(
+                refused(authorize(&conn, &caller, &ask(&[], Some("paid"))).unwrap())
+                    .contains("local")
+            );
+        }
+        let fresh = human_request(&conn, 3);
+        let caller = Caller {
+            dispatch_id: Some(&fresh),
+            message_id: Some("u3"),
+        };
+        assert_eq!(
+            authorize(&conn, &caller, &ask(&[], Some("paid"))).unwrap(),
+            Verdict::Allow {
+                root: Some(fresh),
+                pinned_connection: None,
+            }
         );
     }
 

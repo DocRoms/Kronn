@@ -251,7 +251,26 @@ pub async fn schedule_wake(
     state: &AppState,
     caller: NativeAgentJobCaller<'_>,
     request: ScheduleAgentWakeRequest,
-) -> Result<AgentResumeJobView> {
+) -> Result<(AgentResumeJobView, bool)> {
+    enqueue_wake(state, caller, request, false).await
+}
+
+/// A generation notifies its caller once per job, independently of any
+/// explicit timer requested by the same agent.
+pub(crate) async fn schedule_media_wake(
+    state: &AppState,
+    caller: NativeAgentJobCaller<'_>,
+    request: ScheduleAgentWakeRequest,
+) -> Result<()> {
+    enqueue_wake(state, caller, request, true).await.map(|_| ())
+}
+
+async fn enqueue_wake(
+    state: &AppState,
+    caller: NativeAgentJobCaller<'_>,
+    request: ScheduleAgentWakeRequest,
+    media: bool,
+) -> Result<(AgentResumeJobView, bool)> {
     validate_common(&request.reason, &request.dedupe_key)?;
     anyhow::ensure!(
         (1..=MAX_WAKE_DELAY_SECONDS).contains(&request.delay_seconds),
@@ -260,17 +279,29 @@ pub async fn schedule_wake(
     validate_task_link(state, &caller, request.task_execution_id.as_deref()).await?;
     let (chain_depth, wake_budget) = chain_position(state, caller.source_dispatch_job_id).await?;
     let id = Uuid::new_v4().to_string();
-    let dedupe_key = scoped_dedupe(&caller, &request.dedupe_key)?;
+    let key = scoped_dedupe(&caller, &request.dedupe_key)?;
+    // An agent cannot opt out of timer coalescing by borrowing a media key.
+    let dedupe_key = if !media && request.dedupe_key.trim().starts_with("media-wake:") {
+        format!("timer:{key}")
+    } else {
+        key
+    };
+    let create = if media {
+        crate::db::agent_jobs::create
+    } else {
+        crate::db::agent_jobs::create_turn_wake
+    };
     let discussion_id = caller.discussion_id.to_string();
     let target_agent = caller.agent_type.clone();
     let source_dispatch_job_id = caller.source_dispatch_job_id.map(str::to_string);
     let task_execution_id = request.task_execution_id.clone();
     let reason = request.reason.trim().to_string();
     let scheduled_at = Utc::now() + Duration::seconds(i64::from(request.delay_seconds));
+    let proposed = id.clone();
     let stored = state
         .db
         .with_conn(move |conn| {
-            crate::db::agent_jobs::create(
+            create(
                 conn,
                 crate::db::agent_jobs::NewAgentResumeJob {
                     id: &id,
@@ -290,8 +321,11 @@ pub async fn schedule_wake(
             )
         })
         .await?;
-    state.agent_dispatch_notify.notify_one();
-    Ok(stored.view)
+    let reused = proposed != stored.view.id;
+    if !reused {
+        state.agent_dispatch_notify.notify_one();
+    }
+    Ok((stored.view, reused))
 }
 
 fn completion_message(
@@ -845,5 +879,107 @@ mod tests {
             )
             .unwrap();
         assert_eq!((messages, dispatches), (1, 1));
+    }
+
+    #[test]
+    fn twelve_legacy_timers_dispatch_once_without_swallowing_media_or_other_turns() {
+        use crate::db::{agent_dispatch, agent_jobs};
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&db).unwrap();
+        let now = Utc::now().to_rfc3339();
+        db.execute(
+            "INSERT INTO discussions (id,title,agent,language,created_at,updated_at,next_message_seq)
+                    VALUES ('room','Wake','Ollama','en',?1,?1,3)",
+            [&now],
+        )
+        .unwrap();
+        for (i, id) in ["turn", "other"].iter().enumerate() {
+            db.execute(
+                "INSERT INTO messages (id,discussion_id,role,content,timestamp,sort_order,received_at)
+                 VALUES (?1,'room','User','check',?2,?3,?2)",
+                rusqlite::params![id, now, i as i64 + 1],
+            ).unwrap();
+            agent_dispatch::enqueue(
+                &db,
+                agent_dispatch::NewAgentDispatchJob {
+                    id,
+                    discussion_id: "room",
+                    trigger_message_id: id,
+                    trigger_sort_order: i as i64 + 1,
+                    dedupe_key: id,
+                    agent_override: None,
+                    chain_prompt_ids: &[],
+                    batch_item: None,
+                    group_id: None,
+                    group_concurrency_limit: None,
+                },
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE agent_dispatch_jobs SET status='Completed' WHERE id=?1",
+                [id],
+            )
+            .unwrap();
+        }
+        let add = |id: &str, turn: &str, agent: &AgentType| {
+            let caller = NativeAgentJobCaller {
+                discussion_id: "room",
+                agent_type: agent,
+                source_dispatch_job_id: Some(turn),
+                workspace_root: None,
+            };
+            agent_jobs::create(
+                &db,
+                agent_jobs::NewAgentResumeJob {
+                    id,
+                    discussion_id: "room",
+                    target_agent: agent,
+                    source_dispatch_job_id: Some(turn),
+                    task_execution_id: None,
+                    quick_exec_id: None,
+                    kind: AgentResumeJobKind::Wake,
+                    dedupe_key: &scoped_dedupe(&caller, id).unwrap(),
+                    reason: "check",
+                    command_spec: None,
+                    scheduled_at: Utc::now() - Duration::seconds(1),
+                    chain_depth: 0,
+                    wake_budget: 3,
+                },
+            )
+            .unwrap();
+        };
+        for n in 1..=12 {
+            add(&format!("v{n}"), "turn", &AgentType::Ollama);
+        }
+        add("media-wake:1", "turn", &AgentType::Ollama);
+        add("media-wake:2", "turn", &AgentType::Ollama);
+        add("next-turn", "other", &AgentType::Ollama);
+        add("other-agent", "turn", &AgentType::LiteLlm);
+        db.execute(
+            "UPDATE agent_dispatch_jobs SET status='Running' WHERE id='turn'",
+            [],
+        )
+        .unwrap();
+        let runnable = agent_jobs::list_runnable_ids(&db, 32).unwrap();
+        assert_eq!(runnable.len(), 3);
+        assert!(runnable
+            .iter()
+            .all(|id| id.starts_with("media-wake:") || id == "next-turn"));
+        assert!(agent_dispatch::mark_completed(&db, "turn").unwrap());
+        let mut fired = Vec::new();
+        for id in agent_jobs::list_runnable_ids(&db, 32).unwrap() {
+            if let Some(job) = agent_jobs::claim_unless_batch_stopped(&db, &id).unwrap() {
+                assert!(settle_and_dispatch(&db, &job, None).unwrap().is_some());
+                fired.push(id);
+            }
+        }
+        assert_eq!(fired.iter().filter(|id| id.starts_with('v')).count(), 1);
+        for id in ["media-wake:1", "media-wake:2", "next-turn", "other-agent"] {
+            assert!(fired.iter().any(|f| f == id), "{fired:?}");
+        }
+        assert_eq!(fired.len(), 5);
+        assert!(agent_jobs::list_active_for_discussion(&db, "room")
+            .unwrap()
+            .is_empty());
     }
 }
