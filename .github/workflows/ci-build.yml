@@ -46,7 +46,7 @@ jobs:
       run: ${{ steps.label.outputs.run }}
     steps:
       # Sparse: the script is all this job needs.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           sparse-checkout: scripts/ci
@@ -66,13 +66,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
         with:
-          tool-cache: false
+          preinstalled-runtimes: false
           android: true
           dotnet: true
           haskell: true
@@ -130,7 +130,7 @@ jobs:
 
       - name: Install Windows document-rendering libraries
         id: msys2
-        uses: msys2/setup-msys2@v2.32.0
+        uses: msys2/setup-msys2@v2.35.0
         with:
           update: false
           msystem: UCRT64
@@ -198,7 +198,7 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
       mac: ${{ steps.scope.outputs.mac }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
@@ -248,7 +248,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -257,7 +257,7 @@ jobs:
       # instead of one private, never-shared copy per pull request.
       - name: Restore cargo registry and build
         id: cache-portability
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -327,7 +327,7 @@ jobs:
 
       - name: Save cargo registry and build (main)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-portability.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry
@@ -344,14 +344,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Restore cargo registry and release dependencies
         id: cache-release
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -366,7 +366,7 @@ jobs:
         run: cargo build --release --locked -p kronn --bin kronn
       - name: Save cargo registry and release dependencies (main)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-release.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry
@@ -441,11 +441,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.15'
       - name: Lint — a test skipped on Windows is cfg(unix) with a reason
@@ -484,7 +484,7 @@ jobs:
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
@@ -516,7 +516,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
@@ -542,7 +542,7 @@ jobs:
       # Same shape as the portability job: pull requests restore, main saves.
       - name: Restore cargo registry and build
         id: cache-boot
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -577,7 +577,7 @@ jobs:
 
       - name: Upload boot diagnostics on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: boot-windows-diagnostics
           path: frontend/test-results/
@@ -586,7 +586,7 @@ jobs:
 
       - name: Save cargo registry and build (main)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-boot.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry
