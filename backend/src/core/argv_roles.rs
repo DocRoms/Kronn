@@ -2390,7 +2390,7 @@ fn npm_command_weight(command: &str) -> u8 {
     match command {
         "exec" | "explore" => 4,
         "init" => 3,
-        "install" | "install-test" | "ci" | "update" | "link" => 2,
+        "install" | "install-test" | "install-ci-test" | "ci" | "update" | "link" => 2,
         "run" => 1,
         _ => 0,
     }
@@ -2439,8 +2439,10 @@ fn npm_command_in(word: &str, gaps: &[&str]) -> Option<&'static str> {
 /// `ignored-builds` (pnpm 9), `clean`, `purge`, `dist-tags`, `owners`,
 /// `pack-app`, `peers`, `runtime`, `rt`, `sbom` (pnpm 9 and 10), `ss` and
 /// `undeprecate` (no command before pnpm 11) went through the fallback in
-/// some of them, so they left the list; `clean-install`, `doctor`, `get`,
-/// `restart` and `set` are commands in all four. `with` (pnpm 11 and 12) stays
+/// some of them, so they left the list; `clean-install`, `doctor`, `get` and
+/// `set` are commands in all four. So is `restart`, but it runs the package's
+/// `stop`, `restart` and `start` scripts: it stays off the list, so a level
+/// leaves it to a human as it does `pnpm start`. `with` (pnpm 11 and 12) stays
 /// for its arm, which also reads it as the program pnpm 9 and 10 run. The
 /// words pnpm 9 and 10 hand to npm are commands only as the first argument
 /// ([`PNPM_FIRST_WORD_COMMANDS`]).
@@ -2515,7 +2517,6 @@ const PNPM_COMMANDS: &[&str] = &[
     "recursive",
     "remove",
     "repo",
-    "restart",
     "rm",
     "root",
     "run",
@@ -2828,6 +2829,15 @@ fn package_manager_roles(name: &str, args: &[String], tainted: &[bool], depth: u
     roles
 }
 
+/// What an option before the command does in one reading of the line.
+#[derive(Clone, Copy, PartialEq)]
+enum Took {
+    /// The option at this position takes the next argument.
+    Next(usize),
+    /// The option at this position, which usually takes one, takes none.
+    Nothing(usize),
+}
+
 /// KT-2584: an option before the command whose arity Kronn does not know may
 /// take the next word as its value, so the command may be any later word: an
 /// npm option other than `--prefix` and `-w`/`--workspace` (npm 10-12 parse
@@ -2842,6 +2852,19 @@ fn package_manager_readings(
     tainted: &[bool],
     depth: usize,
 ) -> Vec<Role> {
+    merged_readings(name, args, tainted, depth, false)
+}
+
+/// [`package_manager_readings`]. Of the ways to read the words before the same
+/// command, the first one visited is kept; `every_path` keeps them all, for the
+/// test that compares the roles of both over short lines.
+fn merged_readings(
+    name: &str,
+    args: &[String],
+    tainted: &[bool],
+    depth: usize,
+    every_path: bool,
+) -> Vec<Role> {
     let mut roles = package_manager_command_roles(name, args, tainted, depth);
     if !matches!(name, "npm" | "pnpm") {
         return roles;
@@ -2854,44 +2877,78 @@ fn package_manager_readings(
     // changes.
     let known_flag =
         |option: &str| name == "pnpm" && (PNPM_FLAGS.contains(&option) || option == "--color");
-    // The words that may be the command, in order: each one after the first
-    // follows an option of unknown arity that may have taken the one before.
-    let mut candidates = Vec::new();
-    let mut ambiguous = false;
-    let mut j = usize::from(name == "pnpm" && args.first().is_some_and(|arg| arg == "pm"));
-    while j < args.len() {
-        let arg = args[j].as_str();
-        if !is_tainted(tainted, j) && arg == "--" {
-            break;
-        }
-        if !is_tainted(tainted, j) && is_option(arg) {
-            let option = long_name(arg);
-            let enum_value = name == "pnpm"
-                && option == "--color"
-                && args
-                    .get(j + 1)
-                    .is_some_and(|next| PNPM_COLOR_VALUES.contains(&next.as_str()));
-            let takes = !arg.contains('=') && (known_value(option) || enum_value);
-            ambiguous = !arg.contains('=') && !takes && !known_flag(option);
-            j += if takes { 2 } else { 1 };
+    // Every way to read the words before the command, one per command position.
+    // An option of unknown arity takes the next word, another option included
+    // (`npm --cache --prefix exec …` runs `exec`), or nothing.
+    let mut readings: Vec<(usize, Vec<Took>)> = Vec::new();
+    let start = usize::from(name == "pnpm" && args.first().is_some_and(|arg| arg == "pm"));
+    let mut reached = vec![false; args.len()];
+    let mut open = vec![(start, Vec::new())];
+    while let Some((j, took)) = open.pop() {
+        if j >= args.len() || (std::mem::replace(&mut reached[j], true) && !every_path) {
             continue;
         }
-        candidates.push(j);
-        if !ambiguous || is_tainted(tainted, j) {
-            break;
+        let arg = args[j].as_str();
+        // `--` ends the options: the command is the word after it.
+        if !is_tainted(tainted, j) && arg == "--" {
+            if j + 1 < args.len() && (!std::mem::replace(&mut reached[j + 1], true) || every_path) {
+                readings.push((j + 1, took));
+            }
+            continue;
         }
-        ambiguous = false;
-        j += 1;
+        if is_tainted(tainted, j) || !is_option(arg) {
+            readings.push((j, took));
+            continue;
+        }
+        let option = long_name(arg);
+        let next = args.get(j + 1).map(String::as_str);
+        let enum_value = name == "pnpm"
+            && option == "--color"
+            && next.is_some_and(|next| PNPM_COLOR_VALUES.contains(&next));
+        let mut then = |step: usize, how: Option<Took>| {
+            let mut took = took.clone();
+            took.extend(how);
+            open.push((j + step, took));
+        };
+        if arg.contains('=') || (known_flag(option) && !enum_value) {
+            then(1, None);
+        } else if known_value(option) || enum_value {
+            // npm's take an option too; a pnpm String option may not. None
+            // takes `--`, which ends the options (npm's nopt; `-C --` run
+            // on pnpm 9 to 12).
+            let ends = next == Some("--");
+            if ends || (name == "pnpm" && !enum_value && next.is_some_and(is_option)) {
+                then(1, Some(Took::Nothing(j)));
+            }
+            if !ends {
+                then(2, None);
+            }
+        } else {
+            if next.is_some_and(|next| next != "--") && !is_tainted(tainted, j + 1) {
+                then(2, Some(Took::Next(j)));
+            }
+            then(1, None);
+        }
     }
-    if candidates.len() < 2 && !(name == "npm" && candidates.first().is_some_and(|&c| c > 0)) {
+    readings.sort_by_key(|(command, _)| *command);
+    if readings.len() < 2
+        && readings
+            .iter()
+            .all(|(command, took)| took.is_empty() && !(name == "npm" && *command > 0))
+    {
         return roles;
     }
-    for (k, &command) in candidates.iter().enumerate() {
+    for (command, took) in &readings {
+        let mut takes = vec![None; args.len()];
+        for how in took {
+            let (Took::Next(at) | Took::Nothing(at)) = *how;
+            takes[at] = Some(*how);
+        }
         let mut joined: Vec<String> = Vec::new();
         let mut joined_tainted: Vec<bool> = Vec::new();
         let mut origin: Vec<Vec<usize>> = Vec::new();
         for (p, arg) in args.iter().enumerate() {
-            let as_value = candidates[..k].contains(&p) && !origin.is_empty();
+            let as_value = p > 0 && takes[p - 1] == Some(Took::Next(p - 1)) && !origin.is_empty();
             if as_value {
                 let last = joined.len() - 1;
                 joined[last] = format!("{}={arg}", joined[last]);
@@ -2900,13 +2957,15 @@ fn package_manager_readings(
                 continue;
             }
             // The option right before the command takes no value here.
-            let before_command = p + 1 == command
+            let takes_nothing = takes[p] == Some(Took::Nothing(p));
+            let before_command = p + 1 == *command
+                && arg != "--"
                 && !is_tainted(tainted, p)
                 && is_option(arg)
                 && !arg.contains('=')
                 && !known_value(long_name(arg))
                 && !known_flag(long_name(arg));
-            joined.push(if before_command {
+            joined.push(if before_command || takes_nothing {
                 format!("{arg}=")
             } else {
                 arg.clone()
@@ -3106,8 +3165,8 @@ fn package_manager_command_roles(
             roles[rest..].copy_from_slice(&inner);
         }
         // KT-2584: `install-test` (`it`) installs its arguments too.
-        "install" | "i" | "add" | "ci" | "update" | "up" | "upgrade" | "link" | "install-test"
-        | "it" => {
+        "install" | "i" | "add" | "ci" | "clean-install" | "install-clean" | "ic" | "update"
+        | "up" | "upgrade" | "link" | "install-test" | "install-ci-test" | "it" => {
             for (j, role) in roles.iter_mut().enumerate().skip(rest) {
                 *role = if is_tainted(tainted, j) {
                     Role::Executable
@@ -4338,6 +4397,133 @@ mod tests {
             ]
         )
         .contains(&Role::Executable));
+    }
+
+    /// KT-2584 — `pnpm restart` runs the package's scripts, as `pnpm start`
+    /// does, and `ci`'s other names install their arguments as `ci` does.
+    #[test]
+    fn pnpm_restart_waits_for_a_human_and_clean_install_reads_as_ci() {
+        for script in ["restart", "start"] {
+            assert!(level_never_approves("pnpm", &line(&[script])), "{script}");
+        }
+        assert!(!level_never_approves("pnpm", &line(&["ci"])));
+        for command in ["ci", "clean-install", "install-clean", "ic"] {
+            let args = line(&[command, "{{pkg}}"]);
+            assert_eq!(
+                model_roles("pnpm", &args, &[false, true])[1],
+                Role::Executable,
+                "{command}"
+            );
+        }
+    }
+
+    /// KT-2584 — an option may take the option after it as its value, so the
+    /// word that one seems to take is the command. npm's rows were run through
+    /// its own nopt with its option types.
+    #[test]
+    fn an_option_taken_as_a_value_hides_no_command() {
+        let npm = ["exec", "view", "--call", "{{x}}"];
+        let pnpm = ["exec", "env", "{{x}}"];
+        let ended = ["--", "exec", "{{x}}"];
+        for (cmd, before, after, expected) in [
+            ("npm", &["--cache", "--prefix"][..], &npm[..], Role::Option),
+            ("npm", &["--loglevel", "-w"][..], &npm[..], Role::Option),
+            (
+                "npm",
+                &["--otp", "1", "--cache", "-w"][..],
+                &npm[..],
+                Role::Option,
+            ),
+            (
+                "npm",
+                &["--loglevel", "error"][..],
+                &ended[..],
+                Role::Option,
+            ),
+            (
+                "npm",
+                &["--cache", "c", "--otp"][..],
+                &ended[..],
+                Role::Option,
+            ),
+            ("pnpm", &["--state-dir", "s"][..], &ended[..], Role::Option),
+            (
+                "pnpm",
+                &["--state-dir", "-C"][..],
+                &pnpm[..],
+                Role::Executable,
+            ),
+            (
+                "pnpm",
+                &["--store-dir", "-C"][..],
+                &pnpm[..],
+                Role::Executable,
+            ),
+        ] {
+            let args = line(&[before, after].concat());
+            let tainted: Vec<bool> = args.iter().map(|arg| arg == "{{x}}").collect();
+            let role = *roles(cmd, &args, &tainted).last().unwrap();
+            assert_eq!(role, expected, "{cmd} {args:?}");
+        }
+    }
+
+    /// The one path kept per command position gives every argument the role that
+    /// all the paths together give it, over every line of up to five words.
+    #[test]
+    fn one_reading_per_command_position_loses_no_role() {
+        let npm = [
+            "--cache",
+            "--prefix",
+            "--script-shell",
+            "--call",
+            "--x=y",
+            "--",
+            "exec",
+            "view",
+            "{{x}}",
+        ];
+        let pnpm = [
+            "--state-dir",
+            "-C",
+            "--script-shell",
+            "--color",
+            "-r",
+            "--",
+            "exec",
+            "with",
+            "{{x}}",
+        ];
+        let mut different = Vec::new();
+        for (cmd, words) in [("npm", npm), ("pnpm", pnpm)] {
+            for length in 1..=5u32 {
+                for line in 0..words.len().pow(length) {
+                    let args: Vec<String> = (0..length)
+                        .map(|at| words[line / words.len().pow(at) % words.len()].to_string())
+                        .collect();
+                    let tainted: Vec<bool> = args.iter().map(|arg| arg == "{{x}}").collect();
+                    let one = merged_readings(cmd, &args, &tainted, 0, false);
+                    let all = merged_readings(cmd, &args, &tainted, 0, true);
+                    if one != all {
+                        different.push(format!("{cmd} {args:?}: {one:?} / {all:?}"));
+                    }
+                }
+            }
+        }
+        let shown = different.iter().take(12).cloned().collect::<Vec<_>>();
+        assert!(different.is_empty(), "{}: {shown:#?}", different.len());
+    }
+
+    #[test]
+    fn a_level_leaves_a_command_behind_a_taken_option_to_a_human() {
+        assert!(level_never_approves(
+            "npm",
+            &line(&["--cache", "--prefix", "exec", "--call=id", "view"])
+        ));
+        // An ordinary line stays a level's.
+        assert!(!level_never_approves(
+            "npm",
+            &line(&["--loglevel", "error", "--prefix", "web", "install"])
+        ));
     }
 
     /// KT-2212 round 16 — the model's own reading, without
