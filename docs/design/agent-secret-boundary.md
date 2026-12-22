@@ -477,13 +477,14 @@ the user, outside the vault sandbox, with its output returned to the model.
       shell line (`explo`, `explor` included), and the values of `--browser`,
       `--editor`, `--shell`, `--script-shell` and `--git` are programs npm
       starts [src: file: backend/src/core/argv_roles.rs:2572-2576#PACKAGE_PROGRAM_OPTIONS];
-    - pnpm 11 has its own option table (`-w` and `-r` are flags; `-C`,
+    - pnpm has its own option table (`-w` and `-r` are flags; `-C`,
       `--dir`, `--filter`, `--loglevel`… take a value), its command list is
-      pnpm 11's, and its fallback runs the first argument that does not start
-      with `-`, even one an option took as its value (`pnpm -C curl start`
-      runs `curl start`) [src: file: backend/src/core/argv_roles.rs:2637-2639#pnpm_fallback_program].
+      the one every supported pnpm shares (round 18), and the fallback of
+      pnpm 9 to 11 runs the first argument that does not start with `-`, even
+      one an option took as its value (`pnpm -C curl start` runs `curl
+      start`) [src: file: backend/src/core/argv_roles.rs:2779#pnpm_fallback_program].
       An option pnpm does not model fails closed. So a script shorthand
-      (`pnpm build`, `pnpm test`), which pnpm 11 sends through that same
+      (`pnpm build`, `pnpm test`), which pnpm 9 to 11 send through that same
       fallback, waits for a human: agents are told to write `pnpm run
       <script>` instead;
     - an initializer runs `create-<x>` as `dlx` does: `npm init <x>` (and
@@ -537,6 +538,49 @@ the user, outside the vault sandbox, with its output returned to the model.
     - `yarn node <args>` runs node, so `node` anywhere in a yarn line counts
       (a block on `node` then holds `yarn node -e …`)
       [src: file: backend/src/core/argv_roles.rs:458#node].
+    Round 18 (KT-2584, the 0.15.5 dependency lot) reads each package manager
+    as every version a user may run reads it, and takes the reading that runs
+    the most wherever they differ. Supported: pnpm 9, 10, 11 (the latest of
+    each) and 12, and npm 10 (bundled with Node 22), 11 (Node 24 and 26) and
+    12 (the latest), each checked against its own code: pnpm by running every
+    listed word with a program of that name first on PATH, npm by reading its
+    `lib/utils/cmd-list.js`:
+    - a word is a pnpm command only if all four pnpm versions treat it as one
+      [src: file: backend/src/core/argv_roles.rs:2447#PNPM_COMMANDS]:
+      `approve-builds`, `ignored-builds`, `clean`, `purge`, `dist-tags`,
+      `owners`, `pack-app`, `peers`, `runtime`, `rt`, `sbom`, `ss` and
+      `undeprecate` go through the fallback in pnpm 9 or 10, so they are
+      read as programs; the words pnpm 9 and 10 pass to npm (`view`, `info`,
+      `docs`…) are commands only as the very first argument, after an option
+      their fallback runs them [src: file: backend/src/core/argv_roles.rs:2556#PNPM_FIRST_WORD_COMMANDS];
+      a leading `pm` and `with`, which pnpm 9 and 10 do not know, are also
+      read as the program they run there (`pnpm pm install` now waits for a
+      human);
+    - pnpm 12 reads its command after an option's value, where pnpm 9 to 11
+      run the first word that does not start with `-`. The options that take
+      a value in all four (`--store-dir`, `--registry`, `--https-proxy`,
+      `--workspace-packages`, `--modules-dir`, `--virtual-store-dir`,
+      `--global-dir`, `--cache-dir`, beside round 14's) and the flags of all
+      four (`--yes`, `--ignore-workspace`, `--sort`…) are in the tables
+      [src: file: backend/src/core/argv_roles.rs:2651#PNPM_VALUE_OPTIONS];
+      any other option before the command (`--state-dir`, `--userconfig`,
+      `--lockfile-dir`… take a value in some versions only) and every npm
+      option but `--prefix` and `-w`/`--workspace` may take the next word, so
+      each later word is also read as the command, with the words before it
+      joined to their option, and every argument keeps its strictest role
+      (`pnpm --state-dir s exec {{x}}`, `npm --tag view explore x {{y}}`)
+      [src: file: backend/src/core/argv_roles.rs:2839#package_manager_readings];
+    - npm resolves an abbreviation against its own list, which differs by
+      version (`ad` is `add`, so `install`, in npm 12 alone, which has no
+      `adduser`), and spells a camelCase word in kebab case first
+      (`cleanInstall` is `ci`, `runScript` is `run`): each version's reading
+      is computed and the one that runs the most is kept
+      [src: file: backend/src/core/argv_roles.rs:2331#NPM_VERSION_GAPS]
+      [src: file: backend/src/core/argv_roles.rs:2364#npm_command];
+    - `install-test` (`it`) installs its arguments, as `install` does.
+    The lines agents write every day (`pnpm install`, `pnpm add x`, `pnpm run
+    build`, `npm ci`, `npm run x`, `npm install`, with their usual options)
+    stay a level's to approve; a pnpm script shorthand stays a human's.
     So the program a level-approved line runs is its command, as far as the
     classifier models the program (the known limits below name what it does
     not): a block records it, and the level's check and the run-time recheck

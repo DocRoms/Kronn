@@ -2182,7 +2182,9 @@ fn flag_roles(args: &[String], tainted: &[bool], spec: &FlagSpec) -> Vec<Role> {
 /// command line), `install`/`add` fetch and run package code, `run` picks a
 /// script by name. Other subcommands read operands as data unless they look
 /// like options once rendered.
-/// npm's commands (npm 11.20, `lib/utils/cmd-list.js`).
+/// npm's commands (`lib/utils/cmd-list.js`): npm 11.21's, plus `hook` (npm
+/// 10) and `patch` (npm 12). [`NPM_VERSION_GAPS`] names what each supported
+/// npm lacks.
 const NPM_COMMANDS: &[&str] = &[
     "access",
     "adduser",
@@ -2209,6 +2211,7 @@ const NPM_COMMANDS: &[&str] = &[
     "get",
     "help",
     "help-search",
+    "hook",
     "init",
     "install",
     "install-ci-test",
@@ -2223,6 +2226,7 @@ const NPM_COMMANDS: &[&str] = &[
     "outdated",
     "owner",
     "pack",
+    "patch",
     "ping",
     "pkg",
     "prefix",
@@ -2258,7 +2262,8 @@ const NPM_COMMANDS: &[&str] = &[
     "whoami",
 ];
 
-/// npm's command aliases (npm 11.20, `lib/utils/cmd-list.js`).
+/// npm's command aliases (npm 11.21, `lib/utils/cmd-list.js`). npm 10 has
+/// `run-script` as the command and `run` as its alias: one name to Kronn.
 const NPM_ALIASES: &[(&str, &str)] = &[
     ("u", "update"),
     ("ic", "ci"),
@@ -2319,23 +2324,89 @@ const NPM_ALIASES: &[(&str, &str)] = &[
     ("x", "exec"),
 ];
 
+/// The npm versions a user may run, with the names of [`NPM_COMMANDS`] and
+/// [`NPM_ALIASES`] each one lacks: npm 10 (bundled with Node 22), npm 11
+/// (Node 24 and 26) and npm 12 (the latest). A word is read as every one of
+/// them reads it ([`npm_command`]): which prefix is unique depends on the list.
+const NPM_VERSION_GAPS: &[&[&str]] = &[
+    &[
+        "approve-scripts",
+        "deny-scripts",
+        "install-scripts",
+        "patch",
+        "stage",
+        "trust",
+        "u",
+        "undeprecate",
+    ],
+    &["hook", "patch"],
+    &[
+        "add-user",
+        "adduser",
+        "hook",
+        "shrinkwrap",
+        "star",
+        "stars",
+        "unstar",
+    ],
+];
+
 /// The npm command a word names, as npm reads it (KT-2212 round 13): an exact
 /// command or alias, else an unambiguous prefix of one (npm's `abbrev`: `npm
 /// exe curl` is `npm exec curl`), then the alias resolved. Any prefix of
 /// `exec` of three letters or more is `exec`. `None` for a word npm refuses.
+///
+/// KT-2584: read with the list of each supported npm ([`NPM_VERSION_GAPS`]),
+/// keeping the reading that runs the most (`ad` is `add`, so `install`, in
+/// npm 12 alone), and a camelCase word as npm spells it (`cleanInstall` is
+/// `clean-install`, so `ci`); a word npm's spelling misses is still read in
+/// lower case, which only ever reads more.
 fn npm_command(word: &str) -> Option<&'static str> {
-    let word = word.to_ascii_lowercase();
-    if word.len() >= 3 && "exec".starts_with(word.as_str()) {
+    let kebab = word.chars().fold(String::new(), |mut out, c| {
+        if c.is_ascii_uppercase() {
+            out.push('-');
+        }
+        out.push(c.to_ascii_lowercase());
+        out
+    });
+    npm_command_in_versions(&kebab).or_else(|| npm_command_in_versions(&word.to_ascii_lowercase()))
+}
+
+/// [`npm_command`] for one spelling: the reading of the supported npm that
+/// runs the most ([`npm_command_weight`]).
+fn npm_command_in_versions(word: &str) -> Option<&'static str> {
+    if word.len() >= 3 && "exec".starts_with(word) {
         return Some("exec");
     }
+    NPM_VERSION_GAPS
+        .iter()
+        .filter_map(|gaps| npm_command_in(word, gaps))
+        .max_by_key(|command| npm_command_weight(command))
+}
+
+/// How much an npm command runs from its arguments, so a word read
+/// differently by two npm versions keeps the stricter reading.
+fn npm_command_weight(command: &str) -> u8 {
+    match command {
+        "exec" | "explore" => 4,
+        "init" => 3,
+        "install" | "install-test" | "ci" | "update" | "link" => 2,
+        "run" => 1,
+        _ => 0,
+    }
+}
+
+/// A word as one npm reads it, without the names it lacks (`gaps`).
+fn npm_command_in(word: &str, gaps: &[&str]) -> Option<&'static str> {
     let names = NPM_COMMANDS
         .iter()
         .copied()
-        .chain(NPM_ALIASES.iter().map(|(alias, _)| *alias));
+        .chain(NPM_ALIASES.iter().map(|(alias, _)| *alias))
+        .filter(|name| !gaps.contains(name));
     let name = match names.clone().find(|name| *name == word) {
         Some(name) => name,
         None => {
-            let mut prefixed = names.filter(|name| name.starts_with(word.as_str()));
+            let mut prefixed = names.filter(|name| name.starts_with(word));
             let first = prefixed.next()?;
             if prefixed.next().is_some() || word.is_empty() {
                 return None;
@@ -2361,11 +2432,22 @@ fn npm_command(word: &str) -> Option<&'static str> {
 /// level; `pnpm run <script>` is not. Round 15: `pm` is no command (pnpm drops
 /// a leading `pm` and parses the rest; anywhere else it is an unknown word, so
 /// the fallback), and `with` runs a pnpm argv again (its own arm below).
+///
+/// KT-2584: a word counts only when every supported pnpm treats it as its own
+/// command: pnpm 9, 10 and 11 (the latest of each) and 12, checked by running
+/// each word with a program of that name on PATH. `approve-builds`,
+/// `ignored-builds` (pnpm 9), `clean`, `purge`, `dist-tags`, `owners`,
+/// `pack-app`, `peers`, `runtime`, `rt`, `sbom` (pnpm 9 and 10), `ss` and
+/// `undeprecate` (no command before pnpm 11) went through the fallback in
+/// some of them, so they left the list; `clean-install`, `doctor`, `get`,
+/// `restart` and `set` are commands in all four. `with` (pnpm 11 and 12) stays
+/// for its arm, which also reads it as the program pnpm 9 and 10 run. The
+/// words pnpm 9 and 10 hand to npm are commands only as the first argument
+/// ([`PNPM_FIRST_WORD_COMMANDS`]).
 const PNPM_COMMANDS: &[&str] = &[
     "access",
     "add",
     "adduser",
-    "approve-builds",
     "audit",
     "bin",
     "bugs",
@@ -2374,7 +2456,7 @@ const PNPM_COMMANDS: &[&str] = &[
     "cat-file",
     "cat-index",
     "ci",
-    "clean",
+    "clean-install",
     "completion",
     "config",
     "create",
@@ -2383,20 +2465,20 @@ const PNPM_COMMANDS: &[&str] = &[
     "deprecate",
     "dislink",
     "dist-tag",
-    "dist-tags",
     "dlx",
     "docs",
+    "doctor",
     "edit",
     "env",
     "exec",
     "fetch",
     "find",
     "find-hash",
+    "get",
     "help",
     "home",
     "i",
     "ic",
-    "ignored-builds",
     "import",
     "info",
     "init",
@@ -2418,47 +2500,40 @@ const PNPM_COMMANDS: &[&str] = &[
     "multi",
     "outdated",
     "owner",
-    "owners",
     "pack",
-    "pack-app",
     "patch",
     "patch-commit",
     "patch-remove",
-    "peers",
     "ping",
     "pkg",
     "prefix",
     "profile",
     "prune",
     "publish",
-    "purge",
     "rb",
     "rebuild",
     "recursive",
     "remove",
     "repo",
+    "restart",
     "rm",
     "root",
-    "rt",
     "run",
     "run-script",
-    "runtime",
     "s",
-    "sbom",
     "se",
     "search",
     "self-update",
+    "set",
     "set-script",
     "setup",
     "show",
-    "ss",
     "star",
     "stars",
     "store",
     "team",
     "token",
     "un",
-    "undeprecate",
     "uni",
     "uninstall",
     "unlink",
@@ -2473,6 +2548,46 @@ const PNPM_COMMANDS: &[&str] = &[
     "whoami",
     "why",
     "with",
+];
+
+/// The words pnpm 9 and 10 pass to npm (their `passThruToNpm` switch), which
+/// only reads the first argument: after an option (`pnpm --silent view x`)
+/// they go through the fallback there (KT-2584).
+const PNPM_FIRST_WORD_COMMANDS: &[&str] = &[
+    "access",
+    "adduser",
+    "bugs",
+    "deprecate",
+    "dist-tag",
+    "docs",
+    "edit",
+    "find",
+    "home",
+    "info",
+    "issues",
+    "login",
+    "logout",
+    "owner",
+    "ping",
+    "prefix",
+    "profile",
+    "pkg",
+    "repo",
+    "s",
+    "se",
+    "search",
+    "set-script",
+    "show",
+    "star",
+    "stars",
+    "team",
+    "token",
+    "unpublish",
+    "unstar",
+    "v",
+    "version",
+    "view",
+    "whoami",
 ];
 
 /// The subcommand a package manager reads in `word` (KT-2212 round 13): npm's
@@ -2527,6 +2642,12 @@ const BUN_COMMANDS: &[&str] = &[
 ];
 
 /// pnpm options whose value is the next argument (pnpm 11, KT-2212 round 14).
+/// KT-2584: those that take one in pnpm 9, 10, 11 and 12 alike, checked as
+/// `pnpm <option> <word> install` (which runs `install` only when the option
+/// took the word). `--state-dir`, `--userconfig`, `--npmrc-auth-file`,
+/// `--http-proxy`, `--no-proxy`, `--lockfile-dir`, `--env-file` and
+/// `--workspace-concurrency` take one in some versions only, or depending on
+/// the value: unknown, so read both ways ([`package_manager_readings`]).
 const PNPM_VALUE_OPTIONS: &[&str] = &[
     "-C",
     "--dir",
@@ -2538,9 +2659,18 @@ const PNPM_VALUE_OPTIONS: &[&str] = &[
     "--reporter",
     "--test-pattern",
     "--changed-files-ignore-pattern",
+    "--store-dir",
+    "--registry",
+    "--https-proxy",
+    "--workspace-packages",
+    "--modules-dir",
+    "--virtual-store-dir",
+    "--global-dir",
+    "--cache-dir",
 ];
 
-/// pnpm flags (no value) that may come before its command.
+/// pnpm flags (no value) that may come before its command. KT-2584: the
+/// global flags pnpm 12 lists that are flags in pnpm 9, 10 and 11 too.
 const PNPM_FLAGS: &[&str] = &[
     "-w",
     "--workspace-root",
@@ -2563,6 +2693,16 @@ const PNPM_FLAGS: &[&str] = &[
     "--help",
     "-v",
     "--version",
+    "-y",
+    "--yes",
+    "--ignore-workspace",
+    "--fail-if-no-match",
+    "--no-fail-if-no-match",
+    "--include-workspace-root",
+    "--no-include-workspace-root",
+    "--sort",
+    "--no-sort",
+    "--reverse",
 ];
 
 /// pnpm's `--color`: `[Boolean, "always", "auto", "never"]`, so it takes the
@@ -2648,7 +2788,7 @@ fn pnpm_fallback_program(args: &[String]) -> Option<usize> {
 }
 
 fn package_manager_roles(name: &str, args: &[String], tainted: &[bool], depth: usize) -> Vec<Role> {
-    let mut roles = package_manager_command_roles(name, args, tainted, depth);
+    let mut roles = package_manager_readings(name, args, tainted, depth);
     // A program named by an option's value, wherever it sits (`npm docs x
     // --browser=curl`, `npm edit x --editor curl`).
     if matches!(name, "npm" | "pnpm") {
@@ -2686,6 +2826,119 @@ fn package_manager_roles(name: &str, args: &[String], tainted: &[bool], depth: u
         }
     }
     roles
+}
+
+/// KT-2584: an option before the command whose arity Kronn does not know may
+/// take the next word as its value, so the command may be any later word: an
+/// npm option other than `--prefix` and `-w`/`--workspace` (npm 10-12 parse
+/// hundreds), or a pnpm option in neither [`PNPM_VALUE_OPTIONS`] nor
+/// [`PNPM_FLAGS`] (pnpm 12 reads the command after an option's value, pnpm 9-11
+/// may not). Each such position is read with the words before it joined to
+/// the option they follow (`npm --tag view explore x …` as `--tag=view
+/// explore x …`), and every argument keeps its strictest role.
+fn package_manager_readings(
+    name: &str,
+    args: &[String],
+    tainted: &[bool],
+    depth: usize,
+) -> Vec<Role> {
+    let mut roles = package_manager_command_roles(name, args, tainted, depth);
+    if !matches!(name, "npm" | "pnpm") {
+        return roles;
+    }
+    let known_value = |option: &str| match name {
+        "npm" => matches!(option, "--prefix" | "-w" | "--workspace"),
+        _ => PNPM_VALUE_OPTIONS.contains(&option),
+    };
+    // pnpm's `--color` takes only one of its enum words, which no reading
+    // changes.
+    let known_flag =
+        |option: &str| name == "pnpm" && (PNPM_FLAGS.contains(&option) || option == "--color");
+    // The words that may be the command, in order: each one after the first
+    // follows an option of unknown arity that may have taken the one before.
+    let mut candidates = Vec::new();
+    let mut ambiguous = false;
+    let mut j = usize::from(name == "pnpm" && args.first().is_some_and(|arg| arg == "pm"));
+    while j < args.len() {
+        let arg = args[j].as_str();
+        if !is_tainted(tainted, j) && arg == "--" {
+            break;
+        }
+        if !is_tainted(tainted, j) && is_option(arg) {
+            let option = long_name(arg);
+            let enum_value = name == "pnpm"
+                && option == "--color"
+                && args
+                    .get(j + 1)
+                    .is_some_and(|next| PNPM_COLOR_VALUES.contains(&next.as_str()));
+            let takes = !arg.contains('=') && (known_value(option) || enum_value);
+            ambiguous = !arg.contains('=') && !takes && !known_flag(option);
+            j += if takes { 2 } else { 1 };
+            continue;
+        }
+        candidates.push(j);
+        if !ambiguous || is_tainted(tainted, j) {
+            break;
+        }
+        ambiguous = false;
+        j += 1;
+    }
+    if candidates.len() < 2 && !(name == "npm" && candidates.first().is_some_and(|&c| c > 0)) {
+        return roles;
+    }
+    for (k, &command) in candidates.iter().enumerate() {
+        let mut joined: Vec<String> = Vec::new();
+        let mut joined_tainted: Vec<bool> = Vec::new();
+        let mut origin: Vec<Vec<usize>> = Vec::new();
+        for (p, arg) in args.iter().enumerate() {
+            let as_value = candidates[..k].contains(&p) && !origin.is_empty();
+            if as_value {
+                let last = joined.len() - 1;
+                joined[last] = format!("{}={arg}", joined[last]);
+                joined_tainted[last] |= is_tainted(tainted, p);
+                origin[last].push(p);
+                continue;
+            }
+            // The option right before the command takes no value here.
+            let before_command = p + 1 == command
+                && !is_tainted(tainted, p)
+                && is_option(arg)
+                && !arg.contains('=')
+                && !known_value(long_name(arg))
+                && !known_flag(long_name(arg));
+            joined.push(if before_command {
+                format!("{arg}=")
+            } else {
+                arg.clone()
+            });
+            joined_tainted.push(is_tainted(tainted, p));
+            origin.push(vec![p]);
+        }
+        let reading = package_manager_command_roles(name, &joined, &joined_tainted, depth);
+        for (q, positions) in origin.iter().enumerate() {
+            for &p in positions {
+                roles[p] = stricter(roles[p], reading[q]);
+            }
+        }
+    }
+    roles
+}
+
+/// The role that leaves a value less room ([`package_manager_readings`]).
+fn stricter(a: Role, b: Role) -> Role {
+    let rank = |role: Role| match role {
+        Role::Data => 0,
+        Role::RuntimeOption => 1,
+        Role::Unmodelled => 2,
+        Role::Option => 3,
+        Role::Code => 4,
+        Role::Executable => 5,
+    };
+    if rank(b) > rank(a) {
+        b
+    } else {
+        a
+    }
 }
 
 fn package_manager_command_roles(
@@ -2764,6 +3017,10 @@ fn package_manager_command_roles(
     }
     // The argv pnpm parses, after a leading `pm` it drops.
     let start = usize::from(name == "pnpm" && args.first().is_some_and(|arg| arg == "pm"));
+    // KT-2584: pnpm 9 and 10 drop no `pm`: their fallback runs it.
+    if start == 1 {
+        roles[0] = Role::Executable;
+    }
     // Round 16 (B2) and round 15 (N-a): a value pnpm would not take, or options
     // pnpm does not model unless every other word is a pnpm command, make the
     // fallback's program a program. Round 17: decided before the command word,
@@ -2783,7 +3040,12 @@ fn package_manager_command_roles(
         return roles;
     }
     let word = args[i].as_str();
-    let subcommand = package_subcommand(name, word);
+    let mut subcommand = package_subcommand(name, word);
+    // KT-2584: pnpm 9 and 10 hand these words to npm only as the very first
+    // argument; after an option they are unknown words, so the fallback.
+    if name == "pnpm" && i != 0 && PNPM_FIRST_WORD_COMMANDS.contains(&word) {
+        subcommand = "exec".to_owned();
+    }
     let rest = i + 1;
     // `pnpm curl …`: a word pnpm does not know runs that program (KT-2212
     // round 13), the word itself in the program position. Round 14: pnpm's
@@ -2825,6 +3087,8 @@ fn package_manager_command_roles(
         // Round 15: `pnpm with current|<version> <argv>` runs that pnpm argv
         // (again, or with another pnpm version): read it as a fresh one.
         "with" if name == "pnpm" => {
+            // KT-2584: pnpm 9 and 10 know no `with`: their fallback runs it.
+            roles[i] = Role::Executable;
             if rest < args.len() {
                 roles[rest] = if is_tainted(tainted, rest) {
                     Role::Executable
@@ -2841,7 +3105,9 @@ fn package_manager_command_roles(
             let inner = npx_roles(&args[rest..], &tainted[rest..], depth + 1);
             roles[rest..].copy_from_slice(&inner);
         }
-        "install" | "i" | "add" | "ci" | "update" | "up" | "upgrade" | "link" => {
+        // KT-2584: `install-test` (`it`) installs its arguments too.
+        "install" | "i" | "add" | "ci" | "update" | "up" | "upgrade" | "link" | "install-test"
+        | "it" => {
             for (j, role) in roles.iter_mut().enumerate().skip(rest) {
                 *role = if is_tainted(tainted, j) {
                     Role::Executable
@@ -4046,7 +4312,11 @@ mod tests {
         );
         // `--color` takes an enum value: `always` is no command.
         assert!(!roles("pnpm", &["--color", "always", "install"]).contains(&Role::Executable));
-        assert!(!roles("pnpm", &["pm", "install"]).contains(&Role::Executable));
+        // KT-2584: pnpm 9 and 10 drop no `pm`; their fallback runs it.
+        assert_eq!(
+            roles("pnpm", &["pm", "install"]),
+            vec![Role::Executable, Role::Option]
+        );
         // F2 / N-a in the model itself.
         assert_eq!(
             roles("npm", &["docs", "x", "--br=curl"])[2],
@@ -4162,5 +4432,148 @@ mod tests {
             !roles("npm", &["config", "set", "registry", "https://r.example"])
                 .contains(&Role::Executable)
         );
+    }
+
+    /// KT-2584 — the package-manager lines an agent writes every day stay a
+    /// level's to approve under every supported version (pnpm 9 to 12, npm 10
+    /// to 12), and a script shorthand stays a human's (pnpm 9 to 11 read some
+    /// through their fallback).
+    #[test]
+    fn ordinary_package_manager_lines_stay_a_levels() {
+        for (cmd, items) in [
+            ("pnpm", vec!["install"]),
+            ("pnpm", vec!["i"]),
+            ("pnpm", vec!["install", "--frozen-lockfile"]),
+            ("pnpm", vec!["add", "lodash"]),
+            ("pnpm", vec!["add", "-D", "vitest"]),
+            ("pnpm", vec!["remove", "lodash"]),
+            ("pnpm", vec!["update"]),
+            ("pnpm", vec!["run", "build"]),
+            ("pnpm", vec!["run", "test", "--", "--watch"]),
+            ("pnpm", vec!["-r", "install"]),
+            ("pnpm", vec!["--filter", "web", "run", "build"]),
+            (
+                "pnpm",
+                vec!["-C", "frontend", "install", "--frozen-lockfile"],
+            ),
+            ("pnpm", vec!["--store-dir", "/tmp/store", "install"]),
+            (
+                "pnpm",
+                vec!["--registry", "https://registry.npmjs.org/", "install"],
+            ),
+            ("pnpm", vec!["--yes", "install"]),
+            ("pnpm", vec!["audit"]),
+            ("pnpm", vec!["outdated"]),
+            ("pnpm", vec!["list", "--depth", "0"]),
+            ("pnpm", vec!["why", "react"]),
+            ("pnpm", vec!["view", "react", "version"]),
+            ("pnpm", vec!["dedupe"]),
+            ("pnpm", vec!["store", "prune"]),
+            ("pnpm", vec!["ci"]),
+            ("pnpm", vec!["doctor"]),
+            ("npm", vec!["ci"]),
+            ("npm", vec!["install"]),
+            ("npm", vec!["i"]),
+            ("npm", vec!["install", "--save-dev", "vitest"]),
+            ("npm", vec!["i", "-D", "vitest"]),
+            ("npm", vec!["run", "build"]),
+            ("npm", vec!["run", "x"]),
+            ("npm", vec!["run", "build", "--", "--watch"]),
+            ("npm", vec!["test"]),
+            ("npm", vec!["start"]),
+            ("npm", vec!["audit"]),
+            ("npm", vec!["outdated"]),
+            ("npm", vec!["ls"]),
+            ("npm", vec!["view", "react", "version"]),
+            ("npm", vec!["--prefix", "frontend", "ci"]),
+            ("npm", vec!["-w", "app", "run", "build"]),
+            ("npm", vec!["--silent", "run", "build"]),
+            ("npm", vec!["--loglevel", "warn", "ci"]),
+        ] {
+            assert!(
+                !level_never_approves(cmd, &line(&items)),
+                "{cmd} {items:?}: a level's to approve"
+            );
+        }
+        for (cmd, items) in [
+            ("pnpm", vec!["test"]),
+            ("pnpm", vec!["build"]),
+            ("pnpm", vec!["start"]),
+        ] {
+            assert!(
+                level_never_approves(cmd, &line(&items)),
+                "{cmd} {items:?}: a script shorthand waits for a human"
+            );
+        }
+    }
+
+    /// KT-2584 — a word or an option read differently by two supported
+    /// versions takes the reading that runs the most: a pnpm word some version
+    /// sends through its fallback, the npm passthrough of pnpm 9 and 10 after
+    /// an option, a leading `pm` and `with` (no command in pnpm 9 and 10), an
+    /// option of unknown arity that may take the word pnpm 12 or npm would
+    /// otherwise read as the command, npm 12's shorter command list, npm's
+    /// camelCase spelling, and `install-test`.
+    #[test]
+    fn version_dependent_package_manager_words_fail_closed() {
+        let roles = |cmd: &str, items: &[&str]| {
+            let args = line(items);
+            let tainted: Vec<bool> = args.iter().map(|arg| arg.contains("{{")).collect();
+            model_roles(cmd, &args, &tainted)
+        };
+        // The fallback of pnpm 9 and 10 (or 9) runs these words.
+        for word in [
+            "runtime",
+            "peers",
+            "clean",
+            "purge",
+            "approve-builds",
+            "sbom",
+            "with",
+        ] {
+            assert_eq!(roles("pnpm", &[word, "x"])[0], Role::Executable, "{word}");
+        }
+        assert!(level_never_approves("pnpm", &line(&["pm", "install"])));
+        // pnpm 9 and 10 pass `view` to npm only as the first argument.
+        assert!(!roles("pnpm", &["view", "react"]).contains(&Role::Executable));
+        assert_eq!(
+            roles("pnpm", &["--silent", "view", "react"])[1],
+            Role::Executable
+        );
+        // `with` still reads the pnpm argv it runs (pnpm 11 and 12).
+        assert_eq!(
+            roles("pnpm", &["with", "current", "curl", "x"])[2],
+            Role::Executable
+        );
+        // `--state-dir` takes a value in pnpm 11 and 12, not in 9 and 10: pnpm
+        // 12 runs the run value as the program, which no approval lifts.
+        for items in [
+            ["--state-dir", "s", "exec", "{{x}}"],
+            ["--userconfig", "view", "exec", "{{x}}"],
+        ] {
+            assert_eq!(roles("pnpm", &items)[3], Role::Option, "{items:?}");
+            assert!(!approvable("pnpm", &items), "{items:?}");
+        }
+        // npm: `--tag` takes `view`, so `explore` is the command.
+        assert_eq!(
+            roles("npm", &["--tag", "view", "explore", "left-pad", "{{x}}"])[4],
+            Role::Code
+        );
+        assert!(!approvable("npm", &["--cache", "ls", "exec", "{{x}}"]));
+        // npm 12 has no `adduser`: `ad` is `add`, so `install`.
+        assert_eq!(npm_command("ad"), Some("install"));
+        assert_eq!(roles("npm", &["ad", "{{pkg}}"])[1], Role::Executable);
+        // npm 11 and 12 alias `u` to `update`; npm 10 finds it ambiguous.
+        assert_eq!(npm_command("u"), Some("update"));
+        // npm spells camelCase in kebab case before reading the word.
+        assert_eq!(npm_command("cleanInstall"), Some("ci"));
+        assert_eq!(npm_command("runScript"), Some("run"));
+        assert_eq!(npm_command("Exec"), Some("exec"));
+        assert_eq!(npm_command("explo"), Some("explore"));
+        assert_eq!(npm_command("ex"), None);
+        // `install-test` installs its arguments.
+        assert_eq!(npm_command("it"), Some("install-test"));
+        assert_eq!(roles("npm", &["it", "{{pkg}}"])[1], Role::Executable);
+        assert_eq!(roles("pnpm", &["it", "{{pkg}}"])[1], Role::Executable);
     }
 }
