@@ -9,17 +9,12 @@ use std::time::Instant;
 use tokio::time::{timeout, Duration};
 
 use crate::agents::activity::AgentActivitySink;
+use crate::agents::idle_watchdog::is_stall_error;
 use crate::agents::runner::{self, OutputMode, StreamJsonEvent};
 use crate::models::*;
 
+pub use super::step_outcome::StepOutcome;
 use super::template::TemplateContext;
-
-/// Result of executing a single step.
-pub struct StepOutcome {
-    pub result: StepResult,
-    /// What the on_result conditions decided (None = continue normally)
-    pub condition_action: Option<ConditionAction>,
-}
 
 /// Output from a single agent run, including token usage.
 #[derive(Debug)]
@@ -1557,13 +1552,6 @@ pub async fn execute_step_until(
         },
         condition_action,
     }
-}
-
-/// True when a step's last error came from the stall watchdog (no agent output
-/// for `stall_timeout_secs`), as opposed to a crash/non-zero exit. Kept in sync
-/// with the `bail!` in `drive_agent_to_output`; pure + unit-tested.
-pub fn is_stall_error(err_msg: &str) -> bool {
-    err_msg.contains("Agent stalled")
 }
 
 /// #8 — decide how an EXHAUSTED step resolves. A stall (no output for the

@@ -1,0 +1,70 @@
+[package]
+name = "kronn-agents"
+description = "Kronn backend, feature crate: the agent runners, their connections and configuration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_agents"
+path = "../../src/agent_runtime.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "dep:serial_test", "kronn-l0/test-support", "kronn-access/test-support", "kronn-git/test-support", "kronn-resources/test-support"]
+
+[dependencies]
+serial_test = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+kronn-l0 = { path = "../l0", default-features = false }
+kronn-access = { path = "../access", default-features = false }
+kronn-git = { path = "../git", default-features = false }
+kronn-resources = { path = "../resources", default-features = false }
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+open = { workspace = true }
+which = { workspace = true }
+libc = { workspace = true }
+futures = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+image = { workspace = true }
+reqwest = { workspace = true }
+serde_json_path = { workspace = true }
+async-trait = { workspace = true }
+calamine = { workspace = true }
+zip = { workspace = true }
+pdf-extract = { workspace = true }
+uuid = { workspace = true }
+regex-lite = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+directories = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+errno = { workspace = true }
+
+[dev-dependencies]
+kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
+kronn-access = { path = "../access", default-features = false, features = ["test-support"] }
+kronn-git = { path = "../git", default-features = false, features = ["test-support"] }
+kronn-resources = { path = "../resources", default-features = false, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+futures = { workspace = true }
+wiremock = { workspace = true }
+syn = { workspace = true }

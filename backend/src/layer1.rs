@@ -16,69 +16,38 @@
     allow(dead_code, unused_imports)
 )]
 
-pub mod acp;
-pub mod agents {
-    pub use kronn_access::agents::*;
-    pub mod acp_start;
-    pub mod chat_codec;
-    pub mod generation_settings;
-    pub mod ollama_memory;
-    pub mod runner;
-    pub mod tools;
-}
 pub mod api {
-    pub use kronn_git::api::*;
+    pub use kronn_agents::api::*;
     pub mod comfyui;
     pub mod discover;
     pub mod discussion_important;
-    pub mod lite_llm;
-    pub mod nvidia;
-    pub mod ollama_health;
-    #[cfg(any(test, feature = "test-support"))]
-    pub mod other_projects_fixture;
 }
 pub mod core {
-    pub use kronn_resources::core::*;
-    pub mod access_launch;
+    pub use kronn_agents::core::*;
     pub mod api_access;
-    pub mod bridge_origin;
-    pub mod bridge_token;
-    pub mod comfyui_references;
-    pub mod context_files;
-    pub mod mcp_scanner;
-    pub mod model_catalog;
-    pub mod net_expose;
-    pub mod ollama_registry;
     pub mod operator_secret;
-    pub mod peer_links;
     pub mod prompt_limit;
     pub mod quick_exec;
     pub mod skill_guide;
     pub mod uplink_state;
 }
 pub mod db {
-    pub use kronn_resources::db::*;
+    pub use kronn_agents::db::*;
     pub mod batch_launch;
     pub mod default_contents;
     pub mod discussion_effort;
     pub mod discussion_important;
     pub mod discussion_launch_settings;
     pub mod human_credentials;
-    pub mod lite_llm_model_failures;
-    pub mod model_catalog;
 }
-pub use kronn_l0::debug_without_secrets;
-pub use kronn_l0::delivery;
-pub mod http_transport;
-pub use kronn_l0::models;
-pub mod state;
+pub use kronn_agents::{
+    acp, agents, debug_without_secrets, delivery, http_transport, models, state,
+};
 pub mod workflows {
-    pub use kronn_resources::workflows::*;
+    pub use kronn_agents::workflows::*;
     pub mod api_auth_failure;
     pub mod api_call_binary;
     pub mod api_call_executor;
-    pub mod run_artifacts;
-    pub mod step_room;
     pub mod steps;
     pub mod triage;
 }

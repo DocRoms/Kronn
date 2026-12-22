@@ -136,7 +136,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   nothing until a human enables it.
   `[src: file: backend/src/core/run_retention.rs:167-185#window_hours]`
   `[src: file: backend/src/core/run_retention.rs:244-284#run_pass]`
-  `[src: file: backend/src/db/workflows.rs:3341-3352#retention_from_column]`
+  `[src: file: backend/src/db/workflows.rs:2787-2798#retention_from_column]`
 
 Never trimmed, whatever their age: runs that are not `Success`, `Partial`,
 `Failed`, `Cancelled` or `StoppedByGuard` (so not `Running`, `Pending`,

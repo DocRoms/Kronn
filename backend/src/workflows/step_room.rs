@@ -23,7 +23,7 @@ use crate::models::{
     ActiveWorkflowStep, AgentRunStop, AgentType, RunStatus, StepResult, StepType, Workflow,
     WorkflowStep, WorkflowStepIdentity, WsMessage,
 };
-use crate::workflows::steps::StepOutcome;
+use crate::workflows::step_outcome::StepOutcome;
 use crate::workflows::template::TemplateContext;
 
 struct LiveStep {

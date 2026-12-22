@@ -244,7 +244,7 @@ trimmed and case-insensitively, so a caller is never refused over `720P`.
 
 The same read serves both surfaces. `agent_list` sweeps every configured media
 slot concurrently, each under its own 8 s window, and attaches what came back
-[src: file: backend/src/api/orchestration.rs:24565-24618#bounded_media_capabilities]; the catalogue builder
+[src: file: backend/src/api/orchestration.rs:24576-24629#bounded_media_capabilities]; the catalogue builder
 itself stays pure and is handed the result, like the reachability and quota
 preflights beside it. An envelope is attached only when the model it was read
 for is still the configured one — a connection whose model changed between the
@@ -438,8 +438,8 @@ connection with the reserved id `local:comfyui` (alias `comfyui`, no
 credential, no text tier), and every media path resolves it: generation and
 its preflights, `/api/media/models`, the estimate, the worker, the bridge
 guard and the `agent_list` catalogue.
-[src: file: backend/src/api/comfyui.rs:1283-1307#local_connection]
-[src: file: backend/src/api/orchestration.rs:24620-24626#with_local_media_source]
+[src: file: backend/src/api/comfyui.rs:1282-1306#local_connection]
+[src: file: backend/src/api/orchestration.rs:24631-24637#with_local_media_source]
 
 ComfyUI runs a node graph, so a model is usable only when Kronn has a
 compatible integrated workflow for its family (FLUX.1 schnell, SDXL such as
@@ -461,7 +461,7 @@ Desktop's) are settings. Each slot keeps optional steps, guidance, sampler and
 scheduler overrides; an empty field uses the family's measured default, and
 the sampler lists come from the running ComfyUI's `/object_info/KSampler`.
 [src: file: backend/src/api/comfyui.rs:479-493#install_dir]
-[src: file: backend/src/api/comfyui.rs:1184-1238#set_settings]
+[src: file: backend/src/api/comfyui.rs:1183-1237#set_settings]
 [src: file: backend/src/core/comfyui.rs:277-299#settings]
 
 Images are queued like videos: `POST /prompt` records ComfyUI's prompt id as
@@ -539,7 +539,7 @@ These are limits of Kronn's integrated graphs, not universal limits of the model
 families. The preflight probes the required nodes and model files. A missing
 dependency makes the effective count zero with an actionable reason; increasing
 the configured count cannot remove that blocker.
-[src: file: backend/src/api/comfyui.rs:328-452#reference_capabilities]
+[src: file: backend/src/api/comfyui.rs:327-451#reference_capabilities]
 
 Klein uses separate diffusion weights rather than an all-in-one checkpoint;
 model selection follows the family/modality, not the folder's historical image

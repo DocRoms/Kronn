@@ -328,7 +328,7 @@ again in case a checkout changed. If launch fails after creation, the dialog
 reuses the saved campaign on retry and checks whether the discussion has
 reached its CLI limit across repositories.
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:291-312#cli_concurrency_limit]
-[src: file: backend/src/api/orchestration.rs:15036-15051#resolve_launch_target]
+[src: file: backend/src/api/orchestration.rs:15047-15062#resolve_launch_target]
 [src: file: backend/src/api/orchestration_tests_up.rs:37466#immediate_campaign_launch_keeps_a_refused_target_editable]
 
 ## Discussion inline automation actions
@@ -480,7 +480,7 @@ saved, the disclosure explicitly says the reason was not recorded.
 `[src: file: frontend/src/components/ToolCallsGroup.tsx:79-126#ToolHistory]`
 `[src: file: backend/src/agents/tool_trace.rs:53-76#ToolCallTimer]`
 `[src: file: backend/src/api/discussions/streaming.rs:7633-7660#saved_tool_call]`
-`[src: file: backend/src/agents/runner.rs:9786-9796#http_tool_duration]`
+`[src: file: backend/src/agents/runner.rs:9781-9791#http_tool_duration]`
 `[src: file: frontend/src/components/ActivityToggle.tsx:6-21#ActivityToggle]`
 `[src: file: frontend/src/components/MessageVariants.tsx:130-185#logsInDetails]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1786-1788#ToolCallsGroup]`
@@ -705,9 +705,9 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:8466-8498#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:8461-8493#validate_initial_run_state]`
 `[src: file: backend/src/api/workflows.rs:9177-9191#list_runs_by_state_visible]`
-`[src: file: backend/src/db/workflows.rs:1855-1891#list_runs_by_state_visible]`
+`[src: file: backend/src/db/workflows.rs:1301-1337#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).
 

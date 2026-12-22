@@ -10,6 +10,8 @@ use crate::models::{
     StepType, WorkflowStep,
 };
 
+use crate::core::api_access_text::describe_subjects;
+pub use crate::core::api_access_text::{describe_policy, describe_rule};
 pub use crate::models::quick::{AgentIdentity, ApiCaller};
 
 /// An agent the data may reach, with its locality already decided.
@@ -217,20 +219,6 @@ pub fn rule_allows(rule: &ApiAccessRule, principal: &Principal) -> Result<(), St
             _ => Ok(()),
         },
     }
-}
-
-fn describe_subjects(subjects: &[ApiAccessSubject]) -> String {
-    if subjects.is_empty() {
-        return "no agent".into();
-    }
-    subjects
-        .iter()
-        .map(|s| match s.model.as_deref() {
-            Some(model) if !model.trim().is_empty() => format!("{:?} ({model})", s.agent),
-            _ => format!("{:?}", s.agent),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// A path's segments, or `None` when the path is ambiguous: an empty segment,
@@ -691,16 +679,6 @@ pub async fn enforce(
     }))
 }
 
-/// One line telling an agent what a rule allows, for prompts and tool output.
-pub fn describe_rule(rule: &ApiAccessRule) -> String {
-    match rule {
-        ApiAccessRule::All => "all agents".into(),
-        ApiAccessRule::Agents { agents } => format!("only {}", describe_subjects(agents)),
-        ApiAccessRule::LocalOnly => "local models only".into(),
-        ApiAccessRule::Blocked => "blocked".into(),
-    }
-}
-
 /// The rule that governs one declared endpoint under a policy.
 pub fn endpoint_rule<'a>(
     policy: &'a ApiAccessPolicy,
@@ -720,21 +698,4 @@ pub fn endpoint_rule<'a>(
         .find(|e| e.method.eq_ignore_ascii_case(method.trim()) && canonical(&e.path) == segments)
         .map(|e| &e.access)
         .unwrap_or(&policy.access)
-}
-
-/// Prompt lines describing a plugin's policy, for the API context block.
-pub fn describe_policy(policy: &ApiAccessPolicy) -> String {
-    let mut out = format!(
-        "Access policy: {}; strict, only the endpoints listed here can be called.\n",
-        describe_rule(&policy.access)
-    );
-    for endpoint in &policy.endpoints {
-        out.push_str(&format!(
-            "  - {} {}: {}\n",
-            endpoint.method,
-            endpoint.path,
-            describe_rule(&endpoint.access)
-        ));
-    }
-    out
 }

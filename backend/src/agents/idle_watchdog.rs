@@ -273,6 +273,13 @@ pub fn stall_reason(what: &str, limit: Duration, progress: &str) -> String {
     )
 }
 
+/// True when a step's last error came from the stall watchdog (no agent output
+/// for `stall_timeout_secs`), as opposed to a crash/non-zero exit. Kept in sync
+/// with the `bail!` in `workflows::steps::drive_agent_to_output`; pure + unit-tested.
+pub fn is_stall_error(err_msg: &str) -> bool {
+    err_msg.contains("Agent stalled")
+}
+
 /// Whether `text` is a failure produced by [`stall_reason`] or
 /// [`tool_stall_reason`].
 pub fn is_stall_reason(text: &str) -> bool {

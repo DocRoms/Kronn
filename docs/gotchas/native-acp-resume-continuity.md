@@ -7,7 +7,7 @@ directory. The discussion layer selects the resume identity and delta together;
 A first turn, incomplete checkpoint, missing marker or delta without a size
 saving uses the ordinary bounded full prompt and no resume identity.
 [src: file: backend/src/api/discussions/streaming.rs:3279-3411#resume_with_delta_if_possible]
-[src: file: backend/src/agents/runner.rs:5451-5455#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:5446-5450#acp_resume_id]
 
 ## Two boundaries, one completed turn
 
@@ -80,9 +80,9 @@ fallback. Unstructured upstream failures remain ambiguous rather than being
 guessed from a 404 or free text.
 [Pinned OpenCode error contract](https://github.com/anomalyco/opencode/blob/v1.18.27/packages/opencode/src/acp/error.ts)
 [src: file: backend/src/acp.rs:143-148#PendingRequest]
-[src: file: backend/src/acp.rs:1294-1302#missing_session_id]
+[src: file: backend/src/acp.rs:1266-1274#missing_session_id]
 [src: file: backend/src/acp.rs:1353-1357#JSON_RPC_INVALID_PARAMS]
-[src: file: backend/src/acp.rs:1354-1390#classify_response_error]
+[src: file: backend/src/acp.rs:1326-1362#classify_response_error]
 
 Each agent reply records which path its turn took in
 `messages.session_continuity`: `resumed`, `new` or `fallback_full_history`
@@ -111,8 +111,8 @@ cover capability absence, missing sessions, ambiguous errors, cancellation and
 redacted prompt/persistence failures.
 [src: file: backend/src/api/discussions/streaming.rs:10316-10652#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 [src: file: backend/src/db/acp_runtime_sessions.rs:402-531#completed_checkpoint_is_scoped_and_a_new_turn_invalidates_it_before_prompt]
-[src: file: backend/src/agents/runner.rs:18051-18152#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
-[src: file: backend/src/agents/runner.rs:18209-18413#run_acp_session_uses_resume_and_keeps_the_existing_fallback]
+[src: file: backend/src/agents/runner.rs:18046-18147#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
+[src: file: backend/src/agents/runner.rs:18204-18408#run_acp_session_uses_resume_and_keeps_the_existing_fallback]
 
 These tests do not launch a live provider or qualify real model behavior.
 Kronn normalizes ACP token counts but does not yet normalize optional cumulative

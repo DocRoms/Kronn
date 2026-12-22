@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of sixteen crates: a base crate, four layers,
-ten feature crates and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of seventeen crates: a base crate, four layers,
+eleven feature crates and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -16,7 +16,8 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-access` (feature: what an agent may reach) | `backend/src/access.rs` | `kronn-l0` |
 | `kronn-git` (feature: Git, worktrees, a worker's lane) | `backend/src/git.rs` | `kronn-l0`, `kronn-access` |
 | `kronn-resources` (feature: the reusable definitions and their storage) | `backend/src/resources.rs` | `kronn-l0`, `kronn-access`, `kronn-git` |
-| `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0`, `kronn-access`, `kronn-git`, `kronn-resources` |
+| `kronn-agents` (feature: the agent runners and what connects them) | `backend/src/agent_runtime.rs` | `kronn-l0`, `kronn-access`, `kronn-git`, `kronn-resources` |
+| `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0`, `kronn-access`, `kronn-git`, `kronn-resources`, `kronn-agents` |
 | `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-l0`, `kronn-l1` |
@@ -26,7 +27,7 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-rooms` (feature: the rooms, their invitations and introspection, what a room reaches and the prompts of a discussion) | `backend/src/rooms.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms` |
-| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all fifteen (`kronn-access`, `kronn-git` and `kronn-resources` through `kronn-l1`) |
+| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all sixteen (`kronn-access`, `kronn-git`, `kronn-resources` and `kronn-agents` through `kronn-l1`) |
 
 `backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
 crates have a manifest each under `backend/crates/l<k>/` whose library path
@@ -77,7 +78,7 @@ HTTP worker (`api::agent_workspace_tools`: read, search, edit and commit in
 its worktree, fetch a page) moved up from it into kronn-lanes. They use
 kronn-l0 and kronn-l1; the lane seeds' tests, kronn-l2's `api::orchestration`
 and kronn-l3's agent tools use them, and `kronn-l2` re-exports them in `api`.
-The marker of a Rust syntax refusal, which kronn-l1's `agents::runner` reads,
+The marker of a Rust syntax refusal, which kronn-agents' `agents::runner` reads,
 moved down to kronn-l0's `api::agent_workspace_structure`, beside the
 structure one; `api::agent_workspace_tools` re-exports it.
 
@@ -255,7 +256,7 @@ only. What tied them to kronn-l1 was cut this way:
   launch is refused, are built in kronn-access, and no constructor takes a
   policy made elsewhere for a `Confinement`.
 - `core::run_dirs` holds where the run directories live and how one is opened;
-  `workflows::run_artifacts`, in kronn-l1, keeps the sweep and the migration,
+  `workflows::run_artifacts`, in kronn-resources, keeps the sweep and the migration,
   which read the database, and re-exports the rest.
 - `core::agent_route` holds how each agent runs (`production_route`), read by
   the access rule and by the dispatch in `acp`. `BrokerRoot` sits beside
@@ -290,14 +291,14 @@ native files written from them, the resources of a repository, the references
 between them (`core::resource_refs`, `workflows::refs`), the templates
 (`workflows::template`, `workflows::step_output_format`), and the rows of
 workflows and their runs, Quick Prompts, Quick APIs, Quick Execs and live
-pages. What launches or runs them is above. Its links to kronn-l1 were cut
+pages, with the sweep of the run directories (`workflows::run_artifacts`). What launches or runs them is above. Its links to kronn-l1 were cut
 this way:
 
 - `db::batch_launch`, in kronn-l1, holds the launch and the retry of a batch,
   which were in `db::workflows`: they read the launch settings and the model of
   a connection. Each still writes its run, discussions and dispatch jobs in one
   transaction.
-- `BridgeCaller::trust_origin`, in kronn-l1's `core::bridge_origin`, replaces
+- `BridgeCaller::trust_origin`, in kronn-agents' `core::bridge_origin`, replaces
   `TrustOrigin::from_caller`. It is apart from `core::bridge_token`, which
   never reads a trust level (`core::trust` tests it).
 - `atomic_write`, `ensure_local_exclude` and `normalize_repo_url` are called
@@ -309,17 +310,44 @@ Its tests run in kronn-l1's `mod uptests`: some compare it with the launch
 rule (`core::access_launch`). kronn-l1 went from 138 590 lines to 107 323. The
 manifest is `backend/crates/resources/Cargo.toml`.
 
+`kronn-agents` is the eleventh (KT-1926, KT-2135), between kronn-resources and
+kronn-l1. It holds how Kronn launches an agent, what it is given and what connects it: the runner
+(`agents::runner`) and the ACP adapters (`acp`), the model catalogue
+(`core::model_catalog`), the files attached to a prompt (`core::context_files`),
+the MCP configuration (`core::mcp_scanner`), the
+bridge token of a launch (`core::bridge_token`), the HTTP models
+(`http_transport`, `api::lite_llm`, `api::nvidia`, `api::ollama_health`) and
+the state the server shares (`state`), with what it holds
+(`core::ollama_registry`, `core::peer_links`, `workflows::step_room`). The
+runner and the adapters stay in one crate: each builds the other, and the
+checks of a launch are between them. Its links to kronn-l1 were cut this way:
+
+- `core::api_access_text` holds the words for an API policy, which the MCP
+  configuration writes; `core::api_access`, in kronn-l1, decides what a policy
+  allows and re-exports them.
+- `core::comfyui_references` holds the names of the local ComfyUI
+  (`names_local`), which the bridge token reads; `api::comfyui` re-exports them.
+- `workflows::step_outcome` holds `StepOutcome`, which a step's room receives;
+  `workflows::steps` re-exports it.
+- `is_stall_error` sits in kronn-l0's `agents::idle_watchdog`, which writes the
+  message it recognises.
+
+Its root file is `agent_runtime.rs`: `agents.rs` would clash with the folder
+`backend/src/agents/`. kronn-l1 keeps what runs a workflow step and calls an
+API. It went from 107 323 lines to 36 267. The manifest is
+`backend/crates/agents/Cargo.toml`.
+
 Every crate exposes the same paths. A layer root re-exports the layer below
 and adds its own modules:
 
 ```rust
 pub mod core {
-    pub use kronn_resources::core::*;
-    pub mod mcp_scanner;        // a module owned by this layer
+    pub use kronn_agents::core::*;
+    pub mod quick_exec;         // a module owned by this layer
 }
 ```
 
-so `crate::core::config` and `crate::core::mcp_scanner` are written the
+so `crate::core::config` and `crate::core::quick_exec` are written the
 same way in every crate that can see them. The lowest crate that owns part of
 a top-level module declares it in `backend/src/<top>/mod.rs`; the layers above
 declare theirs in their root file.

@@ -84,7 +84,7 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:4152#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/api/workflows.rs:4147#AGENT_SHADOW_REFUSAL]
 [src: file: backend/src/workflows/shadow.rs:1838-1840#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
@@ -262,7 +262,7 @@ workflow delete, shown on one line of the workflow card, counts them in the
 same short sentence as its runs.
 Deleting one Artifact only removes its link: the run view offers the button
 again. Run retention never trims nor deletes a run that has such an Artifact.
-[src: file: backend/src/db/workflows.rs:2922-2929#delete_run]
+[src: file: backend/src/db/workflows.rs:2368-2375#delete_run]
 [src: file: backend/src/db/run_retention.rs:56#step_execution_artifacts]
 [src: file: frontend/src/lib/stepArtifacts.ts:92-101#artifactsSentence]
 [src: file: frontend/src/lib/stepArtifacts.ts:118-124#workflowDeleteImpact]
@@ -273,7 +273,7 @@ refused; the main execution's output is the step result of the run, stored
 whole with no cap of its own (the run view grades a heavy one, see
 [heavy step outputs](../operations/workflow-heavy-outputs.md)).
 [src: file: backend/src/workflows/shadow.rs:32#MAX_STORED_OUTPUT_BYTES]
-[src: file: backend/src/workflows/steps.rs:48-50#with_runtime_notices]
+[src: file: backend/src/workflows/steps.rs:43-45#with_runtime_notices]
 
 ## Merge the shadows into the step's output
 
@@ -422,7 +422,7 @@ loads and the one each of its shadows tests.
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
 [src: file: backend/src/workflows/shadow.rs:1900#promote]
-[src: file: backend/src/api/workflows.rs:4073-4077#promote_shadow]
+[src: file: backend/src/api/workflows.rs:4068-4072#promote_shadow]
 
 ## From the workflow-level shadow
 
@@ -435,7 +435,7 @@ that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
 [src: file: backend/src/workflows/shadow.rs:2162#legacy_shadow_to_steps]
 [src: file: backend/src/workflows/shadow.rs:2162#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:3276-3279#split_shadows]
+[src: file: backend/src/db/workflows.rs:2722-2725#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

@@ -49,6 +49,7 @@ pub mod db {
 pub mod workflows {
     pub use kronn_git::workflows::*;
     pub mod refs;
+    pub mod run_artifacts;
     pub mod run_scope;
     pub mod step_output_format;
     pub mod template;
