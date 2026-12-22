@@ -482,12 +482,20 @@ test-shell:
 
 ## Install the kronn-docs sidecar (document generation: PDF/DOCX/XLSX/CSV/PPTX).
 ## Creates a dedicated venv at ~/.kronn/venv/docs and installs the pinned deps.
-## Idempotent — reruns just upgrade deps in place.
+## Idempotent — reruns just upgrade deps in place. Needs Python 3.11 or newer
+## (Pillow 13, FastAPI, uvicorn): an older venv is refused, never deleted.
+DOCS_PY_OK = -c 'import sys; sys.exit(sys.version_info < (3, 11))'
+DOCS_PY_VERSION = -c 'import sys; print("%d.%d" % sys.version_info[:2])'
 docs-setup:
 	@echo "$(CYAN)▸ Setting up kronn-docs sidecar...$(RESET)"
-	@command -v python3 >/dev/null 2>&1 || { echo "$(RED)python3 is required$(RESET)"; exit 1; }
 	@mkdir -p $$HOME/.kronn/venv
-	@if [ ! -d $$HOME/.kronn/venv/docs ]; then \
+	@if [ -d $$HOME/.kronn/venv/docs ]; then \
+		$$HOME/.kronn/venv/docs/bin/python $(DOCS_PY_OK) 2>/dev/null || { \
+			echo "$(RED)~/.kronn/venv/docs has Python $$($$HOME/.kronn/venv/docs/bin/python $(DOCS_PY_VERSION) 2>/dev/null || echo '(unreadable)'); kronn-docs needs 3.11 or newer.$(RESET)"; \
+			echo "  Recreate it: rm -rf ~/.kronn/venv/docs && make docs-setup"; exit 1; }; \
+	else \
+		command -v python3 >/dev/null 2>&1 || { echo "$(RED)python3 is required$(RESET)"; exit 1; }; \
+		python3 $(DOCS_PY_OK) || { echo "$(RED)python3 is $$(python3 $(DOCS_PY_VERSION)); kronn-docs needs 3.11 or newer.$(RESET)"; exit 1; }; \
 		echo "  · Creating venv at ~/.kronn/venv/docs"; \
 		python3 -m venv $$HOME/.kronn/venv/docs; \
 	fi
