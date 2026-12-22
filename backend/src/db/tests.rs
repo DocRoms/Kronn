@@ -4297,26 +4297,26 @@ fn create_batch_run_pure_fn_roundtrip_toplevel() {
     let qp = sample_qp_for_batch("qp-pure-1");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
 
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
             items: vec![
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-100".into(),
 
                     prompt: "Analyse le ticket EW-100 en profondeur".into(),
 
                     agent_override: None,
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-101".into(),
 
                     prompt: "Analyse le ticket EW-101 en profondeur".into(),
 
                     agent_override: None,
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-102".into(),
 
                     prompt: "Analyse le ticket EW-102 en profondeur".into(),
@@ -4390,11 +4390,11 @@ fn assigned_batch_identity_persists_template_without_resolved_secret() {
     let qp = sample_qp_for_batch("qp-secret-template");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
     let discussion_id = "disc-secret-template".to_string();
-    let outcome = crate::db::workflows::create_batch_run_with_identities(
+    let outcome = crate::db::batch_launch::create_batch_run_with_identities(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
-            items: vec![crate::db::workflows::BatchItemInput {
+            items: vec![crate::db::batch_launch::BatchItemInput {
                 title: "secret-safe".into(),
                 prompt: "Analyse {{ticket}} en profondeur".into(),
                 agent_override: None,
@@ -4448,24 +4448,25 @@ fn an_http_quick_prompt_compared_on_other_agents_sends_them_no_connection() {
     qp.connection_id = Some("conn-openrouter".into());
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
     let target = |agent: crate::models::AgentType, connection: Option<&str>| {
-        crate::db::workflows::BatchAgentOverride {
+        crate::db::batch_launch::BatchAgentOverride {
             agent,
             tier: crate::models::ModelTier::Default,
             connection_id: connection.map(str::to_string),
             model: None,
         }
     };
-    let item = |title: &str, agent_override: Option<crate::db::workflows::BatchAgentOverride>| {
-        crate::db::workflows::BatchItemInput {
-            title: title.into(),
-            prompt: "same prompt".into(),
-            agent_override,
-        }
-    };
+    let item =
+        |title: &str, agent_override: Option<crate::db::batch_launch::BatchAgentOverride>| {
+            crate::db::batch_launch::BatchItemInput {
+                title: title.into(),
+                prompt: "same prompt".into(),
+                agent_override,
+            }
+        };
 
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
             items: vec![
                 item(
@@ -4535,7 +4536,7 @@ fn an_http_quick_prompt_compared_on_other_agents_sends_them_no_connection() {
 
 #[test]
 fn the_target_decides_which_connection_a_batch_item_runs_through() {
-    use crate::db::workflows::{connection_for_batch_item, BatchAgentOverride};
+    use crate::db::batch_launch::{connection_for_batch_item, BatchAgentOverride};
     use crate::models::{AgentType, ModelTier};
     let target = |agent: AgentType, connection: Option<&str>| BatchAgentOverride {
         agent,
@@ -4596,7 +4597,7 @@ fn create_batch_run_persists_each_compare_target_tier() {
         owner_browser: None,
     });
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
-    let target = |tier: crate::models::ModelTier| crate::db::workflows::BatchAgentOverride {
+    let target = |tier: crate::models::ModelTier| crate::db::batch_launch::BatchAgentOverride {
         agent: crate::models::AgentType::Codex,
         tier,
         connection_id: None,
@@ -4610,22 +4611,22 @@ fn create_batch_run_persists_each_compare_target_tier() {
         ),
     };
 
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
             items: vec![
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "Codex default".into(),
                     prompt: "same prompt".into(),
                     agent_override: Some(target(crate::models::ModelTier::Default)),
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "Codex reasoning".into(),
                     prompt: "same prompt".into(),
                     agent_override: Some(target(crate::models::ModelTier::Reasoning)),
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "Classic QP batch".into(),
                     prompt: "classic prompt".into(),
                     agent_override: None,
@@ -4695,14 +4696,14 @@ fn retry_batch_run_preserves_target_intent_but_resolves_the_current_http_model()
     .unwrap();
     let qp = sample_qp_for_batch("qp-retry-targets");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
-    let original = crate::db::workflows::create_batch_run(
+    let original = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
-            items: vec![crate::db::workflows::BatchItemInput {
+            items: vec![crate::db::batch_launch::BatchItemInput {
                 title: "Translate · OpenRouter · reasoning".into(),
                 prompt: "Translate this exact prompt".into(),
-                agent_override: Some(crate::db::workflows::BatchAgentOverride {
+                agent_override: Some(crate::db::batch_launch::BatchAgentOverride {
                     agent: crate::models::AgentType::Custom,
                     tier: crate::models::ModelTier::Reasoning,
                     connection_id: Some("router-retry".into()),
@@ -4743,7 +4744,7 @@ fn retry_batch_run_preserves_target_intent_but_resolves_the_current_http_model()
     .unwrap();
 
     let retried =
-        crate::db::workflows::retry_batch_run(&conn, &original.run_id, None, None).unwrap();
+        crate::db::batch_launch::retry_batch_run(&conn, &original.run_id, None, None).unwrap();
     let retry_discussion =
         crate::db::discussions::get_discussion(&conn, &retried.discussion_ids[0])
             .unwrap()
@@ -4773,14 +4774,14 @@ fn compare_human_and_ai_scores_are_persisted_independently() {
     let conn = test_db();
     let qp = sample_qp_for_batch("qp-compare-quality");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
-            items: vec![crate::db::workflows::BatchItemInput {
+            items: vec![crate::db::batch_launch::BatchItemInput {
                 title: "Codex".into(),
                 prompt: "same prompt".into(),
-                agent_override: Some(crate::db::workflows::BatchAgentOverride {
+                agent_override: Some(crate::db::batch_launch::BatchAgentOverride {
                     agent: crate::models::AgentType::Codex,
                     tier: crate::models::ModelTier::Default,
                     connection_id: None,
@@ -4893,19 +4894,19 @@ fn create_batch_run_chained_from_linear_parent() {
     let qp = sample_qp_for_batch("qp-chained");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
 
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
             items: vec![
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-200".into(),
 
                     prompt: "rendered prompt A".into(),
 
                     agent_override: None,
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-201".into(),
 
                     prompt: "rendered prompt B".into(),
@@ -5444,26 +5445,26 @@ fn delete_batch_run_cascades_discussions_and_messages() {
     let qp = sample_qp_for_batch("qp-del");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
 
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
             items: vec![
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-1".into(),
 
                     prompt: "p1".into(),
 
                     agent_override: None,
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-2".into(),
 
                     prompt: "p2".into(),
 
                     agent_override: None,
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-3".into(),
 
                     prompt: "p3".into(),
@@ -5581,19 +5582,19 @@ fn create_batch_run_isolated_mode_persists_on_children() {
     let qp = sample_qp_for_batch("qp-iso");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
 
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
             items: vec![
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-1".into(),
 
                     prompt: "prompt 1".into(),
 
                     agent_override: None,
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-2".into(),
 
                     prompt: "prompt 2".into(),
@@ -5632,11 +5633,11 @@ fn create_batch_run_direct_mode_is_default_when_empty() {
     let qp = sample_qp_for_batch("qp-default");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
 
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
-            items: vec![crate::db::workflows::BatchItemInput {
+            items: vec![crate::db::batch_launch::BatchItemInput {
                 title: "EW-1".into(),
                 prompt: "prompt 1".into(),
                 agent_override: None,
@@ -5671,11 +5672,11 @@ fn create_batch_run_sets_workflow_run_id_on_discussions() {
     let qp = sample_qp_for_batch("qp-link");
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
 
-    let outcome = crate::db::workflows::create_batch_run(
+    let outcome = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
-            items: vec![crate::db::workflows::BatchItemInput {
+            items: vec![crate::db::batch_launch::BatchItemInput {
                 title: "X-1".into(),
                 prompt: "prompt 1".into(),
                 agent_override: None,
@@ -7216,22 +7217,22 @@ fn create_batch_run_rolls_back_on_discussion_fk_violation() {
     // failure fires AFTER `ensure_batch_placeholder_workflow` has
     // already inserted the placeholder workflow row, so the rollback
     // has real work to undo.
-    let result = crate::db::workflows::create_batch_run(
+    let result = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
             items: vec![
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-rollback-1".into(),
                     prompt: "x".into(),
                     agent_override: None,
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-rollback-2".into(),
                     prompt: "y".into(),
                     agent_override: None,
                 },
-                crate::db::workflows::BatchItemInput {
+                crate::db::batch_launch::BatchItemInput {
                     title: "EW-rollback-3".into(),
                     prompt: "z".into(),
                     agent_override: None,
@@ -7307,11 +7308,11 @@ fn create_batch_run_subsequent_call_after_rollback_succeeds_cleanly() {
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
 
     // 1st call — fails on bogus parent_run_id (FK on workflow_runs.id).
-    let bad = crate::db::workflows::create_batch_run(
+    let bad = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
-            items: vec![crate::db::workflows::BatchItemInput {
+            items: vec![crate::db::batch_launch::BatchItemInput {
                 title: "EW-bad".into(),
                 prompt: "x".into(),
                 agent_override: None,
@@ -7332,11 +7333,11 @@ fn create_batch_run_subsequent_call_after_rollback_succeeds_cleanly() {
     assert!(bad.is_err());
 
     // 2nd call — points at a real project, must succeed.
-    let good = crate::db::workflows::create_batch_run(
+    let good = crate::db::batch_launch::create_batch_run(
         &conn,
-        crate::db::workflows::CreateBatchRunInput {
+        crate::db::batch_launch::CreateBatchRunInput {
             quick_prompt: &qp,
-            items: vec![crate::db::workflows::BatchItemInput {
+            items: vec![crate::db::batch_launch::BatchItemInput {
                 title: "EW-good".into(),
                 prompt: "y".into(),
                 agent_override: None,

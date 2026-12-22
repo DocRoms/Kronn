@@ -162,7 +162,7 @@ fn origin_of(
 ) -> TrustOrigin {
     bridge
         .as_ref()
-        .map(|axum::Extension(caller)| TrustOrigin::from_caller(caller))
+        .map(|axum::Extension(caller)| caller.trust_origin())
         .unwrap_or_default()
 }
 

@@ -569,7 +569,7 @@ pub async fn full_audit_route(
     }
     let opener = bridge
         .as_deref()
-        .map(crate::db::trust::TrustOrigin::from_caller);
+        .map(crate::core::bridge_token::BridgeCaller::trust_origin);
     super::full::full_audit_opened(
         axum::extract::State(state),
         axum::extract::Path(id),
@@ -593,7 +593,7 @@ pub async fn partial_audit_route(
     }
     let opener = bridge
         .as_deref()
-        .map(crate::db::trust::TrustOrigin::from_caller);
+        .map(crate::core::bridge_token::BridgeCaller::trust_origin);
     super::drift::partial_audit_opened(
         axum::extract::State(state),
         axum::extract::Path(id),
@@ -617,7 +617,7 @@ pub async fn revalidate_audit_route(
     }
     let opener = bridge
         .as_deref()
-        .map(crate::db::trust::TrustOrigin::from_caller);
+        .map(crate::core::bridge_token::BridgeCaller::trust_origin);
     super::revalidate::revalidate_audit_opened(
         axum::extract::State(state),
         axum::extract::Path(id),

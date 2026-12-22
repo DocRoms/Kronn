@@ -336,7 +336,7 @@ pub fn save_custom_directive(
         render_directive_markdown(name, description, icon, category, content, conflicts);
 
     let path = dir.join(format!("{}.md", slug));
-    crate::core::mcp_scanner::atomic_write(&path, &file_content)
+    crate::core::atomic_file::atomic_write(&path, &file_content)
         .map_err(|e| format!("Cannot write directive: {}", e))?;
 
     Ok(id)
@@ -373,7 +373,7 @@ pub fn update_custom_directive(
 
     let file_content =
         render_directive_markdown(name, description, icon, category, content, conflicts);
-    crate::core::mcp_scanner::atomic_write(&path, &file_content)
+    crate::core::atomic_file::atomic_write(&path, &file_content)
         .map_err(|e| format!("Cannot write directive: {}", e))?;
 
     Ok(id.to_string())

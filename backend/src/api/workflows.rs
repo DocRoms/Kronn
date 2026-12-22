@@ -3322,12 +3322,7 @@ async fn finish_agent_save(
 ) -> ApiResponse<Workflow> {
     match bridge {
         Some(axum::Extension(caller)) => {
-            approve_exec_steps_by_trust(
-                state,
-                response,
-                &crate::db::trust::TrustOrigin::from_caller(caller),
-            )
-            .await
+            approve_exec_steps_by_trust(state, response, &caller.trust_origin()).await
         }
         None => response,
     }
@@ -9887,7 +9882,7 @@ pub async fn resume_interrupted(
     // recorded only by a resume that wins the run.
     let opener = bridge
         .as_ref()
-        .map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(caller));
+        .map(|axum::Extension(caller)| caller.trust_origin());
     resume_interrupted_held(
         state,
         run_id,
@@ -10233,7 +10228,12 @@ pub async fn retry_batch_run(
     match state
         .db
         .with_conn(move |conn| {
-            crate::db::workflows::retry_batch_run(conn, &run_id, author_pseudo, author_avatar_email)
+            crate::db::batch_launch::retry_batch_run(
+                conn,
+                &run_id,
+                author_pseudo,
+                author_avatar_email,
+            )
         })
         .await
     {

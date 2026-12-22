@@ -850,7 +850,7 @@ pub fn save_custom_skill(
     );
 
     let path = dir.join(format!("{}.md", slug));
-    crate::core::mcp_scanner::atomic_write(&path, &file_content)
+    crate::core::atomic_file::atomic_write(&path, &file_content)
         .map_err(|e| format!("Cannot write skill: {}", e))?;
     record_version(&dir, &slug, &file_content);
 
@@ -868,7 +868,7 @@ pub fn create_custom_skill_from_file(raw: &str) -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create skills dir: {}", e))?;
     let slug = unique_skill_slug(&dir, &parsed.name)?;
     let path = dir.join(format!("{}.md", slug));
-    crate::core::mcp_scanner::atomic_write(&path, raw)
+    crate::core::atomic_file::atomic_write(&path, raw)
         .map_err(|e| format!("Cannot write skill: {}", e))?;
     record_version(&dir, &slug, raw);
     Ok(format!("custom-{}", slug))
@@ -965,7 +965,7 @@ pub fn update_custom_skill(
         allowed_tools,
         &header,
     );
-    crate::core::mcp_scanner::atomic_write(&path, &file_content)
+    crate::core::atomic_file::atomic_write(&path, &file_content)
         .map_err(|e| format!("Cannot write skill: {}", e))?;
     record_version(&dir, slug, &file_content);
 

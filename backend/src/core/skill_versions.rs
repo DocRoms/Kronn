@@ -63,7 +63,7 @@ pub fn record(skills_dir: &Path, slug: &str, raw: &str) -> Result<Option<u32>, S
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create skill history: {e}"))?;
     let next = existing.last().map_or(1, |last| last + 1);
-    crate::core::mcp_scanner::atomic_write(&version_path(&dir, next), raw)
+    crate::core::atomic_file::atomic_write(&version_path(&dir, next), raw)
         .map_err(|e| format!("Cannot write skill version: {e}"))?;
     Ok(Some(next))
 }

@@ -338,7 +338,7 @@ pub(crate) fn batch_item_step(step: &WorkflowStep, qp: &QuickPrompt) -> Workflow
         tier: Some(qp.tier),
         reasoning_effort: settings.and_then(|s| s.reasoning_effort.clone()),
         max_tokens: None,
-        connection_id: crate::db::workflows::connection_for_batch_item(
+        connection_id: crate::db::batch_launch::connection_for_batch_item(
             &qp.agent,
             qp.connection_id.as_deref(),
             None,
@@ -533,7 +533,7 @@ async fn execute_batch_quick_prompt_step_with_budget(
     // variable (`batch_item`), so a chained apply-framing QP receives the
     // ticket id rather than the whole payload.
     let first_var_name = qp.variables.first().map(|v| v.name.clone());
-    let mut batch_items: Vec<crate::db::workflows::BatchItemInput> =
+    let mut batch_items: Vec<crate::db::batch_launch::BatchItemInput> =
         Vec::with_capacity(items.len());
     let mut item_titles: Vec<String> = Vec::with_capacity(items.len());
     let mut item_variables: Vec<HashMap<String, String>> = Vec::with_capacity(items.len());
@@ -541,7 +541,7 @@ async fn execute_batch_quick_prompt_step_with_budget(
         let (vars, title) = item_to_vars_and_title(item, first_var_name.as_deref(), &qp.name, idx);
         item_titles.push(title.clone());
         item_variables.push(vars);
-        batch_items.push(crate::db::workflows::BatchItemInput {
+        batch_items.push(crate::db::batch_launch::BatchItemInput {
             title,
             // Keep the canonical template in SQLite. Project-environment
             // values belong only to the parent Workflow snapshot and are
@@ -696,9 +696,9 @@ async fn execute_batch_quick_prompt_step_with_budget(
                     &key,
                 )?;
             }
-            let outcome = crate::db::workflows::create_batch_run_with_identities(
+            let outcome = crate::db::batch_launch::create_batch_run_with_identities(
                 conn,
-                crate::db::workflows::CreateBatchRunInput {
+                crate::db::batch_launch::CreateBatchRunInput {
                     quick_prompt: &qp_for_tx,
                     items: batch_items,
                     batch_name,

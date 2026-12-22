@@ -41808,14 +41808,14 @@ async fn a_batch_child_the_watchdog_escalates_is_settled_like_a_failed_one() {
     let (run_id, delivered, stalled) = db
         .with_conn(move |conn| {
             crate::db::quick_prompts::insert_quick_prompt(conn, &qp)?;
-            let item = |title: &str| crate::db::workflows::BatchItemInput {
+            let item = |title: &str| crate::db::batch_launch::BatchItemInput {
                 title: title.into(),
                 prompt: format!("Read {title}"),
                 agent_override: None,
             };
-            let batch = crate::db::workflows::create_batch_run(
+            let batch = crate::db::batch_launch::create_batch_run(
                 conn,
-                crate::db::workflows::CreateBatchRunInput {
+                crate::db::batch_launch::CreateBatchRunInput {
                     quick_prompt: &qp,
                     items: vec![item("a"), item("b"), item("c")],
                     batch_name: Some("stalled".into()),

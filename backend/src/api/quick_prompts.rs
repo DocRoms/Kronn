@@ -857,7 +857,7 @@ pub async fn batch_run(
                             serde_json::to_string(&failures).unwrap_or_default()
                         )
                     })?;
-                    Ok(crate::db::workflows::BatchItemInput {
+                    Ok(crate::db::batch_launch::BatchItemInput {
                         title: item.title,
                         prompt: template.clone(),
                         agent_override: None,
@@ -877,9 +877,9 @@ pub async fn batch_run(
     let outcome = match state
         .db
         .with_conn(move |conn| {
-            crate::db::workflows::create_batch_run_with_identities(
+            crate::db::batch_launch::create_batch_run_with_identities(
                 conn,
-                crate::db::workflows::CreateBatchRunInput {
+                crate::db::batch_launch::CreateBatchRunInput {
                     quick_prompt: &qp,
                     items,
                     batch_name: Some(req.batch_name),
@@ -1247,14 +1247,14 @@ pub async fn compare_agents(
     }
     let prompt = qp.prompt_template.clone();
     let qp_display_name = qp.name.clone();
-    let items: Vec<crate::db::workflows::BatchItemInput> = resolved_targets
+    let items: Vec<crate::db::batch_launch::BatchItemInput> = resolved_targets
         .into_iter()
         .map(|(target, agent_label, model)| {
             let tier_label = format!("{:?}", target.tier).to_lowercase();
-            crate::db::workflows::BatchItemInput {
+            crate::db::batch_launch::BatchItemInput {
                 title: format!("{} · {} · {}", qp_display_name, agent_label, tier_label),
                 prompt: prompt.clone(),
-                agent_override: Some(crate::db::workflows::BatchAgentOverride {
+                agent_override: Some(crate::db::batch_launch::BatchAgentOverride {
                     agent: target.agent,
                     tier: target.tier,
                     connection_id: target.connection_id,
@@ -1271,9 +1271,9 @@ pub async fn compare_agents(
     let outcome = match state
         .db
         .with_conn(move |conn| {
-            crate::db::workflows::create_batch_run_with_identities(
+            crate::db::batch_launch::create_batch_run_with_identities(
                 conn,
-                crate::db::workflows::CreateBatchRunInput {
+                crate::db::batch_launch::CreateBatchRunInput {
                     quick_prompt: &qp,
                     items,
                     batch_name: Some(req.batch_name.clone()),
