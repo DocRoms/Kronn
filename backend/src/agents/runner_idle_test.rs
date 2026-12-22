@@ -459,7 +459,7 @@ async fn a_native_ollama_stream_that_goes_mute_fails_the_run_and_frees_the_model
     let said = format!("Ollama sent no data for {} s", LIVING_IDLE.as_secs());
     assert!(reason.contains(&said), "{reason}");
     assert!(
-        crate::workflows::steps::is_stall_error(&reason),
+        crate::agents::idle_watchdog::is_stall_error(&reason),
         "a step's on_timeout routing still recognises it: {reason}"
     );
 
@@ -487,7 +487,7 @@ async fn a_native_ollama_model_that_never_starts_fails_the_start_and_frees_the_m
         started.elapsed()
     );
     assert!(
-        crate::workflows::steps::is_stall_error(&error),
+        crate::agents::idle_watchdog::is_stall_error(&error),
         "recognised as a stall: {error}"
     );
     assert!(
@@ -1576,7 +1576,7 @@ async fn an_acp_agent_that_goes_quiet_fails_the_run_and_releases_its_connection(
         "{reason}"
     );
     assert!(
-        crate::workflows::steps::is_stall_error(&reason),
+        crate::agents::idle_watchdog::is_stall_error(&reason),
         "a step's on_timeout routing recognises it: {reason}"
     );
     assert!(
@@ -2009,7 +2009,7 @@ async fn the_model_delay_resumes_once_the_tool_call_has_ended() {
         "the tool had already finished, the model's own stall must not blame it: {reason}"
     );
     assert!(
-        crate::workflows::steps::is_stall_error(reason),
+        crate::agents::idle_watchdog::is_stall_error(reason),
         "a step's on_timeout routing still recognises it: {reason}"
     );
     assert_eq!(agent.cancelled.load(Ordering::SeqCst), 1);
@@ -2054,7 +2054,7 @@ async fn a_tool_call_that_never_ends_is_cut_by_its_own_bound_and_names_it() {
         "the reason names the tool, not the model: {reason}"
     );
     assert!(
-        crate::workflows::steps::is_stall_error(&reason),
+        crate::agents::idle_watchdog::is_stall_error(&reason),
         "a step's on_timeout routing still recognises it: {reason}"
     );
     assert_eq!(agent.cancelled.load(Ordering::SeqCst), 1);

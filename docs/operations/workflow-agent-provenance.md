@@ -93,7 +93,7 @@ step with no recorded provenance (older runs, non-Agent steps) exposes nothing:
 current configuration.
 
 [src: file: backend/src/models/workflows.rs:2546-2654#WorkflowAgentProvenance]
-[src: file: backend/src/workflows/steps.rs:2138-2186#WorkflowAgentAttempt]
+[src: file: backend/src/workflows/steps.rs:2126-2174#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/runner.rs:6181-6199#record_step_completion]
 [src: file: backend/src/agents/provenance.rs:36-101#observe_model]
 [src: file: backend/src/agents/runner.rs:5964-5970#claude_observed_model]

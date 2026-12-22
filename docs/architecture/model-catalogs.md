@@ -82,8 +82,8 @@ nothing else of the response, and no OpenCode config or credential file, is
 read into the catalogue. A select option may also group its values (ACP allows
 both shapes): groups are flattened, a value offered twice is kept once.
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:122-158#models_from_config_options]
-[src: file: backend/src/acp.rs:465-470#is_model_option_id]
-[src: file: backend/src/acp.rs:440-471#collect_config_values]
+[src: file: backend/src/acp.rs:437-442#is_model_option_id]
+[src: file: backend/src/acp.rs:412-443#collect_config_values]
 
 **The list depends on the directory.** OpenCode loads its providers per working
 directory: the user-level config (`opencode.json[c]` in its config directory),
@@ -130,9 +130,9 @@ that lists no models keeps its own default: there is nothing to match. A
 session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
-[src: file: backend/src/agents/runner.rs:6879-6933#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2048-2057#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2058-2089#select_model]
+[src: file: backend/src/agents/runner.rs:6874-6928#offers_model_catalogue]
+[src: file: backend/src/acp.rs:2020-2029#offers_model_catalogue]
+[src: file: backend/src/acp.rs:2030-2061#select_model]
 
 ## Launch safety and UI
 
@@ -152,7 +152,7 @@ that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1347-1357#retained_claude_model]
 [src: file: backend/src/api/discussions/streaming.rs:5186-5232#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:2157-2242#preflight_resolve]
-[src: file: backend/src/workflows/steps.rs:1860-1913#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1848-1901#preflight_workflow_launch]
 
 A comparison's TARGET decides which connection its run uses (KT-672). A row
 that names a connection uses it; a row on another agent uses none, even when

@@ -18,7 +18,7 @@ Three Docker services behind nginx gateway:
 ## Key patterns (facts)
 
 ### Backend crates
-- The backend is a workspace of layered crates and feature crates (`kronn-access`, `kronn-git`, `kronn-resources`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms`) sharing `backend/src/`; a module belongs to the crate whose root declares it, and paths (`crate::core::…`) are the same in every crate. Rules, hooks between layers and size limits: `docs/architecture/backend-crates.md`.
+- The backend is a workspace of layered crates and feature crates (`kronn-access`, `kronn-git`, `kronn-resources`, `kronn-agents`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms`) sharing `backend/src/`; a module belongs to the crate whose root declares it, and paths (`crate::core::…`) are the same in every crate. Rules, hooks between layers and size limits: `docs/architecture/backend-crates.md`.
 
 ### API pattern
 - All endpoints return `ApiResponse<T>` wrapper: `{ success: bool, data: T|null, error: string|null }`.
@@ -252,7 +252,7 @@ agent restarts, including `AcpSessionEvent::Activity`, which the native
 transport emits for a frame that shows nothing (a reasoning chunk, a plan).
 Progress restarts the clock, so only a silence ends a run, never a long
 generation. On expiry the run fails with an explicit `Agent stalled (no output
-for Ns): …` reason (the wording `workflows::steps::is_stall_error` and
+for Ns): …` reason (the wording `agents::idle_watchdog::is_stall_error` and
 `on_timeout` already match) and the generation is cancelled: the HTTP response
 is dropped, which closes the connection and makes Ollama abandon the
 generation; an ACP session is cancelled, then its agent is shut down with its
@@ -272,10 +272,10 @@ hands the clock back to the model — a fresh window, not the time already spent
 is still cut, by its own (wider) bound, with a reason naming the tool instead
 of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:45-58#TOOL_TIMEOUT_MULTIPLIER] [src: file: backend/src/agents/idle_watchdog.rs:131-170#begin_tool]
-[src: file: backend/src/agents/idle_watchdog.rs:290-303#tool_stall_reason]
-[src: file: backend/src/agents/runner.rs:6981#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7044-7059#begin_tool]
+[src: file: backend/src/agents/idle_watchdog.rs:297-310#tool_stall_reason]
+[src: file: backend/src/agents/runner.rs:6976#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7039-7054#begin_tool]
 [src: file: backend/src/agents/runner_idle_test.rs:1935-2058#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
-[src: file: backend/src/acp.rs:1654-1668#ToolCallEnded] [src: file: backend/src/acp.rs:511-516#Activity]
+[src: file: backend/src/acp.rs:1626-1640#ToolCallEnded] [src: file: backend/src/acp.rs:483-488#Activity]
 
 **Input validation**: title ≤ 500 chars, content ≤ 100KB, workflow ≤ 20 steps, workflow name ≤ 200 chars.
 
@@ -688,8 +688,8 @@ pass (a frequent schedule adds no fire during the repeated hour).
   prunable entries under `<repo>/.kronn/`. Boot repeats that prune for every
   project. It never runs a blanket `git worktree prune`: that would also drop
   a user's own worktree on an unmounted drive.
-  [src: file: backend/src/core/worktree.rs:3061-3069#remove_nested_worktrees]
-  [src: file: backend/src/core/worktree.rs:3102-3112#prune_kronn_worktrees]
+  [src: file: backend/src/core/worktree.rs:3070-3078#remove_nested_worktrees]
+  [src: file: backend/src/core/worktree.rs:3111-3121#prune_kronn_worktrees]
   [src: file: backend/src/workflows/workspace.rs:1127-1145#prune_orphan_worktrees]
   Kronn removes the checkout and its registration itself, as above; the run's own
   `kronn/…` branch is deleted only when fully integrated, by compare-and-swap
@@ -709,7 +709,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   parent's).
   [src: file: backend/src/workflows/interrupted_worktrees.rs:24-169#reclaim_stale_interrupted_worktrees]
   [src: file: backend/src/workflows/workspace.rs:391-446#remove_inspected_checkout]
-  [src: file: backend/src/db/workflows.rs:1561-1602#terminal_workspace_cleanup_candidates]
+  [src: file: backend/src/db/workflows.rs:1007-1048#terminal_workspace_cleanup_candidates]
 - **The hooks belong to the project (KT-687).** `Project.workspace.hooks` is
   inherited by every workflow of the project that asks for isolation, and a
   workflow overrides it field by field — what it declares wins, what it leaves
@@ -1069,7 +1069,7 @@ definition from the database — keep it, and the step provenance names the agen
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
 `[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:232-289#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1752-1772#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8384-8386#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8384-8440#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8154#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/api/workflows.rs:8379-8381#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8379-8435#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8149#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:
@@ -1090,4 +1090,4 @@ condenser, `on_failure` steps, fallback links (a link the rule refuses is
 skipped like one that cannot launch). The refusal names the step and, for a
 child, the sub-workflow it lives in.
 `[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:2019#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
-`[src: file: backend/src/workflows/steps.rs:1816-1831#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1842-1854#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:321-351#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:918-924#select_refusing]`
+`[src: file: backend/src/workflows/steps.rs:1816-1831#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1830-1842#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:321-351#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:918-924#select_refusing]`

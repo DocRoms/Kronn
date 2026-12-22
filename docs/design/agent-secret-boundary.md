@@ -379,7 +379,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   read again in the IMMEDIATE transaction that journals the level's grant and
   writes the line: a refusal, or a sandbox turned off, committed after the
   level was first read saves the line waiting, with nothing journalled
-  [src: file: backend/src/db/trust.rs:1811-1820#grant_or_hold_and_write]. Only a
+  [src: file: backend/src/db/trust.rs:1801-1810#grant_or_hold_and_write]. Only a
   human lifts a block, and only explicitly: `POST
   /api/trust/quick-exec-blocks/lift` refuses a bridge token or an agent marker,
   and asks the dialog's confirmation and, with an authenticator enrolled, the
@@ -632,7 +632,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     with run values waits for an approval that asks for the proof. A rename
     or a move to the other list leaves the agent's lines the agent's: an unchanged line is matched by its
     identity in any stored step of either list, not only by the step's name
-    [src: file: backend/src/api/workflows.rs:4817-4819#agent_line_in]. A save is
+    [src: file: backend/src/api/workflows.rs:4812-4814#agent_line_in]. A save is
     refused without the proof from any in-process caller too (an in-process
     create is one of Kronn's own templates, which carry no approval); at the
     write, the approvals are checked against the workflow as stored then, after
@@ -641,10 +641,10 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:5530#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:5525#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
-    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4828-4831#as_proof_refusal].
+    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4823-4826#as_proof_refusal].
     A runtime client no list knows is a residual, as an unlisted launcher is.
   - **Runtime channels** (KT-2295, owner decision of 8 December 2026). A
     client refused by name leaves the daemon itself reachable, so everything a
@@ -726,12 +726,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     absent from every bridge token). Off, Trusted no longer widens a validation
     to Docker and Full access runs it with the runtimes closed; a human who
     opened Docker to the project keeps it under Full access
-    [src: file: backend/src/api/orchestration.rs:10394#of_run]. A validation
+    [src: file: backend/src/api/orchestration.rs:10396#of_run]. A validation
     that needed Docker is recognised as before, by the runtime's refusal at the
     end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
     and is held with a message that names the setting and where to turn it on,
     never sent back to the worker
-    [src: file: backend/src/api/orchestration.rs:10611-10613#DOCKER_HELD_FIX]. It is
+    [src: file: backend/src/api/orchestration.rs:10613-10615#DOCKER_HELD_FIX]. It is
     held only where a sandbox closed Docker: the lane's for a Trusted
     validation, which the vault protection does not turn off, and for Full
     access the level's, which it does. With no sandbox on the host, neither
@@ -828,7 +828,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     instance's journal still holds the grant behind it: the journal is not in
     the backup, and a mark without its grant would never be withdrawn by a
     lowered level [src: file: backend/src/api/setup.rs:2501-2507#keep_only_journaled_level_marks]
-    [src: file: backend/src/db/trust.rs:2068#has_active_grant].
+    [src: file: backend/src/db/trust.rs:2058#has_active_grant].
   - **The refused line's own level approval.** Refusing a line takes back the
     level's approval of it and journals the withdrawal, so a line refused
     while it waited for a sandbox does not run again on that approval when the
@@ -1027,7 +1027,7 @@ save (« a changé »), never approves a row nobody checked.
   caller with no channel for that proof cannot approve at all
   [src: file: backend/src/api/quick_execs.rs:839-841#NO_PROOF_CHANNEL].
 - **The form follows the row.** A level's withdrawal stamps a new `updated_at`
-  on the line [src: file: backend/src/db/trust.rs:2088-2090#take_back], and the form
+  on the line [src: file: backend/src/db/trust.rs:2078-2080#take_back], and the form
   and the page compare the approvals too, so an open form reloads the line
   instead of being refused on every save. The « changed meanwhile » refusal
   carries the `changed_meanwhile` error code, which the form reloads on (never

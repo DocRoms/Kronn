@@ -32,8 +32,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_METADATA_PROBES: usize = 4;
 pub const DOWNLOAD_URL: &str = "https://www.comfy.org/download";
 /// Display name of the local source wherever media sources are listed.
-pub const DISPLAY_NAME: &str = "ComfyUI (local)";
-pub const MENTION_ALIAS: &str = "comfyui";
+pub use crate::core::comfyui_references::{names_local, DISPLAY_NAME, MENTION_ALIAS};
 
 /// Base URL of the configured ComfyUI: the saved endpoint, else the default
 /// local address (reached through `host.docker.internal` from Docker).
@@ -1346,17 +1345,6 @@ pub fn capabilities(
 /// Whether a connection is the local ComfyUI one.
 pub fn is_local(connection: &ExternalApiConnection) -> bool {
     connection.id == CONNECTION_ID
-}
-
-/// Whether a caller's reference (id, alias with or without `@`, or display
-/// name) names the local ComfyUI.
-pub fn names_local(reference: &str) -> bool {
-    let reference = reference.trim();
-    reference == CONNECTION_ID
-        || reference
-            .trim_start_matches('@')
-            .eq_ignore_ascii_case(MENTION_ALIAS)
-        || reference.eq_ignore_ascii_case(DISPLAY_NAME)
 }
 
 #[cfg(all(test, feature = "full-tests"))]

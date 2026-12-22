@@ -102,7 +102,7 @@ pub trait ToolExecutor: Send + Sync {
 
     /// The agent and model this launch actually runs, stamped by the runner
     /// once it has resolved them; API access policies decide on it.
-    fn bind_launch_identity(&self, _identity: crate::core::api_access::AgentIdentity) {}
+    fn bind_launch_identity(&self, _identity: crate::models::quick::AgentIdentity) {}
 
     /// Run one call. Implementations must not panic: a tool failure is
     /// reported through `ToolOutcome`, never by unwinding into the stream.

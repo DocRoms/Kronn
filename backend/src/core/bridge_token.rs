@@ -43,7 +43,7 @@ pub struct BridgeScope {
     /// (audits, document agents). Ignored otherwise.
     pub project_id: Option<String>,
     /// The agent and model Kronn launched, for API access policies (KT-1026).
-    pub agent: Option<crate::core::api_access::AgentIdentity>,
+    pub agent: Option<crate::models::quick::AgentIdentity>,
     /// The rooms this launch is the agent of (KT-1270): only their grants
     /// widen the token. Empty for workflow steps and task workers, which post
     /// in rooms without being their agent, and never the discussions it adopts.
@@ -180,7 +180,7 @@ pub struct BridgeCaller {
     /// The launch's own workflow run, when it is one.
     pub own_run: Option<String>,
     /// The agent and model Kronn launched.
-    pub agent: Option<crate::core::api_access::AgentIdentity>,
+    pub agent: Option<crate::models::quick::AgentIdentity>,
     /// The rooms this launch is the agent of. A step or a worker runs in a
     /// room without being its agent: it has none (KT-1270).
     pub room_agent_of: Vec<String>,
@@ -208,8 +208,8 @@ impl BridgeCaller {
     }
 
     /// This launch as an API broker caller.
-    pub fn api_caller(&self) -> crate::core::api_access::ApiCaller {
-        crate::core::api_access::ApiCaller::Agent {
+    pub fn api_caller(&self) -> crate::models::quick::ApiCaller {
+        crate::models::quick::ApiCaller::Agent {
             identity: self.agent.clone(),
             discussion_ids: self.own_discussions.clone(),
             workflow_run_id: self.own_run.clone(),
@@ -2396,7 +2396,9 @@ pub fn residence(
             .optional()?
             .map(|()| single_or_global(Some(id.to_owned())))),
         // The local ComfyUI media source (KT-1381) is a connection no row holds.
-        Kind::Connection if crate::api::comfyui::names_local(id) => Ok(Some(Residence::Global)),
+        Kind::Connection if crate::core::comfyui_references::names_local(id) => {
+            Ok(Some(Residence::Global))
+        }
         Kind::Connection => Ok(conn
             .query_row(
                 // The media route also takes a connection by alias or name.

@@ -37,7 +37,7 @@ no workspace row names, and the build dirs of executions Blocked or Interrupted 
 A lane's env is set in `WorkerLane::for_worktree`: a managed worktree gets `<repo>/target/wt-<lane>`, and the
 worker runs with it as `CARGO_TARGET_DIR`. The scratch dir, the private `CARGO_HOME` and the Vite cache live
 inside the lane or the worktree, so they go with it.
-[src: file: backend/src/core/task_worker_env.rs:274-329#for_worktree]
+[src: file: backend/src/core/task_worker_env.rs:261-316#for_worktree]
 
 **Ownership is a manifest, not a name.** `wt-*` proves nothing: humans and other tooling build in
 `target/wt-0151-integration`. Kronn writes `.kronn-lane.json` (execution id, lane, worktree) when it
@@ -208,7 +208,7 @@ If the records cannot be read at boot, the sweep changes no lock and reports the
 Where the git Kronn runs predates 2.48, the sweep first turns a relative `gitdir` an earlier Kronn wrote back
 into git's absolute path: such a git finds no worktree at a relative one to unlock or remove (KT-2449, see
 `docs/gotchas/worktree-gitdir-depth.md`).
-[src: file: backend/src/core/worktree.rs:3139-3147#sweep_kronn_registrations]
+[src: file: backend/src/core/worktree.rs:3148-3156#sweep_kronn_registrations]
 [src: file: backend/src/workflows/workspace.rs:1197#recorded_checkouts]
 
 ### Closed tasks (KT-1676)
@@ -241,7 +241,7 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
 [src: file: backend/src/api/orchestration.rs:7565-7603#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:22228-22239#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs:22239-22250#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -305,7 +305,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    space is free) and posts a system message in the **principal room**.
 
 [src: file: backend/src/api/disk.rs:1337-1405#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:16203-16226#post_disk_pressure_alert]
+[src: file: backend/src/api/orchestration.rs:16214-16237#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.

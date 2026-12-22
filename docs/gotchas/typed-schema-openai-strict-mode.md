@@ -19,8 +19,8 @@ The workflow envelope defines `data`, `status`, and `summary`, requires only
 `data` and `status`, and omits `additionalProperties`. It embeds the author's
 schema unchanged. The existing regression fixture also contains an object
 with an optional string field and no `additionalProperties` restriction.
-[src: file: backend/src/workflows/steps.rs:1597-1620#ollama_envelope_format]
-[src: file: backend/src/workflows/steps.rs:1597-1635#ollama_envelope_format]
+[src: file: backend/src/workflows/steps.rs:1585-1608#ollama_envelope_format]
+[src: file: backend/src/workflows/steps.rs:1585-1623#ollama_envelope_format]
 
 Inference from that code and the official contract: this envelope is invalid
 under OpenAI strict mode, independently of whether a proxy accepts it.
@@ -43,7 +43,7 @@ their actual type to the authored string type.
 Ollama still receives the same envelope through its native `format` field,
 with a non-streaming request. No change to its decoding schema is required.
 [src: file: backend/src/agents/runner.rs:9487-9541#build_ollama_chat_body]
-[src: file: backend/src/workflows/steps.rs:1597-1605#ollama_envelope_format]
+[src: file: backend/src/workflows/steps.rs:1585-1593#ollama_envelope_format]
 
 ## Guarantees and regression coverage
 
@@ -63,7 +63,7 @@ absence of `response_format` when no schema is supplied. The workflow regression
 passes the actual envelope to both request builders and checks the unchanged
 Ollama `format` and the non-strict OpenAI schema.
 [src: file: backend/src/agents/chat_codec.rs:502-567#build_openai_chat_body]
-[src: file: backend/src/workflows/steps.rs:3417-3455#build_openai_chat_body]
+[src: file: backend/src/workflows/steps.rs:3405-3443#build_openai_chat_body]
 
 Schema errors still do not trigger the KT-709 unsupported-feature fallback;
 the existing refusal regressions exercise that distinction.

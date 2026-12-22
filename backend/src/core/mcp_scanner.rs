@@ -4937,7 +4937,7 @@ pub fn build_api_context_block_with_policies(
         // you MUST pass `api_method` explicitly (e.g. POST).
         match policies.iter().find(|entry| entry.server_id == server.id) {
             Some(entry) => {
-                out.push_str(&crate::core::api_access::describe_policy(&entry.policy))
+                out.push_str(&crate::core::api_access_text::describe_policy(&entry.policy))
             }
             None => out.push_str(
                 "The list is INDICATIVE (common calls), NOT exhaustive — any valid path on this API \

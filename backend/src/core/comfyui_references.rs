@@ -4,9 +4,23 @@ use serde_json::{json, Value};
 use super::comfyui::{self, ComfyFamily, ResolvedGenSettings, WanCompanions};
 use crate::models::MediaParams;
 
+pub const DISPLAY_NAME: &str = "ComfyUI (local)";
+pub const MENTION_ALIAS: &str = "comfyui";
+
 pub const REDUX_MODEL: &str = "flux1-redux-dev.safetensors";
 pub const REDUX_VISION: &str = "sigclip_vision_patch14_384.safetensors";
 pub const MULTI_REFERENCE_LIMIT: u32 = 3;
+
+/// Whether a caller's reference (id, alias with or without `@`, or display
+/// name) names the local ComfyUI.
+pub fn names_local(reference: &str) -> bool {
+    let reference = reference.trim();
+    reference == comfyui::CONNECTION_ID
+        || reference
+            .trim_start_matches('@')
+            .eq_ignore_ascii_case(MENTION_ALIAS)
+        || reference.eq_ignore_ascii_case(DISPLAY_NAME)
+}
 
 pub fn workflow_id(family: Option<ComfyFamily>) -> Option<&'static str> {
     match family {

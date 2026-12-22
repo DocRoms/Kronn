@@ -169,7 +169,7 @@ or parent-milestone section: a bounded edit has neither.
 `[src: file: backend/src/api/agent_workspace_tools.rs:2380-2397#validate_range_indentation]`
 `[src: file: backend/src/agents/runner.rs:1401-1415#structural_refusal]`
 `[src: file: backend/src/agents/runner.rs:1417-1434#worker_repair_iteration_limit]`
-`[src: file: backend/src/api/orchestration.rs:15319-15330#worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:15330-15341#worker_scope]`
 
 For a pure insertion, do not make the worker reproduce a paragraph inside a
 replacement range. Use one verified anchor line:
@@ -304,7 +304,7 @@ like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3734-3739#is_http_chat_agent]
 [src: file: backend/src/agents/runner.rs:11062-11095#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15648-15661#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:15643-15656#agent_command_with_task_worker_policy]
 [src: file: backend/src/agents/runner.rs:15982-15987#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
@@ -385,7 +385,7 @@ do not teach the next turn. No extra inference is needed.
 The answer gets the remaining space, up to 32,768 tokens by default. A step
 or shadow can set its own `max_tokens`. The estimate varies in accuracy by
 model and language. Ollama reports the measured input as `prompt_eval_count`.
-[src: file: backend/src/agents/runner.rs:8410-8455#fit_ollama_num_ctx_for]
+[src: file: backend/src/agents/runner.rs:8405-8450#fit_ollama_num_ctx_for]
 Kronn reuses the parsed model profile and a numerical input-cost ratio in
 `ollama-cache/` under its data directory. The cache file name hashes the
 endpoint, model tag and installed digest. It contains no prompts, responses
@@ -685,9 +685,9 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 `Continue` may keep invalid raw output. Prompt-based output is not a guarantee
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
-`[src: file: backend/src/agents/runner.rs:10753-10787#rejects_structured_output]`
+`[src: file: backend/src/agents/runner.rs:10748-10782#rejects_structured_output]`
 `[src: file: backend/src/agents/runner.rs:11526-11564#format_fallback_notice]`
-`[src: file: backend/src/workflows/steps.rs:1597-1620#ollama_envelope_format]`
+`[src: file: backend/src/workflows/steps.rs:1585-1608#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)
 TypedSchema step still fails validation after the repair attempt, it retries
@@ -855,7 +855,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack
    prompt-prefix reuse (ollama/ollama#17829), which is not what a suggestion
    should steer a user to.
-   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8358-8362#mlx_prefix_cache_reused]
+   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8353-8357#mlx_prefix_cache_reused]
 
 When it is, the `-mlx` builds are listed first with an "Optimized for Mac" mark,
 then the portable list. Everywhere else the list is exactly the portable one.

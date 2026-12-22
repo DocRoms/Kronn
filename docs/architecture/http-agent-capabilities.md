@@ -51,7 +51,7 @@ capability they appear to have is a **tool Kronn executes server-side on their b
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
 any MCP environment is built [src: file: backend/src/agents/runner.rs:11062-11095#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15484-15501#insert_claude_mcp_config].
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15479-15496#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -105,7 +105,7 @@ the asset goes:
   `<run artifacts dir>/<job id>.<ext>` and returns `asset.artifact_path` beside the context file
   id. The directory is the one `{{run.artifacts_dir}}` names, so a later Exec step or an Agent step
   reading it read-only can use the file; it lives as long as the run
-  [src: file: backend/src/workflows/run_artifacts.rs:259-271#keeps_directory]. The copy is written through
+  [src: file: backend/src/workflows/run_artifacts.rs:39-51#keeps_directory]. The copy is written through
   the run directory's file descriptor (KT-1585), because an Exec step can write there: a link
   planted at `<job id>.<ext>` is replaced, never written through
   [src: file: backend/src/api/agent_media_tools.rs:1051-1081#copy_into_run].
@@ -172,9 +172,9 @@ that project. Omit the id for the room's own repository. Copy an available
 `worker` into `task_exec_prepare`, including the exact session id for a CLI.
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
-[src: file: backend/src/api/orchestration.rs:24683-24713#target_aware_task_worker_catalogue_for_discussion]
-[src: file: backend/src/api/orchestration.rs:19524-19527#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:29084-29085#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:24694-24724#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:19535-19538#worker_static_refusal]
+[src: file: backend/src/api/orchestration.rs:29095-29096#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -355,7 +355,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:11479#apply_http]
+[src: file: backend/src/agents/runner.rs:11474#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -368,8 +368,8 @@ validation to explicit workflow Agent-step controls. Legacy batch/compare target
 overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:591-644#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
-[src: file: backend/src/workflows/steps.rs:2068-2072#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:14882-14886#validate]
+[src: file: backend/src/workflows/steps.rs:2056-2060#reasoning_effort_override]
+[src: file: backend/src/agents/runner.rs:14877-14881#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -527,8 +527,8 @@ shipping it. Three things changed:
   on a later turn keeps it. A result that was already an extract gets no paths,
   which would not apply to the response the next `extract` runs on, and is told to
   select less. Other tools are shortened exactly as before
-  [src: file: backend/src/agents/runner.rs:8690-8718#shape_of]
-  [src: file: backend/src/agents/runner.rs:8720-8760#working_extract_examples].
+  [src: file: backend/src/agents/runner.rs:8685-8713#shape_of]
+  [src: file: backend/src/agents/runner.rs:8715-8755#working_extract_examples].
 - **A call that differs only by its `extract` or its query is not a repeat.** The
   duplicate guard compares the tool name and every argument, sorted by key, so an
   identical call is still replayed once and then refused, and a call with another

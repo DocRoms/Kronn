@@ -1,13 +1,7 @@
-use crate::core::background_priority::Priority;
-use crate::core::child_env::ChildRoute;
 use crate::core::task_worker_env::sandbox_test_support::*;
-use crate::core::task_worker_env::{
-    ProbeCommand, ProbeOutcome, ProbeRunner, ProcessProbeRunner, Provisioned, WorkerLane,
-};
+use crate::core::task_worker_env::WorkerLane;
 use crate::core::task_worker_sandbox::*;
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -177,29 +171,4 @@ fn a_confined_validation_that_times_out_is_reported_timed_out() {
         "{result:?}"
     );
     assert!(started.elapsed() < Duration::from_secs(20), "{result:?}");
-}
-
-/// The lane's own variables never replace the ones the MCP bridge reads, with
-/// the lane's Cargo home and without it.
-#[test]
-fn a_lane_never_overrides_the_mcp_bridge_variables() {
-    let layout = layout();
-    let lane = WorkerLane::for_worktree(&layout.worktree).unwrap();
-    for cargo_home_ready in [false, true] {
-        let env = lane.env(&Provisioned {
-            cargo_home_ready,
-            ..provisioned()
-        });
-        assert_eq!(
-            env.iter().any(|(name, _)| *name == "CARGO_HOME"),
-            cargo_home_ready
-        );
-        for (name, _) in &env {
-            assert!(
-                !crate::acp::bridge_env::PLAIN.contains(name)
-                    && !crate::acp::bridge_env::SECRET.contains(name),
-                "the lane must never override the MCP bridge's {name}"
-            );
-        }
-    }
 }

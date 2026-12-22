@@ -220,9 +220,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Backend: what an agent may reach (access rule, trust levels, sandboxes, hidden
   credentials) becomes its own crate, `kronn-access`; Git, worktrees and a
   worker's lane become `kronn-git`; skills, profiles, directives and the storage
-  of workflows and Quick items become `kronn-resources`. All three sit between
-  `kronn-l0` and `kronn-l1`, which goes from 195 000 to 107 000 lines. No change
-  of behaviour (KT-1926, KT-2135).
+  of workflows and Quick items become `kronn-resources`; the agent runners and
+  their connections become `kronn-agents`. All four sit between `kronn-l0` and
+  `kronn-l1`, which goes from 195 000 to 36 000 lines. No change of behaviour
+  (KT-1926, KT-2135).
 - Backend: a change of `main.rs` no longer rebuilds `kronn-l0` and the crates
   above it: the tests that check the source of another crate read it when they
   run (KT-2631).

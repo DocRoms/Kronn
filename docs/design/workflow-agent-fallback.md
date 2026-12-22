@@ -17,8 +17,8 @@ session-limit refusal is not retried: the run waits for the announced reset on
 the same provider (KT-811), or is parked for a human. The user then has to
 notice the failed run, edit Claude to Codex (for example), and replay it by hand.
 [src: file: backend/src/models/workflows.rs:2219-2225#RetryConfig]
-[src: file: backend/src/workflows/steps.rs:483-489#retry_backoff_unit]
-[src: file: backend/src/workflows/steps.rs:1482-1489#classify]
+[src: file: backend/src/workflows/steps.rs:478-484#retry_backoff_unit]
+[src: file: backend/src/workflows/steps.rs:1477-1484#classify]
 [src: user: 2026-08-10: unattended workflow steps should continue on an
 explicit fallback and make the switch visible]
 
@@ -119,7 +119,7 @@ The execution boundary currently exposes strings for start failures and only
 three coarse discussion outcomes (`Finished { success }`, `PreflightFailed`,
 `RuntimeUnavailable`). The richer rate-limit/auth/server detection is a
 presentation helper that scans raw output after execution; it is not a routing
-contract. [src: file: backend/src/agents/runner.rs:4678-4679#start_agent_with_config]
+contract. [src: file: backend/src/agents/runner.rs:4673-4674#start_agent_with_config]
 [src: file: backend/src/api/discussions/streaming.rs:1745-1750#AgentExecutionOutcome]
 [src: file: backend/src/api/discussions/orchestration.rs:1403-1543#detect_agent_error_hint]
 
@@ -164,15 +164,15 @@ must use the typed value. Unknown errors are not fallback-eligible.
 Kronn already has an Ollama `TypedSchema` quality escalation that retries on
 Claude after local validation and repair fail. That behavior is adjacent, but
 semantically different from availability fallback and should eventually use an
-explicit escalation policy rather than be folded into this router. [src: file: backend/src/workflows/steps.rs:1622-1712#escalation_step]
+explicit escalation policy rather than be folded into this router. [src: file: backend/src/workflows/steps.rs:1610-1700#escalation_step]
 
 ## Workflow replay and continuation safety
 
 This is the hardest part. An Agent step can modify the worktree or call tools
 before a provider error. The current executor streams output and tool markers,
 then only returns success or a string error; it does not produce a durable
-effect boundary suitable for safe cross-agent replay. [src: file: backend/src/workflows/steps.rs:2281-2293#drive_agent_to_output]
-[src: file: backend/src/workflows/steps.rs:1953-1985#run_agent_with_timeout]
+effect boundary suitable for safe cross-agent replay. [src: file: backend/src/workflows/steps.rs:2269-2281#drive_agent_to_output]
+[src: file: backend/src/workflows/steps.rs:1941-1973#run_agent_with_timeout]
 
 The router must distinguish these cases:
 
@@ -291,7 +291,7 @@ are stamped from the selected attempt, else the last one. That trail has no
 fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
 [src: file: backend/src/models/workflows.rs:2546-2625#WorkflowAgentProvenance]
-[src: file: backend/src/workflows/steps.rs:2138-2162#WorkflowAgentAttempt]
+[src: file: backend/src/workflows/steps.rs:2126-2150#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/runner.rs:6251-6273#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:

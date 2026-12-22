@@ -111,7 +111,7 @@ Also pinned, because a worker's worktree can be their argument:
   redirected pointer is refused before git reads it), in the owner's checkout plain
   git. Every lane command also sets `GIT_NO_LAZY_FETCH=1`, so a promisor remote
   the worker wrote can never make a read fetch with its transport program
-  ([src: file: backend/src/core/worktree.rs:5584-5589#resolve_commit]). The ratchet of
+  ([src: file: backend/src/core/worktree.rs:5593-5598#resolve_commit]). The ratchet of
   the guard counts DIRECT spawns only: a plain helper handed a worktree path is
   not seen, so such a helper belongs in the function list of the guard test;
 - `gh` and `glab` (`host_cli_command`: `gh pr create` runs `git status` itself)
@@ -263,10 +263,10 @@ cover it.
 - Kronn's Seatbelt profile denies writes to the pointer and, by a case-insensitive
   regular expression per directory, to the `.git` of the worktree and of each
   nested repository found at launch
-  ([src: file: backend/src/core/task_worker_sandbox.rs:690-691#seatbelt_profile_read_only]);
+  ([src: file: backend/src/core/task_worker_sandbox.rs:713-714#seatbelt_profile_read_only]);
   bubblewrap binds the pointer and every nested `.git` that exists at launch
   read-only
-  ([src: file: backend/src/core/task_worker_sandbox.rs:790-793#bubblewrap_args_read_only]);
+  ([src: file: backend/src/core/task_worker_sandbox.rs:813-816#bubblewrap_args_read_only]);
 - Claude's task-worker settings carry `sandbox.filesystem.denyWrite` for the
   pointer and for each existing nested `.git` (and its content), and
   `Edit/Write/MultiEdit/NotebookEdit` permission denies
@@ -328,7 +328,7 @@ output (20 lines / 2 000 characters), never a conflict
 - `task_exec_commit` / `git_commit` fail with `HookRefused (pre-commit): <output>`
   and commit nothing;
 - the candidate build returns `CandidateOutcome::HookRefused { hook, output }`
-  ([src: file: backend/src/core/worktree.rs:6036#HookRefused]), undoes the merge
+  ([src: file: backend/src/core/worktree.rs:6045#HookRefused]), undoes the merge
   and is reported to the principal and worker with the hook's output.
 
 A `git merge` refused before it starts (a dirty tree, unrelated histories) is an

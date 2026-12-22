@@ -11,8 +11,8 @@ Reduce paid-agent calls without weakening review, triage, or implementation
 quality. Existing deterministic work should remain `ApiCall`, `Exec`, or
 `JsonData`; Ollama is for bounded semantic work, not for replacing mechanics
 with another model. Kronn already supports explicit per-step Ollama models and
-grammar-constrained `TypedSchema` output. [src: file:
-backend/src/workflows/steps.rs:375-392#step_model_override] [src: file: backend/src/workflows/steps.rs:1597-1612#ollama_envelope_format]
+grammar-constrained `TypedSchema` output.
+[src: file: backend/src/workflows/steps.rs:370-387#step_model_override] [src: file: backend/src/workflows/steps.rs:1585-1600#ollama_envelope_format]
 
 ## Core safety invariant
 
@@ -99,5 +99,5 @@ Kronn currently retries a failed local `TypedSchema` step once on the paid
 reasoning tier before applying `on_invalid`. A future strict zero-Claude mode
 therefore needs an explicit configurable escalation target (`Claude`, `Codex`,
 human gate, or none/fail-closed) rather than relying only on the existing
-automatic schema-repair policy. [src: file: backend/src/workflows/steps.rs:1622-1721#escalation_step]
+automatic schema-repair policy. [src: file: backend/src/workflows/steps.rs:1610-1709#escalation_step]
 
