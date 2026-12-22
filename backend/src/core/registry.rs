@@ -274,17 +274,17 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-postgres".into(),
             name: "PostgreSQL".into(),
-            description: "SQL queries and schema management — MCP reference server".into(),
+            description: "SQL queries, schema and query plans — Google's database toolbox".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
-                args: vec!["-y".into(), "@modelcontextprotocol/server-postgres".into()],
+                args: vec!["-y".into(), "@toolbox-sdk/server@1.21.0".into(), "--prebuilt".into(), "postgres".into(), "--stdio".into()],
             },
-            env_keys: vec!["POSTGRES_CONNECTION_STRING".into()],
+            env_keys: vec!["POSTGRES_HOST".into(), "POSTGRES_PORT".into(), "POSTGRES_DATABASE".into(), "POSTGRES_USER".into(), "POSTGRES_PASSWORD".into()],
             tags: vec!["database".into(), "sql".into()],
             token_url: None,
-            token_help: Some("Connection string: postgresql://user:pass@host:5432/db".into()),
-            publisher: "Anthropic".into(),
-            official: false,
+            token_help: Some("Server address and account of the database. Use a read-only account unless the agent must write. Not available on Linux ARM64, Docker on Apple Silicon included.".into()),
+            publisher: "Google".into(),
+            official: true,
             alt_packages: vec![],
             default_context: None,
             api_spec: None,
@@ -315,7 +315,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
             description: "Embedded database queries — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "uvx".into(),
-                args: vec!["mcp-server-sqlite".into()],
+                args: vec!["--with".into(), "mcp<2".into(), "mcp-server-sqlite".into()],
             },
             env_keys: vec![],
             tags: vec!["database".into(), "embedded".into()],
@@ -368,14 +368,13 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
             id: "mcp-cloudflare".into(),
             name: "Cloudflare".into(),
             description: "Workers, KV, R2, D1, DNS — official Cloudflare server".into(),
-            transport: McpTransport::Stdio {
-                command: "npx".into(),
-                args: vec!["-y".into(), "@cloudflare/mcp-server-cloudflare".into()],
+            transport: McpTransport::Streamable {
+                url: "https://mcp.cloudflare.com/mcp".into(),
             },
-            env_keys: vec!["CLOUDFLARE_API_TOKEN".into(), "CLOUDFLARE_ACCOUNT_ID".into()],
+            env_keys: vec![],
             tags: vec!["cloud".into(), "edge".into(), "deploy".into()],
-            token_url: Some("https://dash.cloudflare.com/profile/api-tokens".into()),
-            token_help: Some("API token with needed zone/account permissions".into()),
+            token_url: None,
+            token_help: Some("OAuth via browser on first connection — no API key needed".into()),
             publisher: "Cloudflare".into(),
             official: true,
             alt_packages: vec![],
@@ -442,7 +441,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
             description: "Pods, deployments, services, Helm, multi-cluster, OpenShift — Red Hat containers server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
-                args: vec!["kubernetes-mcp-server".into()],
+                args: vec!["-y".into(), "kubernetes-mcp-server@0.2.0".into()],
             },
             env_keys: vec![],
             tags: vec!["containers".into(), "cloud".into(), "devops".into(), "infrastructure".into()],
@@ -603,13 +602,13 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-linear".into(),
             name: "Linear".into(),
-            description: "Issues, projects, teams — official Linear SSE server".into(),
-            transport: McpTransport::Sse {
-                url: "https://mcp.linear.app/sse".into(),
+            description: "Issues, projects, teams — official Linear server".into(),
+            transport: McpTransport::Streamable {
+                url: "https://mcp.linear.app/mcp".into(),
             },
             env_keys: vec![],
             tags: vec!["project-management".into(), "issues".into()],
-            token_url: Some("https://linear.app/settings/api".into()),
+            token_url: None,
             token_help: Some("OAuth via browser on first connection — no API key needed".into()),
             publisher: "Linear".into(),
             official: true,
@@ -733,7 +732,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
             description: "Create and edit diagrams (flowcharts, UML, architecture) — official jgraph/draw.io server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
-                args: vec!["-y".into(), "drawio-mcp".into()],
+                args: vec!["-y".into(), "@drawio/mcp@1.15.2".into()],
             },
             env_keys: vec![],
             tags: vec!["design".into(), "diagrams".into(), "architecture".into()],
@@ -851,14 +850,13 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
             id: "mcp-stripe".into(),
             name: "Stripe".into(),
             description: "Payments, subscriptions, customers — official Stripe server".into(),
-            transport: McpTransport::Stdio {
-                command: "npx".into(),
-                args: vec!["-y".into(), "@stripe/mcp".into(), "--tools=all".into()],
+            transport: McpTransport::Streamable {
+                url: "https://mcp.stripe.com".into(),
             },
-            env_keys: vec!["STRIPE_SECRET_KEY".into()],
+            env_keys: vec![],
             tags: vec!["payments".into(), "billing".into(), "ecommerce".into()],
-            token_url: Some("https://dashboard.stripe.com/apikeys".into()),
-            token_help: Some("Secret key (sk_live_... or sk_test_...)".into()),
+            token_url: None,
+            token_help: Some("OAuth via browser on first connection — no API key needed".into()),
             publisher: "Stripe".into(),
             official: true,
             alt_packages: vec![],
@@ -1537,7 +1535,7 @@ Official docs: https://dev.mailjet.com/email/reference/
             description: "Storage, Cosmos DB, Azure CLI, Resource Manager — official Microsoft server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
-                args: vec!["-y".into(), "@azure/mcp@4.0.0-beta.9".into()],
+                args: vec!["-y".into(), "@azure/mcp@4.0.0-beta.14".into(), "server".into(), "start".into()],
             },
             env_keys: vec![],
             tags: vec!["cloud".into(), "azure".into(), "microsoft".into(), "devops".into()],
@@ -1648,14 +1646,14 @@ Official docs: https://dev.mailjet.com/email/reference/
             description: "GCP resource management via the gcloud CLI".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
-                args: vec!["-y".into(), "@anthropic-ai/gcloud-mcp@latest".into()],
+                args: vec!["-y".into(), "@google-cloud/gcloud-mcp@0.5.3".into()],
             },
             env_keys: vec![],
             tags: vec!["cloud".into(), "gcp".into(), "google".into(), "devops".into()],
             token_url: Some("https://console.cloud.google.com".into()),
-            token_help: Some("Uses gcloud CLI auth (gcloud auth login). No API key needed if already authenticated.".into()),
-            publisher: "Anthropic".into(),
-            official: false,
+            token_help: Some("Needs the gcloud CLI installed and signed in (gcloud auth login). No API key needed.".into()),
+            publisher: "Google".into(),
+            official: true,
             alt_packages: vec![],
             default_context: None,
             api_spec: None,
@@ -1666,14 +1664,14 @@ Official docs: https://dev.mailjet.com/email/reference/
             description: "SQL analytics on large datasets".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
-                args: vec!["-y".into(), "@anthropic-ai/bigquery-mcp@latest".into()],
+                args: vec!["-y".into(), "@toolbox-sdk/server@1.21.0".into(), "--prebuilt".into(), "bigquery".into(), "--stdio".into()],
             },
-            env_keys: vec!["GOOGLE_PROJECT_ID".into()],
+            env_keys: vec!["BIGQUERY_PROJECT".into()],
             tags: vec!["database".into(), "analytics".into(), "gcp".into(), "sql".into()],
             token_url: Some("https://console.cloud.google.com/bigquery".into()),
-            token_help: Some("Requires gcloud auth + GOOGLE_PROJECT_ID env var".into()),
-            publisher: "Anthropic".into(),
-            official: false,
+            token_help: Some("Google Cloud project ID. Sign in with gcloud auth application-default login. Not available on Linux ARM64, Docker on Apple Silicon included.".into()),
+            publisher: "Google".into(),
+            official: true,
             alt_packages: vec![],
             default_context: None,
             api_spec: None,
@@ -1701,14 +1699,13 @@ Official docs: https://dev.mailjet.com/email/reference/
             id: "mcp-neon".into(),
             name: "Neon".into(),
             description: "Serverless Postgres — branching, schema management — official Neon server".into(),
-            transport: McpTransport::Stdio {
-                command: "npx".into(),
-                args: vec!["-y".into(), "@neondatabase/mcp-server-neon@0.6.5".into()],
+            transport: McpTransport::Streamable {
+                url: "https://mcp.neon.tech/mcp".into(),
             },
-            env_keys: vec!["NEON_API_KEY".into()],
+            env_keys: vec![],
             tags: vec!["database".into(), "postgres".into(), "serverless".into()],
-            token_url: Some("https://console.neon.tech/app/settings/api-keys".into()),
-            token_help: Some("API key from Neon console".into()),
+            token_url: None,
+            token_help: Some("OAuth via browser on first connection — no API key needed".into()),
             publisher: "Neon".into(),
             official: true,
             alt_packages: vec![],
@@ -1720,14 +1717,13 @@ Official docs: https://dev.mailjet.com/email/reference/
             id: "mcp-datadog".into(),
             name: "Datadog".into(),
             description: "Logs, metrics, APM, incidents — official Datadog server".into(),
-            transport: McpTransport::Stdio {
-                command: "npx".into(),
-                args: vec!["-y".into(), "@datadog/mcp-server-datadog".into()],
+            transport: McpTransport::Streamable {
+                url: "https://mcp.datadoghq.com/v1/mcp".into(),
             },
-            env_keys: vec!["DD_API_KEY".into(), "DD_APP_KEY".into()],
+            env_keys: vec![],
             tags: vec!["monitoring".into(), "observability".into(), "logs".into(), "apm".into()],
-            token_url: Some("https://app.datadoghq.com/organization-settings/api-keys".into()),
-            token_help: Some("API key + Application key from Datadog settings".into()),
+            token_url: None,
+            token_help: Some("OAuth via browser on first connection — no API key needed. This is the US1 site; other sites have their own address, such as https://mcp.datadoghq.eu/v1/mcp for EU1".into()),
             publisher: "Datadog".into(),
             official: true,
             alt_packages: vec![],
@@ -1983,24 +1979,6 @@ the final report so the user can judge for themselves.
             api_spec: None,
         },
         // ── Data Federation ─────────────────────────────────────────
-        McpDefinition {
-            id: "mcp-mindsdb".into(),
-            name: "MindsDB".into(),
-            description: "Unified query layer over 200+ data sources — databases, warehouses, and applications".into(),
-            transport: McpTransport::Stdio {
-                command: "npx".into(),
-                args: vec!["-y".into(), "minds-mcp".into()],
-            },
-            env_keys: vec!["MINDS_API_KEY".into()],
-            tags: vec!["database".into(), "data".into(), "ai".into(), "federation".into()],
-            token_url: Some("https://mdb.ai/account/api-keys".into()),
-            token_help: Some("API key from MindsDB Cloud dashboard".into()),
-            publisher: "MindsDB".into(),
-            official: true,
-            alt_packages: vec![],
-            default_context: None,
-            api_spec: None,
-        },
 
         // ── API-only plugins (no MCP server exists — agent uses curl) ────
         //
@@ -2754,12 +2732,6 @@ mod tests {
     // stopped. A version is a deliberate bump, checked against the publisher.
     #[test]
     fn no_catalogue_server_is_launched_at_a_floating_version() {
-        // Not published under these names: left as they are until KT-1975
-        // replaces them (a pin would name a version that does not exist).
-        let unpublished = [
-            "@anthropic-ai/gcloud-mcp@latest",
-            "@anthropic-ai/bigquery-mcp@latest",
-        ];
         let floating: Vec<String> = builtin_registry()
             .into_iter()
             .filter_map(|definition| match definition.transport {
@@ -2768,7 +2740,7 @@ mod tests {
             })
             .flat_map(|(id, args)| {
                 args.into_iter()
-                    .filter(|arg| arg.ends_with("@latest") && !unpublished.contains(&arg.as_str()))
+                    .filter(|arg| arg.ends_with("@latest"))
                     .map(move |arg| format!("{id}: {arg}"))
             })
             .collect();

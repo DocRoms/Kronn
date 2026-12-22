@@ -486,11 +486,6 @@
   text-decoration: none;
 }
 
-.mcp-token-hint {
-  font-size: var(--kr-fs-sm);
-  color: var(--kr-text-faint);
-}
-
 .mcp-input-mono {
   flex: 1;
   font-family: var(--kr-font-mono);

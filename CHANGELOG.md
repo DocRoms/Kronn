@@ -218,6 +218,13 @@ Release notes for 0.9.3 and earlier are available in the
   body" (KT-2602).
 - Workflows: an Exec output that an Agent's prompt reads is cut at 512 KB instead
   of 100 KB, so a review receives the whole patch (KT-2594).
+- MCP catalogue: Azure, BigQuery, Cloudflare, Datadog, draw.io, Google Cloud,
+  Linear, Neon, PostgreSQL, SQLite and Stripe never started or answered. They now
+  use what their publishers provide; Cloudflare, Datadog, Linear, Neon and Stripe
+  sign in through the browser. PostgreSQL and BigQuery ask for their settings
+  again. The add form shows a plugin's sign-in help even when it asks for no key,
+  no longer asks for the keys of an older configuration, and a key the catalogue
+  dropped can be removed. MindsDB is removed: its package does not exist (KT-2625).
 
 ### Internal
 
