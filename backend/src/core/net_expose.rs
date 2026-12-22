@@ -994,8 +994,8 @@ mod tests {
     fn both_boot_paths_bind_what_boot_bind_decided() {
         // The standalone backend and the embedded desktop server must feed the
         // shared plan, bind its host, and drop the old refuse-to-start call.
-        let backend = include_str!("../main.rs");
-        let desktop = include_str!("../../../desktop/src-tauri/src/main.rs");
+        let backend = crate::core::test_mode::repository_source("src/main.rs");
+        let desktop = crate::core::test_mode::repository_source("../desktop/src-tauri/src/main.rs");
         for (name, source) in [("backend", backend), ("desktop", desktop)] {
             assert!(
                 source.contains("net_expose::boot_bind(") || source.contains("embedded_boot_bind("),

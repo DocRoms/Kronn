@@ -11,7 +11,7 @@ fn every_trust_write_of_the_router_is_a_trust_confirm_route() {
         "/api/trust/proof/recovery-codes",
         "/api/trust/grants",
     ];
-    let router = include_str!("../lib.rs");
+    let router = crate::core::test_mode::repository_source("src/lib.rs");
     let mut writes = Vec::new();
     let mut rest = router;
     while let Some(at) = rest.find(".route(") {
