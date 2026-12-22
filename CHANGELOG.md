@@ -214,6 +214,8 @@ Release notes for 0.9.3 and earlier are available in the
   tools work. A model that never answers still follows `on_timeout`. The Test
   button stops an Agent step after two hours, and each rollback Agent step stops
   after the run's maximum duration (KT-2217).
+- MCP: `page_delete_dataset` and `qp_delete` no longer fail with "invalid JSON
+  body" (KT-2602).
 
 ### Internal
 

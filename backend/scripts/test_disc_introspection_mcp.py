@@ -538,6 +538,17 @@ class AgentMarkerTests(unittest.TestCase):
                     self.assertEqual(req.get_method(), method)
                     self.assertEqual(self._header(req, "X-Kronn-Agent"), "1")
 
+    def test_only_a_call_with_a_body_is_labelled_json(self):
+        env = self._environments()["kronn-launched, bridge token"]
+        for call, label in (
+            (lambda: self.mod._http("DELETE", "/api/quick-prompts/qp-1"), None),
+            (lambda: self.mod.call_page_delete_dataset({"page_id": "p", "name": "d"}), None),
+            (lambda: self.mod._http("POST", "/api/quick-execs", {}), "application/json"),
+        ):
+            req = self._sent(call, env)
+            self.assertEqual(self._header(req, "Content-Type"), label)
+            self.assertEqual(req.data is None, label is None)
+
     def test_reads_raw_text_and_streams_carry_the_marker_too(self):
         env = self._environments()["host session, operator token"]
         for label, call in {
