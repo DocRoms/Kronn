@@ -9093,7 +9093,7 @@ pub async fn test_step(
             }
         });
 
-        let outcome = crate::workflows::steps::execute_step(
+        let outcome = crate::workflows::steps::execute_step_until(
             &step,
             &project_path,
             req.project_id.as_deref(),
@@ -9112,6 +9112,11 @@ pub async fn test_step(
             None,
             // No persisted `WorkflowRun`: resolve skills/directives/profiles fresh.
             None,
+            // Nor a run timeout: the default one bounds the test.
+            Some(crate::workflows::steps::StepDeadline::for_step_within(
+                &step,
+                crate::models::workflows::DEFAULT_GUARD_TIMEOUT_SECS,
+            )),
         )
         .await;
 

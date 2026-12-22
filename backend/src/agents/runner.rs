@@ -3333,10 +3333,12 @@ pub struct AgentStartConfig<'a> {
     /// request that happens before an `AgentProcess` exists. Discussion paths
     /// pass the exact visible hosted/local wall-clock budget here.
     pub http_request_timeout: Option<std::time::Duration>,
-    /// KT-2633 — a streamed HTTP answer has no total limit, only `idle_timeout`:
-    /// a model that keeps streaming is never cut. Requests that are not streamed
-    /// keep `http_request_timeout`. Set by callers with their own run ceiling.
-    pub http_stream_until_silent: bool,
+    /// KT-2633 — `idle_timeout` is the only limit on an HTTP run, and
+    /// `http_request_timeout` is ignored: a model that keeps writing is never
+    /// cut. A request that is not streamed is silent until it answers. The delay
+    /// restarts with each request, so a run busy with tools is not cut
+    /// (KT-2217). Set by callers with their own run ceiling.
+    pub http_bounded_by_silence: bool,
     /// KT-932 — how long the model may stay silent before the run is failed and
     /// its generation cancelled: no byte on the HTTP stream, no frame from the
     /// ACP agent. Progress restarts it, so a slow model that keeps talking is
@@ -3454,7 +3456,7 @@ impl<'a> AgentStartConfig<'a> {
             max_tokens_override: None,
             ollama_context_overrides: None,
             http_request_timeout: None,
-            http_stream_until_silent: false,
+            http_bounded_by_silence: false,
             idle_timeout: None,
             run_progress: None,
             cancel_token: None,
@@ -5366,7 +5368,7 @@ pub async fn start_agent_classified(
             http_tools,
             config.ollama_context_overrides,
             config.http_request_timeout,
-            config.http_stream_until_silent,
+            config.http_bounded_by_silence,
             config.cancel_token.as_ref(),
             config.reasoning_effort_override,
             config.max_tokens_override,
@@ -10824,8 +10826,32 @@ pub fn provider_failure_label(status: Option<reqwest::StatusCode>, detail: &str)
     }
 }
 
+/// How long an HTTP provider may send nothing before the run is stalled.
+#[derive(Clone, Copy)]
+struct SilenceLimit {
+    delay: std::time::Duration,
+    /// Whether a request that is not streamed counts as silent until it answers.
+    unstreamed_too: bool,
+}
+
+impl From<std::time::Duration> for SilenceLimit {
+    fn from(delay: std::time::Duration) -> Self {
+        Self {
+            delay,
+            unstreamed_too: false,
+        }
+    }
+}
+
+impl SilenceLimit {
+    fn within(self, body: &serde_json::Value) -> Option<std::time::Duration> {
+        let streamed = body["stream"].as_bool().unwrap_or(true);
+        (streamed || self.unstreamed_too).then_some(self.delay)
+    }
+}
+
 /// Limits on the body of an error reply. The client may have no total timeout
-/// (`http_stream_until_silent`), and a server can answer a status then hang.
+/// (`http_bounded_by_silence`), and a server can answer a status then hang.
 const ERROR_BODY_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 const ERROR_BODY_MAX_BYTES: usize = 256 * 1024;
 
@@ -10857,7 +10883,7 @@ async fn send_http_agent_request(
     max_attempts: usize,
     retry_allowed: bool,
     stderr: &Arc<Mutex<Vec<String>>>,
-    idle: Duration,
+    silence: impl Into<SilenceLimit>,
     progress: Option<&super::run_progress::RunProgress>,
 ) -> Result<(reqwest::Response, usize), HttpProviderFailure> {
     // Anthropic caches only the prefixes a request marks. Measured at about a
@@ -10870,9 +10896,10 @@ async fn send_http_agent_request(
     // KT-932 — a streamed answer starts with its first token, so response
     // headers that never come mean a model that never started (or a connection
     // that died while it loaded). A non-streamed answer carries nothing until
-    // the whole generation is over: silence there proves nothing, and only the
-    // request's own total timeout bounds it.
-    let first_token_within = body["stream"].as_bool().unwrap_or(true).then_some(idle);
+    // the whole generation is over: only the request's total timeout bounds it,
+    // unless the caller counts that wait as silence (KT-2217).
+    let silence = silence.into();
+    let first_token_within = silence.within(body);
     let mut attempt = first_attempt;
     let mut attempt_failures = Vec::new();
     loop {
@@ -10922,7 +10949,7 @@ async fn send_http_agent_request(
             }
             Ok(response) => {
                 let status = response.status();
-                let detail = read_error_body(response, idle).await;
+                let detail = read_error_body(response, silence.delay).await;
                 if retry_allowed
                     && attempt < max_attempts
                     && is_transient_provider_failure(Some(status), &detail)
@@ -11118,7 +11145,7 @@ pub async fn start_ollama_http_with_idle(
     executor: Option<std::sync::Arc<dyn crate::agents::tools::ToolExecutor>>,
     ollama_context_overrides: Option<&std::collections::HashMap<String, u64>>,
     http_request_timeout: Option<std::time::Duration>,
-    http_stream_until_silent: bool,
+    http_bounded_by_silence: bool,
     parent_cancel: Option<&tokio_util::sync::CancellationToken>,
     reasoning_effort: Option<&str>,
     max_tokens: Option<u64>,
@@ -11128,7 +11155,10 @@ pub async fn start_ollama_http_with_idle(
     activity: Option<super::activity::AgentActivitySink>,
     run_progress: Option<super::run_progress::RunProgress>,
 ) -> Result<AgentProcess, String> {
-    let idle_limit = idle_timeout.unwrap_or(idle_watchdog::DEFAULT_IDLE_TIMEOUT);
+    let idle_limit = SilenceLimit {
+        delay: idle_timeout.unwrap_or(idle_watchdog::DEFAULT_IDLE_TIMEOUT),
+        unstreamed_too: http_bounded_by_silence,
+    };
     let identity_context = http_agent_identity_context(agent_type, model);
     let system_context = if system_context.trim().is_empty() {
         identity_context
@@ -11320,21 +11350,20 @@ pub async fn start_ollama_http_with_idle(
         };
     let url = codec.endpoint(&base);
 
-    let total = http_request_timeout.unwrap_or_else(|| {
-        // Direct/test callers without a server config still get a finite
-        // policy. Production discussion paths always pass the Settings
-        // value, including the initial cold-load request.
-        if *agent_type == AgentType::Ollama {
-            std::time::Duration::from_secs(240 * 60)
-        } else {
-            std::time::Duration::from_secs(30 * 60)
-        }
-    });
     let mut client = reqwest::Client::builder();
-    // `stream` never changes during a run. A streamed answer is bounded by the
-    // idle delay on its headers and on each chunk.
-    if !(http_stream_until_silent && body["stream"].as_bool().unwrap_or(true)) {
-        client = client.timeout(total);
+    // Bounded by silence: the idle delay limits the headers and each chunk of
+    // every request. A total limit could only fire first and hide the stall.
+    if !http_bounded_by_silence {
+        client = client.timeout(http_request_timeout.unwrap_or_else(|| {
+            // Direct/test callers without a server config still get a finite
+            // policy. Production discussion paths always pass the Settings
+            // value, including the initial cold-load request.
+            if *agent_type == AgentType::Ollama {
+                std::time::Duration::from_secs(240 * 60)
+            } else {
+                std::time::Duration::from_secs(30 * 60)
+            }
+        }));
     }
     let client = client
         // Connect is bounded separately: without this, a black-holed OLLAMA_HOST
@@ -11571,7 +11600,8 @@ pub async fn start_ollama_http_with_idle(
         .unwrap_or_default();
     let initial_request_started_at = std::time::Instant::now();
     // A streamed run bounds every silence itself (first token, each chunk), so
-    // the consumer's text timer stands down, as for ACP; a non-streamed one does not.
+    // the consumer's text timer stands down, as for ACP; a non-streamed one does
+    // so only when the run is bounded by silence.
     let streamed = body["stream"].as_bool().unwrap_or(true);
     provenance::resolve_model(provenance.as_ref(), Some(model), Some(true));
     let mut initial = tokio::select! {
@@ -11856,12 +11886,9 @@ pub async fn start_ollama_http_with_idle(
             let mut stream = response.bytes_stream();
             // KT-932 — each read of a streamed answer is bounded by the idle
             // delay, so every chunk that arrives restarts it. A response that is
-            // not streamed arrives whole when the generation is over; its
-            // silence says nothing, so it is bounded only by the request timeout.
-            let chunk_within = body["stream"]
-                .as_bool()
-                .unwrap_or(true)
-                .then_some(idle_limit);
+            // not streamed arrives whole when the generation is over: it is bounded
+            // by the request timeout, or by the idle delay in a step (KT-2217).
+            let chunk_within = idle_limit.within(&body);
             let mut received_chunks: usize = 0;
             let mut buffer = ChunkLineBuffer::default();
             let mut got_done = false;
@@ -11903,7 +11930,7 @@ pub async fn start_ollama_http_with_idle(
                             } else {
                                 format!("after {received_chunks} chunk(s)")
                             };
-                            let reason = idle_watchdog::stall_reason(backend, idle_limit, &progress);
+                            let reason = idle_watchdog::stall_reason(backend, idle_limit.delay, &progress);
                             tracing::warn!(target: "kronn::agent::idle", "{reason}");
                             if let Some(run) = run_progress.as_ref() {
                                 run.stop(crate::models::AgentRunStop::Idle);
@@ -14468,7 +14495,7 @@ pub async fn start_ollama_http_with_idle(
         http_cancel: Some(http_cancel),
         pgid: None,
         token_fragments: false,
-        activity_watched: streamed,
+        activity_watched: streamed || http_bounded_by_silence,
         bridge_token: None,
         resume_fallback: None,
         transport: Default::default(),

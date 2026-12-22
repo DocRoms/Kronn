@@ -186,6 +186,13 @@ impl StepDeadline {
     pub fn for_step(step: &WorkflowStep) -> Option<Self> {
         step.max_duration_secs.map(Self::after_secs)
     }
+
+    /// The step's `max_duration_secs`, never past `ceiling_secs`: for a step no
+    /// run timeout covers (a rollback step, the Test button).
+    pub fn for_step_within(step: &WorkflowStep, ceiling_secs: u64) -> Self {
+        let own = step.max_duration_secs.unwrap_or(ceiling_secs);
+        Self::after_secs(own.min(ceiling_secs))
+    }
 }
 
 /// An Agent step killed because it ran past its `max_duration_secs`, whether or
@@ -2037,12 +2044,9 @@ async fn run_agent_with_timeout(
             model_tiers,
             http_endpoints,
             ollama_context_overrides,
-            // Total limit of a request that is not streamed: nothing arrives
-            // before its end, so silence cannot be told from work.
-            http_request_timeout: Some(stall_timeout),
-            // A streamed one is cut on silence only; the step's total time is
-            // `max_duration_secs`.
-            http_stream_until_silent: true,
+            // Silence cuts a request, never its total time: that one is the
+            // step's `max_duration_secs`.
+            http_bounded_by_silence: true,
             // KT-932 — the same delay, but measured against the model's real
             // progress (bytes, ACP frames) and ending with the generation
             // cancelled on the model server, not just the step abandoned.
@@ -5367,6 +5371,192 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
         assert_eq!(outcome.result.native_tool_calls.len(), 1);
         assert_eq!(outcome.result.native_tool_calls[0].name, "task_list");
         assert!(outcome.result.native_tool_calls[0].ok);
+    }
+
+    /// Asks for `turns` tool calls, each with its own arguments, then answers.
+    struct ToolTurns {
+        turns: usize,
+        served: std::sync::atomic::AtomicUsize,
+    }
+
+    impl wiremock::Respond for ToolTurns {
+        fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+            let turn = self
+                .served
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            let message = if turn < self.turns {
+                json!({"tool_calls": [{"index": 0, "id": format!("tool-{turn}"), "type": "function",
+                    "function": {"name": "task_list", "arguments": format!(r#"{{"page":{turn}}}"#)}}]})
+            } else {
+                json!({"content": r#"{"data":{"n":1},"status":"OK","summary":"all read"}"#})
+            };
+            if body["stream"] == json!(true) {
+                let frame = json!({"choices": [{"index": 0, "delta": message}]}).to_string();
+                ResponseTemplate::new(200).set_body_string(sse(&[&frame]))
+            } else {
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"choices": [{"index": 0, "message": message,
+                        "finish_reason": if turn < self.turns { "tool_calls" } else { "stop" }}]}))
+            }
+        }
+    }
+
+    struct SlowTools(ReadOnlyTools);
+
+    #[async_trait::async_trait]
+    impl ToolExecutor for SlowTools {
+        fn catalogue(&self) -> Vec<serde_json::Value> {
+            self.0.catalogue()
+        }
+
+        async fn execute(&self, call: &ToolCall) -> ToolOutcome {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            self.0.execute(call).await
+        }
+    }
+
+    fn litellm_step(stall_secs: u64, typed: bool) -> WorkflowStep {
+        let mut step = named_custom_step("unused", Some("test-model"));
+        step.agent = AgentType::LiteLlm;
+        step.agent_settings.as_mut().unwrap().connection_id = None;
+        step.stall_timeout_secs = Some(stall_secs);
+        if typed {
+            step.output_format = crate::models::StepOutputFormat::TypedSchema {
+                schema: json!({"type": "object", "properties": {"n": {"type": "integer"}}}),
+                on_invalid: crate::models::OnInvalid::Fail,
+            };
+        }
+        step
+    }
+
+    async fn run_on_litellm(
+        step: &WorkflowStep,
+        endpoint: &str,
+        tools: Option<Arc<dyn ToolExecutor>>,
+    ) -> StepOutcome {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_string_lossy();
+        execute_step(
+            step,
+            &project,
+            None,
+            &project,
+            &empty_tokens(),
+            false,
+            &TemplateContext::new(),
+            None,
+            None,
+            None,
+            Some(&crate::models::setup::HttpEndpoints {
+                tools: Default::default(),
+                lite_llm: Some(endpoint.to_owned()),
+                nvidia: None,
+            }),
+            None,
+            tools,
+            None,
+            None,
+            Some("test-run"),
+        )
+        .await
+    }
+
+    /// KT-2217 — three tool turns without a word last longer than the delay.
+    async fn tool_turns_outlive_the_stall_timeout(typed: bool) {
+        const STALL_SECS: u64 = 8;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ToolTurns {
+                turns: 3,
+                served: Default::default(),
+            })
+            .mount(&server)
+            .await;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let tools: Arc<dyn ToolExecutor> = Arc::new(SlowTools(ReadOnlyTools {
+            calls: calls.clone(),
+        }));
+        let started = Instant::now();
+        let outcome =
+            run_on_litellm(&litellm_step(STALL_SECS, typed), &server.uri(), Some(tools)).await;
+
+        let output = &outcome.result.output;
+        assert_eq!(outcome.result.status, RunStatus::Success, "{output}");
+        assert!(output.contains("all read"), "{output}");
+        assert_eq!(calls.lock().unwrap().len(), 3);
+        assert!(started.elapsed() > Duration::from_secs(STALL_SECS));
+    }
+
+    #[tokio::test]
+    async fn a_streamed_step_busy_with_tools_is_not_stalled() {
+        tool_turns_outlive_the_stall_timeout(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_typed_step_busy_with_tools_is_not_stalled() {
+        tool_turns_outlive_the_stall_timeout(true).await;
+    }
+
+    /// A rollback step and the Test button run under no run timeout.
+    #[tokio::test]
+    async fn a_step_outside_a_run_is_always_bounded() {
+        let mut step = litellm_step(2, true);
+        step.max_duration_secs = None;
+        assert_eq!(StepDeadline::for_step_within(&step, 60).secs, 60);
+        step.max_duration_secs = Some(10);
+        assert_eq!(StepDeadline::for_step_within(&step, 60).secs, 10);
+        step.max_duration_secs = Some(600);
+        assert_eq!(StepDeadline::for_step_within(&step, 60).secs, 60);
+    }
+
+    /// Headers late, then no body: the silence restarts and still names a stall.
+    #[tokio::test]
+    async fn a_typed_step_whose_answer_never_comes_after_its_headers_is_stalled() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = stream.read(&mut [0u8; 65_536]).await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n")
+                    .await;
+                held.push(stream);
+            }
+        });
+        let mut step = litellm_step(2, true);
+        step.on_timeout = Some(ConditionAction::Stop);
+        let outcome = run_on_litellm(&step, &endpoint, None).await;
+        assert_eq!(
+            outcome.result.condition_result.as_deref(),
+            Some("on_timeout"),
+            "{}",
+            outcome.result.output
+        );
+    }
+
+    #[tokio::test]
+    async fn a_typed_step_whose_model_never_answers_is_still_stalled() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(120)))
+            .mount(&server)
+            .await;
+        let mut step = litellm_step(2, true);
+        step.on_timeout = Some(ConditionAction::Stop);
+        let outcome = run_on_litellm(&step, &server.uri(), None).await;
+
+        let output = &outcome.result.output;
+        assert_eq!(
+            outcome.result.condition_result.as_deref(),
+            Some("on_timeout"),
+            "{output}"
+        );
+        assert!(output.contains("sent no data for 2 s"), "{output}");
     }
 
     const KT2134_LITERAL: &str =

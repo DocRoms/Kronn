@@ -10,7 +10,7 @@ use std::future::Future;
 use crate::models::*;
 use crate::AppState;
 
-use super::steps::{execute_step, resolve_step_connection, step_model_override, StepOutcome};
+use super::steps::{resolve_step_connection, step_model_override, StepOutcome};
 use super::template::TemplateContext;
 use super::workspace::Workspace;
 
@@ -4792,7 +4792,7 @@ async fn execute_run_body(
                                     room_progress,
                                 );
                                 let activity_stop = activity_stop.drop_guard();
-                                let outcome = execute_step(
+                                let outcome = super::steps::execute_step_until(
                                     rb_step,
                                     &project_path,
                                     workflow.project_id.as_deref(),
@@ -4811,6 +4811,12 @@ async fn execute_run_body(
                                     Some(&state.db),
                                     step_room.as_ref().map(|room| room.context()),
                                     Some(&run.id),
+                                    // The run's own timeout ended with the main
+                                    // steps: each rollback step gets that budget.
+                                    Some(super::steps::StepDeadline::for_step_within(
+                                        rb_step,
+                                        resolved_guards.timeout_seconds,
+                                    )),
                                 )
                                 .await;
                                 drop(activity_tx);
