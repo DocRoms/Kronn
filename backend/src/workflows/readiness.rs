@@ -3,6 +3,8 @@
 //! its sub-workflows and every rollback chain. Read-only: it never approves,
 //! rewrites or clears anything.
 
+mod routed_data;
+
 use std::collections::{HashMap, HashSet};
 
 use super::doctrine_warnings::{self, ConfiguredApi};
@@ -837,6 +839,7 @@ impl Walk<'_, '_> {
             }
             self.warnings
                 .extend(doctrine_warnings::warnings(wf, self.apis));
+            self.warnings.extend(routed_data::warnings(wf));
             for (chain, on_failure) in [(&wf.steps, false), (&wf.on_failure, true)] {
                 for step in chain {
                     self.blockers.extend(step_blockers(wf, step, on_failure));

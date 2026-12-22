@@ -6903,6 +6903,8 @@ const en: TranslationDict = {
   'wf.warnings.exec_bypasses_plugin.fix': 'Use an API step (ApiCall, BatchApiCall or CollectApiData) so the plugin\'s credentials, call log and change classification apply.',
   'wf.warnings.foreach_parent_in_other_project.title': 'A workflow that runs this one as a foreach is in another project',
   'wf.warnings.foreach_parent_in_other_project.fix': 'Move that workflow to this workflow\'s project, let this workflow\'s project scope allow its project, or move this workflow back.',
+  'wf.warnings.missing_step_data.title': 'A step may have no data to read',
+  'wf.warnings.missing_step_data.fix': 'Add a fallback such as ?? "null" to the variable or skip the reader on this route.',
   'wf.warnings.unreachable_signal.title': 'A rule waits for a signal its step never emits',
   'wf.warnings.unreachable_signal.fix': 'Branch on a signal the step emits: a rule matches only a trailing [SIGNAL: value] line. For an Exec step, exit with a dedicated code and branch on exit_<code>.',
   'wf.unsafeSetup': 'setup',

@@ -630,3 +630,30 @@ async fn workflow_list_releases_the_shared_reader_for_other_screens() {
     assert_eq!(readiness.human_approval_count, 1);
     assert!(!readiness.ready);
 }
+
+#[tokio::test]
+async fn routed_api_error_warns_on_save_and_validation_and_a_fallback_removes_it() {
+    let state = state();
+    for (input, count) in [
+        ("{{steps.fetch_ticket.data_json}}", 1),
+        (r#"{{steps.fetch_ticket.data_json ?? "null"}}"#, 0),
+    ] {
+        let request: CreateWorkflowRequest = serde_json::from_value(serde_json::json!({
+            "name": format!("lookup-{count}"), "project_id": null, "trigger": {"type": "Manual"},
+            "exec_allowlist": ["python3"],
+            "steps": [
+                {"name":"fetch_ticket", "step_type":{"type":"ApiCall"},
+                 "api_plugin_slug":"example", "api_endpoint_path":"/tickets/42",
+                 "on_result":[{"contains":"ERROR","action":{"type":"Goto","step_name":"write_ctx"}}]},
+                {"name":"write_ctx", "step_type":{"type":"Exec"}, "exec_command":"python3",
+                 "exec_args":["-c", "import sys; print(sys.stdin.read())"], "exec_stdin":input}
+            ]
+        })).unwrap();
+        let Json(saved) = create_as(state.clone(), request, WorkflowWriter::Human).await;
+        assert!(saved.success, "{:?}", saved.error);
+        let checked = verdict(&state, &saved.data.unwrap().id).await;
+        assert_eq!(saved.readiness.as_ref(), Some(&checked));
+        assert!(checked.ready, "{:?}", checked.blockers);
+        assert_eq!(checked.warnings.len(), count, "{:?}", checked.warnings);
+    }
+}

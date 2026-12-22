@@ -758,6 +758,14 @@ fn parse_time_shift(raw: &str) -> Result<Duration> {
 /// The paths a template reads, `??` fallbacks stripped. Fails like strict
 /// rendering on an unclosed placeholder or a malformed fallback.
 pub fn placeholder_paths(template: &str) -> Result<Vec<String>> {
+    Ok(placeholders(template)?
+        .into_iter()
+        .map(|(path, _)| path.to_string())
+        .collect())
+}
+
+/// Paths and whether the author supplied a fallback, using the renderer's syntax.
+pub fn placeholders(template: &str) -> Result<Vec<(&str, bool)>> {
     let mut paths = Vec::new();
     let mut rest = template;
     while let Some(start) = rest.find("{{") {
@@ -768,8 +776,8 @@ pub fn placeholder_paths(template: &str) -> Result<Vec<String>> {
                 after.trim()
             )
         })?;
-        let (path, _) = split_fallback(after[..end].trim())?;
-        paths.push(split_shell_filter(path).0.to_string());
+        let (path, fallback) = split_fallback(after[..end].trim())?;
+        paths.push((split_shell_filter(path).0, fallback.is_some()));
         rest = &after[end + 2..];
     }
     Ok(paths)

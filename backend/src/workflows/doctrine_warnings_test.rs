@@ -331,3 +331,184 @@ fn every_signal_a_foreach_reports_is_reachable() {
         assert_eq!(can_emit(&foreach, signal), Some(true), "{signal}");
     }
 }
+
+fn ticket_lookup(signal: &str) -> WorkflowStep {
+    WorkflowStep {
+        name: "fetch_ticket".into(),
+        step_type: StepType::ApiCall,
+        api_endpoint_path: Some("/tickets/42".into()),
+        api_plugin_slug: Some("example".into()),
+        on_result: vec![crate::models::StepConditionRule {
+            contains: signal.into(),
+            action: crate::models::ConditionAction::Goto {
+                step_name: "write_ctx".into(),
+                max_iterations: None,
+            },
+        }],
+        ..Default::default()
+    }
+}
+
+fn route_warnings(steps: Vec<WorkflowStep>) -> Vec<WorkflowWarning> {
+    crate::workflows::readiness::assess(&workflow(steps), &HashMap::new()).warnings
+}
+
+#[test]
+fn routed_api_failure_warns_about_the_actual_exec_input() {
+    for signal in ["ERROR", "http_404"] {
+        let mut reader = exec("write_ctx", "python3", &[]);
+        reader.exec_stdin = Some("{{steps.fetch_ticket.data_json}}".into());
+        let found = route_warnings(vec![ticket_lookup(signal), reader]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let warning = &found[0];
+        assert_eq!(warning.steps, ["fetch_ticket", "write_ctx"]);
+        for word in ["write_ctx", "steps.fetch_ticket.data_json", signal, "Goto"] {
+            assert!(warning.message.contains(word), "{warning:?}");
+        }
+        assert!(warning.action.contains(r#"?? "null""#));
+    }
+}
+
+#[test]
+fn routed_data_respects_the_first_matching_rule_and_the_producers_envelope() {
+    use crate::models::{ConditionAction, StepConditionRule};
+    let read = exec("write_ctx", "python3", &["{{steps.fetch_ticket.data.key}}"]);
+    for action in [ConditionAction::Guard, ConditionAction::Stop] {
+        let mut lookup = ticket_lookup("http_404");
+        lookup.on_result.insert(
+            0,
+            StepConditionRule {
+                contains: "ERROR".into(),
+                action,
+            },
+        );
+        assert!(route_warnings(vec![lookup, read.clone()]).is_empty());
+    }
+    let mut lookup = ticket_lookup("ERROR");
+    lookup.step_type = StepType::Exec;
+    assert!(route_warnings(vec![lookup, read.clone()]).is_empty());
+    let mut lookup = ticket_lookup("ERROR");
+    lookup.on_result[0].action = ConditionAction::Goto {
+        step_name: "write_ctx".into(),
+        max_iterations: Some(0),
+    };
+    assert!(route_warnings(vec![lookup, read]).is_empty());
+}
+
+#[test]
+fn routed_data_checks_each_reference_and_respects_both_fallback_quotes() {
+    let mut reader = exec(
+        "write_ctx",
+        "python3",
+        &[
+            r#"{{steps.fetch_ticket.data_json ?? "null"}}"#,
+            "{{steps.fetch_ticket.data.key | sh ?? 'none'}}",
+            "{{steps.fetch_ticket.output}}",
+        ],
+    );
+    reader.description = Some("Example {{steps.fetch_ticket.data}}".into());
+    assert!(route_warnings(vec![ticket_lookup("ERROR"), reader.clone()]).is_empty());
+    reader
+        .exec_args
+        .push("{{steps.fetch_ticket.data.key | sh}} {{steps.fetch_ticket.data.key}}".into());
+    let findings = route_warnings(vec![ticket_lookup("ERROR"), reader]);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].message.contains("steps.fetch_ticket.data.key"));
+}
+
+#[test]
+fn routed_data_follows_a_jump_past_the_producer_but_stops_at_a_successful_retry() {
+    use crate::models::ConditionAction;
+    let mut jump = ticket_lookup("OK");
+    jump.name = "choose".into();
+    let mut producer = ticket_lookup("ERROR");
+    producer.on_result.clear();
+    let reader = exec("write_ctx", "python3", &["{{steps.fetch_ticket.status}}"]);
+    for action in [jump.on_result[0].action.clone(), ConditionAction::Skip] {
+        jump.on_result[0].action = action;
+        let found = route_warnings(vec![jump.clone(), producer.clone(), reader.clone()]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].message.contains("choose"));
+    }
+    jump.on_result[0].action = ConditionAction::Goto {
+        step_name: "fetch_ticket".into(),
+        max_iterations: None,
+    };
+    assert!(route_warnings(vec![jump.clone(), producer.clone(), reader.clone()]).is_empty());
+    producer.on_result = ticket_lookup("ERROR").on_result;
+    producer.on_result[0].action = ConditionAction::Goto {
+        step_name: "choose".into(),
+        max_iterations: Some(2),
+    };
+    assert!(route_warnings(vec![jump, producer, reader]).is_empty());
+}
+
+#[test]
+fn routed_data_is_advisory_for_nested_body_values_and_previous_step() {
+    let mut reader = ticket_lookup("OK");
+    reader.name = "write_ctx".into();
+    reader.on_result.clear();
+    reader.api_body = Some(serde_json::json!({"rows": [{"value": "{{previous_step.data.id}}"}]}));
+    let wf = workflow(vec![ticket_lookup("http_404"), reader]);
+    let verdict = crate::workflows::readiness::assess(&wf, &HashMap::new());
+    assert!(verdict.ready, "{:?}", verdict.blockers);
+    assert_eq!(verdict.warnings.len(), 1);
+    assert_eq!(
+        verdict.warnings[0].kind,
+        WorkflowWarningKind::MissingStepData
+    );
+    assert!(verdict.warnings[0]
+        .message
+        .contains("previous_step.data.id"));
+}
+
+#[test]
+fn routed_data_does_not_invent_a_path_through_an_unconditional_branch() {
+    use crate::models::ConditionAction;
+    let mut jump = ticket_lookup("OK");
+    jump.name = "choose".into();
+    jump.on_result[0].action = ConditionAction::Skip;
+    let mut producer = ticket_lookup("ERROR");
+    producer.on_result.clear();
+    let mut redirect = ticket_lookup("OK");
+    redirect.name = "redirect".into();
+    redirect.step_type = StepType::JsonData;
+    redirect.json_data_payload = Some(serde_json::json!({}));
+    let reader = exec("write_ctx", "python3", &["{{steps.fetch_ticket.data}}"]);
+    for action in [
+        ConditionAction::Stop,
+        ConditionAction::Guard,
+        ConditionAction::Goto {
+            step_name: "fetch_ticket".into(),
+            max_iterations: None,
+        },
+    ] {
+        redirect.on_result[0].action = action;
+        assert!(route_warnings(vec![
+            jump.clone(),
+            producer.clone(),
+            redirect.clone(),
+            reader.clone(),
+        ])
+        .is_empty());
+    }
+}
+
+#[test]
+fn routed_data_ignores_unreachable_and_shadowed_jumps() {
+    use crate::models::{ConditionAction, StepConditionRule};
+    let mut stop = ticket_lookup("OK");
+    stop.name = "gate".into();
+    stop.step_type = StepType::Exec;
+    stop.on_result[0].action = ConditionAction::Stop;
+    stop.on_result.push(StepConditionRule {
+        contains: "exit_0".into(),
+        action: ConditionAction::Skip,
+    });
+    let reader = exec(
+        "write_ctx",
+        "python3",
+        &["{{previous_step.data}}", "{{steps.fetch_ticket.data}}"],
+    );
+    assert!(route_warnings(vec![stop, ticket_lookup("ERROR"), reader]).is_empty());
+}

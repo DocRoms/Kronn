@@ -606,7 +606,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     journal row, by the same path as an argument program; a saved line is
     listed as waiting for a human [src: file: backend/src/core/inline_code.rs:430#level_never_approves],
     and readiness flags a step with the `level_never_approves` reason, « a
-    human must activate it » [src: file: backend/src/workflows/readiness.rs:1111#step_level_refusal_reason].
+    human must activate it » [src: file: backend/src/workflows/readiness.rs:1114#step_level_refusal_reason].
     A human can still activate one: on the workflow page, « Approuver » on
     such a step sends `exec_approved_by_trust: false` with the approval, which
     a read never returns, so the human's approval replaces the level's mark
@@ -785,7 +785,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     until edited »), so the agent can fix it with `qe_update` (round 14)
     [src: file: backend/src/api/agent_tools.rs:5447-5448#stale],
     and readiness reports it as a command to edit, not an approval to give
-    [src: file: backend/src/workflows/readiness.rs:20-22#STALE_COMMAND_REASON].
+    [src: file: backend/src/workflows/readiness.rs:22-24#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
     `/refuse-activation` and `activate-batch` refuse it with the same message
     [src: file: backend/src/api/quick_execs.rs:1980#stale_quick_exec_refusal]:
@@ -804,9 +804,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     Readiness lists each stale command, the main command, the setup and every
     inline source, as a validation error with the `stale_command` reason
     [src: file: backend/src/workflows/exec_step.rs:568-571#stale_phases]
-    [src: file: backend/src/workflows/readiness.rs:1044#stale_phases], and
+    [src: file: backend/src/workflows/readiness.rs:1047#stale_phases], and
     never also as an approval to give: the approval findings of a stale phase
-    are left out [src: file: backend/src/workflows/readiness.rs:1129#stale_phase].
+    are left out [src: file: backend/src/workflows/readiness.rs:1132#stale_phase].
     The workflow page shows a stale Quick Exec with « edit the line » and
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers

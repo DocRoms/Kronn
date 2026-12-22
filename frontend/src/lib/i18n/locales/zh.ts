@@ -6852,6 +6852,8 @@ const zh: TranslationDict = {
   "wf.warnings.exec_bypasses_plugin.fix": "改用 API 步骤（ApiCall、BatchApiCall 或 CollectApiData），这样插件的凭据、调用日志和变更分类才会生效。",
   "wf.warnings.foreach_parent_in_other_project.title": "以 foreach 方式运行本工作流的工作流位于另一个项目",
   "wf.warnings.foreach_parent_in_other_project.fix": "把那个工作流移到本工作流的项目，或让本工作流的项目范围允许它的项目，或把本工作流移回原处。",
+  "wf.warnings.missing_step_data.title": "步骤可能读不到数据",
+  "wf.warnings.missing_step_data.fix": "请为变量添加默认值（例如 ?? \"null\"），或在此路径上跳过读取该变量的步骤。",
   "wf.warnings.unreachable_signal.title": "某条规则等待其步骤永远不会发出的信号",
   "wf.warnings.unreachable_signal.fix": "改为依据该步骤会发出的信号分支：规则只识别末尾的 [SIGNAL: 值] 行。对于 Exec 步骤，请用专用退出码结束，并依据 exit_<代码> 分支。",
   "wf.unsafeSetup": "setup",

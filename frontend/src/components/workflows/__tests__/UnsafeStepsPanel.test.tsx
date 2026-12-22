@@ -935,6 +935,20 @@ describe('a SubWorkflow foreach without a worktree', () => {
       expect(panel.textContent).toContain('wf.warnings.unreachable_signal.fix');
     });
 
+    it('shows the risky route and variable with a localised fallback hint', async () => {
+      unsafeSteps.mockResolvedValue([]);
+      const message = 'Step write_ctx reads steps.fetch_ticket.data_json. Route ERROR → Goto → write_ctx.';
+      readiness.mockResolvedValue(verdict([], [{
+        ...warning, kind: 'missing_step_data', steps: ['fetch_ticket', 'write_ctx'], message,
+      }]));
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      const panel = await screen.findByTestId('readiness-warnings');
+      expect(panel.textContent).toContain('wf.warnings.missing_step_data.title');
+      expect(panel.textContent).toContain('wf.warnings.missing_step_data.fix');
+      expect(panel.querySelector('details[open]')?.textContent).toContain(message);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
     it('names the workflow that raised a warning when it is not the one shown', async () => {
       unsafeSteps.mockResolvedValue([]);
       readiness.mockResolvedValue(verdict([], [{ ...warning, workflow_id: 'wf-parent', workflow_name: 'Parent' }]));

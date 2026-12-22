@@ -1172,7 +1172,7 @@ provenance or marks a line human-written. `ready:true` means no
 known refusal, not a guaranteed run: report the real outcome from
 `workflow_run_get`. The bridge forwards the backend's verdict and never
 re-derives it.
-[src: file: backend/src/workflows/readiness.rs:60-85#assess] [src: file: backend/src/workflows/readiness.rs:299-315#collection_failure] [src: file: backend/src/workflows/readiness.rs:813-927#visit]
+[src: file: backend/src/workflows/readiness.rs:62-87#assess] [src: file: backend/src/workflows/readiness.rs:301-317#collection_failure] [src: file: backend/src/workflows/readiness.rs:815-930#visit]
 [src: file: backend/scripts/disc-introspection-mcp.py:4457-4475#kronn_readiness] [src: file: backend/scripts/disc-introspection-mcp.py:7838-7845#call_workflow_validate]
 
 ## Workflow trigger agents
