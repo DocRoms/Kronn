@@ -30,10 +30,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  upload:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -47,6 +44,16 @@ jobs:
         with:
           path: ./site
 
+  # A job of its own: in the job that uploads it, the artifact is sometimes not
+  # listed yet (actions/deploy-pages#451). Rerunning this job alone publishes
+  # the same upload again.
+  deploy:
+    needs: upload
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
