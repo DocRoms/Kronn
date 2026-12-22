@@ -1377,6 +1377,101 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_
     reasoning_frames_become_thoughts(Arc::new(adapter), &project, "reasoned it out").await;
 }
 
+/// Runs a stand-in codex silent for about three delays after its thread
+/// started. `grows` says whether it writes to its session file meanwhile.
+#[cfg(unix)]
+async fn silent_codex_turn(grows: bool) -> (String, bool, String) {
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let day = home.path().join("sessions/2026/12/22");
+    std::fs::create_dir_all(&day).unwrap();
+    let session = day.join("rollout-2026-12-22T10-00-00-th-silent.jsonl");
+    std::fs::write(&session, "start\n").unwrap();
+    let work = if grows {
+        format!("printf 'x\\n' >> '{}'", session.display())
+    } else {
+        ":".to_owned()
+    };
+    let fixture = crate::acp::test_support::write_fixture_script(
+        project.path(),
+        &format!(
+            r#"
+cat >/dev/null
+printf '%s\n' '{{"type":"thread.started","thread_id":"th-silent"}}'
+i=0
+while [ $i -lt 48 ]; do {work}; sleep 0.5; i=$((i+1)); done
+printf '%s\n' '{{"type":"item.completed","item":{{"id":"m1","type":"agent_message","text":"reasoned it out"}}}}'
+printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"cached_input_tokens":0,"output_tokens":2}}}}'
+"#
+        ),
+    );
+    let adapter = crate::acp::CodexAcpAdapter::new(
+        None,
+        None,
+        false,
+        None,
+        None,
+        crate::acp::AcpSessionScope::new(Some(project.path().to_path_buf()), "silent"),
+    )
+    .with_program(&fixture)
+    .with_session_files(home.path(), Duration::from_millis(200));
+    let mut running = run_acp_session(
+        AcpSessionRequest {
+            step_tools: None,
+            agent_type: &AgentType::Codex,
+            work_dir: project.path(),
+            prompt: "think",
+            system_context: "",
+            project_path: "",
+            model_flag: None,
+            reasoning_effort: None,
+            parent_cancel: None,
+            discussion_id: None,
+            resume_id: None,
+            session_store: None,
+            fallback_prompt: None,
+            provenance: None,
+            activity: None,
+            idle_timeout: Some(Duration::from_secs(8)),
+            run_progress: None,
+        },
+        Arc::new(adapter),
+    )
+    .await
+    .expect("the turn starts");
+    let text = tokio::time::timeout(ROOMY, drain(&mut running))
+        .await
+        .expect("the turn ends");
+    let success = running.child.wait().await.expect("lifeline").success();
+    (text, success, stderr_of(&running))
+}
+
+/// KT-2634 — reasoning without a summary prints nothing; the session file grows.
+#[cfg(unix)] // fixture is a POSIX shell script standing in for codex
+#[tokio::test]
+#[serial]
+async fn a_codex_turn_silent_on_stdout_lives_while_its_session_file_grows() {
+    let (text, success, stderr) = silent_codex_turn(true).await;
+    assert_eq!(text, "reasoned it out", "{stderr}");
+    assert!(success, "{stderr}");
+}
+
+#[cfg(unix)] // fixture is a POSIX shell script standing in for codex
+#[tokio::test]
+#[serial]
+async fn a_codex_turn_with_no_sign_at_all_is_cut_and_says_so() {
+    let (_, success, stderr) = silent_codex_turn(false).await;
+    assert!(!success, "{stderr}");
+    assert!(
+        crate::agents::idle_watchdog::is_stall_error(&stderr),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("and its session file did not grow either"),
+        "{stderr}"
+    );
+}
+
 /// The prompt half: a session that opens, then never says a word. The run
 /// fails on the configured delay with the no-first-token reason the discussion
 /// turns into its own message, and the process group is gone.

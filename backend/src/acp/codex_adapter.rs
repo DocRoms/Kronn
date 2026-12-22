@@ -37,9 +37,13 @@ use crate::agents::runner::{AdapterLaunchOptions, PromptCacheUsage, SpawnIo};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, Mutex};
 
+use super::codex_session_watch::{self, SessionWatch};
 use super::permission_broker::{AcpAuditEntry, AcpPermissionBroker, AcpSessionScope};
 use super::{
     AcpAgent, AcpCapability, AcpConfigOption, AcpError, AcpInitialize, AcpMcpServer,
@@ -63,13 +67,27 @@ pub struct CodexAcpAdapter {
     discussion_id: Option<String>,
     launch: AdapterLaunchOptions,
     store: Option<crate::agents::runner::AcpSessionStore>,
+    /// Where Codex keeps its session files, and how often the thread's is read.
+    codex_home: Option<PathBuf>,
+    session_poll: Duration,
+    /// Whether this turn's session file was found (KT-2634).
+    session_followed: Arc<AtomicBool>,
 }
 
 impl CodexAcpAdapter {
+    /// Follows session files under `home`, read every `poll`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_session_files(mut self, home: &std::path::Path, poll: Duration) -> Self {
+        self.codex_home = Some(home.to_owned());
+        self.session_poll = poll;
+        self
+    }
+
     /// Runs `program` instead of the vendor CLI.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_program(mut self, program: &std::path::Path) -> Self {
         self.program = program.to_string_lossy().into_owned();
+        self.codex_home = None;
         self
     }
 
@@ -92,6 +110,9 @@ impl CodexAcpAdapter {
             discussion_id,
             launch: AdapterLaunchOptions::default(),
             store: None,
+            codex_home: codex_session_watch::codex_home(),
+            session_poll: codex_session_watch::POLL,
+            session_followed: Arc::default(),
         }
     }
 
@@ -118,6 +139,7 @@ impl CodexAcpAdapter {
     ) -> Self {
         Self {
             program: program.into(),
+            codex_home: None,
             ..Self::new(
                 model,
                 None,
@@ -739,6 +761,9 @@ impl AcpTransport for CodexAcpAdapter {
 
         let mut lines = crate::agents::runner::lossy_lines(stdout);
         let mut fatal: Option<String> = None;
+        // Dropped with this turn, however it ends.
+        let mut session_watch = None;
+        self.session_followed.store(false, Ordering::Relaxed);
         loop {
             let line = lines.next_line().await;
             if let Ok(Some(line)) = &line {
@@ -752,6 +777,15 @@ impl AcpTransport for CodexAcpAdapter {
                 Ok(Some(line)) => match parse_codex_line(&line) {
                     CodexLineEvent::ThreadStarted(Some(thread)) => {
                         *self.thread_id.lock().await = Some(thread.clone());
+                        session_watch = self.codex_home.as_deref().map(|home| {
+                            SessionWatch::start(
+                                home,
+                                &thread,
+                                self.session_poll,
+                                self.session_followed.clone(),
+                                events.clone(),
+                            )
+                        });
                         let _ = events.send(AcpSessionEvent::NativeSessionId(thread)).await;
                     }
                     CodexLineEvent::ThreadStarted(None) => {}
@@ -819,6 +853,7 @@ impl AcpTransport for CodexAcpAdapter {
             }
         }
 
+        drop(session_watch);
         let status = self.process.wait(&cancel).await?;
 
         if let Some(message) = fatal {
@@ -852,6 +887,14 @@ impl AcpTransport for CodexAcpAdapter {
 
     async fn native_session_id(&self, _target: &AcpSessionTarget) -> Option<String> {
         self.thread_id.lock().await.clone()
+    }
+
+    fn missing_signal(&self) -> Option<&'static str> {
+        Some(if self.session_followed.load(Ordering::Relaxed) {
+            "and its session file did not grow either"
+        } else {
+            "and Kronn found no session file to follow"
+        })
     }
 }
 
