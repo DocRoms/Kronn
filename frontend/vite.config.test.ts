@@ -18,9 +18,15 @@ describe('Vite dependency cache', () => {
   it('keeps optimized modules in each checkout even when node_modules is shared', async () => {
     try {
       vi.stubEnv('VITE_CACHE_DIR', undefined);
+      vi.stubEnv('VITE_DEV_PORT', undefined);
       vi.resetModules();
       const config = (await import('./vite.config')).default as UserConfig;
       expect(config.cacheDir).toBe('.vite');
+
+      vi.stubEnv('VITE_DEV_PORT', '61372');
+      vi.resetModules();
+      const second = (await import('./vite.config')).default as UserConfig;
+      expect(second.cacheDir).toBe('.vite/port-61372');
 
       vi.stubEnv('VITE_CACHE_DIR', resolve('lane', 'vite-cache'));
       vi.resetModules();
