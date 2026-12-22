@@ -16,7 +16,7 @@ release gates.
 The frontend warning debt was subsequently reduced contextually to 92 without
 disabling the authoritative ESLint rules. Details and the remaining inventory
 live in the dedicated React debt entry, whose last recorded count (2026-08-11)
-is 72 warnings; the CI warning budget has since been ratcheted to 63.
+is 72 warnings; the CI warning budget has since been ratcheted to 60.
 [src: file: docs/tech-debt/TD-20260509-react19-effect-rules.md:21-34#Current]
 [src: file: .github/workflows/ci-test.yml:742-743#max-warnings]
 

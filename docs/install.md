@@ -128,12 +128,13 @@ hot-reload, and no Docker:
 
 ```bash
 # One-time toolchain (Kronn needs Rust + Node on the host for native mode):
-brew install node watchexec             # Node ≥ 24 + backend hot-reload
-npm install -g pnpm
+brew install node@26 watchexec          # Node 26, as CI + backend hot-reload
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y   # Rust
 source "$HOME/.cargo/env"
 
 git clone https://github.com/DocRoms/kronn.git && cd kronn
+# The pnpm that package.json's `packageManager` pins, as CI installs it:
+npm install -g "$(node -p "require('./package.json').packageManager")"
 ./kronn start-dev                        # ONE command — backend + Vite, hot-reload
 # → open http://localhost:5173
 ```
