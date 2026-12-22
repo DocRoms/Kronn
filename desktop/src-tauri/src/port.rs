@@ -9,7 +9,7 @@ use std::io;
 use std::net::TcpListener;
 
 pub use kronn::core::desktop_port::{
-    port_file_path, read_persisted, write_persisted, Persisted, PORT_FILE,
+    PORT_FILE, Persisted, port_file_path, read_persisted, write_persisted,
 };
 
 pub struct ChosenPort {
@@ -32,7 +32,7 @@ pub fn choose_port(
                     listener,
                     port,
                     reused: true,
-                })
+                });
             }
             Err(error) => tracing::warn!(
                 "Saved desktop port {port} is unavailable ({error}); using a free port for this launch"
