@@ -115,6 +115,58 @@ def smoke(executable: Path) -> None:
             assert 'w:right="0"' in document_xml
             assert 'w:bottom="0"' in document_xml
             assert 'w:left="0"' in document_xml
+
+            # Each route imports its library lazily: every one must load and
+            # write in the frozen build, not only the two above (KT-2584).
+            xlsx = output_dir / "smoke.xlsx"
+            xlsx_response = post_json(
+                f"http://127.0.0.1:{port}/xlsx",
+                {
+                    "sheets": [
+                        {"name": "Ventes", "rows": [["Ville", "Total"], ["Orléans", 12.5], ["Nîmes", 3]]}
+                    ],
+                    "output_path": str(xlsx),
+                },
+            )
+            with zipfile.ZipFile(xlsx) as archive:
+                sheet_xml = archive.read("xl/worksheets/sheet1.xml").decode()
+                strings_xml = archive.read("xl/sharedStrings.xml").decode()
+            assert '<dimension ref="A1:B3"/>' in sheet_xml, xlsx_response
+            assert "<v>12.5</v>" in sheet_xml, xlsx_response
+            assert "Orléans" in strings_xml and "Nîmes" in strings_xml, xlsx_response
+
+            csv_file = output_dir / "smoke.csv"
+            csv_response = post_json(
+                f"http://127.0.0.1:{port}/csv",
+                {
+                    "rows": [["Ville", "Note"], ["Besançon", "élevée"], ["Saint-Étienne", "à revoir"]],
+                    "output_path": str(csv_file),
+                    "delimiter": ";",
+                },
+            )
+            assert csv_file.read_bytes().decode("utf-8").splitlines() == [
+                "Ville;Note",
+                "Besançon;élevée",
+                "Saint-Étienne;à revoir",
+            ], csv_response
+
+            pptx = output_dir / "smoke.pptx"
+            pptx_response = post_json(
+                f"http://127.0.0.1:{port}/pptx",
+                {
+                    "slides": [{"title": "Bilan", "bullets": ["Délais tenus", "Coûts maîtrisés"]}],
+                    "output_path": str(pptx),
+                },
+            )
+            with zipfile.ZipFile(pptx) as archive:
+                slides = [
+                    name
+                    for name in archive.namelist()
+                    if name.startswith("ppt/slides/slide") and name.endswith(".xml")
+                ]
+                slide_xml = archive.read("ppt/slides/slide1.xml").decode()
+            assert slides == ["ppt/slides/slide1.xml"], pptx_response
+            assert "Bilan" in slide_xml and "Délais tenus" in slide_xml, pptx_response
     finally:
         child.terminate()
         try:
@@ -123,7 +175,7 @@ def smoke(executable: Path) -> None:
             child.kill()
             child.wait()
 
-    print("kronn-docs frozen bundle smoke test passed (DOCX + PDF)")
+    print("kronn-docs frozen bundle smoke test passed (DOCX, PDF, XLSX, CSV, PPTX)")
 
 
 def main() -> None:

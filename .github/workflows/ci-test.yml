@@ -680,6 +680,9 @@ jobs:
       - name: Run backend CI SLO unit test
         run: node scripts/ci/test_backend_ci_slo.mjs
 
+      - name: Run document-exporter build Python floor test
+        run: node desktop/scripts/build-docs-sidecar.test.mjs
+
       - name: Lint — no private third-party repository identifier (KT-1413)
         run: |
           python3 scripts/ci/test_lint_private_identifiers.py

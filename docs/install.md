@@ -131,6 +131,7 @@ hot-reload, and no Docker:
 brew install node@26 watchexec          # Node 26, as CI + backend hot-reload
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y   # Rust
 source "$HOME/.cargo/env"
+# Optional, for document exports from source (`make docs-setup`): Python ≥ 3.11
 
 git clone https://github.com/DocRoms/kronn.git && cd kronn
 # The pnpm that package.json's `packageManager` pins, as CI installs it:

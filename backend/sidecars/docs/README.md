@@ -12,7 +12,8 @@ run `build_bundle.py` through `desktop/scripts/build-docs-sidecar.mjs`,
 then Tauri includes the resulting standalone executable under
 `sidecars/docs/`. Installed users do not run a setup command.
 
-The release bundle is smoke-tested against both `/pdf` and `/docx`. On
+The release bundle is smoke-tested against every route: `/pdf`, `/docx`,
+`/xlsx` (a table), `/csv` (accented text) and `/pptx` (a slide). On
 macOS, the test masks Homebrew's dynamic-library path so it also proves the
 exporter uses the bundled Pango/Fontconfig stack instead of dependencies from
 the CI build machine. The custom Pillow hook keeps Pillow's private
@@ -37,7 +38,11 @@ browser layouts faithfully.
 
 ## Source-development setup
 
-From the repo root:
+Building from source (`make docs-setup`, or the desktop bundle through
+`desktop/scripts/build-docs-sidecar.mjs`) needs **Python 3.11 or newer**:
+Pillow 13, FastAPI and uvicorn require it. Both refuse an existing venv on an
+older Python before installing anything, and print the command that recreates
+it; neither deletes it. From the repo root:
 
 ```sh
 make docs-setup
