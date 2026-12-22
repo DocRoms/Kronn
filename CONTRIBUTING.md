@@ -2,6 +2,16 @@
 
 Thanks for your interest in contributing! This project is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE).
 
+## How a contribution goes
+
+1. **Start from an issue.** Every pull request answers at least one issue; related issues can share one. Pick an open one, or [create one](https://github.com/DocRoms/Kronn/issues/new/choose) first, even for a small change. A security problem is the exception: report it privately, as [`SECURITY.md`](SECURITY.md) says.
+2. **Take it before you write code.** Assign the issue to yourself. GitHub only lets collaborators do that: otherwise comment "I'd like to take this" and wait until a maintainer assigns it to you before you start. An issue that is already assigned is being worked on, so pick another one or ask there. If you stop, remove the assignment, or ask a maintainer to.
+3. **Open a pull request** against `main`, with `Closes #<issue>` on its first line (see [Pull Request Guidelines](#pull-request-guidelines)).
+4. **Wait for the review.** Nothing is merged before the review approves it and the CI is green. The CI starts once the pull request carries its labels ([CI labels](#ci-labels)): a maintainer adds them if you cannot. Answer the comments, push your fixes, and the review runs again.
+5. **It ships in the next release.** Once approved and green, a maintainer merges it and the next release includes it.
+
+**You do not have to follow the milestones.** They plan the maintainers' work. If an issue interests you, whatever its milestone, or without one, take it. Issues labelled [`good first issue`](https://github.com/DocRoms/Kronn/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+label%3A%22good+first+issue%22) are a good start, and [these are the ones nobody has taken](https://github.com/DocRoms/Kronn/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee).
+
 ## What does AGPL-3.0 mean?
 
 The AGPL-3.0 is a strong copyleft license:
@@ -75,6 +85,16 @@ git rebase --signoff HEAD~3
 
 Commits authored or co-authored by AI tools (Claude Code, Copilot, etc.) must still carry a human `Signed-off-by`. The human is responsible for reviewing and certifying the contribution.
 
+## Design rule: Kronn stays generic and cross-agent
+
+Kronn runs many agents (Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, Kiro, Vibe, Ollama and HTTP providers) on any project its users add. Every contribution keeps it that way:
+
+- **No provider-only code path.** A capability is modelled in agent-neutral terms and mapped by each agent's adapter. An agent that cannot provide it is refused with a clear reason.
+- **Configuration, not hard-coding.** Behaviour that varies is a cross-agent setting whose default keeps today's behaviour, overridable at a narrower scope (project, workflow, room, step, agent) when needed, the way trust levels are.
+- **Widening an agent's reach is a human decision.** A setting that gives an agent more reach (a browser session, the network, files outside its worktree, its trust level, validation access) can only be set by a human.
+
+Details and the question to ask before review: [`docs/coding-rules.md`](docs/coding-rules.md), section Global. A pull request that serves one agent, one provider or one machine only will be asked to generalise.
+
 ## AI context (`docs/`)
 
 This project uses an AI-optimized context system in `docs/`. Before making changes:
@@ -85,10 +105,11 @@ This project uses an AI-optimized context system in `docs/`. Before making chang
 
 ## Pull Request Guidelines
 
-1. Fork the repo and create a branch from `main`
-2. Follow `docs/coding-rules.md`, in particular: Kronn stays generic and cross-agent
+1. Take the issue first ([How a contribution goes](#how-a-contribution-goes)), then create a branch from `main`, in a fork unless you are a collaborator
+2. Follow `docs/coding-rules.md`, first of all the design rule above: Kronn stays generic and cross-agent
 3. **Sign off every commit** (`git commit -s`)
-4. **Keep the history small**: a small change lands in 3 commits at most.
+4. **One commit per issue**, and no more commits than issues. Only a very
+   large issue may take more.
    Squash review follow-ups and fixups into the commit they correct, and
    rebase on `main` rather than merging it: `main` only accepts rebase
    merges, so a merge commit has to be removed before the pull request lands.
@@ -98,7 +119,7 @@ This project uses an AI-optimized context system in `docs/`. Before making chang
    - Shell: `make test-shell`
    - E2E (Playwright, optional but recommended for UI changes): `make test-e2e` — requires the backend running. See [`frontend/e2e/README.md`](frontend/e2e/README.md) for the full setup + how to add a spec.
 6. Fill in the pull request template (`.github/pull_request_template.md`):
-   `Closes #<issue>` when the change answers an issue (GitHub links and
+   `Closes #<issue>`, one line per issue and never empty (GitHub links and
    closes it, and reviews check the change against it), then Summary,
    Changes, Test plan (the commands you ran and what you checked) and For the
    review (where to look closely, what is out of scope). Its comments are
