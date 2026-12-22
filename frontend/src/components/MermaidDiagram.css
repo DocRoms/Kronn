@@ -141,7 +141,7 @@
 
 .kronn-mermaid-fullscreen-content {
   position: relative;
-  background: white; /* Mermaid SVG is rendered against neutral theme — white reads cleanly */
+  background: var(--kr-bg-surface); /* The diagram is drawn for the app theme: so is its ground. */
   border-radius: 8px;
   width: 100%;
   height: 100%;

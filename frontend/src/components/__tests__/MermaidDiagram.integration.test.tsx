@@ -2,7 +2,7 @@
 // without a DOM shim, so the labels, an inert output for a `javascript:` link,
 // the theme switch, the open fullscreen view and a failure kept to its own
 // block are checked on its SVG.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 import { MermaidDiagram } from '../MermaidDiagram';
@@ -65,6 +65,27 @@ describe('MermaidDiagram with the real Mermaid', () => {
     act(() => document.documentElement.setAttribute('data-theme', 'dark'));
     await waitFor(() => expect(nodeFillLuminance(fullscreenSvg())).toBeLessThan(0.3), { timeout: 15000 });
     expect(fullscreenSvg()?.textContent).toContain('Nouvelle étape');
+  });
+
+  // KT-2606: the popup is white paper, whatever the app theme.
+  it('prints a dark diagram in dark ink and leaves the screen as it was', async () => {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    const { container } = render(<I18nProvider><MermaidDiagram source={FLOW} /></I18nProvider>);
+    await waitFor(() => expect(svgOf(container)).not.toBeNull(), { timeout: 15000 });
+    const onScreen = svgOf(container)!.outerHTML;
+    const write = vi.fn();
+    const open = vi.spyOn(window, 'open').mockReturnValue(
+      { closed: false, close: vi.fn(), document: { write, close: vi.fn() } } as unknown as Window,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimer' }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1), { timeout: 15000 });
+    open.mockRestore();
+    const printed = new DOMParser().parseFromString(String(write.mock.calls[0][0]), 'text/html').querySelector('svg');
+    expect(printed?.textContent).toContain('Ouvrir');
+    expect(nodeFillLuminance(printed)).toBeGreaterThan(0.6);
+    expect(svgOf(container)!.outerHTML).toBe(onScreen);
+    // The next drawing on screen still follows the app theme.
+    expect(nodeFillLuminance(svgOf(container))).toBeLessThan(0.3);
   });
 
   it('keeps a broken diagram to its own block and still draws the next one', async () => {
