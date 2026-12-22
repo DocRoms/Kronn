@@ -9006,9 +9006,10 @@ fn readiness_flags_a_source_running_a_legacy_level_approved_quick_exec() {
 /// program options as nopt reads them (abbreviated, any leading dashes, a
 /// `no-` prefix), several pnpm options it does not model, and an initializer
 /// after the yarn workspace forms each name a program: the classifier says so
-/// and a level in a Trusted room leaves the agent's line to a human. Controls
-/// (N-b): `pnpm --color always install` and `pnpm pm install` are plain
-/// installs, the level's.
+/// and a level in a Trusted room leaves the agent's line to a human. Control
+/// (N-b): `pnpm --color always install` is a plain install, the level's.
+/// KT-2584: `pnpm pm install` is no longer one: pnpm 9 and 10 drop no `pm`
+/// and run it as a program.
 #[tokio::test]
 #[serial_test::serial]
 async fn round_15_package_manager_forms_are_never_the_levels() {
@@ -9018,6 +9019,8 @@ async fn round_15_package_manager_forms_are_never_the_levels() {
     for (command, args) in [
         // F1: pnpm drops a leading `pm`; anywhere else it is the fallback.
         ("pnpm", vec!["pm", "curl", "x"]),
+        // KT-2584: pnpm 9 and 10 run a leading `pm` as a program.
+        ("pnpm", vec!["pm", "install"]),
         ("pnpm", vec!["-C", "curl", "pm"]),
         // F1: `with current|<version>` runs a pnpm argv again.
         ("pnpm", vec!["with", "current", "curl", "x"]),
@@ -9068,7 +9071,6 @@ async fn round_15_package_manager_forms_are_never_the_levels() {
     }
     for (command, args) in [
         ("pnpm", vec!["--color", "always", "install"]),
-        ("pnpm", vec!["pm", "install"]),
         ("npm", vec!["install", "--save-dev", "x"]),
         ("npm", vec!["install", "-g", "x"]),
     ] {
