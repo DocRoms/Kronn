@@ -23,9 +23,8 @@ use crate::models::{
 };
 
 pub const QUICK_PROMPT: &str = "quick_prompt";
-pub use crate::db::workflow_run_pins::QUICK_API;
+pub use crate::db::workflow_run_pins::{QUICK_API, SKILL};
 pub const WORKFLOW: &str = "workflow";
-pub const SKILL: &str = "skill";
 pub const DIRECTIVE: &str = "directive";
 pub const PROFILE: &str = "profile";
 pub const RESOLUTION: &str = "resolution";
@@ -919,13 +918,18 @@ fn collect(
             }
             shadow_prompts.extend(shadow.quick_prompt_versions.keys());
         }
-        let prompt_ids = step
-            .quick_prompt_id
+        let own_prompts = step.quick_prompt_id.iter().chain(shadow_prompts);
+        let batch_prompts = step
+            .batch_quick_prompt_id
             .iter()
-            .chain(step.batch_quick_prompt_id.iter())
-            .chain(step.batch_chain_prompt_ids.iter())
-            .chain(shadow_prompts);
-        for id in prompt_ids {
+            .chain(step.batch_chain_prompt_ids.iter());
+        // The project a batch's items run in, chain prompts included: its
+        // Quick Prompt's own (#1153).
+        let mut items_project: Option<Option<String>> = None;
+        for (id, in_batch) in own_prompts
+            .map(|id| (id, false))
+            .chain(batch_prompts.map(|id| (id, true)))
+        {
             if !deps.prompts.contains_key(id) {
                 let Some(prompt) = crate::db::quick_prompts::get_quick_prompt(conn, id)? else {
                     continue;
@@ -940,7 +944,14 @@ fn collect(
                 prompt.profile_ids.clone(),
                 prompt.directive_ids.clone(),
             );
-            deps.bindings(project_id, &skills, &profiles, &directives);
+            let prompt_project = if in_batch {
+                items_project
+                    .get_or_insert_with(|| prompt.project_id.clone())
+                    .clone()
+            } else {
+                project_id.map(str::to_string)
+            };
+            deps.bindings(prompt_project.as_deref(), &skills, &profiles, &directives);
         }
         let collected = step
             .collect_api_data
@@ -1914,6 +1925,93 @@ mod tests {
             .unwrap()
             .expect("pB's repository skill is pinned");
         assert!(stored.contains("B-BODY"), "{stored}");
+    }
+
+    /// #1153 — a batch's items run in their Quick Prompt's own project: its
+    /// repository skill, and a chain prompt's, are pinned from there, and an
+    /// item reads that revision whatever the checkout holds since.
+    #[tokio::test]
+    async fn a_batch_prompt_of_another_project_pins_the_skills_its_items_load() {
+        let repo_q = repository_with_skill("PINNED-BODY");
+        let id = "repository:pQ:block-migration";
+        for in_chain in [false, true] {
+            let db = seeded().await;
+            let path_q = repo_q.path().display().to_string();
+            db.with_conn(move |conn| {
+                crate::db::projects::insert_project(conn, &test_project("pA", "/nonexistent/a"))?;
+                crate::db::projects::insert_project(conn, &test_project("pQ", &path_q))?;
+                crate::db::project_skill_references::upsert(
+                    conn,
+                    "pQ",
+                    "block-migration",
+                    ".agents/skills/block-migration/SKILL.md",
+                    "Block migration",
+                    "2026-10-09T00:00:00Z",
+                )?;
+                let mut batch = prompt("qp-batch", "item");
+                batch.project_id = Some("pQ".into());
+                let mut chain = prompt("qp-chain", "then");
+                if in_chain {
+                    chain.skill_ids = vec![id.into()];
+                } else {
+                    batch.skill_ids = vec![id.into()];
+                }
+                crate::db::quick_prompts::insert_quick_prompt(conn, &batch)?;
+                crate::db::quick_prompts::insert_quick_prompt(conn, &chain)?;
+                let mut parent = crate::db::workflows::get_workflow(conn, "parent")?.unwrap();
+                parent.project_id = Some("pA".into());
+                parent.steps = vec![WorkflowStep {
+                    name: "fan".into(),
+                    step_type: StepType::BatchQuickPrompt,
+                    batch_quick_prompt_id: Some("qp-batch".into()),
+                    batch_chain_prompt_ids: vec!["qp-chain".into()],
+                    ..WorkflowStep::default()
+                }];
+                crate::db::workflows::update_workflow(conn, &parent)?;
+                let run = crate::db::workflows::get_run(conn, "run-1")?.unwrap();
+                pin_or_load(conn, &parent, &run)?.map_err(anyhow::Error::msg)?;
+                let mut batch_run = self::run("batch-1", "parent");
+                batch_run.run_type = "batch".into();
+                batch_run.parent_run_id = Some("run-1".into());
+                crate::db::workflows::insert_run(conn, &batch_run)?;
+                inherit_for_batch(conn, "run-1", "batch-1")
+            })
+            .await
+            .unwrap();
+
+            let file = repo_q
+                .path()
+                .join(".agents/skills/block-migration/SKILL.md");
+            let committed = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, committed.replace("PINNED-BODY", "LATER-BODY")).unwrap();
+            let load = |project: &'static str, run: Option<&'static str>, wanted: &str| {
+                let (db, ids) = (&db, vec![wanted.to_string()]);
+                async move {
+                    crate::core::repository_skills::repository_skills_for_item(
+                        db,
+                        Some(project),
+                        run,
+                        &ids,
+                    )
+                    .await
+                }
+            };
+            let item = load("pQ", Some("batch-1"), id).await;
+            let live = load("pQ", None, id).await;
+            let elsewhere = load("pA", Some("batch-1"), id).await;
+            let unknown = load("pQ", Some("batch-1"), "repository:pQ:absent").await;
+            std::fs::write(&file, committed).unwrap();
+
+            assert_eq!(item.resolved.len(), 1, "{in_chain}: {:?}", item.notice());
+            assert!(item.resolved[0].content.contains("PINNED-BODY"));
+            assert_eq!(item.notice(), None);
+            assert!(live.resolved[0].content.contains("LATER-BODY"));
+            assert!(elsewhere.resolved.is_empty());
+            assert!(elsewhere.notice().unwrap().contains("another project"));
+            assert!(unknown.resolved.is_empty());
+            let notice = unknown.notice().unwrap();
+            assert!(notice.contains("`absent`") && notice.contains("did not record it"));
+        }
     }
 
     /// #1169 — a rollback never starts a sub-workflow: its child is pinned

@@ -144,6 +144,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflows: a batch of another project's Quick Prompt loads that project's
+  repository skills as they were on the default branch when the run started,
+  instead of reading the checkout (#1153).
 - Workflows: a sub-workflow step in the rollback chain is refused at save, as
   the run already refused it, and its child is no longer pinned (#1169).
 - Workflows: an enabled workflow, a Cron in particular, can be disabled from
