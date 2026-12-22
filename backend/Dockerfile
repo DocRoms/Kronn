@@ -177,7 +177,11 @@ RUN ARCH=$(dpkg --print-architecture) && \
 # Go binaries so the registry entry works in Docker without user-side installs.
 # The wrapper below points the Linux CLI at the host's read-only Fastly profile;
 # the API token never becomes a Docker env var or a Kronn config value.
-ARG FASTLY_CLI_VERSION=18.0.0
+# The CLI rewrites that profile at start when its `[cli] version` stamp differs,
+# and the mount is read-only: every call then fails. So the image's CLI must be
+# the host's version, held at 15.4.0 until the profile is decoupled (KT-2584).
+# fastly-mcp 0.1.11 is the last Go release; 2.x is a different npm package.
+ARG FASTLY_CLI_VERSION=15.4.0
 ARG FASTLY_MCP_VERSION=0.1.11
 RUN ARCH=$(dpkg --print-architecture) && \
     case "$ARCH" in \

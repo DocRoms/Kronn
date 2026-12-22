@@ -774,10 +774,13 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
                 // KT-1975 — `--isolated`: a temporary profile per server. The
                 // shared default one is held by any other server running, and a
                 // Chrome killed with its agent left it locked for the next one.
+                // KT-2584 — `--no-usage-statistics`: the server reports usage to
+                // Google by default; Kronn opts no one into a third party's data.
                 args: vec![
                     "-y".into(),
                     CHROME_DEVTOOLS_MCP_PACKAGE.into(),
                     "--isolated".into(),
+                    "--no-usage-statistics".into(),
                 ],
             },
             env_keys: vec![],
@@ -2786,11 +2789,18 @@ mod tests {
 
     // KT-1975 — a Chrome killed with its agent left the shared profile locked,
     // and two servers cannot share it: each server takes a profile of its own.
+    // KT-2584 — and without sending Google its usage statistics, which the
+    // server does by default.
     #[test]
     fn chrome_devtools_runs_the_pinned_server_on_a_profile_of_its_own() {
         assert_eq!(
             stdio_args("mcp-chrome-devtools"),
-            ["-y", CHROME_DEVTOOLS_MCP_PACKAGE, "--isolated"]
+            [
+                "-y",
+                CHROME_DEVTOOLS_MCP_PACKAGE,
+                "--isolated",
+                "--no-usage-statistics"
+            ]
         );
     }
 
