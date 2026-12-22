@@ -14,11 +14,11 @@ path = "../../src/federation.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["kronn-l0/test-support", "kronn-l1/test-support"]
+test-support = ["kronn-l0/test-support", "kronn-agents/test-support"]
 
 [dependencies]
 kronn-l0 = { path = "../l0", default-features = false }
-kronn-l1 = { path = "../l1", default-features = false }
+kronn-agents = { path = "../agents", default-features = false }
 anyhow = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
@@ -36,5 +36,5 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
-kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+kronn-agents = { path = "../agents", default-features = false, features = ["test-support"] }
 tempfile = { workspace = true }

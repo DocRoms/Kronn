@@ -18,15 +18,15 @@
     allow(dead_code, unused_imports)
 )]
 
-pub use kronn_l1::{
+pub use kronn_agents::{
     acp, agents, debug_without_secrets, delivery, http_transport, models, state, workflows,
 };
 pub mod api {
-    pub use kronn_l1::api::*;
+    pub use kronn_agents::api::*;
     pub mod ai_docs;
 }
 pub mod core {
-    pub use kronn_l1::core::*;
+    pub use kronn_agents::core::*;
     pub mod audit_baseline;
     pub mod audit_detectors;
     pub mod audit_ecosystems;
@@ -57,7 +57,7 @@ pub mod core {
     pub mod yaml_lite;
 }
 pub mod db {
-    pub use kronn_l1::db::*;
+    pub use kronn_agents::db::*;
     pub mod audit_cross;
     pub mod audit_run_cost;
 }
