@@ -803,7 +803,11 @@ export type AiFileNode = { path: string, name: string, is_dir: boolean, children
 
 export type AiSearchResult = { path: string, match_count: number, };
 
-export type AnswerDiscussionQuestionRequest = { selected_option_ids?: Array<string>, item_answers?: Array<DiscussionQuestionItemAnswer>, text?: string | null, idempotency_key: string, };
+export type AnswerDiscussionQuestionRequest = {
+/**
+ * The revision of the card the human saw; absent, the first one.
+ */
+revision?: number, selected_option_ids?: Array<string>, item_answers?: Array<DiscussionQuestionItemAnswer>, text?: string | null, idempotency_key: string, };
 
 /**
  * A plugin's access policy. Its presence switches the broker to strict mode:
@@ -3039,7 +3043,11 @@ downloadable: boolean, };
  * A remark on a question that is not a decision: it reaches the asker and
  * leaves the card waiting.
  */
-export type CommentDiscussionQuestionRequest = { idempotency_key: string, text: string, };
+export type CommentDiscussionQuestionRequest = {
+/**
+ * The revision of the card the human saw; absent, the first one.
+ */
+revision?: number, idempotency_key: string, text: string, };
 
 /**
  * One resolved policy, with where each half comes from.
@@ -3955,7 +3963,11 @@ export type DecideScopeRequest = {
  */
 access?: ScopeAccess | null, };
 
-export type DeclineDiscussionQuestionRequest = { idempotency_key: string,
+export type DeclineDiscussionQuestionRequest = {
+/**
+ * The revision of the card the human saw; absent, the first one.
+ */
+revision?: number, idempotency_key: string,
 /**
  * Why it is refused. Optional: a human owes no justification, but the
  * agent reads it, so an empty refusal still has to be actionable.
@@ -5114,7 +5126,15 @@ td_errors: string | null, options: Array<DiscussionQuestionOption>, items: Array
 /**
  * Set only when `state` is `cancelled`; such a card never has an answer.
  */
-cancellation: DiscussionQuestionCancellation | null, created_at: string, updated_at: string, };
+cancellation: DiscussionQuestionCancellation | null,
+/**
+ * Grows when the human reopens a withdrawn card; an answer names it.
+ */
+revision: number,
+/**
+ * Withdrawal, replacement, reopening, late answer: oldest first.
+ */
+history: Array<DiscussionQuestionEvent>, created_at: string, updated_at: string, };
 
 export type DiscussionQuestionAnswer = { selected_option_ids: Array<string>, item_answers: Array<DiscussionQuestionItemAnswer>, text: string | null, author_pseudo: string, answered_at: string, message_id: string, };
 
@@ -5129,6 +5149,33 @@ export type DiscussionQuestionCancellation = { author_pseudo: string, cancelled_
  * refused without a message (KT-1401). The refusal alone wakes nobody.
  */
 relayed_answers: boolean, };
+
+/**
+ * One entry of a card's history, besides its answer.
+ */
+export type DiscussionQuestionEvent = { kind: DiscussionQuestionEventKind,
+/**
+ * The revision of the card the event ended or, reopened, started.
+ */
+revision: number, actor: string, at: string,
+/**
+ * The message that took the card back, or that carries a late answer.
+ */
+message_id?: string,
+/**
+ * Why the card was withdrawn, or what a late answer said.
+ */
+text?: string,
+/**
+ * Where the decision was made, as its author names it.
+ */
+decision_ref?: string,
+/**
+ * The id and the key of the card that replaced this one.
+ */
+replaced_by?: string, replaced_by_key?: string, };
+
+export type DiscussionQuestionEventKind = "withdrawn" | "replaced" | "reopened" | "late_answer";
 
 export type DiscussionQuestionItem = { id: string, label: string, description: string | null, };
 
@@ -5147,7 +5194,7 @@ error_code?: string, error_params?: Record<string, string>, };
 
 export type DiscussionQuestionResumeState = "pending" | "launching" | "launched" | "failed";
 
-export type DiscussionQuestionState = "pending" | "answered" | "declined" | "cancelled";
+export type DiscussionQuestionState = "pending" | "answered" | "declined" | "cancelled" | "withdrawn" | "replaced";
 
 export type DiscussionQuestionWorkflowStep = { active: boolean, run_id: string, workflow_id: string, workflow_name: string, step_key: string, step_name: string,
 /**
@@ -10533,6 +10580,12 @@ unanchored_docs: Array<string>, };
 export type RemoteRepo = { name: string, full_name: string, clone_url: string, ssh_url: string, description: string | null, language: string | null, stargazers_count: number, updated_at: string, source: string, already_cloned: boolean, };
 
 export type RemovePlanningBlockerRequest = { actor?: PlanningActor, };
+
+export type ReopenDiscussionQuestionRequest = {
+/**
+ * The revision of the card the human saw withdrawn.
+ */
+revision: number, };
 
 export type ReplacedFile = { path: string,
 /**

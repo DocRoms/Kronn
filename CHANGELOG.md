@@ -80,6 +80,10 @@ Release notes for 0.9.3 and earlier are available in the
   a routed HTTP error or a jump can leave a step without the data it reads.
   The warning names the route and variable and suggests a fallback such as
   `?? "null"`. Saving still works (KT-2636).
+- Rooms: an agent takes back its own decision card when the decision was made
+  elsewhere, or replaces it with a corrected one. The old card says why or links
+  the new one, can no longer be answered, and never counts as an answer. You can
+  reopen a withdrawn card (KT-2588, KT-2568).
 
 ### Changed
 

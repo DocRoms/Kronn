@@ -2,7 +2,7 @@
 // The page says which conditions hold; the order lives in THREAD_NOTICES.
 import { GitBranch, MessageSquare, Play } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { AgentReadiness, AgentType, Discussion } from '../types/generated';
+import type { AgentReadiness, AgentType, Discussion, DiscussionQuestion } from '../types/generated';
 import { useT } from '../lib/I18nContext';
 import { discussions as discussionsApi } from '../lib/api';
 import {
@@ -214,7 +214,7 @@ function useDeclineAll(discussionId: string | null, pendingCount: number) {
   useEffect(() => { setError(''); }, [discussionId]);
   useEffect(() => { if (pendingCount === 0) setError(''); }, [pendingCount]);
 
-  const run = async (pending: readonly { id: string }[]) => {
+  const run = async (pending: readonly Pick<DiscussionQuestion, 'id' | 'revision'>[]) => {
     if (!discussionId || inFlight.current || pending.length === 0) return;
     inFlight.current = true;
     try {
@@ -232,6 +232,7 @@ function useDeclineAll(discussionId: string | null, pendingCount: number) {
       for (const question of pending) {
         try {
           const updated = await discussionsApi.declineQuestion(discussionId, question.id, {
+            revision: question.revision,
             reason: null,
             idempotency_key: crypto.randomUUID(),
           });

@@ -989,6 +989,7 @@ mod tests {
             discussion,
             &question.id,
             &crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: selected,
                 item_answers: vec![],
                 text,

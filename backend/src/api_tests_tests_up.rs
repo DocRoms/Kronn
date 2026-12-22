@@ -676,6 +676,73 @@ async fn question_cancel_http_a_refusal_with_a_message_still_reaches_the_agent()
         .unwrap();
 }
 
+/// KT-2588 — only a human reopens a withdrawn card: the route wants the
+/// operator token and is on no bridge token's list. A card that is not
+/// withdrawn answers 409, an unknown one 404.
+#[tokio::test]
+async fn card_withdrawal_reopen_http_is_human_only() {
+    let reopen = |id: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/discussions/room/questions/{id}/reopen"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"revision":1}"#))
+            .unwrap()
+    };
+    let locked = test_state_with_token("card-reopen-token");
+    assert_eq!(
+        send(locked, true, reopen("q")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(crate::core::bridge_token::route_for(
+        "POST",
+        "/api/discussions/{id}/questions/{question_id}/reopen"
+    )
+    .is_none());
+
+    let state = test_state();
+    insert_test_discussion(&state, "room", "Arbitration").await;
+    let post = |id: &'static str, body: &'static str| {
+        let db = state.db.clone();
+        async move {
+            db.with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO messages
+                         (id, discussion_id, role, content, agent_type, timestamp, sort_order)
+                     SELECT ?1, 'room', 'Agent', 'x', 'Codex', 'now', 100 + COUNT(*)
+                       FROM messages",
+                    [id],
+                )?;
+                let refused = crate::db::discussion_questions::ingest_message_questions(
+                    conn,
+                    "room",
+                    id,
+                    &format!("```kronn-question\n{body}\n```"),
+                )?;
+                assert!(refused.is_empty(), "{refused:?}");
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+    };
+    post("m", r#"{"version":1,"key":"a","question":"Which one?"}"#).await;
+    let id = "question:m:0";
+    let (status, _) = send(state.clone(), false, reopen(id)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = send(state.clone(), false, reopen("unknown")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    post(
+        "w",
+        r#"{"version":1,"withdraw":"a","reason":"settled","decision_ref":"CLI"}"#,
+    )
+    .await;
+    let (status, body) = send(state, false, reopen(id)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["state"], "pending");
+    assert_eq!(body["data"]["revision"], 2);
+}
+
 /// Only a human refuses: the route needs the instance's authentication and no
 /// agent bridge token reaches it. The former `/cancel` door is gone.
 #[tokio::test]

@@ -18,7 +18,7 @@ fn add_connection(conn: &Connection, id: &str) {
     conn.execute("INSERT INTO external_api_connections (id,display_name,mention_alias,credential_slug,origin_preset) VALUES (?1,?1,?1,?1,'other')", [id]).unwrap();
 }
 
-fn message(id: &str, content: String) -> DiscussionMessage {
+pub(super) fn message(id: &str, content: String) -> DiscussionMessage {
     DiscussionMessage {
         id: id.into(),
         role: MessageRole::Agent,
@@ -219,6 +219,7 @@ pub(crate) fn seed_step_cards(conn: &Connection, values: &[serde_json::Value]) -
 
 pub(super) fn request() -> AnswerDiscussionQuestionRequest {
     AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec!["retry".into()],
         item_answers: vec![],
         text: None,
@@ -327,6 +328,7 @@ fn audit_card_answers_update_td_files_and_record_accepted_decisions() {
     );
 
     let single = AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec!["accept_decision".into()],
         item_answers: vec![],
         text: Some("The operational trade-off is intentional.".into()),
@@ -350,6 +352,7 @@ fn audit_card_answers_update_td_files_and_record_accepted_decisions() {
     );
 
     let batch = AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec![],
         item_answers: vec![
             DiscussionQuestionItemAnswer {
@@ -442,6 +445,7 @@ fn insert_audit_card(conn: &Connection, id: &str, key: &str, td_ids: &[&str]) {
 
 fn batch_answer(items: &[(&str, &str)], key: &str) -> AnswerDiscussionQuestionRequest {
     AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec![],
         item_answers: items
             .iter()
@@ -485,6 +489,7 @@ fn single_card_resolves_a_history_only_sheet_and_an_index_only_td() {
     insert_audit_card(&conn, "single-legacy", "k-legacy", &["TD-20261016-legacy"]);
 
     let request = |key: &str| AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec!["confirm".into()],
         item_answers: vec![],
         text: None,
@@ -883,6 +888,7 @@ fn a_card_where_no_td_can_be_recorded_stays_pending_and_names_each_td() {
     // A single card names its TD too.
     insert_audit_card(&conn, "single-ghost", "k-ghost", &["TD-20261016-ghost-c"]);
     let single = AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec!["confirm".into()],
         item_answers: vec![],
         text: None,
@@ -946,6 +952,7 @@ fn first_card_in_replacement_validation_relinks_archived_run_and_updates_td() {
         "d-resumed",
         "question:audit-resumed:0",
         &AnswerDiscussionQuestionRequest {
+            revision: None,
             selected_option_ids: vec!["confirm".into()],
             item_answers: vec![],
             text: None,
@@ -1249,6 +1256,7 @@ fn free_text_replies_to_exact_cli_even_when_it_is_offline() {
     conn.execute("INSERT INTO discussion_sessions (id,disc_id,agent_type,session_id,role,status,joined_at) VALUES (41,'d','Codex','cli-test','peer','left','now')", []).unwrap();
     crate::db::discussions::set_message_cli_author(&conn, "m", 41).unwrap();
     let request = AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec![],
         item_answers: vec![],
         text: Some("  Une troisième réponse 中文  ".into()),
@@ -1284,6 +1292,7 @@ fn invalid_cross_room_or_empty_answers_do_not_resolve_the_question() {
         vec!["retry", "retry"],
     ] {
         let request = AnswerDiscussionQuestionRequest {
+            revision: None,
             selected_option_ids: selected.into_iter().map(str::to_string).collect(),
             item_answers: vec![],
             text: Some("  ".into()),
@@ -1406,6 +1415,7 @@ fn an_unclosed_context_block_swallows_the_rest() {
 
 pub(super) fn decline_request() -> DeclineDiscussionQuestionRequest {
     DeclineDiscussionQuestionRequest {
+        revision: None,
         idempotency_key: "decline-1".into(),
         reason: Some("La question n'a plus d'objet.".into()),
     }
@@ -1465,6 +1475,7 @@ fn declining_replays_on_the_same_key_and_refuses_to_overwrite_a_decision() {
     );
     // A different key on an already-refused question IS a conflict.
     let other = DeclineDiscussionQuestionRequest {
+        revision: None,
         idempotency_key: "decline-2".into(),
         reason: Some("Autre raison.".into()),
     };
@@ -1513,6 +1524,7 @@ fn a_comment_reaches_the_asker_and_leaves_the_question_waiting() {
     let conn = database();
     insert(&conn, "m", payload());
     let remark = CommentDiscussionQuestionRequest {
+        revision: None,
         idempotency_key: "comment-1".into(),
         text: "Quel est le problème de ce ticket ?".into(),
     };
@@ -1561,6 +1573,7 @@ fn a_comment_reaches_the_asker_and_leaves_the_question_waiting() {
     assert_eq!(decided.state, DiscussionQuestionState::Answered);
     // Once decided, a comment is refused rather than reopening it.
     let late = CommentDiscussionQuestionRequest {
+        revision: None,
         idempotency_key: "comment-2".into(),
         text: "trop tard".into(),
     };
@@ -1621,6 +1634,7 @@ fn a_reply_to_a_finished_step_waits_but_a_comment_wakes_the_room_agent() {
 
     let commented = finished_step_question(payload());
     let remark = CommentDiscussionQuestionRequest {
+        revision: None,
         idempotency_key: "finished-comment".into(),
         text: "Pouvez-vous préciser ?".into(),
     };
@@ -1767,6 +1781,7 @@ fn answer_with(conn: &Connection, index: usize, option: &str) {
         "d",
         &format!("question:step-question:{index}"),
         &AnswerDiscussionQuestionRequest {
+            revision: None,
             selected_option_ids: vec![option.into()],
             item_answers: vec![],
             text: None,
@@ -2060,6 +2075,7 @@ fn a_key_asked_again_after_its_answer_opens_a_new_round() {
     let conn = database();
     insert(&conn, "m1", payload());
     let question_back = AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec![],
         item_answers: vec![],
         text: Some("Que coûte chaque option ?".into()),
@@ -2089,6 +2105,7 @@ fn a_key_asked_again_after_its_answer_opens_a_new_round() {
 
     // The new round is answered like any card, and the next one follows it.
     let second = AnswerDiscussionQuestionRequest {
+        revision: None,
         idempotency_key: "answer-2".into(),
         ..request()
     };
@@ -2124,6 +2141,7 @@ fn a_key_asked_again_after_a_refusal_opens_a_new_round() {
     assert_eq!(listed.questions[1].source_message_id, "m2");
     assert_eq!(listed.questions[1].state, DiscussionQuestionState::Pending);
     let again = DeclineDiscussionQuestionRequest {
+        revision: None,
         idempotency_key: "decline-2".into(),
         reason: Some("Not this round either.".into()),
     };
@@ -2352,6 +2370,7 @@ fn a_later_round_of_a_ceiling_key_never_moves_the_budget() {
     let (key, card) = ceiling_card(&conn);
     insert(&conn, "m1", card.clone());
     let prose = AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec![],
         item_answers: vec![],
         text: Some("Pourquoi autant d'appels ?".into()),
@@ -2362,6 +2381,7 @@ fn a_later_round_of_a_ceiling_key_never_moves_the_budget() {
 
     force_round(&conn, "m2", &key, 2, &card);
     let grant = AnswerDiscussionQuestionRequest {
+        revision: None,
         selected_option_ids: vec![ceilings::OPTION_GRANT.into()],
         text: None,
         idempotency_key: "answer-2".into(),

@@ -566,6 +566,7 @@ async fn a_key_asked_again_reads_back_as_its_latest_round() {
                 .id
                 .clone();
             let request = crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: vec!["a".into()],
                 item_answers: vec![],
                 text: None,

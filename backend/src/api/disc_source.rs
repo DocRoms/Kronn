@@ -1081,6 +1081,14 @@ pub async fn disc_append(
         appended += 1;
     }
 
+    // KT-2588 — a card its author took back held a review: propose it now.
+    if inserted_msgs
+        .iter()
+        .any(|m| crate::db::discussion_questions::may_take_back(&m.content))
+    {
+        crate::api::discussion_questions::release_held_reviews_in_room(&state, &req.disc_id).await;
+    }
+
     // Federate to peers via the shared helper (carries role + agent_type so an
     // agent reply lands as Agent, not User). F3: ONLY for a single-message
     // append — the live agent-turn case. Bulk transcript imports

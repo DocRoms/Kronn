@@ -119,10 +119,45 @@ sibling card's recap reads « refusée sans message par un humain ». Migration
 `[src: file: backend/src/api/discussion_questions.rs:463-541#silent]`
 `[src: file: backend/src/db/sql/302_discussion_question_cancelled.sql:1-20#cancelled]`
 
+**An author takes its own card back** (KT-2588, KT-2568). Two ways, both a
+`kronn-question` fence in one of its messages, so no tool and no agent route
+exist for it:
+
+| Case | Fence | State of the old card |
+|---|---|---|
+| The decision was made elsewhere | `{"version":1,"withdraw":"key","reason":"…","decision_ref":"…"}` | `withdrawn` |
+| A corrected card takes over | the new card, with `"replaces":"old-key"` | `replaced` |
+
+- Only the exact author: the same CLI session, or the same native agent on the
+  same connection. An import, a contact's message and another session of the same
+  provider are refused, with the reason in `invalid_cards`.
+- Never a card whose answer Kronn applies: ceiling, dispute, briefing, audit TD,
+  elevation, MCP access, or any card Kronn posted.
+- Neither state is an answer. Nothing is granted, applied, resumed or launched.
+  The card leaves the pending lists, and a review it held is proposed.
+- One transition wins. Withdrawal, replacement, answer and refusal each write on
+  `state='pending'` and the current `revision`; the loser changes nothing. A
+  replacement that cannot be recorded leaves the old card as it was.
+- Only the human reopens a withdrawn card
+  (`POST /api/discussions/{id}/questions/{question_id}/reopen`, `{revision}`, on
+  no bridge-token list). Its `revision` grows, so a click sent before the
+  withdrawal answers 409. A replaced card, or one whose key was asked again, does
+  not reopen.
+- An answer that reaches a replaced card is kept in its history and told to its
+  author with the names of both cards; it decides nothing.
+- `history` lists these events (`withdrawn`, `replaced`, `reopened`,
+  `late_answer`) with their author and time. Migration 333 added the states, the
+  revision and the history.
+
+`[src: file: backend/src/db/discussion_questions/withdrawal.rs#own_pending]`
+`[src: file: backend/src/api/discussion_questions.rs#reopen]`
+`[src: file: backend/src/db/sql/333_discussion_question_withdrawal.sql#revision]`
+
 API contract: `GET /api/discussions/{id}/questions` returns
 `{questions, pending_count}` including answered history;
 `POST /api/discussions/{id}/questions/{question_id}/answer` accepts
-`{selected_option_ids, text?, idempotency_key}` and returns the updated question;
+`{selected_option_ids, text?, revision?, idempotency_key}` and returns the updated
+question (an absent `revision` means the first one, here and below);
 `POST /api/discussions/{id}/questions/{question_id}/decline` settles it as
 declined. Answering and declining share one resolution path
 (`publish_human_resolution`), so a declined card produces the same receipt,

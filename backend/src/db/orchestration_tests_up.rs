@@ -186,6 +186,7 @@ fn question_cancel_a_blank_refusal_of_an_elevation_card_grants_nothing() {
         DISC,
         &question_id,
         &crate::db::discussion_questions::DeclineDiscussionQuestionRequest {
+            revision: None,
             idempotency_key: "blank".into(),
             reason: None,
         },
@@ -262,6 +263,7 @@ fn answer_elevation(conn: &Connection, question_id: &str, choice: &str) -> Optio
         DISC,
         question_id,
         &crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+            revision: None,
             selected_option_ids: vec![choice.into()],
             item_answers: vec![],
             text: None,

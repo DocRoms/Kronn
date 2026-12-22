@@ -40418,6 +40418,7 @@ async fn answer_card(
         crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: vec!["yes".into()],
                 item_answers: vec![],
                 text: None,
@@ -40473,6 +40474,7 @@ async fn decline_card_with(
         axum::extract::Path((room.to_string(), id)),
         axum::Json(
             crate::db::discussion_questions::DeclineDiscussionQuestionRequest {
+                revision: None,
                 idempotency_key: format!("kt2022-decline-{key}"),
                 reason: reason.map(str::to_string),
             },
@@ -43929,6 +43931,7 @@ async fn a_repeated_environment_refusal_waits_for_one_card_then_lands_on_its_rel
             &room,
             &question,
             &crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: vec![crate::db::orchestration::ENVIRONMENT_RELAUNCH.into()],
                 item_answers: vec![],
                 text: None,
@@ -43972,6 +43975,7 @@ async fn kt1485_answer(
             &room,
             &question,
             &crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: vec![choice.clone()],
                 item_answers: vec![],
                 text: None,

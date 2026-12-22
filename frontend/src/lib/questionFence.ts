@@ -11,6 +11,17 @@
 // card can name the problem. It never decides whether a question is valid —
 // the durable row does that — it only explains an absence.
 
+/** KT-2588 — the key of the card this fence takes back, when it asks nothing. */
+export function withdrawnKey(source: string | undefined): string | null {
+  try {
+    const spec: unknown = JSON.parse(source ?? '');
+    if (typeof spec !== 'object' || spec === null || !('withdraw' in spec)) return null;
+    return typeof spec.withdraw === 'string' ? spec.withdraw : '';
+  } catch {
+    return null;
+  }
+}
+
 /** The first thing wrong with the fence, as a translation key. */
 export interface FenceProblem {
   key: string;
@@ -20,7 +31,7 @@ export interface FenceProblem {
 /// `deny_unknown_fields`: anything else and the whole fence is refused.
 const SPEC_FIELDS = new Set([
   'version', 'key', 'question', 'context',
-  'options', 'items', 'multiple', 'recommended_option_ids', 'task_ref', 'resume',
+  'options', 'items', 'multiple', 'recommended_option_ids', 'task_ref', 'resume', 'replaces',
 ]);
 const OPTION_FIELDS = new Set(['id', 'label', 'description']);
 const RESUME_FIELDS = new Set(['workflow_id', 'variables']);

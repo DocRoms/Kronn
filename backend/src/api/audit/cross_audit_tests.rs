@@ -858,6 +858,7 @@ async fn answer_card(d: &Disputed, option: &str) -> axum::http::StatusCode {
         crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: vec![option.to_string()],
                 item_answers: vec![],
                 text: None,
@@ -967,6 +968,7 @@ async fn a_dispute_waits_for_a_running_audit_and_a_wrong_option_changes_nothing(
         crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: vec![],
                 item_answers: vec![],
                 text: Some("not sure".into()),
@@ -1010,6 +1012,7 @@ async fn a_dispute_card_refuses_with_docs_busy_and_writes_nothing_while_the_leas
         crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: vec!["dismiss".to_string()],
                 item_answers: vec![],
                 text: None,
@@ -1024,6 +1027,7 @@ async fn a_dispute_card_refuses_with_docs_busy_and_writes_nothing_while_the_leas
         axum::extract::Path((d.disc_id.clone(), d.question_id.clone())),
         axum::Json(
             crate::db::discussion_questions::DeclineDiscussionQuestionRequest {
+                revision: None,
                 idempotency_key: "decline-busy".into(),
                 reason: Some("Hors sujet.".into()),
             },
@@ -1081,6 +1085,7 @@ async fn question_cancel_a_blank_refusal_of_a_dispute_records_no_decision() {
         axum::extract::Path((d.disc_id.clone(), d.question_id.clone())),
         axum::Json(
             crate::db::discussion_questions::DeclineDiscussionQuestionRequest {
+                revision: None,
                 idempotency_key: "blank".into(),
                 reason: Some("  ".into()),
             },
@@ -1110,6 +1115,7 @@ async fn declining_a_dispute_keeps_the_finding_and_ends_the_pending_label() {
         axum::extract::Path((d.disc_id.clone(), d.question_id.clone())),
         axum::Json(
             crate::db::discussion_questions::DeclineDiscussionQuestionRequest {
+                revision: None,
                 idempotency_key: "decline".into(),
                 reason: Some("Je ne tranche pas.".into()),
             },
@@ -1272,6 +1278,7 @@ async fn a_dispute_card_asked_again_is_refused_and_a_later_round_never_moves_the
         crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+                revision: None,
                 selected_option_ids: vec!["dismiss".to_string()],
                 item_answers: vec![],
                 text: None,
@@ -1286,6 +1293,7 @@ async fn a_dispute_card_asked_again_is_refused_and_a_later_round_never_moves_the
         axum::extract::Path((d.disc_id.clone(), later[1].clone())),
         axum::Json(
             crate::db::discussion_questions::DeclineDiscussionQuestionRequest {
+                revision: None,
                 idempotency_key: "decline-later".into(),
                 reason: None,
             },
