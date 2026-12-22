@@ -144,10 +144,10 @@ pub fn required_programs(definition: &McpDefinition) -> Vec<String> {
 
 /// KT-1975 — the Playwright server the catalogue runs. A bump is deliberate: it
 /// changes the browser build the server expects, which the image installs too.
-pub const PLAYWRIGHT_MCP_PACKAGE: &str = "@playwright/mcp@0.0.86";
+pub const PLAYWRIGHT_MCP_PACKAGE: &str = "@playwright/mcp@0.0.88";
 
 /// KT-1975 — the Chrome DevTools server the catalogue runs.
-pub const CHROME_DEVTOOLS_MCP_PACKAGE: &str = "chrome-devtools-mcp@1.13.0";
+pub const CHROME_DEVTOOLS_MCP_PACKAGE: &str = "chrome-devtools-mcp@1.17.0";
 
 /// Return the built-in MCP registry — official servers only
 pub fn builtin_registry() -> Vec<McpDefinition> {
@@ -803,11 +803,14 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
                 // `npx playwright install chromium` had downloaded the bundled
                 // browser (disc f30e340d). Bundled Chromium is what `playwright
                 // install` provides, so anyone with it can now drive a browser.
+                // KT-2597 — `--isolated`: the profile stays in memory, as with
+                // Chrome DevTools, so no session outlives its server on disk.
                 args: vec![
                     "-y".into(),
                     PLAYWRIGHT_MCP_PACKAGE.into(),
                     "--browser".into(),
                     "chromium".into(),
+                    "--isolated".into(),
                 ],
             },
             env_keys: vec![],
@@ -2791,6 +2794,22 @@ mod tests {
         );
     }
 
+    // KT-2597 — the Playwright server keeps its profile in memory too: no
+    // cookie or login of one session is left on disk for the next one.
+    #[test]
+    fn playwright_runs_the_pinned_server_on_a_profile_of_its_own() {
+        assert_eq!(
+            stdio_args("mcp-playwright"),
+            [
+                "-y",
+                PLAYWRIGHT_MCP_PACKAGE,
+                "--browser",
+                "chromium",
+                "--isolated"
+            ]
+        );
+    }
+
     // KT-1975 — the image installs the browser build of the server the catalogue
     // runs, and the help names that same version: the server's own hint names
     // the unpinned package, whose build may differ.
@@ -2807,7 +2826,11 @@ mod tests {
         );
         assert!(dockerfile
             .contains("npx -y \"@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}\" install-browser"));
-        assert!(!dockerfile.contains("@playwright/mcp@latest"));
+        // KT-2597 — the system libraries come from the `playwright` that same
+        // server depends on, not from whichever release is current.
+        assert!(dockerfile.contains(
+            "npx -y -p \"@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}\" playwright install-deps chromium"
+        ));
         let help = builtin_registry()
             .into_iter()
             .find(|definition| definition.id == "mcp-playwright")
@@ -2816,6 +2839,35 @@ mod tests {
         assert!(
             help.contains(&format!("npx -y {PLAYWRIGHT_MCP_PACKAGE} install-browser")),
             "{help}"
+        );
+    }
+
+    // KT-2597 — every tool the image installs is a version chosen here: a
+    // floating tag would change the image between two builds of one commit.
+    #[test]
+    fn the_image_installs_no_floating_version() {
+        let dockerfile = include_str!("../../Dockerfile");
+        for floating in ["@latest", "/releases/latest/"] {
+            assert!(
+                !dockerfile.contains(floating),
+                "backend/Dockerfile uses {floating}"
+            );
+        }
+    }
+
+    // KT-2597 — the browser tree is read by the runtime user, never writable by
+    // it: Playwright writes there only to install, which the image build does.
+    #[test]
+    fn the_image_browser_tree_is_not_writable_by_others() {
+        let dockerfile = include_str!("../../Dockerfile");
+        let grants: Vec<&str> = dockerfile
+            .lines()
+            .filter(|line| line.contains("/ms-playwright") && line.contains("chmod"))
+            .collect();
+        assert_eq!(
+            grants,
+            ["    && chmod -R u+rwX,go+rX,go-w /ms-playwright \\"],
+            "the only mode set on /ms-playwright removes group and other write"
         );
     }
 

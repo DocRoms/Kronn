@@ -55,6 +55,30 @@ fn gain_reports_savings_against_a_command_count() {
     assert_eq!(metrics.len(), 2);
 }
 
+// KT-2584 — verbatim `rtk gain` of rtk-oss 1.4.0 (the image's edition), five
+// commands recorded in a scratch HOME. 1.x leaves oversized outputs out of the
+// rate: read against its own figures, never against the 0.42 fixture above.
+const GAIN_1_4: &str = "RTK Token Savings (Global Scope)
+════════════════════════════════════════════════════════════
+
+Total commands:    5
+Input tokens:      789
+Output tokens:     425
+Tokens saved:      364 (46.1%)
+Total exec time:   352ms (avg 70ms)
+Efficiency meter: ███████████░░░░░░░░░░░░░ 46.1%
+";
+
+#[test]
+fn gain_of_rtk_1_4_reads_the_same_totals() {
+    let state = classify(RtkSource::Gain, GAIN_1_4, "", true);
+    let SourceState::Ready { summary, metrics } = state else {
+        panic!("gain was not readable: {state:?}");
+    };
+    assert_eq!(summary, "364 (46.1%) saved over 5 commands");
+    assert_eq!(metrics[0].value, "5");
+}
+
 #[test]
 fn session_reports_adoption_and_how_many_sessions_it_covers() {
     // A percentage with no denominator is not usable: 37% of two sessions and 37%

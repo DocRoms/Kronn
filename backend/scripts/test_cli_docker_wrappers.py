@@ -56,7 +56,7 @@ def pull_request_types(workflow: str) -> list[str]:
 class AzureDockerWrapperTests(unittest.TestCase):
     def test_image_pins_azure_cli_and_wraps_the_real_binary(self):
         dockerfile = DOCKERFILE.read_text()
-        self.assertIn("ARG AZURE_CLI_VERSION=2.88.0", dockerfile)
+        self.assertIn("ARG AZURE_CLI_VERSION=2.94.1", dockerfile)
         self.assertIn("azure-cli=${AZURE_CLI_VERSION}-1~bookworm", dockerfile)
         self.assertIn("/usr/bin/az-real", dockerfile)
         self.assertIn("azure-docker-wrapper.sh /usr/bin/az", dockerfile)
