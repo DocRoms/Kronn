@@ -421,8 +421,8 @@ knows; reports, screenshots and other files a step writes are not.
 
 ### A cut Exec stdout (KT-1570)
 
-An Exec stdout past its limit (100 KB, 2 MiB when a `PublishPageData` write
-reads the step) is cut, and the cut text ends with an explicit marker, so a
+An Exec stdout past its limit (100 KB, 512 KB when an Agent's prompt or its
+Quick Prompt reads the step, 2 MiB when a `PublishPageData` write does) is cut, and the cut text ends with an explicit marker, so a
 template that interpolates `{{steps.<exec>.data.stdout}}` never hands an agent
 amputated context silently:
 `[TRUNCATED: kept 100 KB of 151 KB — full output: <path>]`. The scrubbed stdout
