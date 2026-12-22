@@ -78,6 +78,18 @@ Release notes for 0.9.3 and earlier are available in the
 - HTTP agents: a request that ends without an answer says what ended it
   (reset, server close, Kronn's own timeout) instead of « unreachable », and is
   no longer retried after Kronn's timeout or 30 s of waiting (KT-2462).
+- Requirements: building Kronn from source takes Node 24, or 26 and later
+  (CI and the images run 26), and pnpm 12; document exports from source take
+  Python 3.11 or later, and an older one is refused with the command to run
+  before anything is installed (KT-2584, KT-2604).
+- Browser plugins: Playwright MCP 0.0.88, on a profile kept in memory, and
+  Chrome DevTools MCP 1.17.0, without usage statistics (KT-2584).
+- Docker image: RTK 1.4.0, in its Apache-2.0 edition, and the latest version
+  of each other tool, except glab, held at 1.130.0 (KT-2607), and the Fastly
+  CLI and MCP, held at 15.4.0 and 0.1.11 (KT-2608).
+- Approvals: `npm` and `pnpm` lines are read as every supported version (npm
+  10 to 12, pnpm 9 to 12) reads them. When versions differ, the strictest
+  reading counts, so a few more lines wait for a human (KT-2584).
 
 ### Fixed
 
@@ -130,6 +142,15 @@ Release notes for 0.9.3 and earlier are available in the
   phone, the « project not audited » notice folds to one line and a folded
   thread card's summary gets a second line (KT-2501, KT-2520); every text of
   the orchestrator bubble reads at 4.5:1 in every theme (KT-2502).
+- RTK: activating or removing it for Codex or Gemini touches only what RTK
+  wrote. Your `GEMINI.md`, your hooks and the options you set on RTK's own are
+  kept, a linked settings file stays a link, and after a failure Kronn tries to
+  put every file back with its mode. What Kronn 0.15.4 activated is recognised (KT-2612). Without a usable
+  home folder, the activation says so and writes nothing (KT-2623).
+- Docker image: the npm plugin servers start on Linux and WSL hosts too; `npx`
+  stopped on a missing folder (KT-2610).
+- Mermaid: a diagram open in full screen follows the latest render and the
+  theme (KT-2605).
 
 ### Internal
 
@@ -144,6 +165,10 @@ Release notes for 0.9.3 and earlier are available in the
   the real popup-attachment spec (KT-2562). The sixty-project room test no
   longer depends on the length of TMPDIR (KT-2460). The testing guide says how
   tests stay away from the host's MCP configuration.
+- Dependencies: every Rust crate, npm and Python package, image and CI action
+  brought to its latest version, majors included, except those the pull request
+  lists with their reason (KT-2584). `cargo deny` checks both Rust graphs, and
+  the desktop crate's tests run on every tested pull request (KT-2611).
 
 ## [0.15.4] - 2026-12-20
 
