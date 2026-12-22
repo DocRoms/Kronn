@@ -1,0 +1,64 @@
+# cargo-deny for the desktop crate: run `cargo deny check` in desktop/src-tauri.
+# It embeds the backend, whose own deny.toml (backend/) holds the same rules.
+# Every exception says why it is there; review them at each dependency lot.
+
+[graph]
+# The platforms Kronn ships on, so platform-only crates are checked too.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+all-features = false
+
+[advisories]
+# A vulnerability always fails. Unmaintained, unsound and yanked crates fail
+# too, anywhere in the graph, unless listed below.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no successor release; Kronn's timestamps and schedules use it everywhere, a migration is its own ticket" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained, as chrono: the cron timezones need it until that migration" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is unmaintained, pulled by serde_yaml 0.9.34 (deprecated, last release); replacing the YAML parser is its own ticket" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, pulled by lopdf 0.42 through pdf-extract 0.12.1, the latest release" },
+]
+
+[licenses]
+# The licenses of the crates in the graph (`cargo deny list`), all permissive
+# or weak copyleft compatible with Kronn's AGPL-3.0-only.
+allow = [
+    "Apache-2.0",
+    # target-lexicon (via cfg-expr, a build dependency of the GTK bindings).
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+[licenses.private]
+# Kronn's own crates (AGPL-3.0-only) are not published.
+ignore = true
+
+[bans]
+# Duplicate versions come from upstream crates on different majors: reported,
+# not fatal.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

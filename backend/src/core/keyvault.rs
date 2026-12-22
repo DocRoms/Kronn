@@ -91,7 +91,26 @@ pub trait KeyVault: Send + Sync {
     fn store(&self, secret: &str) -> Result<()>;
 }
 
-/// OS keychain backend via the `keyring` crate.
+/// The platform's native store, set once as keyring-core's default store.
+/// Elsewhere than macOS and Windows there is none: every entry is refused.
+static NATIVE_STORE: std::sync::LazyLock<std::result::Result<(), String>> =
+    std::sync::LazyLock::new(set_native_store);
+
+fn set_native_store() -> std::result::Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let store = apple_native_keyring_store::keychain::Store::new().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    let store = windows_native_keyring_store::Store::new().map_err(|e| e.to_string())?;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        keyring_core::set_default_store(store);
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    Err(keyring_core::Error::NoDefaultStore.to_string())
+}
+
+/// OS keychain backend via `keyring-core` and the platform's native store.
 pub struct OsKeychain {
     service: String,
     account: String,
@@ -104,8 +123,11 @@ impl OsKeychain {
             account: KEYCHAIN_ACCOUNT.into(),
         }
     }
-    fn entry(&self) -> Result<keyring::Entry> {
-        keyring::Entry::new(&self.service, &self.account)
+    fn entry(&self) -> Result<keyring_core::Entry> {
+        if let Err(e) = NATIVE_STORE.as_ref() {
+            anyhow::bail!("no OS keychain: {e}");
+        }
+        keyring_core::Entry::new(&self.service, &self.account)
             .with_context(|| format!("open keychain entry {}/{}", self.service, self.account))
     }
 }
@@ -130,14 +152,19 @@ impl KeyVault for OsKeychain {
 }
 
 /// Map a keychain read to the vault contract: only a missing item is "empty".
-fn keychain_read_result(read: keyring::Result<String>) -> Result<Option<String>> {
+fn keychain_read_result(read: keyring_core::Result<String>) -> Result<Option<String>> {
     match read {
         Ok(s) if !s.trim().is_empty() => Ok(Some(s.trim().to_string())),
-        Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
-        Err(keyring::Error::NoStorageAccess(e)) => Err(VaultError::Denied(e.to_string()).into()),
-        Err(e @ (keyring::Error::BadEncoding(_) | keyring::Error::Ambiguous(_))) => {
-            Err(VaultError::Corrupted(e.to_string()).into())
+        Ok(_) | Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(keyring_core::Error::NoStorageAccess(e)) => {
+            Err(VaultError::Denied(e.to_string()).into())
         }
+        Err(
+            e @ (keyring_core::Error::BadEncoding(_)
+            | keyring_core::Error::BadDataFormat(..)
+            | keyring_core::Error::BadStoreFormat(_)
+            | keyring_core::Error::Ambiguous(_)),
+        ) => Err(VaultError::Corrupted(e.to_string()).into()),
         Err(e) => Err(VaultError::Unavailable(e.to_string()).into()),
     }
 }
@@ -823,27 +850,39 @@ mod tests {
         );
         assert_eq!(keychain_read_result(Ok("  ".into())).unwrap(), None);
         assert_eq!(
-            keychain_read_result(Err(keyring::Error::NoEntry)).unwrap(),
+            keychain_read_result(Err(keyring_core::Error::NoEntry)).unwrap(),
             None
         );
-        let denied = keychain_read_result(Err(keyring::Error::NoStorageAccess("locked".into())))
-            .unwrap_err();
+        let denied =
+            keychain_read_result(Err(keyring_core::Error::NoStorageAccess("locked".into())))
+                .unwrap_err();
         assert!(matches!(
             denied.downcast_ref::<VaultError>(),
             Some(VaultError::Denied(_))
         ));
         let damaged =
-            keychain_read_result(Err(keyring::Error::BadEncoding(vec![0xff]))).unwrap_err();
+            keychain_read_result(Err(keyring_core::Error::BadEncoding(vec![0xff]))).unwrap_err();
         assert!(matches!(
             damaged.downcast_ref::<VaultError>(),
             Some(VaultError::Corrupted(_))
         ));
-        let failed =
-            keychain_read_result(Err(keyring::Error::PlatformFailure("boom".into()))).unwrap_err();
+        let failed = keychain_read_result(Err(keyring_core::Error::PlatformFailure("boom".into())))
+            .unwrap_err();
         assert!(matches!(
             failed.downcast_ref::<VaultError>(),
             Some(VaultError::Unavailable(_))
         ));
+        // keyring-core's data and store format errors are corruption too.
+        for format in [
+            keyring_core::Error::BadDataFormat(vec![1], "bad blob".into()),
+            keyring_core::Error::BadStoreFormat("bad store".into()),
+        ] {
+            let corrupt = keychain_read_result(Err(format)).unwrap_err();
+            assert!(matches!(
+                corrupt.downcast_ref::<VaultError>(),
+                Some(VaultError::Corrupted(_))
+            ));
+        }
     }
 
     #[test]

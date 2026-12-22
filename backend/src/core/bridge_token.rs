@@ -20,7 +20,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use aes_gcm::aead::{rand_core::RngCore, OsRng};
 use sha2::{Digest, Sha256};
 
 /// Every bridge token starts with this, so a dead one is recognised and
@@ -316,7 +315,7 @@ pub fn mint_with_lifetime(
     lifetime: Duration,
 ) -> Result<BridgeTokenGuard, String> {
     let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    crate::core::crypto::fill_random(&mut bytes);
     let value = format!("{TOKEN_PREFIX}{}", hex(&bytes));
     let hash = digest(&value);
     let id = hex(&hash[..6]);
