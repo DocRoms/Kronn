@@ -1837,20 +1837,22 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
 /// unreadable are the ones that name a source outside the code.
 function joinAutolinkedMarkers(nodes: ReactNode[]): ReactNode[] {
   const OPENER = /\[src:[ \t]*[^\][\n]*$/;
+  const rest = [...nodes];
   const joined: ReactNode[] = [];
-  for (let index = 0; index < nodes.length; index += 1) {
-    const node = nodes[index];
-    const link = nodes[index + 1] as { props?: { href?: string } } | undefined;
-    const tail = nodes[index + 2];
+  for (let index = 0; index < rest.length; index += 1) {
+    const node = rest[index];
+    const link = rest[index + 1] as { props?: { href?: string } } | undefined;
+    const tail = rest[index + 2];
     if (
       typeof node === 'string' && OPENER.test(node)
       && typeof link?.props?.href === 'string'
       && typeof tail === 'string' && tail.startsWith(']')
     ) {
       joined.push(`${node}${link.props.href}]`);
-      // The bracket is consumed with the link; the rest of that run is prose.
-      joined.push(tail.slice(1));
-      index += 2;
+      // The bracket is consumed with the link; the rest of that run can open
+      // the next marker (one text node since mdast-util-gfm-autolink-literal 2.1).
+      rest[index + 2] = tail.slice(1);
+      index += 1;
       continue;
     }
     joined.push(node);

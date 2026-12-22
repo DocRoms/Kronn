@@ -166,11 +166,15 @@ const MASKS: Array<(x: number, y: number) => boolean> = [
 ];
 
 class Grid {
+  readonly version: number;
+  readonly level: QrLevel;
   readonly size: number;
   readonly modules: boolean[][];
   readonly isFunction: boolean[][];
 
-  constructor(readonly version: number, readonly level: QrLevel) {
+  constructor(version: number, level: QrLevel) {
+    this.version = version;
+    this.level = level;
     this.size = sizeOf(version);
     this.modules = Array.from({ length: this.size }, () => new Array<boolean>(this.size).fill(false));
     this.isFunction = Array.from({ length: this.size }, () => new Array<boolean>(this.size).fill(false));

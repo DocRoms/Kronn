@@ -38,7 +38,8 @@ beforeAll(() => {
   // rect (the no-op jsdom/polyfill default leaves it with a 0-height window and
   // it renders nothing).
   class FiringResizeObserver {
-    constructor(private cb: ResizeObserverCallback) {}
+    private cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) { this.cb = cb; }
     observe(el: Element) {
       this.cb(
         [{ target: el, contentRect: el.getBoundingClientRect() } as ResizeObserverEntry],

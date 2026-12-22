@@ -124,9 +124,12 @@ export async function deleteDiscussions(
 
 /** Thrown by a bulk delete some of whose discussions the server refused. */
 export class DiscussionsDeleteRefused extends Error {
-  constructor(readonly refused: DiscussionDeleteRefusal[]) {
+  readonly refused: DiscussionDeleteRefusal[];
+
+  constructor(refused: DiscussionDeleteRefusal[]) {
     super(`${refused.length} discussion(s) not deleted`);
     this.name = 'DiscussionsDeleteRefused';
+    this.refused = refused;
   }
 }
 

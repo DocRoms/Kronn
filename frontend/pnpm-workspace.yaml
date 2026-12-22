@@ -22,71 +22,19 @@
 #   Moved here from `package.json#pnpm.overrides` in 0.8.1 because pnpm
 #   11 reads workspace.yaml as the source of truth and compares its
 #   content against the lockfile (ERR_PNPM_LOCKFILE_CONFIG_MISMATCH
-#   otherwise). Drop each entry once the direct upstream dep picks it
-#   up. Each floor is the first release that fixes every advisory reported
-#   for that transitive dependency by `pnpm audit`; floors were last refreshed
-#   on 2026-12-16 (minimatch 11.0.10: GHSA-3924-r96c-gp9w, low, __proto__ key
-#   bypasses cache weighting, via eslint and typescript-estree),
-#   on 2026-12-16 (semver 6.3.2 and 7.8.6, one pin per major: GHSA-rfgr-cjwv-66j6,
-#   moderate, ReDoS in range parsing, via @babel/core for 6.x and sharp,
-#   global-agent, make-dir and typescript-estree for 7.x),
-#   on 2026-12-10 (protobufjs 7.6.6: GHSA-vr58-973w-rrxh, moderate,
-#   unbounded recursion in Any.fromObject, via onnxruntime-web),
-#   on 2026-12-04 (dompurify 3.5.0: GHSA-hrxw-jjj6-2g2j, high, and
-#   GHSA-qm7q-q8h9-jg8q, moderate, SAFE_FOR_TEMPLATES bypasses, via mermaid),
-#   on 2026-12-02 (minimatch 11.0.8: a high advisory on quadratic compile time
-#   for long wildcard patterns, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75,
-#   both moderate, via eslint's config-array; it also covers GHSA-g3hv-75wg-m249,
-#   the ReDoS 11.0.3 fixed; ws 8.23.0: GHSA-37g9-w4hg-h9qr, high, memory
-#   exhaustion through pong replies, via happy-dom, test tooling only), on 2026-12-01 (cross-spawn 7.1.2:
-#   GHSA-ghv9-86vm-4v8m, critical, command injection on Windows batch files, via
-#   eslint's `^7.0.6`), on 2026-10-22 (dompurify 3.4.17: GHSA-cg2g-xh64-v4q7, critical, and
-#   GHSA-mrv2-3pqr-j5jr, high — the 3.4.16 pin itself held the vulnerable version),
-#   on 2026-10-07 (sharp 0.35.5: GHSA-wq5f-xc86-pv6w, high, librsvg), on
-#   2026-10-06 (source-map-js 1.2.2: GHSA-68fv-2mgg-jv7q, high; dompurify
-#   3.4.16: two IN_PLACE lows; global-agent 4.1.3 drops roarr and its
-#   sprintf-js, GHSA-hp3w-g68c-fv3c, moderate, whose fix 1.1.4 is not on npm:
-#   onnxruntime-node only calls `bootstrap()` from it, in its install script),
-#   on 2026-09-30 (brace-expansion 5.0.12: GHSA-qhr7-859c-m2p7 and two siblings),
-#   and before that on 2026-09-16, when pnpm audit reported sharp (GHSA-rgj7-g3m4-5g8c, high,
-#   libheif) and adm-zip (GHSA-vwc7-r8mq-g2x9, moderate, extraction follows
-#   destination symlinks) — both held at the vulnerable version BY these very
-#   pins, which is the failure mode to watch for here. Major
-#   overrides (`adm-zip`, `brace-expansion`, `global-agent`, `sharp`) are covered by the full
-#   frontend test/build gate because their parents have not released patched
-#   constraints yet.
+#   otherwise). Drop each entry once the direct upstream dep picks it up.
+#   Empty since 2026-12-21 (KT-2584): the parents' own ranges now reach
+#   every former floor and `pnpm audit` is clean without them, while the
+#   exact pins held eight packages below their latest patch. Re-add an entry
+#   only for an advisory no parent range fixes yet.
 #
-# - `auditConfig.ignoreGhsas` — advisories `pnpm audit` skips, each with its
-#   reason and the date it was added. Remove an entry as soon as a patched
-#   release exists, and pin that release in `overrides` instead.
-#     • GHSA-fc5q-39xc-vjpf (2026-11-18, decided by the owner): picomatch
-#       <= 4.0.7, high, ReDoS. No patched release is published (4.0.7 is the
-#       latest). Development tooling only (vitest, fdir): `pnpm audit --prod`
-#       does not report it.
-auditConfig:
-  ignoreGhsas:
-    - GHSA-fc5q-39xc-vjpf
+# - `audit.ignore` (`auditConfig.ignoreGhsas` before pnpm 12; pnpm 13 reads
+#   only the new key) — advisories `pnpm audit` skips, each with its reason
+#   and the date it was added. Remove an entry as soon as a patched release
+#   exists, and pin that release in `overrides` instead. None today: the
+#   picomatch GHSA-fc5q-39xc-vjpf ignored since 2026-11-18 was withdrawn by
+#   GitHub that same day (removed 2026-12-21, KT-2584).
 allowBuilds:
   onnxruntime-node: true
   protobufjs: true
   sharp: true
-minimumReleaseAgeExclude:
-  - postcss@8.5.23
-  - brace-expansion@5.0.12
-  - mermaid@11.16.1
-  - nanoid@3.3.18
-overrides:
-  adm-zip: '0.6.1'
-  postcss: '8.5.23'
-  flatted: '>=3.4.2'
-  brace-expansion: '5.0.12'
-  dompurify: '3.5.0'
-  protobufjs: '7.6.6'
-  sharp: '0.35.5'
-  source-map-js: '1.2.2'
-  global-agent: '4.1.3'
-  minimatch: '11.0.10'
-  ws: '8.23.0'
-  cross-spawn: '7.1.2'
-  'semver@6': '6.3.2'
-  'semver@7': '7.8.6'

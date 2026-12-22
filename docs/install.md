@@ -129,7 +129,7 @@ hot-reload, and no Docker:
 ```bash
 # One-time toolchain (Kronn needs Rust + Node on the host for native mode):
 brew install node watchexec             # Node ≥ 24 + backend hot-reload
-npm install -g pnpm                      # or: corepack enable
+npm install -g pnpm
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y   # Rust
 source "$HOME/.cargo/env"
 
@@ -228,7 +228,7 @@ docker compose version
 ### 3. Install Node.js
 
 ```bash
-curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
 sudo apt-get install -y nodejs
 ```
 

@@ -10,6 +10,7 @@ describe('react tree guard (KT-2300)', () => {
   });
 
   it('records a list child without a key', () => {
+    // oxlint-disable-next-line react/jsx-key -- the missing key is what this test records
     render(<ul>{['a', 'b'].map(name => <li>{name}</li>)}</ul>);
     expect(takeReactTreeErrors()).toEqual([expect.stringContaining('unique "key" prop')]);
   });

@@ -1,18 +1,16 @@
 # syntax=docker/dockerfile:1
 # Build
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 
-# corepack enables pnpm natively — no global npm install needed.
-# The pnpm version comes from `packageManager` in package.json
-# (currently pnpm@11.21.0) — corepack auto-fetches it on first invocation,
-# so this stays in sync with what local devs + CI use without hand-pinning
-# a version here.
-RUN corepack enable
+# Node 25+ ships without Corepack: install the pnpm that `packageManager` in
+# package.json pins (currently pnpm@12.30.1), the version local dev and CI use.
+COPY package.json ./
+RUN npm install -g "$(node -p "require('./package.json').packageManager")"
 
-# `pnpm-workspace.yaml` is REQUIRED at install time in pnpm 11: it carries
-# both `overrides` (security patches) and `allowBuilds` (whitelist of
-# install-script deps). Missing it triggers ERR_PNPM_LOCKFILE_CONFIG_MISMATCH
+# `pnpm-workspace.yaml` is REQUIRED at install time since pnpm 11: it carries
+# `allowBuilds` (whitelist of install-script deps) and the `overrides`, when
+# there are any. Missing it triggers ERR_PNPM_LOCKFILE_CONFIG_MISMATCH
 # on `--frozen-lockfile`. The `*` glob keeps the COPY tolerant if the file
 # isn't present in older branches.
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml* .npmrc* ./

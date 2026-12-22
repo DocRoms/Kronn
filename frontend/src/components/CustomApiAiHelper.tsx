@@ -125,10 +125,9 @@ export function CustomApiAiHelper({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (phase === 'chatting' && !minimized) {
-      const id = requestAnimationFrame(() => inputRef.current?.focus());
-      return () => cancelAnimationFrame(id);
-    }
+    if (phase !== 'chatting' || minimized) return undefined;
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
   }, [phase, minimized, streaming]);
 
   useEffect(() => {

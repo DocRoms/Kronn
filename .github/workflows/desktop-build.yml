@@ -140,7 +140,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Setup Python for bundled document exporter
         uses: actions/setup-python@v7
@@ -149,11 +149,11 @@ jobs:
           cache: pip
           cache-dependency-path: backend/sidecars/docs/pyproject.toml
 
-      - name: Enable corepack (provides pnpm pinned by package.json)
-        # See `ci-test.yml`. Corepack reads `packageManager` from
-        # `frontend/package.json` (pnpm@11.21.0) — single source of truth
-        # for the pnpm version across local dev, CI, and Docker builds.
-        run: corepack enable
+      - name: Setup pnpm
+        # See `ci-test.yml`. Node 25+ ships without Corepack; the action
+        # installs the pnpm that `packageManager` pins (pnpm@12.30.1), the
+        # single source of truth for local dev, CI and Docker builds.
+        uses: pnpm/action-setup@v6
 
       - name: Install frontend dependencies
         working-directory: frontend

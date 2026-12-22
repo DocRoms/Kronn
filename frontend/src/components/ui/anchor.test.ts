@@ -117,7 +117,8 @@ describe('useAnchoredStyle', () => {
   const observers: Array<{ callback: ResizeObserverCallback; observed: Element[] }> = [];
   class FakeResizeObserver {
     observed: Element[] = [];
-    constructor(public callback: ResizeObserverCallback) { observers.push(this); }
+    callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) { this.callback = callback; observers.push(this); }
     observe(node: Element) { this.observed.push(node); }
     unobserve() {}
     disconnect() { this.observed = []; }

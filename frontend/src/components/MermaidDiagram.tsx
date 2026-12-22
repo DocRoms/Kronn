@@ -174,7 +174,10 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
         const details = e instanceof Error ? e.message : String(e);
         // Mermaid also imports individual diagram engines during render.
         const loadFailed = !loaded || /dynamically imported module|importing a module script failed|loading chunk|error loading dynamically/i.test(details);
-        const syntax = /parse error|syntax error|lexical error/i.test(details);
+        // Mermaid 13 throws a MermaidError coded SYNTAX whose message only
+        // says "Error at line N, column M: …".
+        const syntax = (e as { code?: unknown } | null)?.code === 'SYNTAX'
+          || /parse error|syntax error|lexical error/i.test(details);
         const key = loadFailed ? 'mermaid.loadError' : syntax ? 'mermaid.parseError' : 'mermaid.renderError';
         setRenderResult({ source, error: { key, details } });
       }
