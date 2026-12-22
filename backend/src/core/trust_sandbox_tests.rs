@@ -1709,9 +1709,14 @@ fn every_seatbelt_profile_that_hides_a_folder_denies_an_unlink_above_it() {
     let hidden = vec![PathBuf::from("/h/a/data")];
     let above = "(deny file-write-unlink file-clone\n  (literal \"/h\")\n  (literal \"/h/a\")\n)\n";
     let layout = tempfile::tempdir().unwrap();
-    let mut policy =
-        crate::core::task_worker_sandbox::SandboxPolicy::for_worktree(layout.path()).unwrap();
-    policy.hidden = hidden.clone();
+    let policy = crate::core::task_worker_sandbox::SandboxPolicy {
+        write_roots: vec![layout.path().to_path_buf()],
+        temp_dir: layout.path().join("tmp"),
+        docker_socket: None,
+        hidden: hidden.clone(),
+        read_only: vec![layout.path().join(".git")],
+        read_only_git_under: vec![layout.path().to_path_buf()],
+    };
     let lane = crate::core::task_worker_sandbox::confine(
         Mechanism::Seatbelt,
         &policy,

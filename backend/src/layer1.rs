@@ -18,12 +18,11 @@
 
 pub mod acp;
 pub mod agents {
-    pub use kronn_l0::agents::*;
+    pub use kronn_access::agents::*;
     pub mod acp_start;
     pub mod chat_codec;
     pub mod generation_settings;
     pub mod ollama_memory;
-    pub mod read_only_repos;
     pub mod runner;
     pub mod tools;
 }
@@ -40,12 +39,10 @@ pub mod api {
     pub mod other_projects_fixture;
 }
 pub mod core {
-    pub use kronn_l0::core::*;
-    pub mod access;
+    pub use kronn_access::core::*;
     pub mod access_launch;
     pub mod agent_user_config;
     pub mod api_access;
-    pub mod artifacts_reach;
     pub mod bridge_token;
     pub mod comfyui_references;
     pub mod commit_hooks;
@@ -54,7 +51,6 @@ pub mod core {
     pub mod directives;
     pub mod docs_citations;
     pub mod git_guard;
-    pub mod home_credentials;
     pub mod mcp_scanner;
     pub mod model_catalog;
     pub mod native_files;
@@ -75,11 +71,7 @@ pub mod core {
     pub mod skills;
     pub mod task_worker_env;
     pub mod task_worker_lane_settings;
-    pub mod task_worker_sandbox;
-    pub mod trust;
-    pub mod trust_sandbox;
     pub mod uplink_state;
-    pub mod vault_guard;
     pub mod worktree;
 }
 pub mod db {
@@ -131,11 +123,19 @@ pub use crate::state::*;
 #[allow(non_snake_case)] // <module path>__<test module>
 mod uptests {
     #[cfg(all(test, feature = "full-tests"))]
+    mod agents__read_only_repos__tests;
+    #[cfg(all(test, feature = "full-tests"))]
     mod agents__run_progress__tests;
     #[cfg(test)]
     mod agents__wsl__tests;
     #[cfg(test)]
     mod core__checksums__tests;
+    #[cfg(test)]
+    mod core__task_worker_sandbox__lane_test;
+    #[cfg(test)]
+    mod core__trust__tests;
+    #[cfg(test)]
+    mod core__vault_guard__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__resource_changes__tests;
 }

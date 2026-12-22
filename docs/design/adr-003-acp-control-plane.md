@@ -31,7 +31,7 @@ policy takes precedence over `full_access`. Neither adapter claims vendor
 ACP wire support: they continue to drive the existing non-interactive CLI
 protocols. HTTP providers remain a distinct route.
 [src: user: 2026-09-14: proposal:d2b26053-d297-48e3-8c08-1024053142ec:0]
-[src: file: backend/src/acp.rs:197-242#production_route]
+[src: file: backend/src/core/agent_route.rs:23-35#production_route]
 [src: file: backend/src/agents/runner.rs:5435-5439#acp_route]
 [src: file: backend/src/agents/runner.rs:5437-5443#AdaptedAcp]
 [src: file: backend/src/agents/runner.rs:6110-6138#adapter_task_worker_args]

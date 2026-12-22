@@ -14,7 +14,7 @@ statement. `backend/src/http_transport.rs` is the module that owns this seam
 explicitly: `acp::production_route`/`resolve_acp_route` already return
 `AcpProductionRoute::HttpModelProvider` for every agent type it covers
 (`Ollama`, `LiteLlm`, `Nvidia`, `Custom`), and this module is what those
-routes hand off to. [src: file: backend/src/acp.rs:197-242#production_route]
+routes hand off to. [src: file: backend/src/core/agent_route.rs:23-35#production_route]
 [src: file: backend/src/http_transport.rs:1-16]
 
 ### Codec selection is explicit

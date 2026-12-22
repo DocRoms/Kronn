@@ -169,35 +169,7 @@ pub enum AcpRuntime {
     DirectCliMigration,
 }
 
-/// The production transport Kronn can actually start today. Candidate ACP
-/// support and an active ACP route are deliberately separate: callers must
-/// never label a direct CLI invocation as native/adapted ACP.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AcpProductionRoute {
-    NativeAcp,
-    /// Codex/Claude via `ClaudeAcpAdapter`/`CodexAcpAdapter` — the same
-    /// `AcpHost` as native agents, but the wire is each CLI's own
-    /// non-interactive protocol rather than ACP JSON-RPC.
-    AdaptedAcp,
-    DirectCliMigration,
-    HttpModelProvider,
-}
-
-/// Product defaults, independent of per-agent runtime overrides. Claude and
-/// Codex use the shared ACP host; an explicit override can retain direct CLI.
-pub fn production_route(agent: &AgentType) -> AcpProductionRoute {
-    match agent {
-        AgentType::OpenCode
-        | AgentType::GeminiCli
-        | AgentType::CopilotCli
-        | AgentType::Kiro
-        | AgentType::Vibe => AcpProductionRoute::NativeAcp,
-        AgentType::ClaudeCode | AgentType::Codex => AcpProductionRoute::AdaptedAcp,
-        AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom => {
-            AcpProductionRoute::HttpModelProvider
-        }
-    }
-}
+pub use crate::core::agent_route::{production_route, AcpProductionRoute};
 
 /// Absence uses the product default. Explicit values retain the established
 /// strict boolean interpretation: only `1`/`true` enable, including whitespace
@@ -3321,6 +3293,46 @@ mod tests {
             AcpSessionTarget::new(AcpAgent::OpenCode, "  ").unwrap_err(),
             AcpError::InvalidSessionTarget
         );
+    }
+
+    /// The access rule reads `production_route`, the dispatch
+    /// `resolve_acp_route`: whatever the adapters' switches say, both agree on
+    /// which agents are native.
+    #[test]
+    #[serial_test::serial]
+    fn the_access_rule_and_the_dispatch_agree_on_the_native_agents() {
+        const SWITCHES: [&str; 2] = ["KRONN_ACP_ADAPTER_CODEX", "KRONN_ACP_ADAPTER_CLAUDE"];
+        let before = SWITCHES.map(|name| crate::core::child_env::var(name).ok());
+        for switch in ["1", "0"] {
+            for name in SWITCHES {
+                crate::core::child_env::set_var(name, switch);
+            }
+            for agent in [
+                AgentType::ClaudeCode,
+                AgentType::Codex,
+                AgentType::OpenCode,
+                AgentType::Vibe,
+                AgentType::GeminiCli,
+                AgentType::Kiro,
+                AgentType::CopilotCli,
+                AgentType::Ollama,
+                AgentType::LiteLlm,
+                AgentType::Nvidia,
+                AgentType::Custom,
+            ] {
+                assert_eq!(
+                    crate::core::agent_route::runs_only_at_full_access(&agent),
+                    resolve_acp_route(&agent) == AcpProductionRoute::NativeAcp,
+                    "{agent:?}, adapters {switch}"
+                );
+            }
+        }
+        for (name, value) in SWITCHES.into_iter().zip(before) {
+            match value {
+                Some(value) => crate::core::child_env::set_var(name, value),
+                None => crate::core::child_env::remove_var(name),
+            }
+        }
     }
 
     #[test]

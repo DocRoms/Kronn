@@ -363,11 +363,11 @@ fn a_sibling_no_rule_spells_denies_the_root_whole_and_withholds_the_grant() {
 #[serial_test::serial]
 #[test]
 fn a_directory_is_classified_as_given_before_anything_resolves_it() {
-    let own = crate::workflows::run_artifacts::ensure(OWN)
+    let own = crate::core::run_dirs::ensure(OWN)
         .unwrap()
         .canonicalize()
         .unwrap();
-    let other = crate::workflows::run_artifacts::ensure(OTHER)
+    let other = crate::core::run_dirs::ensure(OTHER)
         .unwrap()
         .canonicalize()
         .unwrap();
@@ -406,6 +406,6 @@ fn a_directory_is_classified_as_given_before_anything_resolves_it() {
         RunDir::Own(dir) => assert_eq!(dir, own),
         RunDir::Refused | RunDir::Elsewhere => {}
     }
-    crate::workflows::run_artifacts::remove(OWN);
-    crate::workflows::run_artifacts::remove(OTHER);
+    crate::core::run_dirs::remove(OWN);
+    crate::core::run_dirs::remove(OTHER);
 }

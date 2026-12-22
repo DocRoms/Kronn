@@ -240,8 +240,10 @@ fn decode_hook_output(detail: &str) -> String {
 fn run_confined(hook: &Path, lane: &LaneGit) -> Result<(), String> {
     use crate::core::task_worker_env::{ProbeCommand, ProbeRunner, ProcessProbeRunner};
     let work_dir = lane.work_dir();
-    let confinement = crate::core::task_worker_sandbox::Confinement::for_worktree(work_dir)
-        .map_err(|reason| format!("not run: {reason}"))?;
+    let confinement = crate::core::task_worker_sandbox::Confinement::for_worktree::<
+        crate::core::task_worker_env::WorkerLane,
+    >(work_dir)
+    .map_err(|reason| format!("not run: {reason}"))?;
     let probe = ProbeCommand {
         program: "/bin/sh".to_string(),
         args: vec![

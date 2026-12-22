@@ -324,7 +324,7 @@ Claude Code or Codex Agent step whose rendered prompt contains that path gets
 it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
-[src: file: backend/src/workflows/run_artifacts.rs:202-211#ensure]
+[src: file: backend/src/core/run_dirs.rs:184-192#ensure]
 [src: file: backend/src/workflows/steps.rs:394-415#artifacts_read_only_dirs]
 [src: file: backend/src/agents/read_only_repos.rs:3097-3128#resolve_with_dirs]
 
@@ -397,10 +397,10 @@ rename, or across volumes a copy that skips links, made under a temporary name
 and renamed into place, so a crash never leaves a partial run). Failures are
 logged and the directory is left where it was. The file work runs off the
 async executor.
-[src: file: backend/src/workflows/run_artifacts.rs:79-127#resolve_root]
-[src: file: backend/src/workflows/run_artifacts.rs:129-145#refusal]
-[src: file: backend/src/workflows/run_artifacts.rs:166-195#open_root]
-[src: file: backend/src/workflows/run_artifacts.rs:247-257#open_run_dir]
+[src: file: backend/src/core/run_dirs.rs:62-106#resolve_root]
+[src: file: backend/src/core/run_dirs.rs:110-124#refusal]
+[src: file: backend/src/core/run_dirs.rs:148-174#open_root]
+[src: file: backend/src/core/run_dirs.rs:231-239#open_run_dir]
 [src: file: backend/src/core/rooted_fd.rs:453-519#remove_child]
 [src: file: backend/src/workflows/run_artifacts.rs:362-403#migrate_from]
 [src: file: backend/src/workflows/run_artifacts.rs:428-446#move_into]

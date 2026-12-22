@@ -1197,8 +1197,8 @@ const RUN_TIME_PROGRAMS_ALLOWED: &[(&str, usize, usize)] = &[
     ("core/docs_sidecar.rs", 2, 0),
     ("core/model_catalog/claude_discovery.rs", 1, 1),
     ("core/model_catalog/codex_discovery.rs", 1, 0),
+    ("core/process_probe.rs", 1, 0),
     ("core/quick_exec.rs", 1, 0),
-    ("core/task_worker_env.rs", 1, 0),
     // The owner's declared first build through the host's shell, in the lane: its git is NOT
     // pinned (found by round 12's shell count, left to KT-2282).
     ("core/task_worker_lane_warm.rs", 1, 2),

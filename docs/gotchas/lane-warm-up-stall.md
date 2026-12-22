@@ -8,13 +8,13 @@ A deferred lane warm-up kept its execution `Provisioning` for hours with no
 - A probe's output pipes stay open as long as *any* process holds them. A child
   that made a session of its own (`setsid`) escapes the session ending of
   `SessionEndingProbeRunner` and keeps them open after the probe exits
-  [src: file: backend/src/core/task_worker_env.rs:1251].
+  [src: file: backend/src/core/process_probe.rs:98].
 - `run_process` used to `join()` its pipe-drain threads with no deadline, so
   such a child held the warm-up thread until it died. It now waits
   `PROBE_DRAIN_GRACE` at most. Each reader writes into a buffer it shares with
   the probe (`Drain`), so what was read by then is kept, error lines included;
   the exit status still decides the outcome
-  [src: file: backend/src/core/task_worker_env.rs:1573].
+  [src: file: backend/src/core/process_probe.rs:420].
 - `cmd::run_bounded_output` already had the same guard
   [src: file: backend/src/core/cmd.rs:732]. Any new "spawn + read pipes to
   EOF" helper needs it too.

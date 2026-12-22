@@ -1,0 +1,45 @@
+[package]
+name = "kronn-access"
+description = "Kronn backend, feature crate: what an agent may reach"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_access"
+path = "../../src/access.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "kronn-l0/test-support"]
+
+[dependencies]
+tempfile = { workspace = true, optional = true }
+kronn-l0 = { path = "../l0", default-features = false }
+anyhow = { workspace = true }
+directories = { workspace = true }
+fs2 = { workspace = true }
+futures = { workspace = true }
+inventory = { workspace = true }
+libc = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+wiremock = { workspace = true }
+walkdir = { workspace = true }
+which = { workspace = true }

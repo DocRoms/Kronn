@@ -118,7 +118,7 @@ fn vetted_grant(real_root: &Path, granted: &Path) -> Option<PathBuf> {
     let named_like_a_run = real
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(crate::workflows::run_artifacts::is_run_dir_name);
+        .is_some_and(crate::core::run_dirs::is_run_dir_name);
     (named_like_a_run && real.parent() == Some(real_root)).then_some(real)
 }
 
@@ -140,7 +140,7 @@ pub enum RunDir {
 /// counts as under the root when it names it lexically (as given or resolved)
 /// or when it resolves into it.
 pub fn vet_run_dir(given: &Path) -> RunDir {
-    let Some(root) = crate::workflows::run_artifacts::root() else {
+    let Some(root) = crate::core::run_dirs::root() else {
         return RunDir::Elsewhere;
     };
     let real_root = std::fs::canonicalize(&root).ok();
@@ -181,7 +181,7 @@ impl ArtifactsReach {
         if !trust_sandbox::protect_vault_setting() {
             return None;
         }
-        Some(Self::new(crate::workflows::run_artifacts::root()?, granted))
+        Some(Self::new(crate::core::run_dirs::root()?, granted))
     }
 
     pub fn root(&self) -> &Path {
