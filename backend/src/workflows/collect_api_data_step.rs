@@ -492,7 +492,7 @@ fn validate_sources(config: &crate::models::CollectApiDataConfig) -> Result<(), 
             // KT-2212: the rules of a saved Quick Exec's command (ASCII, no
             // denied program, no wrapper or launcher: round 10).
             if let Some(refusal) =
-                crate::api::quick_execs::quick_exec_command_refusal(&exec.command)
+                crate::core::quick_exec_rules::quick_exec_command_refusal(&exec.command)
             {
                 return Err(format!(
                     "Collector Quick Exec `{alias}`: {refusal}; select the CLI binary directly"

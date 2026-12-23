@@ -97,20 +97,7 @@ pub fn secret_mapping_error(
     None
 }
 
-/// The project a child runs in: the parent run's when the child serves it
-/// (a multi-project child, KT-851), else its own when pinned, else the
-/// parent run's.
-pub fn child_project_id(child: &Workflow, parent_project_id: Option<&str>) -> Option<String> {
-    if let (Some(scope), Some(parent)) = (child.project_scope.as_ref(), parent_project_id) {
-        if scope.allows(child.project_id.as_deref(), parent) {
-            return Some(parent.to_string());
-        }
-    }
-    child
-        .project_id
-        .clone()
-        .or_else(|| parent_project_id.map(str::to_string))
-}
+pub use super::run_pins::child_project_id;
 
 /// A child running for another project must not attach to the parent's
 /// worktree: that checkout belongs to another repository.
@@ -3172,7 +3159,10 @@ mod tests {
         let (parent, mut outer) = outer_foreach_run(&state, &step, 100, &ws).await;
         // 89 of 100 s spent: the capacity wait (10 s margin) ends in about 1 s, and
         // the runner's deadline leaves 10 s to record the skipped items.
-        outer.started_at = chrono::Utc::now() - chrono::Duration::seconds(89);
+        outer.state.insert(
+            crate::workflows::runner::TIMEOUT_ACTIVE_MS_STATE_KEY.to_string(),
+            89_000_u64.to_string(),
+        );
         // A stored edit of the guard must not move the running deadline: a run
         // that read it would wait past its deadline instead of recording the skips.
         state

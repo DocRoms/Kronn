@@ -36,6 +36,21 @@ pub const RESOLUTION_IN_PROJECT: &str = "resolution_in_project";
 /// The repository profile a run read (KT-920), keyed by its project id.
 pub const PROJECT_PROFILE: &str = "project_profile";
 
+/// The project a child runs in: the parent run's when the child serves it
+/// (a multi-project child, KT-851), else its own when pinned, else the
+/// parent run's.
+pub fn child_project_id(child: &Workflow, parent_project_id: Option<&str>) -> Option<String> {
+    if let (Some(scope), Some(parent)) = (child.project_scope.as_ref(), parent_project_id) {
+        if scope.allows(child.project_id.as_deref(), parent) {
+            return Some(parent.to_string());
+        }
+    }
+    child
+        .project_id
+        .clone()
+        .or_else(|| parent_project_id.map(str::to_string))
+}
+
 pub use crate::db::workflow_run_pins::pinned_workflow;
 pub use crate::db::workflow_run_pins::{header, RunHeader};
 
@@ -331,7 +346,7 @@ fn replay_legacy_walk(
             continue;
         };
         let child: Workflow = serde_json::from_str(&json)?;
-        let child_project = super::sub_workflow_step::child_project_id(&child, project_id);
+        let child_project = child_project_id(&child, project_id);
         replay_legacy_walk(conn, owner, &child, child_project.as_deref(), walked, first)?;
     }
     Ok(())
@@ -969,7 +984,7 @@ fn collect(
             None => crate::db::workflows::get_workflow(conn, target)?,
         };
         if let Some(child) = child {
-            let child_project = super::sub_workflow_step::child_project_id(&child, project_id);
+            let child_project = child_project_id(&child, project_id);
             deps.workflows
                 .entry(target.to_string())
                 .or_insert_with(|| child.clone());

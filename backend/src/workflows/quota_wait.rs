@@ -432,9 +432,7 @@ pub fn waiting_leaf(
     anyhow::bail!("the quota wait is nested deeper than {MAX_LEAF_DEPTH} sub-workflows")
 }
 
-/// How often a quota-paused run asks its provider whether the quota is back,
-/// instead of waiting blindly for the announced reset (KT-1657).
-pub const RECHECK_INTERVAL: Duration = Duration::minutes(20);
+pub use crate::core::agent_fallback::RECHECK_INTERVAL;
 /// Bound of one provider re-check.
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 /// The whole request of a re-check: as small as an agent call gets.

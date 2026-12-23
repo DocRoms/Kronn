@@ -155,7 +155,7 @@ pub async fn start_background_job(
         })
         .await?
         .context("Quick Exec not found")?;
-    crate::api::quick_execs::validate_variables(&quick.variables, &request.variables)
+    crate::core::quick_exec_rules::validate_variables(&quick.variables, &request.variables)
         .map_err(anyhow::Error::msg)?;
     let declared_names = quick
         .variables
@@ -514,7 +514,7 @@ fn quick_exec_job_refusal(quick: &crate::models::QuickExec, argv: &[String]) -> 
     // already reports a stale line as waiting, so this check is defence in
     // depth, kept so the refusal names why (the stale command) first and
     // stays if that rule ever changes.
-    if let Some(refusal) = crate::api::quick_execs::stale_quick_exec_refusal(quick) {
+    if let Some(refusal) = crate::core::quick_exec_rules::stale_quick_exec_refusal(quick) {
         return Some(refusal);
     }
     // KT-2212 — a line an agent saved waits for a human's activation whatever
@@ -547,7 +547,7 @@ fn quick_exec_job_refusal(quick: &crate::models::QuickExec, argv: &[String]) -> 
             &quick.command,
             &quick.args,
             argv,
-            crate::api::quick_execs::quick_exec_trust(quick),
+            crate::core::quick_exec_rules::quick_exec_trust(quick),
         )
     })
 }

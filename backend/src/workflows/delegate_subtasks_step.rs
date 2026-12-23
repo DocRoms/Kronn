@@ -34,7 +34,6 @@ use super::template::TemplateContext;
 
 /// Ids of the technical discussions this step owns. Discussion ids are
 /// server-generated UUIDs, so the prefix cannot collide with a human room.
-const DISCUSSION_PREFIX: &str = "wf-delegate-";
 const DEFAULT_CONCURRENCY: u32 = 1;
 pub const MAX_CONCURRENCY: u32 = 8;
 pub const MAX_REVIEW_ROUNDS: u32 = 10;
@@ -46,9 +45,7 @@ const DIFF_MAX_CHARS: usize = 40_000;
 /// A subtask whose approved delivery conflicts this many times stops the step.
 const CONFLICT_LIMIT: i64 = 2;
 
-pub fn is_delegation_discussion(discussion_id: &str) -> bool {
-    discussion_id.starts_with(DISCUSSION_PREFIX)
-}
+pub use crate::core::workflow_discussions::is_delegation_discussion;
 
 /// Why the step stopped; the name is the `[SIGNAL: …]` `on_result` routes on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -613,7 +610,7 @@ async fn owner_discussion(
         connection_id: None,
         awaiting_agent: false,
         agent_running: false,
-        id: format!("{DISCUSSION_PREFIX}{}", uuid::Uuid::new_v4()),
+        id: crate::core::workflow_discussions::new_delegation_discussion_id(),
         project_id: Some(project_id.to_string()),
         title,
         agent: delegation.reviewer_agent.clone(),

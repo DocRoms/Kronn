@@ -25,6 +25,30 @@ use crate::models::*;
 use super::steps::StepOutcome;
 use super::template::TemplateContext;
 
+/// Gate feedback, runtime injection (approach B). When a human Gate sends a run
+/// back with "request changes", `decide_run` stashes the comment in
+/// `state["last_human_feedback"]`. This prepends it to the re-run target step's
+/// prompt and CONSUMES it (removes from state) so only that one step gets it —
+/// every preset and every hand-built workflow surfaces the feedback without a
+/// `{{state.last_human_feedback}}` placeholder. Returns true when injected.
+/// Extracted from the run loop so the consume-once contract is unit-testable.
+pub fn inject_and_consume_gate_feedback(
+    prompt_template: &mut String,
+    state: &mut std::collections::HashMap<String, String>,
+) -> bool {
+    match state.remove("last_human_feedback") {
+        Some(fb) if !fb.trim().is_empty() => {
+            *prompt_template = format!(
+                "⚠️ L'humain a relu et demandé ces changements — adressez-les EN PRIORITÉ avant le reste :\n{}\n\n---\n\n{}",
+                fb.trim(),
+                prompt_template
+            );
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Build the pause outcome. Always synchronous, always non-fallible —
 /// the only template-render failure path produces a `Failed` step
 /// (rather than `WaitingApproval`) so a typo in `{{...}}` doesn't

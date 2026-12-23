@@ -655,7 +655,7 @@ pub async fn publish_accepted_delivery(
     let outcome = db
         .with_conn(move |conn| {
             crate::db::delivery_summaries::publish(conn, &stored, now, |stored| {
-                crate::api::orchestration::orchestrator_message(
+                crate::core::orchestration_messages::orchestrator_message(
                     stored.message_id.clone(),
                     render_stored(stored),
                 )

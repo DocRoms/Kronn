@@ -38,8 +38,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::models::{
     AgentFallback, AgentType, AgentsConfig, FallbackGap, FallbackKind, FallbackMode,
-    FallbackTransport, ModeFallback, ModelTier,
+    FallbackTransport, MessageTarget, MessageTargetKind, ModeFallback, ModelTier,
 };
+
+/// How often a quota-paused run asks its provider whether the quota is back,
+/// instead of waiting blindly for the announced reset (KT-1657).
+pub const RECHECK_INTERVAL: Duration = Duration::minutes(20);
 
 /// Links followed from one agent. Bounded so a long chain cannot turn one
 /// refused turn into a tour of every provider the owner has.
@@ -108,7 +112,7 @@ impl Trigger {
     pub fn default_cooldown(self) -> Duration {
         match self {
             Trigger::RateLimit | Trigger::Outage => Duration::minutes(5),
-            Trigger::QuotaExhausted => crate::workflows::quota_wait::RECHECK_INTERVAL,
+            Trigger::QuotaExhausted => RECHECK_INTERVAL,
             Trigger::NotAuthenticated => Duration::minutes(30),
             // Not a cooldown: see `Trigger::LaunchRefused`.
             Trigger::LaunchRefused | Trigger::LaunchUnavailable => Duration::zero(),
@@ -151,7 +155,7 @@ pub fn classify_trigger(error: &str) -> Option<Trigger> {
     if is_hard_quota_exhausted(error) {
         // Claude words a session limit as "hit your limit · resets 3:40pm": a reset
         // minutes away is a rate limit worth waiting for, not a moved worker.
-        let soon = crate::workflows::quota_wait::announced_reset(error, Utc::now())
+        let soon = crate::core::quota_text::announced_reset(error, Utc::now())
             .is_some_and(|at| at - Utc::now() <= Duration::minutes(SHORT_RESET_MIN));
         return Some(if soon {
             Trigger::RateLimit
@@ -159,7 +163,7 @@ pub fn classify_trigger(error: &str) -> Option<Trigger> {
             Trigger::QuotaExhausted
         });
     }
-    if crate::workflows::quota_wait::is_quota_refusal(error) {
+    if crate::core::quota_text::is_quota_refusal(error) {
         return Some(Trigger::RateLimit);
     }
     if is_outage(&lower) {
@@ -214,7 +218,7 @@ fn is_not_authenticated(lower: &str) -> bool {
 
 /// When the provider says the agent is back: its own announcement, else `None`.
 pub fn announced_reset(error: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    crate::workflows::quota_wait::announced_reset(error, now)
+    crate::core::quota_text::announced_reset(error, now)
 }
 
 /// KT-2218 — Claude's session-limit refusal announcing a reset six hours after
@@ -318,13 +322,52 @@ pub fn task_worker_target(agent: &AgentType) -> crate::models::MessageTarget {
     }
 }
 
+pub fn preparation_reason(
+    code: &str,
+    detail: impl Into<String>,
+) -> crate::models::CampaignTaskReason {
+    crate::models::CampaignTaskReason {
+        code: code.to_string(),
+        detail: detail.into(),
+    }
+}
+
+/// Refusals that depend only on the typed target. The catalogue and preflight
+/// deliberately share this helper so an identity cannot be advertised with a
+/// different transport/capability verdict than the launch boundary applies.
+pub fn worker_static_refusal(worker: &MessageTarget) -> Option<crate::models::CampaignTaskReason> {
+    if let Err(error) = crate::db::orchestration::ensure_task_worker_transport_compatible(worker) {
+        return Some(preparation_reason("worker_transport", error.to_string()));
+    }
+    if matches!(
+        worker.kind,
+        MessageTargetKind::DiscussionAgent | MessageTargetKind::Agent
+    ) && worker.agent_type == AgentType::Vibe
+    {
+        return Some(preparation_reason(
+            "worker_capability",
+            "this native runtime cannot acknowledge the typed delivery lifecycle; use an exact joined CLI session or another supported agent",
+        ));
+    }
+    if matches!(
+        worker.kind,
+        MessageTargetKind::DiscussionAgent | MessageTargetKind::Agent
+    ) {
+        if let Err(reason) =
+            crate::agents::runner::task_worker_route_policy(&worker.agent_type, false, true)
+        {
+            return Some(preparation_reason("worker_capability", reason));
+        }
+    }
+    None
+}
+
 /// KT-1749 — why the launch of a task worker would refuse `agent` before any
 /// spawn (transport, native ACP route, typed-delivery capability): the very
 /// check the launch boundary applies to a typed worker target, so the fallback
 /// walk skips such a link instead of moving the execution onto it.
 pub fn task_worker_launch_refusal(agent: &AgentType) -> Option<String> {
-    crate::api::orchestration::worker_static_refusal(&task_worker_target(agent))
-        .map(|reason| reason.detail)
+    worker_static_refusal(&task_worker_target(agent)).map(|reason| reason.detail)
 }
 
 /// How an agent is reached: a CLI process (OpenCode's ACP included), a remote

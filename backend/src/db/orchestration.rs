@@ -245,7 +245,16 @@ pub fn agent_type_to_db(a: &AgentType) -> String {
 
 pub use super::agent_dispatch::agent_type_from_db;
 
-fn model_tier_to_db(tier: &ModelTier) -> &'static str {
+pub fn model_tier_from_db(s: &str) -> Option<ModelTier> {
+    match s {
+        "economy" => Some(ModelTier::Economy),
+        "default" => Some(ModelTier::Default),
+        "reasoning" => Some(ModelTier::Reasoning),
+        _ => None,
+    }
+}
+
+pub fn model_tier_to_db(tier: &ModelTier) -> &'static str {
     match tier {
         ModelTier::Default => "default",
         ModelTier::Economy => "economy",
@@ -2288,6 +2297,40 @@ pub fn execution_room_lang(conn: &Connection, exec_id: &str) -> RoomLang {
     .unwrap_or_default()
 }
 
+fn execution_lookup(
+    conn: &Connection,
+    reference: &str,
+    of: crate::core::uplink::ExecutionOf,
+) -> Result<Option<TaskExecution>> {
+    use crate::core::uplink::ExecutionOf;
+    match of {
+        ExecutionOf::ActiveForTask => get_active_execution_for_task(conn, reference),
+        ExecutionOf::LatestForTask => get_latest_execution_for_task(conn, reference),
+        ExecutionOf::Reference => resolve_task_execution_reference(conn, reference),
+    }
+}
+inventory::submit! { crate::core::uplink::TaskExecutionLookup(execution_lookup) }
+inventory::submit! {
+    crate::core::uplink::TaskDodAdoption(adopt_task_dod_into_live_executions)
+}
+
+/// Resolve an execution id first, then the active or most recent execution of a task.
+pub fn resolve_task_execution_reference(
+    conn: &Connection,
+    reference: &str,
+) -> Result<Option<TaskExecution>> {
+    if let Some(execution) = get_task_execution(conn, reference)? {
+        return Ok(Some(execution));
+    }
+    let Some(task) = crate::db::planning::get_task(conn, reference)? else {
+        return Ok(None);
+    };
+    if let Some(active) = get_active_execution_for_task(conn, &task.summary.id)? {
+        return Ok(Some(active));
+    }
+    get_latest_execution_for_task(conn, &task.summary.id)
+}
+
 pub fn get_task_execution(conn: &Connection, id: &str) -> Result<Option<TaskExecution>> {
     let execution = conn
         .query_row(
@@ -3081,7 +3124,7 @@ pub fn undelivered_ends_in_a_row(conn: &Connection, exec_id: &str) -> Result<u32
                                            OR action = 'worker_reassigned')), 0)",
         params![
             exec_id,
-            crate::api::orchestration::PREVIOUS_WORKER_SESSION_ALIVE
+            crate::core::orchestration_messages::PREVIOUS_WORKER_SESSION_ALIVE
         ],
         |row| row.get(0),
     )?)
@@ -3721,7 +3764,7 @@ impl QuotaOrigin {
         let tier = execution
             .worker_model_tier
             .as_deref()
-            .and_then(crate::api::orchestration::model_tier_from_db);
+            .and_then(model_tier_from_db);
         execution
             .worker_agent_type
             .as_deref()
@@ -4527,7 +4570,7 @@ fn validation_timeout_fix(action: ExecutionRecoveryAction, lang: RoomLang) -> &'
 fn validation_timeout_output_tail(output: &str, lang: RoomLang) -> String {
     let lines: Vec<&str> = output
         .lines()
-        .filter(|line| crate::api::orchestration::parse_timeout_marker(line).is_none())
+        .filter(|line| crate::core::orchestration_messages::parse_timeout_marker(line).is_none())
         .collect();
     let start = lines.len().saturating_sub(VALIDATION_TIMEOUT_OUTPUT_LINES);
     let tail = lines[start..].join("\n");
@@ -4541,7 +4584,7 @@ fn validation_timeout_output_tail(output: &str, lang: RoomLang) -> String {
             )
             .to_string();
     }
-    crate::api::orchestration::fenced_output(&tail, lang)
+    crate::core::orchestration_messages::fenced_output(&tail, lang)
 }
 
 /// Post a validation timeout hold in the principal room: it names only what Kronn
@@ -9187,7 +9230,7 @@ pub fn adopt_task_dod_into_live_executions(
         }
         if let Some(child) = execution.sub_discussion_id.as_deref() {
             let lang = crate::db::discussions::room_lang(conn, &execution.parent_discussion_id);
-            let message = crate::api::orchestration::orchestrator_message(
+            let message = crate::core::orchestration_messages::orchestrator_message(
                 format!("orch-dod-readopted:{exec_id}:{}", Uuid::new_v4()),
                 dod_readopted_notice(lang, &task.definition_of_done),
             );

@@ -1001,29 +1001,7 @@ pub fn request_changes_cut(
         .unwrap_or_else(|| fallback_idx.min(step_results.len()))
 }
 
-/// Gate feedback, runtime injection (approach B). When a human Gate sends a run
-/// back with "request changes", `decide_run` stashes the comment in
-/// `state["last_human_feedback"]`. This prepends it to the re-run target step's
-/// prompt and CONSUMES it (removes from state) so only that one step gets it —
-/// every preset and every hand-built workflow surfaces the feedback without a
-/// `{{state.last_human_feedback}}` placeholder. Returns true when injected.
-/// Extracted from the run loop so the consume-once contract is unit-testable.
-pub fn inject_and_consume_gate_feedback(
-    prompt_template: &mut String,
-    state: &mut std::collections::HashMap<String, String>,
-) -> bool {
-    match state.remove("last_human_feedback") {
-        Some(fb) if !fb.trim().is_empty() => {
-            *prompt_template = format!(
-                "⚠️ L'humain a relu et demandé ces changements — adressez-les EN PRIORITÉ avant le reste :\n{}\n\n---\n\n{}",
-                fb.trim(),
-                prompt_template
-            );
-            true
-        }
-        _ => false,
-    }
-}
+pub use super::gate_step::inject_and_consume_gate_feedback;
 
 /// Last word of a detached launcher whose `execute_run`/`resume_run` returned
 /// `Err`: the run becomes Failed with the reason instead of staying Running,
@@ -1525,27 +1503,7 @@ pub async fn execute_run_with_notify_policy(
     result
 }
 
-/// What a run tells its reader when its end kept a checkout holding work, or stopped
-/// removing it part way.
-pub fn kept_checkout_note(kept: &super::workspace::KeptCheckout) -> String {
-    if kept.partly_removed() {
-        let left = kept.reason[crate::core::worktree::PARTLY_REMOVED.len()..]
-            .trim_start_matches(':')
-            .trim();
-        return format!(
-            "Worktree `{}` was only partly removed: {left}. Kronn does not finish a removal \
-             that stopped part way: delete what is left of the folder by hand, then run `git \
-             worktree unlock` on it and `git worktree prune` in the project if git still \
-             lists it.",
-            kept.path.display(),
-        );
-    }
-    format!(
-        "Worktree `{}` kept with its branch: {}. Commit, push or discard what it holds (unlock it if git says it is locked), or remove it yourself (`git worktree unlock`, then `git worktree remove --force`); Kronn removes it at a later start once it is clean.",
-        kept.path.display(),
-        kept.reason
-    )
-}
+pub use super::workspace::kept_checkout_note;
 
 /// What a run records when its Timeout guard stops it between steps.
 fn timeout_guard_result(elapsed_secs: u64, limit_secs: u64) -> StepResult {

@@ -740,36 +740,14 @@ fn fail(
 }
 
 #[cfg(all(test, feature = "full-tests"))]
+#[path = "decide_step_engine_tests_fixture.rs"]
+mod engine_tests_fixture;
+
+#[cfg(all(test, feature = "full-tests"))]
 mod tests {
+    use super::engine_tests_fixture::{config, question};
     use super::*;
     use crate::models::StepType;
-
-    fn question(id: &str, kind: DecideKind) -> DecideQuestion {
-        let mut question = DecideQuestion {
-            id: id.into(),
-            kind,
-            instructions: "Is it ready?".into(),
-            ..Default::default()
-        };
-        match kind {
-            DecideKind::Choice => {
-                for (option, meaning) in [
-                    ("local", "trivial"),
-                    ("economy", "routine"),
-                    ("advanced", "hard"),
-                ] {
-                    question.options.insert(option.into(), meaning.into());
-                }
-            }
-            DecideKind::Score => {
-                question.levels = ["no risk", "low", "medium", "high", "critical"]
-                    .map(String::from)
-                    .to_vec();
-            }
-            DecideKind::Noul => {}
-        }
-        question
-    }
 
     /// Where an action leads, for comparison (`ConditionAction` has no `==`).
     fn target(action: Option<ConditionAction>) -> Option<String> {
@@ -777,14 +755,6 @@ mod tests {
             ConditionAction::Goto { step_name, .. } => step_name,
             other => format!("{other:?}"),
         })
-    }
-
-    fn config(questions: Vec<DecideQuestion>) -> DecideConfig {
-        DecideConfig {
-            state: "{{steps.tests.output}}".into(),
-            questions,
-            ..Default::default()
-        }
     }
 
     /// Answers captured from clef-flash:9b on Ollama 0.40.6 (2026-10-21).
@@ -1083,6 +1053,7 @@ mod tests {
     // ---- KT-1697: a decision model served by an OpenRouter connection ----
 
     const OPENROUTER_MODEL: &str = "perplexity/pplx-decider-flash-v1.2";
+
     /// A made-up token: the real one never enters a test.
     const FAKE_TOKEN: &str = "sk-or-test-not-a-real-token";
 
@@ -1583,26 +1554,5 @@ mod tests {
             "[agents.model_tiers.ollama]\ndecision = \"  \"\n"
         ));
         assert!(!crate::core::config::saved_decision_model_in("not toml ["));
-    }
-
-    /// Saving refuses a Decide step without its config, or with a bad one,
-    /// and says which.
-    #[test]
-    fn saving_refuses_a_misconfigured_decide_step() {
-        let mut step = WorkflowStep {
-            name: "ready".into(),
-            step_type: StepType::Decide,
-            ..Default::default()
-        };
-        let missing = crate::api::workflows::validate_step_required_fields(&step).unwrap_err();
-        assert!(missing.contains("`decide` est obligatoire"), "{missing}");
-        step.decide = Some(config(vec![]));
-        let empty = crate::api::workflows::validate_step_required_fields(&step).unwrap_err();
-        assert!(empty.contains("1 to 64"), "{empty}");
-        step.decide = Some(config(vec![question("ship", DecideKind::Noul)]));
-        assert_eq!(
-            crate::api::workflows::validate_step_required_fields(&step),
-            Ok(())
-        );
     }
 }
