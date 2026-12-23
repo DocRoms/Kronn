@@ -28,6 +28,7 @@ pub mod core {
     pub mod access;
     pub mod agent_route;
     pub mod artifacts_reach;
+    pub mod closing_projects;
     pub mod home_credentials;
     pub mod process_probe;
     pub mod run_dirs;

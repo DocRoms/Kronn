@@ -20997,7 +20997,7 @@ pub fn attach_runtime_liveness(state: &AppState, detail: &mut crate::models::Tas
         .agent_runtime_registry
         .lock()
         .ok()
-        .and_then(|registry| registry.contains(dispatch_id).then_some(true));
+        .and_then(|registry| registry.contains_key(dispatch_id).then_some(true));
 }
 
 pub async fn get_execution_detail(

@@ -548,6 +548,10 @@ pub async fn orchestrate(
         // KT-2103 (F7) — a stop of the room's turn (a lowered level, a switch
         // turned off) reaches the debate: its process is dropped, so killed.
         let debate_cancel = debate_cancel_guard(&state, &disc_id);
+        let _debating = crate::AgentRuntimeGuard::insert(
+            &state.agent_runtime_registry,
+            super::messaging::debate_cancel_key(&disc_id),
+        );
 
         // Helper macro to send events — silently drops if client disconnected
         macro_rules! emit {

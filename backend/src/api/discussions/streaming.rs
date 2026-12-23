@@ -5465,6 +5465,11 @@ pub(super) async fn make_agent_stream_inner(
         // Keep the guard alive for the lifetime of this task. Dropping it at
         // the end of the move closure removes the token from the registry.
         let _cancel_guard = cancel_guard;
+        // A stop takes the token at once. A dispatch has its settling key until
+        // its processes have ended; a turn without one has this entry.
+        let _undispatched = dispatch_job_id.is_none().then(|| {
+            crate::AgentRuntimeGuard::insert(&state.agent_runtime_registry, discussion_id.clone())
+        });
         // Only processes and inference running on this machine consume the
         // machine-wide pool. Remote HTTP providers own their capacity and are
         // admitted independently by the dispatch scheduler.

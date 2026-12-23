@@ -292,7 +292,7 @@ pub struct AppState {
     /// Dispatches whose provider runtime has been successfully created and has
     /// not yet returned. Cancellation registration happens earlier, so it must
     /// not be used as process-liveness evidence.
-    pub agent_runtime_registry: Arc<Mutex<HashSet<String>>>,
+    pub agent_runtime_registry: RuntimeRegistry,
     /// KT-1108 — the discussion runs in progress, for a page that opens mid-run.
     pub live_runs: Arc<crate::agents::run_progress::LiveRuns>,
     /// Task executions with a `/resume` in flight. Boot resumes run once HTTP is
@@ -381,7 +381,7 @@ impl AppState {
             ws_broadcast: ws_broadcast.clone(),
             peer_links: Arc::default(),
             cancel_registry: Arc::new(Mutex::new(HashMap::new())),
-            agent_runtime_registry: Arc::new(Mutex::new(HashSet::new())),
+            agent_runtime_registry: RuntimeRegistry::default(),
             live_runs: live_runs.clone(),
             execution_resumes: Arc::new(Mutex::new(HashSet::new())),
             oauth2_cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
@@ -429,16 +429,20 @@ impl AppState {
     }
 }
 
+/// What runs now, by key, with how many guards hold it: two executions of one
+/// run may overlap, and the first to end must not hide the other.
+pub type RuntimeRegistry = Arc<Mutex<HashMap<String, usize>>>;
+
 pub struct AgentRuntimeGuard {
-    registry: Arc<Mutex<HashSet<String>>>,
+    registry: RuntimeRegistry,
     key: String,
 }
 
 impl AgentRuntimeGuard {
-    pub fn insert(registry: &Arc<Mutex<HashSet<String>>>, key: impl Into<String>) -> Self {
+    pub fn insert(registry: &RuntimeRegistry, key: impl Into<String>) -> Self {
         let key = key.into();
         if let Ok(mut entries) = registry.lock() {
-            entries.insert(key.clone());
+            *entries.entry(key.clone()).or_default() += 1;
         }
         Self {
             registry: registry.clone(),
@@ -450,7 +454,12 @@ impl AgentRuntimeGuard {
 impl Drop for AgentRuntimeGuard {
     fn drop(&mut self) {
         if let Ok(mut entries) = self.registry.lock() {
-            entries.remove(&self.key);
+            if let Some(held) = entries.get_mut(&self.key) {
+                *held -= 1;
+                if *held == 0 {
+                    entries.remove(&self.key);
+                }
+            }
         }
     }
 }

@@ -1982,3 +1982,46 @@ async fn a_pr_review_step_runs_an_identical_shadow_and_a_local_one_beside_the_ma
         .collect();
     assert_eq!(names, ["who", "review", "summary", "post"], "{names:?}");
 }
+
+/// KT-2096 — a project being deleted with its folder starts no run, and no
+/// agent on a route that only names the folder.
+#[tokio::test]
+async fn a_project_being_deleted_starts_neither_a_run_nor_an_agent() {
+    let fx = fixture("proj-closing", scripted("the review")).await;
+    let folder = fx._repo.path().to_path_buf();
+    let wf = fx.workflow(vec![]);
+    let mut run = pending_run("run-closing", &wf.id);
+    run.project_id = wf.project_id.clone();
+    insert_wf_and_run(&fx.state, &wf, &run).await;
+    let _closing =
+        crate::core::closing_projects::ClosingProject::close("proj-closing", vec![folder.clone()]);
+
+    let refused = execute_run(
+        fx.state.clone(),
+        &wf,
+        &mut run,
+        &fx.tokens,
+        &fx.agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("being deleted"), "{refused}");
+    let agent = crate::agents::runner::start_agent_classified(
+        crate::agents::runner::AgentStartConfig::new(
+            &AgentType::ClaudeCode,
+            folder.to_str().unwrap(),
+            "go",
+            &fx.tokens,
+            crate::agents::runner::RegisteredProjects::read(&fx.state.db).await,
+        ),
+    )
+    .await;
+    let agent = agent.err().expect("no agent starts").message;
+    assert!(agent.contains("being deleted"), "{agent}");
+    assert!(prompts_of(&fx.main_prompts).is_empty());
+    assert!(fx.state.agent_runtime_registry.lock().unwrap().is_empty());
+}

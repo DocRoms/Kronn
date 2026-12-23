@@ -390,3 +390,290 @@ async fn a_project_under_a_scan_path_is_still_hard_deleted() {
     assert!(!site.exists());
     assert!(blog.exists());
 }
+
+/// KT-2096 — a project with a room, a running reply, a waiting job, a task
+/// execution, and a folder. Returns the token of the reply.
+async fn project_at_work(
+    state: &AppState,
+    folder: &std::path::Path,
+) -> tokio_util::sync::CancellationToken {
+    insert(state, "site", folder.to_str().unwrap()).await;
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO discussions (id, title, agent, project_id, created_at, updated_at)
+                 VALUES ('room', 'Room', 'ClaudeCode', 'site', 'now', 'now'),
+                        ('elsewhere', 'Room', 'ClaudeCode', NULL, 'now', 'now');
+                 INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order)
+                 VALUES ('m1', 'room', 'User', 'go', 'now', 1);
+                 INSERT INTO agent_dispatch_jobs
+                   (id, discussion_id, trigger_message_id, trigger_sort_order, dedupe_key,
+                    status, available_at, created_at, updated_at)
+                 VALUES ('reply', 'room', 'm1', 1, 'reply', 'Running', 'now', 'now', 'now');
+                 INSERT INTO orchestration_runs (id, discussion_id, project_id, created_at, updated_at)
+                 VALUES ('campaign', 'elsewhere', 'site', 'now', 'now');
+                 INSERT INTO planning_tasks (id, task_number, title, created_at, updated_at)
+                 VALUES ('task', 1, 'Task', 'now', 'now');
+                 INSERT INTO task_executions
+                   (id, orchestration_run_id, task_id, parent_discussion_id, status,
+                    created_at, updated_at)
+                 VALUES ('exec', 'campaign', 'task', 'elsewhere', 'Working', 'now', 'now');",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    state
+        .cancel_registry
+        .lock()
+        .unwrap()
+        .insert("reply".into(), token.clone());
+    token
+}
+
+async fn status_of(state: &AppState, table: &'static str, id: &'static str) -> Option<String> {
+    use rusqlite::OptionalExtension;
+    state
+        .db
+        .with_conn(move |conn| {
+            Ok(conn
+                .query_row(
+                    &format!("SELECT status FROM {table} WHERE id = ?1"),
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await
+        .unwrap()
+}
+
+/// The folder is still there when the agent is told to stop, and goes only
+/// once it has ended.
+#[tokio::test]
+async fn a_hard_delete_stops_the_projects_work_before_its_folder_goes() {
+    let root = tempfile::TempDir::new().unwrap();
+    let site = root.path().join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    let state = state_scanning(vec![root.path().to_string_lossy().into_owned()]);
+    let token = project_at_work(&state, &site).await;
+    let agent = tokio::spawn({
+        let (state, site) = (state.clone(), site.clone());
+        async move {
+            token.cancelled().await;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let there = site.exists();
+            state.cancel_registry.lock().unwrap().remove("reply");
+            there
+        }
+    });
+
+    let response = hard_delete(&state, "site").await;
+
+    assert!(response.success, "{:?}", response.error);
+    assert!(agent.await.unwrap(), "the folder went under a live agent");
+    assert!(!site.exists());
+    assert_eq!(
+        status_of(&state, "task_executions", "exec")
+            .await
+            .as_deref(),
+        Some("Cancelled"),
+        "a worker led from another room stops too"
+    );
+}
+
+/// An agent that does not end keeps the folder, the room and the project.
+#[tokio::test]
+async fn a_hard_delete_refuses_while_an_agent_is_still_stopping() {
+    let root = tempfile::TempDir::new().unwrap();
+    let site = root.path().join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    let state = state_scanning(vec![]);
+    let token = project_at_work(&state, &site).await;
+
+    let refusal = super::super::stop_work::stop_project_work_within(
+        &state,
+        "site",
+        vec![site.clone()],
+        std::time::Duration::from_millis(120),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(refusal.contains("still stopping"), "{refusal}");
+    assert!(token.is_cancelled());
+    assert_eq!(
+        status_of(&state, "agent_dispatch_jobs", "reply")
+            .await
+            .as_deref(),
+        Some("Cancelled")
+    );
+    assert!(site.exists());
+}
+
+/// A run's token goes with its cancel, before its agent has ended: the entry
+/// of the execution, then the one of a shadow, each keep the folder.
+#[tokio::test]
+async fn a_hard_delete_waits_for_a_cancelled_run_and_its_shadows_to_end() {
+    use std::time::Duration;
+    for shadow in [false, true] {
+        let root = tempfile::TempDir::new().unwrap();
+        let site = root.path().join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        let state = state_scanning(vec![]);
+        insert(&state, "site", site.to_str().unwrap()).await;
+        // The run that still ends is a sub-workflow's, filed under no project.
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO workflows (id, name, project_id, trigger_json, steps_json, created_at, updated_at)
+                     VALUES ('wf', 'Site', 'site', '{}', '[]', 'now', 'now'),
+                            ('sub', 'Sub', NULL, '{}', '[]', 'now', 'now');
+                     INSERT INTO workflow_runs (id, workflow_id, status, parent_run_id, started_at)
+                     VALUES ('parent', 'wf', 'Running', NULL, 'now'),
+                            ('child', 'sub', 'Running', 'parent', 'now');",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let token = tokio_util::sync::CancellationToken::new();
+        let taken = if shadow {
+            "shadow:child:0:again"
+        } else {
+            "child"
+        };
+        state
+            .cancel_registry
+            .lock()
+            .unwrap()
+            .insert(taken.into(), token.clone());
+        let executing = (!shadow).then(|| {
+            crate::AgentRuntimeGuard::insert(
+                &state.agent_runtime_registry,
+                crate::workflows::runner::executing_key("child"),
+            )
+        });
+        let stop = || {
+            super::super::stop_work::stop_project_work_within(
+                &state,
+                "site",
+                vec![site.clone()],
+                Duration::from_millis(150),
+            )
+        };
+
+        let refusal = stop().await.unwrap_err();
+        assert!(refusal.contains("still stopping"), "{refusal}");
+        assert!(token.is_cancelled());
+        assert_eq!(
+            state.cancel_registry.lock().unwrap().contains_key(taken),
+            shadow,
+            "only a shadow keeps its token"
+        );
+        let refused = |id| crate::core::closing_projects::refusal(Some(id), &[]);
+        assert!(refused("site").is_none(), "given up: the project is open");
+
+        drop(executing);
+        state.cancel_registry.lock().unwrap().remove(taken);
+        let stopped = stop().await.unwrap();
+        assert!(refused("site").is_some(), "closed until the folder is gone");
+        assert!(stop().await.is_err(), "one deletion at a time");
+        drop(stopped);
+        assert!(refused("site").is_none());
+    }
+}
+
+/// A worker led from another project, in a room filed under no project, still
+/// works in this repository.
+#[tokio::test]
+async fn a_hard_delete_waits_for_a_worker_whose_room_is_elsewhere() {
+    let root = tempfile::TempDir::new().unwrap();
+    let site = root.path().join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    let state = state_scanning(vec![]);
+    let reply = project_at_work(&state, &site).await;
+    state.cancel_registry.lock().unwrap().remove("reply");
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE task_executions SET sub_discussion_id = 'elsewhere', status = 'Done'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    state
+        .cancel_registry
+        .lock()
+        .unwrap()
+        .insert("elsewhere".into(), reply.clone());
+
+    let refusal = super::super::stop_work::stop_project_work_within(
+        &state,
+        "site",
+        vec![site.clone()],
+        std::time::Duration::from_millis(120),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(refusal.contains("still stopping"), "{refusal}");
+    assert!(reply.is_cancelled());
+}
+
+/// What is left of a stopped turn or job once its token is gone: the settlement
+/// of a dispatch, a resume job, a debate. Each alone keeps the folder.
+#[tokio::test]
+async fn a_hard_delete_waits_for_what_a_stopped_turn_leaves_running() {
+    let root = tempfile::TempDir::new().unwrap();
+    let site = root.path().join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    let state = state_scanning(vec![]);
+    project_at_work(&state, &site).await;
+    state.cancel_registry.lock().unwrap().clear();
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "UPDATE agent_dispatch_jobs SET status = 'Cancelled';
+                 UPDATE task_executions SET status = 'Done';
+                 INSERT INTO agent_resume_jobs
+                   (id, discussion_id, target_agent_json, kind, status, dedupe_key, reason,
+                    scheduled_at, created_at, updated_at)
+                 VALUES ('job', 'room', '{}', 'Wake', 'Cancelled', 'job', 'r', 'now', 'now', 'now');",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let stop = || {
+        super::super::stop_work::stop_project_work_within(
+            &state,
+            "site",
+            vec![site.clone()],
+            std::time::Duration::from_millis(120),
+        )
+    };
+    let settling = crate::CancelGuard::insert(
+        &state.cancel_registry,
+        crate::api::orchestration::dispatch_settling_key("reply"),
+    );
+    assert!(stop().await.is_err(), "the settlement of the dispatch");
+    drop(settling);
+    // A dispatch that is starting: its observer is not registered yet.
+    let starting = crate::api::orchestration::dispatch_settling_key("reply");
+    for key in ["agent-job:job", "debate:room", "room", starting.as_str()] {
+        let running = crate::AgentRuntimeGuard::insert(&state.agent_runtime_registry, key);
+        let overlapping = crate::AgentRuntimeGuard::insert(&state.agent_runtime_registry, key);
+        drop(overlapping);
+        assert!(stop().await.is_err(), "{key}");
+        drop(running);
+    }
+    stop().await.unwrap();
+}

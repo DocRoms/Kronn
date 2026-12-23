@@ -1406,6 +1406,14 @@ impl NotifySecurityPolicy {
     }
 }
 
+/// What the [`executing_key`] of every run starts with.
+pub const EXECUTING_PREFIX: &str = "workflow-run:";
+
+/// The `agent_runtime_registry` key of a run that executes.
+pub fn executing_key(run_id: &str) -> String {
+    format!("{EXECUTING_PREFIX}{run_id}")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_run_with_notify_policy(
     state: AppState,
@@ -1418,6 +1426,15 @@ pub async fn execute_run_with_notify_policy(
     inherited_workspace: Option<String>,
     notify_security_policy: NotifySecurityPolicy,
 ) -> Result<()> {
+    // KT-2096 — a cancel takes the run's token at once: this entry stays until
+    // the run has really ended, its directories included.
+    let _executing =
+        crate::AgentRuntimeGuard::insert(&state.agent_runtime_registry, executing_key(&run.id));
+    let project_id = run.project_id.as_deref().or(workflow.project_id.as_deref());
+    let folders: Vec<&str> = inherited_workspace.as_deref().into_iter().collect();
+    if let Some(refusal) = crate::core::closing_projects::refusal(project_id, &folders) {
+        anyhow::bail!(refusal);
+    }
     // KT-1096 — every execution of a run, resumes included, runs the
     // revision pinned at its first one.
     // KT-920 — the repository profiles the tree reads are resolved first,

@@ -589,6 +589,9 @@ pub(crate) async fn run_job(state: AppState, id: String) {
     let Some((job, guard)) = claim_with_token(&state, &id).await else {
         return;
     };
+    // A cancel takes the token at once: this entry stays until the job has ended.
+    let _running =
+        crate::AgentRuntimeGuard::insert(&state.agent_runtime_registry, format!("agent-job:{id}"));
 
     let result = if job.view.kind == AgentResumeJobKind::Command {
         let Some(spec) = job.command_spec.clone() else {

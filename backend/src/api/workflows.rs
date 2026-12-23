@@ -9307,7 +9307,7 @@ pub async fn list_batch_run_summaries(
             .map(|registry| registry.keys().cloned().collect())
             .unwrap_or_default();
         if let Ok(runtimes) = state.agent_runtime_registry.lock() {
-            keys.extend(runtimes.iter().cloned());
+            keys.extend(runtimes.keys().cloned());
         }
         keys
     };
