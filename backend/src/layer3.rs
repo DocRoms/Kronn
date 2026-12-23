@@ -24,7 +24,9 @@ pub mod agents {
 pub mod api {
     pub use kronn_artifacts::api::{artifact_portability, signal_catalog};
     pub use kronn_plugins::api::*; // kronn-l2's api and the plugin modules
-    pub use kronn_rooms::api::{disc_helpers, disc_introspection, disc_invite, disc_prompts};
+    pub use kronn_rooms::api::{
+        disc_helpers, disc_introspection, disc_invite, disc_prompts, disc_turns,
+    };
     pub mod agent_tools;
     pub mod audit;
     pub mod disc_source;

@@ -84,6 +84,9 @@ Release notes for 0.9.3 and earlier are available in the
   elsewhere, or replaces it with a corrected one. The old card says why or links
   the new one, can no longer be answered, and never counts as an answer. You can
   reopen a withdrawn card (KT-2588, KT-2568).
+- Rooms: an agent can post news with `expects_reply: false`, and close several
+  turns it owes at once without posting, so the list of open turns shows real
+  ones (KT-2571).
 
 ### Changed
 

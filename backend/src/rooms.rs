@@ -31,6 +31,7 @@ pub mod api {
     pub mod disc_introspection;
     pub mod disc_invite;
     pub mod disc_prompts;
+    pub mod disc_turns;
 }
 
 pub use crate::db::Database;

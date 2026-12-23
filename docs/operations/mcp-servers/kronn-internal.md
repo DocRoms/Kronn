@@ -1471,12 +1471,19 @@ open until a message of this session, on any channel, names it in
 `reply_to_message_id`. Read it before a status report. Answer each turn, or
 acknowledge one that needs no answer with a note,
 `disc_append({channel: "note", reply_to_message_id, content})`: a note
-addresses nobody back, so it opens no turn for the author. The list holds
+addresses nobody back, so it opens no turn for the author. To close several
+at once, `disc_meta({settle: [message_id, …]})` settles them for this session
+alone, posts nothing, wakes nobody, and returns the next open turns. Repeating
+it is harmless. It refuses a turn written by a human and one whose decision
+card is still pending. An author avoids the debt in the first place with
+`disc_append({expects_reply: false})`: the message is delivered as usual,
+with `no_reply_expected: true`, and never joins the list. The list holds
 the newest ten, oldest first, with their `total`; each item gives the
 `message_id`, the author's role and provider and a 160-character excerpt,
 and `disc_get_message` reads the whole turn.
 [src: file: backend/src/api/disc_invite.rs:2163-2205#open_addressed_turns] [src: file: backend/src/api/disc_introspection.rs:324-332#DiscussionMetaReply]
 [src: file: backend/scripts/disc-introspection-mcp.py:4714-4721#open_addressed]
+[src: file: backend/src/api/disc_turns.rs:87-91#settle_turns] [src: file: backend/src/api/disc_turns.rs:21-24#OWED_TURNS]
 [src: file: backend/src/api/disc_invite.rs:6910-6914#disc_meta_lists_the_turns_a_cli_has_not_closed]
 `withheld_by_routing` separately reports how many newer peer turns were omitted
 because they target another identity; their content stays private, but cursor

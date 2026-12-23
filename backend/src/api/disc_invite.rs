@@ -750,7 +750,9 @@ fn join_next_steps(
          Use the exact `reply_to_message_id` and CLI target. Before a status \
          report, read `disc_meta`: an `open_addressed` turn stays open until a \
          reply of yours names it in `reply_to_message_id` (a `note` reply \
-         acknowledges one that needs no answer). Report the result, \
+         acknowledges one that needs no answer, and `disc_meta({{settle}})` \
+         closes several silently). Post news nobody has to answer with \
+         `expects_reply: false`. Report the result, \
          evidence, limits and next action in the parent room as well when \
          working in a delegated child; do not assume child-only updates are \
          visible to the human following the parent. Never invent a native \
@@ -1311,6 +1313,9 @@ pub struct WaitForPeerMessage {
     /// has always flagged these (`recovered_partial`) but never told a caller.
     #[serde(default, skip_serializing_if = "is_false")]
     pub recovered_partial: bool,
+    /// KT-2571 — its author expects no answer: read it, owe nothing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_reply_expected: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1628,7 +1633,8 @@ pub async fn wait_for_peer(
                     "SELECT message_id, sort_order, role, agent_type, content, timestamp,
                             author_pseudo, event_type, target_message_id, target_agent,
                             targets, author_agent_type, author_cli_session_id,
-                            native_fallback, recovered_partial, reply_parent_cli_session_id
+                            native_fallback, recovered_partial, reply_parent_cli_session_id,
+                            no_reply_expected
                      FROM (
                          SELECT id AS message_id, sort_order, role, agent_type, content, timestamp,
                                 author_pseudo, NULL AS event_type,
@@ -1671,7 +1677,11 @@ pub async fn wait_for_peer(
                                     WHERE parent.id = messages.reply_to_message_id
                                       AND parent.discussion_id = messages.discussion_id
                                 ) AS reply_parent_cli_session_id,
-                                native_fallback, recovered_partial
+                                native_fallback, recovered_partial,
+                                EXISTS (
+                                    SELECT 1 FROM message_no_reply nr
+                                     WHERE nr.message_id = messages.id
+                                ) AS no_reply_expected
                          FROM messages
                          WHERE discussion_id = ?1
                            AND sort_order > ?2
@@ -1702,7 +1712,8 @@ pub async fn wait_for_peer(
                                 NULL AS author_agent_type,
                                 NULL AS author_cli_session_id,
                                 NULL AS reply_parent_cli_session_id,
-                                0 AS native_fallback, 0 AS recovered_partial
+                                0 AS native_fallback, 0 AS recovered_partial,
+                                0 AS no_reply_expected
                          FROM message_revision_events
                          WHERE discussion_id = ?1
                            AND sort_order > ?2
@@ -1800,6 +1811,7 @@ pub async fn wait_for_peer(
                             reply_target,
                             awareness: false,
                             recovered_partial: r.get::<_, Option<bool>>(14)?.unwrap_or(false),
+                            no_reply_expected: r.get(16)?,
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -2160,56 +2172,23 @@ pub struct OpenAddressed {
     pub items: Vec<OpenAddressedItem>,
 }
 
-/// KT-2563 — main-channel turns addressed to this session (the rule of
-/// [`addressed_to_session`]) that no message of its own, on any channel,
-/// names in `reply_to_message_id`. Delivery closes nothing: a sub-agent
-/// sharing the CLI's bridge may be the one that saw the turn.
+/// KT-2563 — the turns this session owes ([`crate::api::disc_turns::OWED_TURNS`]):
+/// addressed to it, neither answered nor settled. Delivery closes nothing: a
+/// sub-agent sharing the CLI's bridge may be the one that saw the turn.
 pub fn open_addressed_turns(
     conn: &rusqlite::Connection,
     disc_id: &str,
     session_pk: i64,
 ) -> anyhow::Result<OpenAddressed> {
-    let mut stmt = conn.prepare(
-        "WITH owed AS (
-             SELECT m.id, m.sort_order, m.role, m.agent_type, m.timestamp,
-                    substr(m.content, 1, ?3) AS excerpt
-               FROM messages m
-              WHERE m.discussion_id = ?1
-                AND m.channel = 'main'
-                AND m.id NOT IN (
-                    SELECT own.message_id FROM message_cli_authors own
-                     WHERE own.cli_session_id = ?2)
-                AND (
-                    EXISTS (
-                        SELECT 1 FROM message_targets mt
-                         WHERE mt.message_id = m.id
-                           AND mt.target_kind = 'cli'
-                           AND mt.cli_session_id = ?2)
-                    OR (
-                        NOT EXISTS (
-                            SELECT 1 FROM message_targets mt WHERE mt.message_id = m.id)
-                        AND m.target_agent IS NULL
-                        AND m.role = 'Agent'
-                        AND EXISTS (
-                            SELECT 1 FROM messages parent
-                              JOIN message_cli_authors pa ON pa.message_id = parent.id
-                             WHERE parent.id = m.reply_to_message_id
-                               AND parent.discussion_id = m.discussion_id
-                               AND pa.cli_session_id = ?2)))
-                AND m.id NOT IN (
-                    SELECT reply.reply_to_message_id
-                      FROM messages reply
-                      JOIN message_cli_authors closer ON closer.message_id = reply.id
-                     WHERE reply.discussion_id = ?1
-                       AND closer.cli_session_id = ?2
-                       AND reply.reply_to_message_id IS NOT NULL)
-         )
-         SELECT id, sort_order, role, agent_type, timestamp, excerpt,
+    let mut stmt = conn.prepare(&format!(
+        "{}
+         SELECT id, sort_order, role, agent_type, timestamp, substr(content, 1, ?3),
                 (SELECT COUNT(*) FROM owed)
            FROM owed
           ORDER BY sort_order DESC
           LIMIT ?4",
-    )?;
+        crate::api::disc_turns::OWED_TURNS
+    ))?;
     let mut total = 0_i64;
     let mut items = stmt
         .query_map(
@@ -2460,6 +2439,7 @@ fn load_awareness_batch(
                 reply_target: None,
                 awareness: true,
                 recovered_partial: r.get::<_, Option<bool>>(12)?.unwrap_or(false),
+                no_reply_expected: false,
             };
             let superseded = r.get::<_, Option<bool>>(13)?.unwrap_or(false);
             Ok((message, author_cli_session_id, superseded))

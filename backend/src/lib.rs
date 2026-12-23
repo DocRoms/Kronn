@@ -3172,6 +3172,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::disc_introspection::disc_meta),
         )
         .route(
+            "/api/discussions/{id}/turns/settle",
+            post(api::disc_turns::settle),
+        )
+        .route(
             "/api/discussions/{id}/message/{idx}",
             get(api::disc_introspection::disc_get_message),
         )
