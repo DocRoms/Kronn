@@ -505,6 +505,11 @@ pub fn registry_prefix(run_id: &str) -> String {
     format!("shadow:{run_id}:")
 }
 
+/// The run a `cancel_registry` key belongs to, when it is a shadow's.
+pub fn run_of_registry_key(key: &str) -> Option<&str> {
+    key.strip_prefix("shadow:")?.split(':').next()
+}
+
 type ShadowRegistry = std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>;
 
 /// How many shadows of `run_id` are still running: each leaves the registry

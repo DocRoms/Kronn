@@ -773,6 +773,8 @@ pub async fn delete(
         None
     };
 
+    // Held until the project's row is gone, or the deletion gives up.
+    let mut _stopped = None;
     // Hard delete: remove filesystem directory
     if let Some(ref proj) = project {
         let path = scanner::resolve_host_path(&proj.path);
@@ -793,6 +795,14 @@ pub async fn delete(
             &home_folders(),
         ) {
             return Json(ApiResponse::err(refusal));
+        }
+        // KT-2096 — nothing goes from under an agent, a command or a run.
+        let folders = vec![std::path::PathBuf::from(&proj.path), path.clone()];
+        match super::stop_work::stop_project_work(&state, &id, folders).await {
+            Ok(stopped) => _stopped = Some(stopped),
+            Err(refusal) => {
+                return Json(ApiResponse::err_coded(ApiErrorCode::Conflict, refusal));
+            }
         }
 
         if path.exists() {

@@ -1059,6 +1059,12 @@ pub async fn stream_claimed_dispatch_job(
             .ok()
             .flatten()
     };
+    // The stream's task runs before its observer is registered: this covers the
+    // gap for whoever waits for the dispatch to end, without calling it alive.
+    let starting = crate::AgentRuntimeGuard::insert(
+        &state.agent_runtime_registry,
+        crate::api::orchestration::dispatch_settling_key(&job.id),
+    );
     let (stream, completion) = match initial_event {
         Some(event) => {
             make_agent_stream_tracked_with_initial_event(
@@ -1083,6 +1089,7 @@ pub async fn stream_claimed_dispatch_job(
         }
     };
     let observe = observe_dispatch_completion(state, job, completion);
+    drop(starting);
     tokio::spawn(async move {
         let _power_lease = power_lease;
         observe.await;

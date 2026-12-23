@@ -1830,7 +1830,10 @@ const BATCH_CHANGED: &str =
 /// The cancel-registry keys under which work of discussion `id` may be live:
 /// its legacy stream, each of its dispatches, and each of its resume jobs
 /// (a command job runs in the discussion's folder).
-fn discussion_cancel_keys(conn: &rusqlite::Connection, id: &str) -> anyhow::Result<Vec<String>> {
+pub fn discussion_cancel_keys(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> anyhow::Result<Vec<String>> {
     let keys = conn
         .prepare(
             "SELECT ?1
@@ -1860,7 +1863,7 @@ fn live_agent_refusal(
         .iter()
         .find(|(_, keys)| {
             keys.iter()
-                .any(|key| tokens.contains_key(key) || runtimes.contains(key))
+                .any(|key| tokens.contains_key(key) || runtimes.contains_key(key))
         })
         .map(|(name, _)| {
             BatchRefusal::named(ApiErrorCode::BatchChildRunning, name, CHILD_AGENT_RUNNING)

@@ -24,6 +24,7 @@ pub mod resource_links;
 pub mod resource_prewarm;
 pub mod resources;
 pub mod skill_migration;
+mod stop_work;
 pub mod template;
 pub mod template_merge;
 #[cfg(test)]

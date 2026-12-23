@@ -1072,7 +1072,7 @@ async fn register_live_work(
                 .agent_runtime_registry
                 .lock()
                 .unwrap()
-                .insert(dispatch);
+                .insert(dispatch, 1);
             return None;
         }
         LiveWork::CommandJob => {

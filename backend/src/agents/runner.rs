@@ -4707,6 +4707,12 @@ pub async fn start_agent_classified(
     // The authority is the agent's own saved setting, read now for the agent
     // actually launched: no boolean a route passes (a reviewer inheriting its
     // author's, a value cached at the start of a run) can stand in for it.
+    let folders = [Some(config.project_path), config.work_dir];
+    let folders: Vec<&str> = folders.into_iter().flatten().collect();
+    let project = config.project_id.or(config.user_config_project_id);
+    if let Some(refusal) = crate::core::closing_projects::refusal(project, &folders) {
+        return Err(StartFailure::refused(refusal));
+    }
     let native = requires_explicit_full_access(config.agent_type);
     if native && !crate::core::config::saved_native_enabled(config.agent_type) {
         return Err(StartFailure::refused(native_full_access_refusal(
