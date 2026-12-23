@@ -43,7 +43,7 @@ This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
 [src: file: frontend/src/lib/messageTargets.ts:131-147#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5231-5242#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5244-5255#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -85,9 +85,9 @@ time, so any other Kronn call ends that wait; the call's result carries
 `wait_preempted` and the agent must re-arm. True zero-turn silence on such a
 host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1802-1871#addressed_to_caller]
-[src: file: backend/src/api/disc_invite.rs:1230-1234#AWARENESS_MAX_MESSAGES]
+[src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7491-7522#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:12736-12743#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py:12780-12787#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -124,9 +124,9 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
 [src: file: backend/src/db/discussions.rs:1664-1684#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:4047-4049#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:4059-4061#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1338-1346#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4299-4554#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4311-4566#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1980-1988#resolved_targets]
@@ -181,8 +181,8 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5231-5317#_structured_message_targets]
-[src: file: backend/src/api/disc_source.rs:475-495#legacy_requested_target]
+[src: file: backend/scripts/disc-introspection-mcp.py:5244-5330#_structured_message_targets]
+[src: file: backend/src/api/disc_source.rs:479-499#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
 transaction. Exact CLI identities create no local runner: the addressed session
@@ -211,7 +211,7 @@ loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
 [src: file: backend/src/api/disc_source.rs:496-529#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:583-610#message_cli_author_target]
 [src: file: backend/src/api/disc_invite.rs:1779-1837#reply_target]
-[src: file: backend/src/api/disc_invite.rs:2259-2279#addressed_to_session]
+[src: file: backend/src/api/disc_invite.rs:2238-2258#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:565-578#reply_target]
 
 A joined CLI or a workflow Agent step posting a report without a recipient

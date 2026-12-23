@@ -17,7 +17,7 @@ session-limit refusal is not retried: the run waits for the announced reset on
 the same provider (KT-811), or is parked for a human. The user then has to
 notice the failed run, edit Claude to Codex (for example), and replay it by hand.
 [src: file: backend/src/models/workflows.rs:2219-2225#RetryConfig]
-[src: file: backend/src/workflows/steps.rs:478-484#retry_backoff_unit]
+[src: file: backend/src/workflows/steps.rs:485-491#retry_backoff_unit]
 [src: file: backend/src/workflows/steps.rs:1477-1484#classify]
 [src: user: 2026-08-10: unattended workflow steps should continue on an
 explicit fallback and make the switch visible]
@@ -49,13 +49,13 @@ does not mean enabling the feature without consent on a fresh installation.
 An agent start contains the provider/transport, filesystem and MCP context,
 skills/directives/profiles, tool executor, tier, explicit model override, and
 discussion identity. Switching Claude to Codex or Ollama changes more than the
-`--model` flag. [src: file: backend/src/agents/runner.rs:3218-3373#AgentStartConfig]
+`--model` flag. [src: file: backend/src/agents/runner.rs:3231-3392#AgentStartConfig]
 
 Kronn already has the useful abstraction needed for routing: `ModelTier` plus a
 per-agent `ModelTierConfig`. Concrete models are resolved independently for
 Claude, Codex, Gemini, Copilot, Ollama, and LiteLLM. An explicit per-step model
 currently wins over the tier. [src: file: backend/src/models/setup.rs:2175-2221#ModelTier]
-[src: file: backend/src/agents/runner.rs:3827-3861#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3847-3881#resolve_model_flag]
 
 Consequently, a fallback target must be represented as:
 
@@ -119,7 +119,7 @@ The execution boundary currently exposes strings for start failures and only
 three coarse discussion outcomes (`Finished { success }`, `PreflightFailed`,
 `RuntimeUnavailable`). The richer rate-limit/auth/server detection is a
 presentation helper that scans raw output after execution; it is not a routing
-contract. [src: file: backend/src/agents/runner.rs:4673-4674#start_agent_with_config]
+contract. [src: file: backend/src/agents/runner.rs:4693-4694#start_agent_with_config]
 [src: file: backend/src/api/discussions/streaming.rs:1745-1750#AgentExecutionOutcome]
 [src: file: backend/src/api/discussions/orchestration.rs:1403-1543#detect_agent_error_hint]
 
@@ -164,15 +164,15 @@ must use the typed value. Unknown errors are not fallback-eligible.
 Kronn already has an Ollama `TypedSchema` quality escalation that retries on
 Claude after local validation and repair fail. That behavior is adjacent, but
 semantically different from availability fallback and should eventually use an
-explicit escalation policy rather than be folded into this router. [src: file: backend/src/workflows/steps.rs:1610-1700#escalation_step]
+explicit escalation policy rather than be folded into this router. [src: file: backend/src/workflows/steps.rs:1617-1707#escalation_step]
 
 ## Workflow replay and continuation safety
 
 This is the hardest part. An Agent step can modify the worktree or call tools
 before a provider error. The current executor streams output and tool markers,
 then only returns success or a string error; it does not produce a durable
-effect boundary suitable for safe cross-agent replay. [src: file: backend/src/workflows/steps.rs:2269-2281#drive_agent_to_output]
-[src: file: backend/src/workflows/steps.rs:1941-1973#run_agent_with_timeout]
+effect boundary suitable for safe cross-agent replay. [src: file: backend/src/workflows/steps.rs:2306-2318#drive_agent_to_output]
+[src: file: backend/src/workflows/steps.rs:1948-1980#run_agent_with_timeout]
 
 The router must distinguish these cases:
 
@@ -191,7 +191,7 @@ the fallback router should reuse the same principle. Agent and Batch Quick
 Prompt steps are currently outside that uncertain-effect journal, so they need
 an equivalent durable attempt intent before automatic fallback can be
 restart-safe. [src: file: backend/src/workflows/runner.rs:565-587#uncertain_side_effect_type]
-[src: file: backend/src/workflows/runner.rs:5790-5799#retry_uncertain_effect]
+[src: file: backend/src/workflows/runner.rs:5816-5825#retry_uncertain_effect]
 
 Additional workflow invariants:
 
@@ -255,7 +255,7 @@ The current spawn audit found these distinct Kronn-owned paths:
 | Debate final synthesis | Starts the primary synthesis agent. [src: file: backend/src/api/discussions/orchestration.rs:966-1123#synthesis_external_http] |
 | Automatic discussion summary | None any more: removed in 0.13.0, a summary only exists on demand. [src: file: backend/src/models/discussions.rs:566-590#SummaryStrategy] |
 | Explicit discussion summary | User-triggered summary path. [src: file: backend/src/api/disc_introspection.rs:782-981#generate_summary_on_demand] |
-| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:646-948#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2684-2925#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4734-4834#execute_step_until] |
+| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:646-948#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2721-2962#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4734-4834#execute_step_until] |
 | Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:327-380#audit_tier] [src: file: backend/src/api/audit/full.rs:1934-1948#start] |
 | Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:496-519#audit_tier] [src: file: backend/src/api/audit/drift.rs:1214-1224#start] |
 
@@ -281,7 +281,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 `DiscussionMessage` already persists the actual `agent_type`, `model_tier`, and
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
 Run Detail renders them. [src: file: backend/src/models/discussions.rs:360-408#DiscussionMessage]
-[src: file: backend/src/models/workflows.rs:2784-2797#step_agent]
+[src: file: backend/src/models/workflows.rs:2790-2803#step_agent]
 [src: file: frontend/src/components/workflows/RunDetail.tsx:1335-1342#StepModelBadge]
 
 Workflow Agent steps also keep a per-attempt trail (`StepResult.agent_provenance`:
@@ -292,7 +292,7 @@ fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
 [src: file: backend/src/models/workflows.rs:2546-2625#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:2126-2150#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:6251-6273#selected_attempt]
+[src: file: backend/src/workflows/runner.rs:6277-6299#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:
 

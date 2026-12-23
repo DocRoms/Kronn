@@ -52,7 +52,7 @@ itself is stopped.
   Kronn process itself was started with. What exists only because the sandbox
   refuses something (the offline switch, caches moved out of the home) is
   left out of a validation that runs without it.
-  [src: file: backend/src/api/orchestration.rs:11278-11337#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:11334-11393#launch_for_reach]
 - The socket comes from `DOCKER_HOST` (Unix only), then `docker context
   inspect`, then the known OrbStack, Docker Desktop, Colima and `/var/run`
   paths. A TCP endpoint is refused.
@@ -92,7 +92,7 @@ name that merely contains `localhost` keeps the gate red. The hold names those t
 and says to keep them out of the gate. A real failure next to them, or more
 failures than the stored output explains one by one, keeps the gate the
 worker's. With full access no sandbox runs the gate, and the rule is off.
-[src: file: backend/src/api/orchestration.rs:10877-10913#loopback_refused_tests]
+[src: file: backend/src/api/orchestration.rs:10907-10943#loopback_refused_tests]
 
 Kronn's own autoCode dry runs, which call a loopback stub, probe a loopback
 connect once and skip with an explicit message where it is refused.

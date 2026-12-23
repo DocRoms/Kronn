@@ -85,8 +85,9 @@ that version as its default image tag (`make bump` updates it).
 
 Every external image in the two Dockerfiles carries its tag and a digest. The
 archives of glab, Fastly CLI and MCP, bun and RTK have a sha256 per architecture in
-`backend/image/downloads.sha256`, and ccusage installs from the lockfile in
-`backend/image/ccusage/`. A build reads these values and stops on a difference; it
+`backend/image/downloads.sha256`, and ccusage and the Playwright browser
+install from the lockfiles in `backend/image/ccusage/` and
+`backend/image/playwright-mcp/`. A build reads these values and stops on a difference; it
 never updates them, and CI checks that none is missing (`image_pins.py`). System
 packages stay outside: two builds can still differ by an apt update.
 
@@ -94,7 +95,16 @@ packages stay outside: two builds can still differ by an apt update.
 python3 backend/scripts/ci/image_pins.py refresh-images     # needs Docker; prints version, digest, platforms
 python3 backend/scripts/ci/image_pins.py refresh-downloads  # after a *_VERSION change in backend/Dockerfile
 (cd backend/image/ccusage && npm install --package-lock-only --ignore-scripts)  # after a ccusage version change
+(cd backend/image/playwright-mcp && npm install --package-lock-only --ignore-scripts)  # after a PLAYWRIGHT_MCP_PACKAGE change
 ```
+
+The catalogue's MCP servers are not locked the same way (KT-2597). `npx -y
+<package>@<version>` pins the server; npm resolves what it depends on at launch,
+as the unprivileged user, with the keys of that server only. A lockfile for each
+would mean installing every server of the catalogue in the image and on each
+host. The versions Playwright's server depends on are exact, so the browser the
+image installs is the one it drives.
+[src: file: backend/src/core/registry.rs:147#PLAYWRIGHT_MCP_PACKAGE]
 
 Digests do not move on their own: run `refresh-images` before a release to take the
 base images' security updates.

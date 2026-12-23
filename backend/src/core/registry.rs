@@ -2802,17 +2802,23 @@ mod tests {
             .strip_prefix("@playwright/mcp@")
             .expect("a version");
         let dockerfile = include_str!("../../Dockerfile");
-        assert!(
-            dockerfile.contains(&format!("ARG PLAYWRIGHT_MCP_VERSION={pinned}\n")),
-            "backend/Dockerfile must install the browser of {PLAYWRIGHT_MCP_PACKAGE}"
+        // KT-2597 — the image takes the server and all it depends on from a
+        // lockfile, for the system libraries as for the browser.
+        let lock: serde_json::Value =
+            serde_json::from_str(include_str!("../../image/playwright-mcp/package-lock.json"))
+                .expect("a lockfile");
+        let packages = lock["packages"].as_object().expect("packages");
+        assert_eq!(
+            packages["node_modules/@playwright/mcp"]["version"], pinned,
+            "backend/image/playwright-mcp must lock {PLAYWRIGHT_MCP_PACKAGE}"
         );
+        for (name, package) in packages.iter().filter(|(name, _)| !name.is_empty()) {
+            assert!(package["integrity"].is_string(), "{name} has no integrity");
+        }
+        assert!(dockerfile.contains("cd /app/image/playwright-mcp \\\n    && npm ci "));
+        assert!(dockerfile.contains("node_modules/.bin/playwright install-deps chromium"));
         assert!(dockerfile
-            .contains("npx -y \"@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}\" install-browser"));
-        // KT-2597 — the system libraries come from the `playwright` that same
-        // server depends on, not from whichever release is current.
-        assert!(dockerfile.contains(
-            "npx -y -p \"@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}\" playwright install-deps chromium"
-        ));
+            .contains("node_modules/.bin/playwright-mcp install-browser chrome-for-testing"));
         let help = builtin_registry()
             .into_iter()
             .find(|definition| definition.id == "mcp-playwright")
