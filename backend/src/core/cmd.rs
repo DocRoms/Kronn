@@ -1888,6 +1888,8 @@ mod tests {
             ("backend/src/audit.rs", 1),
             ("backend/src/plugins.rs", 1),
             ("backend/src/rooms.rs", 1),
+            ("backend/src/orchestration_tests.rs", 1),
+            ("backend/src/agent_tests.rs", 1),
             ("backend/tests/api_tests.rs", 1),
             // macOS test only: the helper process and the ps/pgrep/lsof probes
             ("backend/tests/power_guard_orphan.rs", 1),
