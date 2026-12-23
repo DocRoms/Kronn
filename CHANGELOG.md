@@ -346,6 +346,8 @@ Release notes for 0.9.3 and earlier are available in the
   eight holds 37,200, with no change in behaviour (KT-2135, KT-1926).
 - CI: the nightly Windows run builds the backend tests once and runs them in four parallel
   groups (KT-2644).
+- The redaction test now counts the bytes searched on repeated scans.
+  It still times the real redactor (KT-2519).
 
 ## [0.15.4] - 2026-12-20
 

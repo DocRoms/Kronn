@@ -4343,7 +4343,11 @@ fn best_micros(inputs: &[String; 2], runs: [u128; 2], run: &dyn Fn(&str)) -> [f6
     [0, 1].map(|slot| best[slot] as f64 / runs[slot] as f64)
 }
 
-/// Fails when sixteen times the input takes more than 32 times the CPU time,
+fn linearity_inputs(make: &dyn Fn(usize) -> String, size: usize) -> [String; 2] {
+    [make(size / 4), make(4 * size)]
+}
+
+/// Fails when sixteen times the input takes at least 32 times the CPU time,
 /// three measurements in a row. Over 3 241 measurements, single linear ones
 /// reached x38 on a loaded Mac (x20 on Linux), each followed by a passing retry;
 /// R1 put back (each BEGIN line looking for its END in the whole rest of the
@@ -4360,17 +4364,21 @@ pub(crate) fn assert_linear(
     size: usize,
     run: &dyn Fn(&str),
 ) {
-    let inputs = [make(size / 4), make(4 * size)];
+    let inputs = linearity_inputs(make, size);
     // The first run also pays for lazy statics and cold caches; the run
     // counts it sets serve the three measurements.
     let once = timed(run, &inputs[1], 1);
     let large_runs = 1_000u128.div_ceil(once.max(1));
     let runs = [16 * large_runs, large_runs];
+    assert_linear_growth(label, "us", || best_micros(&inputs, runs, run));
+}
+
+fn assert_linear_growth(label: &str, unit: &str, measure: impl Fn() -> [f64; 2]) {
     let mut seen = Vec::new();
     for _ in 0..3 {
-        let [small, large] = best_micros(&inputs, runs, run);
+        let [small, large] = measure();
         let ratio = large / small.max(1.0);
-        let measured = format!("{small:.0}us -> {large:.0}us (x{ratio:.1})");
+        let measured = format!("{small:.0}{unit} -> {large:.0}{unit} (x{ratio:.1})");
         // Shown by --nocapture, and with a failure.
         eprintln!("{label}: {measured}");
         if ratio < 32.0 {
@@ -4400,28 +4408,31 @@ fn the_linearity_check_fails_a_quadratic_pass() {
     );
 }
 
-/// R1's shape, where most of the work stays linear: the audit's own pass, plus
-/// a search of the whole rest of the text for an END line from every BEGIN
-/// line. Caught at 1 250 lines, it is caught at the 2 000 the export test uses:
-/// the rescan's share grows with the input. A loaded Mac gave x47.8 to x65.5
-/// at 1 250 lines over twelve measurements, and x35.9 to x61.0 at 1 000 over
-/// eighteen: too near the bound to fail every time.
+#[test]
+fn the_linearity_check_accepts_one_pass_over_the_listing() {
+    let inputs = linearity_inputs(&grep_listing, 1_250);
+    assert_linear_growth("one pass", "B", || {
+        inputs.each_ref().map(|s| s.len() as f64)
+    });
+}
+
+/// KT-2519 — count the bytes searched by the simulated regression. Each
+/// BEGIN starts a fresh search through the entire remaining suffix because
+/// the listing has no END. The real audit pass is timed in
+/// `the_export_passes_take_linear_time`.
 #[test]
 #[should_panic(expected = "a linear pass that also rescans the rest")]
 fn the_linearity_check_fails_a_linear_pass_that_also_rescans_the_rest() {
-    assert_linear(
-        "a linear pass that also rescans the rest",
-        &grep_listing,
-        1_250,
-        &|text: &str| {
-            crate::core::redact::redact_for_audit_artifact(text);
-            let mut at = 0;
-            while let Some(found) = text[at..].find("-----BEGIN ") {
-                at += found + "-----BEGIN ".len();
-                std::hint::black_box(text[at..].find(KEY_END));
-            }
-        },
-    );
+    let inputs = linearity_inputs(&grep_listing, 1_250);
+    let searched = inputs.each_ref().map(|text| {
+        assert!(!text.contains(KEY_END));
+        let rescanned: u64 = text
+            .match_indices("-----BEGIN ")
+            .map(|(start, marker)| (text.len() - start - marker.len()) as u64)
+            .sum();
+        (text.len() as u64 + rescanned) as f64
+    });
+    assert_linear_growth("a linear pass that also rescans the rest", "B", || searched);
 }
 
 /// A linear pass whose larger run is kept off the CPU for a while, as a loaded
