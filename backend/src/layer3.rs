@@ -25,17 +25,14 @@ pub mod api {
     pub use kronn_agent_tools::api::{agent_tools, discussion_scope_request, skills};
     pub use kronn_artifacts::api::{artifact_portability, export_keep, signal_catalog};
     pub use kronn_cards::api::discussion_questions;
+    pub use kronn_discussions::api::{disc_source, discussion_scope, discussions, trust};
     pub use kronn_plugins::api::*; // kronn-l2's api and the plugin modules
     pub use kronn_rooms::api::{
         disc_helpers, disc_introspection, disc_invite, disc_prompts, disc_turns,
     };
     pub mod audit;
-    pub mod disc_source;
-    pub mod discussion_scope;
-    pub mod discussions;
     pub mod health;
     pub mod projects;
-    pub mod trust;
 }
 pub mod core {
     pub use kronn_agent_tools::core::bridge_admit;
