@@ -1874,7 +1874,6 @@ mod tests {
             ("backend/src/core/test_mode.rs", 2),
             // test builds only: fixtures
             ("backend/src/lib.rs", 1),
-            ("backend/src/layer0.rs", 1),
             ("backend/src/runtime.rs", 1),
             ("backend/src/settings.rs", 1),
             ("backend/src/host.rs", 1),

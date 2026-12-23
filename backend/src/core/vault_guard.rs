@@ -293,7 +293,7 @@ pub fn missing_closed_refusal(path: &Path) -> String {
         .file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy();
-    missing_closed_refusal_in(&name, &crate::core::config::saved_ui_language())
+    missing_closed_refusal_in(&name, &crate::core::saved_language::saved_ui_language())
 }
 
 pub fn missing_closed_refusal_in(name: &str, language: &str) -> String {
@@ -463,7 +463,7 @@ fn nested_protected_refusal(
             (Some(false), Some(open)) => Nested::Given(open),
             (Some(false), None) => Nested::NotGiven,
         };
-        let language = crate::core::config::saved_ui_language();
+        let language = crate::core::saved_language::saved_ui_language();
         return Err(nested_protected_refusal_in(nested, &root, &language));
     }
     Ok(())

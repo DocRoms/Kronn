@@ -2570,7 +2570,7 @@ fn a_main_checkout_seed_loses_the_units_that_name_the_main_checkout() {
     std::fs::write(
         fingerprints.join("kronn-9999aaaa/dep-lib-kronn"),
         format!(
-            "{}/backend/crates/l0/../../src/layer0.rs",
+            "{}/backend/crates/host/../../src/host.rs",
             fx.repo.display()
         ),
     )

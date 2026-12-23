@@ -74,14 +74,14 @@ fn two_filters_of_one_command_warm_it_once_and_features_are_kept() {
 #[test]
 fn a_member_crate_manifest_belongs_to_its_workspace_root() {
     let plan = derive_for(
-        &["cargo build --manifest-path backend/crates/l0/Cargo.toml"],
+        &["cargo build --manifest-path backend/crates/host/Cargo.toml"],
         &["backend"],
     )
     .unwrap();
     assert_eq!(plan.roots(), ["backend"]);
     assert_eq!(
         plan.builds[0].args,
-        args("build --manifest-path backend/crates/l0/Cargo.toml --locked --offline")
+        args("build --manifest-path backend/crates/host/Cargo.toml --locked --offline")
     );
 }
 

@@ -1,6 +1,6 @@
 //! What an agent may reach and what holds it there: the access rule, the trust
 //! levels, the OS sandboxes, the directories and credentials hidden from an
-//! agent. A feature crate between kronn-l0 and kronn-l1
+//! agent. A feature crate used by the Git operations
 //! (docs/architecture/backend-crates.md). Modules keep their
 //! `crate::<top>::<name>` paths.
 // Test fixtures may start processes directly; production code cannot (clippy.toml).
@@ -18,13 +18,13 @@
     allow(dead_code, unused_imports)
 )]
 
-pub use kronn_l0::{acp, api, db, debug_without_secrets, delivery, models, workflows};
+pub use kronn_models::{acp, debug_without_secrets, models};
 pub mod agents {
-    pub use kronn_l0::agents::*;
     pub mod read_only_repos;
 }
 pub mod core {
-    pub use kronn_l0::core::*;
+    pub use kronn_host::core::*;
+    pub use kronn_models::core::{host_paths, saved_language};
     pub mod access;
     pub mod agent_route;
     pub mod artifacts_reach;

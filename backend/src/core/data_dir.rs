@@ -3,6 +3,13 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use std::path::PathBuf;
 
+pub const CONFIG_FILE: &str = "config.toml";
+
+/// Full path to config.toml
+pub fn config_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join(CONFIG_FILE))
+}
+
 /// Resolve the config directory: ~/.config/kronn/
 pub fn config_dir() -> Result<PathBuf> {
     // Check env override first (Docker)

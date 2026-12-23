@@ -14,12 +14,12 @@ path = "../../src/agent_runtime.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["dep:tempfile", "dep:serial_test", "kronn-l0/test-support", "kronn-access/test-support", "kronn-git/test-support", "kronn-resources/test-support"]
+test-support = ["dep:tempfile", "dep:serial_test", "kronn-models/test-support", "kronn-access/test-support", "kronn-git/test-support", "kronn-resources/test-support"]
 
 [dependencies]
 serial_test = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
-kronn-l0 = { path = "../l0", default-features = false }
+kronn-models = { path = "../models", default-features = false }
 kronn-access = { path = "../access", default-features = false }
 kronn-git = { path = "../git", default-features = false }
 kronn-resources = { path = "../resources", default-features = false }
@@ -57,7 +57,7 @@ directories = { workspace = true }
 errno = { workspace = true }
 
 [dev-dependencies]
-kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
+kronn-models = { path = "../models", default-features = false, features = ["test-support"] }
 kronn-access = { path = "../access", default-features = false, features = ["test-support"] }
 kronn-git = { path = "../git", default-features = false, features = ["test-support"] }
 kronn-resources = { path = "../resources", default-features = false, features = ["test-support"] }

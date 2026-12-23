@@ -2710,9 +2710,7 @@ pub fn clear_discussion_workspace(conn: &Connection, id: &str) -> Result<bool> {
     Ok(affected > 0)
 }
 
-/// Workspace mode of a discussion that reviews a commit (KT-1645): it owns a
-/// detached worktree and never falls back to the project's main checkout.
-pub const REVIEW_WORKSPACE_MODE: &str = "Review";
+pub use crate::models::discussions::REVIEW_WORKSPACE_MODE;
 
 /// Ids of the archived review discussions (KT-1645) that still point at a
 /// worktree: the ones whose checkout is due for release.

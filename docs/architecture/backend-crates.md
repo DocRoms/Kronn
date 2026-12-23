@@ -1,6 +1,6 @@
 # Backend crates
 
-The backend is a Cargo workspace of thirty-one crates: a base crate, four layers,
+The backend is a Cargo workspace of thirty-eight crates: nine base crates, three layers,
 twenty-three feature crates, two crates that hold only tests, and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
@@ -12,26 +12,33 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | Crate | Root file | Depends on |
 |---|---|---|
 | `kronn-redact` (base: the redaction of secrets) | `backend/src/redact.rs` | external crates only |
-| `kronn-l0` | `backend/src/layer0.rs` | `kronn-redact` |
-| `kronn-access` (feature: what an agent may reach) | `backend/src/access.rs` | `kronn-l0` |
-| `kronn-git` (feature: Git, worktrees, a worker's lane) | `backend/src/git.rs` | `kronn-l0`, `kronn-access` |
-| `kronn-resources` (feature: the reusable definitions and their storage) | `backend/src/resources.rs` | `kronn-l0`, `kronn-access`, `kronn-git` |
-| `kronn-agents` (feature: the agent runners and what connects them) | `backend/src/agent_runtime.rs` | `kronn-l0`, `kronn-access`, `kronn-git`, `kronn-resources` |
-| `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0`, `kronn-access`, `kronn-git`, `kronn-resources`, `kronn-agents` |
-| `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-l0`, `kronn-agents` |
-| `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-agents` |
-| `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-l0`, `kronn-resources` |
-| `kronn-federation` (feature: the WebSocket bus and the federation between instances) | `backend/src/federation.rs` | `kronn-l0`, `kronn-agents` |
+| `kronn-host` (base: processes, files, environment, the data directory) | `backend/src/host.rs` | external crates only |
+| `kronn-models` (base: the models and the types they share) | `backend/src/domain_models.rs` | `kronn-host`, `kronn-redact` |
+| `kronn-repository` (base: the scan of a repository, its docs and its versions) | `backend/src/repository.rs` | `kronn-models` |
+| `kronn-secrets` (base: keys, encryption, confirmation codes, safe outbound requests) | `backend/src/secrets.rs` | `kronn-models` |
+| `kronn-store` (base: the database, its migrations, connections and shared rows) | `backend/src/store.rs` | `kronn-secrets`; `kronn-repository` for its tests |
+| `kronn-config` (base: the settings, the key store and the saved credentials) | `backend/src/settings.rs` | `kronn-store`; `kronn-repository` for its tests |
+| `kronn-runtime` (base: agent detection, audit runs, the clean-up of processes) | `backend/src/runtime.rs` | `kronn-store`, `kronn-repository`; `kronn-config` for its tests |
+| `kronn-conversation-store` (base: the storage of discussions and of the planning) | `backend/src/conversation_store.rs` | `kronn-runtime`, `kronn-store` |
+| `kronn-access` (feature: what an agent may reach) | `backend/src/access.rs` | `kronn-host`, `kronn-models` |
+| `kronn-git` (feature: Git, worktrees, a worker's lane) | `backend/src/git.rs` | `kronn-access`, `kronn-config`, `kronn-repository` |
+| `kronn-resources` (feature: the reusable definitions and their storage) | `backend/src/resources.rs` | `kronn-git`, `kronn-conversation-store` |
+| `kronn-agents` (feature: the agent runners and what connects them) | `backend/src/agent_runtime.rs` | `kronn-resources` |
+| `kronn-l1` | `backend/src/layer1.rs` | `kronn-resources`, `kronn-agents` |
+| `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-agents` |
+| `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-agents` |
+| `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-resources` |
+| `kronn-federation` (feature: the WebSocket bus and the federation between instances) | `backend/src/federation.rs` | `kronn-agents` |
 | `kronn-pinned-config` (feature: what a workflow run keeps of the configuration it started with) | `backend/src/pinned_config.rs` | `kronn-l1`, `kronn-lanes` |
 | `kronn-task-journal` (feature: the journal of task executions, their workers and offers) | `backend/src/task_journal.rs` | `kronn-l1`, `kronn-lanes`, `kronn-pinned-config` |
 | `kronn-workflow-steps` (feature: the steps of a workflow run, their workspace and the shadow runs) | `backend/src/workflow_steps.rs` | `kronn-l1`, `kronn-portability`, `kronn-pinned-config` |
 | `kronn-agent-jobs` (feature: the jobs an agent starts, commands and media) | `backend/src/agent_jobs.rs` | `kronn-l1`, `kronn-task-journal`, `kronn-workflow-steps` |
 | `kronn-orchestration` (feature: the execution of planned tasks by workers, and their publication) | `backend/src/task_orchestration.rs` | the four above, `kronn-lanes`, `kronn-audit`, `kronn-portability` |
 | `kronn-workflows` (feature: the workflow engine, the endpoints of workflows and Quick items) | `backend/src/workflow_engine.rs` | the five above, `kronn-audit`, `kronn-portability` |
-| `kronn-l2` | `backend/src/layer2.rs` | `kronn-l0`, `kronn-l1`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
-| `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
-| `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
-| `kronn-rooms` (feature: the rooms, their invitations and introspection, what a room reaches and the prompts of a discussion) | `backend/src/rooms.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
+| `kronn-l2` | `backend/src/layer2.rs` | `kronn-l1`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
+| `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
+| `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
+| `kronn-rooms` (feature: the rooms, their invitations and introspection, what a room reaches and the prompts of a discussion) | `backend/src/rooms.rs` | `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-documents` (feature: the rules a project's documentation follows) | `backend/src/documents.rs` | `kronn-l1`, `kronn-audit` |
 | `kronn-cards` (feature: the question cards of a discussion) | `backend/src/cards.rs` | `kronn-l2`, `kronn-documents`, `kronn-artifacts` |
 | `kronn-agent-tools` (feature: the Kronn tools of an HTTP agent) | `backend/src/agent_toolbox.rs` | `kronn-l2`, `kronn-documents`, `kronn-cards`, `kronn-artifacts`, `kronn-plugins`, `kronn-rooms` |
@@ -42,9 +49,9 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-orchestration-tests`, `kronn-agent-tests` (tests only) | `backend/src/orchestration_tests.rs`, `backend/src/agent_tests.rs` | `kronn-l3` |
 | `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all but the two test crates |
 
-`backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
-crates have a manifest each under `backend/crates/l<k>/` whose library path
-points back to `backend/src/layer<k>.rs`. Source files did not move: every
+`backend/Cargo.toml` is the workspace root and the `kronn` package; every other
+crate has a manifest under `backend/crates/<name>/` whose library path points
+back to its root file. Source files did not move: every
 crate's modules live in `backend/src/<top>/`, and a file belongs to the crate
 whose root declares its module.
 
@@ -52,16 +59,18 @@ whose root declares its module.
 
 `kronn-redact` sits below every layer and uses nothing else of Kronn: the
 redaction of secrets (`core::redact`, `core::export_secrets`,
-`core::baseline`) and the `debug_without_secrets!` macro. It took kronn-l0 back
-under the size limit. kronn-l0 re-exports its modules in `core`, so their paths
+`core::baseline`) and the `debug_without_secrets!` macro. The crates above
+re-export its modules in `core`, so their paths
 do not change. The export reads models it cannot name through a trait,
-`export_secrets::Resource`, that kronn-l0 implements for `Workflow` and the
-quick items; kronn-l0's `core::export_secrets` adds the `RepositoryResource` of
-those models. Its tests build real models through a dev-dependency on kronn-l0,
+`export_secrets::Resource`, that kronn-models implements for `Workflow` and the
+quick items; its `core::export_secrets` adds the `RepositoryResource` of
+those models. Its tests build real models through a dev-dependency on kronn-models,
 the one dependency cycle of the workspace, which Cargo allows for tests.
 
-Layers hold the shared base that most of the backend uses: storage, models,
-the agent runners, the process and sandbox plumbing. A feature crate holds one
+The base crates hold what most of the backend uses: storage, models, the
+process plumbing. The sections below say how each feature crate was extracted,
+in order; the `kronn-l0` they name was the lowest layer until 0.15.5, and is
+now eight of the base crates (see "The split of kronn-l0"). A feature crate holds one
 feature: it sits above the layers it uses and below the ones that use it, and
 nothing under it may name it. `kronn-lanes` is the first one (KT-2135): the
 warm worker lane, its integration seed and the portability of a seed's target
@@ -343,7 +352,7 @@ checks of a launch are between them. Its links to kronn-l1 were cut this way:
   (`names_local`), which the bridge token reads; `api::comfyui` re-exports them.
 - `workflows::step_outcome` holds `StepOutcome`, which a step's room receives;
   `workflows::steps` re-exports it.
-- `is_stall_error` sits in kronn-l0's `agents::idle_watchdog`, which writes the
+- `is_stall_error` sits in kronn-runtime's `agents::idle_watchdog`, which writes the
   message it recognises.
 
 Its root file is `agent_runtime.rs`: `agents.rs` would clash with the folder
@@ -360,6 +369,37 @@ kronn-l1 is the execution of a workflow step (`workflows::steps`,
 `workflows::triage`), the calls to an API and who may make them
 (`workflows::api_call_executor`, `core::api_access`), Quick Execs, the launch
 of a batch, and a few endpoints and tables nothing below reads.
+
+### The split of kronn-l0
+
+In 0.15.5 kronn-l0, 196 119 lines, became eight crates and no longer exists
+(KT-1926, KT-2135). kronn-repository and kronn-secrets do not depend on each
+other, and neither do kronn-config and kronn-conversation-store. kronn-access
+needs kronn-host and kronn-models only; kronn-git needs neither kronn-runtime
+nor kronn-conversation-store. The other crates above still use the eight, most
+of them through kronn-resources.
+
+What tied the domains together moved down, without a hook:
+
+- `core::process_env` holds the environment a process gets, below the start of
+  an agent (`core::child_env`); `core::data_dir` the data directory and the
+  refusal to use the real one in a test; `core::dispatch_identity` the tags of
+  a launch, read by its clean-up.
+- `core::config_key` reads the key line of a settings file, for the settings
+  and for the copies Kronn keeps of them; `core::saved_language` the language.
+- `core::host_paths`, `core::github_remote` and `core::lint_types` hold what the
+  repository scan shared with the models and the storage.
+- `db::proposal_ingest` stores the proposals of a message on the connection that
+  writes it; `db::planning_proposals`, above, applies the decisions.
+
+A test binary is recognised when the process runs (`core::test_mode`): every
+crate above kronn-host submits `UnitTestBinary` in its root file, and a test
+names the crate that forgets it. Without it, that crate's tests would use the
+real data directory.
+
+`backend/Cargo.toml` names its members one by one, and a test compares the
+list with `backend/crates/`. A glob made Cargo fail on a folder that only holds
+the ignored `bindings/` of a crate that is gone.
 
 ### The split of kronn-l2
 
@@ -380,7 +420,7 @@ What tied the domains together moved down, without a hook:
   and by its shadows; `core::quick_exec_rules` what a Quick Exec may run, read
   by an agent's command and by a workflow step.
 - `db::orchestration` registers the lookup of a task's execution and the
-  adoption of its checklist, two hooks kronn-l0's planning reads.
+  adoption of its checklist, two hooks the planning reads.
 - The tests of a step that need the engine (`*_engine_tests_up.rs`) are
   uptests of kronn-l2; the fixtures both sides use are in
   `*_engine_tests_fixture.rs`.

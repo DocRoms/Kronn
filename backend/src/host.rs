@@ -21,6 +21,7 @@ pub mod core {
     pub mod child_env;
     pub mod cli_args;
     pub mod cmd;
+    pub mod content_hash;
     pub mod data_dir;
     pub mod desktop_port;
     pub mod dispatch_identity;

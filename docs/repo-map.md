@@ -14,11 +14,11 @@ Rust backend (axum) + React/TypeScript frontend (Vite) + nginx gateway, all in D
 Kronn/
 ├── backend/                    # Rust backend (axum web server)
 │   ├── Cargo.toml              # Workspace root + `kronn` package. Dependencies: axum 0.8, tokio, serde, ts-rs, anyhow (versions: docs/stack.md)
-│   ├── crates/l0..l3, access/, git/, resources/, agents/, lanes/, audit/, portability/, federation/, plugins/, artifacts/, rooms/, redact/ # Manifests of the layer crates and the feature crates (sources stay in src/): docs/architecture/backend-crates.md
+│   ├── crates/l1..l3, host/, models/, repository/, secrets/, store/, config/, runtime/, conversation-store/, access/, git/, resources/, agents/, lanes/, audit/, portability/, federation/, plugins/, artifacts/, rooms/, redact/ # Manifests of the layer crates and the feature crates (sources stay in src/): docs/architecture/backend-crates.md
 │   └── src/
 │       ├── main.rs             # Entrypoint, server startup, graceful shutdown (SIGTERM/SIGINT)
 │       ├── lib.rs              # Top crate root: router definition (build_router), auth middleware, CORS
-│       ├── layer0.rs..layer3.rs, access.rs, git.rs, resources.rs, agent_runtime.rs, lanes.rs, audit.rs, portability.rs, federation.rs, plugins.rs, artifacts.rs, rooms.rs, pinned_config.rs, task_journal.rs, workflow_steps.rs, agent_jobs.rs, task_orchestration.rs, workflow_engine.rs, documents.rs, cards.rs, agent_toolbox.rs, discussion_turns.rs, project_folders.rs, audit_runs.rs, redact.rs # Roots of the crates: which module belongs to which crate
+│       ├── layer1.rs..layer3.rs, host.rs, domain_models.rs, repository.rs, secrets.rs, store.rs, settings.rs, runtime.rs, conversation_store.rs, access.rs, git.rs, resources.rs, agent_runtime.rs, lanes.rs, audit.rs, portability.rs, federation.rs, plugins.rs, artifacts.rs, rooms.rs, pinned_config.rs, task_journal.rs, workflow_steps.rs, agent_jobs.rs, task_orchestration.rs, workflow_engine.rs, documents.rs, cards.rs, agent_toolbox.rs, discussion_turns.rs, project_folders.rs, audit_runs.rs, redact.rs # Roots of the crates: which module belongs to which crate
 │       ├── uptests/            # Wrappers for tests compiled by a higher crate than their module
 │       ├── models/             # Data models, one module per domain; mod.rs re-exports them (`pub use *`)
 │       ├── api/                # HTTP handlers (one file per domain)

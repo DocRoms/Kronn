@@ -14,13 +14,12 @@ path = "../../src/layer3.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support", "kronn-artifacts/test-support", "kronn-plugins/test-support", "kronn-rooms/test-support", "kronn-documents/test-support", "kronn-cards/test-support", "kronn-agent-tools/test-support", "kronn-discussions/test-support", "kronn-projects/test-support", "kronn-audit-runs/test-support"]
+test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support", "kronn-artifacts/test-support", "kronn-plugins/test-support", "kronn-rooms/test-support", "kronn-documents/test-support", "kronn-cards/test-support", "kronn-agent-tools/test-support", "kronn-discussions/test-support", "kronn-projects/test-support", "kronn-audit-runs/test-support"]
 
 [dependencies]
 serial_test = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
-kronn-l0 = { path = "../l0", default-features = false }
 kronn-l1 = { path = "../l1", default-features = false }
 kronn-audit = { path = "../audit", default-features = false }
 kronn-federation = { path = "../federation", default-features = false }
@@ -100,7 +99,6 @@ apple-native-keyring-store = { workspace = true }
 errno = { workspace = true }
 
 [dev-dependencies]
-kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
 kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
 kronn-audit = { path = "../audit", default-features = false, features = ["test-support"] }
 kronn-federation = { path = "../federation", default-features = false, features = ["test-support"] }

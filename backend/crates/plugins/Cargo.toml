@@ -14,10 +14,9 @@ path = "../../src/plugins.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support"]
+test-support = ["kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support"]
 
 [dependencies]
-kronn-l0 = { path = "../l0", default-features = false }
 kronn-l1 = { path = "../l1", default-features = false }
 kronn-audit = { path = "../audit", default-features = false }
 kronn-federation = { path = "../federation", default-features = false }
@@ -46,7 +45,6 @@ ts-rs = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
 kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
 kronn-audit = { path = "../audit", default-features = false, features = ["test-support"] }
 kronn-federation = { path = "../federation", default-features = false, features = ["test-support"] }

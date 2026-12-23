@@ -8,8 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// `backend/`: the workspace root, where `.gitignore` names `bindings/`. The
-/// same source also compiles as the `kronn-l0` package, whose manifest dir is
-/// `backend/crates/l0`, so walk up to the manifest that declares `[workspace]`.
+/// same source also compiles as the `kronn-models` package, whose manifest dir is
+/// `backend/crates/models`, so walk up to the manifest that declares `[workspace]`.
 fn backend_dir() -> PathBuf {
     let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     loop {

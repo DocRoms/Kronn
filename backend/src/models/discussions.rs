@@ -1169,6 +1169,10 @@ pub struct AgentRunProgress {
     pub stopped: Option<AgentRunStop>,
 }
 
+/// Workspace mode of a discussion that reviews a commit (KT-1645): it owns a
+/// detached worktree and never falls back to the project's main checkout.
+pub const REVIEW_WORKSPACE_MODE: &str = "Review";
+
 #[cfg(test)]
 mod channel_wire_tests {
     use super::{MessageChannel, SendMessageRequest};

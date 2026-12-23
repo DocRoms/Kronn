@@ -14,10 +14,9 @@ path = "../../src/lanes.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["kronn-l0/test-support", "kronn-agents/test-support"]
+test-support = ["kronn-agents/test-support"]
 
 [dependencies]
-kronn-l0 = { path = "../l0", default-features = false }
 kronn-agents = { path = "../agents", default-features = false }
 anyhow = { workspace = true }
 fs2 = { workspace = true }
@@ -40,7 +39,6 @@ ts-rs = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
 kronn-agents = { path = "../agents", default-features = false, features = ["test-support"] }
 serial_test = { workspace = true }
 tempfile = { workspace = true }

@@ -14,12 +14,16 @@ path = "../../src/git.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["dep:chrono", "dep:tempfile", "kronn-l0/test-support", "kronn-access/test-support"]
+test-support = ["dep:chrono", "dep:tempfile", "kronn-models/test-support", "kronn-repository/test-support", "kronn-secrets/test-support", "kronn-store/test-support", "kronn-config/test-support", "kronn-access/test-support"]
 
 [dependencies]
 chrono = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
-kronn-l0 = { path = "../l0", default-features = false }
+kronn-models = { path = "../models", default-features = false }
+kronn-repository = { path = "../repository", default-features = false }
+kronn-secrets = { path = "../secrets", default-features = false }
+kronn-store = { path = "../store", default-features = false }
+kronn-config = { path = "../config", default-features = false }
 kronn-access = { path = "../access", default-features = false }
 tokio = { workspace = true }
 serde = { workspace = true }
@@ -34,7 +38,11 @@ directories = { workspace = true }
 unicode-normalization = { workspace = true }
 
 [dev-dependencies]
-kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
+kronn-models = { path = "../models", default-features = false, features = ["test-support"] }
+kronn-repository = { path = "../repository", default-features = false, features = ["test-support"] }
+kronn-secrets = { path = "../secrets", default-features = false, features = ["test-support"] }
+kronn-store = { path = "../store", default-features = false, features = ["test-support"] }
+kronn-config = { path = "../config", default-features = false, features = ["test-support"] }
 kronn-access = { path = "../access", default-features = false, features = ["test-support"] }
 tempfile = { workspace = true }
 tokio-util = { workspace = true }

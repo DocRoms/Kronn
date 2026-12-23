@@ -14,10 +14,9 @@ path = "../../src/portability.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["kronn-l0/test-support", "kronn-resources/test-support"]
+test-support = ["kronn-resources/test-support"]
 
 [dependencies]
-kronn-l0 = { path = "../l0", default-features = false }
 kronn-resources = { path = "../resources", default-features = false }
 anyhow = { workspace = true }
 chrono = { workspace = true }
@@ -29,7 +28,6 @@ sha2 = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
 kronn-resources = { path = "../resources", default-features = false, features = ["test-support"] }
 serial_test = { workspace = true }
 tempfile = { workspace = true }

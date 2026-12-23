@@ -161,7 +161,7 @@ debug information, disable incremental compilation, and explicitly retain
 debug assertions and overflow checks. A developer needing full debug info may
 use Cargo's explicit command-line override, for example
 `cargo build --config 'profile.dev.debug=true'`; this is a local choice and is
-not a global Cargo setting. [src: file: backend/Cargo.toml:296-307#profile.dev]
+not a global Cargo setting. [src: file: backend/Cargo.toml:376-387#profile.dev]
 [src: file: desktop/src-tauri/Cargo.toml:52-58#profile.dev]
 
 Qualification validation resolves a Cargo validation's effective target through
@@ -1037,7 +1037,7 @@ load, not a performance guarantee.
 [src: file: backend/src/core/task_worker_env.rs:1150-1160#apply_bash_timeouts]
 [src: file: backend/src/agents/runner.rs:16981-16983#apply_bash_timeouts]
 [src: file: backend/src/core/worktree.rs:6712-6713#set_bash_timeouts]
-[src: file: backend/src/core/child_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
+[src: file: backend/src/core/process_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11358-11368]
 [src: file: backend/src/core/task_worker_lane_warm.rs:872]
 [src: file: frontend/src/components/settings/WorkersSection.tsx:74#WorkersSection]
@@ -1254,7 +1254,7 @@ of the build with it; a file system that cannot clone (`cp --reflink`) keeps the
 frozen tree itself.
 
 **Limit, measured on Kronn.** Kronn's own workspace units are never
-portable: `kronn-l0..l3` have their `[lib] path` in `../../src/`, outside
+portable: `kronn-l1..l3` have their `[lib] path` in `../../src/`, outside
 their package, and `src/lib.rs` compiles `env!("CARGO_MANIFEST_DIR")` in
 (`BACKEND_DIR`). In a lane at another path they are dropped and rebuilt; only
 the dependency graph is reused, in the exact form the lane needs. Making them
