@@ -2,8 +2,9 @@
 //! the room does as its turn runs: the scope, the grant receipts and replies.
 use super::*;
 use crate::core::config::default_config;
+use crate::db::discussion_scope::Filed;
 use crate::db::Database;
-use crate::models::discussion_scope::{CodeEdit, ReadEdit};
+use crate::models::discussion_scope::{CodeEdit, FileScopeRequest, ReadEdit};
 use crate::models::{AgentType, AppConfig};
 use crate::DEFAULT_MAX_CONCURRENT_AGENTS;
 use std::sync::Arc;

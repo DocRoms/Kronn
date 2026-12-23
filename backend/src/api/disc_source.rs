@@ -1097,7 +1097,7 @@ pub async fn disc_append(
         .iter()
         .any(|m| crate::db::discussion_questions::may_take_back(&m.content))
     {
-        crate::api::discussion_questions::release_held_reviews_in_room(&state, &req.disc_id).await;
+        crate::api::orchestration::release_held_reviews_in_room(&state, &req.disc_id).await;
     }
 
     // Federate to peers via the shared helper (carries role + agent_type so an
@@ -1955,6 +1955,45 @@ pub fn load_other_window(from: Option<u32>, to: Option<u32>, total: u32) -> (u32
         (from, to)
     }
 }
+
+/// `disc_append` for an Agent step in its room (`uplink_state::StepRoomAppend`).
+fn step_room_append(
+    state: AppState,
+    member: crate::workflows::step_room::StepRoomMember,
+    content: String,
+) -> crate::core::uplink_state::Async<'static, Result<serde_json::Value, String>> {
+    Box::pin(async move {
+        let request = DiscAppendRequest {
+            disc_id: member.context.discussion_id.clone(),
+            messages: vec![DiscAppendMessage {
+                source_msg_id: format!("step-{}", uuid::Uuid::new_v4()),
+                role: crate::models::MessageRole::Agent,
+                channel: crate::models::MessageChannel::Main,
+                content,
+                agent_type: Some(member.agent_type),
+                targets: Vec::new(),
+                target_agent: None,
+                reply_to_message_id: None,
+                expects_reply: None,
+            }],
+            // The session the orchestrator joined for the step: it is what
+            // makes the step's agent the author of the message.
+            session_id: Some(member.session_id),
+            since_sort_order: None,
+            session_credential: None,
+            publication_grant: None,
+            publication_proof: None,
+            room_agent: None,
+        };
+        let Json(res) = disc_append(State(state), Json(request)).await;
+        match res.data.filter(|_| res.success) {
+            Some(data) => serde_json::to_value(data)
+                .map_err(|error| format!("could not serialise result: {error}")),
+            None => Err(res.error.unwrap_or_else(|| "call failed".into())),
+        }
+    })
+}
+inventory::submit! { crate::core::uplink_state::StepRoomAppend(step_room_append) }
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {

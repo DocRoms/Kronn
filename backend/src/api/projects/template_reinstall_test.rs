@@ -468,7 +468,7 @@ async fn a_held_audit_lease_refuses_the_reinstall_and_touches_nothing() {
     assert_eq!(response.error_code.as_deref(), Some("conflict"));
     assert_eq!(
         response.error.as_deref(),
-        Some(crate::api::audit::docs_write::DOCS_BUSY)
+        Some(crate::core::docs_write::DOCS_BUSY)
     );
     assert_eq!(read(&project, "docs/AGENTS.md"), "mine {{X}}");
     assert!(!project.join(".kronn").exists());

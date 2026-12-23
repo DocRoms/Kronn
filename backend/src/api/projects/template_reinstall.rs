@@ -143,7 +143,7 @@ pub fn placeholder_docs(project: &Path, template_docs: &Path) -> Vec<Placeholder
     };
     let docs_dir = scanner::detect_docs_dir(project);
     let docs_root = crate::core::docs_location::DocsRoot::of(project);
-    let chain = crate::api::audit::steps_for(crate::models::AuditKind::Full, &docs_root);
+    let chain = crate::core::audit_steps::steps_for(crate::models::AuditKind::Full, &docs_root);
     let mut out = Vec::new();
     for source in sources {
         let Ok(within) = source.strip_prefix(template_docs) else {
@@ -161,12 +161,12 @@ pub fn placeholder_docs(project: &Path, template_docs: &Path) -> Vec<Placeholder
         let Ok(content) = std::fs::read_to_string(&dst) else {
             continue;
         };
-        if crate::api::audit::validation::count_raw_placeholders(&content) == 0 {
+        if crate::core::anti_halluc::count_raw_placeholders(&content) == 0 {
             continue;
         }
         let within = within.to_string_lossy().replace('\\', "/");
         // Targets are relocated under the configured docs root, the run's own spelling.
-        let step = crate::api::audit::template_page_step(&chain, &docs_root, &within);
+        let step = crate::core::audit_steps::template_page_step(&chain, &docs_root, &within);
         let path = dst
             .strip_prefix(project)
             .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -294,7 +294,7 @@ fn rewritten_human_sections(old: &[u8], new: &[u8]) -> Vec<String> {
     let (Ok(old_text), Ok(new_text)) = (std::str::from_utf8(old), std::str::from_utf8(new)) else {
         return Vec::new();
     };
-    crate::api::audit::anti_hallu_enforce::enforce_human_owned_sections(old_text, new_text)
+    crate::core::document_sections::enforce_human_owned_sections(old_text, new_text)
         .map(|(_, diffs)| diffs.into_iter().map(|d| d.name).collect())
         .unwrap_or_default()
 }
@@ -607,16 +607,15 @@ pub async fn reinstall_for(
         Ok(found) => found,
         Err(e) => return Json(ApiResponse::err(e)),
     };
-    let lease =
-        match crate::api::audit::docs_write::DocsWriteLease::acquire(state, &project_id).await {
-            Ok(lease) => lease,
-            Err(error) => {
-                return Json(ApiResponse::err_coded(
-                    crate::models::ApiErrorCode::Conflict,
-                    error,
-                ))
-            }
-        };
+    let lease = match crate::core::docs_write::DocsWriteLease::acquire(state, &project_id).await {
+        Ok(lease) => lease,
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                crate::models::ApiErrorCode::Conflict,
+                error,
+            ))
+        }
+    };
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let result = lease
         .blocking(move || {

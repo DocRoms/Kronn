@@ -128,6 +128,7 @@ pub fn missing_uplinks() -> Vec<&'static str> {
             .then(std::any::type_name::<T>)
     }
     [
+        name::<crate::db::discussion_questions::briefing::OnCardAnswered>(),
         name::<uplink::AgentMessageIngest>(),
         name::<uplink::MessageQuestionIngest>(),
         name::<uplink::PageActionIngest>(),
@@ -141,9 +142,12 @@ pub fn missing_uplinks() -> Vec<&'static str> {
         name::<uplink::ConfigMigration>(),
         name::<uplink::MaskedCommand>(),
         name::<uplink_state::DiscussionCreate>(),
+        name::<uplink_state::StopValidationAgents>(),
+        name::<uplink_state::CompleteReviewedBriefing>(),
         name::<uplink_state::EscalatedFallback>(),
         name::<uplink_state::WorkflowRoomTools>(),
         name::<uplink_state::WorkflowTestTools>(),
+        name::<uplink_state::StepRoomAppend>(),
         name::<crate::db::BootStep>(),
     ]
     .into_iter()
@@ -158,12 +162,34 @@ mod uplink_tests {
         assert_eq!(super::missing_uplinks(), Vec::<&str>::new());
     }
 
+    #[test]
+    fn documentation_and_briefing_operations_have_exactly_one_provider() {
+        use crate::core::uplink_state::{CompleteReviewedBriefing, StopValidationAgents};
+        use crate::db::discussion_questions::briefing::OnCardAnswered;
+        assert_eq!(
+            inventory::iter::<StopValidationAgents>.into_iter().count(),
+            1
+        );
+        assert_eq!(
+            inventory::iter::<CompleteReviewedBriefing>
+                .into_iter()
+                .count(),
+            1
+        );
+        assert_eq!(inventory::iter::<OnCardAnswered>.into_iter().count(), 1);
+    }
+
     /// A hook added to a lower crate is checked at boot too.
     #[test]
     fn missing_uplinks_names_every_declared_hook() {
         let src = std::path::Path::new(crate::BACKEND_DIR).join("src");
         let checked = std::fs::read_to_string(src.join("lib.rs")).unwrap();
-        for file in ["core/uplink.rs", "core/uplink_state.rs", "db/mod.rs"] {
+        for file in [
+            "core/uplink.rs",
+            "core/uplink_state.rs",
+            "db/mod.rs",
+            "db/discussion_questions/briefing.rs",
+        ] {
             let text = std::fs::read_to_string(src.join(file)).unwrap();
             for declared in text.split("inventory::collect!(").skip(1) {
                 let hook = declared.split(')').next().unwrap();

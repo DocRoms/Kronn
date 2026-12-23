@@ -30,11 +30,10 @@ pub async fn install_template(
         Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
     };
 
-    let lease =
-        match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
-            Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
-        };
+    let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
+        Ok(lease) => lease,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
     let project_path_str = project.path.clone();
     // A Full run this instance recorded stands for the record, as at launch.
     let recorded_run = {
@@ -70,7 +69,8 @@ pub async fn install_template(
             // A configured folder that fails containment stops the install (KT-263).
             let existing_docs = crate::core::docs_location::guard_write(&project_path)?;
             if existing_docs.exists() {
-                if let Err(e) = crate::api::audit::check_ai_dir_permissions(&existing_docs) {
+                if let Err(e) = crate::core::project_stack::check_ai_dir_permissions(&existing_docs)
+                {
                     let folder_name = existing_docs
                         .file_name()
                         .and_then(|n| n.to_str())
@@ -222,38 +222,7 @@ pub async fn install_template(
     Json(ApiResponse::ok(status))
 }
 
-/// Resolve the templates directory (Docker mount or local)
-pub fn resolve_templates_dir() -> std::path::PathBuf {
-    if let Ok(dir) = crate::core::child_env::var("KRONN_TEMPLATES_DIR") {
-        return std::path::PathBuf::from(dir);
-    }
-    // Docker default
-    let docker_path = std::path::PathBuf::from("/app/templates");
-    if docker_path.exists() {
-        return docker_path;
-    }
-    // Local dev: resolve relative to the BINARY, not the CWD — a backend
-    // started from anywhere else silently lost every template install.
-    // target/{debug,release}/kronn → repo root is two levels up.
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(candidate) = templates_dir_near_executable(&exe) {
-            return candidate;
-        }
-    }
-    // Last resort: CWD-relative (pre-existing behaviour).
-    std::path::PathBuf::from("templates")
-}
-
-/// Locate repository templates from binaries nested under Cargo's regular or
-/// instrumented target trees. Coverage inserts an extra
-/// `target/llvm-cov-target/` layer, so a fixed four-parent search stopped one
-/// directory before the repository root.
-fn templates_dir_near_executable(exe: &std::path::Path) -> Option<std::path::PathBuf> {
-    exe.ancestors().skip(1).take(8).find_map(|ancestor| {
-        let candidate = ancestor.join("templates");
-        candidate.is_dir().then_some(candidate)
-    })
-}
+pub use crate::core::template_manifest::resolve_templates_dir;
 
 /// 0.7.1 — ensure the agent-writable `docs/` subfolders exist with a
 /// minimal README explaining what each is for. Idempotent: only creates
@@ -437,19 +406,6 @@ pub fn copy_dir_nondestructive_in(
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn template_lookup_reaches_repo_root_from_llvm_cov_target() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let templates = tmp.path().join("templates");
-        std::fs::create_dir(&templates).unwrap();
-        let executable = tmp
-            .path()
-            .join("target/llvm-cov-target/debug/deps/kronn-tests");
-        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
-
-        assert_eq!(templates_dir_near_executable(&executable), Some(templates),);
-    }
 
     #[test]
     fn ensure_subfolders_creates_three_folders_with_readme() {

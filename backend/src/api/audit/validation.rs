@@ -127,26 +127,7 @@ pub fn coverage_repair_feedback(project_path: &Path, target_file: &str) -> Optio
     ))
 }
 
-/// KT-1387 — documents a step must fill besides its target file, under the
-/// docs root. The coding-rules step owns the commit conventions: one sample
-/// of the A/B left `workflow/commits.md` as the untouched template.
-fn companion_docs(within_root: &str) -> &'static [&'static str] {
-    COMPANIONS
-        .iter()
-        .find(|(target, _)| *target == within_root)
-        .map_or(&[], |(_, companions)| *companions)
-}
-
-const COMPANIONS: &[(&str, &[&str])] =
-    &[("coding-rules.md", &[super::commit_context::COMMITS_DOC])];
-
-/// The target, under the docs root, whose step fills `within_root` as a companion.
-pub fn companion_owner(within_root: &str) -> Option<&'static str> {
-    COMPANIONS
-        .iter()
-        .find(|(_, companions)| companions.contains(&within_root))
-        .map(|(target, _)| *target)
-}
+pub use crate::core::audit_steps::{companion_docs, companion_owner};
 
 /// KT-2473 — the template pages a partial refresh step was asked to fill that
 /// are not filled, or `None` when each is. Filled means read, non-empty and

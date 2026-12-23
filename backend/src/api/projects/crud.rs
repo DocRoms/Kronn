@@ -1135,7 +1135,7 @@ pub async fn set_linked_repos(
         )));
     }
 
-    let _lease = match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &id).await {
+    let _lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &id).await {
         Ok(lease) => lease,
         Err(error) => return Json(ApiResponse::err(error)),
     };
@@ -1215,7 +1215,7 @@ pub async fn set_linked_repos(
                             .await;
                         if let Ok(Some(target)) = target_proj {
                             let _target_lease =
-                                match crate::api::audit::docs_write::DocsWriteLease::acquire(
+                                match crate::core::docs_write::DocsWriteLease::acquire(
                                     &state, &target.id,
                                 )
                                 .await

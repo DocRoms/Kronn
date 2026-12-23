@@ -83,11 +83,10 @@ pub async fn migrate_docs(
         Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
     };
 
-    let lease =
-        match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
-            Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
-        };
+    let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
+        Ok(lease) => lease,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
     let project_path = scanner::resolve_host_path(&project.path);
     // The legacy `ai/` → `docs/` move belongs to the historical layout; a
     // configured folder is the operator's choice and is not moved (KT-1192).

@@ -28,22 +28,16 @@
 //!   and before the next `---` separator — never inside a fenced block or
 //!   another section. Everything else is preserved.
 //! - If the file has neither H1 nor `---`, the block is prepended.
-//!
-//! ### Why is this NOT in `core::anti_halluc` ?
-//!
-//! The doctrine *text* lives in `audit::mod::ANTI_HALLU_SECTION_BODY`
-//! because the audit is the only writer ; the runtime `PREAMBLE` of
-//! `core::anti_halluc` is now a short pointer toward this section, not a
-//! duplicate of its content (see project memory
-//! `project_anti_hallucination_program.md` § REDESIGN CANONIQUE).
 
 use chrono::Utc;
 use std::path::Path;
 
-use super::anti_hallu_enforce::{
-    code_line_mask, extract_attr, is_human_owned_marker, section_or_code_lines,
-};
-use super::ANTI_HALLU_SECTION_BODY;
+use crate::core::anti_halluc::{code_line_mask, extract_attr, is_human_owned_marker};
+use crate::core::document_sections::section_or_code_lines;
+
+/// The section installed in the project’s agent instructions.
+pub const ANTI_HALLU_SECTION_BODY: &str =
+    include_str!("../api/audit/prompts/anti-hallu-section-body.md");
 
 /// Result of applying the anti-hallu section maintenance to a single file.
 #[derive(Debug, PartialEq, Eq)]
@@ -590,7 +584,7 @@ mod tests {
         project: &Path,
         step_writes: impl FnOnce(&str) -> String,
     ) -> (AntiHalluApplyResult, String, usize, String) {
-        use crate::api::audit::helpers::{capture_validated_docs, mark_validated_doc_writes};
+        use crate::core::validated_docs::{capture_validated_docs, mark_validated_doc_writes};
         let agents_md = project.join("docs/AGENTS.md");
 
         let step0 = apply(project).unwrap();
@@ -623,7 +617,7 @@ mod tests {
     /// the section is marked to reconfirm, with the human text as "before".
     #[test]
     fn human_anti_hallu_survives_step0_then_a_rewrite_is_kept_and_marked() {
-        use crate::api::audit::anti_hallu_enforce::contains_human_owned_section;
+        use crate::core::document_sections::contains_human_owned_section;
 
         for opener in [
             "<!-- kronn:section name=\"anti-hallu\" owner=\"human\" audit=\"2020-01-01\" -->",

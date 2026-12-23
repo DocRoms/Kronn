@@ -1827,23 +1827,7 @@ pub const CHILD_AGENT_RUNNING: &str = "its agent or one of its commands is still
 const BATCH_CHANGED: &str =
     "This batch changed while its delete was being checked: nothing was deleted. Retry.";
 
-/// The cancel-registry keys under which work of discussion `id` may be live:
-/// its legacy stream, each of its dispatches, and each of its resume jobs
-/// (a command job runs in the discussion's folder).
-pub fn discussion_cancel_keys(
-    conn: &rusqlite::Connection,
-    id: &str,
-) -> anyhow::Result<Vec<String>> {
-    let keys = conn
-        .prepare(
-            "SELECT ?1
-             UNION SELECT id FROM agent_dispatch_jobs WHERE discussion_id = ?1
-             UNION SELECT 'agent-job:' || id FROM agent_resume_jobs WHERE discussion_id = ?1",
-        )?
-        .query_map([id], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(keys)
-}
+pub use crate::core::discussion_cancel::discussion_cancel_keys;
 
 /// The first child (name, its cancel keys) whose work is live: a token
 /// registered under one of its keys, or an agent runtime registered under one.

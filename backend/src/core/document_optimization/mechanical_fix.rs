@@ -56,7 +56,7 @@ pub fn mechanical_repair(project: &Path, rel: &str, content: &str) -> Option<Rep
     if citations.is_empty() && links.is_empty() {
         return None;
     }
-    let mask = crate::api::audit::anti_hallu_enforce::code_line_mask(content, true);
+    let mask = crate::core::anti_halluc::code_line_mask(content, true);
     let mut fixes = Vec::new();
     let mut output = String::with_capacity(content.len());
     for (index, line) in content.split_inclusive('\n').enumerate() {

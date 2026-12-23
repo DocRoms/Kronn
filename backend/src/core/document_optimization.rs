@@ -138,8 +138,7 @@ pub fn analyze_with(
                 "unresolved template or TODO placeholder".into(),
             ));
         }
-        let (owned, human) =
-            crate::api::audit::anti_hallu_enforce::split_human_owned_sections(&content);
+        let (owned, human) = crate::core::document_sections::split_human_owned_sections(&content);
         inspect_citations(project, &adapter_rel, &owned, &mut diagnostics);
         let visible = visible_markdown(&content);
         for line in visible.lines().filter(|line| mutable_line_reference(line)) {
@@ -345,7 +344,7 @@ fn inspect_docs(
         if let Ok(content) = read(project, adapter) {
             let rel = relative(project, adapter);
             let (owned, human) =
-                crate::api::audit::anti_hallu_enforce::split_human_owned_sections(&content);
+                crate::core::document_sections::split_human_owned_sections(&content);
             collect_valid_links(project, adapter, &owned, &mut linked, Some(out));
             for (name, text) in human {
                 let mut found = Vec::new();
@@ -505,7 +504,7 @@ fn inspect_references(
     linked: &mut BTreeSet<PathBuf>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let (owned, human) = crate::api::audit::anti_hallu_enforce::split_human_owned_sections(content);
+    let (owned, human) = crate::core::document_sections::split_human_owned_sections(content);
     collect_valid_links(project, source, &owned, linked, Some(out));
     inspect_citations(project, rel, &owned, out);
     for (name, text) in human {
@@ -585,8 +584,7 @@ fn inspect_commands(
         let Ok(content) = read(project, path) else {
             continue;
         };
-        let (owned, human) =
-            crate::api::audit::anti_hallu_enforce::split_human_owned_sections(&content);
+        let (owned, human) = crate::core::document_sections::split_human_owned_sections(&content);
         let defined = defined
             .get_or_insert_with(|| crate::core::doc_commands::ProjectCommands::scan(project));
         for problem in defined.problems(&owned) {
@@ -626,8 +624,7 @@ fn inspect_run_provenance(
             continue;
         };
         let rel = relative(project, path);
-        let (owned, human) =
-            crate::api::audit::anti_hallu_enforce::split_human_owned_sections(&content);
+        let (owned, human) = crate::core::document_sections::split_human_owned_sections(&content);
         for problem in run.problems(&owned) {
             out.push(diag(UNBACKED_PROVENANCE, &rel, problem));
         }
@@ -700,7 +697,7 @@ fn inspect_citations(project: &Path, rel: &str, content: &str, out: &mut Vec<Dia
     // read the bracketed marker, so a parenthesised one would never be checked.
     // Kronn's own partial-step banner quotes the gate's reason with its brackets
     // turned round (`step_guard::partial_banner`): that is not the agent's text.
-    let body = crate::api::audit::step_guard::strip_partial_marker(content);
+    let body = crate::core::document_sections::strip_partial_marker(content);
     let visible = body.as_deref().map_or(visible, visible_markdown);
     for (at, marker) in visible.match_indices("(src: file:") {
         let tail = &visible[at + marker.len()..];
@@ -3443,7 +3440,7 @@ mod tests {
         // The banner turns the reason's brackets round and cuts it at a limit, so
         // a quoted `[src: file: path:line]` ends as `(src: file: path:star)`.
         let tmp = tempfile::tempdir().unwrap();
-        let banner = crate::api::audit::step_guard::partial_banner(
+        let banner = crate::core::document_sections::partial_banner(
             4,
             "Use ONE [src: file: path:line] or [src: file: path:start-end] per reference",
         );

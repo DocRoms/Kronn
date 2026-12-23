@@ -9,7 +9,7 @@
 // These tests register three unrelated projects, run a real discussion turn
 // (`make_agent_stream`) on a scripted `claude`, and read the prompt that agent was
 // handed on stdin. See `api/other_projects_fixture.rs`.
-use super::streaming::make_agent_stream;
+use crate::api::discussions::streaming::make_agent_stream;
 use crate::api::other_projects_fixture::{
     assert_no_candidate_pool, assert_no_unlinked_project, fresh_state, project_among_others,
     recorded_turns, recording_claude, route_claude, LINKED_LOCATION, LINKED_NAME, PROJECT_ID,

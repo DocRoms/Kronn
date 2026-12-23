@@ -1,7 +1,7 @@
 //! KT-2096 — a project's hard delete first stops the work that uses its folder.
 
-use crate::api::audit::docs_write::DocsWriteLease;
 use crate::core::closing_projects::ClosingProject;
+use crate::core::docs_write::DocsWriteLease;
 use crate::AppState;
 use axum::extract::{Path, State};
 use axum::Json;
@@ -80,7 +80,7 @@ fn cancel_discussion_work(
     rooms.extend(worker_rooms.iter().cloned());
     let mut keys = Vec::new();
     for room in rooms {
-        let of_room = crate::api::discussions::crud::discussion_cancel_keys(&transaction, &room)?;
+        let of_room = crate::core::discussion_cancel::discussion_cancel_keys(&transaction, &room)?;
         // A dispatch whose agent has ended still stops what that agent started.
         keys.extend(
             of_room
@@ -88,7 +88,7 @@ fn cancel_discussion_work(
                 .map(|key| crate::api::orchestration::dispatch_settling_key(key)),
         );
         keys.extend(of_room);
-        keys.push(crate::api::discussions::messaging::debate_cancel_key(&room));
+        keys.push(crate::core::discussion_cancel::debate_cancel_key(&room));
         crate::db::agent_jobs::cancel_for_discussion(&transaction, &room)?;
         // One call settles one reply.
         while crate::db::agent_dispatch::cancel_for_discussion(&transaction, &room)? > 0 {}

@@ -21,36 +21,9 @@ pub const STATE_RESTORED: &str = "restored";
 /// `target_state` of a step whose target was kept and marked.
 pub const STATE_PARTIAL: &str = "partial";
 
-/// Longest reason kept inside the marker, in characters.
-const MAX_MARKER_REASON_CHARS: usize = 240;
-
-/// The marker block a failed step's kept target starts with. One line of
-/// reason, never the agent's text.
-pub fn partial_banner(step: u32, reason: &str) -> String {
-    let one_line = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-    // Square brackets become round ones: a gate reason that quotes a
-    // `[src: …]` marker must neither read as a citation nor, cut at the limit,
-    // leave an unclosed one in the doc.
-    let one_line = one_line.replace('[', "(").replace(']', ")");
-    let bounded: String = one_line.chars().take(MAX_MARKER_REASON_CHARS).collect();
-    let bounded = bounded.replace("-->", "—>");
-    format!(
-        "{PARTIAL_OPEN}\n> ⚠️ **Partial document** — audit step {step} did not complete ({bounded}). \
-Kronn kept what the agent wrote: retry the step, or accept it as it stands.\n{PARTIAL_CLOSE}\n\n"
-    )
-}
-
-/// `content` without its partial marker; `None` when it has none.
-pub fn strip_partial_marker(content: &str) -> Option<String> {
-    let trimmed = content.trim_start();
-    if !trimmed.starts_with(PARTIAL_OPEN) {
-        return None;
-    }
-    let after = trimmed
-        .find(PARTIAL_CLOSE)
-        .map(|at| &trimmed[at + PARTIAL_CLOSE.len()..])?;
-    Some(after.trim_start_matches(['\n', '\r']).to_string())
-}
+pub use crate::core::document_sections::{
+    partial_banner, strip_partial_marker, MAX_MARKER_REASON_CHARS,
+};
 
 /// The path of `target` inside the project, refused when it leaves the
 /// project or passes through a symlink (an agent can plant one: a write

@@ -20,7 +20,7 @@ async fn dispute_lease(
     state: &AppState,
     discussion_id: &str,
     question_id: &str,
-) -> Result<Option<crate::api::audit::docs_write::DocsWriteLease>, Box<Refusal>> {
+) -> Result<Option<crate::core::docs_write::DocsWriteLease>, Box<Refusal>> {
     let (discussion, question) = (discussion_id.to_string(), question_id.to_string());
     let project = state
         .db
@@ -36,7 +36,7 @@ async fn dispute_lease(
                 .find(|card| card.id == question)
                 .and_then(|card| card.task_ref)
                 .and_then(|task_ref| {
-                    crate::api::audit::briefing_cards::parse_task_ref(&task_ref)
+                    discussion_questions::briefing::parse_task_ref(&task_ref)
                         .filter(|(_, owner, _)| *owner == discussion)
                         .map(|(project, _, _)| project.to_string())
                 }))
@@ -51,7 +51,7 @@ async fn dispute_lease(
     let Some(project_id) = project else {
         return Ok(None);
     };
-    crate::api::audit::docs_write::DocsWriteLease::acquire(state, &project_id)
+    crate::core::docs_write::DocsWriteLease::acquire(state, &project_id)
         .await
         .map(Some)
         .map_err(|error| {
@@ -1194,34 +1194,5 @@ async fn release_held_reviews(
             return;
         }
     };
-    wake_released_reviews(state, held).await;
-}
-
-/// A card can vanish without being answered (an edit deletes the reply that
-/// held it): the reviews it held are proposed now rather than at the next restart.
-pub async fn release_held_reviews_in_room(state: &AppState, discussion_id: &str) {
-    let room = discussion_id.to_string();
-    let held = state
-        .db
-        .with_read_conn(move |conn| {
-            crate::db::orchestration::held_reviews_released_in_room(conn, &room)
-        })
-        .await;
-    match held {
-        Ok(held) => wake_released_reviews(state, held).await,
-        Err(error) => {
-            tracing::warn!(discussion_id, %error, "held reviews not read after a decision card was removed");
-        }
-    }
-}
-
-async fn wake_released_reviews(state: &AppState, held: Vec<String>) {
-    for exec_id in held {
-        // Posted once per attempt: the wake's notice id and dispatch key are fixed.
-        if let Err(error) =
-            crate::api::orchestration::wake_recovered_principal(&state.db, &exec_id).await
-        {
-            tracing::warn!(execution_id = %exec_id, %error, "review not proposed after its decision card was released");
-        }
-    }
+    crate::api::orchestration::wake_released_reviews(state, held).await;
 }
