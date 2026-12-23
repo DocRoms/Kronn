@@ -24,6 +24,7 @@ pub use kronn_l2::{
 pub mod api {
     pub use kronn_l2::api::*;
     pub mod artifact_portability;
+    pub mod export_keep;
     pub mod signal_catalog;
 }
 pub mod core {

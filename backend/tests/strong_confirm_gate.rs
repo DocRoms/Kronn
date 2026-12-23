@@ -6680,3 +6680,267 @@ async fn the_duration_is_set_only_with_an_authenticator() {
     let (_, refused) = harness.send(set).await;
     assert_eq!(refused["error_code"], "not_enrolled", "{refused}");
 }
+
+const KEPT_ONE: &str = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+const KEPT_TWO: &str = "ghp_ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210";
+const KEPT_HOOK: &str = "https://example.test/hooks/ada";
+
+impl Harness {
+    /// The portable workflow, page and quick items, each holding a secret.
+    async fn with_secrets_to_export(mut self) -> Self {
+        let (state, _) = crate::api_tests::workflow_portability_fixture().await;
+        // The fixture points at its own folder: back to the enrolment of this one.
+        kronn::core::child_env::set_var("KRONN_DATA_DIR", self.data.path());
+        *state.config.write().await = self.state.config.read().await.clone();
+        state
+            .db
+            .with_conn(|conn| {
+                use kronn::models::{NotifyConfig, StepType, WorkflowStep};
+                let mut workflow =
+                    kronn::db::workflows::get_workflow(conn, "workflow-portable")?.unwrap();
+                workflow.steps.push(WorkflowStep {
+                    name: "push".into(),
+                    step_type: StepType::Exec,
+                    exec_command: Some("bash".into()),
+                    exec_args: vec![
+                        "-c".into(),
+                        format!("login --token {KEPT_ONE} --token {KEPT_TWO}"),
+                    ],
+                    ..WorkflowStep::default()
+                });
+                workflow.steps.push(WorkflowStep {
+                    name: "tell".into(),
+                    step_type: StepType::Notify,
+                    notify_config: Some(NotifyConfig {
+                        url: KEPT_HOOK.into(),
+                        method: "POST".into(),
+                        headers: Default::default(),
+                        body_template: "done".into(),
+                    }),
+                    ..WorkflowStep::default()
+                });
+                kronn::db::workflows::update_workflow(conn, &workflow)?;
+                let mut prompt =
+                    kronn::db::quick_prompts::get_quick_prompt(conn, "qp-portable")?.unwrap();
+                prompt.prompt_template = format!("Use token={KEPT_ONE} to read");
+                kronn::db::quick_prompts::update_quick_prompt(conn, &prompt)?;
+                let mut api = kronn::db::quick_apis::get_quick_api(conn, "qa-portable")?.unwrap();
+                api.api_headers = Some(
+                    [("Authorization".to_string(), format!("Bearer {KEPT_ONE}"))]
+                        .into_iter()
+                        .collect(),
+                );
+                kronn::db::quick_apis::update_quick_api(conn, &api)?;
+                let mut exec =
+                    kronn::db::quick_execs::get_quick_exec(conn, "qe-portable")?.unwrap();
+                exec.args = vec![format!("--token={KEPT_ONE}")];
+                kronn::db::quick_execs::update_quick_exec(conn, &exec)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        self.app = build_router_with_auth(state.clone(), true);
+        self.state = state;
+        self
+    }
+
+    /// What the export of `kind` offers, `keep` chosen: never a value.
+    async fn offered(&self, kind: &str, id: &str, keep: &[&str]) -> Value {
+        let body = json!({"kind": kind, "id": id, "keep": keep});
+        let (status, answer) = self
+            .send(req("POST", "/api/exports/preview", Some(body)).screen())
+            .await;
+        assert_eq!(status, 200, "{answer}");
+        assert!(!holds_a_value(&answer), "{kind}: {answer}");
+        answer["data"].clone()
+    }
+}
+
+fn holds_a_value(answer: &Value) -> bool {
+    let text = answer.to_string();
+    [KEPT_ONE, KEPT_TWO, KEPT_HOOK]
+        .iter()
+        .any(|value| text.contains(value))
+}
+
+fn kept_export(kind: &str, id: &str, keep: &[&str], approval: &Value) -> Req {
+    let path = format!("/api/exports/{}/kept", approval.as_str().unwrap());
+    let body = json!({"kind": kind, "id": id, "keep": keep});
+    req("POST", &path, Some(body))
+}
+
+fn choice_in<'a>(offer: &'a Value, name: &str, rank: usize) -> &'a str {
+    let choices = offer["choices"].as_array().unwrap();
+    let named = choices.iter().filter(|choice| {
+        let full = choice["name"].as_str().unwrap();
+        full.ends_with(name) && choice["id"].is_string()
+    });
+    named
+        .map(|choice| choice["id"].as_str().unwrap())
+        .nth(rank)
+        .unwrap()
+}
+
+/// KT-2580: every export offers its masked values one by one, and keeps the
+/// chosen one alone, for the code of its owner.
+#[tokio::test]
+async fn an_export_keeps_the_one_value_its_owner_confirmed() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_export_keeps_the_one_value_its_owner_confirmed",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await.with_secrets_to_export().await;
+    for (code, (kind, id, name, value)) in [
+        ("workflow", "workflow-portable", "› push", KEPT_ONE),
+        ("page", "page-portable", "› tell", KEPT_HOOK),
+        ("quick_prompt", "qp-portable", "", KEPT_ONE),
+        ("quick_api", "qa-portable", "", KEPT_ONE),
+        ("quick_exec", "qe-portable", "", KEPT_ONE),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let offer = harness.offered(kind, id, &[]).await;
+        assert_eq!(offer["enrolled"], true);
+        let chosen = [choice_in(&offer, name, 0)];
+        let offer = harness.offered(kind, id, &chosen).await;
+        assert_eq!(offer["kept"], json!(chosen), "{kind}");
+        let export = || kept_export(kind, id, &chosen, &offer["approval"]).screen();
+        let (status, refused) = harness.send(export()).await;
+        assert!(asks(status, &refused), "{kind}: {refused}");
+        assert_eq!(refused["data"]["covered"], "confirm");
+        assert!(!holds_a_value(&refused));
+        let (status, file) = harness.send(export().code(&harness.codes[code])).await;
+        assert_eq!(status, 200, "{kind}: {file}");
+        let text = file.to_string();
+        assert_eq!(text.matches(value).count(), 1, "{kind}: {text}");
+        assert!(!text.contains(KEPT_TWO), "{kind}");
+        assert_eq!(file["kept_fields"].as_array().unwrap().len(), 1, "{kind}");
+        assert!(!holds_a_value(&file["kept_fields"]), "{kind}");
+        assert!(!holds_a_value(&file["redacted_fields"]), "{kind}");
+        // The download stays masked, and remembers no choice.
+        assert_eq!(harness.offered(kind, id, &[]).await["kept"], json!([]));
+    }
+    let journal = harness
+        .state
+        .db
+        .with_conn(|conn| kronn::db::trust::audit_entries(conn, 100))
+        .await
+        .unwrap();
+    let journal = json!(format!("{journal:?}"));
+    assert!(!holds_a_value(&journal), "{journal}");
+}
+
+/// KT-2580: a grant buys one content and one selection; a change of either
+/// refuses the export, and so does any caller but the screen.
+#[tokio::test]
+async fn an_export_that_keeps_a_value_is_refused_to_anyone_and_anything_else() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_export_that_keeps_a_value_is_refused_to_anyone_and_anything_else",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await.with_secrets_to_export().await;
+    let (kind, id) = ("workflow", "workflow-portable");
+    let offer = harness.offered(kind, id, &[]).await;
+    let one = choice_in(&offer, "› push", 0).to_owned();
+    let two = choice_in(&offer, "› push", 1).to_owned();
+    let approval = harness.offered(kind, id, &[&one]).await["approval"].clone();
+    let refused = |status: u16, body: &Value, code: &str| {
+        assert!(!holds_a_value(body), "{body}");
+        assert_eq!(body["error_code"], code, "{status} {body}");
+    };
+
+    // A bridge token, code or not; a marked agent; a script; another machine.
+    let bridge = bridge();
+    let export = || kept_export(kind, id, &[&one], &approval);
+    for sent in [export(), export().code(&harness.codes[0])] {
+        let (status, body) = harness.send(sent.screen().bearer(bridge.value())).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(!holds_a_value(&body));
+    }
+    let (status, body) = harness
+        .send(export().screen().agent().code(&harness.codes[0]))
+        .await;
+    refused(status, &body, "export_keep_forbidden");
+    let (status, body) = harness.send(export().code(&harness.codes[1])).await;
+    refused(status, &body, "export_keep_forbidden");
+    let (status, body) = harness
+        .send(export().screen().by_lan_peer().code(&harness.codes[2]))
+        .await;
+    assert_eq!(status, 401, "{body}");
+
+    // Nor do they read what the screen offers: names an agent may not see.
+    let read = || {
+        let body = json!({"kind": kind, "id": id, "keep": []});
+        req("POST", "/api/exports/preview", Some(body))
+    };
+    for sent in [read(), read().screen().agent()] {
+        let (status, body) = harness.send(sent).await;
+        assert_eq!(status, 403, "{body}");
+        refused(status, &body, "export_keep_forbidden");
+    }
+    let (status, body) = harness.send(read().screen().bearer(bridge.value())).await;
+    assert_eq!(status, 403, "{body}");
+
+    // The other value, or both, under the approval of the first.
+    for (code, keep) in [
+        (3, vec![two.as_str()]),
+        (4, vec![one.as_str(), two.as_str()]),
+    ] {
+        let sent = kept_export(kind, id, &keep, &approval).screen();
+        let (status, body) = harness.send(sent.code(&harness.codes[code])).await;
+        assert_eq!(status, 409, "{body}");
+        refused(status, &body, "export_keep_changed");
+    }
+    // A grant bought for one approval does nothing for another.
+    let path = format!("/api/exports/{}/kept", approval.as_str().unwrap());
+    let grant = harness.typed(5, &path, true).await["grant"].clone();
+    let other = harness.offered(kind, id, &[&two]).await["approval"].clone();
+    let sent = kept_export(kind, id, &[&two], &other).screen();
+    let (status, body) = harness.send(sent.grant(grant.as_str().unwrap())).await;
+    assert!(asks(status, &body), "{body}");
+
+    // The workflow changes after the approval.
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            let mut workflow =
+                kronn::db::workflows::get_workflow(conn, "workflow-portable")?.unwrap();
+            workflow.name = "Renamed meanwhile".into();
+            kronn::db::workflows::update_workflow(conn, &workflow)
+        })
+        .await
+        .unwrap();
+    let (status, body) = harness
+        .send(export().screen().code(&harness.codes[6]))
+        .await;
+    assert_eq!(status, 409, "{body}");
+    refused(status, &body, "export_keep_changed");
+}
+
+/// KT-2580: without an authenticator nothing can be kept, and the screen knows.
+#[tokio::test]
+async fn no_value_is_kept_without_an_authenticator() {
+    if crate::own_process::delegated(module_path!(), "no_value_is_kept_without_an_authenticator") {
+        return;
+    }
+    let harness = Harness::new(false).await.with_secrets_to_export().await;
+    let (kind, id) = ("quick_exec", "qe-portable");
+    let offer = harness.offered(kind, id, &[]).await;
+    assert_eq!(offer["enrolled"], false);
+    let chosen = [choice_in(&offer, "", 0)];
+    let offer = harness.offered(kind, id, &chosen).await;
+    assert_eq!(offer["kept"], json!([]));
+    let approval = offer["approval"].clone();
+    let (status, body) = harness
+        .send(kept_export(kind, id, &chosen, &approval).screen())
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error_code"], "not_enrolled");
+    assert!(!holds_a_value(&body));
+}

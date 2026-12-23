@@ -46,6 +46,7 @@ const COVERED: &[(&str, &str, Covered)] = &[
         Covered::Show,
     ),
     ("POST", "/api/mcps/bundles/export", Covered::Confirm),
+    ("POST", "/api/exports/{approval}/kept", Covered::Confirm),
 ];
 
 /// What a window is worth on `method` and `path`, a route pattern or the path

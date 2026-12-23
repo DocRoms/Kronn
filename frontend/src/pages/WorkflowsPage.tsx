@@ -35,7 +35,7 @@ import {
   writeInstructionFavorites,
   type InstructionKind,
 } from '../lib/agentInstructions';
-import type { BundleCopyUpdate, CitedObject, ConnectionImportNote, RepositoryBundleOrigin, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
+import type { BundleCopyUpdate, ConnectionImportNote, ExportedKind, RepositoryBundleOrigin, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/ConnectionImportRows';
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
@@ -83,9 +83,9 @@ import { triggerDownload } from '../lib/downloadBlob';
 import { mergeDeclaredAndDetected } from '../lib/workflowVariables';
 import { detectAutomationImport, type AutomationImportKind } from '../lib/automationImport';
 import { directiveText, profileText } from '../lib/builtinInstructions';
-import { describeRedacted, exportKeeping, exportRedactionNotice, redactedFieldsIn, type NotifyUrlChoice } from '../lib/redactedFields';
-import { citedIn } from '../lib/exportReport';
-import { ExportCitedDialog } from '../components/ExportCitedDialog';
+import { describeRedacted, exportRedactionNotice, redactedFieldsIn } from '../lib/redactedFields';
+import { useExportFile, type ExportedFile } from '../hooks/useExportFile';
+import { KeptFieldsNote } from '../components/KeptFieldsNote';
 import { AGENT_LABELS } from '../lib/constants';
 import { AgentSwitchPicker } from '../components/AgentSwitchPicker';
 import { isHeavyOutput } from '../lib/heavyOutput';
@@ -1038,53 +1038,21 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   const triggeringRef = useRef(false);
   const [cancellingRunIds, setCancellingRunIds] = useState<Set<string>>(new Set());
 
-  // A workflow export waiting for the summary of what its steps cite by id
-  // (KT-1843, KT-2206), or of the notify URLs it masks (KT-2329).
-  type WorkflowExportFile = { filename: string; blob: Blob; name: string };
-  type PendingWorkflowExport = WorkflowExportFile & {
-    workflowId: string; cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[];
-    /** The URLs masked that no row offers (a Gate's). */
-    alsoMasked: number;
-    /** KT-2329 — a URL to keep changed meanwhile: this file masks it. */
-    notice: string | null;
-  };
-  const [pendingExport, setPendingExport] = useState<PendingWorkflowExport | null>(null);
-  const [pendingExportBusy, setPendingExportBusy] = useState(false);
-  const [pendingExportError, setPendingExportError] = useState<string | null>(null);
-  // KT-2206 — the latest rebuild of the summary's file: an older answer, or
-  // one that lands after Cancel or Download, is dropped.
-  const exportRebuild = useRef(0);
-  const closeExportSummary = () => {
-    exportRebuild.current += 1;
-    setPendingExportBusy(false);
-    setPendingExportError(null);
-    setPendingExport(null);
-  };
-  // A row removed or put back, a URL kept or not: the file is built again,
-  // and the summary describes the file that downloads.
-  const rebuildExport = async (pending: PendingWorkflowExport, excluded: string[], keep: string[]) => {
-    const request = ++exportRebuild.current;
-    setPendingExportBusy(true);
-    setPendingExportError(null);
+  // The exports of this page: what each carries and masks is said before the file leaves.
+  const { start: startExport, dialog: exportDialog } = useExportFile();
+  const exportItem = async (
+    kind: ExportedKind, id: string, done: string, build: (excluded: string[]) => Promise<ExportedFile>,
+  ) => {
     try {
-      const { file, text, urls, kept, changed, alsoMasked } = await exportKeeping(
-        entries => workflowsApi.exportWorkflow(pending.workflowId, excluded, entries), keep);
-      if (request !== exportRebuild.current) return;
-      const notice = changed && localizedRefusal(changed, t, tp, locale);
-      setPendingExport({
-        ...pending, filename: file.filename, blob: file.blob, cited: citedIn(text), excluded, urls, kept, alsoMasked, notice,
-      });
+      await startExport({ kind, id, build, finish: async ({ filename, blob }) => {
+        triggerDownload(filename, blob);
+        toastProp?.(done, 'success');
+        const notice = await exportRedactionNotice(blob, t, tp);
+        if (notice) toastProp?.(notice, 'info');
+      } });
     } catch (e) {
-      if (request === exportRebuild.current) setPendingExportError(localizedRefusal(e, t, tp, locale));
-    } finally {
-      if (request === exportRebuild.current) setPendingExportBusy(false);
+      toastProp?.(userError(e), 'error');
     }
-  };
-  const finishExport = async ({ filename, blob, name }: WorkflowExportFile) => {
-    triggerDownload(filename, blob);
-    if (toastProp) toastProp(t('wf.exportDone').replace('{name}', name), 'success');
-    const notice = await exportRedactionNotice(blob, t, tp);
-    if (notice && toastProp) toastProp(notice, 'info');
   };
 
   // Live run state for SSE streaming
@@ -3925,47 +3893,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   }, () => handleDelete(wf.id));
                 }}
                 onDuplicate={() => { void duplicateWorkflow(detailWorkflow); }}
-                onExport={async () => {
-                  // Two quick exports (or of two workflows): only the last
-                  // one's answer opens the summary or downloads.
-                  const request = ++exportRebuild.current;
-                  try {
-                    const { file, text, urls, alsoMasked } = await exportKeeping(
-                      keep => workflowsApi.exportWorkflow(detailWorkflow.id, [], keep), []);
-                    const pending = { filename: file.filename, blob: file.blob, name: detailWorkflow.name };
-                    // What the steps cite by id, and the notify URLs the file
-                    // masks, are summed up before the file leaves.
-                    const cited = citedIn(text);
-                    if (request !== exportRebuild.current) return;
-                    if (cited.length > 0 || urls.length > 0) {
-                      setPendingExport({
-                        ...pending, workflowId: detailWorkflow.id, cited, excluded: [], urls, kept: [], alsoMasked, notice: null,
-                      });
-                    } else await finishExport(pending);
-                  } catch (e) {
-                    if (request === exportRebuild.current && toastProp) toastProp(userError(e), 'error');
-                  }
-                }}
-              />
-            )}
-            {pendingExport && (
-              <ExportCitedDialog
-                cited={pendingExport.cited}
-                excluded={pendingExport.excluded}
-                busy={pendingExportBusy}
-                error={pendingExportError}
-                notice={pendingExport.notice}
-                urls={pendingExport.urls}
-                kept={pendingExport.kept}
-                alsoMasked={pendingExport.alsoMasked}
-                onCancel={closeExportSummary}
-                onChange={excluded => void rebuildExport(pendingExport, excluded, pendingExport.kept)}
-                onKeep={kept => void rebuildExport(pendingExport, pendingExport.excluded, kept)}
-                onDownload={() => {
-                  const pending = pendingExport;
-                  closeExportSummary();
-                  void finishExport(pending);
-                }}
+                onExport={() => exportItem('workflow', detailWorkflow.id,
+                  t('wf.exportDone').replace('{name}', detailWorkflow.name),
+                  excluded => workflowsApi.exportWorkflow(detailWorkflow.id, excluded))}
               />
             )}
 
@@ -4085,15 +4015,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       setBatchInputLines('');
                       if (opening && launchingQP?.id === qp.id) setLaunchingQP(null);
                     };
-                    const exportQp = async () => {
-                      try {
-                        const { filename, blob } = await quickPromptsApi.exportQp(qp.id);
-                        triggerDownload(filename, blob);
-                        if (toastProp) toastProp(t('qp.exportDone').replace('{name}', qp.name), 'success');
-                      } catch (e) {
-                        if (toastProp) toastProp(userError(e), 'error');
-                      }
-                    };
+                    const exportQp = () => exportItem('quick_prompt', qp.id, t('qp.exportDone').replace('{name}', qp.name),
+                      () => quickPromptsApi.exportQp(qp.id));
                     const pinLabel = `${qp.pinned ? t('wf.unpin') : t('wf.pin')} · ${qp.name}`;
                     const togglePin = () => { void toggleQuickFavorite('quickPrompts', qp.id, qp.pinned, quickPromptsApi.setPinned, refetchQP); };
                     const agentPicker = (
@@ -4610,17 +4533,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       setBatchQAResult(null);
                       if (opening && launchingQA?.id === qa.id) setLaunchingQA(null);
                     };
-                    const exportQa = async () => {
-                      try {
-                        const { filename, blob } = await quickApisApi.exportQa(qa.id);
-                        triggerDownload(filename, blob);
-                        if (toastProp) toastProp(t('qa.exportDone').replace('{name}', qa.name), 'success');
-                        const notice = await exportRedactionNotice(blob, t, tp);
-                        if (notice && toastProp) toastProp(notice, 'info');
-                      } catch (e) {
-                        if (toastProp) toastProp(userError(e), 'error');
-                      }
-                    };
+                    const exportQa = () => exportItem('quick_api', qa.id, t('qa.exportDone').replace('{name}', qa.name),
+                      () => quickApisApi.exportQa(qa.id));
                     const pinLabel = `${qa.pinned ? t('wf.unpin') : t('wf.pin')} · ${qa.name}`;
                     const togglePin = () => { void toggleQuickFavorite('quickApis', qa.id, qa.pinned, quickApisApi.setPinned, refetchQA); };
                     const endpoint = (
@@ -5050,12 +4964,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       if (quickExec.variables.length === 0) void handleRunQE(quickExec);
                     }
                   };
-                  const exportQe = async () => {
-                    const result = await quickExecsApi.export(quickExec.id);
-                    triggerDownload(result.filename, result.blob);
-                    const notice = await exportRedactionNotice(result.blob, t, tp);
-                    if (notice && toastProp) toastProp(notice, 'info');
-                  };
+                  const exportQe = () => exportItem('quick_exec', quickExec.id, t('wf.exportDone').replace('{name}', quickExec.name),
+                    () => quickExecsApi.export(quickExec.id));
                   const pinLabel = `${quickExec.pinned ? t('wf.unpin') : t('wf.pin')} · ${quickExec.name}`;
                   const togglePin = () => { void toggleQuickFavorite('quickExecs', quickExec.id, quickExec.pinned, quickExecsApi.setPinned, refetchQE); };
                   // KT-2326 — the chips of the other cards: the run settings in one, the variables in the other.
@@ -5724,6 +5634,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   )}
                 </div>
 
+                <KeptFieldsNote content={importing.content} className="wf-import-redacted mt-4" />
                 {(() => {
                   const masked = redactedFieldsIn(importing.content);
                   if (!masked.length) return null;
@@ -5798,6 +5709,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       )}
       </section>
       {confirmDialog}
+      {exportDialog}
     </div>
   );
 }

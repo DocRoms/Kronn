@@ -5,6 +5,7 @@ import { WorkflowsPage } from '../WorkflowsPage';
 import { triggerDownload } from '../../lib/downloadBlob';
 import type { Workflow, WorkflowSummary } from '../../types/generated';
 import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
 
 // KT-1843, KT-2206 — an export whose steps cite objects by id sums up what it
 // carries for them before the file leaves.
@@ -39,6 +40,7 @@ const mockWorkflowsApi = vi.hoisted(() => ({
   autoDisabled: vi.fn().mockResolvedValue([]),
   reenable: vi.fn().mockResolvedValue([]),
 }));
+const mockExportsApi = vi.hoisted(() => ({ preview: vi.fn(), kept: vi.fn() }));
 const mockQuickPromptsApi = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
@@ -57,6 +59,7 @@ vi.mock('../../hooks/useWebSocket', () => ({
 
 vi.mock('../../lib/api', () => ({
   workflows: mockWorkflowsApi,
+  exportsApi: mockExportsApi,
   skills: mockSkillsApi,
   projects: mockProjectsApi,
   profiles: { list: vi.fn().mockResolvedValue([]), get: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
@@ -103,6 +106,8 @@ afterEach(() => {
   cleanup();
   vi.mocked(triggerDownload).mockClear();
   mockWorkflowsApi.exportWorkflow.mockReset();
+  mockExportsApi.preview.mockReset();
+  mockExportsApi.kept.mockReset();
 });
 
 /** KT-1898 — Export is an item of the detail header's « … » menu. */
@@ -129,7 +134,7 @@ const openAndExport = async (envelope: object, get: (id: string) => Promise<Work
     );
   });
   await clickExport();
-  await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledWith(SUMMARY.id, [], []));
+  await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledWith(SUMMARY.id, []));
   return toast;
 };
 
@@ -168,7 +173,7 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Retirer autoCode — lecture Jira du fichier' }));
     });
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [JIRA], []);
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [JIRA]);
     expect(await within(dialog).findByTestId('export-cited-warning'))
       .toHaveTextContent('Sur une autre instance, 1 étape appellera un objet absent.');
 
@@ -178,7 +183,7 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Remettre autoCode — lecture Jira dans le fichier' }));
     });
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], []);
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, []);
     await waitFor(() => expect(within(dialog).queryByTestId('export-cited-warning')).toBeNull());
     await act(async () => { fireEvent.click(within(dialog).getByTestId('export-cited-download')); });
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
@@ -243,145 +248,150 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
   });
 });
 
-// KT-2329 — every notify URL is masked; the user may keep one before the file leaves.
-describe('WorkflowsPage — notify URLs of an export (KT-2329)', () => {
-  const PLACE = 'wf-alert.steps.0.notify_config.url';
-  const ENTRY = `${PLACE}#0123456789abcdef`;
-  const ALERT = { ...WORKFLOW, id: 'wf-alert', name: 'Alerter',
-    steps: [{ name: 'ping', notify_config: { url: 'https://example.test/hooks/ada', method: 'POST', headers: {}, body_template: '' } }],
-  } as unknown as Workflow;
+// KT-2580 — each masked value is one row; the user may keep some before the file leaves.
+describe('WorkflowsPage — masked values of an export (KT-2580)', () => {
   const MASKED = { redacted_fields: [
-    { kind: 'workflow_step', resource_id: 'wf-alert', name: 'Alerter › ping', field: 'notify_config.url', keep: ENTRY, place: PLACE },
+    { kind: 'workflow_step', resource_id: SUMMARY.id, name: 'PR review › push', field: 'exec_args.1' },
   ] };
-  const NAME = 'Garder dans l’export l’URL de notification de l’étape « Alerter › ping »';
-  const CHANGED = 'Une URL de notification cochée a changé depuis son affichage';
-  /** SHA-256 of each URL shown, as the server computes it. */
-  const ADA_SHA = '0c1f2522ca975928064829a8e1ee43a9fb9206660797abf05ef2d68644547ddf';
-  const EVE_SHA = 'e282719797c73289409abe27191f389b9ac4fca93c8b09f0edb9c6bf3933d446';
-
-  it('masks it by default, offers to keep it, and downloads the file built keeping it', async () => {
-    await openAndExport(MASKED, async id => (id === 'wf-alert' ? ALERT : WORKFLOW));
-    const dialog = await screen.findByTestId('export-cited');
-    expect(dialog).toHaveTextContent('1 URL de notification est masquée dans le fichier');
-    expect(dialog).toHaveTextContent('URL de notification');
-    expect(dialog).toHaveTextContent('Étape « Alerter › ping »');
-    expect(dialog).not.toHaveTextContent('notify_config');
-    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
-    const name = 'Garder dans l’export l’URL de notification de l’étape « Alerter › ping »';
-    expect(within(dialog).getByRole('checkbox', { name })).not.toBeChecked();
-    expect(triggerDownload).not.toHaveBeenCalled();
-
-    const kept = file({ redacted_fields: [] });
-    mockWorkflowsApi.exportWorkflow.mockResolvedValueOnce(file(MASKED)).mockResolvedValueOnce(kept);
-    await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name })); });
-    await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], [`${ENTRY}#${ADA_SHA}`]));
-    await waitFor(() => expect(screen.getByRole('checkbox', { name })).toBeChecked());
-    // The dialog says what the file now holds: the URL is no longer masked.
-    const after = screen.getByTestId('export-cited');
-    expect(after).toHaveTextContent('1 URL de notification est gardée telle quelle dans le fichier');
-    expect(after).not.toHaveTextContent('est masquée');
-    expect(within(after).getByTestId('export-urls-why')).toHaveTextContent(
-      'Masquées par défaut : une URL peut être elle-même la clé. Une URL cochée est écrite telle quelle');
-    fireEvent.click(screen.getByTestId('export-cited-download'));
-    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(triggerDownload).mock.calls[0][1]).toBe(kept.blob);
+  const choice = (id: string, before: string) => ({
+    id, kind: 'workflow_step', resource_id: SUMMARY.id, name: 'PR review › push', field: 'exec_args.1',
+    step: 4, rollback: false, line: 2, occurrence: id === 'one' ? 1 : 2, before, after: ' now',
   });
-
-  it('lets a URL be kept only once its value is shown', async () => {
-    let answer: (workflow: Workflow) => void = () => {};
-    await openAndExport(MASKED, id => (id === 'wf-alert'
-      ? new Promise<Workflow>(resolve => { answer = resolve; })
-      : Promise.resolve(WORKFLOW)));
-    const dialog = await screen.findByTestId('export-cited');
-    expect(within(dialog).getByTestId('export-url-value')).toHaveTextContent('…');
-    expect(within(dialog).getByTestId('export-url-keep')).toBeDisabled();
-    await act(async () => { answer(ALERT); });
-    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
-    expect(within(dialog).getByTestId('export-url-keep')).toBeEnabled();
+  const REFUSED = { kind: 'workflow_step', resource_id: SUMMARY.id, name: 'PR review › push', field: 'exec_args.2',
+    step: 4, rollback: false, before: '', after: '', refused: 'uncertain_bounds' };
+  const offer = (over: object = {}) => ({
+    choices: [choice('one', 'login --token '), choice('two', 'login --token ••• --token '), REFUSED],
+    opened: [], not_listed: 0, kept: [], approval: 'approval-none', enrolled: true,
+    filename: 'pr-review.kronn-workflow.json', content: JSON.stringify({ version: 1, ...MASKED }), ...over,
   });
-
-  it('cannot keep a URL whose value cannot be read', async () => {
-    await openAndExport(MASKED, async id => {
-      if (id === 'wf-alert') throw new Error('gone');
-      return WORKFLOW;
-    });
-    const dialog = await screen.findByTestId('export-cited');
-    expect(await within(dialog).findByText('Valeur illisible')).toBeInTheDocument();
-    expect(within(dialog).getByTestId('export-url-keep')).toBeDisabled();
-  });
-
-  it('downloads the masked file when the user keeps nothing', async () => {
-    await openAndExport(MASKED, async id => (id === 'wf-alert' ? ALERT : WORKFLOW));
+  const ticks = () => screen.getAllByTestId('export-keep-tick');
+  const tick = (at: number) => act(async () => { fireEvent.click(ticks()[at]); });
+  const open = async () => {
+    mockExportsApi.preview.mockResolvedValueOnce(offer());
+    const toast = await openAndExport(MASKED);
     await screen.findByTestId('export-cited');
+    return toast;
+  };
+
+  it('lists each masked value by its place, none kept, and downloads the masked file as built', async () => {
+    await open();
+    const dialog = screen.getByTestId('export-cited');
+    expect(dialog).toHaveTextContent('3 valeurs sont masquées dans le fichier');
+    const rows = within(dialog).getAllByTestId('export-keep-row');
+    expect(rows[0]).toHaveTextContent('Étape « PR review › push » · n° 4 · ligne 2 · valeur 1');
+    expect(ticks().map(box => box.getAttribute('aria-label')?.slice(-8))).toEqual(['valeur 1', 'valeur 2']);
+    expect(within(rows[1]).getByTestId('export-keep-context')).toHaveTextContent('login --token ••• --token ••• now');
+    expect(within(rows[2]).getByTestId('export-keep-refused')).toHaveTextContent('ne peut pas dire avec certitude');
+    expect(within(rows[2]).queryByRole('checkbox')).toBeNull();
+    for (const box of ticks()) expect(box).not.toBeChecked();
     fireEvent.click(screen.getByTestId('export-cited-download'));
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
-    const text = await (vi.mocked(triggerDownload).mock.calls[0][1] as Blob).text();
-    expect(JSON.parse(text).redacted_fields[0].keep).toBe(ENTRY);
+    expect(mockExportsApi.kept).not.toHaveBeenCalled();
     expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  // The step's URL changed between the masked build and the one keeping it:
-  // the server refuses, the dialog says so and reads the file again, so a new
-  // tick keeps the new URL. A Gate's URL stays masked and counted throughout.
-  it('says a ticked URL changed when the server refuses it, then keeps the new URL once ticked again', async () => {
-    const GATE = { kind: 'workflow_step', resource_id: 'wf-alert', name: 'Alerter › valider', field: 'gate_notify_url' };
-    const MOVED = `${PLACE}#aaaaaaaaaaaaaaaa`;
-    const before = { redacted_fields: [...MASKED.redacted_fields, GATE] };
-    const after = { redacted_fields: [{ ...MASKED.redacted_fields[0], keep: MOVED }, GATE] };
-    let current = ALERT;
-    await openAndExport(before, async id => (id === 'wf-alert' ? current : WORKFLOW));
-    const dialog = await screen.findByTestId('export-cited');
-    expect(dialog).toHaveTextContent('2 URL de notification sont masquées dans le fichier');
-    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
-    current = { ...ALERT, steps: [{ ...ALERT.steps[0], notify_config: { ...ALERT.steps[0].notify_config!, url: 'https://example.test/hooks/eve' } }] };
-    const reread = file(after);
-    mockWorkflowsApi.exportWorkflow.mockResolvedValueOnce(file(before)).mockRejectedValueOnce(
-      new ApiRequestError('A notify URL to keep changed', 'export_keep_changed', { success: false }))
-      .mockResolvedValueOnce(reread);
-    await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name: NAME })); });
-    expect(await screen.findByTestId('export-cited-notice')).toHaveTextContent(CHANGED);
-    expect(screen.queryByTestId('export-cited-error')).toBeNull();
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenNthCalledWith(3, SUMMARY.id, [], [`${ENTRY}#${ADA_SHA}`]);
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], []);
-    expect(screen.getByRole('checkbox', { name: NAME })).not.toBeChecked();
-    expect(await screen.findByText('https://example.test/hooks/eve')).toBeInTheDocument();
-    expect(screen.getByTestId('export-cited')).toHaveTextContent('2 URL de notification sont masquées dans le fichier');
-
-    const kept = file({ redacted_fields: [GATE] });
-    mockWorkflowsApi.exportWorkflow.mockResolvedValueOnce(file(after)).mockResolvedValueOnce(kept);
-    await act(async () => { fireEvent.click(screen.getByRole('checkbox', { name: NAME })); });
-    await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], [`${MOVED}#${EVE_SHA}`]));
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: NAME })).toBeChecked());
-    expect(screen.getByTestId('export-cited')).toHaveTextContent('1 URL de notification est masquée dans le fichier');
-    fireEvent.click(screen.getByTestId('export-cited-download'));
+  it('says the file will hold the value in clear, then downloads the one the server wrote', async () => {
+    await open();
+    mockExportsApi.preview.mockResolvedValueOnce(offer({ kept: ['two'], approval: 'approval-two' }));
+    await tick(1);
+    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], keep: ['two'] });
+    expect(ticks().map(box => (box as HTMLInputElement).checked)).toEqual([false, true]);
+    expect(screen.getByTestId('export-keep-clear')).toHaveTextContent('Le fichier contiendra 1 valeur en clair');
+    expect(screen.getByTestId('export-cited')).toHaveTextContent('2 valeurs sont masquées dans le fichier');
+    const kept = file({ kept_fields: [], redacted_fields: [] });
+    mockExportsApi.kept.mockResolvedValueOnce(kept);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirmer et télécharger' })); });
+    expect(mockExportsApi.kept).toHaveBeenCalledWith(
+      { kind: 'workflow', id: SUMMARY.id, exclude: [], keep: ['two'] }, 'approval-two', kept.filename);
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
     expect(vi.mocked(triggerDownload).mock.calls[0][1]).toBe(kept.blob);
+    expect(screen.queryByTestId('export-cited')).toBeNull();
   });
 
-  // The masked build already offers the URL at that place under another
-  // entry: nothing is asked of the server with the old one.
-  it('says a ticked URL changed when the file offers another one at its place', async () => {
-    await openAndExport(MASKED, async id => (id === 'wf-alert' ? ALERT : WORKFLOW));
-    const dialog = await screen.findByTestId('export-cited');
-    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
-    const moved = { redacted_fields: [{ ...MASKED.redacted_fields[0], keep: `${PLACE}#aaaaaaaaaaaaaaaa` }] };
-    mockWorkflowsApi.exportWorkflow.mockResolvedValueOnce(file(moved));
-    await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name: NAME })); });
-    expect(await screen.findByTestId('export-cited-notice')).toHaveTextContent(CHANGED);
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledTimes(2);
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], []);
-    expect(screen.getByRole('checkbox', { name: NAME })).not.toBeChecked();
+  it('keeps the choices when the code dialog is closed, and forgets them once the export is cancelled', async () => {
+    await open();
+    mockExportsApi.preview.mockResolvedValueOnce(offer({ kept: ['one'], approval: 'approval-one' }));
+    await tick(0);
+    mockExportsApi.kept.mockRejectedValueOnce(new StrongConfirmDeclined(
+      new ApiRequestError('needs a code', 'strong_confirmation_required', { success: false })));
+    await act(async () => { fireEvent.click(screen.getByTestId('export-cited-download')); });
+    expect(ticks()[0]).toBeChecked();
+    expect(screen.queryByTestId('export-cited-error')).toBeNull();
+    expect(triggerDownload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+
+    mockExportsApi.preview.mockResolvedValueOnce(offer());
+    await clickExport();
+    await screen.findByTestId('export-cited');
+    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], keep: [] });
+    expect(ticks()[0]).not.toBeChecked();
   });
 
-  // An entry the server says names nothing: the rebuild failed, in French.
-  it('shows a refused entry in the interface language', async () => {
-    await openAndExport(MASKED, async id => (id === 'wf-alert' ? ALERT : WORKFLOW));
-    const dialog = await screen.findByTestId('export-cited');
-    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
-    mockWorkflowsApi.exportWorkflow.mockResolvedValueOnce(file(MASKED)).mockRejectedValueOnce(
-      new ApiRequestError('An entry of `keep` names no notify URL of this export', 'export_keep_unknown', { success: false }));
-    await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name: NAME })); });
-    expect(await screen.findByTestId('export-cited-error')).toHaveTextContent(
-      'L’export devait garder autre chose qu’une URL de notification de ce fichier');
+  it('drops a choice whose value changed, and says so', async () => {
+    await open();
+    mockExportsApi.preview.mockResolvedValueOnce(offer({ kept: [] }));
+    await tick(0);
+    expect(await screen.findByTestId('export-cited-notice')).toHaveTextContent('Le contenu exporté a changé depuis son affichage');
+    expect(ticks()[0]).not.toBeChecked();
+  });
+
+  it('asks for every choice again when the server says the export changed', async () => {
+    await open();
+    mockExportsApi.preview.mockResolvedValueOnce(offer({ kept: ['one'], approval: 'approval-one' }));
+    await tick(0);
+    mockExportsApi.kept.mockRejectedValueOnce(new ApiRequestError('changed', 'export_keep_changed', { success: false }));
+    mockExportsApi.preview.mockResolvedValueOnce(offer());
+    await act(async () => { fireEvent.click(screen.getByTestId('export-cited-download')); });
+    expect(await screen.findByTestId('export-cited-notice')).toHaveTextContent('Le contenu exporté a changé');
+    expect(ticks()[0]).not.toBeChecked();
+    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], keep: [] });
+    expect(triggerDownload).not.toHaveBeenCalled();
+  });
+
+  it('shows what the export cites now, with the choices of that same content', async () => {
+    await open();
+    expect(screen.queryByTestId('export-cited-row')).toBeNull();
+    const content = JSON.stringify({ version: 1, ...MASKED, cited: CITED });
+    mockExportsApi.preview.mockResolvedValueOnce(offer({ kept: ['one'], approval: 'approval-one', content }));
+    await tick(0);
+    expect(screen.getByTestId('export-cited-row')).toHaveTextContent('autoCode — lecture Jira');
+    expect(ticks()[0]).toBeChecked();
+    // Unticked, the file that downloads is the one the summary describes.
+    mockExportsApi.preview.mockResolvedValueOnce(offer({ content }));
+    await tick(0);
+    fireEvent.click(screen.getByTestId('export-cited-download'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(await (vi.mocked(triggerDownload).mock.calls[0][1] as Blob).text()).toBe(content);
+  });
+
+  it('gives the masked file at once when the authenticator went away meanwhile', async () => {
+    await open();
+    mockExportsApi.preview.mockResolvedValueOnce(offer({ enrolled: false }));
+    await tick(0);
+    expect(screen.getByTestId('export-keep-unavailable')).toBeInTheDocument();
+    expect(screen.queryByTestId('export-cited-notice')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Télécharger' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(mockExportsApi.kept).not.toHaveBeenCalled();
+  });
+
+  it('explains how to keep a value when no authenticator is set up, the masked file still there', async () => {
+    mockExportsApi.preview.mockResolvedValueOnce(offer({ enrolled: false }));
+    await openAndExport(MASKED);
+    await screen.findByTestId('export-cited');
+    expect(screen.getByTestId('export-keep-unavailable')).toHaveTextContent('Activez d’abord un authentificateur');
+    expect(screen.getByRole('link', { name: 'Activer un authentificateur' }))
+      .toHaveAttribute('href', '/config/security#settings-authenticator');
+    for (const box of ticks()) expect(box).toBeDisabled();
+    fireEvent.click(screen.getByTestId('export-cited-download'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+  });
+
+  it('still offers the masked file when its values cannot be listed', async () => {
+    mockExportsApi.preview.mockRejectedValueOnce(new Error('Network down'));
+    await openAndExport(MASKED);
+    expect(await screen.findByTestId('export-cited-error')).toHaveTextContent('le fichier masqué peut être téléchargé');
+    fireEvent.click(screen.getByTestId('export-cited-download'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
   });
 });

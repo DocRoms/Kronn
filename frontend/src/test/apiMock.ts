@@ -59,6 +59,7 @@ export const API_NAMESPACES = [
   'comfyui',
   'nvidia',
   'externalApi',
+  'exportsApi',
   'debugApi',
   'themes',
   'docs',
@@ -128,6 +129,7 @@ interface DefaultMock {
   comfyui: Record<string, AnyFn>;
   nvidia: Record<string, AnyFn>;
   externalApi: Record<string, AnyFn>;
+  exportsApi: Record<string, AnyFn>;
   media: Record<string, AnyFn>;
   debugApi: Record<string, AnyFn>;
   themes: Record<string, AnyFn>;
@@ -577,6 +579,11 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
         stats: { ready: 0, blocked: 0, in_progress: 0, awaiting_merge: 0, ideas: 0, done: 0, later: 0 },
       }),
       changes: resolve([]),
+    },
+
+    exportsApi: {
+      preview: resolve({ choices: [], opened: [], not_listed: 0, kept: [], approval: '', enrolled: false, filename: 'export.json', content: '{}' }),
+      kept: resolve({ filename: 'export.json', blob: new Blob([]) }),
     },
 
     workflows: {

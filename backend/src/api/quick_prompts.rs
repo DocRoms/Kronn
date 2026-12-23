@@ -400,89 +400,51 @@ pub async fn export_qp(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> axum::response::Response {
-    use axum::http::{header, StatusCode};
+    axum::response::IntoResponse::into_response(quick_prompt_export_file(&state, id).await)
+}
+
+/// The file of [`export_qp`], with what its masks took out.
+pub async fn quick_prompt_export_file(
+    state: &AppState,
+    id: String,
+) -> Result<crate::api::export_file::ExportFile, axum::response::Response> {
+    use crate::api::export_file::{failed, ExportFile};
     use axum::response::IntoResponse;
 
-    let qp_id = id.clone();
-    let qp = match state
+    let found = state
         .db
-        .with_conn(move |conn| crate::db::quick_prompts::get_quick_prompt(conn, &qp_id))
+        .with_conn(move |conn| crate::db::quick_prompts::get_quick_prompt(conn, &id))
         .await
-    {
-        Ok(Some(qp)) => qp,
-        Ok(None) => return (StatusCode::NOT_FOUND, "Quick prompt not found").into_response(),
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("DB error: {}", e),
-            )
-                .into_response()
-        }
+        .map_err(|e| failed(format!("DB error: {e}")))?;
+    let Some(mut quick_prompt) = found else {
+        return Err((axum::http::StatusCode::NOT_FOUND, "Quick prompt not found").into_response());
     };
-
     // A literal credential must not travel with a file meant to be shared.
-    let mut quick_prompt = qp.clone();
+    let mut originals = crate::core::export_keep::Originals::default();
     let mut redacted_fields = Vec::new();
-    if let Err(error) =
-        crate::core::export_secrets::redact_quick_prompt(&mut quick_prompt, &mut redacted_fields)
-    {
-        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
-    }
-    let envelope = QuickPromptExportEnvelope {
-        kind: QP_EXPORT_KIND.to_string(),
-        version: QP_EXPORT_VERSION,
-        exported_at: Utc::now(),
-        quick_prompt,
-    };
+    originals
+        .mask_quick_prompt(&mut quick_prompt, &mut redacted_fields)
+        .map_err(failed)?;
+    let name = quick_prompt.name.clone();
     // The masked fields are listed beside the envelope, as in the other
     // exports; an import ignores them.
     #[derive(serde::Serialize)]
-    struct Export<'a> {
+    struct Export {
         #[serde(flatten)]
-        envelope: &'a QuickPromptExportEnvelope,
+        envelope: QuickPromptExportEnvelope,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         redacted_fields: Vec<crate::core::export_secrets::RedactedField>,
     }
     let envelope = Export {
-        envelope: &envelope,
+        envelope: QuickPromptExportEnvelope {
+            kind: QP_EXPORT_KIND.to_string(),
+            version: QP_EXPORT_VERSION,
+            exported_at: Utc::now(),
+            quick_prompt,
+        },
         redacted_fields,
     };
-
-    let safe_name: String = qp
-        .name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let filename = format!("{}.kronn-qp.json", safe_name);
-
-    let body = match serde_json::to_string_pretty(&envelope) {
-        Ok(s) => s,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Serialization error: {}", e),
-            )
-                .into_response()
-        }
-    };
-
-    (
-        [
-            (header::CONTENT_TYPE, "application/json".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                crate::api::attachment::attachment(&filename),
-            ),
-        ],
-        body,
-    )
-        .into_response()
+    ExportFile::of(&name, "kronn-qp.json", &envelope, originals)
 }
 
 /// POST /api/quick-prompts/import

@@ -36,11 +36,10 @@ import {
 import { extractActionSkin } from '../lib/live-page-action-skin';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { ArtifactImportDialog } from '../components/ArtifactImportDialog';
-import { ExportCitedDialog } from '../components/ExportCitedDialog';
-import { citedIn } from '../lib/exportReport';
-import type { CitedObject, WorkflowSummary } from '../types/generated';
+import type { WorkflowSummary } from '../types/generated';
 import { triggerDownload } from '../lib/downloadBlob';
-import { exportKeeping, exportRedactionNotice, type NotifyUrlChoice } from '../lib/redactedFields';
+import { exportRedactionNotice } from '../lib/redactedFields';
+import { useExportFile } from '../hooks/useExportFile';
 import { standaloneDiscussionMessageUrl } from '../lib/live-page-navigation';
 import { AppLink } from '../components/AppLink';
 import { CopyIdPill } from '../components/CopyIdPill';
@@ -79,7 +78,7 @@ import { useLivePageDataPush } from '../hooks/useLivePageDataPush';
 import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
-import { localizedRefusal, userError } from '../lib/userError';
+import { userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
 import { useCollectionView } from '../hooks/useCollectionView';
 import {
@@ -310,74 +309,28 @@ export function PagesPage({
   const openImport = useCallback(() => setImportOpen(true), []);
   const artifactExportInFlight = useRef(false);
   const { toast, ToastContainer } = useToast();
-  type ArtifactExportFile = { pageId: string; title: string; filename: string; blob: Blob };
-  type PendingArtifactExport = ArtifactExportFile & {
-    cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[];
-    /** The URLs masked that no row offers (a Gate's). */
-    alsoMasked: number;
-    /** KT-2329 — a URL to keep changed meanwhile: this bundle masks it. */
-    notice: string | null;
-  };
-  const [pendingArtifactExport, setPendingArtifactExport] = useState<PendingArtifactExport | null>(null);
-  const [pendingArtifactBusy, setPendingArtifactBusy] = useState(false);
-  const [pendingArtifactError, setPendingArtifactError] = useState<string | null>(null);
-  // KT-2206 — the latest rebuild of the summary's file: an older answer, or
-  // one that lands after Cancel or Download, is dropped.
-  const artifactRebuild = useRef(0);
-  const closeArtifactSummary = () => {
-    artifactRebuild.current += 1;
-    setPendingArtifactBusy(false);
-    setPendingArtifactError(null);
-    setPendingArtifactExport(null);
-  };
-  // The bundle as a file. KT-2329 — built with every notify URL masked, then
-  // keeping the ones the user chose that it still holds.
-  const buildArtifactExport = (pageId: string, excluded: string[], kept: string[]) => exportKeeping(async keep => {
-    const bundle = await pagesApi.exportArtifact(pageId, excluded, keep);
-    return { blob: new Blob([JSON.stringify(bundle)], { type: 'application/json' }) };
-  }, kept);
-  // A row removed or put back, a URL kept or not: the bundle is built again,
-  // and the summary describes the file that downloads.
-  const rebuildArtifactExport = async (pending: PendingArtifactExport, excluded: string[], keep: string[]) => {
-    const request = ++artifactRebuild.current;
-    setPendingArtifactBusy(true);
-    setPendingArtifactError(null);
-    try {
-      const { file, text, urls, kept, changed, alsoMasked } = await buildArtifactExport(pending.pageId, excluded, keep);
-      if (request !== artifactRebuild.current) return;
-      const notice = changed && localizedRefusal(changed, t, tp, locale);
-      setPendingArtifactExport({ ...pending, blob: file.blob, cited: citedIn(text), excluded, urls, kept, alsoMasked, notice });
-    } catch (cause) {
-      if (request === artifactRebuild.current) setPendingArtifactError(localizedRefusal(cause, t, tp, locale));
-    } finally {
-      if (request === artifactRebuild.current) setPendingArtifactBusy(false);
-    }
-  };
-  const finishArtifactExport = async ({ pageId, title, filename, blob }: ArtifactExportFile) => {
-    triggerDownload(filename, blob);
-    // KT-2324 — the download says it happened, as a workflow export does.
-    toast(t('pages.exportDone', title), 'success');
-    const notice = await exportRedactionNotice(blob, t, tp);
-    if (notice) setExportNotice({ pageId, text: notice });
-  };
+  const { start: startExport, dialog: exportDialog } = useExportFile();
   const exportArtifact = async () => {
     if (!detail || artifactExportInFlight.current) return;
     artifactExportInFlight.current = true; setExportBusy('json'); setExportNotice(null);
-    // Only the latest export's answer opens the summary or downloads.
-    const request = ++artifactRebuild.current;
+    const { id: pageId, title, slug } = detail;
     try {
-      const { file, text, urls, alsoMasked } = await buildArtifactExport(detail.id, [], []);
-      if (request !== artifactRebuild.current) return;
-      const pending = { pageId: detail.id, title: detail.title, filename: `${detail.slug}.kronn-artifact.json`, blob: file.blob };
+      await startExport({
+        kind: 'page', id: pageId,
+        build: async excluded => ({
+          filename: `${slug}.kronn-artifact.json`,
+          blob: new Blob([JSON.stringify(await pagesApi.exportArtifact(pageId, excluded))], { type: 'application/json' }),
+        }),
+        finish: async ({ filename, blob }) => {
+          triggerDownload(filename, blob);
+          // KT-2324 — the download says it happened, as a workflow export does.
+          toast(t('pages.exportDone', title), 'success');
+          const notice = await exportRedactionNotice(blob, t, tp);
+          if (notice) setExportNotice({ pageId, text: notice });
+        },
+      });
       setError(null);
-      // What the steps cite by id, and the notify URLs the bundle masks, are
-      // summed up before the file leaves.
-      const cited = citedIn(text);
-      if (cited.length > 0 || urls.length > 0) {
-        setPendingArtifactExport({ ...pending, cited, excluded: [], urls, kept: [], alsoMasked, notice: null });
-      }
-      else await finishArtifactExport(pending);
-    } catch (cause) { if (request === artifactRebuild.current) setError(userError(cause)); }
+    } catch (cause) { setError(userError(cause)); }
     finally { artifactExportInFlight.current = false; setExportBusy(null); }
   };
   const exportMenuRef = useDismissibleDetails<HTMLDetailsElement>();
@@ -2006,26 +1959,7 @@ export function PagesPage({
           }}
         />
       )}
-      {pendingArtifactExport && (
-        <ExportCitedDialog
-          cited={pendingArtifactExport.cited}
-          excluded={pendingArtifactExport.excluded}
-          busy={pendingArtifactBusy}
-          error={pendingArtifactError}
-          notice={pendingArtifactExport.notice}
-          urls={pendingArtifactExport.urls}
-          kept={pendingArtifactExport.kept}
-          alsoMasked={pendingArtifactExport.alsoMasked}
-          onCancel={closeArtifactSummary}
-          onChange={excluded => void rebuildArtifactExport(pendingArtifactExport, excluded, pendingArtifactExport.kept)}
-          onKeep={kept => void rebuildArtifactExport(pendingArtifactExport, pendingArtifactExport.excluded, kept)}
-          onDownload={() => {
-            const pending = pendingArtifactExport;
-            closeArtifactSummary();
-            void finishArtifactExport(pending);
-          }}
-        />
-      )}
+      {exportDialog}
       {importOpen && <ArtifactImportDialog onClose={closeImport} onImported={page => {
         setImportOpen(false);
         setPages(previous => [...previous, page]);

@@ -1420,11 +1420,11 @@ fn only_the_lane_seeds_save_is_waivable_by_the_setting() {
 /// KT-2342 — the routes the bridge gate closes before the strong gate spends a
 /// code are those whose handler refuses a bridge token anyway (KT-2152 too).
 #[test]
-fn the_person_only_routes_are_conditional() {
+fn the_person_only_routes_are_protected() {
     for (method, pattern) in crate::core::bridge_token::PERSON_ONLY_ROUTES {
-        assert_eq!(
+        assert_ne!(
             protection(method, pattern),
-            Protection::Conditional,
+            Protection::Open,
             "{method} {pattern}"
         );
         assert!(crate::core::bridge_token::route_for(method, pattern).is_none());

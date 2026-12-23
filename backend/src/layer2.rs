@@ -36,6 +36,7 @@ pub mod api {
     pub mod delivery_publication;
     pub mod disc_git;
     pub mod disk;
+    pub mod export_file;
     pub mod live_pages;
     pub mod mcp_remote;
     pub mod media;

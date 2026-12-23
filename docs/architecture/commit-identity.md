@@ -19,7 +19,7 @@ override.
   `ProjectCommitSettings` shape): name, e-mail and sign-off (Auto / Always / Never).
   Validated on save (`WorkersConfig::validate`) and published to the process by
   `config::save` and at boot (`commit_policy::set_global_settings`).
-  [src: file: backend/src/models/setup.rs:193#commit]
+  [src: file: backend/src/models/setup.rs:198#commit]
   [src: file: backend/src/core/commit_policy.rs:221#set_global_settings]
 - **Project — the card** (Dashboard › project › *Identité et signoff des commits*)
   saves `ProjectCommitSettings` inside the project workspace
@@ -77,7 +77,7 @@ but:
   worker commits (`orch-commit-identity:<execution>:worker|principal`, so a resume
   cannot post it twice): *Ce projet n'a pas d'identité de commit : Kronn utilise
   `<email>`. Réglez-la dans la carte du projet.*
-  [src: file: backend/src/api/orchestration.rs:19375-19379#announce_global_commit_identity]
+  [src: file: backend/src/api/orchestration.rs:19411-19415#announce_global_commit_identity]
 - the project card shows the same warning (`global_identity`).
 
 An identity set in Settings › Workers is a decision, so it raises no notice.

@@ -19,9 +19,9 @@ the sandbox to enumerate. Any other unreadable Git root still fails closed with
 (never its path).
 [src: file: backend/src/agents/runner.rs:15009-15039#ClaudeSandboxCatalogueReceipt]
 [src: file: backend/src/agents/runner.rs:15073-15122#claude_sandbox_catalogue_receipt]
-[src: file: backend/src/agents/runner.rs:15078-15107#claude_sandbox_catalogue_roots]
-[src: file: backend/src/agents/runner.rs:15109-15116#claude_task_worker_catalogue_preflight]
-[src: file: backend/src/api/orchestration.rs:19617-19627#worker_project_refusal]
+[src: file: backend/src/agents/runner.rs:15084-15113#claude_sandbox_catalogue_roots]
+[src: file: backend/src/agents/runner.rs:15115-15122#claude_task_worker_catalogue_preflight]
+[src: file: backend/src/api/orchestration.rs:19653-19663#worker_project_refusal]
 
 The worker remains fail-closed: sandbox availability is mandatory,
 unsandboxed commands are disabled, and the explicit write roots are the

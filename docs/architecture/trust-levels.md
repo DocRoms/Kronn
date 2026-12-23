@@ -303,7 +303,7 @@ agent can raise a level with the confirmation fields alone; enrolling closes it.
 Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
 `with_an_enrolment_the_confirmation_alone_does_not_raise`,
 `the_old_switch_raised_asks_the_strong_confirmation_of_the_trust_routes`.
-[src: file: backend/src/core/trust_proof.rs:524-574#check_inner]
+[src: file: backend/src/core/trust_proof.rs:528-578#check_inner]
 
 - **The code is the proof, whatever the channel.** It is accepted from:
   - the UI (the risk panel's code field, the `proof` body field);

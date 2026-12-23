@@ -578,6 +578,17 @@ impl Strong {
         }
     }
 
+    /// Whether the call comes from the interface, not a script or an agent.
+    pub fn from_screen(&self) -> bool {
+        self.channel == Channel::Ui
+    }
+
+    /// Whether the gate spent a proof on this very call. False when no strong
+    /// confirmation is enrolled, where [`require`](Self::require) passes.
+    pub fn proven(&self) -> bool {
+        self.proven
+    }
+
     /// Ask for the proof of this call. Nothing is asked when no strong
     /// confirmation is enrolled, or when the gate already spent a proof.
     pub async fn require(&self, state: &AppState) -> Result<(), Response> {

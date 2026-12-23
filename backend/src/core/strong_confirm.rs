@@ -91,6 +91,9 @@ pub const ALWAYS: &[(&str, &str)] = &[
     // KT-2353 — « Publier N PR »: the room's branches leave the machine, with
     // each project's credentials, and a request opens on the forge.
     ("POST", "/api/discussions/{id}/publication/publish"),
+    // KT-2580 — an export written with the masked values its owner keeps. The
+    // path stands for the content and the values shown, so a grant does too.
+    ("POST", "/api/exports/{approval}/kept"),
 ];
 
 /// The route the owner may release from the strong confirmation with

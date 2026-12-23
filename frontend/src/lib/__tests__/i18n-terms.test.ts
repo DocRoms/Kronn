@@ -533,10 +533,10 @@ describe('the rollback step of the export dialog', () => {
     for (const locale of terms.LOCALES) {
       const dict = (dictionaries as Dicts)[locale];
       const term = dict['wiz.rollbackTitle'].replace(/\s*[(（].*$/, '');
-      const label = dict['exp.keepUrls.rollbackStep'];
+      const label = dict['exp.keep.rollbackStep'];
       expect(label.toLowerCase(), `${locale}: ${label}`).toContain(term.toLowerCase());
       const quotes = (text: string) => text.replace(/^.*?(\S?\s?)\{0\}(\s?\S?)$/, '$1|$2');
-      expect(quotes(label), locale).toBe(quotes(dict['exp.keepUrls.step']));
+      expect(quotes(label), locale).toBe(quotes(dict['exp.keep.step']));
     }
   });
 });

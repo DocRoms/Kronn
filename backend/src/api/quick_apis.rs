@@ -305,76 +305,39 @@ pub async fn export_qa(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> axum::response::Response {
-    use axum::http::{header, StatusCode};
+    axum::response::IntoResponse::into_response(quick_api_export_file(&state, id).await)
+}
+
+/// The file of [`export_qa`], with what its masks took out.
+pub async fn quick_api_export_file(
+    state: &AppState,
+    id: String,
+) -> Result<crate::api::export_file::ExportFile, axum::response::Response> {
+    use crate::api::export_file::{failed, ExportFile};
     use axum::response::IntoResponse;
 
-    let qa_id = id.clone();
-    let qa = match state
+    let found = state
         .db
-        .with_conn(move |conn| crate::db::quick_apis::get_quick_api(conn, &qa_id))
+        .with_conn(move |conn| crate::db::quick_apis::get_quick_api(conn, &id))
         .await
-    {
-        Ok(Some(q)) => q,
-        Ok(None) => return (StatusCode::NOT_FOUND, "Quick API not found").into_response(),
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("DB error: {}", e),
-            )
-                .into_response()
-        }
+        .map_err(|e| failed(format!("DB error: {e}")))?;
+    let Some(mut quick_api) = found else {
+        return Err((axum::http::StatusCode::NOT_FOUND, "Quick API not found").into_response());
     };
-
-    let mut exported = qa.clone();
+    let mut originals = crate::core::export_keep::Originals::default();
     let mut redacted_fields = Vec::new();
-    if let Err(error) =
-        crate::core::export_secrets::redact_quick_api(&mut exported, &mut redacted_fields)
-    {
-        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
-    }
+    originals
+        .mask_quick_api(&mut quick_api, &mut redacted_fields)
+        .map_err(failed)?;
+    let name = quick_api.name.clone();
     let envelope = QuickApiExportEnvelope {
         kind: QA_EXPORT_KIND.to_string(),
         version: QA_EXPORT_VERSION,
         exported_at: Utc::now(),
-        quick_api: exported,
+        quick_api,
         redacted_fields,
     };
-
-    let safe_name: String = qa
-        .name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let filename = format!("{}.kronn-qa.json", safe_name);
-
-    let body = match serde_json::to_string_pretty(&envelope) {
-        Ok(s) => s,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Serialization error: {}", e),
-            )
-                .into_response()
-        }
-    };
-
-    (
-        [
-            (header::CONTENT_TYPE, "application/json".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                crate::api::attachment::attachment(&filename),
-            ),
-        ],
-        body,
-    )
-        .into_response()
+    ExportFile::of(&name, "kronn-qa.json", &envelope, originals)
 }
 
 /// POST /api/quick-apis/import

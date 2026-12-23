@@ -23,7 +23,7 @@ describe('the workflow wizard texts (KT-2328)', () => {
   });
 
   it('uses the typographic apostrophe in the French texts of this pass', () => {
-    const keys = ['wiz.wfVariablesHint', 'exp.keepUrls.nothingLeft', 'orch.workerReason.notConfigured',
+    const keys = ['wiz.wfVariablesHint', 'exp.keep.why', 'orch.workerReason.notConfigured',
       ...Object.keys(dictionaries.fr).filter(key => key.startsWith('wiz.starter.chartbeatTop5.'))];
     for (const key of keys) expect(text('fr', key), key).not.toContain("'");
   });

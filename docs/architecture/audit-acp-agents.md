@@ -83,14 +83,14 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:6678-6680#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:7139-7158#task_cancel] [src: file: backend/src/agents/runner.rs:7147-7153#shutdown].
+   [src: file: backend/src/agents/runner.rs:6684-6686#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:7145-7164#task_cancel] [src: file: backend/src/agents/runner.rs:7153-7159#shutdown].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
    with it [src: file: backend/src/acp.rs:1134-1138#process_group] [src: file: backend/src/acp.rs:758-771#kill_process_group] [src: file: backend/src/acp.rs:1946-1962#shutdown].
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
-   [src: file: backend/src/agents/runner.rs:7247-7250#lifeline_stdin].
+   [src: file: backend/src/agents/runner.rs:7253-7256#lifeline_stdin].
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
@@ -147,7 +147,7 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17190-17196#total_cost_usd] [src: file: backend/src/agents/runner.rs:7118-7120#usd_micros] [src: file: backend/src/agents/runner.rs:12090-12096#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17196-17202#total_cost_usd] [src: file: backend/src/agents/runner.rs:7124-7126#usd_micros] [src: file: backend/src/agents/runner.rs:12090-12096#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost

@@ -4,9 +4,8 @@ import { Dialog } from './ui/Dialog';
 import { Button } from './ui/Button';
 import { useT } from '../lib/I18nContext';
 import { citationCounts, placeLabel } from '../lib/exportReport';
-import type { CitedObject } from '../types/generated';
-import { offerOf, type NotifyUrlChoice } from '../lib/redactedFields';
-import { ExportNotifyUrls } from './ExportNotifyUrls';
+import type { CitedObject, ExportKeepPreview } from '../types/generated';
+import { ExportKeepChoices } from './ExportKeepChoices';
 import './ExportCitedDialog.css';
 
 export interface ExportCitedDialogProps {
@@ -24,14 +23,10 @@ export interface ExportCitedDialogProps {
   /** Why the last rebuild failed; the summary still describes the file before it. */
   error?: string | null;
   /** What the last rebuild could not do, though the summary describes its file
-   *  (a notify URL to keep changed meanwhile: the file masks it). */
+   *  (a value to keep changed meanwhile: the file masks it). */
   notice?: string | null;
-  /** KT-2329 — the notify URLs the file masks, each of which the user may keep. */
-  urls?: NotifyUrlChoice[];
-  /** The entries of `urls` the file is built keeping. */
-  kept?: string[];
-  /** The URLs the file masks that no row offers (a Gate's): the title counts them too. */
-  alsoMasked?: number;
+  /** KT-2580 — the values the file masks, each of which the user may keep. */
+  offer?: ExportKeepPreview | null;
   /** Builds the file again keeping these entries. */
   onKeep?: (kept: string[]) => void;
 }
@@ -44,10 +39,10 @@ const KINDS = ['skill', 'directive', 'profile', 'page', 'workflow', 'quick_promp
  * carries them by default, one row per object, each one can be removed and
  * put back. Every change rebuilds the file, so the summary always describes
  * the file that downloads. What no longer exists here is listed apart and
- * cannot be added; what exists but cannot be carried says why. KT-2329 —
- * shown too when the file masks a notify URL, which the user may keep.
+ * cannot be added; what exists but cannot be carried says why. KT-2580 —
+ * shown too when the file masks values, each of which the user may keep.
  */
-export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCancel, busy = false, error = null, notice = null, urls = [], kept = [], alsoMasked = 0, onKeep }: ExportCitedDialogProps) {
+export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCancel, busy = false, error = null, notice = null, offer = null, onKeep }: ExportCitedDialogProps) {
   const { t, tp } = useT();
   const baseId = useId();
   const available = cited.filter(object => !object.missing);
@@ -59,15 +54,13 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
   const [clicked, setClicked] = useState<string | null>(null);
   const kind = (value: string) => (KINDS.includes(value) ? t(`exp.notCarried.kind.${value}`) : value);
   const onlyWorkflows = available.length > 0 && available.every(object => object.kind === 'workflow');
-  const choices = onKeep ? urls : [];
-  // The file masks what is not kept: the title counts those, or the kept ones once none is left;
-  // a rebuild that finds no URL left counts nothing.
-  const masked = choices.filter(url => !url.keep || !kept.some(entry => offerOf(entry) === url.keep)).length
-    + alsoMasked;
-  const urlsTitle = masked > 0 ? tp('exp.keepUrls.dialogTitle', masked)
-    : choices.length > 0 ? tp('exp.keepUrls.dialogTitleKept', choices.length) : t('exp.keepUrls.title');
+  const kept = offer?.kept.length ?? 0;
+  // The file masks what is not kept: the title counts those, or the kept ones once none is left.
+  const masked = offer ? offer.choices.length + offer.not_listed - kept : 0;
+  const keepTitle = masked > 0 ? tp('exp.keep.dialogTitle', masked)
+    : kept > 0 ? tp('exp.keep.dialogTitleKept', kept) : t('exp.keep.title');
   const title = cited.length === 0
-    ? urlsTitle
+    ? keepTitle
     : available.length === 0
       ? tp('exp.cited.titleMissing', missing.length)
       : tp(onlyWorkflows ? 'exp.cited.titleWorkflows' : 'exp.cited.title', included.length);
@@ -79,7 +72,7 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
   const footer = <>
     <button type="button" className="btn btn-ghost" onClick={onCancel}>{t('common.cancel')}</button>
     <Button variant="primary" data-testid="export-cited-download" disabled={busy} onClick={onDownload}>
-      {t('exp.cited.download')}
+      {t(kept > 0 ? 'exp.keep.download' : 'exp.cited.download')}
     </Button>
   </>;
 
@@ -89,17 +82,13 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
         {busy && <><Loader2 size={14} className="export-cited-spinner" aria-hidden="true" />{t('exp.cited.updating')}</>}
       </p>
       {error && (
-        <p className="export-cited-warning" role="alert" data-testid="export-cited-error">{t('exp.cited.failed', error)}</p>
+        <p className="export-cited-warning" role="alert" data-testid="export-cited-error">{error}</p>
       )}
       {notice && (
         <p className="export-cited-warning" role="alert" data-testid="export-cited-notice">{notice}</p>
       )}
-      {onKeep && choices.length > 0 && (
-        <ExportNotifyUrls urls={choices} kept={kept} onKeep={onKeep} busy={busy} titled={cited.length > 0} />
-      )}
-      {/* A rebuild can leave nothing to choose (the Notify steps were removed meanwhile): say so. */}
-      {cited.length === 0 && choices.length === 0 && (
-        <p className="export-cited-intro" data-testid="export-cited-nothing">{t('exp.keepUrls.nothingLeft')}</p>
+      {offer && onKeep && (
+        <ExportKeepChoices offer={offer} onKeep={onKeep} busy={busy} titled={cited.length > 0} />
       )}
       {available.length > 0 && <>
         <p className="export-cited-intro" data-testid="export-cited-why">{t('exp.cited.why')}</p>

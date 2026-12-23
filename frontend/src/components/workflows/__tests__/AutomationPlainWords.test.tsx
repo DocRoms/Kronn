@@ -130,7 +130,7 @@ describe('the compensation labels of the dictionaries', () => {
 // The labels of the steps that run after a failure use the wizard's word.
 const COMPENSATION_KEYS = [
   'wiz.addRollbackStep', 'wiz.removeRollbackStep', 'wiz.undeclaredFailedOutsideRollback',
-  'exp.keepUrls.rollbackStep', 'wf.readinessChildren', 'wf.readinessRollback', 'wf.kindBadge.rollback',
+  'exp.keep.rollbackStep', 'wf.readinessChildren', 'wf.readinessRollback', 'wf.kindBadge.rollback',
 ];
 
 describe('the labels of the compensation steps', () => {
