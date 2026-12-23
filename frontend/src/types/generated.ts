@@ -6154,7 +6154,19 @@ export type HostSyncMode = "None" | "GlobalOnly" | "MirrorAll";
  * A day's HTTP costs captured by Kronn. A known zero and no price are distinct.
  * Recorded prices can be reported by the provider or calculated by price_reply.
  */
-export type HttpUsageDay = { day: string, provider: string, cost_usd: number | null, unpriced: number, };
+export type HttpUsageDay = { day: string, provider: string, cost_usd: number | null,
+/**
+ * Calls that spent something, or answered, without a price.
+ */
+unpriced: number, calls: number,
+/**
+ * Calls that failed before reporting any usage: not a missing price.
+ */
+failed_without_usage: number,
+/**
+ * Tokens of the calls that reported them; `None` when none did.
+ */
+tokens: number | null, };
 
 /**
  * A citation inside a human-owned section, listed for its owner: Kronn may
@@ -15325,9 +15337,15 @@ session_id: string | null,
  */
 cost_usd: number | null,
 /**
- * Why `cost_usd` is `null`. Absent when the cost is known.
+ * Why `cost_usd` is `null`, or only a part of what a failed attempt spent.
+ * Absent when the whole cost is known.
  */
-cost_unknown_reason?: string | null, };
+cost_unknown_reason?: string | null,
+/**
+ * Tokens the runtime reported, up to the failure for a failed attempt.
+ * `None`: nothing was reported, or the attempt predates this field.
+ */
+tokens_used?: number, };
 
 export type WorkflowAgentAttemptRole = "Initial" | "Fallback" | "Repair" | "Escalation" | "Review" | "Author";
 

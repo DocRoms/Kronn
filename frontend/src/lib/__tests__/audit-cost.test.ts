@@ -46,6 +46,7 @@ describe('costReasonKey', () => {
   it('keys every reason the pricing module gives, and nothing else', () => {
     expect(costReasonKey('no confirmed rate for the serving model')).toBe('auditTimeline.cost.reason.noRateForModel');
     expect(costReasonKey('the serving model was not recorded')).toBe('auditTimeline.cost.reason.modelNotReported');
+    expect(costReasonKey('the provider returned no cost for this model')).toBe('auditTimeline.cost.reason.providerCostMissing');
     expect(costReasonKey('something new from the server')).toBeNull();
   });
 });

@@ -281,3 +281,23 @@ fn attempt_cost_is_unknown_with_a_reason_when_the_runtime_did_not_report_enough(
     assert_eq!(cost, None);
     assert!(reason.unwrap().contains("several models"));
 }
+
+/// KT-1215: the turns a provider billed before the failure are kept.
+#[test]
+fn a_failed_attempt_keeps_the_tokens_and_cost_its_finished_turns_reported() {
+    let run = runner::ToolActivityProbe::scripted();
+    let (cost, reason, tokens) = spent_before_failure(Some(&run));
+    assert_eq!((cost, tokens), (None, None), "unknown, never zero");
+    assert!(reason.unwrap().contains("failed before"));
+    assert_eq!(spent_before_failure(None).2, None);
+
+    run.record_turn(1_000, 200, None);
+    let (cost, _, tokens) = spent_before_failure(Some(&run));
+    assert_eq!((cost, tokens), (None, Some(1_200)));
+
+    run.record_turn(500, 100, None);
+    run.record_cost(420_000);
+    let (cost, reason, tokens) = spent_before_failure(Some(&run));
+    assert_eq!((cost, tokens), (Some(0.42), Some(1_800)));
+    assert!(reason.unwrap().starts_with("partial"));
+}

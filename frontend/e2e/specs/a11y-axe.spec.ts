@@ -331,8 +331,8 @@ async function openRoute(page: Page, route: PageRoute): Promise<void> {
       json: {
         success: true,
         data: [
-          { day: '2026-05-28', provider: 'OpenRouter', cost_usd: 0.58, unpriced: 0 },
-          { day: '2026-05-28', provider: 'LiteLLM', cost_usd: null, unpriced: 1 },
+          { day: '2026-05-28', provider: 'OpenRouter', cost_usd: 0.58, unpriced: 0, calls: 4, failed_without_usage: 0, tokens: 52000 },
+          { day: '2026-05-28', provider: 'LiteLLM', cost_usd: null, unpriced: 1, calls: 3, failed_without_usage: 2, tokens: null },
         ],
       },
     }));

@@ -65,6 +65,7 @@ const COST_REASON_KEYS: Record<string, string> = {
   'cache writes were reported but this model has no write rate': 'auditTimeline.cost.reason.cacheWriteUnpriced',
   'the serving model was not recorded': 'auditTimeline.cost.reason.modelNotReported',
   'no confirmed rate for the serving model': 'auditTimeline.cost.reason.noRateForModel',
+  'the provider returned no cost for this model': 'auditTimeline.cost.reason.providerCostMissing',
 };
 
 /** The i18n key of a known reason, or `null` to show the server's text as is. */

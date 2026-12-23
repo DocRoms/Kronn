@@ -1998,6 +1998,12 @@ impl ToolActivityProbe {
         })
     }
 
+    /// The cost the finished responses reported so far, in micro-USD. A floor:
+    /// a response that reported none is not in it.
+    pub fn cost_so_far_usd_micros(&self) -> Option<u64> {
+        self.0.lock().ok()?.cost_usd_micros
+    }
+
     /// One HTTP tool call, recorded as the tool loop records it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn record_http_call(&self, call: &crate::agents::tools::ToolCall) {
@@ -2008,6 +2014,13 @@ impl ToolActivityProbe {
     #[cfg(any(test, feature = "test-support"))]
     pub fn scripted() -> Self {
         Self(Arc::default())
+    }
+
+    /// What a scripted run's finished response cost.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn record_cost(&self, usd_micros: u64) {
+        let mut usage = self.0.lock().unwrap();
+        usage.cost_usd_micros = Some(usage.cost_usd_micros.unwrap_or(0) + usd_micros);
     }
 
     /// One tool turn of a scripted run: its usage and, optionally, its tool.

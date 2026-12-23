@@ -240,12 +240,19 @@ export function sumKnownCosts(costs: (number | null)[]): number | null {
 }
 
 export function httpSpending(days: HttpUsageDay[], period: string, selected: string) {
-  const providers = new Map<string, { provider: string; cost: number | null; unpriced: number }>();
+  const providers = new Map<string, {
+    provider: string; cost: number | null; unpriced: number; calls: number; failed: number; tokens: number | null;
+  }>();
   for (const row of days) {
     if (selected !== ALL_USAGE_FILTER && httpPeriod(row.day, period) !== selected) continue;
-    const entry = providers.get(row.provider) ?? { provider: row.provider, cost: null, unpriced: 0 };
+    const entry = providers.get(row.provider) ?? {
+      provider: row.provider, cost: null, unpriced: 0, calls: 0, failed: 0, tokens: null,
+    };
     entry.cost = sumKnownCosts([entry.cost, row.cost_usd]);
     entry.unpriced += row.unpriced;
+    entry.calls += row.calls;
+    entry.failed += row.failed_without_usage;
+    entry.tokens = sumKnownCosts([entry.tokens, row.tokens]);
     providers.set(row.provider, entry);
   }
   const sources = [...providers.values()].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));

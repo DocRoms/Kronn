@@ -103,6 +103,21 @@ impl TokenCounters {
                 cache_read_tokens,
                 cache_write_tokens,
             ),
+            // OpenAI-compatible APIs count the cached share in the input. Kept
+            // whole when they do not state that share: a figure to show, and
+            // `message_cost` never prices a proxy from it.
+            "LiteLlm" | "Custom" | "Nvidia" => Self::from_inclusive_input(
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+            )
+            .or(Some(Self::from_disjoint_input(
+                input_tokens,
+                output_tokens,
+                None,
+                cache_write_tokens,
+            ))),
             // GeminiCli reports usage summed over every model the run used, and a
             // cost needs the counters of one served model: it stays unpriced.
             _ => None,
@@ -136,6 +151,9 @@ pub enum UnknownCost {
     ModelNotReported,
     /// No confirmed rate for the served model.
     NoRateForModel,
+    /// An HTTP provider answered without a cost. Its own price applies, so a
+    /// list rate for the same model name would be a guess.
+    ProviderCostMissing,
 }
 
 impl UnknownCost {
@@ -149,6 +167,7 @@ impl UnknownCost {
             }
             Self::ModelNotReported => "the serving model was not recorded",
             Self::NoRateForModel => "no confirmed rate for the serving model",
+            Self::ProviderCostMissing => "the provider returned no cost for this model",
         }
     }
 }
@@ -312,11 +331,14 @@ pub fn message_cost(
     counters: Option<&TokenCounters>,
 ) -> CostOutcome {
     // Local inference costs nothing whatever the token split, so it needs
-    // neither counters nor a rate. LiteLLM, by contrast, proxies an arbitrary
-    // upstream: it falls through and is unknown unless a counter AND a rate say
-    // otherwise.
-    if agent_type == "Ollama" {
-        return CostOutcome::Known(0.0);
+    // neither counters nor a rate. An HTTP provider bills its own price: only
+    // the cost it returns counts.
+    match agent_type {
+        "Ollama" => return CostOutcome::Known(0.0),
+        "LiteLlm" | "Custom" | "Nvidia" => {
+            return CostOutcome::Unknown(UnknownCost::ProviderCostMissing)
+        }
+        _ => {}
     }
     let Some(counters) = counters else {
         return CostOutcome::Unknown(UnknownCost::NoTokenBreakdown);

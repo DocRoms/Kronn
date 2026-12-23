@@ -444,6 +444,7 @@ mod tests {
                     session_id: None,
                     cost_usd: None,
                     cost_unknown_reason: None,
+                    tokens_used: None,
                 }],
                 selected_attempt: Some(1),
                 fallbacks: Vec::new(),

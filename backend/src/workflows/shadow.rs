@@ -1460,8 +1460,10 @@ async fn settle_stopped(
 pub(super) fn spent(result: &StepResult) -> (u64, Option<f64>, Option<String>) {
     let mut cost: Option<f64> = None;
     let mut model: Option<String> = None;
+    let mut attempted_tokens = 0_u64;
     if let Some(provenance) = result.agent_provenance.as_ref() {
         for attempt in &provenance.attempts {
+            attempted_tokens = attempted_tokens.saturating_add(attempt.tokens_used.unwrap_or(0));
             if let Some(attempt_cost) = attempt.cost_usd {
                 cost = Some(cost.unwrap_or(0.0) + attempt_cost);
             }
@@ -1471,7 +1473,8 @@ pub(super) fn spent(result: &StepResult) -> (u64, Option<f64>, Option<String>) {
         }
     }
     (
-        result.tokens_used.unwrap_or(0),
+        // A failed step has no total of its own: its attempts still spent.
+        result.tokens_used.unwrap_or(attempted_tokens),
         cost,
         model.or_else(|| result.step_model.clone()),
     )
