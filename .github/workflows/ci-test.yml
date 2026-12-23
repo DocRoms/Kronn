@@ -567,6 +567,10 @@ jobs:
         if: github.event_name != 'push'
         run: |
           python3 scripts/ci/nginx_body_limits.py
+      - name: Image pins — digests and sha256 of what the images download
+        if: github.event_name != 'push'
+        run: |
+          python3 scripts/ci/image_pins.py
       - name: Crate size gate — lines per backend crate
         if: github.event_name != 'push'
         run: |

@@ -77,6 +77,24 @@ that version as its default image tag (`make bump` updates it).
   is still private.
 - **Republish a tag**: run Docker Images by hand (`workflow_dispatch`) with `tag`
   set to the release, e.g. `gh workflow run "Docker Images" -f tag=0.15.1`. The
-  application source comes from the tag; `backend/Dockerfile` and
-  `backend/entrypoint.sh` come from the commit the workflow runs at, so an old tag
+  application source comes from the tag; `backend/Dockerfile`,
+  `backend/entrypoint.sh` and `backend/image/` come from the commit the workflow runs at, so an old tag
   still gets the runtime UID/GID remap (an older Dockerfile would pin uid 1000).
+
+### Refresh what the images start from
+
+Every external image in the two Dockerfiles carries its tag and a digest. The
+archives of glab, Fastly CLI and MCP, bun and RTK have a sha256 per architecture in
+`backend/image/downloads.sha256`, and ccusage installs from the lockfile in
+`backend/image/ccusage/`. A build reads these values and stops on a difference; it
+never updates them, and CI checks that none is missing (`image_pins.py`). System
+packages stay outside: two builds can still differ by an apt update.
+
+```bash
+python3 backend/scripts/ci/image_pins.py refresh-images     # needs Docker; prints version, digest, platforms
+python3 backend/scripts/ci/image_pins.py refresh-downloads  # after a *_VERSION change in backend/Dockerfile
+(cd backend/image/ccusage && npm install --package-lock-only --ignore-scripts)  # after a ccusage version change
+```
+
+Digests do not move on their own: run `refresh-images` before a release to take the
+base images' security updates.

@@ -1,0 +1,12 @@
+# <tool> <version> <arch> <archive> <sha256>, read by image/fetch.sh.
+# Written by scripts/ci/image_pins.py refresh-downloads, never by a build.
+glab 1.130.0 amd64 glab_1.130.0_linux_amd64.deb caf19cb4a842da7dbe4ecf146929f44e037fc733ab3f11945a1a48798497ed51
+glab 1.130.0 arm64 glab_1.130.0_linux_arm64.deb c94df210185fa4b17c5b8528004ad06572808b198a676ac227d26d5a86dd912b
+fastly 15.4.0 amd64 fastly_v15.4.0_linux-amd64.tar.gz d69fff154ba3587ce7f637b64e2e249547fa5909e364920dcfb40c2719b403a2
+fastly 15.4.0 arm64 fastly_v15.4.0_linux-arm64.tar.gz 3214c2977d607ebf6542f0fe1a6bdf881c28263d18b237f1f34d1a3db472760e
+fastly-mcp 0.1.11 amd64 fastly-mcp_v0.1.11_linux-amd64.tar.gz 5c59564a3bd59f86f32d0df2a43a6e24fea39d75fddcee50cc6cdc8381d70985
+fastly-mcp 0.1.11 arm64 fastly-mcp_v0.1.11_linux-arm64.tar.gz 02816c2d3bd9f6ea5c26f39fb1104bc3419622c470d002464e9befcc6822aafd
+bun 1.5.0 amd64 bun-linux-x64.zip a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
+bun 1.5.0 arm64 bun-linux-aarch64.zip 24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159
+rtk 1.4.0 amd64 rtk-oss-x86_64-unknown-linux-musl.tar.gz 73a40ba6c7a1c4d2dc92f59976dfb043203e52d714d20efc906297a254a7a838
+rtk 1.4.0 arm64 rtk-oss-aarch64-unknown-linux-gnu.tar.gz 3ee81b89d0e10da1f5de4bf9041763bf97f013ebaf6b09e7b0fa68b20dcd31a3

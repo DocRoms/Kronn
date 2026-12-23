@@ -280,6 +280,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Backend: a change of `main.rs` no longer rebuilds `kronn-l0` and the crates
   above it: the tests that check the source of another crate read it when they
   run (KT-2631).
+- Docker: the published images are built from external images pinned by digest and
+  from tools checked against a sha256 kept in the repository. ccusage installs from a
+  lockfile. A release can still differ by its system packages (KT-2627).
 
 ## [0.15.4] - 2026-12-20
 

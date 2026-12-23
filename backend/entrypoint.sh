@@ -62,13 +62,13 @@ kronn_rewrite() { # <file> <awk args…>
   rm -f "$target.kronn.tmp"
 }
 
-# What the image itself created for the old ids (the home tree, the docs venv,
-# ccusage). Only that filesystem: every mount below it (the user's bind mounts,
+# What the image itself created for the old ids (the home tree, the docs venv).
+# Only that filesystem: every mount below it (the user's bind mounts,
 # the named volumes) is pruned, so nothing of the host is touched here. A
 # `find -user OLD` rather than `chown -R`: it leaves alone any file the old ids
 # do not own. A function: `set --` below must not replace the entrypoint's args.
 kronn_chown_image_trees() {
-  for tree in "$kronn_home" /usr/local/lib/node_modules/ccusage; do
+  for tree in "$kronn_home"; do
     [ -d "$tree" ] || continue
     set -- "$tree" -xdev
     if [ -r "$KRONN_MOUNTINFO" ]; then

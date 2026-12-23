@@ -1,0 +1,8 @@
+{
+  "name": "kronn-image-ccusage",
+  "private": true,
+  "description": "What backend/Dockerfile installs with `npm ci`. After a version change, run `npm install --package-lock-only --ignore-scripts` here.",
+  "dependencies": {
+    "ccusage": "20.1.4"
+  }
+}
