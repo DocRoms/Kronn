@@ -27,12 +27,12 @@ pub mod api {
     pub use kronn_cards::api::discussion_questions;
     pub use kronn_discussions::api::{disc_source, discussion_scope, discussions, trust};
     pub use kronn_plugins::api::*; // kronn-l2's api and the plugin modules
+    pub use kronn_projects::api::projects;
     pub use kronn_rooms::api::{
         disc_helpers, disc_introspection, disc_invite, disc_prompts, disc_turns,
     };
     pub mod audit;
     pub mod health;
-    pub mod projects;
 }
 pub mod core {
     pub use kronn_agent_tools::core::bridge_admit;
@@ -42,9 +42,8 @@ pub mod core {
         project_stack, redact_artifacts, validated_docs,
     };
     pub use kronn_plugins::core::*;
+    pub use kronn_projects::core::{document_optimization, template_manifest};
     pub use kronn_rooms::core::pull_request_ci; // kronn-l2's core and the plugin modules
-    pub mod document_optimization;
-    pub mod template_manifest;
 }
 pub mod db {
     pub use kronn_artifacts::db::{

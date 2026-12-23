@@ -1697,6 +1697,7 @@ dependencies = [
  "kronn-lanes",
  "kronn-plugins",
  "kronn-portability",
+ "kronn-projects",
  "kronn-rooms",
  "libc",
  "open",
@@ -2270,6 +2271,7 @@ dependencies = [
  "kronn-lanes",
  "kronn-plugins",
  "kronn-portability",
+ "kronn-projects",
  "kronn-rooms",
  "libc",
  "open",
@@ -2419,6 +2421,32 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "kronn-projects"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "directories",
+ "inventory",
+ "kronn-artifacts",
+ "kronn-documents",
+ "kronn-l2",
+ "open",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ts-rs",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
