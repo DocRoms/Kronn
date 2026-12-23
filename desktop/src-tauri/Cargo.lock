@@ -2517,6 +2517,7 @@ dependencies = [
  "kronn-artifacts",
  "kronn-audit",
  "kronn-cards",
+ "kronn-discussions",
  "kronn-documents",
  "kronn-federation",
  "kronn-l0",
@@ -2742,6 +2743,39 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "kronn-discussions"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "async-trait",
+ "axum",
+ "chrono",
+ "directories",
+ "futures",
+ "inventory",
+ "kronn-agent-tools",
+ "kronn-artifacts",
+ "kronn-cards",
+ "kronn-documents",
+ "kronn-l2",
+ "kronn-plugins",
+ "kronn-rooms",
+ "libc",
+ "open",
+ "regex-lite",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "ts-rs",
  "uuid",
 ]
 
@@ -2996,6 +3030,7 @@ dependencies = [
  "kronn-artifacts",
  "kronn-audit",
  "kronn-cards",
+ "kronn-discussions",
  "kronn-documents",
  "kronn-federation",
  "kronn-l0",

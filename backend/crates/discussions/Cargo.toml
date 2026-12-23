@@ -1,0 +1,64 @@
+[package]
+name = "kronn-discussions"
+description = "Kronn backend, feature crate: the discussions, their turns and who may do what in them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_discussions"
+path = "../../src/discussion_turns.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l2/test-support", "kronn-artifacts/test-support", "kronn-plugins/test-support", "kronn-rooms/test-support", "kronn-documents/test-support", "kronn-cards/test-support", "kronn-agent-tools/test-support"]
+
+[dependencies]
+serial_test = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+kronn-l2 = { path = "../l2", default-features = false }
+kronn-artifacts = { path = "../artifacts", default-features = false }
+kronn-plugins = { path = "../plugins", default-features = false }
+kronn-rooms = { path = "../rooms", default-features = false }
+kronn-documents = { path = "../documents", default-features = false }
+kronn-cards = { path = "../cards", default-features = false }
+kronn-agent-tools = { path = "../agent-tools", default-features = false }
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+open = { workspace = true }
+libc = { workspace = true }
+futures = { workspace = true }
+async-stream = { workspace = true }
+async-trait = { workspace = true }
+uuid = { workspace = true }
+regex-lite = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+directories = { workspace = true }
+ts-rs = { workspace = true }
+
+[dev-dependencies]
+kronn-l2 = { path = "../l2", default-features = false, features = ["test-support"] }
+kronn-artifacts = { path = "../artifacts", default-features = false, features = ["test-support"] }
+kronn-plugins = { path = "../plugins", default-features = false, features = ["test-support"] }
+kronn-rooms = { path = "../rooms", default-features = false, features = ["test-support"] }
+kronn-documents = { path = "../documents", default-features = false, features = ["test-support"] }
+kronn-cards = { path = "../cards", default-features = false, features = ["test-support"] }
+kronn-agent-tools = { path = "../agent-tools", default-features = false, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+http-body-util = { workspace = true }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+futures = { workspace = true }
+wiremock = { workspace = true }
