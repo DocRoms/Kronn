@@ -21,6 +21,7 @@ pub mod api {
     pub mod comfyui;
     pub mod discover;
     pub mod discussion_important;
+    pub mod strong_confirm;
 }
 pub mod core {
     pub use kronn_agents::core::*;

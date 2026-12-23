@@ -29,10 +29,15 @@ use uuid::Uuid;
 
 pub mod delivery_merge;
 mod held_reviews;
+pub use crate::core::orchestration_messages::{
+    fenced_output, orchestrator_message, parse_timeout_marker, timeout_marker,
+    PREVIOUS_WORKER_SESSION_ALIVE, REWORK_OUTPUT_LIMIT,
+};
 use crate::core::room_lang::RoomLang;
 use crate::core::task_worker_env::{Capability, ToolchainCapabilities};
 use crate::core::{scanner, worktree};
-use crate::db::orchestration::{CheckpointOutcome, ProvisioningCheckpoint};
+pub use crate::db::orchestration::model_tier_from_db;
+use crate::db::orchestration::{model_tier_to_db, CheckpointOutcome, ProvisioningCheckpoint};
 use crate::db::planning::StartTaskCheckpoint;
 use crate::db::Database;
 use crate::models::{
@@ -1550,10 +1555,6 @@ pub fn fallback_dispatch_waiting_message_id(dispatch_id: &str) -> String {
     format!("fallback-dispatch-waiting:{dispatch_id}")
 }
 
-/// KT-2021 — the deferral reason of a worker launch held because a previous
-/// session of its execution is still alive. Followed by `: dispatch <id>`.
-pub const PREVIOUS_WORKER_SESSION_ALIVE: &str = "previous_worker_session_alive";
-
 /// The dispatch a hold reason names, when `reason` is one.
 pub fn previous_session_of_hold(reason: &str) -> Option<&str> {
     let rest = reason.strip_prefix(PREVIOUS_WORKER_SESSION_ALIVE)?;
@@ -2111,7 +2112,7 @@ pub async fn requeue_dead_dispatches_with<K, R>(
                 stop_passes.remove(&job.id);
                 tracing::error!(dispatch_job_id = %job.id, "agent dispatch stalled again; human intervention required");
                 if let Some(run) = batch_run {
-                    crate::workflows::batch_step::broadcast_batch_progress(
+                    crate::core::workflow_discussions::broadcast_batch_progress(
                         state,
                         &job.discussion_id,
                         &run,
@@ -3945,7 +3946,7 @@ async fn wake_principal_for_review(
         }
         // A delegation step reviews on its own resume; an agent turn here would
         // be the paid orchestrator KT-909 removes, deciding in its place.
-        if crate::workflows::delegate_subtasks_step::is_delegation_discussion(
+        if crate::core::workflow_discussions::is_delegation_discussion(
             &execution.parent_discussion_id,
         ) {
             tx.commit()?;
@@ -9628,44 +9629,6 @@ impl ReworkReport {
     }
 }
 
-/// How much of a failing validation's output travels in a message. The end is
-/// kept, because a compiler or a test runner prints its verdict last, and so is
-/// the start (KT-1438): the first error (a Twig exception, the first failing
-/// test) is what a worker needs, and a wrapper's last lines are only its own
-/// `make: Error 1`.
-pub const REWORK_OUTPUT_LIMIT: usize = 4_000;
-const REWORK_OUTPUT_HEAD: usize = 1_500;
-
-/// A fenced block that the text itself cannot close early.
-pub fn fenced_output(output: &str, lang: RoomLang) -> String {
-    // Redacted whole, before the cut: a credential split by it would escape the
-    // patterns, and the head kept since KT-1438 is where errors print theirs.
-    let output = crate::core::redact::redact_stored_text(output);
-    let output = output.as_str();
-    let total = output.chars().count();
-    let shown: String = if total > REWORK_OUTPUT_LIMIT {
-        let tail_len = REWORK_OUTPUT_LIMIT - REWORK_OUTPUT_HEAD;
-        let head: String = output.chars().take(REWORK_OUTPUT_HEAD).collect();
-        let tail: String = output.chars().skip(total - tail_len).collect();
-        let omitted = total - REWORK_OUTPUT_LIMIT;
-        lang.pick(
-            format!("{head}\n[… {omitted} caractères omis]\n{tail}"),
-            format!("{head}\n[… {omitted} characters omitted]\n{tail}"),
-            format!("{head}\n[… {omitted} caracteres omitidos]\n{tail}"),
-            format!("{head}\n[… 已省略 {omitted} 个字符]\n{tail}"),
-        )
-    } else {
-        output.to_string()
-    };
-    let longest_run = shown
-        .split(|c| c != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or_default();
-    let fence = "`".repeat((longest_run + 1).max(3));
-    format!("{fence}text\n{}\n{fence}", shown.trim_end())
-}
-
 /// KT-2239 — the hold reason of a run Kronn's own limit stopped; `None` once it
 /// failed before the cut (a deadlock in the delivered code is the worker's to fix).
 pub fn validation_timeout_reason(failure: &ValidationFailure) -> Option<String> {
@@ -9685,7 +9648,7 @@ pub fn validation_timeout_reason(failure: &ValidationFailure) -> Option<String> 
 
 /// KT-2239 — whether an integration refusal is a validation timeout hold, the
 /// reason [`hold_timed_out_validation`] returns only once the row is held.
-pub(crate) fn is_validation_timeout_reason(reason: &str) -> bool {
+pub fn is_validation_timeout_reason(reason: &str) -> bool {
     reason
         .strip_prefix(crate::db::orchestration::VALIDATION_TIMEOUT_REASON)
         .is_some_and(|rest| rest.starts_with(": "))
@@ -11871,32 +11834,6 @@ async fn run_validation_checked_measured(
     .await
 }
 
-const TIMEOUT_MARKER_PREFIX: &str = "[kronn: validation timed out";
-
-/// First line of a validation summary the limit stopped.
-pub fn timeout_marker(limit: u64, ceiling: u64) -> String {
-    format!("{TIMEOUT_MARKER_PREFIX} after {limit}s, ceiling {ceiling}s]")
-}
-
-/// A command's own output that opens like Kronn's marker is not one: it is shifted
-/// so it can never be read as the timeout verdict.
-fn unspoofed(output: String) -> String {
-    if output.starts_with(TIMEOUT_MARKER_PREFIX) {
-        format!("[output] {output}")
-    } else {
-        output
-    }
-}
-
-/// `(limit, ceiling)` of a validation the limit stopped, read from its output.
-pub fn parse_timeout_marker(output: &str) -> Option<(u64, u64)> {
-    let first = output.lines().next()?.strip_prefix(TIMEOUT_MARKER_PREFIX)?;
-    let rest = first.strip_prefix(" after ")?;
-    let (limit, rest) = rest.split_once("s, ceiling ")?;
-    let ceiling = rest.strip_suffix("s]")?;
-    Some((limit.parse().ok()?, ceiling.parse().ok()?))
-}
-
 /// The runner seam is deliberately narrower than the validation contract: it
 /// receives only an already-validated literal argv. Production always calls
 /// Quick Exec above; tests use this seam to prove a headroom refusal cannot
@@ -11988,7 +11925,7 @@ where
             let body = if timed_out {
                 result.summary
             } else {
-                unspoofed(result.summary)
+                crate::core::orchestration_messages::unspoofed(result.summary)
             };
             let head = if timed_out {
                 format!("{}\n", timeout_marker(limit, ceiling))
@@ -14185,9 +14122,8 @@ pub async fn decide_review_as_delegation_step(
     let Some(execution) = execution else {
         return Ok(ReviewOutcome::NotAddressed);
     };
-    if !crate::workflows::delegate_subtasks_step::is_delegation_discussion(
-        &execution.parent_discussion_id,
-    ) {
+    if !crate::core::workflow_discussions::is_delegation_discussion(&execution.parent_discussion_id)
+    {
         return Ok(ReviewOutcome::NotAddressed);
     }
     decide_authorized_review(db, execution, alias, None, true, decision_json).await
@@ -15780,23 +15716,6 @@ async fn mark_blocked(db: &Database, exec_id: &str, reason: String) {
             )
         })
         .await;
-}
-
-fn model_tier_to_db(t: &ModelTier) -> &'static str {
-    match t {
-        ModelTier::Economy => "economy",
-        ModelTier::Default => "default",
-        ModelTier::Reasoning => "reasoning",
-    }
-}
-
-pub fn model_tier_from_db(s: &str) -> Option<ModelTier> {
-    match s {
-        "economy" => Some(ModelTier::Economy),
-        "default" => Some(ModelTier::Default),
-        "reasoning" => Some(ModelTier::Reasoning),
-        _ => None,
-    }
 }
 
 /// Reconstruct the durable worker target from the persisted execution identity —
@@ -19447,38 +19366,6 @@ pub async fn announce_global_commit_identity(
     }
 }
 
-/// An orchestrator-authored discussion message (brief, control offer, attach notice):
-/// a backend-authored `User`/`Main` message with the `Orchestrateur` pseudonym. The
-/// caller sets the deterministic id so a resume can never double-post.
-pub fn orchestrator_message(id: String, content: String) -> DiscussionMessage {
-    DiscussionMessage {
-        id,
-        role: MessageRole::User,
-        channel: MessageChannel::Main,
-        content,
-        agent_type: None,
-        timestamp: chrono::Utc::now(),
-        tokens_used: 0,
-        session_tokens_at_message: None,
-        recovered_partial: false,
-        auth_mode: None,
-        model_tier: None,
-        model: None,
-        cost_usd: None,
-        author_pseudo: Some("Orchestrateur".to_string()),
-        author_avatar_email: None,
-        source_msg_id: None,
-        duration_ms: None,
-        lint_report: None,
-        target_agent: None,
-        reply_to_message_id: None,
-        author_cli_ordinal: None,
-        session_continuity: None,
-        access: None,
-        kind: crate::models::MessageKind::Orchestration,
-    }
-}
-
 /// The CLI control-offer message posted in the ORIGIN room (NOT the work brief). Its
 /// id is deterministic per `(execution, attempt)` so a resume can never double-post
 /// (the PK rejects it), and it carries the opaque `offer_id` the exact session uses
@@ -19619,42 +19506,8 @@ fn default_campaign_concurrency() -> u32 {
     1
 }
 
-fn preparation_reason(code: &str, detail: impl Into<String>) -> crate::models::CampaignTaskReason {
-    crate::models::CampaignTaskReason {
-        code: code.to_string(),
-        detail: detail.into(),
-    }
-}
-
-/// Refusals that depend only on the typed target. The catalogue and preflight
-/// deliberately share this helper so an identity cannot be advertised with a
-/// different transport/capability verdict than the launch boundary applies.
-pub fn worker_static_refusal(worker: &MessageTarget) -> Option<crate::models::CampaignTaskReason> {
-    if let Err(error) = crate::db::orchestration::ensure_task_worker_transport_compatible(worker) {
-        return Some(preparation_reason("worker_transport", error.to_string()));
-    }
-    if matches!(
-        worker.kind,
-        MessageTargetKind::DiscussionAgent | MessageTargetKind::Agent
-    ) && worker.agent_type == AgentType::Vibe
-    {
-        return Some(preparation_reason(
-            "worker_capability",
-            "this native runtime cannot acknowledge the typed delivery lifecycle; use an exact joined CLI session or another supported agent",
-        ));
-    }
-    if matches!(
-        worker.kind,
-        MessageTargetKind::DiscussionAgent | MessageTargetKind::Agent
-    ) {
-        if let Err(reason) =
-            crate::agents::runner::task_worker_route_policy(&worker.agent_type, false, true)
-        {
-            return Some(preparation_reason("worker_capability", reason));
-        }
-    }
-    None
-}
+use crate::core::agent_fallback::preparation_reason;
+pub use crate::core::agent_fallback::worker_static_refusal;
 
 fn worker_project_refusal(
     worker: &MessageTarget,
@@ -23917,44 +23770,7 @@ pub fn execution_party_is_authorized(
         || execution.worker_cli_session_id == Some(session.id))
 }
 
-fn execution_lookup(
-    conn: &rusqlite::Connection,
-    reference: &str,
-    of: crate::core::uplink::ExecutionOf,
-) -> Result<Option<TaskExecution>> {
-    use crate::core::uplink::ExecutionOf;
-    match of {
-        ExecutionOf::ActiveForTask => {
-            crate::db::orchestration::get_active_execution_for_task(conn, reference)
-        }
-        ExecutionOf::LatestForTask => {
-            crate::db::orchestration::get_latest_execution_for_task(conn, reference)
-        }
-        ExecutionOf::Reference => resolve_task_execution_reference(conn, reference),
-    }
-}
-inventory::submit! { crate::core::uplink::TaskExecutionLookup(execution_lookup) }
-inventory::submit! {
-    crate::core::uplink::TaskDodAdoption(crate::db::orchestration::adopt_task_dod_into_live_executions)
-}
-
-pub fn resolve_task_execution_reference(
-    conn: &rusqlite::Connection,
-    reference: &str,
-) -> Result<Option<TaskExecution>> {
-    if let Some(execution) = crate::db::orchestration::get_task_execution(conn, reference)? {
-        return Ok(Some(execution));
-    }
-    let Some(task) = crate::db::planning::get_task(conn, reference)? else {
-        return Ok(None);
-    };
-    if let Some(active) =
-        crate::db::orchestration::get_active_execution_for_task(conn, &task.summary.id)?
-    {
-        return Ok(Some(active));
-    }
-    crate::db::orchestration::get_latest_execution_for_task(conn, &task.summary.id)
-}
+pub use crate::db::orchestration::resolve_task_execution_reference;
 
 fn worker_label(agent: &AgentType) -> &'static str {
     match agent {

@@ -322,7 +322,7 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
         // agent or a human: it runs another program than the one it names.
         // Every Exec command, setup command and inline source command is
         // checked here too.
-        if let Some(refusal) = crate::api::quick_execs::wrapper_command_refusal(entry) {
+        if let Some(refusal) = crate::core::quick_exec_rules::wrapper_command_refusal(entry) {
             return Err(format!("Exec allowlist « {entry} » : {refusal}."));
         }
     }
@@ -1797,7 +1797,8 @@ fn validate_exec_steps_under(
                             error
                         ));
                     }
-                    if let Some(refusal) = crate::api::quick_execs::quick_exec_command_refusal(cmd)
+                    if let Some(refusal) =
+                        crate::core::quick_exec_rules::quick_exec_command_refusal(cmd)
                     {
                         return Err(format!(
                             "CollectApiData step « {} », source « {} »: `{}` cannot be a Quick Exec command ({refusal}); name the CLI binary itself.",
@@ -7206,7 +7207,7 @@ async fn import_workflow_written(
             &qe.name,
             &qe.command,
             &qe.args,
-            crate::api::quick_execs::quick_exec_trust(&qe),
+            crate::core::quick_exec_rules::quick_exec_trust(&qe),
         ) {
             return Json(ApiResponse::err(error));
         }

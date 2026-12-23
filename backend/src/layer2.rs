@@ -51,7 +51,6 @@ pub mod api {
     pub mod quick_prompts;
     pub mod shared_runs;
     pub mod step_artifacts;
-    pub mod strong_confirm;
     pub mod worker_time_limit;
     pub mod workflows;
 }
@@ -76,10 +75,13 @@ pub mod core {
     pub mod db_reclaim;
     pub mod endpoint_reachability;
     pub mod inline_code;
+    pub mod orchestration_messages;
     pub mod project_profile;
+    pub mod quick_exec_rules;
     pub mod run_notify;
     pub mod run_retention;
     pub mod upstream_mirror;
+    pub mod workflow_discussions;
 }
 pub mod db {
     pub use kronn_audit::db::{audit_cross, audit_run_cost};
@@ -121,6 +123,7 @@ mod uptests {
     mod db__agent_dispatch__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__discussion_workspaces__tests;
+    mod db__orchestration__status_tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__planning__tests;
     #[cfg(test)]
@@ -134,7 +137,15 @@ mod uptests {
     #[cfg(test)]
     mod workflows__autocode_issue_template__tests;
     #[cfg(all(test, feature = "full-tests"))]
+    mod workflows__decide_step__engine_tests;
+    #[cfg(all(test, feature = "full-tests"))]
     mod workflows__doctrine_warnings__tests;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod workflows__exec_step__engine_tests;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod workflows__publish_page_step__engine_tests;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod workflows__quick_prompt_hydrate__exec_tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod workflows__steps__provenance_tests;
 }

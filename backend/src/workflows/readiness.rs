@@ -606,7 +606,7 @@ impl Walk<'_, '_> {
             // not an approval to give: no activation runs it, only an edit of
             // the line does. Flagged distinctly, so the page never offers
             // « Activer » for it.
-            if let Some(refusal) = crate::api::quick_execs::stale_quick_exec_refusal(exec) {
+            if let Some(refusal) = crate::core::quick_exec_rules::stale_quick_exec_refusal(exec) {
                 self.blockers.push(WorkflowBlocker {
                     workflow_id: wf.id.clone(),
                     workflow_name: wf.name.clone(),

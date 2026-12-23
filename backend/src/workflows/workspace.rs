@@ -291,6 +291,28 @@ impl KeptCheckout {
     }
 }
 
+/// What a run tells its reader when its end kept a checkout holding work, or stopped
+/// removing it part way.
+pub fn kept_checkout_note(kept: &KeptCheckout) -> String {
+    if kept.partly_removed() {
+        let left = kept.reason[crate::core::worktree::PARTLY_REMOVED.len()..]
+            .trim_start_matches(':')
+            .trim();
+        return format!(
+            "Worktree `{}` was only partly removed: {left}. Kronn does not finish a removal \
+             that stopped part way: delete what is left of the folder by hand, then run `git \
+             worktree unlock` on it and `git worktree prune` in the project if git still \
+             lists it.",
+            kept.path.display(),
+        );
+    }
+    format!(
+        "Worktree `{}` kept with its branch: {}. Commit, push or discard what it holds (unlock it if git says it is locked), or remove it yourself (`git worktree unlock`, then `git worktree remove --force`); Kronn removes it at a later start once it is clean.",
+        kept.path.display(),
+        kept.reason
+    )
+}
+
 /// Why a checkout, or a worktree registered inside it, must not be removed
 /// (uncommitted work, a detached HEAD, anything else its removal would keep, or
 /// a state Kronn cannot judge), or `None` when the whole set is clean: the
@@ -3953,7 +3975,7 @@ mod tests {
             ),
         };
 
-        let note = crate::workflows::runner::kept_checkout_note(&kept);
+        let note = kept_checkout_note(&kept);
 
         assert!(
             note.contains("partly removed") && note.contains("by hand"),

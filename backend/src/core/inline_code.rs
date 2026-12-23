@@ -406,7 +406,7 @@ pub fn saved_quick_exec_waiting(item: &crate::models::QuickExec) -> Option<(Stri
     // A stored command the save rules now refuse (round 10: a wrapper, a
     // denied program, a non-ASCII name) needs a human whatever approved it:
     // the message names why and that only an edit of the line unblocks it.
-    if let Some(refusal) = crate::api::quick_execs::stale_quick_exec_refusal(item) {
+    if let Some(refusal) = crate::core::quick_exec_rules::stale_quick_exec_refusal(item) {
         return Some((item.command.trim().to_string(), refusal));
     }
     if let Some(waiting) = quick_exec_approval_needed(

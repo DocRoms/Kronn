@@ -583,7 +583,7 @@ fn stale_command_refusal(step: &str, command: &str, setup: bool) -> Option<Strin
              the step to name the program plainly."
         ));
     }
-    crate::api::quick_execs::wrapper_command_refusal(command).map(|refusal| {
+    crate::core::quick_exec_rules::wrapper_command_refusal(command).map(|refusal| {
         format!(
             "Exec step `{step}`: refused — its stored {what} {refusal}. Nothing was started: edit \
              the step to run the program directly (its `exec_timeout_secs` replaces `timeout`)."
@@ -632,7 +632,7 @@ pub struct StalePhase {
 
 /// Every stored command of `step` its save rules now refuse: its Exec command
 /// or setup command ([`stale_command_refusal`]), and the command of each
-/// inline CollectApiData source (`api::quick_execs::quick_exec_command_refusal`).
+/// inline CollectApiData source (`core::quick_exec_rules::quick_exec_command_refusal`).
 pub fn stale_phases(step: &WorkflowStep) -> Vec<StalePhase> {
     let trimmed = |command: Option<&str>| {
         command
@@ -665,7 +665,7 @@ pub fn stale_phases(step: &WorkflowStep) -> Vec<StalePhase> {
                 continue;
             };
             let Some(refusal) =
-                crate::api::quick_execs::quick_exec_command_refusal(&inline.command)
+                crate::core::quick_exec_rules::quick_exec_command_refusal(&inline.command)
             else {
                 continue;
             };
@@ -1723,7 +1723,7 @@ async fn run_bounded(
 /// Most of a cut stdout kept on disk for the next steps (`data.stdout_file`).
 const MAX_FULL_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 /// Where cut stdouts are kept, inside the run's artifacts directory.
-const FULL_OUTPUT_DIR: &str = "exec-output";
+pub const FULL_OUTPUT_DIR: &str = "exec-output";
 
 /// A stream as the step records it: scrubbed, cut to the limit with a marker
 /// when it overflowed, and where its fuller copy was kept, if any.
@@ -1974,17 +1974,13 @@ fn destructive_reason(cmd: &str, args: &[String]) -> Option<String> {
 }
 
 #[cfg(all(test, feature = "full-tests"))]
-mod tests {
-    use super::*;
+#[path = "exec_step_engine_tests_fixture.rs"]
+mod engine_tests_fixture;
 
-    /// A run directory laid out like a real one (`<base>/<own>/<key>/<run>`),
-    /// which Kronn opens from its root fd (KT-1585).
-    fn run_dir() -> (tempfile::TempDir, PathBuf) {
-        let base = tempfile::tempdir().unwrap();
-        let run = base.path().join("kronn-run-artifacts/key/run");
-        std::fs::create_dir_all(&run).unwrap();
-        (base, run)
-    }
+#[cfg(all(test, feature = "full-tests"))]
+mod tests {
+    use super::engine_tests_fixture::{exec_step, run_dir};
+    use super::*;
 
     #[test]
     fn an_exec_step_child_gets_a_built_environment() {
@@ -2096,94 +2092,6 @@ mod tests {
         assert!(destructive_reason("rm", &s(&["file.txt"])).is_none()); // non-recursive
         assert!(destructive_reason("cargo", &s(&["test", "--", "--nocapture"])).is_none());
         assert!(destructive_reason("npm", &s(&["install"])).is_none());
-    }
-
-    fn exec_step(
-        name: &str,
-        command: Option<&str>,
-        args: Vec<&str>,
-        timeout_secs: Option<u32>,
-    ) -> WorkflowStep {
-        WorkflowStep {
-            exec_approved_by_trust: None,
-            id: None,
-            name: name.into(),
-            step_type: StepType::Exec,
-            description: None,
-            agent: AgentType::ClaudeCode,
-            prompt_template: String::new(),
-            mode: StepMode::Normal,
-            output_format: StepOutputFormat::Structured,
-            on_result: vec![],
-            on_timeout: None,
-            agent_settings: None,
-            stall_timeout_secs: None,
-            max_duration_secs: None,
-            retry: None,
-            delay_after_secs: None,
-            mcp_config_ids: vec![],
-            skill_ids: vec![],
-            external_effect: false,
-            shadows: Vec::new(),
-            shadow_merge: None,
-            profile_ids: vec![],
-            directive_ids: vec![],
-            batch_quick_prompt_id: None,
-            batch_items_from: None,
-            batch_wait_for_completion: None,
-            batch_max_items: None,
-            batch_workspace_mode: None,
-            batch_chain_prompt_ids: vec![],
-            batch_concurrent_limit: None,
-            quick_api_id: None,
-            notify_config: None,
-            api_plugin_slug: None,
-            api_config_id: None,
-            api_endpoint_path: None,
-            api_method: None,
-            api_query: None,
-            api_path_params: None,
-            api_headers: None,
-            api_body: None,
-            api_extract: None,
-            api_pagination: None,
-            api_timeout_ms: None,
-            api_max_retries: None,
-            api_output_var: None,
-            api_response: None,
-            gate_message: None,
-            gate_request_changes_target: None,
-            gate_request_changes_targets: Vec::new(),
-            gate_notify_url: None,
-            gate_checkpoint_before: None,
-            gate_auto_approve_after_secs: None,
-            exec_command: command.map(String::from),
-            exec_args: args.into_iter().map(String::from).collect(),
-            exec_timeout_secs: timeout_secs,
-            exec_setup_command: None,
-            exec_setup_args: vec![],
-            exec_stdin: None,
-            quick_prompt_id: None,
-            quick_prompt_version: None,
-            quick_prompt_variables: std::collections::HashMap::new(),
-            json_data_payload: None,
-            collect_api_data: None,
-            transform_data: None,
-            page_publish: None,
-            task_board: None,
-            decide: None,
-            sub_workflow_id: None,
-            sub_workflow_foreach_file: None,
-            multi_agent_review: None,
-            room_id: None,
-            read_only_repos: vec![],
-            delegate_subtasks: None,
-            exec_script_files: vec![],
-            exec_unmodelled_args_approved: None,
-            exec_agent_written: None,
-            exec_agent_lines: vec![],
-            sub_workflow_variables: std::collections::HashMap::new(),
-        }
     }
 
     #[tokio::test]
@@ -2441,49 +2349,6 @@ mod tests {
         assert!(!small.result.output.contains("WARNING"));
     }
 
-    /// KT-1570 — a collector keeps the historical suffix and writes nothing:
-    /// a `Lines` item must never carry a marker naming a local path.
-    #[tokio::test]
-    async fn a_cut_collector_output_keeps_the_old_suffix_and_no_file() {
-        let mut step = exec_step("source", Some("cat"), vec![], Some(30));
-        step.exec_stdin = Some("line\n".repeat(250_000));
-        let work = tempfile::tempdir().unwrap();
-        let (_artifacts_base, artifacts) = run_dir();
-        let mut ctx = TemplateContext::new();
-        ctx.set_builtin("run.artifacts_dir", artifacts.as_path().to_string_lossy());
-        let outcome = execute_exec_step_with_output_limit(
-            &step,
-            &["cat".into()],
-            work.path().to_str().unwrap(),
-            &ctx,
-            MAX_COLLECT_OUTPUT_BYTES,
-            None,
-        )
-        .await;
-        assert_eq!(outcome.result.status, RunStatus::Success);
-        assert!(!outcome.result.output.contains(TRUNCATION_MARKER_PREFIX));
-        assert!(!outcome.result.output.contains("WARNING"));
-        ctx.set_step_output("source", &outcome.result.output);
-        let data = ctx.resolve_value("steps.source.data").unwrap();
-        assert_eq!(data["stdout_truncated"], true);
-        assert_eq!(data["stdout_file"], serde_json::Value::Null);
-        let lines = crate::workflows::collect_api_data_step::quick_exec_value(
-            &data,
-            crate::models::CollectQuickExecOutputFormat::Lines,
-        )
-        .unwrap();
-        let lines = lines.as_array().unwrap();
-        assert_eq!(
-            lines.last().unwrap(),
-            "[... output tronqué — limite 1024 KB ...]"
-        );
-        let artifacts_dir = artifacts.as_path().to_string_lossy().into_owned();
-        assert!(lines
-            .iter()
-            .all(|line| !line.as_str().unwrap().contains(&artifacts_dir)));
-        assert!(!artifacts.as_path().join(FULL_OUTPUT_DIR).exists());
-    }
-
     /// A link planted where the copy goes is replaced, never written through;
     /// a linked output directory is refused.
     #[cfg(unix)] // creates symlinks through std::os::unix
@@ -2561,44 +2426,6 @@ mod tests {
         assert!(!needs_gh_hint("gh", true, &[]));
         assert!(!needs_gh_hint("gh", false, &token));
         assert!(!needs_gh_hint("git", false, &[]));
-    }
-
-    /// KT-1138: the readiness verdict reports exactly the refusal the
-    /// executor gives before spawning, on the main and the setup line.
-    #[tokio::test]
-    async fn readiness_reports_the_executor_s_static_refusals() {
-        let allow = vec!["git".to_string(), "echo".to_string()];
-        let mut main = exec_step(
-            "push",
-            Some("git"),
-            vec!["push", "--force-with-lease"],
-            None,
-        );
-        let mut setup = exec_step("prep", Some("echo"), vec!["ok"], None);
-        setup.exec_setup_command = Some("git".into());
-        setup.exec_setup_args = vec!["push".into(), "-f".into()];
-        let mut templated = exec_step("later", Some("git"), vec!["push", "{{mode}}"], None);
-        templated.exec_unmodelled_args_approved = Some(true);
-        for (step, phase) in [(&mut main, "main"), (&mut setup, "setup")] {
-            let outcome = execute_exec_step(step, &allow, "/tmp", &TemplateContext::new()).await;
-            assert_eq!(outcome.result.status, RunStatus::Failed);
-            let mut wf: Workflow = serde_json::from_value(serde_json::json!({
-                "id": "w", "name": "w", "project_id": null, "trigger": {"type": "Manual"},
-                "steps": [], "actions": [],
-                "safety": {"sandbox": false, "max_files": null, "max_lines": null, "require_approval": false},
-                "enabled": true, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
-            }))
-            .unwrap();
-            wf.exec_allowlist = allow.clone();
-            wf.steps = vec![step.clone()];
-            let verdict = crate::workflows::readiness::assess(&wf, &Default::default());
-            assert!(!verdict.ready, "{phase}");
-            let blocker = &verdict.blockers[0];
-            assert_eq!(blocker.phase.as_deref(), Some(phase));
-            assert_eq!(blocker.message, outcome.result.output, "{phase}");
-        }
-        // A template is decided by the run once rendered, not guessed here.
-        assert!(static_refusals(&templated, &allow).is_empty());
     }
 
     #[tokio::test]

@@ -1587,7 +1587,7 @@ async fn run_one(
     }
     // The Gate feedback the main step prepends reaches the shadow's prompt too.
     let mut feedback_state = input.run_state.clone();
-    super::runner::inject_and_consume_gate_feedback(
+    super::gate_step::inject_and_consume_gate_feedback(
         &mut varied.prompt_template,
         &mut feedback_state,
     );
@@ -2101,7 +2101,7 @@ fn fallbacks_of(result: Option<&StepResult>) -> Option<Vec<crate::models::Workfl
         .filter(|hops| !hops.is_empty())
 }
 
-pub(super) fn main_execution(row: &StepShadowRow, result: Option<&StepResult>) -> ShadowExecution {
+pub fn main_execution(row: &StepShadowRow, result: Option<&StepResult>) -> ShadowExecution {
     let identity = result.map_or_else(
         || row.identity.clone(),
         |r| served_identity(&row.identity, r),
