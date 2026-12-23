@@ -4,22 +4,24 @@ on:
   workflow_run:
     workflows: ['UI captures']
     types: [completed]
-  # Cleanup only. Never check out a PR ref in this workflow.
-  pull_request_target:
-    types: [closed]
+  # Removes the images of closed pull requests. Not on `pull_request_target`,
+  # which GitHub restricts on public repositories. Never check out a PR ref here.
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
   publish:
     if: >-
-      github.event_name == 'pull_request_target' ||
+      github.event_name != 'workflow_run' ||
       (github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
-      group: publish-ui-${{ github.event.workflow_run.head_repository.id || github.event.pull_request.head.repo.id }}-${{ github.event.workflow_run.head_branch || github.event.pull_request.head.ref }}
+      group: publish-ui-${{ github.event.workflow_run.head_repository.id || 'cleanup' }}-${{ github.event.workflow_run.head_branch }}
       cancel-in-progress: false
     permissions:
       # Download only the triggering run's named artifact.
