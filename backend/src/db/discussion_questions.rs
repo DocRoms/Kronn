@@ -891,7 +891,7 @@ pub fn list(conn: &Connection, discussion_id: &str) -> Result<DiscussionQuestion
         "SELECT id, source_message_id, fence_index, payload_json, state, answer_json, created_at, updated_at,
                 resume_state, resume_run_id, resume_error, cancelled_by, cancelled_at,
                 revision, history_json
-         FROM discussion_questions WHERE discussion_id = ?1 ORDER BY created_at, id"
+         FROM discussion_questions WHERE discussion_id = ?1 ORDER BY created_at, rowid"
     )?;
     let rows = statement.query_map([discussion_id], |r| {
         Ok((
@@ -2039,8 +2039,11 @@ fn answer_inner(
         DiscussionQuestionState::Declined
             | DiscussionQuestionState::Cancelled
             | DiscussionQuestionState::Withdrawn
-    ) || (question.state == DiscussionQuestionState::Pending
-        && !names_revision(&question, request.revision))
+    ) || (matches!(
+        question.state,
+        // KT-2641 — a late answer too is one to the card as it was shown.
+        DiscussionQuestionState::Pending | DiscussionQuestionState::Replaced
+    ) && !names_revision(&question, request.revision))
     {
         return Err(AnswerError::Conflict);
     }
