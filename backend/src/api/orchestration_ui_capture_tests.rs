@@ -50,6 +50,7 @@ fn briefs_ask_for_ui_captures_before_the_tests_section() {
                 ],
                 RoomLang::Es | RoomLang::Zh => unreachable!("the loop reads fr and en"),
             };
+            assert!(brief.contains("`ui-captures`"));
             for needle in needles {
                 assert!(brief.contains(needle), "missing `{needle}`: {brief}");
             }

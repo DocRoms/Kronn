@@ -1,0 +1,94 @@
+name: UI captures
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+# A push can remove the last frontend file from the diff. Always plan, so
+# the publisher can retire an old comment without running a browser.
+jobs:
+  plan:
+    if: github.event.action != 'edited' || github.event.changes.body || github.event.changes.base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      before: ${{ steps.screens.outputs.before }}
+      artifact: ${{ steps.screens.outputs.artifact }}
+      plan: ${{ steps.screens.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: scripts/ci/ui_captures
+          persist-credentials: false
+      - id: screens
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/ui_captures/plan.py
+
+  capture:
+    needs: plan
+    if: needs.plan.outputs.artifact
+    concurrency:
+      group: ui-captures-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Match the browser already used in ci-test.yml. This job runs untrusted
+    # code. It never writes to the repository or shares a cache with a writer.
+    container: mcr.microsoft.com/playwright:v1.66.1-noble
+    permissions:
+      contents: read
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: after
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.before }}
+          path: before
+          persist-credentials: false
+      - name: Build both revisions
+        run: |
+          npm install -g "$(node -p "require('./after/package.json').packageManager")"
+          (cd after/frontend && pnpm install --frozen-lockfile)
+          if cmp -s before/frontend/pnpm-lock.yaml after/frontend/pnpm-lock.yaml &&
+             cmp -s before/frontend/package.json after/frontend/package.json &&
+             cmp -s before/frontend/pnpm-workspace.yaml after/frontend/pnpm-workspace.yaml &&
+             cmp -s before/frontend/.npmrc after/frontend/.npmrc; then
+            ln -s "$GITHUB_WORKSPACE/after/frontend/node_modules" before/frontend/node_modules
+          else
+            (cd before/frontend && pnpm install --frozen-lockfile)
+          fi
+          (cd before/frontend && node node_modules/vite/bin/vite.js build)
+          (cd after/frontend && node node_modules/vite/bin/vite.js build)
+      - name: Capture the same mock data on both revisions
+        working-directory: after/frontend
+        env:
+          SCREEN_PLAN: ${{ needs.plan.outputs.plan }}
+          UI_CAPTURE_PLAN: ../../plan.json
+          UI_CAPTURE_DIR: ../../screenshots
+          UI_CAPTURE_BASE: ../../before/frontend
+        run: |
+          printf '%s' "$SCREEN_PLAN" > "$UI_CAPTURE_PLAN"
+          node node_modules/@playwright/test/cli.js test --config playwright.captures.config.ts
+      - name: Explain how to supply a missing view
+        if: failure()
+        run: |
+          echo "::error::Check the route and mock state on both revisions. For a new screen, attach after images in both themes to the PR, explain that it is new and omit it from the block. For manual-only images, remove the block and write Manual captures on its own line. See docs/conventions/pull-requests.md."
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: screenshots/*.png
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

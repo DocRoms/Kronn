@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 import time
@@ -90,12 +91,30 @@ ui_changed = any(
 )
 
 
+def capture_block():
+    # Publishing runs separately, after integration. The worker copies its
+    # declaration into the commit so the drafter needs no access to room text.
+    commits = git('log', '--format=%B%x00', '%s/%s..%s' % (base, target, branch)).stdout
+    for message in commits.split('\0'):
+        match = re.search(r'^```ui-captures[ \t]*\n(.*?)^```[ \t]*$', message, re.M | re.S)
+        if not match:
+            continue
+        lines = match.group(1).strip()
+        # Copy only plain capture fields. No other Markdown or mentions from a commit.
+        if (len(lines) <= 3000 and lines.startswith('- route: /')
+                and all(re.fullmatch(r" *(?:- )?(?:route|name|state|mobile): [\w .()'’/?&=#:-]+", line)
+                        for line in lines.splitlines())):
+            return '\n\n```ui-captures\n' + lines + '\n```'
+    return ''
+
+
 def pr_body(number):
     if ui_changed:
         screenshots = ('**Required: this pull request changes `frontend/`.** Before (`%s`) / after (this head) '
                        'captures of each changed screen, light and dark, published on the `pr-screenshots` '
-                       'branch and embedded here, then retaken after every push that changes a captured '
-                       'screen. See `docs/conventions/pull-requests.md`.' % target)
+                       'branch and shown in the UI captures comment. Check the images after each push. '
+                       'For manual captures see `docs/conventions/pull-requests.md`.' % target)
+        screenshots += capture_block()
     else:
         screenshots = 'N/A \u2014 no UI change'
     return 'Closes #%s\n\n## Screenshots (UI changes)\n%s\n\nOpened by Kronn autoCode.' % (number, screenshots)

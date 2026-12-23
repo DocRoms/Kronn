@@ -11,32 +11,35 @@ use crate::core::room_lang::RoomLang;
 pub fn brief_section(lang: RoomLang) -> &'static str {
     lang.pick(
         "## Captures d'UI\n\
-         Si votre changement modifie ce qui s'affiche sous `frontend/` (composants, CSS, textes \
-         visibles à l'écran), prenez des captures avant (branche cible) / après (votre HEAD) de \
-         chaque écran modifié, en clair et en sombre, comme le décrit \
-         `docs/conventions/pull-requests.md`, et nommez-les (écran, thème, chemin) dans le \
-         `summary` de votre livraison pour que le principal les publie sur la PR. Si vous ne pouvez pas \
-         capturer un écran, dites lequel et pourquoi dans `limitations`. Aucun changement d'UI : \
+         Pour chaque écran modifié sous `frontend/` (composants, CSS, textes visibles), prévoyez \
+         les captures avant (branche cible) / après (votre HEAD), en clair et en sombre selon \
+         `docs/conventions/pull-requests.md`. Avec la CI UI captures, ajoutez le bloc `ui-captures` \
+         au `summary` et au message de commit pour autoCode. Ajoutez les données fictives de tout \
+         nouvel état. Sinon, prenez les captures et listez-les dans le `summary` pour publication. \
+         Si un écran manque, dites lequel et pourquoi dans `limitations`. Aucun changement d'UI : \
          rien à capturer.\n\n",
         "## UI captures\n\
-         If your change alters what renders under `frontend/` (components, CSS, strings shown \
-         on screen), take before (target branch) / after (your HEAD) captures of each changed \
-         screen, light and dark, as `docs/conventions/pull-requests.md` describes, and name them \
-         (screen, theme, path) in your delivery `summary` so the principal publishes them on the \
-         PR. If you cannot capture a screen, say which and why in `limitations`. No UI change: \
+         For every screen changed under `frontend/` (components, CSS, visible text), provide \
+         before (target branch) / after (your HEAD) captures, light and dark, following \
+         `docs/conventions/pull-requests.md`. With UI captures CI, include the `ui-captures` block \
+         in the `summary` and commit message for autoCode. Add a mock scenario for each new state. \
+         Otherwise take the captures and list them in the `summary` for publication. If any screen \
+         is missing, say which and why in `limitations`. No UI change: \
          nothing to capture.\n\n",
         "## Capturas de UI\n\
-         Si tu cambio modifica lo que se muestra bajo `frontend/` (componentes, CSS, textos \
-         visibles en pantalla), toma capturas antes (rama de destino) / después (tu HEAD) de cada \
-         pantalla modificada, en claro y en oscuro, como describe \
-         `docs/conventions/pull-requests.md`, y nómbralas (pantalla, tema, ruta) en el `summary` \
-         de tu entrega para que el principal las publique en la PR. Si no puedes capturar una \
-         pantalla, di cuál y por qué en `limitations`. Sin cambio de UI: nada que capturar.\n\n",
+         Para cada pantalla modificada bajo `frontend/` (componentes, CSS, textos visibles), \
+         aporta capturas antes (rama de destino) / después (tu HEAD), en claro y en oscuro, \
+         según `docs/conventions/pull-requests.md`. Con la CI UI captures, incluye el bloque \
+         `ui-captures` en el `summary` y el mensaje del commit para autoCode. Añade datos ficticios \
+         para cada estado nuevo. De lo contrario, toma las capturas y enuméralas en el `summary` \
+         para su publicación. Si falta alguna pantalla, indica cuál y por qué en `limitations`. \
+         Sin cambio de UI: nada que capturar.\n\n",
         "## UI 截图\n\
-         如果您的改动影响 `frontend/` 下显示的内容（组件、CSS、屏幕上可见的文字），请为每个改动的界面\
-         拍摄改动前（目标分支）/ 改动后（您的 HEAD）的截图，浅色和深色各一套，按 \
-         `docs/conventions/pull-requests.md` 所述，并在交付的 `summary` 中列出它们（界面、主题、路径），\
-         以便主代理将其发布到 PR 上。如果无法截取某个界面，请在 `limitations` 中说明是哪个以及原因。\
+         如果您的改动影响 `frontend/` 下显示的内容（组件、CSS、屏幕上可见的文字），请按照 \
+         `docs/conventions/pull-requests.md` 为每个改动的界面提供改动前（目标分支）/ 改动后（您的 HEAD）\
+         的截图，浅色和深色各一套。使用 UI captures CI 时，请在 `summary` 和提交消息中加入 `ui-captures` \
+         块供 autoCode 使用，并为每个新状态添加模拟数据。否则请自行截图并在 `summary` 中列出以便发布。\
+         如果缺少某个界面的截图，请在 `limitations` 中说明是哪个以及原因。\
          没有 UI 改动：无需截图。\n\n",
     )
 }

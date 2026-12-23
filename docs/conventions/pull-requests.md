@@ -43,7 +43,61 @@ the form), not just the page at rest. Use demo data
 ([`docs/operations/screenshot-sandbox.md`](../operations/screenshot-sandbox.md)),
 never real project names, tickets or secrets.
 
-## Where to publish
+## Declare screens for CI
+
+Put one fenced block in the Screenshots section of the PR body, outside HTML
+comments. An example showing the changed audit banner at two widths and a
+project row with several warnings follows.
+
+```ui-captures
+- route: /projects/demo/audit
+  state: docs-edited-outside-kronn
+  name: Step 4 banner
+  mobile: true
+- route: /projects   state: dense-project   name: Project warnings
+```
+
+Start each screen with `- route:` and a local dashboard path. Put optional
+fields on the same line or below it, with no quotes or YAML expressions.
+Use a short plain-text `name`, a fixture `state` (defaults to `default`) and
+`mobile: true` to add 390 × 844 to the standard 1440 × 900. The job accepts up to
+eight views counting mobile separately, or 32 images including both themes and
+revisions. Supply any further views manually.
+
+The `UI captures` workflow compares the PR head with its common ancestor with
+the target branch. A change to `main` alone does not change the before view.
+Playwright serves both builds locally with the same French demo data, time and
+theme settings, without a backend. Add a new named state in
+[ui-captures.ts](../../frontend/e2e/fixtures/ui-captures.ts) when needed. Supply
+mock responses and, optionally, a `ready` function to open a panel or wait for
+an element. Ensure it works on both revisions. For a new screen that has no
+before view, supply the after images manually and say it is new. Omit that view from the block.
+If all images are manual, remove the block and write `Manual captures` on its
+own line to turn off automatic inference.
+
+Without the block, CI infers likely pages from changed paths under `frontend/src`,
+`frontend/public` and `frontend/index.html`, ignoring tests and type declarations.
+A shared file without a page match falls back to Projects. Check the inferred
+list and correct it by editing the PR body. For a refactor without visible
+changes, omit the block and put `N/A — no UI change` on its own line.
+
+## Check the automatic comment
+
+A read-only planning job checks the changed paths even when a push removes
+the last frontend change, so the publisher can retire the previous comment.
+Only a plan with views starts the ten-minute capture job. It uploads PNGs for two days, up to
+2 MiB per file and 24 MiB overall. A separate publisher running from the default
+branch verifies the PR, revisions, declared views and images. It updates one
+comment with links pinned to the screenshot commit. Review the images as
+contributor-supplied content. The checks cannot establish what a picture depicts.
+
+The publisher replaces only `<pr-number>/ci/` on `pr-screenshots` and removes
+that directory at closure. Images remain in Git history. Use fictitious data
+throughout. Verify the comment names the current head after each push. If a
+run is unavailable, the merge base has changed, or a view is missing, refresh the PR
+or follow the manual procedure below.
+
+## Where to publish manual captures
 
 Captures live on the `pr-screenshots` branch, which holds images only and is
 never merged: one folder per PR, one sub-folder per version when the captures
@@ -62,7 +116,7 @@ branch (`https://raw.githubusercontent.com/<owner>/<repo>/pr-screenshots/<pr-num
 in the Screenshots section. A before/after table, one row per screen and theme,
 reads best. Never commit captures to the PR branch itself.
 
-## Retake after each push that changes a captured screen
+## Retake manual captures after each push that changes a captured screen
 
 When a push (review fix, rebase, new commit) changes a screen that already has
 captures, the old "after" is stale:
@@ -102,20 +156,11 @@ sandbox backend:
 
 Never listen on `3140` or `5173`: that is the maintainer's running Kronn.
 
-## Automation
-
-KT-1493 automates these captures in CI. Until it lands, they are taken by hand
-or by the agent as above; once it does, the automation fulfils this rule and the
-published layout stays the same.
-
 ## Agents
 
-Kronn briefs carry this rule:
-
-- the worker brief (`worker_brief_markdown_in`, `backend/src/api/orchestration.rs`;
-  text in `backend/src/core/ui_captures.rs`) asks a worker that changes
-  `frontend/` to take the captures or state why none;
-- the review hand-back (`request_changes`, same text file) asks for the
-  captures to be retaken when the fix changes a captured screen;
-- the autoCode Issue publish step opens the PR with the Screenshots section
-  (`backend/src/workflows/autocode_issue/publish.py`).
+With UI captures CI, include the declaration in the delivery `summary` and in
+the commit body. The autoCode Issue publisher copies the latest valid block
+from the branch's commit messages into the PR body. Repeat the complete block
+when adding a screen. Without CI, follow the manual procedure and list the
+images in the delivery. Record missing screens and reasons in `limitations`.
+After a review fix, check the fresh captures against the new head.

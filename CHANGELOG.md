@@ -97,6 +97,9 @@ Release notes for 0.9.3 and earlier are available in the
   it was typed (Settings > Security > Authenticator, single use by default). Secrets
   then show directly, a plugin export still asks to confirm, and every page shows the
   time left (KT-2152).
+- CI: pull requests that change the interface get one updated comment comparing both
+  revisions in light and dark themes, with optional mobile views and mock scenarios
+  (KT-1493).
 
 ### Changed
 
