@@ -1576,6 +1576,11 @@ fn a_standalone_secret_argument_is_still_masked() {
 /// KT-2599 — a value beside a secret's name, without a plain assignment.
 #[test]
 fn a_value_compared_listed_or_under_a_completed_key_is_masked() {
+    // The value and the name further apart than a bracket is looked for.
+    let far = format!(
+        "hash_equals(\"hunter2-x\", f({}), $password);",
+        "$a, ".repeat(200)
+    );
     for (command, flag, script) in [
         ("perl", "-e", r#"my ($u, $password) = ("a", "hunter2-x");"#),
         ("perl", "-e", "my ($u, $password) = qw(a hunter2-x);"),
@@ -1616,6 +1621,31 @@ fn a_value_compared_listed_or_under_a_completed_key_is_masked() {
             r#"curl -d "db.password.${ENV}.v2=hunter2-x" https://x"#,
         ),
         ("tool", "run", "--script=$password=hunter2-x"),
+        // KT-2638 — a name or a value held in a call, an index or a nested list.
+        ("php", "-r", r#"if ("hunter2-x" === getenv("PASSWORD")) {}"#),
+        ("php", "-r", r#"if (getenv("PASSWORD") === "hunter2-x") {}"#),
+        ("php", "-r", r#"if ("hunter2-x" == $cfg[ "password" ]) {}"#),
+        ("php", "-r", r#"if ($cfg[ "password" ] == "hunter2-x") {}"#),
+        ("perl", "-e", "if (q(hunter-x) eq $password) {}"),
+        ("perl", "-e", "if ($password eq q{hunter-x}) {}"),
+        (
+            "php",
+            "-r",
+            r#"[$u, $cfg["password"]] = ["a", "hunter2-x"];"#,
+        ),
+        (
+            "php",
+            "-r",
+            r#"[$cfg["password"], $u] = ["hunter2-x", "a"];"#,
+        ),
+        (
+            "php",
+            "-r",
+            "hash_equals(\n  \"hunter2-x\",\n  $password\n);",
+        ),
+        ("php", "-r", r#"hash_equals(trim("hunter2-x"), $password);"#),
+        ("php", "-r", r#"hash_equals(")hunter2-x", $password);"#),
+        ("php", "-r", &far),
     ] {
         assert_eq!(
             masked_args(command, &[flag, script])[1],
@@ -1677,6 +1707,13 @@ fn a_comparison_or_a_list_without_a_value_is_kept() {
         ("bash", "-c", r#"curl -d "page-$ENV=home2026" https://x"#),
         ("bash", "-c", r#"curl -d "api-key-$ENV=$KEY" https://x"#),
         ("tool", "run", "--script=$password"),
+        ("php", "-r", r#"if ($token === getenv("EXPECTED")) {}"#),
+        (
+            "php",
+            "-r",
+            r#"if ($token === $request->get("x-token")) {}"#,
+        ),
+        ("php", "-r", "strcmp($a, $b);\necho \"password ok 1\";"),
     ] {
         assert_eq!(masked_args(command, &[flag, script])[1], script);
     }

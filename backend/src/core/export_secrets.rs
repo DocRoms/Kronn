@@ -1140,11 +1140,12 @@ fn value_beside_a_name(line: &str) -> bool {
         Regex::new(r"===|!==|==|!=|=~|<=>|\s(?:eq|ne|=)\s").expect("a valid pattern")
     });
     static LISTED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[(\[]([^()\[\]]*)[)\]]\s*=([^=~>][^;]*)").expect("a valid pattern")
+        Regex::new(r"[(\[]((?:[^()\[\]]|\[[^()\[\]]*\])*)[)\]]\s*=([^=~>][^;]*)")
+            .expect("a valid pattern")
     });
     static CALLED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"\b(?:define|hash_equals|strn?(?:case)?cmp|password_verify|compare_digest|timingSafeEqual)\s*\(([^;\n]*)",
+            r"\b(?:define|hash_equals|strn?(?:case)?cmp|password_verify|compare_digest|timingSafeEqual)\s*(\([^;\n]*)",
         )
         .expect("a valid pattern")
     });
@@ -1167,7 +1168,11 @@ fn value_beside_a_name(line: &str) -> bool {
         .any(|found| holds_secret_name(&found[1]) && holds_quoted_value(&found[2]))
         || CALLED
             .captures_iter(&text)
-            .any(|found| holds_secret_name(&found[1]) && holds_quoted_value(&found[1]))
+            .filter_map(|call| call.get(1))
+            // The rest of the line, and the whole call when it spans several.
+            .flat_map(|given| [Some(given.as_str()), bracketed(&text[given.start()..])])
+            .flatten()
+            .any(|given| holds_secret_name(given) && holds_quoted_value(given))
         || COMPLETED.captures_iter(&text).any(|found| {
             secret_name(&found[1])
                 && literal_value(&mark_references(&without_shell_variables(&found[2])), true)
@@ -1182,11 +1187,57 @@ fn compared_before(before: &str) -> &str {
         let inside = &before[..before.len() - 1];
         return inside.rfind(quote).map_or(before, |start| &before[start..]);
     }
-    // Stops at the previous operator, so a chain of them is walked once.
-    before
+    // KT-2638 — `getenv("PASSWORD")`, `$cfg[ "password" ]`, `q(…)`: whole.
+    let open = if before.ends_with([')', ']', '}']) {
+        opening(before)
+    } else {
+        None
+    };
+    let head = open.map_or(before, |open| before[..open].trim_end());
+    let name = head
         .rsplit(|c: char| c.is_whitespace() || "(;,&|!=".contains(c))
         .next()
-        .unwrap_or(before)
+        .unwrap_or(head);
+    &before[head.len() - name.len()..]
+}
+
+/// How far a bracket is looked for from the other: the walk stays linear.
+const BRACKET_REACH: usize = 400;
+
+/// The bracketed text `code` starts with, brackets included.
+fn bracketed(code: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    for (at, c) in code.char_indices().take(BRACKET_REACH) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(&code[..=at]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Where the bracket that closes at the end of `code` opens.
+fn opening(code: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (at, c) in code.char_indices().rev().take(BRACKET_REACH) {
+        match c {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The operand that starts `after` an operator.
@@ -1197,19 +1248,24 @@ fn compared_after(after: &str) -> &str {
             .find(quote)
             .map_or(after, |end| &after[..end + 2]);
     }
-    // A perl `q(…)` keeps its bracket.
-    let q = after.starts_with("q(") || after.starts_with("qq(");
-    let end = after.find(|c: char| c.is_whitespace() || ";,&|)=".contains(c) || (!q && c == '('));
-    match end {
-        // A call's name is no value.
-        Some(end) if after[end..].starts_with('(') => "",
-        Some(end) => &after[..end],
-        None => after,
-    }
+    let stops = |c: char| c.is_whitespace() || ";,&|)=([{".contains(c);
+    let end = after.find(stops).unwrap_or(after.len());
+    let brackets = bracketed(&after[end..]).filter(|text| text.starts_with(['(', '[', '{']));
+    &after[..end + brackets.map_or(0, str::len)]
+}
+
+/// A perl `q(…)`, `qq{…}`.
+fn perl_quote(operand: &str) -> bool {
+    let rest = operand.trim_start_matches('q');
+    (1..=2).contains(&(operand.len() - rest.len())) && rest.starts_with(['(', '{', '['])
 }
 
 /// A quoted value, or a bare shell word shaped like one: letters and digits.
 fn compared_value(operand: &str) -> bool {
+    // What a call or an index is given is no value of the comparison.
+    if !operand.starts_with(['"', '\'']) && operand.contains(['(', '[', '{']) {
+        return perl_quote(operand) && holds_quoted_value(operand);
+    }
     holds_quoted_value(operand)
         || (!operand.starts_with(['"', '\'', '$'])
             && operand.len() >= 6
