@@ -4357,6 +4357,92 @@ fn a_discussion_grant_only_widens_the_projects_access() {
 /// KT-1433: a validation that never reached the worker's code is the
 /// host's to fix, never a reason to send the delivery back.
 #[test]
+fn validation_fixes_follow_the_room_for_every_environment_cause() {
+    use crate::models::ValidationsAccess::{Docker, Sandbox};
+    let denied = failure(Some(2), "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock");
+    let socket = Ok(std::path::PathBuf::from("sample.sock"));
+    let missing = Err("missing.socket".to_string());
+    let mut translations = std::collections::HashMap::<_, std::collections::HashSet<_>>::new();
+    for lang in RoomLang::ALL {
+        let cases = [
+            (
+                Sandbox,
+                None,
+                false,
+                failure(None, "refused: bad-path\nline2"),
+                "bad-path",
+            ),
+            (Sandbox, None, true, denied.clone(), "Docker"),
+            (Sandbox, None, false, denied.clone(), "Docker"),
+            (Docker, Some(&socket), false, denied.clone(), "sample.sock"),
+            (
+                Docker,
+                Some(&missing),
+                false,
+                denied.clone(),
+                "missing.socket",
+            ),
+            (
+                Sandbox,
+                None,
+                false,
+                failure(Some(1), "Cannot connect to the Docker daemon"),
+                "docker info",
+            ),
+            (
+                Sandbox,
+                None,
+                false,
+                failure(Some(1), "failed to open: target/.cargo-build-lock"),
+                "CARGO_TARGET_DIR",
+            ),
+            (
+                Sandbox,
+                None,
+                false,
+                failure(Some(127), "sh: tool: command not found"),
+                "127",
+            ),
+            (
+                Sandbox,
+                None,
+                false,
+                failure(Some(1), "operation not permitted"),
+                lang.pick("bac à sable", "sandbox", "entorno aislado", "沙箱"),
+            ),
+            (
+                Sandbox,
+                None,
+                false,
+                failure(Some(1), "could not resolve host"),
+                lang.pick("réseau", "network", "red", "网络"),
+            ),
+            (
+                Sandbox,
+                None,
+                false,
+                failure(Some(1), "no such service: php"),
+                "compose",
+            ),
+        ];
+        for (i, (access, socket, held, failed, expected)) in cases.into_iter().enumerate() {
+            let cause = environment_cause_held(access, socket, held, &failed, lang)
+                .unwrap_or_else(|| panic!("case {i}"));
+            assert_eq!(cause.docker_elevation, i == 2, "{lang:?} case {i}");
+            assert!(
+                cause.fix.contains(expected) && !cause.fix.contains("line2"),
+                "{lang:?} case {i}: {}",
+                cause.fix
+            );
+            assert!(
+                translations.entry(i).or_default().insert(cause.fix),
+                "duplicate {lang:?} case {i}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_validation_blocked_by_its_environment_is_not_the_workers_to_fix() {
     use crate::models::ValidationsAccess::{Docker, Sandbox};
     let denied = failure(
