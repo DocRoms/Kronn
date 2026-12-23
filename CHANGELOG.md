@@ -278,6 +278,8 @@ Release notes for 0.9.3 and earlier are available in the
   function call (KT-2638).
 - Rooms: a click left over from before a decision card was reopened is refused
   (KT-2641).
+- CI: the images of merged pull requests are removed from the captures branch once a
+  day; the former trigger never started (KT-2642).
 
 ### Internal
 

@@ -66,15 +66,17 @@ def snapshot(api):
     return sha, api.request("/git/commits/" + sha)["tree"]["sha"]
 
 
+def folders(api, tree):
+    if not tree:
+        return {}
+    items = api.request("/git/trees/" + tree)
+    if items["truncated"]:
+        raise ValueError("Incomplete tree.")
+    return {item["path"]: item["sha"] for item in items["tree"] if item["type"] == "tree"}
+
+
 def subtree(api, tree, path):
-    if tree:
-        items = api.request("/git/trees/" + tree)
-        if items["truncated"]:
-            raise ValueError("Incomplete tree.")
-        for item in items["tree"]:
-            if item["path"] == path and item["type"] == "tree":
-                return item["sha"]
-    return None
+    return folders(api, tree).get(path)
 
 
 def write_images(api, number, files, still_current):
@@ -185,9 +187,16 @@ def cleanup(api, number):
         write_images(api, number, {}, closed)
 
 
+def sweep(api):
+    _, tree = snapshot(api)
+    for name, sha in folders(api, tree).items():
+        if name.isdecimal() and subtree(api, sha, "ci"):
+            cleanup(api, int(name))
+
+
 if __name__ == "__main__":
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         publish(GitHub(), event["workflow_run"])
-    elif event["action"] == "closed":
-        cleanup(GitHub(), int(event["number"]))
+    else:
+        sweep(GitHub())

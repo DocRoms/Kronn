@@ -226,6 +226,26 @@ class PublishTest(unittest.TestCase):
         publish.publish(api, RUN)
         self.assertEqual(len(api.writes), count)
 
+    def test_sweep_visits_only_folders_of_managed_images(self):
+        trees = {
+            "root": [("12", "tree", "both"), ("13", "tree", "manual"), ("14", "blob", "file"),
+                     ("site", "tree", "both"), ("43", "tree", "both")],
+            "both": [("ci", "tree", "images"), ("own.png", "blob", "x")],
+            "manual": [("own.png", "blob", "x")],
+        }
+
+        class Trees:
+            def request(self, path):
+                items = trees[path.removeprefix("/git/trees/")]
+                return {"truncated": False,
+                        "tree": [{"path": p, "type": k, "sha": s} for p, k, s in items]}
+
+        for tree, visited in [("root", [12, 43]), (None, [])]:
+            with patch("publish.snapshot", return_value=("tip", tree)), \
+                    patch("publish.cleanup") as cleanup:
+                publish.sweep(Trees())
+            self.assertEqual([call.args[1] for call in cleanup.call_args_list], visited)
+
     def test_main_advancing_without_a_rebase_does_not_change_the_comparison(self):
         api = Repo()
         def advance(*_):
@@ -274,7 +294,9 @@ class PublishTest(unittest.TestCase):
         capture = (workflows / "ui-captures.yml").read_text()
         writer = (workflows / "ui-captures-publish.yml").read_text()
         self.assertNotIn(": write", capture)
-        self.assertNotIn("pull_request_target", capture)
+        # GitHub refuses to start such a run on a public repository.
+        for text in (capture, writer):
+            self.assertNotIn("  pull_request_target:", text)
         self.assertNotIn("secrets.", capture + writer)
         self.assertEqual(capture.count("persist-credentials: false"), 3)
         self.assertNotIn("paths:", capture)
