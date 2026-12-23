@@ -1140,10 +1140,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:23196-23397#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:24582-24624#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:24878-24926#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:24928-24998#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:23049-23250#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:24398-24440#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:24694-24742#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:24744-24814#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1271,7 +1271,7 @@ bridge-token list and the handlers refuse a bridge caller.
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
 [src: file: backend/src/api/workflows.rs:7867-8063#create_manual_run_admitted]
-[src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
+[src: file: backend/src/workflows/run_pins.rs:96-106#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
 Embed permission (third-party embeds) is a separate mechanism and is not

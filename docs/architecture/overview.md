@@ -18,7 +18,7 @@ Three Docker services behind nginx gateway:
 ## Key patterns (facts)
 
 ### Backend crates
-- The backend is a workspace of layered crates and feature crates (`kronn-access`, `kronn-git`, `kronn-resources`, `kronn-agents`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms`, `kronn-documents`, `kronn-cards`, `kronn-agent-tools`, `kronn-discussions`, `kronn-projects`, `kronn-audit-runs`) sharing `backend/src/`; a module belongs to the crate whose root declares it, and paths (`crate::core::…`) are the same in every crate. Rules, hooks between layers and size limits: `docs/architecture/backend-crates.md`.
+- The backend is a workspace of layered crates and feature crates (`kronn-access`, `kronn-git`, `kronn-resources`, `kronn-agents`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms`, `kronn-pinned-config`, `kronn-task-journal`, `kronn-workflow-steps`, `kronn-agent-jobs`, `kronn-orchestration`, `kronn-workflows`, `kronn-documents`, `kronn-cards`, `kronn-agent-tools`, `kronn-discussions`, `kronn-projects`, `kronn-audit-runs`) sharing `backend/src/`; a module belongs to the crate whose root declares it, and paths (`crate::core::…`) are the same in every crate. Rules, hooks between layers and size limits: `docs/architecture/backend-crates.md`.
 
 ### API pattern
 - All endpoints return `ApiResponse<T>` wrapper: `{ success: bool, data: T|null, error: string|null }`.
@@ -426,7 +426,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   CLI's own sandbox and permission rules
   ([Workflow Agent read-only repositories](../operations/workflow-read-only-repos.md)).
 - Steps can use `mode: debate` for multi-agent discussion at any point.
-- Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2622#set_launch_variables]`
+- Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2580#set_launch_variables]`
 - Deterministic Artifact pipelines can fan out over saved Quick APIs and
   shell-free, allowlisted CLI collectors with `CollectApiData`, reshape typed JSON with a bounded JSONPath recipe in
   `TransformData`, then atomically publish datasets with `PublishPageData`.
@@ -474,7 +474,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   `require_isolation`, hooks or `base_ref`, for workflows that never write the
   checkout (KT-787); no separate mode exists for it.
   [src: file: backend/src/workflows/runner.rs:534-543#workflow_requests_workspace]
-  [src: file: backend/src/workflows/runner.rs:2389-2398#writes_main_tree]
+  [src: file: backend/src/workflows/runner.rs:2347-2356#writes_main_tree]
 - **Starting point (`workspace_config.base_ref`, KT-798).** Without it a
   worktree starts from the main checkout's HEAD, which may lag its remote.
   With it (`origin/main`, a tag, a SHA), a value naming a configured remote's
@@ -491,9 +491,9 @@ pass (a frequent schedule adds no fire during the repeated hour).
   remote-tracking ref, even without `require_isolation`, because the author
   asked for that tip. The API refuses a value shaped like an option or a
   revision expression (`-x`, `~`, `^`, `..`, `@{`, whitespace).
-  [src: file: backend/src/workflows/workspace.rs:757-779#validate_base_ref]
-  [src: file: backend/src/workflows/workspace.rs:797-888#repo_fetch_lock]
-  [src: file: backend/src/workflows/workspace.rs:890-926#resolve_base_ref]
+  [src: file: backend/src/workflows/workspace.rs:779-801#validate_base_ref]
+  [src: file: backend/src/workflows/workspace.rs:819-910#repo_fetch_lock]
+  [src: file: backend/src/workflows/workspace.rs:912-948#resolve_base_ref]
 - **Interrupted worktrees have a lifetime (KT-798).** A run left
   `Interrupted` by a restart keeps its worktree so it can be resumed. At boot,
   once it has been interrupted longer than `server.interrupted_worktree_ttl_days`
@@ -619,11 +619,11 @@ pass (a frequent schedule adds no fire during the repeated hour).
   [src: file: backend/src/workflows/quota_wait.rs:306-340#park]
   [src: file: backend/src/workflows/quota_wait.rs:183-223#wake_due_runs]
   [src: file: backend/src/workflows/quota_wait.rs:197-240#wake_one]
-  [src: file: backend/src/workflows/runner.rs:6003-6053#check_resume_preconditions]
+  [src: file: backend/src/workflows/runner.rs:5961-6011#check_resume_preconditions]
   [src: file: backend/src/workflows/runner.rs:442-487#WorkflowTimeoutClock]
   [src: file: backend/src/workflows/runner.rs:491-507#checkpoint]
   [src: file: backend/src/workflows/quota_wait.rs:233-276#reschedule_after_deadline]
-  [src: file: backend/src/workflows/runner.rs:4071-4096#plan_wait]
+  [src: file: backend/src/workflows/runner.rs:4029-4054#plan_wait]
 - **A quota-paused run is visible, re-checked and movable (KT-1657).**
   `WaitingQuota` counts toward a workflow's concurrency limit, so a paused run
   can refuse a launch: the refusal names the blocking runs (workflow, state,
@@ -695,7 +695,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   a user's own worktree on an unmounted drive.
   [src: file: backend/src/core/worktree.rs:3070-3078#remove_nested_worktrees]
   [src: file: backend/src/core/worktree.rs:3111-3121#prune_kronn_worktrees]
-  [src: file: backend/src/workflows/workspace.rs:1127-1145#prune_orphan_worktrees]
+  [src: file: backend/src/workflows/workspace.rs:1149-1167#prune_orphan_worktrees]
   Kronn removes the checkout and its registration itself, as above; the run's own
   `kronn/…` branch is deleted only when fully integrated, by compare-and-swap
   on the commit that was checked, or when still at the commit its creation
@@ -713,7 +713,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   live, paused or Interrupted run (a finished sub-workflow child shares its
   parent's).
   [src: file: backend/src/workflows/interrupted_worktrees.rs:24-169#reclaim_stale_interrupted_worktrees]
-  [src: file: backend/src/workflows/workspace.rs:391-446#remove_inspected_checkout]
+  [src: file: backend/src/workflows/workspace.rs:413-468#remove_inspected_checkout]
   [src: file: backend/src/db/workflows.rs:1007-1048#terminal_workspace_cleanup_candidates]
 - **The hooks belong to the project (KT-687).** `Project.workspace.hooks` is
   inherited by every workflow of the project that asks for isolation, and a
@@ -743,7 +743,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
 
   Isolation itself stays the workflow's decision: inheriting a recipe never
   turns a read-only fan-out into an isolated run.
-  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6896-6908#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
+  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6854-6866#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
 
 **MCP injection:**
 - `read_all_mcp_contexts()` reads `.mcp.json` and per-project MCP context files (`docs/operations/mcp-servers/*.md`).
@@ -1073,8 +1073,8 @@ approval check, so a Gate approval or an interrupted resume — which reload the
 definition from the database — keep it, and the step provenance names the agent
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
-`[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:232-289#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1745-1765#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8280-8282#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8280-8336#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8050#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:232-289#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1703-1723#apply_from_run]`
+`[src: file: backend/src/api/workflows.rs:8281-8283#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8280-8336#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8051#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:
@@ -1094,5 +1094,5 @@ resumed run, a key removed while a Gate waits, shadows and the shadow-merge
 condenser, `on_failure` steps, fallback links (a link the rule refuses is
 skipped like one that cannot launch). The refusal names the step and, for a
 child, the sub-workflow it lives in.
-`[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:2029#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
-`[src: file: backend/src/workflows/steps.rs:1816-1831#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1837-1849#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:321-351#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:918-924#select_refusing]`
+`[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1987#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
+`[src: file: backend/src/workflows/steps.rs:1816-1831#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1837-1849#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:321-351#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:961-967#select_refusing]`

@@ -1,0 +1,70 @@
+[package]
+name = "kronn-workflows"
+description = "Kronn backend, feature crate: the workflow engine and the endpoints of workflows and quick items"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_workflows"
+path = "../../src/workflow_engine.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "dep:serial_test", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-portability/test-support", "kronn-pinned-config/test-support", "kronn-task-journal/test-support", "kronn-workflow-steps/test-support", "kronn-agent-jobs/test-support", "kronn-orchestration/test-support"]
+
+[dependencies]
+serial_test = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+kronn-l1 = { path = "../l1", default-features = false }
+kronn-audit = { path = "../audit", default-features = false }
+kronn-portability = { path = "../portability", default-features = false }
+kronn-pinned-config = { path = "../pinned-config", default-features = false }
+kronn-task-journal = { path = "../task-journal", default-features = false }
+kronn-workflow-steps = { path = "../workflow-steps", default-features = false }
+kronn-agent-jobs = { path = "../agent-jobs", default-features = false }
+kronn-orchestration = { path = "../orchestration", default-features = false }
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+csv = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+walkdir = { workspace = true }
+which = { workspace = true }
+futures = { workspace = true }
+async-stream = { workspace = true }
+sha2 = { workspace = true }
+reqwest = { workspace = true }
+serde_json_path = { workspace = true }
+async-trait = { workspace = true }
+uuid = { workspace = true }
+regex-lite = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+ts-rs = { workspace = true }
+
+[dev-dependencies]
+kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+kronn-audit = { path = "../audit", default-features = false, features = ["test-support"] }
+kronn-portability = { path = "../portability", default-features = false, features = ["test-support"] }
+kronn-pinned-config = { path = "../pinned-config", default-features = false, features = ["test-support"] }
+kronn-task-journal = { path = "../task-journal", default-features = false, features = ["test-support"] }
+kronn-workflow-steps = { path = "../workflow-steps", default-features = false, features = ["test-support"] }
+kronn-agent-jobs = { path = "../agent-jobs", default-features = false, features = ["test-support"] }
+kronn-orchestration = { path = "../orchestration", default-features = false, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+futures = { workspace = true }
+wiremock = { workspace = true }
+walkdir = { workspace = true }

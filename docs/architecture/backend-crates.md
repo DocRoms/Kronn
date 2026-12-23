@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of twenty-five crates: a base crate, four layers,
-seventeen feature crates, two crates that hold only tests, and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of thirty-one crates: a base crate, four layers,
+twenty-three feature crates, two crates that hold only tests, and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -22,6 +22,12 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-agents` |
 | `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-l0`, `kronn-resources` |
 | `kronn-federation` (feature: the WebSocket bus and the federation between instances) | `backend/src/federation.rs` | `kronn-l0`, `kronn-agents` |
+| `kronn-pinned-config` (feature: what a workflow run keeps of the configuration it started with) | `backend/src/pinned_config.rs` | `kronn-l1`, `kronn-lanes` |
+| `kronn-task-journal` (feature: the journal of task executions, their workers and offers) | `backend/src/task_journal.rs` | `kronn-l1`, `kronn-lanes`, `kronn-pinned-config` |
+| `kronn-workflow-steps` (feature: the steps of a workflow run, their workspace and the shadow runs) | `backend/src/workflow_steps.rs` | `kronn-l1`, `kronn-portability`, `kronn-pinned-config` |
+| `kronn-agent-jobs` (feature: the jobs an agent starts, commands and media) | `backend/src/agent_jobs.rs` | `kronn-l1`, `kronn-task-journal`, `kronn-workflow-steps` |
+| `kronn-orchestration` (feature: the execution of planned tasks by workers, and their publication) | `backend/src/task_orchestration.rs` | the four above, `kronn-lanes`, `kronn-audit`, `kronn-portability` |
+| `kronn-workflows` (feature: the workflow engine, the endpoints of workflows and Quick items) | `backend/src/workflow_engine.rs` | the five above, `kronn-audit`, `kronn-portability` |
 | `kronn-l2` | `backend/src/layer2.rs` | `kronn-l0`, `kronn-l1`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
@@ -354,6 +360,33 @@ kronn-l1 is the execution of a workflow step (`workflows::steps`,
 `workflows::triage`), the calls to an API and who may make them
 (`workflows::api_call_executor`, `core::api_access`), Quick Execs, the launch
 of a batch, and a few endpoints and tables nothing below reads.
+
+### The split of kronn-l2
+
+In 0.15.5 kronn-l2 went from 199 793 lines to 10 407 (KT-2135, KT-1926).
+Six feature crates took its domains. kronn-task-journal and
+kronn-workflow-steps do not depend on each other: a change of a workflow step
+does not rebuild the storage of the task executions. The engine is above the
+orchestration, because a workflow step can launch a task execution; the
+orchestration never starts a workflow. What is left in kronn-l2 is a few
+endpoints, the re-exports the crates above read, and uptests.
+
+What tied the domains together moved down, without a hook:
+
+- `core::orchestration_messages` holds the text formats the journal and the
+  orchestration both read, `core::workflow_discussions` the identifiers of a
+  delegation and the notice of a batch's progress.
+- `workflows::gate_step` holds the feedback of a gate, read by the main step
+  and by its shadows; `core::quick_exec_rules` what a Quick Exec may run, read
+  by an agent's command and by a workflow step.
+- `db::orchestration` registers the lookup of a task's execution and the
+  adoption of its checklist, two hooks kronn-l0's planning reads.
+- The tests of a step that need the engine (`*_engine_tests_up.rs`) are
+  uptests of kronn-l2; the fixtures both sides use are in
+  `*_engine_tests_fixture.rs`.
+
+`backend/src/workflows/mod.rs` belongs to kronn-workflows; the crates below it
+declare their part of `workflows` in their root file.
 
 ### The split of kronn-l3
 

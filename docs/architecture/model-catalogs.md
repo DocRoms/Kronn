@@ -151,7 +151,7 @@ authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1347-1357#retained_claude_model]
 [src: file: backend/src/api/discussions/streaming.rs:5186-5232#preflight_resolve]
-[src: file: backend/src/workflows/runner.rs:2150-2259#preflight_resolve]
+[src: file: backend/src/workflows/runner.rs:2108-2217#preflight_resolve]
 [src: file: backend/src/workflows/steps.rs:1855-1908#preflight_workflow_launch]
 
 A comparison's TARGET decides which connection its run uses (KT-672). A row

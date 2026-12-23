@@ -357,7 +357,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   `child_project_id`)
   [src: file: backend/src/core/resource_refs.rs:447-452#workflow_can_run_in]
   [src: file: backend/src/core/resource_refs.rs:466-474#disable_workflows_naming_in]
-  [src: file: backend/src/workflows/sub_workflow_step.rs:103#child_project_id].
+  [src: file: backend/src/workflows/run_pins.rs:42#child_project_id].
   A workflow homed in another project and not scoped to A keeps its own
   resolution.
 - Get a level to approve what a human refused (owner decision, 2026-12-05: a
@@ -400,9 +400,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     (`[A-Za-z0-9._+-]`): a case-insensitive APFS disk folds `ſ` to `s`, so `awſ` would run `aws`
     under another binary's name, and `baſh` would pass the denied programs
     [src: file: backend/src/db/quick_execs.rs:187-192#plain_program_name]
-    [src: file: backend/src/api/quick_execs.rs:2242#plain_program_name]. The
+    [src: file: backend/src/core/quick_exec_rules.rs:44#plain_program_name]. The
     denied programs are compared as binaries, so `bash.exe` is `bash`
-    [src: file: backend/src/api/quick_execs.rs:2209-2214#is_denied_binary].
+    [src: file: backend/src/core/quick_exec_rules.rs:14-18#is_denied_binary].
   - **A wrapper or a launcher is never a command** (owner decision,
     2026-12-05, round 10). Parsing a wrapper's options to find the program it
     launches failed on every new spelling (`timeout -- 5 curl`, `ltrace -A 10
@@ -433,9 +433,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     onto the other launchers, so `gperf` (GNU's perfect hash generator) stays
     a command [src: file: backend/src/core/argv_roles.rs:323-325#PACKAGED_WRAPPERS]. The
     refusal says to use the line's own timeout field instead of `timeout`
-    [src: file: backend/src/api/quick_execs.rs:2224#wrapper_command_refusal].
+    [src: file: backend/src/core/quick_exec_rules.rs:26#wrapper_command_refusal].
     It applies to a Quick Exec command on create, update and every import
-    [src: file: backend/src/api/quick_execs.rs:2258#quick_exec_command_refusal],
+    [src: file: backend/src/core/quick_exec_rules.rs:42#quick_exec_command_refusal],
     including the repository import, which now runs the whole create
     validation [src: file: backend/src/api/projects/resources.rs:2328#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
@@ -458,7 +458,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     sources [src: file: backend/src/workflows/exec_step.rs:728-732#step_level_refusal_reason].
     A line or step a level approved before the rule is held at run, and the
     approval withdrawn and journaled
-    [src: file: backend/src/api/quick_execs.rs:2306#level_refusal_reason]
+    [src: file: backend/src/api/quick_execs.rs:2241#level_refusal_reason]
     [src: file: backend/src/workflows/exec_step.rs:744-748#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
@@ -615,7 +615,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     a read never returns, so the human's approval replaces the level's mark
     and a later revoke leaves it alone, as `/activate` does for a Quick Exec;
     a save that echoes or omits the mark keeps it the level's
-    [src: file: backend/src/api/workflows.rs:3029#human_replaces]. Since round
+    [src: file: backend/src/api/workflows.rs:3030#human_replaces]. Since round
     17 every human approval of a step asks for the strong proof `/activate`
     asks, as any human approval of a Quick Exec does (KT-1496), whoever wrote
     its lines, since a token-less caller on this machine counts as a human: a
@@ -627,7 +627,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     holds through `PUT /api/workflows/{id}`, the step PATCH, `POST
     /api/workflows` and the wizard's `POST /api/workflows/bundle/human` alike
     (all conditional routes)
-    [src: file: backend/src/api/workflows.rs:3301-3303#creates_an_approval]; an
+    [src: file: backend/src/api/workflows.rs:3302-3304#creates_an_approval]; an
     echo save of an approved step, a revoke and an edit without the tick ask
     nothing. A deleted step added back, or an imported one (an import drops
     every approval it carries), is its saver's: its lines are a human's, as
@@ -635,7 +635,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     with run values waits for an approval that asks for the proof. A rename
     or a move to the other list leaves the agent's lines the agent's: an unchanged line is matched by its
     identity in any stored step of either list, not only by the step's name
-    [src: file: backend/src/api/workflows.rs:4812-4814#agent_line_in]. A save is
+    [src: file: backend/src/api/workflows.rs:4813-4815#agent_line_in]. A save is
     refused without the proof from any in-process caller too (an in-process
     create is one of Kronn's own templates, which carry no approval); at the
     write, the approvals are checked against the workflow as stored then, after
@@ -644,10 +644,10 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:5525#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:5526#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
-    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4823-4826#as_proof_refusal].
+    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4824-4827#as_proof_refusal].
     A runtime client no list knows is a residual, as an unlisted launcher is.
   - **Runtime channels** (KT-2295, owner decision of 8 December 2026). A
     client refused by name leaves the daemon itself reachable, so everything a
@@ -729,12 +729,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     absent from every bridge token). Off, Trusted no longer widens a validation
     to Docker and Full access runs it with the runtimes closed; a human who
     opened Docker to the project keeps it under Full access
-    [src: file: backend/src/api/orchestration.rs:10399#of_run]. A validation
+    [src: file: backend/src/api/orchestration.rs:10362#of_run]. A validation
     that needed Docker is recognised as before, by the runtime's refusal at the
     end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
     and is held with a message that names the setting and where to turn it on,
     never sent back to the worker
-    [src: file: backend/src/api/orchestration.rs:10613-10622#docker_held_fix]. It is
+    [src: file: backend/src/api/orchestration.rs:10576-10585#docker_held_fix]. It is
     held only where a sandbox closed Docker: the lane's for a Trusted
     validation, which the vault protection does not turn off, and for Full
     access the level's, which it does. With no sandbox on the host, neither
@@ -779,9 +779,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     no longer passes these rules (a wrapper, a denied program, a non-ASCII
     name) is refused at run, naming why and that only an edit of the line
     unblocks it; no activation does
-    [src: file: backend/src/api/quick_execs.rs:2261#stale_quick_exec_refusal].
+    [src: file: backend/src/core/quick_exec_rules.rs:63#stale_quick_exec_refusal].
     The run withdraws and journals a level's approval of it
-    [src: file: backend/src/api/quick_execs.rs:2277#refuse_saved_line_at_run].
+    [src: file: backend/src/api/quick_execs.rs:2212#refuse_saved_line_at_run].
     It is listed as needing a human, flagged `stale` with no binary to block
     [src: file: backend/src/api/quick_execs.rs:94#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
@@ -814,7 +814,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers
     « Approuver » for a line the run refuses all the same
-    [src: file: backend/src/api/workflows.rs:2707-2712#unsafe_steps_of]; a
+    [src: file: backend/src/api/workflows.rs:2708-2713#unsafe_steps_of]; a
     background job refuses a stale saved line first, and the list of lines an
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
@@ -847,9 +847,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     skips a step whose command, setup command or inline CollectApiData source
     runs a binary blocked in the workflow's project: the step waits for a human
     [src: file: backend/src/db/quick_execs.rs:203#step_commands]
-    [src: file: backend/src/api/workflows.rs:3198#step_block]. The level never
+    [src: file: backend/src/api/workflows.rs:3199#step_block]. The level never
     approves a step of a workflow with no project, as it never approves a
-    global line [src: file: backend/src/api/workflows.rs:3187#is_none_or].
+    global line [src: file: backend/src/api/workflows.rs:3188#is_none_or].
     Recording a block also takes back the level's approval of such steps in
     the project's workflows [src: file: backend/src/db/quick_execs.rs:289#list_workflows],
     and the run checks the block again for a step or an inline source only a
@@ -1965,7 +1965,7 @@ refused, never read from another project's row. A pin taken before 0.15.4
 holds one row per workflow, read only in the first project its walk reached
 the workflow in, or anywhere when it resolved nothing; it is refused when
 that project cannot be known, as for a sub-workflow run whose root run's pin
-is gone [src: file: backend/src/workflows/run_pins.rs:212-247#resolution]. A pinned
+is gone [src: file: backend/src/workflows/run_pins.rs:227-262#resolution]. A pinned
 dependency deleted meanwhile fails its step with a
 clear message, and one absent from the pin is refused. A run whose workflow
 an agent's change disabled between launch and first execution is not pinned

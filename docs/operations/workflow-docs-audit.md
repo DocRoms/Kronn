@@ -109,7 +109,7 @@ the step, clear its condition action and stop normal workflow continuation.
 The persisted step output names the paths and detection reasons without
 copying suspected credentials. Files and index entries remain available for
 inspection. An incomplete snapshot prevents the agent launch; an incomplete
-post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:80-89#fail_document_audit] [src: file: backend/src/workflows/runner.rs:3324-3331#preparation_error] [src: file: backend/src/workflows/runner.rs:3570-3637#audit_docs_writes_asking_upstream]
+post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:80-89#fail_document_audit] [src: file: backend/src/workflows/runner.rs:3282-3289#preparation_error] [src: file: backend/src/workflows/runner.rs:3528-3595#audit_docs_writes_asking_upstream]
 
 Explicit failure compensation and workspace hooks keep their existing
 behavior. This audit is a post-step check, not a sandbox: it cannot undo an
