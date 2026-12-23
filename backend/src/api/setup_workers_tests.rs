@@ -415,6 +415,23 @@ fn the_rate_limit_wait_setting_defaults_to_15_and_refuses_more_than_60() {
     assert_eq!(hand_edited.effective_rate_limit_wait_max_min(), 60);
 }
 
+/// KT-2569 — how often a linked pull request's CI is read: 3 minutes by default,
+/// 0 turns it off, an hour at most, and a hand-edited value is bounded.
+#[test]
+fn the_pull_request_ci_period_defaults_to_3_and_refuses_more_than_60() {
+    let partial: WorkersConfig = toml::from_str("review_rounds_unlimited = true").unwrap();
+    assert_eq!(partial.pull_request_ci_poll_min, 3);
+    for (minutes, valid, read) in [(0, true, 0), (60, true, 60), (61, false, 60)] {
+        let candidate = WorkersConfig {
+            pull_request_ci_poll_min: minutes,
+            ..Default::default()
+        };
+        assert_eq!(candidate.validate().is_ok(), valid, "{minutes} min");
+        let back: WorkersConfig = toml::from_str(&toml::to_string(&candidate).unwrap()).unwrap();
+        assert_eq!(back.effective_pull_request_ci_poll_min(), read);
+    }
+}
+
 /// KT-1992 — the form has no field for the wait limit and sends back what it
 /// read: a hand-edited value above the bound is read as the value that applies,
 /// so a save of any other Workers field is not refused.

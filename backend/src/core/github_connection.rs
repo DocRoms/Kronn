@@ -534,7 +534,7 @@ pub fn api_base() -> String {
         .unwrap_or_else(|| DEFAULT_API_BASE.to_string())
 }
 
-fn http_client() -> reqwest::Client {
+pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
@@ -566,7 +566,7 @@ fn scopes_are_broad(scopes: &[String]) -> bool {
     })
 }
 
-fn request(client: &reqwest::Client, url: &str, token: &str) -> reqwest::RequestBuilder {
+pub fn request(client: &reqwest::Client, url: &str, token: &str) -> reqwest::RequestBuilder {
     client
         .get(url)
         .bearer_auth(token)

@@ -64,9 +64,9 @@ const FOLD_BUTTONS: Record<string, number> = {
 /**
  * Fields added after the base page, in the section that holds them (KT-2117: the rate-limit wait;
  * KT-2142: the scheduled runs' last runs and age, and the stored size of a step output;
- * PR #680: the agents' personal-settings switch).
+ * PR #680: the agents' personal-settings switch; KT-2569: the period of a linked PR's CI).
  */
-const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 2, 'settings-database': 3 };
+const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 3, 'settings-database': 3 };
 
 /**
  * KT-2103: the per-agent access switch became a read-only level line with a link to the
@@ -151,6 +151,7 @@ const FORMER_LABELS: readonly (readonly [string, string])[] = [
   ['settings-workers', 'Durée maximale du premier build (minutes)'],
   // Added after the base page (KT-2117).
   ['settings-workers', "Attente d'une levée de limite de débit (min)"],
+  ['settings-workers', 'Résultat de la CI des PR liées (min)'],
   ['settings-artifacts', 'Origine du site'],
   ['settings-authenticator', 'Secret admin de Kronn'],
   ['settings-server', 'Domaine personnalisé'],

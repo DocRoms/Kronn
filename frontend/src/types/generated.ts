@@ -10078,6 +10078,11 @@ export type PullComfyUiModelRequest = { suggestion: string, };
  */
 export type PullOllamaModelRequest = { model: string, };
 
+/**
+ * KT-2569 — what the checks of a pull request say, once they say it.
+ */
+export type PullRequestCiState = "green" | "red" | "approval";
+
 export type QuickApi = { id: string, name: string, icon: string,
 /**
  * Optional human description — shown in the BatchApiCall picker.
@@ -15177,6 +15182,12 @@ bash_max_timeout_min: number,
  */
 rate_limit_wait_max_min: number,
 /**
+ * KT-2569 — how often, in minutes, Kronn asks GitHub for the CI result of
+ * the open pull requests a room's plan links; the room is told when it
+ * changes. `0`: never ask.
+ */
+pull_request_ci_poll_min: number,
+/**
  * KT-1750 — file names an operating system or a file manager drops in any
  * folder (`.DS_Store`, `Thumbs.db`, …): they never count as a worker's
  * changes, so they block neither a delivery nor the cleanup of a checkout,
@@ -16433,4 +16444,4 @@ seq: number, progress: AgentRunProgress, } | { "type": "workflow_step_room_chang
 /**
  * KT-2409 — why; a peer that sends none refused a non-member.
  */
-reason: DeliveryRefusal, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };
+reason: DeliveryRefusal, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "pull_request_ci_changed", discussion_id: string, repository: string, number: number, ci: PullRequestCiState, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };

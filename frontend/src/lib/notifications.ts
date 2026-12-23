@@ -52,7 +52,8 @@ export type NoticeKind =
   | 'token_refused'
   | 'native_build'
   | 'update_available'
-  | 'reset_error';
+  | 'reset_error'
+  | 'pull_request_ci';
 
 export interface NoticeEntry {
   id: string;
@@ -175,6 +176,16 @@ export function setNotices(source: string, reports: readonly NoticeReport[]): vo
   const before = state.notices.filter(notice => notice.id.startsWith(prefix));
   if (before.length === next.length && before.every((notice, i) => sameNotice(notice, next[i]))) return;
   commit({ ...state, notices: [...kept, ...next] });
+}
+
+/** News about one thing of `source`: it replaces what was said of it before, and
+ *  is unread again. */
+export function pushNotice(source: string, report: NoticeReport): void {
+  const id = `${source}:${report.id}`;
+  commit({
+    ...state,
+    notices: [...state.notices.filter(notice => notice.id !== id), { ...report, id, seen: false }],
+  });
 }
 
 /** Its cause is gone: the notice leaves the list, and its source is not told. */
