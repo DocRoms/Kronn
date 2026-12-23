@@ -41,8 +41,6 @@ pub mod db {
     pub mod discussions;
     pub mod execution_variable_snapshots;
     #[cfg(all(test, feature = "full-tests"))]
-    mod external_api_connections_tests;
-    #[cfg(all(test, feature = "full-tests"))]
     #[path = "message_usage_test.rs"]
     mod message_usage_test;
     pub mod planning;
@@ -73,7 +71,7 @@ pub mod workflows {
     pub mod doctrine_warnings;
     pub mod gate_checkpoint;
     pub mod guard_counters;
-    pub mod project_scope;
+    pub use kronn_config::workflows::project_scope;
     pub mod safety;
     pub use kronn_repository::workflows::trigger;
     pub use kronn_secrets::workflows::tracker;
