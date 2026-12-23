@@ -193,7 +193,7 @@ pub fn seed_on_upgrade(conn: &Connection) -> Result<usize> {
     };
     let mut seeded = 0;
     for (id, path, repo_url) in projects {
-        if !crate::core::github_connection::project_is_on_github(&path, repo_url.as_deref()) {
+        if !crate::core::github_remote::project_is_on_github(&path, repo_url.as_deref()) {
             continue;
         }
         seeded += conn.execute(

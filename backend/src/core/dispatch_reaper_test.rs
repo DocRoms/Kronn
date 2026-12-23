@@ -411,32 +411,6 @@ mod processes {
     }
 }
 
-/// KT-1324 — a second backend on a copy of this database (a bench, a lane)
-/// knows the same run ids: the tag must tell the two instances apart, or its
-/// boot would stop the agents of the one that really runs them.
-#[test]
-fn the_audit_tag_names_the_instance_and_the_run() {
-    let live = instance_id_of(std::path::Path::new("/srv/kronn/live"));
-    let bench = instance_id_of(std::path::Path::new("/srv/kronn/bench-copy"));
-    assert_ne!(live, bench, "two data directories are two instances");
-    assert_eq!(
-        live,
-        instance_id_of(std::path::Path::new("/srv/kronn/live")),
-        "the same directory keeps its name across restarts"
-    );
-    assert_ne!(
-        audit_run_tag_in(&live, "run-1"),
-        audit_run_tag_in(&bench, "run-1"),
-        "the same run id, in two instances, is two tags"
-    );
-    assert_ne!(
-        audit_run_tag_in(&live, "run-1"),
-        audit_run_tag_in(&live, "run-2")
-    );
-    assert!(audit_run_tag("run-1").contains(instance_id()));
-    assert!(audit_run_tag("run-1").ends_with(":run-1"));
-}
-
 /// KT-1324 — an agent started before the tag named an instance carries the
 /// former tag: a run is reaped under both, and what the two reaps found is told
 /// together (a pid once, whatever tag it was found by).

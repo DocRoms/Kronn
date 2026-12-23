@@ -264,7 +264,7 @@ static OVERRIDES: LazyLock<RwLock<HashMap<PathBuf, String>>> = LazyLock::new(Def
 /// resolved for Docker, and both canonicalized.
 fn keys_for(project_path: &str) -> Vec<PathBuf> {
     let raw = PathBuf::from(project_path);
-    let resolved = crate::core::scanner::resolve_host_path(project_path);
+    let resolved = crate::core::host_paths::resolve_host_path(project_path);
     let mut keys = vec![raw.clone(), resolved.clone()];
     for path in [&raw, &resolved] {
         if let Ok(real) = path.canonicalize() {

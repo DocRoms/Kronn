@@ -499,7 +499,6 @@ pub fn insert_legacy(
 mod tests {
     use super::*;
     use crate::core::config::default_config;
-    use crate::models::ApiKey;
     use chrono::Utc;
 
     fn connection(

@@ -1346,7 +1346,7 @@ fn default_global_context_mode() -> String {
     "always".to_string()
 }
 fn default_anti_hallucination_mode() -> String {
-    crate::core::anti_halluc::DEFAULT_MODE_STR.to_string()
+    crate::core::lint_types::DEFAULT_MODE_STR.to_string()
 }
 /// A cold `cargo build` of this workspace writes a few GiB; the floor is set
 /// so a refused provisioning still leaves room to work, investigate and clean.

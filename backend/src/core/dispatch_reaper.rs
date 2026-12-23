@@ -25,60 +25,14 @@
 //! stopped with the dispatch.
 
 use crate::core::agent_orphans::start_stamp;
-
-/// The dispatch job a process was started under.
-pub const DISPATCH_ENV: &str = "KRONN_TASK_DISPATCH_ID";
-
-/// KT-1324 — the tag of the agents an audit run starts, in [`DISPATCH_ENV`]
-/// like a worker's: a run's agent can outlive the backend (an ACP-adapter agent
-/// has no pid recorded on the run), and boot stops whatever still carries the
-/// tag of a run before settling its steps.
-///
-/// The tag also names the instance (its data directory): a second backend on a
-/// copy of this database — a bench, a lane — knows the same run ids, and must
-/// not stop the agents of the instance that really runs them.
-pub fn audit_run_tag(audit_run_id: &str) -> String {
-    audit_run_tag_in(instance_id(), audit_run_id)
-}
-
-/// [`audit_run_tag`] of the instance `instance`.
-pub fn audit_run_tag_in(instance: &str, audit_run_id: &str) -> String {
-    format!("audit-run:{instance}:{audit_run_id}")
-}
-
-/// The tag agents carried before it named an instance. An agent started by the
-/// previous version and still alive after the upgrade carries this one: it is
-/// looked for too, so the upgrade does not let it write past a settlement.
-pub fn legacy_audit_run_tag(audit_run_id: &str) -> String {
-    format!("audit-run:{audit_run_id}")
-}
+pub use crate::core::dispatch_identity::{
+    audit_run_tag, audit_run_tag_in, instance_id, legacy_audit_run_tag, DISPATCH_ENV,
+};
 
 /// Stop what an audit run's agents left, under both tag forms. `reap` stops
 /// the processes of one tag (see [`reap_dispatch`]); the reports are merged.
 pub fn reap_audit_run(audit_run_id: &str, reap: &dyn Fn(&str) -> ReapReport) -> ReapReport {
     reap(&audit_run_tag(audit_run_id)).merged(reap(&legacy_audit_run_tag(audit_run_id)))
-}
-
-/// A short, stable name for this backend's data directory. Fixed for the life
-/// of the process, so the tag an agent is launched with is the one boot looks
-/// for after a restart on the same directory.
-pub fn instance_id() -> &'static str {
-    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ID.get_or_init(|| match crate::core::config::config_dir() {
-        Ok(dir) => instance_id_of(&dir.canonicalize().unwrap_or(dir)),
-        // No directory to tell instances apart by: a tag nothing else shares.
-        Err(_) => format!("pid{}", std::process::id()),
-    })
-}
-
-fn instance_id_of(data_dir: &std::path::Path) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(data_dir.as_os_str().as_encoded_bytes());
-    digest
-        .iter()
-        .take(6)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// What one reap found.

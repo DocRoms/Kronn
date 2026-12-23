@@ -2,7 +2,7 @@ use anyhow::Result;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::parse_dt;
+use crate::core::db_time::parse_dt;
 use crate::models::*;
 
 pub const DEFAULT_DEPENDENCY_MONITORING_INTERVAL_DAYS: u16 = 7;

@@ -32,7 +32,7 @@ pub fn project_key(conn: &Connection, project_id: Option<&str>) -> Result<String
         Some(project) => project
             .repo_url
             .as_deref()
-            .map(crate::core::github_connection::normalize_repo_url)
+            .map(crate::core::github_remote::normalize_repo_url)
             .unwrap_or(project.path),
         None => String::new(),
     })

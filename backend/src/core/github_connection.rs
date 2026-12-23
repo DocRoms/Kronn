@@ -8,8 +8,10 @@
 //! process-wide map loaded at boot and updated by every API write. Token values
 //! never reach logs, `Debug` output or API responses.
 
+pub use crate::core::github_remote::{
+    git_remote_urls, github_repo_slug, normalize_repo_url, project_is_on_github,
+};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -18,8 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::models::{GithubConnectionMode, GithubMachineTokenSource, GithubScope, GithubTokenKind};
 
-/// The variables an agent reads a GitHub token from.
-pub const GITHUB_ENV_NAMES: [&str; 3] = ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"];
+pub use crate::core::github_env::{apply_launch_env, GITHUB_ENV_NAMES};
 
 /// `gh auth token` reads a file or the OS keychain; past this it is stuck.
 const GH_TOKEN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,113 +30,6 @@ const DEFAULT_API_BASE: &str = "https://api.github.com";
 const MAX_LISTED_REPOSITORIES: usize = 100;
 /// Longest token accepted from the UI; GitHub tokens are well below it.
 pub const MAX_TOKEN_CHARS: usize = 512;
-
-// ─── Remote detection ───────────────────────────────────────────────────────
-
-/// Normalize a repo URL for comparison (strip .git suffix, lowercase, strip protocol prefix)
-pub fn normalize_repo_url(url: &str) -> String {
-    url.to_lowercase()
-        .trim_end_matches('/')
-        .trim_end_matches(".git")
-        .replace("https://github.com/", "github:")
-        .replace("https://gitlab.com/", "gitlab:")
-        .replace("git@github.com:", "github:")
-        .replace("git@gitlab.com:", "gitlab:")
-        .to_string()
-}
-
-/// `owner/name` when `url` points at a repository on github.com (HTTPS, SSH or
-/// scp-like form). GitHub Enterprise hosts are not github.com and return `None`.
-pub fn github_repo_slug(url: &str) -> Option<String> {
-    let url = url.trim();
-    let rest = if let Some((scheme, rest)) = url.split_once("://") {
-        if !matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "https" | "http" | "ssh" | "git" | "git+ssh"
-        ) {
-            return None;
-        }
-        let (authority, path) = rest.split_once('/')?;
-        let host = authority.rsplit('@').next()?;
-        let host = host.split(':').next()?;
-        if !is_github_host(host) {
-            return None;
-        }
-        path
-    } else {
-        // scp-like: [user@]github.com:owner/name.git
-        let (authority, path) = url.split_once(':')?;
-        let host = authority.rsplit('@').next()?;
-        if !is_github_host(host) {
-            return None;
-        }
-        path
-    };
-    let path = rest.trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    let mut parts = path.split('/');
-    let owner = parts.next().filter(|s| !s.is_empty())?;
-    let name = parts.next().filter(|s| !s.is_empty())?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(format!("{owner}/{name}"))
-}
-
-fn is_github_host(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
-    host == "github.com" || host == "www.github.com" || host == "ssh.github.com"
-}
-
-/// Remote URLs declared in a repository's git config, worktrees included.
-pub fn git_remote_urls(repo: &Path) -> Vec<String> {
-    let Some(config) = git_config_path(repo) else {
-        return Vec::new();
-    };
-    let Ok(text) = std::fs::read_to_string(config) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|line| {
-            let (key, value) = line.trim().split_once('=')?;
-            (key.trim().eq_ignore_ascii_case("url")).then(|| value.trim().to_string())
-        })
-        .collect()
-}
-
-fn git_config_path(repo: &Path) -> Option<PathBuf> {
-    let dot_git = repo.join(".git");
-    if dot_git.is_dir() {
-        return Some(dot_git.join("config"));
-    }
-    // A worktree or submodule: `.git` is a file pointing at the real git dir.
-    let pointer = std::fs::read_to_string(&dot_git).ok()?;
-    let gitdir = pointer.trim().strip_prefix("gitdir:")?.trim();
-    let gitdir = if Path::new(gitdir).is_absolute() {
-        PathBuf::from(gitdir)
-    } else {
-        repo.join(gitdir)
-    };
-    let common = std::fs::read_to_string(gitdir.join("commondir"))
-        .ok()
-        .map(|common| gitdir.join(common.trim()))
-        .unwrap_or(gitdir);
-    Some(common.join("config"))
-}
-
-/// The project's remote is on github.com, read from `repo_url` or else the git config.
-pub fn project_is_on_github(path: &str, repo_url: Option<&str>) -> bool {
-    if repo_url
-        .filter(|url| !url.trim().is_empty())
-        .is_some_and(|url| github_repo_slug(url).is_some())
-    {
-        return true;
-    }
-    let resolved = crate::core::scanner::resolve_host_path(path);
-    git_remote_urls(&resolved)
-        .iter()
-        .any(|url| github_repo_slug(url).is_some())
-}
 
 // ─── Tokens ─────────────────────────────────────────────────────────────────
 
@@ -369,23 +263,6 @@ pub async fn env_for_launch(project_id: Option<&str>) -> Vec<(String, String)> {
         .iter()
         .map(|name| (name.to_string(), token.to_string()))
         .collect()
-}
-
-/// Applies `env_for_launch`'s result to a child: GitHub variables inherited
-/// from the backend are removed, values the launch set on purpose (a project
-/// MCP's own `GITHUB_TOKEN`) are kept, and a connected project's token wins.
-pub fn apply_launch_env(cmd: &mut std::process::Command, github_env: &[(String, String)]) {
-    let explicit: Vec<String> = cmd
-        .get_envs()
-        .filter(|(_, value)| value.is_some())
-        .map(|(name, _)| name.to_string_lossy().into_owned())
-        .collect();
-    for name in GITHUB_ENV_NAMES {
-        if !explicit.iter().any(|set| set == name) {
-            cmd.env_remove(name);
-        }
-    }
-    cmd.envs(github_env.iter().map(|(name, value)| (name, value)));
 }
 
 // ─── Work merged on GitHub ──────────────────────────────────────────────────

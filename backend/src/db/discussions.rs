@@ -930,29 +930,7 @@ impl Default for MirrorSettings {
 /// The longest title a copy takes from its sharer.
 pub const MIRROR_TITLE_MAX_CHARS: usize = 120;
 
-/// A character that changes how the text around it reads without showing
-/// itself: a control, a bidi embedding, override or isolate, a zero-width
-/// space or joiner, a direction mark.
-pub fn is_spoofing_char(c: char) -> bool {
-    c.is_control()
-        || ('\u{200B}'..='\u{200F}').contains(&c)
-        || ('\u{202A}'..='\u{202E}').contains(&c)
-        || ('\u{2066}'..='\u{2069}').contains(&c)
-}
-
-/// What a peer sent as a title or a name, fit to show: no control or
-/// invisible direction character, no surrounding blanks, and capped.
-pub fn peer_text(text: &str, max_chars: usize) -> String {
-    let clean: String = text
-        .chars()
-        .map(|c| if is_spoofing_char(c) { ' ' } else { c })
-        .collect();
-    let trimmed = clean.trim();
-    match trimmed.char_indices().nth(max_chars) {
-        Some((cut, _)) => format!("{}…", trimmed[..cut].trim_end()),
-        None => trimmed.to_owned(),
-    }
-}
+pub use crate::core::peer_names::{is_spoofing_char, peer_text};
 
 impl MirrorSettings {
     pub fn of(config: &crate::models::AppConfig) -> Self {
@@ -1018,7 +996,7 @@ pub fn chat_title(ui_language: &str, pseudo: &str) -> String {
 /// KT-2369 — the author of a message the host of a copy relayed, when this side
 /// does not know it: the host's word, marked as relayed by `host`.
 pub fn relayed_author(ui_language: &str, author: &str, host: &str) -> String {
-    let author = match peer_text(author, crate::db::contacts::MAX_PSEUDO_CHARS) {
+    let author = match peer_text(author, crate::core::peer_names::MAX_PSEUDO_CHARS) {
         author if author.is_empty() => "?".to_owned(),
         author => author,
     };
@@ -3457,12 +3435,7 @@ fn insert_message_inner(
         && matches!(msg.channel, crate::models::MessageChannel::Main)
         && matches!(msg.role, crate::models::MessageRole::Agent)
     {
-        super::planning_proposals::ingest_message_proposals(
-            conn,
-            discussion_id,
-            &msg.id,
-            &content,
-        )?;
+        super::proposal_ingest::ingest_message_proposals(conn, discussion_id, &msg.id, &content)?;
         if let Some(hook) = crate::core::uplink::linked::<crate::core::uplink::AgentMessageIngest>()
         {
             (hook.0)(conn, discussion_id, msg, &content)?;
@@ -4918,44 +4891,7 @@ pub fn session_cli_target(agent_type: &str, session_pk: i64) -> Option<MessageTa
     }
 }
 
-pub fn parse_agent_type(s: &str) -> rusqlite::Result<AgentType> {
-    Ok(match s {
-        "ClaudeCode" => AgentType::ClaudeCode,
-        "Codex" => AgentType::Codex,
-        "OpenCode" => AgentType::OpenCode,
-        "Vibe" => AgentType::Vibe,
-        "GeminiCli" => AgentType::GeminiCli,
-        "Kiro" => AgentType::Kiro,
-        "CopilotCli" => AgentType::CopilotCli,
-        "Ollama" => AgentType::Ollama,
-        "LiteLlm" => AgentType::LiteLlm,
-        "Nvidia" => AgentType::Nvidia,
-        "Custom" => AgentType::Custom,
-        _ => {
-            return Err(rusqlite::Error::FromSqlConversionFailure(
-                0,
-                rusqlite::types::Type::Text,
-                "unknown persisted agent type".into(),
-            ));
-        }
-    })
-}
-
-pub fn format_agent_type(a: &AgentType) -> String {
-    match a {
-        AgentType::ClaudeCode => "ClaudeCode".into(),
-        AgentType::Codex => "Codex".into(),
-        AgentType::OpenCode => "OpenCode".into(),
-        AgentType::Vibe => "Vibe".into(),
-        AgentType::GeminiCli => "GeminiCli".into(),
-        AgentType::Kiro => "Kiro".into(),
-        AgentType::CopilotCli => "CopilotCli".into(),
-        AgentType::Ollama => "Ollama".into(),
-        AgentType::LiteLlm => "LiteLlm".into(),
-        AgentType::Nvidia => "Nvidia".into(),
-        AgentType::Custom => "Custom".into(),
-    }
-}
+pub use crate::db::agent_values::{format_agent_type, parse_agent_type};
 
 fn parse_model_tier(s: &str) -> ModelTier {
     match s {

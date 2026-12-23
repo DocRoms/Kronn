@@ -1868,7 +1868,7 @@ mod tests {
             // var, var_os, vars_os, set_var, remove_var,
             // take_process_environment_where: the live reads and writes;
             // the test fixtures of the spawn sites (`probe`)
-            ("backend/src/core/child_env.rs", 7),
+            ("backend/src/core/process_env.rs", 7),
             // test support only: a test re-run alone in a copy of its binary
             // (in_own_process_with), and the fixture writer (write_executable)
             ("backend/src/core/test_mode.rs", 2),

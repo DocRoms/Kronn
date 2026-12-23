@@ -188,7 +188,7 @@ pub struct Snapshot {
 /// Removes every entry of Kronn's folder of copies: what a Kronn stopped mid-judgement left
 /// behind (KT-2084). Run at boot, before any judgement. Returns how many entries went.
 pub fn sweep_leftovers() -> usize {
-    match crate::core::config::config_dir() {
+    match crate::core::data_dir::config_dir() {
         Ok(data_dir) => sweep_leftovers_in(&data_dir),
         Err(_) => 0,
     }
@@ -229,7 +229,7 @@ impl Drop for Snapshot {
 impl Snapshot {
     /// A new, empty copy in Kronn's data directory.
     fn empty(work_tree: Option<PathBuf>, source: PathBuf) -> Result<Self, String> {
-        let base = crate::core::config::config_dir()
+        let base = crate::core::data_dir::config_dir()
             .map_err(|error| format!("Kronn's data directory is unknown: {error}"))?;
         let holder = base.join(SNAPSHOTS_DIR);
         std::fs::create_dir_all(&holder)

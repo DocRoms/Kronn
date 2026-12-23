@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::config_key as config;
 use crate::core::keyvault::{KeyVault, SidecarFile};
 use crate::db::migrations::{backup_config_sealed, rotate_config_backup};
 

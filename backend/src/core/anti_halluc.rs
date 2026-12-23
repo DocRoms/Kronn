@@ -79,8 +79,7 @@ impl AntiHallucMode {
     }
 }
 
-/// The default mode when nothing has been configured yet.
-pub const DEFAULT_MODE_STR: &str = "warn";
+pub use crate::core::lint_types::{InvalidCard, DEFAULT_MODE_STR};
 
 /// Whether a raw string is one of the three accepted modes (used by the API
 /// validator so an invalid value is rejected instead of silently coerced).
@@ -406,17 +405,6 @@ pub struct LintReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<InvalidCard>>", optional)]
     pub invalid_cards: Vec<InvalidCard>,
-}
-
-/// A `kronn-question` fence that no card could be recorded from.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, TS)]
-#[ts(export)]
-pub struct InvalidCard {
-    /// The fence's `key`, when it could still be read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub key: Option<String>,
-    pub reason: String,
 }
 
 impl LintReport {
@@ -2657,7 +2645,7 @@ pub fn resolve_in_root(root: &Path, rel: &Path) -> Jailed {
 /// Docker host-home mount. Never touches the filesystem.
 fn absolute_forms(path_str: &str) -> Vec<PathBuf> {
     let mut forms = vec![normalize_lexical(Path::new(path_str))];
-    for alias in crate::core::scanner::host_home_aliases() {
+    for alias in crate::core::host_paths::host_home_aliases() {
         if let Some(rest) = path_str.strip_prefix(alias.as_str()) {
             if rest.is_empty() || rest.starts_with('/') {
                 forms.push(normalize_lexical(Path::new(&format!("/host-home{rest}"))));
@@ -3020,7 +3008,7 @@ fn foreign_worktree_path(cleaned: &str, roots: &[&Path]) -> Option<String> {
 fn registered_worktree_dot_git(registration: &Path, recorded: &str) -> PathBuf {
     let recorded = Path::new(recorded);
     if recorded.is_absolute() {
-        return crate::core::scanner::resolve_host_path(&recorded.to_string_lossy());
+        return crate::core::host_paths::resolve_host_path(&recorded.to_string_lossy());
     }
     let mut normalized = PathBuf::new();
     for component in registration.join(recorded).components() {
@@ -3278,14 +3266,14 @@ pub fn finalize_lint_report(
         return None;
     }
     let mut roots: Vec<PathBuf> = Vec::new();
-    let checkout =
-        (!project_path.is_empty()).then(|| crate::core::scanner::resolve_host_path(project_path));
+    let checkout = (!project_path.is_empty())
+        .then(|| crate::core::host_paths::resolve_host_path(project_path));
     let mut lanes = checkout
         .as_deref()
         .map(project_lane_roots)
         .unwrap_or_default();
     if let Some(wp) = workspace_path.filter(|w| !w.is_empty()) {
-        let workspace = crate::core::scanner::resolve_host_path(wp);
+        let workspace = crate::core::host_paths::resolve_host_path(wp);
         // The discussion's own worktree is a lane of the project: still tried
         // first among lanes, but after the checkout, so a merged file reads
         // "checkout". A workspace outside the project keeps its root slot.
@@ -3315,7 +3303,7 @@ pub fn finalize_lint_report(
         if lp.is_empty() {
             continue;
         }
-        let resolved = crate::core::scanner::resolve_host_path(lp);
+        let resolved = crate::core::host_paths::resolve_host_path(lp);
         if resolved.exists() && !roots.contains(&resolved) {
             roots.push(resolved);
         }
