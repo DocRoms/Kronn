@@ -104,7 +104,6 @@ fn build_secure_execution_trigger_obj(
 fn validate_artifact_specs(
     specs: &::std::collections::HashMap<String, ArtifactSpec>,
 ) -> Result<(), String> {
-    use std::path::Component;
     for (name, spec) in specs {
         if name.trim().is_empty() {
             return Err("Artifact name cannot be empty.".into());
@@ -115,14 +114,17 @@ fn validate_artifact_specs(
                 name
             ));
         }
-        let p = std::path::Path::new(&spec.path);
-        if p.is_absolute() {
+        // Judged as text: a workflow travels between hosts, and on Windows
+        // `Path` calls neither `/x` nor `C:x` absolute.
+        let path = spec.path.trim();
+        let drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+        if drive || path.starts_with(['/', '\\']) {
             return Err(format!(
                 "Artifact « {} » : chemin absolu interdit ({}). Utilisez un chemin relatif au workspace, ex. `.kronn/{}.md`.",
                 name, spec.path, name
             ));
         }
-        if p.components().any(|c| matches!(c, Component::ParentDir)) {
+        if path.split(['/', '\\']).any(|part| part == "..") {
             return Err(format!(
                 "Artifact « {} » : « .. » interdit dans le chemin ({}). Restez dans le workspace.",
                 name, spec.path
@@ -11470,6 +11472,33 @@ pub async fn test_api_call(
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_declared_artifact_path_stays_relative_on_every_host() {
+        let check = |path: &str| {
+            let spec = ArtifactSpec {
+                path: path.into(),
+                format: None,
+            };
+            validate_artifact_specs(&[("plan".to_string(), spec)].into())
+        };
+        for path in [
+            "/x",
+            r"\x",
+            "C:x",
+            r"C:\x",
+            "c:/x",
+            r"\\server\x",
+            "..",
+            "a/../x",
+            r"a\..\x",
+        ] {
+            assert!(check(path).is_err(), "{path} must be refused");
+        }
+        for path in [".kronn/plan.md", "docs/a..b.md", "./plan.md"] {
+            assert!(check(path).is_ok(), "{path} must be accepted");
+        }
+    }
 
     /// A step test renders a blank optional mock variable through its `??` fallback, as the run does.
     #[test]

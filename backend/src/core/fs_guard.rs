@@ -1060,10 +1060,10 @@ mod imp {
         published_is_ours(parent, name, &tmp)
     }
 
-    /// Writes `bytes` at `path`, replacing what is there (a link included,
-    /// never followed), creating the missing folders. A regular file keeps its
-    /// permissions; a new file (or a replaced link) gets 0666 under the umask,
-    /// like a plain `fs::write`.
+    /// Writes `bytes` at `path`, replacing the file there and creating the
+    /// missing folders. A link already there is refused; one slipped in during
+    /// the write is replaced, never followed. A regular file keeps its
+    /// permissions, a new one gets 0666 under the umask, like `fs::write`.
     pub fn guarded_replace(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
         guarded_replace_hooked(root, path, bytes, || {}, || {})
     }
