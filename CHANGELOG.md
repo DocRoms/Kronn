@@ -294,6 +294,8 @@ Release notes for 0.9.3 and earlier are available in the
   is named with `\` on one side and `/` on the other (KT-2649).
 - HTTP agents: on Windows, a file search such as `src/*.rs` finds the files in folders
   (KT-2650).
+- HTTP agents: on Windows, an agent at Full access can open the other registered projects
+  (KT-2651).
 
 ### Internal
 

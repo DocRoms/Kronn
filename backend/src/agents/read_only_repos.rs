@@ -2738,10 +2738,24 @@ fn refuse_protected_overlap(root: &Path) -> Result<(), String> {
 
 /// The filesystem root, the home or the temporary directory: never a repository.
 pub fn is_shared_directory(path: &Path) -> bool {
+    // Windows can supply a profile directory without setting HOME.
+    is_shared_directory_with_homes(
+        path,
+        crate::core::child_env::var_os("HOME").map(PathBuf::from),
+        crate::core::trust_sandbox::host_home(),
+    )
+}
+
+fn is_shared_directory_with_homes(
+    path: &Path,
+    env_home: Option<PathBuf>,
+    host_home: Option<PathBuf>,
+) -> bool {
     let real = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
     path.parent().is_none()
         || path == real(std::env::temp_dir())
-        || crate::core::child_env::var("HOME").is_ok_and(|home| path == real(PathBuf::from(home)))
+        || env_home.is_some_and(|home| path == real(home))
+        || host_home.is_some_and(|home| path == real(home))
 }
 
 fn push_unique_string(list: &mut Vec<String>, value: String) {
@@ -4207,15 +4221,20 @@ fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
 /// says why this launch needs a rule there.
 fn canonical_directory_named(path: &Path, what: &str) -> Result<PathBuf, String> {
     let canonical = literal_directory(path)?;
-    // Claude permission paths are patterns. Refuse ambiguous literal names, as
-    // every rule does (`rule_spells`).
-    if !canonical.to_str().is_some_and(rule_spells) {
+    check_directory_rule(&canonical, path, what)?;
+    Ok(canonical)
+}
+
+fn check_directory_rule(canonical: &Path, path: &Path, what: &str) -> Result<(), String> {
+    // Validate the rule spelling, keeping the native path for filesystem use.
+    // On Windows the drive prefix and separators are not part of a name.
+    if claude_rule_text(canonical).is_err() {
         return Err(format!(
             "{what} contains permission-pattern or control characters: {}",
             shown(path)
         ));
     }
-    Ok(canonical)
+    Ok(())
 }
 
 /// KT-2103 (C-RED-1) — a directory as `bwrap` and a literal sandbox entry take
@@ -6862,6 +6881,57 @@ mod tests {
                 .unwrap()
                 .contains(&rule("Edit", &text, "**").into()),
             "{written}"
+        );
+    }
+
+    // KT-2651 — Full access opens a registered local project on every host.
+    #[test]
+    fn a_registered_project_accepts_native_separators_but_not_pattern_syntax() {
+        let (temp, _, project) = fixture();
+        let root = registered_project_root(&project).expect("local registered project");
+        assert_eq!(root.path, project);
+        assert!(root.writable);
+
+        let pattern = temp.path().join("project[1]");
+        std::fs::create_dir(&pattern).unwrap();
+        let error = canonical_directory(&pattern).unwrap_err();
+        assert!(
+            error.contains("permission-pattern or control characters"),
+            "{error}"
+        );
+        assert!(registered_project_root(&pattern).is_none());
+    }
+
+    #[test]
+    fn the_host_home_is_shared_even_without_home_or_a_data_directory_inside_it() {
+        let (_temp, home, project) = fixture();
+        // The data-directory overlap check alone would allow this directory.
+        refuse_protected_overlap(&home).unwrap();
+        assert!(is_shared_directory_with_homes(
+            &home,
+            None,
+            Some(home.clone())
+        ));
+        assert!(!is_shared_directory_with_homes(
+            &project,
+            None,
+            Some(home.clone())
+        ));
+        assert!(is_shared_directory_with_homes(
+            &home,
+            Some(home.clone()),
+            Some(project)
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_canonical_windows_share_is_refused_without_contacting_it() {
+        let share = Path::new(r"\\?\UNC\server\share\project");
+        let error = check_directory_rule(share, share, "project").unwrap_err();
+        assert!(
+            error.contains("permission-pattern or control characters"),
+            "{error}"
         );
     }
 

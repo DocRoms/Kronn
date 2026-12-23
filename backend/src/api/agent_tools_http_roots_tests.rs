@@ -136,8 +136,10 @@ async fn a_code_grant_opens_its_project_and_a_read_grant_does_not() {
         json!({"path": target, "content": "pub fn x() {}\n"}),
     )
     .await;
-    assert!(written.ok, "{}", written.content);
-    assert!(rooms.other.join("src/new.rs").is_file());
+    // Below Full access an extra root requires a verified checkout, which
+    // Windows cannot provide (docs/operations/windows-boot-gate.md).
+    assert_eq!(written.ok, cfg!(unix), "{}", written.content);
+    assert_eq!(rooms.other.join("src/new.rs").is_file(), cfg!(unix));
     set_room(&rooms, TrustLevel::Standard, Some(("b", "read"))).await;
     let read = run(
         &agent,
@@ -145,7 +147,7 @@ async fn a_code_grant_opens_its_project_and_a_read_grant_does_not() {
         json!({"path": rooms.other.join("src/lib.rs")}),
     )
     .await;
-    assert!(read.ok, "{}", read.content);
+    assert_eq!(read.ok, cfg!(unix), "{}", read.content);
     let refused = run(
         &agent,
         "write_file",
@@ -189,10 +191,11 @@ async fn the_file_tools_refuse_in_the_room_language() {
         })
         .await
         .unwrap();
-    for (language, read_only, parent, other_project, worktree) in [
+    for (language, read_only, outside, parent, other_project, worktree) in [
         (
             "fr",
             "est dans un projet ouvert en lecture seule pour vous : seul un accès `code` vous permet de le modifier",
+            "est hors des projets que cette discussion vous ouvre",
             "Les chemins parents sont refusés. Réessayez avec le chemin absolu de kronn_retry_path",
             "refusé : `general` appartient à un autre projet (ou à aucun)",
             "refusé : le worktree Isolated est introuvable ou n'a pas pu être vérifié",
@@ -200,6 +203,7 @@ async fn the_file_tools_refuse_in_the_room_language() {
         (
             "en",
             "is in a project opened read-only for you: only a `code` grant lets you edit it",
+            "is outside the projects this room opens for you",
             "Parent paths are refused. Retry with the absolute path in kronn_retry_path",
             "refused: `general` belongs to another project (or none)",
             "refused: the Isolated worktree is missing or could not be verified",
@@ -213,7 +217,8 @@ async fn the_file_tools_refuse_in_the_room_language() {
         set_room(&rooms, TrustLevel::Standard, None).await;
         let write = json!({"path": rooms.other.join("src/other.rs"), "content": "x"});
         let refused = error(run(&agent, "write_file", write).await);
-        assert!(refused.contains(read_only), "{language}: {refused}");
+        let expected = if cfg!(windows) { outside } else { read_only };
+        assert!(refused.contains(expected), "{language}: {refused}");
 
         set_room(&rooms, TrustLevel::Full, None).await;
         let sibling = run(&agent, "read_file", json!({"path": "../other/src/lib.rs"})).await;
@@ -1432,27 +1437,30 @@ async fn lowering_full_access_restores_the_saved_grant_even_for_an_existing_http
             assert!(!offers_commit(&fresh));
             for (index, agent) in [&full, &fresh].into_iter().enumerate() {
                 let read = exec(agent, "read_file", json!({"path": other})).await;
-                assert!(
-                    read.ok
-                        && read.content["content_sha256"] == content_sha(&rooms.other, "notes.md"),
-                    "{}",
-                    read.content
-                );
+                // After lowering, Windows closes the unverified checkout
+                // for both the original turn and the fresh one.
+                assert_eq!(read.ok, cfg!(unix), "{}", read.content);
+                if read.ok {
+                    assert_eq!(
+                        read.content["content_sha256"],
+                        content_sha(&rooms.other, "notes.md")
+                    );
+                } else {
+                    assert!(
+                        read.content.to_string().contains("room_scope"),
+                        "{}",
+                        read.content
+                    );
+                }
                 let path = rooms.other.join(format!("write-{index}.txt"));
                 let write = exec(agent, "write_file", json!({"path": path,"content":"ok"})).await;
-                assert_eq!(
-                    write.ok,
-                    grant == "code",
-                    "{level:?} / {grant}: {}",
-                    write.content
-                );
-                assert_eq!(path.exists(), grant == "code");
+                let writable = cfg!(unix) && grant == "code";
+                assert_eq!(write.ok, writable, "{level:?} / {grant}: {}", write.content);
+                assert_eq!(path.exists(), writable);
                 if !write.ok {
                     let reason = write.content.to_string();
-                    assert!(
-                        reason.contains("room_scope") && reason.contains("access=code"),
-                        "{reason}"
-                    );
+                    assert!(reason.contains("room_scope"), "{reason}");
+                    assert_eq!(reason.contains("access=code"), cfg!(unix), "{reason}");
                 }
                 let late = exec(
                     agent,
