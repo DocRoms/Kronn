@@ -258,7 +258,7 @@ impl HttpRoots {
         {
             return Err(Refusal::ClosedPath(requested.to_string()));
         }
-        let relative = relative.to_string_lossy().into_owned();
+        let relative = super::listed_path(&relative, cfg!(windows));
         Ok(Resolved {
             root: root.path.clone(),
             relative: if relative.is_empty() {

@@ -295,7 +295,7 @@ fn detect_blank_without_noopener(root: &Path) -> Vec<DetectedSignal> {
                 dimension: "Security",
                 severity: Severity::Low,
                 title: "`target=\"_blank\"` without `rel=\"noopener\"`".into(),
-                evidence: format!("{}:{}", rel.display(), idx + 1),
+                evidence: line_evidence(rel, idx + 1),
             });
         }
     }
@@ -382,7 +382,7 @@ fn detect_csp_unsafe(root: &Path) -> Vec<DetectedSignal> {
                 dimension: "Security",
                 severity: Severity::Medium,
                 title: format!("CSP weakened with `{tok}`"),
-                evidence: format!("{}:{}", rel.display(), idx + 1),
+                evidence: line_evidence(rel, idx + 1),
             });
         }
     }
@@ -823,6 +823,16 @@ fn names_file_and_line(haystack: &str, signals: &[DetectedSignal], sig: &Detecte
                     && !after.is_some_and(|c| c.is_ascii_digit())
             })
         })
+}
+
+/// The audit document and its coverage checks use slash-separated paths.
+fn line_evidence(path: &Path, line: usize) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        format!("{}:{line}", path.replace('\\', "/"))
+    } else {
+        format!("{path}:{line}")
+    }
 }
 
 /// The lower-cased path of a `path:line` signal.
@@ -1757,7 +1767,7 @@ mod tests {
         assert!(all.iter().any(|f| f.contains("config.php")));
         let signals = detect_blank_without_noopener(t.path());
         assert_eq!(signals.len(), 1, "{signals:?}");
-        assert_eq!(signals[0].evidence, format!("{}:1", expected.display()));
+        assert_eq!(signals[0].evidence, "src/a.html:1");
     }
 
     /// A `.gitattributes` or a generated-looking folder must never hide a
