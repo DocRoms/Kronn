@@ -1,54 +1,23 @@
-pub mod acp_runtime_sessions;
 pub mod agent_decisions;
-pub mod agent_dispatch;
 pub mod agent_values;
 pub mod api_access_policies;
 pub mod api_call_logs;
 pub mod assistant_conversations;
-pub mod audit_documents;
-pub mod audit_runs;
-pub mod cli_telemetry;
 pub mod collection_favorites;
-pub mod contacts;
 pub mod credential_scrub;
-pub mod delivery_summaries;
-pub mod disc_source;
-pub mod discussion_mcp;
-pub mod discussion_monitor;
-pub mod discussion_sessions;
-pub mod discussion_workspaces;
-pub mod discussions;
 pub mod execution_activity;
-pub mod execution_variable_snapshots;
 pub mod external_api_connections;
 pub mod github_connections;
 pub mod legacy_shadow;
 pub mod mcps;
 pub mod media_jobs;
 pub use kronn_models::db::message_usage;
-#[cfg(all(test, feature = "full-tests"))]
-#[path = "message_usage_test.rs"]
-mod message_usage_test;
 pub mod migrations;
-pub mod planning;
-pub mod planning_proposals;
 pub mod projects;
-pub mod proposal_ingest;
 pub mod repository_resources;
 pub mod resource_changes;
-pub mod review_ledger;
-pub mod run_outcome;
-pub mod run_state;
 pub mod schema_check;
-pub mod step_artifacts;
 pub mod stored_credentials;
-pub mod task_boards;
-pub mod task_reference;
-pub mod worker_deliveries;
-pub mod worker_reviews;
-pub mod workflow_run_pins;
-pub mod workflow_step_rooms;
-pub mod workflow_watch_state;
 
 /// `EXPLAIN QUERY PLAN` details of `sql`, one line per plan node.
 #[cfg(any(test, feature = "test-support"))]

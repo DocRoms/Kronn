@@ -2964,6 +2964,7 @@ dependencies = [
  "kronn-redact",
  "kronn-repository",
  "kronn-secrets",
+ "kronn-store",
  "libc",
  "open",
  "regex-lite",
@@ -3479,6 +3480,26 @@ dependencies = [
  "windows-native-keyring-store",
  "windows-sys 0.101.0",
  "zeroize",
+]
+
+[[package]]
+name = "kronn-store"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "fs2",
+ "inventory",
+ "kronn-host",
+ "kronn-models",
+ "kronn-secrets",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "uuid",
 ]
 
 [[package]]

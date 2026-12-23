@@ -2187,6 +2187,7 @@ dependencies = [
  "kronn-redact",
  "kronn-repository",
  "kronn-secrets",
+ "kronn-store",
  "libc",
  "open",
  "proptest",
@@ -2785,6 +2786,31 @@ dependencies = [
  "windows-sys 0.101.0",
  "wiremock",
  "zeroize",
+]
+
+[[package]]
+name = "kronn-store"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "fs2",
+ "inventory",
+ "kronn-host",
+ "kronn-models",
+ "kronn-repository",
+ "kronn-secrets",
+ "libc",
+ "proptest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "uuid",
 ]
 
 [[package]]
