@@ -1573,6 +1573,115 @@ fn a_standalone_secret_argument_is_still_masked() {
     assert_eq!(masked_args("tool", &["TOKEN=abc123def456ghi"]), [REDACTED]);
 }
 
+/// KT-2599 — a value beside a secret's name, without a plain assignment.
+#[test]
+fn a_value_compared_listed_or_under_a_completed_key_is_masked() {
+    for (command, flag, script) in [
+        ("perl", "-e", r#"my ($u, $password) = ("a", "hunter2-x");"#),
+        ("perl", "-e", "my ($u, $password) = qw(a hunter2-x);"),
+        ("perl", "-e", r#"if ($password eq "hunter2-x") {}"#),
+        ("php", "-r", r#"if ($password === "hunter2-x") {}"#),
+        ("php", "-r", r#"if ("hunter2-x" == $password) {}"#),
+        ("php", "-r", r#"if ($cfg["password"] === "hunter2-x") {}"#),
+        ("php", "-r", r#"[$u, $password] = ["a", "hunter2-x"];"#),
+        (
+            "php",
+            "-r",
+            r#"list($u, $password) = array("a", "hunter2-x");"#,
+        ),
+        ("php", "-r", r#"hash_equals("hunter2-x", $password);"#),
+        ("php", "-r", r#"define("PASSWORD", "hunter2-x");"#),
+        ("node", "-e", r#"const [u, password] = ["a", "hunter2-x"]"#),
+        ("node", "-e", r#"if (process.env.TOKEN !== "hunter2-x") {}"#),
+        ("bash", "-c", r#"[ "$PASSWORD" = "hunter2-x" ] || exit 1"#),
+        ("bash", "-c", "[[ $PASSWORD == hunter2-x ]] || exit 1"),
+        (
+            "bash",
+            "-c",
+            r#"ssh prod "[ \"\$PASSWORD\" = \"hunter2-x\" ]""#,
+        ),
+        (
+            "bash",
+            "-c",
+            r#"curl -d "api-key-$ENV=hunter2-x" https://x"#,
+        ),
+        (
+            "bash",
+            "-c",
+            r#"curl -d "db.password.$ENV=hunter2-x" https://x"#,
+        ),
+        (
+            "bash",
+            "-c",
+            r#"curl -d "db.password.${ENV}.v2=hunter2-x" https://x"#,
+        ),
+        ("tool", "run", "--script=$password=hunter2-x"),
+    ] {
+        assert_eq!(
+            masked_args(command, &[flag, script])[1],
+            REDACTED,
+            "{script}"
+        );
+        assert_eq!(masked_line(script), REDACTED, "{script}");
+    }
+}
+
+/// Any text is read, in a time that grows with its length.
+#[test]
+fn the_reading_beside_a_name_takes_any_text() {
+    for text in [
+        "x\u{a0}$password\u{a0}== \u{a0}\"hunter2-é\"",
+        "é\u{2003}token\u{2003}!= hunter2é",
+        "\"== '",
+        "==",
+        "password ==",
+        "(password)=é",
+        "== \"é",
+    ] {
+        value_beside_a_name(text);
+    }
+    assert!(value_beside_a_name("x\u{a0}$password == \"hunter2-é\""));
+    let start = std::time::Instant::now();
+    for unit in [
+        "a==",
+        "\"==",
+        "token==\"",
+        "(a)=",
+        "a-$b",
+        "define(",
+        "[\"a\"]=",
+    ] {
+        value_beside_a_name(&unit.repeat(100_000));
+    }
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+/// The same shapes with no value to hide stay readable.
+#[test]
+fn a_comparison_or_a_list_without_a_value_is_kept() {
+    for (command, flag, script) in [
+        ("php", "-r", "if ($token == null) {}"),
+        ("php", "-r", r#"if ($token === "") {}"#),
+        ("php", "-r", r#"if ($page === "home-2026") {}"#),
+        ("php", "-r", "if ($token === hash256($x)) {}"),
+        ("perl", "-e", "my ($u, $password) = @ARGV;"),
+        ("perl", "-e", r#"my ($u, $password) = split(":", $x);"#),
+        (
+            "perl",
+            "-e",
+            r#"my ($u, $password) = ($ENV{"DB_USER"}, $ENV{"DB_PASS"});"#,
+        ),
+        ("node", "-e", "const [u, password] = process.argv.slice(2)"),
+        ("bash", "-c", r#"[ "$TOKEN" = "" ] && exit 1"#),
+        ("bash", "-c", r#"[ "$TOKEN" = "$OTHER" ] && exit 1"#),
+        ("bash", "-c", r#"curl -d "page-$ENV=home2026" https://x"#),
+        ("bash", "-c", r#"curl -d "api-key-$ENV=$KEY" https://x"#),
+        ("tool", "run", "--script=$password"),
+    ] {
+        assert_eq!(masked_args(command, &[flag, script])[1], script);
+    }
+}
+
 /// A script reading the environment reads as before the `$name =` reading:
 /// a reference alone is kept, a line the key-value reader flags is masked.
 #[test]
