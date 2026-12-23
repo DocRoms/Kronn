@@ -286,6 +286,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: on Windows, stopping a Claude Code or Codex turn also stops the programs it
   started, and the turn ends at once. On every system, output left unread when a turn is
   cancelled is dropped (KT-2647).
+- Windows: cancelling an audit stops the agent and the programs it started (KT-2396).
 
 ### Internal
 
