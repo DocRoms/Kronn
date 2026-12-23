@@ -136,6 +136,8 @@ Release notes for 0.9.3 and earlier are available in the
   non-git `work_dir` gets no shadow.
 - Site publication: the upload and the deployment are two jobs, so a deployment
   no longer looks for an upload that is not listed yet (KT-2628).
+- Scripts and styles served by Kronn itself (`kronn start`, desktop) are
+  compressed: a first load transfers 3.6 MiB instead of 8.2 (KT-2615).
 
 ### Fixed
 

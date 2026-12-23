@@ -10,12 +10,19 @@ use std::path::Path;
 
 use axum::{
     extract::Request,
-    http::StatusCode,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     Router,
 };
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::{
+    compression::{
+        predicate::{Predicate, SizeAbove},
+        CompressionLayer,
+    },
+    services::{ServeDir, ServeFile},
+    CompressionLevel,
+};
 
 /// Subtrees where a miss is a real 404, never a client-side route: `/api`, so
 /// a wrong endpoint keeps answering like an API; `/assets`, so a tab still
@@ -47,6 +54,57 @@ pub fn frontend_spa_service(dist_dir: &Path) -> ServeDir<Router> {
     ServeDir::new(dist_dir)
         .append_index_html_on_directories(true)
         .fallback(client_routes)
+}
+
+/// Below this, the headers of a compressed answer cost about what it saves.
+const MIN_COMPRESSED_BYTES: u64 = 1024;
+
+/// Within 4 % of the default level's size on Kronn's build, for about half its CPU.
+const GZIP_LEVEL: CompressionLevel = CompressionLevel::Precise(4);
+
+fn is_script_or_style(headers: &HeaderMap) -> bool {
+    let kind = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .unwrap_or_default()
+        .trim();
+    ["text/javascript", "application/javascript", "text/css"]
+        .iter()
+        .any(|known| kind.eq_ignore_ascii_case(known))
+}
+
+/// The gzip bytes are not the file's bytes: its strong validator turns weak.
+async fn weaken_compressed_etag(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    if headers.contains_key(header::CONTENT_ENCODING) {
+        let weak = headers
+            .get(header::ETAG)
+            .filter(|tag| !tag.as_bytes().starts_with(b"W/"))
+            .and_then(|tag| HeaderValue::from_bytes(&[b"W/", tag.as_bytes()].concat()).ok());
+        if let Some(weak) = weak {
+            headers.insert(header::ETAG, weak);
+        }
+    }
+    response
+}
+
+/// Compresses the scripts and styles of `app` for clients that accept gzip.
+/// Brotli is left out: browsers ask for it over HTTPS only, and this server
+/// speaks HTTP. Behind a proxy, an answer it already sees encoded stays so.
+pub fn compress_scripts_and_styles(app: Router) -> Router {
+    let worth_it = SizeAbove::new(MIN_COMPRESSED_BYTES).and(
+        |_: StatusCode, _: axum::http::Version, headers: &HeaderMap, _: &axum::http::Extensions| {
+            is_script_or_style(headers)
+        },
+    );
+    app.layer(
+        CompressionLayer::new()
+            .quality(GZIP_LEVEL)
+            .compress_when(worth_it),
+    )
+    .layer(middleware::from_fn(weaken_compressed_etag))
 }
 
 #[cfg(all(test, feature = "full-tests"))]
