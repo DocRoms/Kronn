@@ -12,7 +12,9 @@ use ts_rs::TS;
 
 use crate::models::AgentType;
 
-pub use crate::models::db::{AssistantConversationLink, AssistantKind};
+pub use crate::models::db::{
+    AssistantContext, AssistantConversationLink, AssistantKind, TransientSecrets,
+};
 
 fn parse_assistant_kind(raw: &str) -> rusqlite::Result<AssistantKind> {
     match raw {
@@ -24,59 +26,6 @@ fn parse_assistant_kind(raw: &str) -> rusqlite::Result<AssistantKind> {
             format!("unknown assistant kind '{other}'").into(),
         )),
     }
-}
-
-/// Secret values a client sends with a request so the server can mask them.
-/// Used for that request only: never stored, never logged.
-#[derive(Clone, Default, Deserialize)]
-#[serde(transparent)]
-pub struct TransientSecrets(Vec<String>);
-
-impl TransientSecrets {
-    pub fn values(&self) -> &[String] {
-        &self.0
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.iter().all(|value| value.trim().is_empty())
-    }
-}
-
-impl std::fmt::Debug for TransientSecrets {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "TransientSecrets({} redacted)", self.0.len())
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl From<Vec<String>> for TransientSecrets {
-    fn from(values: Vec<String>) -> Self {
-        Self(values)
-    }
-}
-
-/// What a discussion is created for when it is an assistant conversation:
-/// the link is written in the discussion's own transaction, and `secrets`
-/// are masked out of its title and first message before anything is stored.
-#[derive(Debug, Clone, Deserialize, TS)]
-#[ts(export)]
-pub struct AssistantContext {
-    pub kind: AssistantKind,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub target_id: Option<String>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub target_step: Option<String>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub plugin_id: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub target_label: Option<String>,
-    #[serde(default)]
-    #[ts(as = "Option<Vec<String>>", optional)]
-    pub secrets: TransientSecrets,
 }
 
 /// One kept assistant conversation, with the discussion fields the lists show.

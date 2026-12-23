@@ -2960,6 +2960,7 @@ dependencies = [
  "inventory",
  "keyring-core",
  "kronn-host",
+ "kronn-models",
  "kronn-redact",
  "libc",
  "open",
@@ -3203,6 +3204,25 @@ dependencies = [
  "tracing",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "kronn-models"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "inventory",
+ "kronn-host",
+ "kronn-redact",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "walkdir 3.1.1",
 ]
 
 [[package]]

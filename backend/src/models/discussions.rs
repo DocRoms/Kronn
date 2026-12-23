@@ -730,7 +730,7 @@ pub struct CreateDiscussionRequest {
     /// creation transaction, its secrets masked before the first insert.
     #[serde(default)]
     #[ts(optional)]
-    pub assistant: Option<crate::db::assistant_conversations::AssistantContext>,
+    pub assistant: Option<super::db::AssistantContext>,
 }
 
 crate::debug_without_secrets!(CreateDiscussionRequest { project_id, title, agent, connection_id, language, initial_prompt, initial_targets, skill_ids, profile_ids, directive_ids, workspace_mode, base_branch, review_head, review_base, tier, model, originating_qp_id, no_agent, assistant; masked: launch_variables });
@@ -946,7 +946,7 @@ pub struct SendMessageRequest {
     /// sent to a model. Used for this request only, never stored.
     #[serde(default)]
     #[ts(as = "Option<Vec<String>>", optional)]
-    pub assistant_secrets: crate::db::assistant_conversations::TransientSecrets,
+    pub assistant_secrets: super::db::TransientSecrets,
     /// KT-2343 — the custom-API helper's description, sent apart from
     /// `content`: the server places it at the top of the message as an agent
     /// reads it stored, never as sent.
