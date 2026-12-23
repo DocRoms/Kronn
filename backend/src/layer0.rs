@@ -52,3 +52,18 @@ pub const BACKEND_DIR: &str = {
         Err(_) => panic!("the manifest folder is not UTF-8"),
     }
 };
+
+// The host must recognize this unit-test binary even when built as a dependency.
+#[cfg(test)]
+inventory::submit! { crate::core::test_mode::UnitTestBinary }
+
+#[cfg(test)]
+mod isolation {
+    #[test]
+    fn unit_tests_use_the_process_scratch_directory() {
+        crate::core::test_mode::assert_test_directory(
+            module_path!(),
+            "unit_tests_use_the_process_scratch_directory",
+        );
+    }
+}

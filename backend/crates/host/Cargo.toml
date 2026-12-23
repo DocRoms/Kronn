@@ -1,0 +1,56 @@
+[package]
+name = "kronn-host"
+description = "Kronn backend, host processes, files and environment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_host"
+path = "../../src/host.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+test-support = ["dep:tempfile", "dep:http-body-util"]
+
+[dependencies]
+anyhow = { workspace = true }
+async-stream = { workspace = true }
+axum = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+directories = { workspace = true }
+futures = { workspace = true }
+http-body-util = { workspace = true, optional = true }
+iana-time-zone = { workspace = true }
+inventory = { workspace = true }
+libc = { workspace = true }
+open = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true, optional = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+which = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+errno = { workspace = true }
+
+[dev-dependencies]
+http-body-util = { workspace = true }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true }

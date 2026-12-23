@@ -2902,6 +2902,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "kronn-host"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "axum",
+ "chrono",
+ "chrono-tz",
+ "directories",
+ "errno",
+ "futures",
+ "iana-time-zone",
+ "inventory",
+ "libc",
+ "open",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "toml",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "ts-rs",
+ "uuid",
+ "which",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "kronn-l0"
 version = "0.15.4"
 dependencies = [
@@ -2928,6 +2959,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring-core",
+ "kronn-host",
  "kronn-redact",
  "libc",
  "open",

@@ -143,3 +143,71 @@ pub fn repository_source(path: &str) -> &'static str {
         .unwrap_or_else(|error| panic!("{}: {error}", file.display()))
         .leak()
 }
+
+/// Exercise the caller's linked host in a clean process without a data-dir override.
+#[cfg(any(test, feature = "test-support"))]
+pub fn assert_test_directory(module: &str, test: &str) {
+    in_own_process(module, test, || {
+        assert!(on(), "the host did not recognize this unit-test binary");
+        crate::core::process_env::remove_var("KRONN_DATA_DIR");
+        let scratch = crate::core::data_dir::test_data_dir();
+        assert_eq!(crate::core::data_dir::config_dir().unwrap(), scratch);
+        assert!(scratch.starts_with(std::env::temp_dir()));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    // A missing submission would silently give a whole crate's tests the
+    // operator's data directory. Read the manifests at runtime so an edit
+    // in any of the higher crates does not recompile the host.
+    #[test]
+    fn every_unit_test_binary_registers_with_the_host() {
+        let backend = Path::new(crate::BACKEND_DIR);
+        let mut manifests = vec![backend.join("Cargo.toml")];
+        for entry in fs::read_dir(backend.join("crates")).unwrap() {
+            let path = entry.unwrap().path().join("Cargo.toml");
+            if path.is_file() {
+                manifests.push(path);
+            }
+        }
+        manifests.sort();
+        for path in manifests {
+            let manifest: toml::Value =
+                toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            let name = manifest["package"]["name"].as_str().unwrap();
+            match name {
+                // Own unit tests see cfg(test) in on() directly.
+                "kronn-host" => continue,
+                // Sits below host, without access to the data directory.
+                "kronn-redact" => continue,
+                _ => {}
+            }
+            let lib = manifest["lib"]["path"].as_str().unwrap();
+            let root = path.parent().unwrap().join(lib);
+            let source = fs::read_to_string(&root).unwrap();
+            let mut previous = "";
+            let mut test_only = false;
+            let mut registered = false;
+            for line in source.lines().map(str::trim) {
+                if line.is_empty() || line.starts_with("//") {
+                    continue;
+                }
+                test_only |= line == "#![cfg(test)]";
+                if line == "inventory::submit! { crate::core::test_mode::UnitTestBinary }" {
+                    registered = test_only || previous == "#[cfg(test)]";
+                    break;
+                }
+                previous = line;
+            }
+            assert!(
+                registered,
+                "{name} must submit UnitTestBinary under cfg(test) in {}",
+                root.display()
+            );
+        }
+    }
+}
