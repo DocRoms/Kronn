@@ -11964,7 +11964,9 @@ where
                 String::new()
             };
             ValidationResult {
-                exit_code: result.exit_code,
+                // KT-2648: a forced stop can have a numeric status on Windows.
+                // Quick Exec keeps it, but the command did not return it.
+                exit_code: if timed_out { None } else { result.exit_code },
                 duration_ms: result.duration_ms as i64,
                 output: format!("{head}{notice}{body}"),
                 build: result.build,

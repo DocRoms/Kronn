@@ -586,7 +586,12 @@ pub fn spec_fingerprint(spec: &ValidatedSpec) -> String {
 /// lines: a test runner prints its verdict last. KT-2039 — a line cut by the cap
 /// is dropped, because a token cut below its pattern's minimum length is no
 /// longer recognised by the redaction.
-async fn drain_capped<R>(mut reader: R, cap: usize) -> (Vec<u8>, u64)
+async fn drain_capped<R>(
+    mut reader: R,
+    cap: usize,
+    process_done: CancellationToken,
+    grace: std::time::Duration,
+) -> (Vec<u8>, u64, bool)
 where
     R: tokio::io::AsyncRead + Unpin,
 {
@@ -595,9 +600,20 @@ where
     let mut overflow: std::collections::VecDeque<u8> = std::collections::VecDeque::new();
     let mut total: u64 = 0;
     let mut chunk = [0u8; 8_192];
-    loop {
-        match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
+    let deadline = async {
+        process_done.cancelled().await;
+        tokio::time::sleep(grace).await;
+    };
+    tokio::pin!(deadline);
+    let eof = loop {
+        let next = tokio::select! {
+            biased;
+            _ = &mut deadline => break false,
+            next = reader.read(&mut chunk) => next,
+        };
+        match next {
+            Ok(0) => break true,
+            Err(_) => break false,
             Ok(read) => {
                 total += read as u64;
                 let room = cap.saturating_sub(kept.len()).min(read);
@@ -608,14 +624,16 @@ where
                 }
             }
         }
+    };
+    if total > cap as u64 {
+        kept = start_and_end_of_cut_stream(&kept, overflow, total, cap);
     }
-    if total <= kept.len() as u64 {
-        return (kept, total);
+    // A surviving writer may leave the final line half written. Keep the
+    // preceding complete lines, including any failure before a timeout.
+    if !eof {
+        kept.truncate(kept.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
     }
-    (
-        start_and_end_of_cut_stream(&kept, overflow, total, cap),
-        total,
-    )
+    (kept, total, eof)
 }
 
 /// The kept form of a stream longer than `cap`: whole lines of its start, one
@@ -809,8 +827,21 @@ async fn run_with(
 
     let stdout = child.stdout.take().context("stdout pipe missing")?;
     let stderr = child.stderr.take().context("stderr pipe missing")?;
-    let out_task = tokio::spawn(drain_capped(stdout, ARTIFACT_MAX_BYTES));
-    let err_task = tokio::spawn(drain_capped(stderr, ARTIFACT_MAX_BYTES));
+    let grace = std::time::Duration::from_secs(STREAM_DRAIN_GRACE_SECS);
+    let done = CancellationToken::new();
+    let out_task = tokio::spawn(drain_capped(
+        stdout,
+        ARTIFACT_MAX_BYTES,
+        done.clone(),
+        grace,
+    ));
+    let err_task = tokio::spawn(drain_capped(
+        stderr,
+        ARTIFACT_MAX_BYTES,
+        done.clone(),
+        grace,
+    ));
+    let finish_readers = done.drop_guard();
 
     let outcome = {
         let waiter = child.wait();
@@ -833,24 +864,21 @@ async fn run_with(
             if let Some(group) = confined_group {
                 kill_process_group(group);
             }
-            let _ = child.start_kill();
-            child.wait().await.ok()
+            #[cfg(windows)]
+            {
+                crate::core::cmd::stop_windows_tree(&mut child).await.ok()
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = child.start_kill();
+                child.wait().await.ok()
+            }
         }
     };
 
-    let grace = std::time::Duration::from_secs(STREAM_DRAIN_GRACE_SECS);
-    let (stdout_kept, stdout_total, stdout_eof) = match tokio::time::timeout(grace, out_task).await
-    {
-        Ok(Ok((kept, total))) => (kept, total, true),
-        // A reader that did not finish leaves us with a partial stream. It is
-        // recorded as partial rather than as all there was.
-        _ => (Vec::new(), 0, false),
-    };
-    let (stderr_kept, stderr_total, stderr_eof) = match tokio::time::timeout(grace, err_task).await
-    {
-        Ok(Ok((kept, total))) => (kept, total, true),
-        _ => (Vec::new(), 0, false),
-    };
+    drop(finish_readers);
+    let (stdout_kept, stdout_total, stdout_eof) = out_task.await.unwrap_or_default();
+    let (stderr_kept, stderr_total, stderr_eof) = err_task.await.unwrap_or_default();
 
     let truncated =
         stdout_total > stdout_kept.len() as u64 || stderr_total > stderr_kept.len() as u64;

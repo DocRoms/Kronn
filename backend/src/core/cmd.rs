@@ -864,6 +864,40 @@ pub fn taskkill_tree(pid: u32) -> std::process::Command {
     stop
 }
 
+/// Stop the Windows process tree and reap its leader, retaining the raw status.
+#[cfg(windows)]
+pub async fn stop_windows_tree(
+    child: &mut tokio::process::Child,
+) -> std::io::Result<std::process::ExitStatus> {
+    stop_windows_tree_with(child, taskkill_tree).await
+}
+
+// Keep the handle until the tree stop finishes. Never use a saved PID after
+// wait, and don't let a missing or stuck taskkill prevent direct cleanup.
+#[cfg(any(windows, all(test, feature = "full-tests", unix)))]
+async fn stop_windows_tree_with(
+    child: &mut tokio::process::Child,
+    tree_command: impl FnOnce(u32) -> std::process::Command,
+) -> std::io::Result<std::process::ExitStatus> {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+    if let Some(status) = child.try_wait()? {
+        return Ok(status);
+    }
+    if let Some(pid) = child.id() {
+        let mut stop = tokio::process::Command::from(tree_command(pid));
+        stop.kill_on_drop(true);
+        match tokio::time::timeout(LIMIT, stop.output()).await {
+            Ok(Ok(output)) if output.status.success() => {}
+            _ => tracing::warn!("Could not confirm the end of the process tree"),
+        }
+    }
+    if let Some(status) = child.try_wait()? {
+        return Ok(status);
+    }
+    child.start_kill()?;
+    tokio::time::timeout(LIMIT, child.wait()).await?
+}
+
 /// Kills the process group `child` leads (see [`own_process_group`]) and reaps it.
 pub fn kill_process_group(child: &mut std::process::Child) {
     #[cfg(unix)]
@@ -1224,6 +1258,30 @@ mod tests {
             assert_eq!(group_to_kill(refused, own), None, "{refused}");
         }
         assert_eq!(group_to_kill(4_243, own), Some(4_243));
+    }
+
+    #[tokio::test]
+    #[cfg(unix)] // run the Windows fallback against a real POSIX sleep process
+    async fn a_missing_tree_command_falls_back_without_reusing_a_reaped_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = tool_cmd("sleep")
+            .arg("30")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        let mut requested = None;
+        stop_windows_tree_with(&mut child, |id| {
+            requested = Some(id);
+            sync_tool_cmd(dir.path().join("missing"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(requested, Some(pid));
+        assert!(child.id().is_none());
+        stop_windows_tree_with(&mut child, |_| panic!("already reaped"))
+            .await
+            .unwrap();
     }
 
     /// KT-2396 — Windows stops an agent with its whole tree, through the

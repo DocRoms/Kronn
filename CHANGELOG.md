@@ -287,6 +287,9 @@ Release notes for 0.9.3 and earlier are available in the
   started, and the turn ends at once. On every system, output left unread when a turn is
   cancelled is dropped (KT-2647).
 - Windows: cancelling an audit stops the agent and the programs it started (KT-2396).
+- Validations: on Windows, a validation stopped by its time limit is reported as timed out,
+  not as failed, and its programs stop with it. On every system, the output already
+  written is kept when a program leaves the output open (KT-2648).
 
 ### Internal
 

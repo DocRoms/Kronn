@@ -43616,6 +43616,44 @@ async fn a_project_ceiling_below_the_spec_clamps_the_run_and_the_timeout_names_i
     );
 }
 
+/// Windows can report the same process exit code for a forced stop and a
+/// command that failed on its own. Only the former is a timeout.
+#[tokio::test]
+async fn validation_distinguishes_the_stop_code_from_a_command_failure() {
+    use crate::core::quick_exec::QuickExecStatus::{Failed, TimedOut};
+    let cwd = tempfile::tempdir().unwrap();
+    let spec = ValidationSpec {
+        command: "true".into(),
+        quick_exec_id: None,
+        timeout_secs: Some(60),
+    };
+    for (status, expected, held) in [(TimedOut, None, true), (Failed, Some(1), false)] {
+        let (exit_code, _, output) = run_one_validation_checked_with_runner(
+            &spec,
+            cwd.path(),
+            cwd.path(),
+            |_| Ok(()),
+            |_| async move {
+                let mut result = fake_run_result(status, "Compiling kronn");
+                result.exit_code = Some(1);
+                Ok(result)
+            },
+        )
+        .await;
+        assert_eq!(exit_code, expected, "{status:?}");
+        let failure = ValidationFailure {
+            command: spec.command.clone(),
+            exit_code,
+            output,
+        };
+        assert_eq!(
+            validation_timeout_reason(&failure).is_some(),
+            held,
+            "{status:?}"
+        );
+    }
+}
+
 /// KT-2129 — a command that prints Kronn's marker is not a timeout, and a run
 /// that did not time out never gets the "not a fault of the delivery" wording.
 #[tokio::test]

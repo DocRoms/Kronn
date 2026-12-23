@@ -78,35 +78,11 @@ impl OwnedChild {
 
     #[cfg(windows)]
     async fn stop(&mut self) -> Result<(), AcpError> {
-        stop_windows_tree(self.child(), crate::core::cmd::taskkill_tree)
+        crate::core::cmd::stop_windows_tree(self.child())
             .await
+            .map(|_| ())
             .map_err(|error| AcpError::Transport(format!("stop adapter process: {error}")))
     }
-}
-
-// Keep the handle until the tree stop finishes. Never use a saved PID after
-// wait, and don't let a missing or stuck taskkill prevent direct cleanup.
-#[cfg(any(windows, all(test, feature = "full-tests", unix)))]
-async fn stop_windows_tree(
-    child: &mut Child,
-    tree_command: impl FnOnce(u32) -> std::process::Command,
-) -> std::io::Result<()> {
-    const LIMIT: Duration = Duration::from_secs(3);
-    if child.try_wait()?.is_some() {
-        return Ok(());
-    }
-    if let Some(pid) = child.id() {
-        let mut stop = tokio::process::Command::from(tree_command(pid));
-        stop.kill_on_drop(true);
-        match tokio::time::timeout(LIMIT, stop.output()).await {
-            Ok(Ok(output)) if output.status.success() => {}
-            _ => tracing::warn!("Could not confirm the end of the adapter process tree"),
-        }
-    }
-    if child.try_wait()?.is_none() {
-        tokio::time::timeout(LIMIT, child.kill()).await??;
-    }
-    Ok(())
 }
 
 impl Drop for OwnedChild {
@@ -119,7 +95,7 @@ impl Drop for OwnedChild {
         {
             if child.id().is_some() {
                 runtime.spawn(async move {
-                    let _ = stop_windows_tree(&mut child, crate::core::cmd::taskkill_tree).await;
+                    let _ = crate::core::cmd::stop_windows_tree(&mut child).await;
                 });
             }
         }
@@ -415,26 +391,6 @@ mod tests {
             false,
         )
         .unwrap()
-    }
-
-    #[tokio::test]
-    #[cfg(unix)] // run the Windows fallback against a real POSIX sleep process
-    async fn a_missing_tree_command_falls_back_without_reusing_a_reaped_pid() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut child = fixture(dir.path());
-        let pid = child.id().unwrap();
-        let mut requested = None;
-        stop_windows_tree(&mut child, |id| {
-            requested = Some(id);
-            std::process::Command::new(dir.path().join("missing"))
-        })
-        .await
-        .unwrap();
-        assert_eq!(requested, Some(pid));
-        assert!(child.id().is_none());
-        stop_windows_tree(&mut child, |_| panic!("already reaped"))
-            .await
-            .unwrap();
     }
 
     #[tokio::test]
