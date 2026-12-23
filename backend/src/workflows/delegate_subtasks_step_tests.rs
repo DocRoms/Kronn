@@ -153,6 +153,11 @@ impl FakeWorld {
             })
             .await
             .unwrap();
+        if execution.attempt_no > 0 {
+            // A rework starts from the current target, as its request asks.
+            let merge = ["merge", "--no-edit", "-X", "ours", "main"];
+            assert!(git(Path::new(&worktree), &merge).status.success());
+        }
         let (path, content) = (self.files)(task, execution.attempt_no);
         std::fs::write(Path::new(&worktree).join(&path), content).unwrap();
         for args in [vec!["add", "."], vec!["commit", "-m", "worker change"]] {
@@ -609,7 +614,18 @@ async fn a_reviewer_escalation_stops_the_step_and_holds_the_execution() {
 #[serial_test::parallel]
 async fn a_repeated_integration_conflict_is_reported() {
     let fixture = fixture(2, &[]).await;
-    let mut world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));
+    let repo = fixture.repo.clone();
+    // The rework is clean when delivered: the target moves during its review.
+    let verdict = move |request: &ReviewRequest| {
+        if request.attempt_no > 0 {
+            std::fs::write(repo.join("shared.txt"), "landed meanwhile\n").unwrap();
+            for args in [vec!["add", "."], vec!["commit", "-m", "landed meanwhile"]] {
+                assert!(git(&repo, &args).status.success());
+            }
+        }
+        approve(request)
+    };
+    let mut world = FakeWorld::new(fixture.state.db.clone(), Box::new(verdict));
     world.files = Box::new(|task, attempt| ("shared.txt".into(), format!("{task} {attempt}\n")));
     let report = delegate(&fixture, &config(2, 3), &world, None).await;
 

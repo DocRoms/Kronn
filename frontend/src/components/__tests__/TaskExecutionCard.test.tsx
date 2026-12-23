@@ -103,6 +103,17 @@ describe('review-round limit (KT-1345)', () => {
     } as never,
   });
 
+  it('shows merge conflicts at the current target while reviewing a delivery', () => {
+    const review = withRounds('AwaitingReview', 0, 3);
+    review.review_merge = {
+      state: 'conflicts', target_branch: 'main', target_sha: 'abc123456789',
+      tree_sha: 'abcd', conflicts: ['my file.txt', 'src/main.rs'],
+    };
+    wrap(<TaskExecutionCard detail={review} />);
+    expect(screen.getByTestId('orch-exec-target')).toHaveTextContent('main@abc1234567');
+    expect(screen.getByTestId('orch-exec-merge')).toHaveTextContent('my file.txt, src/main.rs');
+  });
+
   it('shows rounds used over the limit', () => {
     wrap(<TaskExecutionCard detail={withRounds('AwaitingReview', 3, 3)} />);
     expect(screen.getByTestId('orch-exec-rounds')).toHaveTextContent('3 / 3');

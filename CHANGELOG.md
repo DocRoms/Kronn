@@ -87,6 +87,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Rooms: an agent can post news with `expects_reply: false`, and close several
   turns it owes at once without posting, so the list of open turns shows real
   ones (KT-2571).
+- Workers see the files in conflict with the target branch before the review, and
+  can resolve them without spending a review round. Reviewers see when the target
+  has moved into conflict since the delivery (KT-1702).
 
 ### Changed
 
