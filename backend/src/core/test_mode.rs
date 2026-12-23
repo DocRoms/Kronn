@@ -161,6 +161,38 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    /// Only manifests count. A previous branch may have left bindings
+    /// under a crate directory whose manifest has since been removed.
+    #[test]
+    fn both_workspace_lists_cover_every_backend_manifest_once() {
+        let backend = Path::new(crate::BACKEND_DIR);
+        let mut expected = std::collections::BTreeSet::from([".".to_string()]);
+        for entry in fs::read_dir(backend.join("crates")).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().join("Cargo.toml").is_file() {
+                expected.insert(format!("crates/{}", entry.file_name().to_str().unwrap()));
+            }
+        }
+        let text = fs::read_to_string(backend.join("Cargo.toml")).unwrap();
+        let manifest: toml::Value = toml::from_str(&text).unwrap();
+        for list in ["members", "default-members"] {
+            let mut actual = std::collections::BTreeSet::new();
+            for entry in manifest["workspace"][list].as_array().unwrap() {
+                let path = entry.as_str().unwrap();
+                assert!(actual.insert(path), "{list} repeats {path}");
+            }
+            for path in &expected {
+                assert!(actual.contains(path.as_str()), "{list} omits {path}");
+            }
+            for path in actual {
+                assert!(
+                    expected.iter().any(|entry| entry == path),
+                    "{list} lists absent {path}"
+                );
+            }
+        }
+    }
+
     // A missing submission would silently give a whole crate's tests the
     // operator's data directory. Read the manifests at runtime so an edit
     // in any of the higher crates does not recompile the host.
