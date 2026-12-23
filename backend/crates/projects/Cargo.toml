@@ -1,0 +1,47 @@
+[package]
+name = "kronn-projects"
+description = "Kronn backend, feature crate: the projects, their folders and their documentation template"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_projects"
+path = "../../src/project_folders.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "dep:serial_test", "kronn-l2/test-support", "kronn-artifacts/test-support", "kronn-documents/test-support"]
+
+[dependencies]
+serial_test = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+kronn-l2 = { path = "../l2", default-features = false }
+kronn-artifacts = { path = "../artifacts", default-features = false }
+kronn-documents = { path = "../documents", default-features = false }
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+open = { workspace = true }
+uuid = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+directories = { workspace = true }
+zip = { workspace = true }
+ts-rs = { workspace = true }
+
+[dev-dependencies]
+kronn-l2 = { path = "../l2", default-features = false, features = ["test-support"] }
+kronn-artifacts = { path = "../artifacts", default-features = false, features = ["test-support"] }
+kronn-documents = { path = "../documents", default-features = false, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+serial_test = { workspace = true }
+tempfile = { workspace = true }

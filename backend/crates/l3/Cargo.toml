@@ -14,7 +14,7 @@ path = "../../src/layer3.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support", "kronn-artifacts/test-support", "kronn-plugins/test-support", "kronn-rooms/test-support", "kronn-documents/test-support", "kronn-cards/test-support", "kronn-agent-tools/test-support", "kronn-discussions/test-support"]
+test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support", "kronn-artifacts/test-support", "kronn-plugins/test-support", "kronn-rooms/test-support", "kronn-documents/test-support", "kronn-cards/test-support", "kronn-agent-tools/test-support", "kronn-discussions/test-support", "kronn-projects/test-support"]
 
 [dependencies]
 serial_test = { workspace = true, optional = true }
@@ -34,6 +34,7 @@ kronn-documents = { path = "../documents", default-features = false }
 kronn-cards = { path = "../cards", default-features = false }
 kronn-agent-tools = { path = "../agent-tools", default-features = false }
 kronn-discussions = { path = "../discussions", default-features = false }
+kronn-projects = { path = "../projects", default-features = false }
 axum = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
@@ -112,6 +113,7 @@ kronn-documents = { path = "../documents", default-features = false, features = 
 kronn-cards = { path = "../cards", default-features = false, features = ["test-support"] }
 kronn-agent-tools = { path = "../agent-tools", default-features = false, features = ["test-support"] }
 kronn-discussions = { path = "../discussions", default-features = false, features = ["test-support"] }
+kronn-projects = { path = "../projects", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 http-body-util = { workspace = true }
