@@ -771,6 +771,7 @@ pub async fn get_workers_config(State(state): State<AppState>) -> Json<ApiRespon
     // The form sends this value back as read: a hand-edited one above the bound
     // would make every save a 400, so it is read as the value that applies.
     workers.rate_limit_wait_max_min = workers.effective_rate_limit_wait_max_min();
+    workers.pull_request_ci_poll_min = workers.effective_pull_request_ci_poll_min();
     Json(ApiResponse::ok(workers))
 }
 

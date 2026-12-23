@@ -55,6 +55,9 @@ import {
 import {
   DEFAULT_RATE_LIMIT_WAIT_MIN, MAX_RATE_LIMIT_WAIT_MIN, MIN_RATE_LIMIT_WAIT_MIN, validRateLimitWait,
 } from '../../lib/rateLimitWait';
+import {
+  DEFAULT_CI_POLL_MIN, MAX_CI_POLL_MIN, MIN_CI_POLL_MIN, validCiPoll,
+} from '../../lib/pullRequestCi';
 import { LaneWarmFields } from '../LaneWarmFields';
 import { Button } from '../ui/Button';
 import {
@@ -84,6 +87,8 @@ export function WorkersSection({ t }: Props) {
   const [bashMax, setBashMax] = useState(String(DEFAULT_BASH_MAX_TIMEOUT_MIN));
   // KT-2117 — minutes a worker waits on its own agent for an announced rate-limit reset.
   const [rateWait, setRateWait] = useState(String(DEFAULT_RATE_LIMIT_WAIT_MIN));
+  // KT-2569 — minutes between two reads of a linked pull request's CI.
+  const [ciPoll, setCiPoll] = useState(String(DEFAULT_CI_POLL_MIN));
   // KT-1750 — comma-separated, an empty field meaning none.
   const [junk, setJunk] = useState(formatOsJunkPatterns(DEFAULT_OS_JUNK_PATTERNS));
   // KT-1750 — the commit identity and sign-off every project inherits.
@@ -126,6 +131,7 @@ export function WorkersSection({ t }: Props) {
         setBashDefault(String(value.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN));
         setBashMax(String(value.bash_max_timeout_min ?? DEFAULT_BASH_MAX_TIMEOUT_MIN));
         setRateWait(String(value.rate_limit_wait_max_min ?? DEFAULT_RATE_LIMIT_WAIT_MIN));
+        setCiPoll(String(value.pull_request_ci_poll_min ?? DEFAULT_CI_POLL_MIN));
         setJunk(formatOsJunkPatterns(value.os_junk_patterns ?? DEFAULT_OS_JUNK_PATTERNS));
         const fields = commitFields(value.commit);
         setCommitName(fields.name);
@@ -156,6 +162,7 @@ export function WorkersSection({ t }: Props) {
   const validBash = validBashMax && validBashDefault;
   const rateWaitMin = Number(rateWait);
   const validRateWait = rateWait.trim() !== '' && validRateLimitWait(rateWaitMin);
+  const validCiMinutes = validCiPoll(ciPoll);
   const junkList = parseOsJunkPatterns(junk);
   const junkProblem = osJunkListProblem(junkList);
   const validJunk = junkProblem === null;
@@ -168,7 +175,7 @@ export function WorkersSection({ t }: Props) {
   const rootsUnchanged = rootList.length === savedRoots.length
     && rootList.every((root, index) => root === savedRoots[index]);
   const validGlobalCeiling = validCeiling(ceiling);
-  const valid = (unlimited || validCount) && validWorkerCap && validGlobalCeiling && validHeavy && validBash && validRateWait && validJunk
+  const valid = (unlimited || validCount) && validWorkerCap && validGlobalCeiling && validHeavy && validBash && validRateWait && validCiMinutes && validJunk
     && !halfCommit && validRoots && validLaneWarm;
   const roundsUnchanged = saved !== null
     && unlimited === saved.review_rounds_unlimited
@@ -183,6 +190,7 @@ export function WorkersSection({ t }: Props) {
     && bashDefaultMin === (saved.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN)
     && bashMaxMin === (saved.bash_max_timeout_min ?? DEFAULT_BASH_MAX_TIMEOUT_MIN)
     && rateWaitMin === (saved.rate_limit_wait_max_min ?? DEFAULT_RATE_LIMIT_WAIT_MIN)
+    && Number(ciPoll) === (saved.pull_request_ci_poll_min ?? DEFAULT_CI_POLL_MIN)
     && formatOsJunkPatterns(junkList)
       === formatOsJunkPatterns(saved.os_junk_patterns ?? DEFAULT_OS_JUNK_PATTERNS)
     && sameCommitSettings(commitFieldsNow, saved.commit)
@@ -203,6 +211,7 @@ export function WorkersSection({ t }: Props) {
         bash_default_timeout_min: bashDefaultMin,
         bash_max_timeout_min: bashMaxMin,
         rate_limit_wait_max_min: rateWaitMin,
+        pull_request_ci_poll_min: Number(ciPoll),
         os_junk_patterns: junkList,
         // Nothing set is no key at all, as the backend stores it.
         ...(commitSettingsOf(commitFieldsNow) ? { commit: commitSettingsOf(commitFieldsNow) } : {}),
@@ -222,6 +231,7 @@ export function WorkersSection({ t }: Props) {
       setBashDefault(String(next.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN));
       setBashMax(String(next.bash_max_timeout_min ?? DEFAULT_BASH_MAX_TIMEOUT_MIN));
       setRateWait(String(next.rate_limit_wait_max_min ?? DEFAULT_RATE_LIMIT_WAIT_MIN));
+      setCiPoll(String(next.pull_request_ci_poll_min ?? DEFAULT_CI_POLL_MIN));
       setJunk(formatOsJunkPatterns(next.os_junk_patterns ?? DEFAULT_OS_JUNK_PATTERNS));
       const fields = commitFields(next.commit);
       setCommitName(fields.name);
@@ -503,6 +513,33 @@ export function WorkersSection({ t }: Props) {
         {!validRateWait && (
           <p role="alert" className="default-docs-dir-error" data-testid="workers-rate-wait-invalid">
             {t('config.workers.rateLimitWaitInvalid', MIN_RATE_LIMIT_WAIT_MIN, MAX_RATE_LIMIT_WAIT_MIN)}
+          </p>
+        )}
+
+        <div className="flex-row gap-4 mb-3" style={{ marginTop: 16 }}>
+          <span className="label">{t('config.workers.ciPoll')}</span>
+          <span className="text-base font-semibold text-accent" style={{ marginLeft: 'auto' }} data-testid="workers-ci-poll-current">
+            {saved === null ? '…' : t('config.workers.ciPollCurrent', saved.pull_request_ci_poll_min ?? DEFAULT_CI_POLL_MIN)}
+          </span>
+        </div>
+        <p className="text-sm text-faint mb-4" data-testid="workers-ci-poll-hint">{t('config.workers.ciPollHint')}</p>
+        <div className="flex-row gap-3">
+          <input
+            type="number"
+            className="set-input set-input-sm"
+            min={MIN_CI_POLL_MIN}
+            max={MAX_CI_POLL_MIN}
+            aria-label={t('config.workers.ciPoll')}
+            value={ciPoll}
+            disabled={saved === null}
+            onChange={event => setCiPoll(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Enter' && valid && !unchanged) void save(); }}
+            data-testid="workers-ci-poll-input"
+          />
+        </div>
+        {!validCiMinutes && (
+          <p role="alert" className="default-docs-dir-error" data-testid="workers-ci-poll-invalid">
+            {t('config.workers.ciPollInvalid', MIN_CI_POLL_MIN, MAX_CI_POLL_MIN)}
           </p>
         )}
 

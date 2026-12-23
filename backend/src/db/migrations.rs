@@ -1242,6 +1242,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "334_message_turn_debts",
         include_str!("sql/334_message_turn_debts.sql"),
     ),
+    (
+        "335_pull_request_ci",
+        include_str!("sql/335_pull_request_ci.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

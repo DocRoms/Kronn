@@ -432,6 +432,14 @@ pub enum WsMessage {
         message_id: String,
         pseudo: String,
     },
+    /// KT-2569 — a pull request linked to `discussion_id` got a new CI verdict,
+    /// posted in that room. Local only.
+    PullRequestCiChanged {
+        discussion_id: String,
+        repository: String,
+        number: u32,
+        ci: PullRequestCiState,
+    },
     /// KT-2369 / KT-2370 — a contact paired with this instance (the side that
     /// handed out the code hears it), or refuses its link and is to re-pair.
     /// Local only.
@@ -469,6 +477,27 @@ pub enum WsMessage {
     PeerWelcome {
         protocol: u32,
     },
+}
+
+/// KT-2569 — what the checks of a pull request say, once they say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PullRequestCiState {
+    Green,
+    Red,
+    /// GitHub waits for a human before it runs the workflows.
+    Approval,
+}
+
+impl PullRequestCiState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Green => "green",
+            Self::Red => "red",
+            Self::Approval => "approval",
+        }
+    }
 }
 
 /// KT-2409 — why a contact refused a chat message, for `WsMessage::DeliveryRefused`.

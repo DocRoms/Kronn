@@ -47,7 +47,7 @@ describe('WorkersSection (KT-1345)', () => {
       background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
-      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15,
+      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15, pull_request_ci_poll_min: 3,
       os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
       managed_worktree_roots: [],
       lane_warm: {},
@@ -76,7 +76,7 @@ describe('WorkersSection (KT-1345)', () => {
       background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
-      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15,
+      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15, pull_request_ci_poll_min: 3,
       os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
       managed_worktree_roots: [],
       lane_warm: {},
@@ -135,7 +135,7 @@ describe('WorkersSection (KT-1345)', () => {
       background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
-      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15,
+      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15, pull_request_ci_poll_min: 3,
       os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
       managed_worktree_roots: [],
       lane_warm: {},
@@ -184,7 +184,7 @@ describe('WorkersSection (KT-1345)', () => {
       background_priority: false, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
-      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15,
+      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15, pull_request_ci_poll_min: 3,
       os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
       managed_worktree_roots: [],
       lane_warm: {},
@@ -225,7 +225,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1525 — shows the heavy-output threshold, saves a new one and refuses 0 or too many', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, heavy_output_kb: 512 });
     render(<WorkersSection t={t} />);
@@ -249,7 +249,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-2129 — shows the validation ceiling, saves a new one and refuses values outside 60-14400', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, validation_max_timeout_secs: 5400 });
     render(<WorkersSection t={t} />);
@@ -274,7 +274,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1748 — lists the managed worktree folders, refuses relative or root paths, saves one per line', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: ['/srv/lanes'] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: ['/srv/lanes'] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, managed_worktree_roots: ['/srv/lanes', '/Users/me/wt'] });
     render(<WorkersSection t={t} />);
@@ -298,7 +298,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1718 — shows the per-command cap next to the generation limit, saves new limits and refuses a default above the maximum', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, bash_max_timeout_min: 90 });
     getServerMock.mockResolvedValue({ agent_global_timeout_min: 120 });
@@ -377,7 +377,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-2117 — edits the rate-limit wait, refuses a value outside 0-60 and keeps a saved value on any other save', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, rate_limit_wait_max_min: 0 });
     render(<WorkersSection t={t} />);
@@ -402,8 +402,27 @@ describe('WorkersSection (KT-1345)', () => {
       .toHaveTextContent('config.workers.rateLimitWaitCurrent(0)'));
   });
 
+  it('KT-2569 — sets how often the CI of linked pull requests is read, and 0 turns it off', async () => {
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 10, os_junk_patterns: [], managed_worktree_roots: [] };
+    getMock.mockResolvedValue(saved);
+    saveMock.mockResolvedValue({ ...saved, pull_request_ci_poll_min: 0 });
+    render(<WorkersSection t={t} />);
+    const period = await screen.findByTestId('workers-ci-poll-input');
+    await waitFor(() => expect(period).toHaveValue(10));
+    for (const bad of ['61', '-1', '1.5', '']) {
+      fireEvent.change(period, { target: { value: bad } });
+      expect(screen.getByTestId('workers-ci-poll-invalid')).toHaveTextContent('config.workers.ciPollInvalid(0,60)');
+      expect(screen.getByTestId('workers-save')).toBeDisabled();
+    }
+    fireEvent.change(period, { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('workers-save'));
+    await waitFor(() => expect(saveMock).toHaveBeenCalledWith(expect.objectContaining({ pull_request_ci_poll_min: 0 })));
+    await waitFor(() => expect(screen.getByTestId('workers-ci-poll-current'))
+      .toHaveTextContent('config.workers.ciPollCurrent(0)'));
+  });
+
   it('KT-1750 — edits the OS junk list, refuses what git would read as something else, and resets it', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [], lane_warm: {} };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [], lane_warm: {} };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, os_junk_patterns: ['.DS_Store', '*.swp'] });
     render(<WorkersSection t={t} />);
@@ -427,7 +446,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1750 — an empty OS junk field saves an empty list (no pattern)', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store'], managed_worktree_roots: [], lane_warm: {} };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3, os_junk_patterns: ['.DS_Store'], managed_worktree_roots: [], lane_warm: {} };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, os_junk_patterns: [] });
     render(<WorkersSection t={t} />);
@@ -440,7 +459,7 @@ describe('WorkersSection (KT-1345)', () => {
 
   const withCommit = (commit?: Record<string, unknown>) => ({
     default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true,
-    heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20,
+    heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3,
     os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
     managed_worktree_roots: [],
     lane_warm: {},
@@ -497,7 +516,7 @@ describe('WorkersSection (KT-1345)', () => {
 });
 
 describe('WorkersSection lane warm-up (KT-1742)', () => {
-  const base = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+  const base = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, pull_request_ci_poll_min: 3, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
 
   it('shows what is saved and starts on the detected defaults', async () => {
     getMock.mockResolvedValue({ ...base, lane_warm: { seed_alignment: false, first_build_command: 'npm ci', first_build_timeout_min: 90 } });

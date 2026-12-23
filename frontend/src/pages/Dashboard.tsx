@@ -33,7 +33,8 @@ import { TourHelpButton } from '../components/tour/TourHelpButton';
 import { Button } from '../components/ui/Button';
 import { fetchSttModelId } from '../lib/stt-models';
 import { readActiveDiscussionId, writeActiveDiscussionId } from '../lib/dashboard-navigation';
-import { DEFAULT_PAGE, PAGE_PATHS, isLandingPath, pathToPage, settingsSectionOf, type DashboardPage } from '../lib/routes';
+import { pushNotice } from '../lib/notifications';
+import { DEFAULT_PAGE, PAGE_PATHS, discussionPath, isLandingPath, pathToPage, settingsSectionOf, type DashboardPage } from '../lib/routes';
 import type { DashboardOutletContext, DiscussionPrefill } from '../lib/dashboardContext';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { PRELOADED_ROUTES } from '../routes/lazyRoutes';
@@ -293,6 +294,17 @@ export function Dashboard({ onReset }: DashboardProps) {
   // Adds a second loopback socket while a child page holds its own —
   // accepted until WS is centralized behind a single provider.
   useWebSocket((msg) => {
+    if (msg.type === 'pull_request_ci_changed') {
+      pushNotice('pull-request-ci', {
+        id: `${msg.discussion_id}:${msg.repository}#${msg.number}`,
+        kind: 'pull_request_ci',
+        args: [msg.ci, `${msg.repository}#${msg.number}`],
+        link: discussionPath(msg.discussion_id),
+        category: 'discussions',
+        dismiss: () => {},
+      });
+      return;
+    }
     if (msg.type !== 'audit_finished') return;
     const projName = projects.find(pr => pr.id === msg.project_id)?.name ?? msg.project_id.slice(0, 8);
     if (msg.status === 'complete') {

@@ -662,6 +662,9 @@ token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worke
 [worker review rounds](../worker-review-rounds.md).
 `[src: file: backend/src/api/orchestration.rs:26482-26487#extend_execution_review_rounds]`
 
+A room that links its pull request in its plan is told by Kronn when the CI ends: do not poll GitHub for it
+([pull request CI notices](../pull-request-ci-notices.md)).
+
 The worker brief of a worker with a shell says who runs which gates: the worker
 runs the TARGETED tests, the long validations the principal persisted are played
 by Kronn at integration, and the worker commits and delivers in the same turn

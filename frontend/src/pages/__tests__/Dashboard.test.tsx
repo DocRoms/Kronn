@@ -449,6 +449,19 @@ describe('Dashboard — audit_finished toast (0.9.0)', () => {
     expect(await screen.findByText(/Audit terminé —/)).toBeTruthy();
   });
 
+  it('KT-2569 — the CI result of a linked pull request reaches the bell, the newest one only', async () => {
+    const { getNotifications } = await import('../../lib/notifications');
+    await wrap(<Dashboard onReset={vi.fn()} />);
+    const news = (ci: string) => fireWs({
+      type: 'pull_request_ci_changed', discussion_id: 'd1', repository: 'docroms/kronn', number: 12, ci,
+    });
+    await news('red');
+    await news('green');
+    const found = getNotifications().notices.filter(notice => notice.kind === 'pull_request_ci');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ args: ['green', 'docroms/kronn#12'], link: '/discussions/d1', seen: false });
+  });
+
   it('interrupted with no warned step → warning toast falls back to position, never "?"', async () => {
     await wrap(<Dashboard onReset={vi.fn()} />);
     await fireWs({

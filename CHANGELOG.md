@@ -90,6 +90,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Workers see the files in conflict with the target branch before the review, and
   can resolve them without spending a review round. Reviewers see when the target
   has moved into conflict since the delivery (KT-1702).
+- Rooms: a discussion is told once when the CI of a pull request linked in its plan
+  turns green or fails, with the failing job and step. How often Kronn asks GitHub is
+  set in Settings > Workers (KT-2569).
 
 ### Changed
 

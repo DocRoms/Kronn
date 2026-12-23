@@ -166,6 +166,11 @@ pub struct WorkersConfig {
     /// minutes away is waited out on the worker's own agent. `0`: never wait.
     #[serde(default = "default_workers_rate_limit_wait_max_min")]
     pub rate_limit_wait_max_min: u32,
+    /// KT-2569 — how often, in minutes, Kronn asks GitHub for the CI result of
+    /// the open pull requests a room's plan links; the room is told when it
+    /// changes. `0`: never ask.
+    #[serde(default = "default_workers_pull_request_ci_poll_min")]
+    pub pull_request_ci_poll_min: u32,
     /// KT-1750 — file names an operating system or a file manager drops in any
     /// folder (`.DS_Store`, `Thumbs.db`, …): they never count as a worker's
     /// changes, so they block neither a delivery nor the cleanup of a checkout,
@@ -210,6 +215,7 @@ impl Default for WorkersConfig {
             bash_default_timeout_min: DEFAULT_BASH_DEFAULT_TIMEOUT_MIN,
             bash_max_timeout_min: DEFAULT_BASH_MAX_TIMEOUT_MIN,
             rate_limit_wait_max_min: DEFAULT_RATE_LIMIT_WAIT_MAX_MIN,
+            pull_request_ci_poll_min: DEFAULT_PULL_REQUEST_CI_POLL_MIN,
             os_junk_patterns: default_workers_os_junk_patterns(),
             managed_worktree_roots: Vec::new(),
             commit: super::ProjectCommitSettings::default(),
@@ -333,6 +339,10 @@ fn default_workers_rate_limit_wait_max_min() -> u32 {
     DEFAULT_RATE_LIMIT_WAIT_MAX_MIN
 }
 
+fn default_workers_pull_request_ci_poll_min() -> u32 {
+    DEFAULT_PULL_REQUEST_CI_POLL_MIN
+}
+
 fn default_workers_validation_max_timeout_secs() -> u32 {
     DEFAULT_VALIDATION_MAX_TIMEOUT_SECS
 }
@@ -375,6 +385,13 @@ impl WorkersConfig {
             .clamp(1, MAX_BASH_TIMEOUT_MIN_LIMIT);
         let default = self.bash_default_timeout_min.clamp(1, max);
         (u64::from(default) * 60_000, u64::from(max) * 60_000)
+    }
+
+    /// The minutes between two reads of the linked pull requests' CI, inside the
+    /// form's bound whatever a hand-edited `config.toml` holds. `0`: off.
+    pub fn effective_pull_request_ci_poll_min(&self) -> u32 {
+        self.pull_request_ci_poll_min
+            .min(MAX_PULL_REQUEST_CI_POLL_MIN)
     }
 
     /// The rate-limit wait limit in minutes, whatever a hand-edited
@@ -442,6 +459,11 @@ impl WorkersConfig {
         if self.rate_limit_wait_max_min > MAX_RATE_LIMIT_WAIT_MIN_LIMIT {
             return Err(format!(
                 "rate_limit_wait_max_min must be between 0 and {MAX_RATE_LIMIT_WAIT_MIN_LIMIT}"
+            ));
+        }
+        if self.pull_request_ci_poll_min > MAX_PULL_REQUEST_CI_POLL_MIN {
+            return Err(format!(
+                "pull_request_ci_poll_min must be between 0 and {MAX_PULL_REQUEST_CI_POLL_MIN}"
             ));
         }
         if !(1..=MAX_CONCURRENT_TASK_WORKERS_LIMIT).contains(&self.max_concurrent_task_workers) {
@@ -930,6 +952,10 @@ pub const MAX_BASH_TIMEOUT_MIN_LIMIT: u32 = 240;
 pub const DEFAULT_RATE_LIMIT_WAIT_MAX_MIN: u32 = 15;
 /// Longest such wait accepted: past an hour the fallback chain is the faster way.
 pub const MAX_RATE_LIMIT_WAIT_MIN_LIMIT: u32 = 60;
+/// KT-2569 — default minutes between two reads of a linked pull request's CI.
+pub const DEFAULT_PULL_REQUEST_CI_POLL_MIN: u32 = 3;
+/// Longest such period accepted.
+pub const MAX_PULL_REQUEST_CI_POLL_MIN: u32 = 60;
 /// Default cap on local task workers running at once (KT-1632). Builds, not
 /// agent processes, are what loads the machine: two lanes is what it carries.
 pub const DEFAULT_MAX_CONCURRENT_TASK_WORKERS: u32 = 2;

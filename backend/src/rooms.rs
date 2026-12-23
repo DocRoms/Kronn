@@ -19,11 +19,15 @@
 )]
 
 pub use kronn_l2::{
-    acp, core, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
+    acp, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
 };
 pub mod agents {
     pub use kronn_l2::agents::*;
     pub mod room_reach;
+}
+pub mod core {
+    pub use kronn_l2::core::*;
+    pub mod pull_request_ci;
 }
 pub mod api {
     pub use kronn_l2::api::*;

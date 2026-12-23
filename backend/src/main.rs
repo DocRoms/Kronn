@@ -578,6 +578,7 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
     }
     kronn::api::orchestration::start_resilience_watchdog(state.clone());
     kronn::api::orchestration::start_merge_sweep(state.clone());
+    kronn::core::pull_request_ci::start(state.clone());
     // KT-2225 — after the boot reconcile: every in-flight row it left is driven.
     kronn::api::orchestration::start_undriven_integration_sweep(state.clone());
 

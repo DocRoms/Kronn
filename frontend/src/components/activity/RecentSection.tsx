@@ -125,7 +125,8 @@ function NoticeRow({ entry, unread, onLinkFollowed }: { entry: NoticeEntry; unre
   let body: string;
   let linkText: string | null = null;
   const building = entry.kind === 'native_build' && (first === 'building' || first === 'restarting');
-  const ready = entry.kind === 'native_build' && first === 'ready';
+  const ready = (entry.kind === 'native_build' && first === 'ready')
+    || (entry.kind === 'pull_request_ci' && first === 'green');
   switch (entry.kind) {
     case 'native_build':
       title = t(`notif.build.${first}.title`);
@@ -149,6 +150,11 @@ function NoticeRow({ entry, unread, onLinkFollowed }: { entry: NoticeEntry; unre
     case 'credentials_unavailable':
       body = t('keyLocked.credentialsUnavailable', first);
       break;
+    case 'pull_request_ci':
+      title = t(`notif.pullRequestCi.${first}`);
+      body = second;
+      linkText = t('notif.pullRequestCi.open');
+      break;
     case 'update_available':
       body = t('app.updateAvailable', first, second);
       linkText = t('app.updateOpenRelease');
@@ -161,7 +167,7 @@ function NoticeRow({ entry, unread, onLinkFollowed }: { entry: NoticeEntry; unre
       className="notif-row"
       data-testid="notif-notice"
       data-kind={entry.kind}
-      data-build={building ? 'active' : ready ? 'ready' : undefined}
+      data-build={building ? 'active' : ready && entry.kind === 'native_build' ? 'ready' : undefined}
       data-category={entry.category}
       data-unread={unread || undefined}
       // The banners these replace were alerts: what stops work is still announced.
