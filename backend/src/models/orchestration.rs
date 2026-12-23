@@ -912,26 +912,29 @@ pub enum TaskWorkerScope {
 
 impl TaskWorkerScope {
     pub fn validate(&self) -> Result<(), String> {
+        let path = match self {
+            Self::PrelocalizedEdit { path, .. } | Self::PrelocalizedInsertAfter { path, .. } => {
+                path
+            }
+        }
+        .trim();
+        if path.is_empty() {
+            return Err("worker_scope.path must be non-empty".into());
+        }
+        // A scope can be prepared on a different host from the worker.
+        let drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+        if drive
+            || path.starts_with(['/', '\\'])
+            || path.split(['/', '\\']).any(|part| part == "..")
+        {
+            return Err("worker_scope.path must stay relative to the managed worktree".into());
+        }
         match self {
             Self::PrelocalizedEdit {
-                path,
                 start_line,
                 end_line,
+                ..
             } => {
-                let trimmed = path.trim();
-                if trimmed.is_empty() {
-                    return Err("worker_scope.path must be non-empty".into());
-                }
-                let candidate = std::path::Path::new(trimmed);
-                if candidate.is_absolute()
-                    || candidate
-                        .components()
-                        .any(|component| matches!(component, std::path::Component::ParentDir))
-                {
-                    return Err(
-                        "worker_scope.path must stay relative to the managed worktree".into(),
-                    );
-                }
                 if *start_line == 0 || *end_line == 0 || start_line > end_line {
                     return Err(
                         "worker_scope line range must be positive, inclusive and ordered".into(),
@@ -944,21 +947,7 @@ impl TaskWorkerScope {
                 }
                 Ok(())
             }
-            Self::PrelocalizedInsertAfter { path, anchor_line } => {
-                let trimmed = path.trim();
-                if trimmed.is_empty() {
-                    return Err("worker_scope.path must be non-empty".into());
-                }
-                let candidate = std::path::Path::new(trimmed);
-                if candidate.is_absolute()
-                    || candidate
-                        .components()
-                        .any(|component| matches!(component, std::path::Component::ParentDir))
-                {
-                    return Err(
-                        "worker_scope.path must stay relative to the managed worktree".into(),
-                    );
-                }
+            Self::PrelocalizedInsertAfter { anchor_line, .. } => {
                 if *anchor_line == 0 {
                     return Err("worker_scope anchor_line must be positive".into());
                 }
@@ -2393,6 +2382,43 @@ mod tests {
             super::OrchestrationResiliencePolicy::default().cancellation_cleanup_policy,
             super::CancellationCleanupPolicy::RemoveIfClean,
         );
+    }
+
+    #[test]
+    fn both_worker_scopes_require_worktree_relative_paths_on_every_host() {
+        let scopes = |path: &str| {
+            [
+                TaskWorkerScope::PrelocalizedEdit {
+                    path: path.into(),
+                    start_line: 1,
+                    end_line: 1,
+                },
+                TaskWorkerScope::PrelocalizedInsertAfter {
+                    path: path.into(),
+                    anchor_line: 1,
+                },
+            ]
+        };
+        for path in [
+            r"\x",
+            "/x",
+            "C:x",
+            r"C:\x",
+            "c:/x",
+            r"\\server\x",
+            "..",
+            r"src\..\x",
+            "src/../x",
+        ] {
+            for scope in scopes(path) {
+                assert!(scope.validate().is_err(), "{scope:?} must be refused");
+            }
+        }
+        for path in ["src/lib.rs", r"src\lib.rs", "./docs/file..md"] {
+            for scope in scopes(path) {
+                assert!(scope.validate().is_ok(), "{scope:?} must be accepted");
+            }
+        }
     }
 
     #[test]
