@@ -1,0 +1,55 @@
+[package]
+name = "kronn-workflow-steps"
+description = "Kronn backend, feature crate: the steps of a workflow run, their workspace and the shadow runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_workflow_steps"
+path = "../../src/workflow_steps.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "dep:serial_test", "kronn-l1/test-support", "kronn-portability/test-support", "kronn-pinned-config/test-support"]
+
+[dependencies]
+serial_test = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+kronn-l1 = { path = "../l1", default-features = false }
+kronn-portability = { path = "../portability", default-features = false }
+kronn-pinned-config = { path = "../pinned-config", default-features = false }
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+open = { workspace = true }
+which = { workspace = true }
+libc = { workspace = true }
+futures = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+reqwest = { workspace = true }
+uuid = { workspace = true }
+regex-lite = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+ts-rs = { workspace = true }
+unicode-normalization = { workspace = true }
+
+[dev-dependencies]
+kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+kronn-portability = { path = "../portability", default-features = false, features = ["test-support"] }
+kronn-pinned-config = { path = "../pinned-config", default-features = false, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+futures = { workspace = true }
+wiremock = { workspace = true }

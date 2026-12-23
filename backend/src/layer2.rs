@@ -28,6 +28,7 @@ pub mod api {
     pub use kronn_federation::api::{contacts, federation, ws};
     pub use kronn_l1::api::*;
     pub use kronn_lanes::api::agent_workspace_tools;
+    pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
     pub mod activity;
     pub mod agent_api;
     pub mod agent_jobs;
@@ -37,7 +38,6 @@ pub mod api {
     pub mod disc_git;
     pub mod disk;
     pub mod export_file;
-    pub mod live_pages;
     pub mod mcp_remote;
     pub mod media;
     pub mod media_reference_settings;
@@ -50,7 +50,6 @@ pub mod api {
     pub mod quick_execs;
     pub mod quick_prompts;
     pub mod shared_runs;
-    pub mod step_artifacts;
     pub mod worker_time_limit;
     pub mod workflows;
 }
@@ -69,15 +68,14 @@ pub mod core {
         skill_bundle,
     };
     pub use kronn_task_journal::core::orchestration_messages;
+    pub use kronn_workflow_steps::core::{
+        approved_scripts, argv_roles, inline_code, quick_exec_rules,
+    };
     pub mod agent_fallback;
-    pub mod approved_scripts;
-    pub mod argv_roles;
     pub mod backup_files;
     pub mod connection_fallback;
     pub mod db_reclaim;
     pub mod endpoint_reachability;
-    pub mod inline_code;
-    pub mod quick_exec_rules;
     pub mod run_notify;
     pub mod run_retention;
     pub mod upstream_mirror;
@@ -91,11 +89,10 @@ pub mod db {
         cli_worker_bindings, discussion_ceiling_requests, discussion_scope, orchestration,
         worker_offers, worker_processes,
     };
+    pub use kronn_workflow_steps::db::{step_shadow_merges, step_shadows};
     pub mod agent_jobs;
     pub mod compare;
     pub mod run_retention;
-    pub mod step_shadow_merges;
-    pub mod step_shadows;
 }
 pub use kronn_l1::debug_without_secrets;
 pub use kronn_l1::delivery;
