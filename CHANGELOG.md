@@ -283,6 +283,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Windows: opening a worktree of a discussion, finding a project from one of its
   worktrees, starting an MCP program found on `PATH`, sharing dependency folders with a
   worker and naming files to an agent now work with Windows paths (KT-2643).
+- Agents: on Windows, stopping a Claude Code or Codex turn also stops the programs it
+  started, and the turn ends at once. On every system, output left unread when a turn is
+  cancelled is dropped (KT-2647).
 
 ### Internal
 

@@ -765,7 +765,7 @@ impl AcpTransport for CodexAcpAdapter {
         let mut session_watch = None;
         self.session_followed.store(false, Ordering::Relaxed);
         loop {
-            let line = lines.next_line().await;
+            let line = cancel.next_line(&mut lines).await;
             if let Ok(Some(line)) = &line {
                 if let Some(report) = crate::core::network_outage::codex_transport_failure(line) {
                     let _ = events
@@ -1419,7 +1419,7 @@ exec sleep 30"#,
             .await
             .expect("cancel must stop the owned child")
             .unwrap();
-        assert!(result.is_err(), "a killed turn must not report success");
+        assert!(matches!(result, Err(AcpError::Transport(error)) if error.contains("cancelled")));
     }
 
     #[tokio::test]

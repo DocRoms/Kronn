@@ -509,7 +509,7 @@ impl AcpTransport for ClaudeAcpAdapter {
                 .map(|config| crate::agents::tool_trace::ClaudeTraceReader::with_plugins(&config))
                 .unwrap_or_default();
         loop {
-            match lines.next_line().await {
+            match cancel.next_line(&mut lines).await {
                 Ok(Some(line)) => {
                     if self.launch.chrome {
                         match chrome_connected_in_init(&line) {
@@ -1414,7 +1414,7 @@ exec sleep 30"#,
             .await
             .expect("cancel must stop the owned child")
             .unwrap();
-        assert!(result.is_err(), "a killed turn must not report success");
+        assert!(matches!(result, Err(AcpError::Transport(error)) if error.contains("cancelled")));
     }
 
     #[test]
