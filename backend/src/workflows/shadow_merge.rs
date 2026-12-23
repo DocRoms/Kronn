@@ -764,6 +764,11 @@ fn run_worktrees(
         let Some(printed) = value.as_str().map(str::trim) else {
             continue;
         };
+        // A cut output may stop inside a path: it names nothing.
+        let truncated = ctx.resolve_value(&format!("steps.{}.data.stdout_truncated", step.name));
+        if truncated != Some(serde_json::Value::Bool(false)) {
+            continue;
+        }
         if printed.contains('\n') || !Path::new(printed).is_absolute() {
             continue;
         }
@@ -1587,6 +1592,29 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(past.contains("(1 lines)"), "{past}");
+    }
+
+    /// KT-2596: whatever the cut output looks like, even a whole valid path.
+    #[test]
+    fn a_truncated_exec_output_names_no_worktree() {
+        let repo = repo();
+        let whole = exec_output(&repo.named.display().to_string());
+        let complete = r#""stdout_truncated":false"#;
+        assert!(whole.contains(complete));
+        for (case, output, roots) in [
+            ("complete", whole.clone(), 2),
+            (
+                "truncated",
+                whole.replace(complete, r#""stdout_truncated":true"#),
+                1,
+            ),
+            ("not said", whole.replace(complete, r#""other":false"#), 1),
+        ] {
+            let mut ctx = TemplateContext::new();
+            ctx.set_step_output("setup", &output);
+            let found = repo.roots(&[step("setup", "Exec")], &ctx);
+            assert_eq!(found.len(), roots, "{case}: {found:?}");
+        }
     }
 
     #[test]

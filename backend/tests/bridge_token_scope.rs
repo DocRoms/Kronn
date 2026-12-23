@@ -7229,6 +7229,14 @@ async fn the_projects_a_grant_would_leave_closed_are_read_by_the_human_only() {
         );
     }
     let guard = bridge_for("room-a");
-    let (status, _) = call(&app, "GET", path, Some(guard.value()), None).await;
-    assert_eq!(status, 403);
+    for query in [
+        "",
+        "?project_id=p1&access=read",
+        "?project_id=p2&access=read",
+        "?project_id=p2&access=code",
+    ] {
+        let path = format!("{path}{query}");
+        let (status, body) = call(&app, "GET", &path, Some(guard.value()), None).await;
+        assert_eq!(status, 403, "{query}: {body}");
+    }
 }

@@ -249,6 +249,9 @@ Release notes for 0.9.3 and earlier are available in the
   A failed workflow attempt keeps the tokens and cost of its finished turns, and a
   call that failed before using anything is no longer a missing cost. When a
   provider returns no cost, Kronn says so instead of guessing one (KT-1215).
+- Agents: Claude Code's shell starts in a deep worktree even when
+  `/tmp/kronn-<uid>` cannot be used. A private folder replaces it, and the log
+  says which one to remove (KT-2596).
 
 ### Internal
 

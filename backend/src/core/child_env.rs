@@ -994,7 +994,7 @@ pub fn agent_tmpdir(work_dir: &Path, sandbox_sockets: bool) -> std::path::PathBu
     let beside = work_dir.join(".kronn/tmp");
     #[cfg(unix)]
     if sandbox_sockets && beside.as_os_str().len() > AGENT_TMPDIR_MAX_BYTES {
-        match short_agent_tmpdir(Path::new(SHORT_TMP_BASE), work_dir) {
+        match short_agent_tmpdir(Path::new(SHORT_TMP_BASE), work_dir, &FALLBACK_TMP) {
             Ok(short) => return short,
             Err(error) => tracing::warn!(
                 "no short temporary directory for the agent in {}: {error}; its sandbox \
@@ -1011,41 +1011,87 @@ pub fn agent_tmpdir(work_dir: &Path, sandbox_sockets: bool) -> std::path::PathBu
     beside
 }
 
+/// The folder made when `/tmp/kronn-<uid>` is refused, kept for this process.
+#[cfg(unix)]
+static FALLBACK_TMP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// `<base>/kronn-<uid>/<fingerprint of work_dir>`: the user's own folder
 /// (0700) keeps other users out, one folder per work directory keeps agents
-/// apart as `.kronn/tmp` did.
+/// apart as `.kronn/tmp` did. Anyone can create that name first in `/tmp`: when
+/// it is not the user's own private folder, one with a random name replaces it.
 #[cfg(unix)]
-fn short_agent_tmpdir(base: &Path, work_dir: &Path) -> std::io::Result<std::path::PathBuf> {
+fn short_agent_tmpdir(
+    base: &Path,
+    work_dir: &Path,
+    fallback: &std::sync::Mutex<Option<String>>,
+) -> std::io::Result<std::path::PathBuf> {
     use sha2::{Digest, Sha256};
-    use std::os::unix::fs::MetadataExt;
     // As it resolves: a sandbox matches the real path (`/tmp` is a link on macOS).
     let base = base.canonicalize()?;
     // SAFETY: geteuid has no precondition and cannot fail.
     let uid = unsafe { libc::geteuid() };
-    let user = format!("kronn-{uid}");
     let digest = Sha256::digest(work_dir.as_os_str().as_encoded_bytes());
     let name: String = digest[..8]
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let dir = base.join(&user).join(&name);
+    let user = format!("kronn-{uid}");
+    let refused = match private_tmp_child(&base, &user, &name, uid) {
+        Ok(dir) => return Ok(dir),
+        Err(error) => error,
+    };
+    let mut kept = fallback
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(made) = kept.as_deref() {
+        if let Ok(dir) = private_tmp_child(&base, made, &name, uid) {
+            return Ok(dir);
+        }
+    }
+    tracing::warn!(
+        "{} cannot hold the agents' temporary files ({refused}); a private folder replaces it \
+         until Kronn restarts. Remove it, or ask its owner to",
+        base.join(&user).display()
+    );
+    let made = format!("kronn-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    crate::core::rooted_fd::Dir::open_under(&base, &[], false)?
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
+        .create_new_child(&made)?;
+    let dir = private_tmp_child(&base, &made, &name, uid)?;
+    *kept = Some(made);
+    Ok(dir)
+}
+
+/// `<base>/<folder>/<name>`, created. Owner and mode are read on the opened
+/// folders themselves: their names could change between a check and its use.
+#[cfg(unix)]
+fn private_tmp_child(
+    base: &Path,
+    folder: &str,
+    name: &str,
+    uid: u32,
+) -> std::io::Result<std::path::PathBuf> {
+    let dir = base.join(folder).join(name);
     if dir.as_os_str().len() > AGENT_TMPDIR_MAX_BYTES {
         return Err(std::io::Error::other(format!(
             "{} is too long",
             dir.display()
         )));
     }
-    let mine = crate::core::rooted_fd::Dir::open_under(&base, &[user.as_str()], true)?
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-    // Created by someone else, or opened to them: not a private folder.
-    let meta = std::fs::symlink_metadata(base.join(&user))?;
-    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-        return Err(std::io::Error::other(format!(
+    let private = |opened: &crate::core::rooted_fd::Dir, shown: &Path| {
+        let stat = opened.stat_self()?;
+        if stat.owner == uid && stat.mode & 0o077 == 0 {
+            return Ok(());
+        }
+        Err(std::io::Error::other(format!(
             "{} is not a folder only this user can open",
-            base.join(&user).display()
-        )));
-    }
-    mine.create_child(&name)?;
+            shown.display()
+        )))
+    };
+    let parent = crate::core::rooted_fd::Dir::open_under(base, &[folder], true)?
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    private(&parent, &base.join(folder))?;
+    private(&parent.create_child(name)?, &dir)?;
     Ok(dir)
 }
 
@@ -1413,43 +1459,77 @@ mod agent_tmpdir_tests {
     #[test]
     fn each_work_dir_has_a_short_tmpdir_of_its_own() {
         let base = short_base();
-        let first = short_agent_tmpdir(base.path(), Path::new("/repo/.kronn/worktrees/a")).unwrap();
-        let second =
-            short_agent_tmpdir(base.path(), Path::new("/repo/.kronn/worktrees/b")).unwrap();
+        let kept = std::sync::Mutex::new(None);
+        let short = |work: &str| short_agent_tmpdir(base.path(), Path::new(work), &kept).unwrap();
+        let first = short("/repo/.kronn/worktrees/a");
+        let second = short("/repo/.kronn/worktrees/b");
         assert_ne!(first, second);
         assert_eq!(first.parent(), second.parent());
-        assert_eq!(
-            short_agent_tmpdir(base.path(), Path::new("/repo/.kronn/worktrees/a")).unwrap(),
-            first
-        );
+        assert_eq!(short("/repo/.kronn/worktrees/a"), first);
+        assert_eq!(*kept.lock().unwrap(), None);
     }
 
     // The folder lies in a temp root every user writes: one that another
-    // user made, opened to others, or a link planted there is never used.
+    // user made, opened to others, or a link planted there is never used. The
+    // agent still gets a private folder its sockets fit in (KT-2596).
     #[test]
-    fn a_tmpdir_folder_others_can_open_or_a_link_is_refused() {
+    fn a_refused_tmpdir_folder_is_replaced_by_a_private_one() {
         let base = short_base();
         let real = base.path().canonicalize().unwrap();
-        let user = real.join(format!("kronn-{}", unsafe { libc::geteuid() }));
+        let uid = unsafe { libc::geteuid() };
+        let user = real.join(format!("kronn-{uid}"));
         let work = Path::new("/repo/.kronn/worktrees/a");
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        let kept = std::sync::Mutex::new(None);
+        let replaced = |case: &str| {
+            let dir = short_agent_tmpdir(base.path(), work, &kept).unwrap();
+            let parent = dir.parent().unwrap();
+            assert_ne!(parent, user, "{case}");
+            assert_eq!(parent.parent(), Some(real.as_path()), "{case}");
+            for folder in [parent, &dir] {
+                let meta = std::fs::symlink_metadata(folder).unwrap();
+                assert!(meta.is_dir(), "{case}");
+                assert_eq!((meta.uid(), meta.mode() & 0o777), (uid, 0o700), "{case}");
+            }
+            assert!(dir.as_os_str().len() <= AGENT_TMPDIR_MAX_BYTES, "{case}");
+            dir
+        };
 
         std::fs::create_dir(&user).unwrap();
-        std::fs::set_permissions(&user, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(short_agent_tmpdir(base.path(), work).is_err());
+        std::fs::set_permissions(&user, mode(0o755)).unwrap();
+        let first = replaced("open to others");
+        assert_eq!(std::fs::read_dir(&user).unwrap().count(), 0);
+        assert_eq!(replaced("asked again"), first, "one folder per process");
+        // Swept from the temp root while Kronn runs.
+        std::fs::remove_dir_all(first.parent().unwrap()).unwrap();
         std::fs::remove_dir(&user).unwrap();
 
         let elsewhere = real.join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
-        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&elsewhere, mode(0o700)).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &user).unwrap();
-        assert!(short_agent_tmpdir(base.path(), work).is_err());
+        replaced("a link");
         std::fs::remove_file(&user).unwrap();
 
         // The work directory's own folder, swapped for a link.
-        let dir = short_agent_tmpdir(base.path(), work).unwrap();
+        let dir = short_agent_tmpdir(base.path(), work, &kept).unwrap();
+        assert_eq!(dir.parent(), Some(user.as_path()));
         std::fs::remove_dir(&dir).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
-        assert!(short_agent_tmpdir(base.path(), work).is_err());
+        replaced("a link inside");
         assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+
+    // Private to its owner, but that owner is someone else.
+    #[test]
+    fn a_tmpdir_folder_of_another_user_is_refused() {
+        let base = short_base();
+        let real = base.path().canonicalize().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        assert!(private_tmp_child(&real, "kronn-x", "a", uid).is_ok());
+        std::fs::remove_dir(real.join("kronn-x/a")).unwrap();
+        let refused = private_tmp_child(&real, "kronn-x", "a", uid + 1).unwrap_err();
+        assert!(refused.to_string().contains("only this user"), "{refused}");
+        assert!(!real.join("kronn-x/a").exists());
     }
 }
