@@ -161,7 +161,7 @@ debug information, disable incremental compilation, and explicitly retain
 debug assertions and overflow checks. A developer needing full debug info may
 use Cargo's explicit command-line override, for example
 `cargo build --config 'profile.dev.debug=true'`; this is a local choice and is
-not a global Cargo setting. [src: file: backend/Cargo.toml:284-295#profile.dev]
+not a global Cargo setting. [src: file: backend/Cargo.toml:296-307#profile.dev]
 [src: file: desktop/src-tauri/Cargo.toml:52-58#profile.dev]
 
 Qualification validation resolves a Cargo validation's effective target through
@@ -175,9 +175,9 @@ refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
 [src: file: backend/src/api/orchestration.rs:11573-11630#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:11632-11728#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:11402-11419#run_one_validation_with]
-[src: file: backend/src/api/orchestration.rs:11897-11959#run_one_validation_checked_with_runner]
+[src: file: backend/src/api/orchestration.rs:11595-11691#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:11365-11382#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:11837-11899#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -516,7 +516,7 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_lane_warm.rs:2690-2702#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:649#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:445-499#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:17316-17369#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:17235-17288#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -1094,9 +1094,9 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:16609-16614#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:17519-17522#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:9876#refusal_for]
+[src: file: backend/src/api/orchestration.rs:16528-16533#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:17438-17441#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:9919#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1315,13 +1315,13 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1252-1256#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1232-1241#exceeded]
-[src: file: backend/src/api/orchestration.rs:15748-15761#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:21836#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:25497#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:15684-15697#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:21689#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:25313#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2898-2998#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
-[src: file: backend/src/api/orchestration.rs:5212#WaitExceeded]
+[src: file: backend/src/api/orchestration.rs:5213#WaitExceeded]
 
 **A seed that fails or times out.** Its slot frees and the lanes queued behind
 it take a slot in turn. A lane at the tip finds the failure recorded for that
@@ -1396,10 +1396,10 @@ result carries the same `build` measure when cargo printed its phases.
 [src: file: backend/src/core/quick_exec.rs:1357-1369#run_build_measure]
 [src: file: backend/src/core/quick_exec.rs:1373-1423#build_measure]
 [src: file: backend/src/models/agent_jobs.rs:81-95#BuildMeasure]
-[src: file: backend/src/api/orchestration.rs:11292-11320#record_validation_result]
-[src: file: backend/src/db/orchestration.rs:10155-10178#lane_gate_wait_ms]
-[src: file: backend/src/api/orchestration.rs:20697-20738#execution_build_timing]
-[src: file: backend/src/api/orchestration.rs:25539-25572#build_timing_line]
+[src: file: backend/src/api/orchestration.rs:11255-11283#record_validation_result]
+[src: file: backend/src/db/orchestration.rs:10198-10221#lane_gate_wait_ms]
+[src: file: backend/src/api/orchestration.rs:20550-20591#execution_build_timing]
+[src: file: backend/src/api/orchestration.rs:25355-25388#build_timing_line]
 [src: file: backend/src/models/orchestration.rs:1718-1735#TaskExecutionBuildTiming]
 
 Tests: `kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output`,

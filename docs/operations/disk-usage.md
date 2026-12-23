@@ -209,7 +209,7 @@ Where the git Kronn runs predates 2.48, the sweep first turns a relative `gitdir
 into git's absolute path: such a git finds no worktree at a relative one to unlock or remove (KT-2449, see
 `docs/gotchas/worktree-gitdir-depth.md`).
 [src: file: backend/src/core/worktree.rs:3148-3156#sweep_kronn_registrations]
-[src: file: backend/src/workflows/workspace.rs:1197#recorded_checkouts]
+[src: file: backend/src/workflows/workspace.rs:1219#recorded_checkouts]
 
 ### Closed tasks (KT-1676)
 
@@ -241,7 +241,7 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
 [src: file: backend/src/api/orchestration.rs:7565-7603#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:22333-22344#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs:22186-22197#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -290,7 +290,7 @@ The removal of a stalled lane is recorded on its execution (`lane_target_reclaim
 [src: file: backend/src/api/disk.rs:239-296#lane_entry_state]
 [src: file: backend/src/api/disk.rs:326-354#ownerless_entry_state]
 [src: file: backend/src/db/orchestration.rs:554-597#stalled_execution_blocker]
-[src: file: backend/src/db/orchestration.rs:620-637#workspace_row_names_path]
+[src: file: backend/src/db/orchestration.rs:629-646#workspace_row_names_path]
 [src: file: backend/src/core/worktree.rs:514-561#remove_ownerless_worktree]
 
 ## The launch guard
@@ -305,7 +305,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    space is free) and posts a system message in the **principal room**.
 
 [src: file: backend/src/api/disk.rs:1337-1405#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:16308-16331#post_disk_pressure_alert]
+[src: file: backend/src/api/orchestration.rs:16227-16250#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.

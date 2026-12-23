@@ -43,7 +43,7 @@ The discussion SSE path resolves this scope from the durable
 executor. If that lookup fails, the run is refused before provider inference;
 Kronn must never silently broaden a worker to the principal catalogue.
 `[src: file: backend/src/api/discussions/streaming.rs:92-146#native_http_tools_for_discussion]`
-`[src: file: backend/src/db/orchestration.rs:1357-1374#get_execution_for_sub_discussion]`
+`[src: file: backend/src/db/orchestration.rs:1366-1383#get_execution_for_sub_discussion]`
 
 ## Recommended subtask loop
 
@@ -212,8 +212,8 @@ range. When anything outside the range changed, the range was deleted
 entirely, or it grew past 200 lines, the rework is refused with
 `stale range: …; relaunch with a new worker_scope`, naming the launch range
 and the observed change.
-`[src: file: backend/src/api/orchestration.rs:5481-5549#reanchor_worker_scope]`
-`[src: file: backend/src/api/orchestration.rs:5605-5662#reanchor_execution_scope]`
+`[src: file: backend/src/api/orchestration.rs:5482-5550#reanchor_worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:5606-5663#reanchor_execution_scope]`
 `task_exec_status` now exposes `usage.http` — cumulative HTTP traffic, context peak, and per-phase detail — without prompts or arguments.
 
 Native HTTP delivery — and delivery from a spawned host CLI worker that uses
@@ -964,8 +964,8 @@ without `completion`. [src: url: https://docs.ollama.com/capabilities/decision]
     `/v1/systemone` with the connection's bearer and the model, and branches the
     run; a 401 and a 403 are reported and never swapped, with the token absent from
     the output; a gone, foreign or credential-less connection makes no call.
-    [src: file: backend/src/workflows/decide_step.rs:1184#an_openrouter_connection_is_called_on_v1_systemone_with_its_bearer]
-    [src: file: backend/src/workflows/decide_step.rs:1245#a_refused_openrouter_token_is_reported_and_never_swapped]
+    [src: file: backend/src/workflows/decide_step.rs:1155#an_openrouter_connection_is_called_on_v1_systemone_with_its_bearer]
+    [src: file: backend/src/workflows/decide_step.rs:1216#a_refused_openrouter_token_is_reported_and_never_swapped]
 
 ## Bench snapshot (M5 Max 64 GB, Q4_K_M, informational)
 

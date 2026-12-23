@@ -36,17 +36,13 @@ pub mod api {
         worker_time_limit,
     };
     pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
-    pub mod activity;
-    pub mod agent_api;
+    pub use kronn_workflows::api::{
+        activity, agent_api, export_file, mcp_remote, quick_apis, quick_execs, quick_prompts,
+        workflows,
+    };
     pub mod assistant_conversations;
     pub mod contact_grants;
-    pub mod export_file;
-    pub mod mcp_remote;
     pub mod ollama;
-    pub mod quick_apis;
-    pub mod quick_execs;
-    pub mod quick_prompts;
-    pub mod workflows;
 }
 pub mod core {
     pub use kronn_audit::core::*;
@@ -70,7 +66,7 @@ pub mod core {
     pub use kronn_workflow_steps::core::{
         approved_scripts, argv_roles, inline_code, quick_exec_rules,
     };
-    pub mod run_notify;
+    pub use kronn_workflows::core::run_notify;
 }
 pub mod db {
     pub use kronn_agent_jobs::db::agent_jobs;
@@ -90,7 +86,7 @@ pub use kronn_l1::delivery;
 pub use kronn_l1::http_transport;
 pub use kronn_l1::models;
 pub use kronn_l1::state;
-pub mod workflows;
+pub use kronn_workflows::workflows;
 
 pub use crate::db::Database;
 pub use crate::models::AppConfig;

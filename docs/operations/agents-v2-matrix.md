@@ -100,7 +100,7 @@ and select the exact session. Direct native ACP lacks the worker permission
 scope and delivery context, including in Full Access.
 [src: file: backend/src/agents/runner.rs:4382-4400#task_worker_route_policy]
 [src: file: backend/src/db/agent_dispatch.rs:204-218#agent_type_from_db]
-[src: file: backend/src/db/orchestration_tests.rs:4706-4739#opencode_worker_launch_reload_and_replay_keep_one_native_execution]
+[src: file: backend/src/db/orchestration_tests.rs:4641-4674#opencode_worker_launch_reload_and_replay_keep_one_native_execution]
 
 ## Known asymmetries
 

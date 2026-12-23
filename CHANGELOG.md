@@ -317,6 +317,10 @@ Release notes for 0.9.3 and earlier are available in the
   documentation rules are now crates of their own, and the tests that need no server
   compile apart from it. The largest layer goes from 199,000 lines to 29,000, with no
   change in behaviour (KT-2135, KT-1926).
+- Backend: the workflow engine, the workflow steps, the execution of planned tasks, its
+  journal, the jobs an agent starts and the configuration a run keeps are now crates of
+  their own. Their former layer goes from 199,800 lines to 10,400, with no change in
+  behaviour (KT-2135, KT-1926).
 
 ## [0.15.4] - 2026-12-20
 

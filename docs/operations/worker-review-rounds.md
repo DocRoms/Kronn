@@ -8,7 +8,7 @@ way to set the limit, so every principal-driven lane was capped at the SQL defau
 
 A task execution gets `max_review_rounds` rounds of `request_changes`. `N` allows `N` re-offers and
 escalates on the `N+1`-th (`new_rounds > max_review_rounds`).
-`[src: file: backend/src/db/orchestration.rs:6260-6356#commit_review_checkpoint]`
+`[src: file: backend/src/db/orchestration.rs:6303-6399#commit_review_checkpoint]`
 
 - **Integer:** 1 to 1000. `0` is refused at every boundary.
   `[src: file: backend/src/models/setup.rs:972-993#parse_review_rounds_arg]`
@@ -43,7 +43,7 @@ check cannot run, the review shows it as unavailable. Integration still checks t
 A campaign's `token_budget` (`NULL` = none; single-task launches have none) is checked, against the tokens
 its executions' messages already consumed, before **every additional worker attempt**, not only when
 picking new tasks. `execution_token_budget_stop` is the one check;
-`[src: file: backend/src/db/orchestration.rs:2015-2021#execution_token_budget_stop]`
+`[src: file: backend/src/db/orchestration.rs:2024-2030#execution_token_budget_stop]`
 three places use it, whatever the round limit (including unlimited):
 
 - **`request_changes`:** inside the review checkpoint transaction. A spent budget parks the execution
@@ -76,7 +76,7 @@ defaults. `[src: file: backend/src/models/setup.rs:100-110#WorkersConfig]`
 |---|---|
 | Campaign dialog (`TaskLaunchDialog`) | pre-filled from the setting, editable per run, `unlimited` checkbox with the same warning; an existing campaign shows its own. While the setting is loading, or if reading it fails, the field stays empty and the dialog **omits** the limit (the server then applies the setting); it never substitutes a built-in figure, and a value the human typed is always sent |
 | `POST /api/orchestration/campaigns` | `max_review_rounds` omitted → the setting; an integer or `"unlimited"` otherwise; anything else is a 400 |
-| `task_exec_prepare` / `task_exec_launch` (MCP, native tool, REST) | optional `max_review_rounds` (integer or `"unlimited"`); omitted → the setting `[src: file: backend/src/api/orchestration.rs:4234-4259#provision_single_task_execution_with_options]` |
+| `task_exec_prepare` / `task_exec_launch` (MCP, native tool, REST) | optional `max_review_rounds` (integer or `"unlimited"`); omitted → the setting `[src: file: backend/src/api/orchestration.rs:4235-4260#provision_single_task_execution_with_options]` |
 | `DelegateSubtasks` workflow step | its own `max_review_rounds` (1-10) when set, else the setting `[src: file: backend/src/workflows/delegate_subtasks_step.rs:621]` |
 
 The value is read **at launch** and copied onto the run and the execution: changing the setting never
@@ -120,7 +120,7 @@ The browser's « Extend rounds » button on the execution card calls
   `request_changes` never delivered them) are posted to its worker's room, then it takes the ordinary
   reassignment to the *same* worker, unless the campaign's token budget is spent (see above). Only the
   LATEST entry into `Escalated` counts: a watchdog or quota stall after an older budget escalation is
-  extended but not re-offered. `[src: file: backend/src/api/orchestration.rs:26528-26533#extend_execution_review_rounds]`
+  extended but not re-offered. `[src: file: backend/src/api/orchestration.rs:26344-26349#extend_execution_review_rounds]`
 - Refused once the execution is Done, Failed or Cancelled, when it already has no cap, and without a reason.
 
 The escalation message posted to the principal names this option.
