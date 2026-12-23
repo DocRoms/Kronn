@@ -12,34 +12,17 @@ use ts_rs::TS;
 
 use crate::models::AgentType;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum AssistantKind {
-    /// The Custom API plugin form (create or edit).
-    CustomApi,
-    /// An ApiCall step of a workflow or a Quick API.
-    ApiCallStep,
-}
+pub use crate::models::db::{AssistantConversationLink, AssistantKind};
 
-impl AssistantKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::CustomApi => "custom_api",
-            Self::ApiCallStep => "api_call_step",
-        }
-    }
-
-    fn parse(raw: &str) -> rusqlite::Result<Self> {
-        match raw {
-            "custom_api" => Ok(Self::CustomApi),
-            "api_call_step" => Ok(Self::ApiCallStep),
-            other => Err(rusqlite::Error::FromSqlConversionFailure(
-                1,
-                rusqlite::types::Type::Text,
-                format!("unknown assistant kind '{other}'").into(),
-            )),
-        }
+fn parse_assistant_kind(raw: &str) -> rusqlite::Result<AssistantKind> {
+    match raw {
+        "custom_api" => Ok(AssistantKind::CustomApi),
+        "api_call_step" => Ok(AssistantKind::ApiCallStep),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            1,
+            rusqlite::types::Type::Text,
+            format!("unknown assistant kind '{other}'").into(),
+        )),
     }
 }
 
@@ -123,22 +106,6 @@ pub struct AssistantConversation {
     pub updated_at: String,
 }
 
-/// A link as stored, for the logical export.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct AssistantConversationLink {
-    pub discussion_id: String,
-    pub kind: AssistantKind,
-    pub target_id: Option<String>,
-    pub target_step: Option<String>,
-    pub plugin_id: Option<String>,
-    pub target_label: String,
-    pub last_proposal_signature: Option<String>,
-    pub last_applied_signature: Option<String>,
-    pub last_applied_at: Option<String>,
-    pub created_at: String,
-}
-
 pub fn list_links(conn: &Connection) -> Result<Vec<AssistantConversationLink>> {
     let mut stmt = conn.prepare(
         "SELECT discussion_id, kind, target_id, target_step, plugin_id, target_label,
@@ -150,7 +117,7 @@ pub fn list_links(conn: &Connection) -> Result<Vec<AssistantConversationLink>> {
             let kind: String = row.get(1)?;
             Ok(AssistantConversationLink {
                 discussion_id: row.get(0)?,
-                kind: AssistantKind::parse(&kind)?,
+                kind: parse_assistant_kind(&kind)?,
                 target_id: row.get(2)?,
                 target_step: row.get(3)?,
                 plugin_id: row.get(4)?,
@@ -241,7 +208,7 @@ fn map_row(row: &rusqlite::Row) -> rusqlite::Result<AssistantConversation> {
     let agent: String = row.get(11)?;
     Ok(AssistantConversation {
         discussion_id: row.get(0)?,
-        kind: AssistantKind::parse(&kind)?,
+        kind: parse_assistant_kind(&kind)?,
         target_id: row.get(2)?,
         target_step: row.get(3)?,
         plugin_id: row.get(4)?,
@@ -251,7 +218,7 @@ fn map_row(row: &rusqlite::Row) -> rusqlite::Result<AssistantConversation> {
         last_applied_at: row.get(8)?,
         created_at: row.get(9)?,
         title: row.get(10)?,
-        agent: crate::db::discussions::parse_agent_type(&agent)?,
+        agent: crate::db::agent_values::parse_agent_type(&agent)?,
         archived: row.get::<_, i64>(12)? != 0,
         message_count: row.get::<_, u32>(13)?,
         updated_at: row.get(14)?,
@@ -630,7 +597,7 @@ pub fn mask_for_discussion(conn: &Connection, discussion_id: &str, text: &str) -
         });
     };
     let plugin = plugin_of(
-        AssistantKind::parse(&kind)?,
+        parse_assistant_kind(&kind)?,
         target_id.as_deref(),
         plugin_id.as_deref(),
     );

@@ -40,7 +40,7 @@
 //! damaged text that never spells the name.
 //!
 //! The key is the top-level `encryption_secret` ([`key_of`]), decided by toml
-//! itself ([`config::read_key`]): the parsed value of a text that parses, else
+//! itself ([`config_key::read_key`]): the parsed value of a text that parses, else
 //! the one of the longest prefix of whole lines that parses. No line of a damaged
 //! text is read on its own, so a key that sits after the first damaged line is
 //! not recovered: it stays in the copy that is kept, reported. An unreadable
@@ -57,7 +57,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::core::{config, crypto, keystore, keyvault};
+use crate::core::{config_key, crypto, keyvault};
 
 /// Suffix of a copy encrypted with the instance key.
 pub const SEALED_SUFFIX: &str = ".enc";
@@ -111,7 +111,7 @@ pub fn classify(name: &str) -> Option<(Kind, bool)> {
         Kind::Backup
     } else if stem.starts_with(CORRUPT_PREFIX) {
         Kind::Corrupt
-    } else if stem.starts_with(keystore::RETIRED_KEY_PREFIX) {
+    } else if stem.starts_with(config_key::RETIRED_KEY_PREFIX) {
         Kind::RetiredKey
     } else {
         return None;
@@ -290,7 +290,7 @@ pub fn stamp() -> String {
 
 /// What the top level of a copy says about its `encryption_secret`.
 struct KeyLines {
-    /// The real key read from the copy ([`config::read_key`]).
+    /// The real key read from the copy ([`config_key::read_key`]).
     key: Option<String>,
     /// The copy holds an `encryption_secret` it could not read as a key (a
     /// non-blank string that is no key), or mentions the name in the part of a
@@ -299,10 +299,10 @@ struct KeyLines {
 }
 
 /// What `text` says about its top-level `encryption_secret`, decided by toml
-/// itself ([`config::read_key`]): the parsed value of a text that parses, else
+/// itself ([`config_key::read_key`]): the parsed value of a text that parses, else
 /// the one of the longest prefix of whole lines that parses.
 fn key_lines(text: &str) -> KeyLines {
-    let read = config::read_key(text);
+    let read = config_key::read_key(text);
     match read.value {
         Some(value) => match crypto::canonical_secret(&value) {
             Ok(key) => KeyLines {

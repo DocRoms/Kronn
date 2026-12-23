@@ -260,46 +260,8 @@ fn create_request_fingerprint(
     Ok(format!("v1:{digest}"))
 }
 
-fn ensure_task_exists(conn: &Connection, task_id: &str) -> Result<()> {
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM planning_tasks WHERE id = ?1)",
-        [task_id],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        bail!("Planning task not found");
-    }
-    Ok(())
-}
-
-fn resolve_task_id(conn: &Connection, reference: &str) -> Result<String> {
-    if let Some(number) = reference
-        .strip_prefix("KT-")
-        .or_else(|| reference.strip_prefix("kt-"))
-        .and_then(|value| value.parse::<i64>().ok())
-    {
-        return conn
-            .query_row(
-                "SELECT id FROM planning_tasks WHERE task_number = ?1",
-                [number],
-                |row| row.get(0),
-            )
-            .optional()?
-            .context("Planning task not found");
-    }
-    ensure_task_exists(conn, reference)?;
-    Ok(reference.to_string())
-}
-
-/// The task id a reference (`KT-12` or an id) names, as every planning
-/// handler resolves it; `None` when it names no task.
-pub fn lookup_task_id(conn: &Connection, reference: &str) -> Result<Option<String>> {
-    match resolve_task_id(conn, reference) {
-        Ok(id) => Ok(Some(id)),
-        Err(error) if error.to_string().contains("not found") => Ok(None),
-        Err(error) => Err(error),
-    }
-}
+pub use crate::db::task_reference::lookup_task_id;
+use crate::db::task_reference::{ensure_task_exists, resolve_task_id};
 
 /// The `(id, reference)` of the task created under an idempotency key, so a
 /// caller can tell "already created" apart from a content conflict.
@@ -974,7 +936,7 @@ fn load_assignees(
     for (task_id, kind, agent_type, connection_id, cli_session_id, role, ordinal) in manual_rows {
         grouped.entry(task_id).or_default().push(PlanningAssignee {
             kind: assignee_kind_from_str(&kind)?,
-            agent_type: crate::db::discussions::parse_agent_type(&agent_type)?,
+            agent_type: crate::db::agent_values::parse_agent_type(&agent_type)?,
             connection_id,
             cli_session_id,
             cli_ordinal: cli_session_id
@@ -1046,7 +1008,7 @@ fn load_assignees(
         else {
             continue;
         };
-        let Ok(agent_type) = crate::db::discussions::parse_agent_type(&agent_type) else {
+        let Ok(agent_type) = crate::db::agent_values::parse_agent_type(&agent_type) else {
             continue;
         };
         let kind = match kind.as_deref() {
@@ -1110,7 +1072,7 @@ fn validate_assignee_input(conn: &Connection, input: &PlanningAssigneeInput) -> 
             let Some(found) = found else {
                 bail!("CLI session {session_id} not found");
             };
-            if found != crate::db::discussions::format_agent_type(&input.agent_type) {
+            if found != crate::db::agent_values::format_agent_type(&input.agent_type) {
                 bail!("CLI session {session_id} is not a {} session", found);
             }
         }
@@ -1136,7 +1098,7 @@ fn validate_assignee_input(conn: &Connection, input: &PlanningAssigneeInput) -> 
 fn assignee_identity_params(input: &PlanningAssigneeInput) -> (&'static str, String, String, i64) {
     (
         assignee_kind_str(input.kind),
-        crate::db::discussions::format_agent_type(&input.agent_type),
+        crate::db::agent_values::format_agent_type(&input.agent_type),
         input.connection_id.clone().unwrap_or_default(),
         input.cli_session_id.unwrap_or(-1),
     )
@@ -1301,12 +1263,12 @@ fn actor_assignee(
     let Some((cli_session_id, agent_type)) = row else {
         return Ok(None);
     };
-    let Ok(agent_type) = crate::db::discussions::parse_agent_type(&agent_type) else {
+    let Ok(agent_type) = crate::db::agent_values::parse_agent_type(&agent_type) else {
         return Ok(None);
     };
     // The actor id is the provider the bridge reported; a mismatch means the
     // session id does not belong to this actor — never guess.
-    if !agent_id.eq_ignore_ascii_case(&crate::db::discussions::format_agent_type(&agent_type)) {
+    if !agent_id.eq_ignore_ascii_case(&crate::db::agent_values::format_agent_type(&agent_type)) {
         return Ok(None);
     }
     Ok(Some(PlanningAssigneeInput {

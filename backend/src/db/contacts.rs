@@ -589,8 +589,7 @@ pub fn find_contact_by_invite_code(
 
 /// Longest invite code accepted from anyone (a peer's Presence or a paste).
 pub const MAX_INVITE_CODE_LEN: usize = 256;
-/// Longest pseudo carried by an invite code, in characters.
-pub const MAX_PSEUDO_CHARS: usize = 64;
+pub use crate::core::peer_names::MAX_PSEUDO_CHARS;
 /// Most contact requests kept at once, and how long one is kept.
 pub const MAX_PENDING_REQUESTS: i64 = 20;
 pub const REQUEST_TTL_DAYS: i64 = 7;
@@ -617,7 +616,7 @@ pub fn parse_invite_code(code: &str) -> Option<(String, String)> {
         || pseudo.chars().count() > MAX_PSEUDO_CHARS
         || pseudo
             .chars()
-            .any(|c| crate::db::discussions::is_spoofing_char(c) || c == '@')
+            .any(|c| crate::core::peer_names::is_spoofing_char(c) || c == '@')
     {
         return None;
     }
@@ -2121,7 +2120,7 @@ mod tests {
         );
         assert!(title.ends_with(" (shared by Bob)"), "{title:?}");
         assert!(
-            !title.chars().any(crate::db::discussions::is_spoofing_char),
+            !title.chars().any(crate::core::peer_names::is_spoofing_char),
             "{title:?}"
         );
     }

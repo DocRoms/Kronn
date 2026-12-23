@@ -127,7 +127,7 @@ pub struct DbExport {
     /// v7 (KT-1111) — what makes a discussion an assistant conversation.
     /// Older archives have none: their discussions import as ordinary ones.
     #[serde(default)]
-    pub assistant_conversations: Vec<crate::db::assistant_conversations::AssistantConversationLink>,
+    pub assistant_conversations: Vec<AssistantConversationLink>,
     /// v7 (KT-1026) — plugin access policies. `None` (an older export) keeps
     /// the local policies; `Some` replaces them, an empty list included.
     #[serde(default)]
@@ -178,4 +178,39 @@ pub struct ContextFileRecord {
 pub struct ImportResult {
     pub warnings: Vec<String>,
     pub invalid_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AssistantKind {
+    /// The Custom API plugin form (create or edit).
+    CustomApi,
+    /// An ApiCall step of a workflow or a Quick API.
+    ApiCallStep,
+}
+
+impl AssistantKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CustomApi => "custom_api",
+            Self::ApiCallStep => "api_call_step",
+        }
+    }
+}
+
+/// A link as stored, for the logical export.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssistantConversationLink {
+    pub discussion_id: String,
+    pub kind: AssistantKind,
+    pub target_id: Option<String>,
+    pub target_step: Option<String>,
+    pub plugin_id: Option<String>,
+    pub target_label: String,
+    pub last_proposal_signature: Option<String>,
+    pub last_applied_signature: Option<String>,
+    pub last_applied_at: Option<String>,
+    pub created_at: String,
 }

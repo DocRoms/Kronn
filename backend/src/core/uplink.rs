@@ -2,7 +2,7 @@
 //! call here; the crate that holds the implementation submits it, and the
 //! linker gathers the submissions of every crate in the binary.
 
-use crate::core::anti_halluc::InvalidCard;
+use crate::core::lint_types::InvalidCard;
 use crate::core::secret_scrub::SecretSet;
 use crate::models::{DiscussionMessage, McpServer, PlanningActor, PlanningDodItem, TaskExecution};
 use anyhow::Result;

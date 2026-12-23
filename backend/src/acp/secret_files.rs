@@ -224,7 +224,7 @@ const KRONN_SECRET_NAMES: [&str; 10] = [
 /// `config.toml` is an ordinary project name; it is a secret only as Kronn's
 /// own config (it holds provider keys), i.e. inside the Kronn data directory.
 fn in_kronn_data_dir(path: &Path) -> bool {
-    if let Ok(dir) = crate::core::config::config_dir() {
+    if let Ok(dir) = crate::core::data_dir::config_dir() {
         if path.starts_with(&dir) {
             return true;
         }

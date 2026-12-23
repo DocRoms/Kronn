@@ -346,8 +346,7 @@ fn settle_disk_copy(
     }
 }
 
-/// File-name prefix of a config.toml value that was not the key in use.
-pub const RETIRED_KEY_PREFIX: &str = "config.toml.retired-key.";
+pub use crate::core::config_key::RETIRED_KEY_PREFIX;
 
 /// Keep `value` (another key, or garbage) in `config.toml.retired-key.<ts>.enc`,
 /// encrypted with `key` (the key in use) and owner-only, so nothing that sat in

@@ -1,6 +1,7 @@
 pub mod acp_runtime_sessions;
 pub mod agent_decisions;
 pub mod agent_dispatch;
+pub mod agent_values;
 pub mod api_access_policies;
 pub mod api_call_logs;
 pub mod assistant_conversations;
@@ -29,6 +30,7 @@ pub mod migrations;
 pub mod planning;
 pub mod planning_proposals;
 pub mod projects;
+pub mod proposal_ingest;
 pub mod repository_resources;
 pub mod resource_changes;
 pub mod review_ledger;
@@ -38,6 +40,7 @@ pub mod schema_check;
 pub mod step_artifacts;
 pub mod stored_credentials;
 pub mod task_boards;
+pub mod task_reference;
 pub mod worker_deliveries;
 pub mod worker_reviews;
 pub mod workflow_run_pins;
@@ -77,25 +80,13 @@ pub fn table_reads_outside_index(plan: &[String], aliases: &[&str]) -> Vec<Strin
         .collect()
 }
 
+pub use crate::core::db_time::parse_dt;
 use anyhow::{Context, Result};
-use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use crate::core::config;
-
-pub fn parse_dt(s: String) -> DateTime<Utc> {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(&s) {
-        return dt.with_timezone(&Utc);
-    }
-    if let Ok(dt) = NaiveDateTime::parse_from_str(&s, "%Y-%m-%d %H:%M:%S") {
-        return dt.and_utc();
-    }
-
-    tracing::warn!("Failed to parse datetime '{}', using now()", s);
-    Utc::now()
-}
+use crate::core::data_dir;
 
 /// Thread-safe database handle.
 /// Uses std::sync::Mutex so the lock can be held inside spawn_blocking
@@ -158,7 +149,7 @@ impl Database {
 
     /// Open (or create) the database file in the Kronn data directory.
     pub fn open() -> Result<Self> {
-        let dir = config::config_dir()?;
+        let dir = data_dir::config_dir()?;
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("kronn.db");
         let db = Self::open_path_for_backend_boot(&path)?;

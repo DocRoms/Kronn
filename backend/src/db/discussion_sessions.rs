@@ -986,7 +986,7 @@ pub fn list_participant_views(conn: &Connection, disc_id: &str) -> Result<Vec<Pa
         // popover reads "agent dispatch" there, as it did before the marker.
         let error = error.filter(|error| {
             status != "Running"
-                || crate::db::agent_dispatch::parse_runtime_unavailable(error).is_none()
+                || crate::db::agent_values::parse_runtime_unavailable(error).is_none()
         });
         let run_model = dispatch_run_model(
             conn,

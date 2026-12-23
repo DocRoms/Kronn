@@ -547,7 +547,7 @@ pub fn enqueue_retry(
             )
             .optional()?
             .flatten()
-            .map(|value| super::discussions::parse_agent_type(&value))
+            .map(|value| super::agent_values::parse_agent_type(&value))
             .transpose()?,
     };
     let dedupe_key = format!("retry:{failed_dispatch_id}:{idempotency_key}");
@@ -1604,45 +1604,10 @@ pub fn retry_after(conn: &Connection, id: &str, delay_seconds: i64, error: &str)
     Ok(changed > 0)
 }
 
-/// KT-1758 — what `last_error` starts with after a deferral for an unavailable
-/// runtime. The claim keeps it (every other `last_error` is cleared there), so
-/// the count of consecutive deferrals survives the claim that follows each one.
-pub const RUNTIME_UNAVAILABLE_PREFIX: &str = "runtime_unavailable";
-
-/// KT-2261 — the message id of a retried turn's wait notice, before its dispatch
-/// id: the restart recovery never reads such a line as the room moving on.
-pub const RUNTIME_WAIT_NOTICE_PREFIX: &str = "runtime-unavailable:";
-
-/// KT-1758 — the `last_error` of the `count`-th consecutive deferral, `reason`
-/// being its own (KT-2261: whatever the earlier ones said). The first reads
-/// `runtime_unavailable: <reason>` as it always did; the next ones carry their
-/// count, `runtime_unavailable[3]: <reason>`.
-pub fn runtime_unavailable_marker(count: u32, reason: &str) -> String {
-    if count <= 1 {
-        format!("{RUNTIME_UNAVAILABLE_PREFIX}: {reason}")
-    } else {
-        format!("{RUNTIME_UNAVAILABLE_PREFIX}[{count}]: {reason}")
-    }
-}
-
-/// KT-1758 — the count and the reason a [`runtime_unavailable_marker`] holds.
-/// `None` for any other `last_error`. A bare `runtime_unavailable` (no reason)
-/// is one deferral with an empty reason.
-pub fn parse_runtime_unavailable(last_error: &str) -> Option<(u32, &str)> {
-    let rest = last_error.strip_prefix(RUNTIME_UNAVAILABLE_PREFIX)?;
-    let (count, rest) = match rest.strip_prefix('[') {
-        Some(counted) => {
-            let (digits, after) = counted.split_once(']')?;
-            (digits.parse::<u32>().ok()?, after)
-        }
-        None => (1, rest),
-    };
-    if rest.is_empty() {
-        return Some((count, ""));
-    }
-    let reason = rest.strip_prefix(':')?;
-    Some((count, reason.strip_prefix(' ').unwrap_or(reason)))
-}
+pub use super::agent_values::{
+    parse_runtime_unavailable, runtime_unavailable_marker, RUNTIME_UNAVAILABLE_PREFIX,
+    RUNTIME_WAIT_NOTICE_PREFIX,
+};
 
 /// Return a claimed job to the durable queue when its agent runtime could not
 /// be started. Runtime availability is not an execution attempt: keep both
