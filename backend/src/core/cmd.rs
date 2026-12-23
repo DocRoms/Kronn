@@ -1876,6 +1876,7 @@ mod tests {
             ("backend/src/lib.rs", 1),
             ("backend/src/layer0.rs", 1),
             ("backend/src/host.rs", 1),
+            ("backend/src/repository.rs", 1),
             ("backend/src/layer1.rs", 1),
             ("backend/src/layer2.rs", 1),
             ("backend/src/layer3.rs", 1),

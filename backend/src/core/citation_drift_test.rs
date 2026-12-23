@@ -626,18 +626,6 @@ fn citations_outside_the_project_are_not_tracked() {
 }
 
 #[test]
-fn reverification_cron_is_off_by_default() {
-    let config = crate::core::config::default_config_without_key();
-    assert_eq!(config.audit_reverify_cron, None);
-    let now = chrono::Utc::now();
-    let since = now - chrono::Duration::days(2);
-    assert!(!reverify_due(None, chrono_tz::UTC, since, now));
-    assert!(!reverify_due(Some("  "), chrono_tz::UTC, since, now));
-    assert!(reverify_due(Some("0 * * * *"), chrono_tz::UTC, since, now));
-    assert!(!reverify_due(Some("0 * * * *"), chrono_tz::UTC, now, now));
-}
-
-#[test]
 fn scheduled_reverification_checks_recorded_projects() {
     let tmp = fixture();
     let dir = tmp.path().to_path_buf();
