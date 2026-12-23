@@ -1119,8 +1119,9 @@ mod tests {
         );
 
         let args = std::fs::read_to_string(&argv).unwrap();
+        let command = serde_json::to_string(&bridge).unwrap();
         assert!(
-            args.lines().any(|arg| arg.contains(&bridge)),
+            args.lines().any(|arg| arg.contains(&command)),
             "the bridge path is not an argument: {args}"
         );
         assert!(!args.lines().any(|arg| arg == "resume"), "argv: {args}");

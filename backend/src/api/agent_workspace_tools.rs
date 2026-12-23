@@ -1151,7 +1151,7 @@ fn commit_payload(
         if relative.as_os_str().is_empty() {
             return Err("refused: commit paths must name files, not the workspace root".into());
         }
-        let relative = relative.to_string_lossy().to_string();
+        let relative = listed_path(relative, cfg!(windows));
         // Git unquotes and trims what it is given: the settled path, not only the
         // requested one, must stay itself.
         if relative.trim() != relative || relative.starts_with('"') || relative.ends_with('"') {
@@ -1283,7 +1283,7 @@ fn reanchor_docs_after_commit(
             let touched: Vec<String> = docs
                 .touched()
                 .iter()
-                .map(|doc| doc.to_string_lossy().into_owned())
+                .map(|doc| listed_path(doc, cfg!(windows)))
                 .collect();
             if !touched.is_empty() {
                 let note = docs.summary().unwrap_or_default();
@@ -2527,6 +2527,17 @@ fn not_found_error() -> String {
         .to_string()
 }
 
+// Globs, scoped calls, commits and revision keys share one spelling.
+// A backslash can be part of a Unix file name.
+fn listed_path(relative: &Path, windows: bool) -> String {
+    let path = relative.to_string_lossy();
+    if windows {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
+}
+
 /// Walk `dir` breadth-first, bounded by depth, entry count and the skip list.
 /// Returns the relative paths found and whether the walk was cut short — the
 /// caller MUST surface that, otherwise the model concludes from a partial tree.
@@ -2570,12 +2581,10 @@ fn walk_bounded(root: &Path, start: &Path, max_depth: usize) -> Result<(Vec<Valu
             if entry.is_dir && SKIPPED_DIRS.contains(&name.as_str()) {
                 return crate::core::fs_guard::Visit::Skip;
             }
-            let rel = entry
-                .path
-                .strip_prefix(&base)
-                .unwrap_or(entry.path)
-                .to_string_lossy()
-                .to_string();
+            let rel = listed_path(
+                entry.path.strip_prefix(&base).unwrap_or(entry.path),
+                cfg!(windows),
+            );
             // `size` is what makes "which file is big" answerable in ONE call
             // instead of one read per file.
             out.push(json!({ "path": rel, "is_dir": entry.is_dir, "size": entry.len }));
@@ -4956,6 +4965,45 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("docs/api.md")).unwrap(),
             api_doc(10, 30)
+        );
+    }
+
+    #[test]
+    fn a_windows_listing_obeys_the_same_glob_segments_as_a_unix_listing() {
+        let native = Path::new(r"src\main.rs");
+        let listed = listed_path(native, true);
+        assert_eq!(listed, "src/main.rs");
+        assert!(glob_matches("src/*.rs", &listed));
+        assert!(!glob_matches("*.rs", &listed));
+        assert_eq!(listed_path(native, false), r"src\main.rs");
+    }
+
+    #[test]
+    fn listing_and_search_return_the_same_path_for_reading_and_editing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn before() {}\n").unwrap();
+        let listed = list_files_payload(root, None, true).unwrap();
+        let entries = listed["entries"].as_array().unwrap();
+        let file = entries.iter().find(|e| e["is_dir"] == false).unwrap();
+        let path = file["path"].as_str().unwrap();
+        assert_eq!(path, "src/main.rs");
+        assert_eq!(find_files_payload(root, "*.rs").unwrap()["count"], 0);
+        assert_eq!(
+            find_files_payload(root, "src/*.rs").unwrap()["files"][0]["path"],
+            path
+        );
+        let found = search_text_payload(root, "before", Some("src/*.rs"), true).unwrap();
+        let hit = found["matches"][0]["path"].as_str().unwrap();
+        assert_eq!(hit, path);
+        let read = read_file_payload(root, path, None, None).unwrap();
+        let revision = found["file_revisions"][hit].as_str().unwrap();
+        assert_eq!(read["content_sha256"], revision);
+        edit_file_payload(root, hit, "before", "after", false, revision).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(path)).unwrap(),
+            "fn after() {}\n"
         );
     }
 

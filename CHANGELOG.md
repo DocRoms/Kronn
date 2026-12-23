@@ -292,6 +292,8 @@ Release notes for 0.9.3 and earlier are available in the
   written is kept when a program leaves the output open (KT-2648).
 - Documentation check: on Windows, a clean merge is no longer sent back because a document
   is named with `\` on one side and `/` on the other (KT-2649).
+- HTTP agents: on Windows, a file search such as `src/*.rs` finds the files in folders
+  (KT-2650).
 
 ### Internal
 
