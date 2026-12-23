@@ -1048,32 +1048,4 @@ mod tests {
             crate::api::workflows::validate_workflow_for_import(&workflow).unwrap();
         }
     }
-
-    #[test]
-    fn moves_and_toggles_are_trust_eligible_and_nothing_is_pre_approved() {
-        let conn = conn();
-        ensure_installed(&conn, "en").unwrap();
-        let page_id = status(&conn).unwrap().page_id.unwrap();
-        let states = crate::db::live_page_action_trusts::list_for_page(&conn, &page_id).unwrap();
-        assert_eq!(states.len(), 6);
-        for state in &states {
-            let typed = matches!(state.action_ref.as_str(), "todo-add" | "todo-edit");
-            assert_eq!(
-                state.fingerprint.is_some(),
-                !typed,
-                "{}: {:?}",
-                state.action_ref,
-                state.refusal
-            );
-            assert!(
-                state.trust.is_none() && !state.active,
-                "{} pre-approved",
-                state.action_ref
-            );
-        }
-        assert_eq!(
-            count(&conn, "SELECT COUNT(*) FROM live_page_action_trusts"),
-            0
-        );
-    }
 }

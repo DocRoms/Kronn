@@ -553,3 +553,38 @@ async fn a_project_workflow_board_acts_in_its_project() {
         vec![project.to_string()]
     );
 }
+
+/// Here, since the actions of a page are recorded by a hook of this layer.
+#[test]
+fn moves_and_toggles_are_trust_eligible_and_nothing_is_pre_approved() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    crate::db::migrations::run(&conn).unwrap();
+    crate::core::default_todo::ensure_installed(&conn, "en").unwrap();
+    let page_id = crate::core::default_todo::status(&conn)
+        .unwrap()
+        .page_id
+        .unwrap();
+    let states = crate::db::live_page_action_trusts::list_for_page(&conn, &page_id).unwrap();
+    assert_eq!(states.len(), 6);
+    for state in &states {
+        let typed = matches!(state.action_ref.as_str(), "todo-add" | "todo-edit");
+        assert_eq!(
+            state.fingerprint.is_some(),
+            !typed,
+            "{}: {:?}",
+            state.action_ref,
+            state.refusal
+        );
+        assert!(
+            state.trust.is_none() && !state.active,
+            "{} pre-approved",
+            state.action_ref
+        );
+    }
+    let approved: i64 = conn
+        .query_row("SELECT COUNT(*) FROM live_page_action_trusts", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(approved, 0);
+}
