@@ -5,7 +5,7 @@ refuses an existing owner, then calls the validation-agent stop path before the
 writer proceeds. The last guard releases the lease. A blocking worker owns a
 clone, so dropping its HTTP waiter cannot admit another writer while the first
 worker is still changing files.
-[src: file: backend/src/api/audit/docs_write.rs:8-54#DocsWriteLease]
+[src: file: backend/src/core/docs_write.rs:8-61#DocsWriteLease]
 
 The guarded entry points include template install and reinstall, anti-hallucination
 injection and redirector sync, documentation migration, and audit-state
@@ -21,7 +21,7 @@ use the same guard. A card decision keeps its guard inside the database worker
 that applies the resulting filesystem changes.
 [src: file: backend/src/api/audit/briefing.rs:46-81#set_briefing]
 [src: file: backend/src/api/audit/briefing.rs:194-237#complete_reviewed_briefing]
-[src: file: backend/src/api/audit/briefing.rs:770-817#save_briefing_answers]
+[src: file: backend/src/api/audit/briefing.rs:776-823#save_briefing_answers]
 [src: file: backend/src/api/discussion_questions.rs:14-64#dispute_lease]
 [src: file: backend/src/api/discussion_questions.rs:201-239#answer]
 
@@ -36,7 +36,7 @@ After preflight, cancellation-token registration and a second lease check share
 the tracker mutex, so a writer can either reject that admission or cancel its
 registered token. A dispatch already stopped by a writer cannot start afterward.
 [src: file: backend/src/api/discussions/runtime.rs:2342-2567#hold_validation_during_audit]
-[src: file: backend/src/api/audit/docs_write.rs:57-96#validation_cancel_guard]
+[src: file: backend/src/core/docs_write.rs:63-102#validation_cancel_guard]
 
 Human audit validation is deliberately different: it takes the lease first but
 checks its completion gates before stopping validation agents. An unfinished
@@ -51,8 +51,8 @@ before launch and again while holding the lease. The UI also holds launches for
 this state, including already audited projects; the optional-offer bypass cannot
 skip accepted commits pending integration.
 [src: file: backend/src/api/projects/template_merge.rs:381-389#audit_launch_refusal]
-[src: file: backend/src/api/audit/full.rs:310-312#audit_launch_refusal]
-[src: file: backend/src/api/audit/full.rs:468-489#audit_launch_refusal]
+[src: file: backend/src/api/audit/full.rs:275-277#audit_launch_refusal]
+[src: file: backend/src/api/audit/full.rs:433-454#audit_launch_refusal]
 [src: file: backend/src/api/audit/drift.rs:295-297#audit_launch_refusal]
 [src: file: backend/src/api/audit/drift.rs:549-575#audit_launch_refusal]
 [src: file: backend/src/api/audit/revalidate.rs:732-734#audit_launch_refusal]
@@ -66,4 +66,4 @@ cancelled HTTP waiter whose blocking worker still owns the lease.
 [src: file: backend/src/api/audit/docs_writer_tests.rs:143-172#docs_writer_stops_validation_before_mutation_and_releases_its_lease]
 [src: file: backend/src/api/audit/docs_writer_tests.rs:174-215#docs_writer_late_validation_admission_checks_the_lease_and_cancelled_job]
 [src: file: backend/src/api/audit/docs_writer_tests.rs:76-141#docs_writer_pending_template_integration_refuses_all_audit_launches]
-[src: file: backend/src/api/audit/docs_write.rs:99-151#docs_writer_lease_survives_http_cancellation_until_the_write_finishes]
+[src: file: backend/src/core/docs_write.rs:139-187#docs_writer_lease_survives_http_cancellation_until_the_write_finishes]

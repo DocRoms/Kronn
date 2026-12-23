@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of seventeen crates: a base crate, four layers,
-eleven feature crates and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of twenty-five crates: a base crate, four layers,
+seventeen feature crates, two crates that hold only tests, and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -26,8 +26,15 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-rooms` (feature: the rooms, their invitations and introspection, what a room reaches and the prompts of a discussion) | `backend/src/rooms.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
-| `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts`, `kronn-rooms` |
-| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all sixteen (`kronn-access`, `kronn-git`, `kronn-resources` and `kronn-agents` through `kronn-l1`) |
+| `kronn-documents` (feature: the rules a project's documentation follows) | `backend/src/documents.rs` | `kronn-l1`, `kronn-audit` |
+| `kronn-cards` (feature: the question cards of a discussion) | `backend/src/cards.rs` | `kronn-l2`, `kronn-documents`, `kronn-artifacts` |
+| `kronn-agent-tools` (feature: the Kronn tools of an HTTP agent) | `backend/src/agent_toolbox.rs` | `kronn-l2`, `kronn-documents`, `kronn-cards`, `kronn-artifacts`, `kronn-plugins`, `kronn-rooms` |
+| `kronn-discussions` (feature: the discussions, their turns and who may do what in them) | `backend/src/discussion_turns.rs` | those of `kronn-agent-tools`, and `kronn-agent-tools` |
+| `kronn-projects` (feature: the projects, their folders and their documentation template) | `backend/src/project_folders.rs` | `kronn-l2`, `kronn-documents`, `kronn-artifacts` |
+| `kronn-audit-runs` (feature: the runs of a project audit) | `backend/src/audit_runs.rs` | those of `kronn-discussions`, `kronn-discussions` and `kronn-projects` |
+| `kronn-l3` | `backend/src/layer3.rs` | every crate above in this table |
+| `kronn-orchestration-tests`, `kronn-agent-tests` (tests only) | `backend/src/orchestration_tests.rs`, `backend/src/agent_tests.rs` | `kronn-l3` |
+| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all but the two test crates |
 
 `backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
 crates have a manifest each under `backend/crates/l<k>/` whose library path
@@ -204,10 +211,10 @@ kronn-l3 in 0.15.5 (KT-1926): it only uses workflows, Artifacts and their
 import. The tests of `workflows::runner` and `workflows::readiness` that
 install it, and its test of the recorded page actions, stay in kronn-l3.
 Installing it stores the Page's actions through the `PageActionIngest` hook,
-which kronn-l3's `db::message_ingest` provides: in the test binary of a lower
+which kronn-cards' `db::message_ingest` provides: in the test binary of a lower
 crate that hook is absent, and those tests fail. To keep kronn-l3 under the
-limit, four of its uptests moved up to the server crate, whose test binary
-links the same hooks: `uptests::core__anti_halluc__tests`,
+limit, four of its uptests moved up, and are now in `kronn-agent-tests`, whose
+test binary links the same hooks: `uptests::core__anti_halluc__tests`,
 `uptests::core__api_access__tests`, `uptests::core__adr__tests` and
 `uptests::core__td_index__tests`. They reach kronn-l3's `api::audit` and
 `api::agent_tools` through public items only.
@@ -347,6 +354,36 @@ kronn-l1 is the execution of a workflow step (`workflows::steps`,
 `workflows::triage`), the calls to an API and who may make them
 (`workflows::api_call_executor`, `core::api_access`), Quick Execs, the launch
 of a batch, and a few endpoints and tables nothing below reads.
+
+### The split of kronn-l3
+
+In 0.15.5 kronn-l3 went from 199 160 lines to 29 031 (KT-2135, KT-1926). Six
+feature crates took its domains. A crate depends on what it uses: a change in
+the discussions does not rebuild kronn-projects, and kronn-documents sits below
+kronn-l2. What is left in kronn-l3 is the health endpoint, the re-exports the
+server reads, and the uptests of lower modules.
+
+What tied the domains together was cut this way:
+
+- The steps of an audit and the documents they write are in
+  `core::audit_steps`, the sections a human owns in `core::document_sections`,
+  the lease of whoever writes a project's documentation in `core::docs_write`.
+  Projects, discussions and audits read them; none reads the other for them.
+- Hooks (see "Calling up") carry the calls that must act above: the message a
+  workflow step posts in its room, the stop of the validation turns while a
+  writer holds the lease, the save of a reviewed briefing, and what an answered
+  question card does. The answer is decided in the transaction; its effect on
+  the disk runs once after the commit, never on a rollback.
+- `api::discussion_scope_request` holds what an agent may do about a room's
+  reach: read it and ask. Changing it stays in `api::discussion_scope`, which can
+  stop a running turn.
+- `api::discussion_questions` and `db::discussion_questions` stay in one crate:
+  the route is the only caller that checks the confirmation of an answer.
+
+`kronn-orchestration-tests` and `kronn-agent-tests` hold uptests that need
+kronn-l3 and nothing of the server: 105 000 lines that were compiled inside the
+server's own test build. They have no production code and depend on nothing
+outside a test build.
 
 Every crate exposes the same paths. A layer root re-exports the layer below
 and adds its own modules:

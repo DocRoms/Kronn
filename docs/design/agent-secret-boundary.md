@@ -729,7 +729,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     absent from every bridge token). Off, Trusted no longer widens a validation
     to Docker and Full access runs it with the runtimes closed; a human who
     opened Docker to the project keeps it under Full access
-    [src: file: backend/src/api/orchestration.rs:10397#of_run]. A validation
+    [src: file: backend/src/api/orchestration.rs:10399#of_run]. A validation
     that needed Docker is recognised as before, by the runtime's refusal at the
     end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
     and is held with a message that names the setting and where to turn it on,

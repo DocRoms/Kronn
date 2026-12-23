@@ -9,8 +9,8 @@ child remains the task/evidence room, and acceptance returns the work instructio
 directly to the CLI. A bridge reload therefore resumes the principal room instead
 of the child.
 [src: file: backend/src/api/orchestration.rs:12163-12183#accept_worker_offer_and_attach]
-[src: file: backend/src/api/orchestration.rs:12311-12315#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:26751-26752#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:12313-12317#worker_cli_session_id]
+[src: file: backend/src/api/orchestration.rs:26753-26754#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6495-6530#call_task_exec_accept_worker_offer]
 
 The terminal return path remains compatibility code for offers accepted by older
@@ -115,7 +115,7 @@ deliveries and their evidence are never rewritten.
 [src: file: backend/src/db/cli_worker_bindings.rs:110-115#was_pinned]
 [src: file: backend/src/db/cli_worker_bindings.rs:150-165#unresolved_child_binding]
 [src: file: backend/src/api/orchestration_tests_up.rs:15740-15780#cli_durable_return_legacy_worker_can_explicitly_reconfirm_its_accepted_offer]
-[src: file: backend/src/api/orchestration_tests_up.rs:15824-15826#cli_durable_return_old_offer_cannot_recapture_a_terminal_worker]
+[src: file: backend/src/api/orchestration_tests_up.rs:15820-15822#cli_durable_return_old_offer_cannot_recapture_a_terminal_worker]
 
 The original KT-618 report remains a historical independent review: it did not
 execute these later regressions and did not establish the subsequently reproduced

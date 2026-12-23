@@ -172,9 +172,9 @@ that project. Omit the id for the room's own repository. Copy an available
 `worker` into `task_exec_prepare`, including the exact session id for a CLI.
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
-[src: file: backend/src/api/orchestration.rs:24788-24818#target_aware_task_worker_catalogue_for_discussion]
-[src: file: backend/src/api/orchestration.rs:19627-19630#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:29073-29074#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:24790-24820#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:19629-19632#worker_static_refusal]
+[src: file: backend/src/api/orchestration.rs:29075-29076#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -274,7 +274,7 @@ discussion receives a request to select a worker with Git access through
 `task_exec_reassign`. The hold survives restarts. Choosing another HTTP worker
 is refused for this attempt. A failed validation can still return to the same worker.
 [src: file: backend/src/db/orchestration.rs:11812-11814#awaiting_git_worker]
-[src: file: backend/src/api/orchestration.rs:10076-10228#send_merge_conflict]
+[src: file: backend/src/api/orchestration.rs:10078-10230#send_merge_conflict]
 [src: file: backend/src/db/orchestration.rs:6919-7024#commit_integration_rework]
 
 The general HTTP agent can check `git_status` up to 24 times by default, enough to check
@@ -366,7 +366,7 @@ with an instruction to clear the setting or choose an HTTP provider. An explicit
 effort on an unsupported transport is also refused. The runner applies the same
 validation to explicit workflow Agent-step controls. Legacy batch/compare target
 overrides are outside this single-launch snapshot change.
-[src: file: backend/src/api/agent_quick_prompt_tests.rs:591-644#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
+[src: file: backend/src/api/agent_quick_prompt_tests.rs:437-490#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
 [src: file: backend/src/workflows/steps.rs:2064-2068#reasoning_effort_override]
 [src: file: backend/src/agents/runner.rs:14977-14981#validate]
@@ -376,7 +376,7 @@ stream, edits the template while the job is queued, then inspects both requests
 received by a loopback provider. A separate Ollama fixture checks the actual
 request after context fitting. These fixtures prove transport and persistence,
 not live hosted-provider availability or model quality.
-[src: file: backend/src/api/agent_quick_prompt_tests.rs:506-584#quick_prompt_saved_http_settings_reach_each_provider_turn_after_template_edit]
+[src: file: backend/src/api/agent_quick_prompt_turn_tests_up.rs:7-90#quick_prompt_saved_http_settings_reach_each_provider_turn_after_template_edit]
 [src: file: backend/src/agents/generation_settings.rs:119-188#ollama_generation_controls_reach_the_actual_http_request_after_context_fitting]
 
 ## Full catalogue by default; progressive loading is experimental (KT-685)
@@ -421,7 +421,7 @@ NVIDIA and Custom [src: file: backend/src/core/cross_audit.rs:62-76#agent_can_au
 Vibe is refused because it has no file tools. Both launch endpoints (Full and
 partial) share the gate and its refusal message, which lists the accepted agents
 and is pinned to the gate by a test
-[src: file: backend/src/api/audit/mod.rs:1565-1591#a_refused_agent_is_told_who_is_accepted_and_the_message_matches_the_gate].
+[src: file: backend/src/api/audit/mod.rs:1236-1262#a_refused_agent_is_told_who_is_accepted_and_the_message_matches_the_gate].
 A hosted HTTP agent (NVIDIA, a Custom endpoint) receives the repository content the
 audit reads, so choosing one is choosing what leaves the machine.
 
@@ -458,7 +458,7 @@ discussion or workflow Agent step does either (the audit's validation and
 briefing are discussions). The only
 other repos a step names are those the user linked to the project
 (`Project.linked_repos`), a voluntary declaration that stays in every step
-[src: file: backend/src/api/audit/full.rs:348-349#format_linked_repos_for_prompt]
+[src: file: backend/src/api/audit/full.rs:313-314#format_linked_repos_for_prompt]
 [src: file: backend/src/api/audit/drift.rs:481-482#format_linked_repos_for_prompt]. What remains: the block for a
 linked repo still says to start with `<repo-path>/docs/AGENTS.md`, a path an HTTP
 agent's tools refuse because it is outside the project, so for that agent the
@@ -470,7 +470,7 @@ why the gates exist. An HTTP run that answers in prose instead of calling a tool
 ends cleanly, so its exit code says "success"; the output validator and the
 rewrite proof are what record the step as failed when its target is missing,
 still the template, or byte-identical to before the agent ran
-[src: file: backend/src/api/audit/validation.rs:301-433#validate_step_output]
+[src: file: backend/src/api/audit/validation.rs:282-414#validate_step_output]
 [src: file: backend/src/api/audit/validation.rs:72-82#target_snapshot]. The final review step has no
 target file and is judged on the exit code alone, for an HTTP agent as for a CLI
 one.
@@ -478,8 +478,8 @@ one.
 **Stopping.** An HTTP agent's request and tool loop are a task, not a process:
 killing the lifeline PID does not stop it. A Full audit therefore registers a
 cancellation token per step, and `cancel_audit` trips it
-[src: file: backend/src/api/audit/full.rs:1950-1955#agent_cancels]
-[src: file: backend/src/api/audit/full.rs:4788-4791#agent_cancels]. Since KT-927 the partial audit does
+[src: file: backend/src/api/audit/full.rs:1915-1920#agent_cancels]
+[src: file: backend/src/api/audit/full.rs:4753-4756#agent_cancels]. Since KT-927 the partial audit does
 the same, and so does an ACP agent, whose PID is a lifeline too: see
 [auditing with an ACP agent](audit-acp-agents.md).
 

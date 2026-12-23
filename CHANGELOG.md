@@ -313,6 +313,10 @@ Release notes for 0.9.3 and earlier are available in the
   lockfile. A release can still differ by its system packages (KT-2627).
 - Docker: the image installs the Playwright browser and its system libraries from a
   lockfile. Agents can still not change them (KT-2597).
+- Backend: discussions, projects, project audits, agent tools, question cards and
+  documentation rules are now crates of their own, and the tests that need no server
+  compile apart from it. The largest layer goes from 199,000 lines to 29,000, with no
+  change in behaviour (KT-2135, KT-1926).
 
 ## [0.15.4] - 2026-12-20
 

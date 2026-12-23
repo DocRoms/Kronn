@@ -235,7 +235,7 @@ definitions and import identities, and refuses stale decisions. All resources,
 datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
-[src: file: backend/src/lib.rs:1305-1325#artifact_portability]
+[src: file: backend/src/lib.rs:1330-1350#artifact_portability]
 [src: file: backend/src/api/artifact_portability/import.rs:1798-1800#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
@@ -1140,10 +1140,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:23194-23395#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:24580-24622#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:24876-24924#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:24926-24996#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:23196-23397#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:24582-24624#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:24878-24926#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:24928-24998#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for

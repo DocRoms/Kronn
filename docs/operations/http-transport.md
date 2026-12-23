@@ -48,7 +48,7 @@ no cost, the sum is partial and the run's cost is `None` as well.
 [src: file: backend/src/agents/chat_codec.rs:162#cost_usd_micros]
 [src: file: backend/src/agents/runner.rs:9689-9695#request_provider_cost]
 [src: file: backend/src/agents/runner.rs:2164-2169#cost_incomplete]
-[src: file: backend/src/api/audit/full.rs:2264#reported_cost_usd_micros]
+[src: file: backend/src/api/audit/full.rs:2229#reported_cost_usd_micros]
 [src: file: backend/src/api/audit/drift.rs:1392#reported_cost_usd_micros]
 
 Audit executors have a separate bounded policy: 64 calls per file mutation tool
@@ -60,7 +60,7 @@ alongside the missing-output reason. Reaching a search ceiling alone does not
 fail an otherwise valid artifact (KT-951).
 [src: file: backend/src/agents/runner.rs:26-27#MAX_AUDIT_SEARCH_CALLS]
 [src: file: backend/src/agents/runner.rs:685-710#max_calls_for_tool]
-[src: file: backend/src/api/audit/validation.rs:259-299#with_http_diagnostics]
+[src: file: backend/src/api/audit/validation.rs:240-280#with_http_diagnostics]
 
 Hosted OpenAI-wire models (LiteLLM, NVIDIA, Custom, OpenRouter) send no
 `num_ctx`, so their context pressure is measured on a bounded step budget:
@@ -87,8 +87,8 @@ paths and ranges still block validation. Retry usage is included in the step
 total (KT-952).
 [src: file: backend/src/api/audit/document_repair.rs:815-889#split_verified_citations]
 [src: file: backend/src/core/audit_state.rs:11#CITATION_ORIGINALS_DIR]
-[src: file: backend/src/api/audit/full.rs:2579-2609#check_attempt]
-[src: file: backend/src/api/audit/full.rs:1914-1918#max_attempts]
+[src: file: backend/src/api/audit/full.rs:2544-2574#check_attempt]
+[src: file: backend/src/api/audit/full.rs:1879-1883#max_attempts]
 [src: file: backend/src/api/audit/anti_hallu_enforce.rs:28#MAX_ATTEMPTS]
 [src: file: backend/src/api/audit/document_repair.rs:439-446#feedback]
 
@@ -99,7 +99,7 @@ recomputes the matrix failure from the current index before its first attempt.
 Invalid tables remain blocking, provider errors do not trigger this correction,
 and existing TD files and human sections remain protected (KT-956).
 [src: file: backend/src/api/audit/validation.rs:107-128#coverage_repair_feedback]
-[src: file: backend/src/api/audit/full.rs:2470-2489#coverage_repair_feedback]
+[src: file: backend/src/api/audit/full.rs:2435-2454#coverage_repair_feedback]
 
 A failed provider launch finalizes the step with its error and elapsed time.
 If a corrective attempt had already consumed tokens, that usage remains in the
@@ -113,7 +113,7 @@ this diagnostic; provider response bodies and endpoint URLs are excluded.
 Partial files remain in place. This failure does not automatically retry the
 request after tool execution or replay that effect (KT-955).
 [src: file: backend/src/agents/http_diagnostics.rs:36-50#failure_summary]
-[src: file: backend/src/api/audit/validation.rs:259-299#with_http_diagnostics]
+[src: file: backend/src/api/audit/validation.rs:240-280#with_http_diagnostics]
 [src: file: backend/src/agents/runner.rs:10483-10487#HTTP_PROVIDER_MAX_ATTEMPTS]
 
 A request that fails before any HTTP status names, for each attempt, what
