@@ -68,6 +68,7 @@ pub mod core {
         binding_bundle, connection_import, export_graph, export_report, repository_bundles,
         skill_bundle,
     };
+    pub use kronn_task_journal::core::orchestration_messages;
     pub mod agent_fallback;
     pub mod approved_scripts;
     pub mod argv_roles;
@@ -76,7 +77,6 @@ pub mod core {
     pub mod db_reclaim;
     pub mod endpoint_reachability;
     pub mod inline_code;
-    pub mod orchestration_messages;
     pub mod quick_exec_rules;
     pub mod run_notify;
     pub mod run_retention;
@@ -87,17 +87,15 @@ pub mod db {
     pub use kronn_audit::db::{audit_cross, audit_run_cost};
     pub use kronn_l1::db::*;
     pub use kronn_portability::db::repository_bundles;
+    pub use kronn_task_journal::db::{
+        cli_worker_bindings, discussion_ceiling_requests, discussion_scope, orchestration,
+        worker_offers, worker_processes,
+    };
     pub mod agent_jobs;
-    pub mod cli_worker_bindings;
     pub mod compare;
-    pub mod discussion_ceiling_requests;
-    pub mod discussion_scope;
-    pub mod orchestration;
     pub mod run_retention;
     pub mod step_shadow_merges;
     pub mod step_shadows;
-    pub mod worker_offers;
-    pub mod worker_processes;
 }
 pub use kronn_l1::debug_without_secrets;
 pub use kronn_l1::delivery;
