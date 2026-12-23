@@ -15,22 +15,37 @@ use super::AcpError;
 
 /// Children come exclusively from the runner's group-owning launcher. Keeping
 /// the group guard with the Child covers dropped prompt/shutdown futures too.
-/// The group id is kept from spawn: once the leader is reaped `Child::id` is
+/// On Unix the group id is kept from spawn: once the leader is reaped `Child::id` is
 /// gone, and descendants (stdio MCP servers, background commands) must still go.
-struct OwnedChild(Child, Option<i32>);
+struct OwnedChild {
+    // Only Drop takes it, to hand an abandoned Windows turn to the runtime.
+    child: Option<Child>,
+    #[cfg(unix)]
+    group: Option<i32>,
+}
 
 impl OwnedChild {
     fn new(child: Child) -> Self {
+        #[cfg(unix)]
         let group = child
             .id()
             .and_then(|pid| i32::try_from(pid).ok())
             .filter(|pid| *pid > 1);
-        Self(child, group)
+        Self {
+            child: Some(child),
+            #[cfg(unix)]
+            group,
+        }
     }
 
+    fn child(&mut self) -> &mut Child {
+        self.child.as_mut().expect("only Drop takes the child")
+    }
+
+    #[cfg(not(windows))]
     fn signal_group(&self) -> std::io::Result<()> {
         #[cfg(unix)]
-        if let Some(pgid) = self.1 {
+        if let Some(pgid) = self.group {
             if unsafe { libc::kill(-pgid, libc::SIGKILL) } != 0 {
                 let error = std::io::Error::last_os_error();
                 if error.raw_os_error() != Some(libc::ESRCH) {
@@ -38,15 +53,14 @@ impl OwnedChild {
                 }
             }
         }
-        #[cfg(not(unix))]
-        let _ = self.1;
         Ok(())
     }
 
+    #[cfg(not(windows))]
     async fn stop(&mut self) -> Result<(), AcpError> {
         let signal = self.signal_group();
-        let kill = self.0.start_kill();
-        let wait = self.0.wait().await;
+        let kill = self.child().start_kill();
+        let wait = self.child().wait().await;
         let errors: Vec<_> = [signal.err(), kill.err(), wait.err()]
             .into_iter()
             .flatten()
@@ -61,11 +75,54 @@ impl OwnedChild {
             )))
         }
     }
+
+    #[cfg(windows)]
+    async fn stop(&mut self) -> Result<(), AcpError> {
+        stop_windows_tree(self.child(), crate::core::cmd::taskkill_tree)
+            .await
+            .map_err(|error| AcpError::Transport(format!("stop adapter process: {error}")))
+    }
+}
+
+// Keep the handle until the tree stop finishes. Never use a saved PID after
+// wait, and don't let a missing or stuck taskkill prevent direct cleanup.
+#[cfg(any(windows, all(test, feature = "full-tests", unix)))]
+async fn stop_windows_tree(
+    child: &mut Child,
+    tree_command: impl FnOnce(u32) -> std::process::Command,
+) -> std::io::Result<()> {
+    const LIMIT: Duration = Duration::from_secs(3);
+    if child.try_wait()?.is_some() {
+        return Ok(());
+    }
+    if let Some(pid) = child.id() {
+        let mut stop = tokio::process::Command::from(tree_command(pid));
+        stop.kill_on_drop(true);
+        match tokio::time::timeout(LIMIT, stop.output()).await {
+            Ok(Ok(output)) if output.status.success() => {}
+            _ => tracing::warn!("Could not confirm the end of the adapter process tree"),
+        }
+    }
+    if child.try_wait()?.is_none() {
+        tokio::time::timeout(LIMIT, child.kill()).await??;
+    }
+    Ok(())
 }
 
 impl Drop for OwnedChild {
     fn drop(&mut self) {
+        #[cfg(not(windows))]
         let _ = self.signal_group();
+        #[cfg(windows)]
+        if let (Some(mut child), Ok(runtime)) =
+            (self.child.take(), tokio::runtime::Handle::try_current())
+        {
+            if child.id().is_some() {
+                runtime.spawn(async move {
+                    let _ = stop_windows_tree(&mut child, crate::core::cmd::taskkill_tree).await;
+                });
+            }
+        }
         // The launcher also enables Child::kill_on_drop for portable cleanup.
     }
 }
@@ -191,6 +248,19 @@ pub(super) struct AdapterTurn<'a> {
 }
 
 impl AdapterTurn<'_> {
+    // A descendant can keep the output pipe open after the agent stops.
+    // On cancellation leave the read loop and let wait report the cancellation.
+    pub(super) async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(
+        &self,
+        lines: &mut crate::agents::runner::LossyLines<R>,
+    ) -> std::io::Result<Option<String>> {
+        tokio::select! {
+            biased;
+            _ = self.cancelled() => Ok(None),
+            line = lines.next_line() => line,
+        }
+    }
+
     pub(super) fn check_active(&self) -> Result<(), AcpError> {
         if self.owns_turn {
             Ok(())
@@ -278,7 +348,7 @@ impl AdapterProcess {
                 child.stop().await?;
                 Err(AcpError::Transport("adapter turn was cancelled".into()))
             }
-            status = child.0.wait() => status.map_err(|error| AcpError::Transport(format!("wait for adapter: {error}"))),
+            status = child.child().wait() => status.map_err(|error| AcpError::Transport(format!("wait for adapter: {error}"))),
         }
     }
 
@@ -321,10 +391,15 @@ mod tests {
 
     #[cfg(unix)]
     fn fixture(dir: &std::path::Path) -> Child {
+        shell_fixture(dir, "exec sleep 30")
+    }
+
+    #[cfg(unix)]
+    fn shell_fixture(dir: &std::path::Path, script: &str) -> Child {
         crate::agents::runner::try_spawn(
             "sh",
             None,
-            &["-c".into(), "exec sleep 30".into()],
+            &["-c".into(), script.into()],
             dir,
             "",
             None,
@@ -340,6 +415,57 @@ mod tests {
             false,
         )
         .unwrap()
+    }
+
+    #[tokio::test]
+    #[cfg(unix)] // run the Windows fallback against a real POSIX sleep process
+    async fn a_missing_tree_command_falls_back_without_reusing_a_reaped_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = fixture(dir.path());
+        let pid = child.id().unwrap();
+        let mut requested = None;
+        stop_windows_tree(&mut child, |id| {
+            requested = Some(id);
+            std::process::Command::new(dir.path().join("missing"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(requested, Some(pid));
+        assert!(child.id().is_none());
+        stop_windows_tree(&mut child, |_| panic!("already reaped"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[cfg(unix)] // a POSIX shell lets a descendant inherit the output pipe
+    async fn cancellation_interrupts_a_read_while_a_descendant_holds_stdout() {
+        let dir = tempfile::tempdir().unwrap();
+        // Keep this group outside the adapter so its writer survives cancel.
+        // The guard stops the group even if the assertion fails.
+        let mut writer = OwnedChild::new(shell_fixture(
+            dir.path(),
+            "sleep 30 & echo ready; exec 1>&-; wait",
+        ));
+        let mut lines = crate::agents::runner::lossy_lines(writer.child().stdout.take().unwrap());
+        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("ready"));
+        let process = AdapterProcess::default();
+        let turn = process.begin_turn();
+        {
+            let reading = turn.next_line(&mut lines);
+            tokio::pin!(reading);
+            assert!(futures::poll!(&mut reading).is_pending());
+            process.cancel().await.unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), reading)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                None
+            );
+        }
+        assert!(futures::poll!(Box::pin(lines.next_line())).is_pending());
+        writer.stop().await.unwrap();
     }
 
     #[tokio::test]
