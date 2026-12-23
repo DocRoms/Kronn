@@ -2513,6 +2513,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring-core",
+ "kronn-agent-jobs",
  "kronn-agent-tools",
  "kronn-artifacts",
  "kronn-audit",
@@ -2587,6 +2588,30 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml",
+ "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "kronn-agent-jobs"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "image",
+ "inventory",
+ "kronn-l1",
+ "kronn-task-journal",
+ "kronn-workflow-steps",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
  "tracing",
  "ts-rs",
  "uuid",
@@ -2996,6 +3021,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring-core",
+ "kronn-agent-jobs",
  "kronn-audit",
  "kronn-federation",
  "kronn-l0",

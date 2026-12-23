@@ -14,7 +14,7 @@ path = "../../src/layer2.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-pinned-config/test-support", "kronn-task-journal/test-support", "kronn-workflow-steps/test-support"]
+test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util", "kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-pinned-config/test-support", "kronn-task-journal/test-support", "kronn-workflow-steps/test-support", "kronn-agent-jobs/test-support"]
 
 [dependencies]
 serial_test = { workspace = true, optional = true }
@@ -29,6 +29,7 @@ kronn-portability = { path = "../portability", default-features = false }
 kronn-pinned-config = { path = "../pinned-config", default-features = false }
 kronn-task-journal = { path = "../task-journal", default-features = false }
 kronn-workflow-steps = { path = "../workflow-steps", default-features = false }
+kronn-agent-jobs = { path = "../agent-jobs", default-features = false }
 axum = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
@@ -102,6 +103,7 @@ kronn-portability = { path = "../portability", default-features = false, feature
 kronn-pinned-config = { path = "../pinned-config", default-features = false, features = ["test-support"] }
 kronn-task-journal = { path = "../task-journal", default-features = false, features = ["test-support"] }
 kronn-workflow-steps = { path = "../workflow-steps", default-features = false, features = ["test-support"] }
+kronn-agent-jobs = { path = "../agent-jobs", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 http-body-util = { workspace = true }
