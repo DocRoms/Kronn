@@ -41,26 +41,22 @@ pub mod api {
 }
 pub mod core {
     pub use kronn_artifacts::core::default_todo;
+    pub use kronn_documents::core::{
+        anti_hallu_step, audit_steps, discussion_cancel, docs_write, document_sections,
+        project_stack, redact_artifacts, validated_docs,
+    };
     pub use kronn_plugins::core::*;
     pub use kronn_rooms::core::pull_request_ci; // kronn-l2's core and the plugin modules
-    pub mod anti_hallu_step;
-    pub mod audit_steps;
     pub mod bridge_admit;
-    pub mod discussion_cancel;
-    pub mod docs_write;
     pub mod document_optimization;
-    pub mod document_sections;
-    pub mod project_stack;
-    pub mod redact_artifacts;
     pub mod template_manifest;
-    pub mod validated_docs;
 }
 pub mod db {
     pub use kronn_artifacts::db::{
         discussion_actions, kronn_action_engine, live_page_action_trusts, live_page_actions,
     };
+    pub use kronn_documents::db::audit_validation;
     pub use kronn_plugins::db::*; // kronn-l2's db and the MCP tool pins
-    pub mod audit_validation;
     pub mod discussion_questions;
     pub mod message_ingest;
 }
