@@ -4058,12 +4058,23 @@ export type DeleteManualModelRequest = { runtime_target_id: string, model_id: st
  * present even when empty, so "no migrations" is an explicit `[]`, never a
  * silent omission.
  */
-export type DeliveryManifestV1 = { version: string, task_ref: string, head_sha: string, files_touched: Array<ManifestFile>, tests: Array<ManifestTest>, dod_status: Array<ManifestDodStatus>, docs: Array<string>, migrations: Array<string>, risks: Array<string>, limitations: Array<string>, summary: string,
+export type DeliveryManifestV1 = {
+/**
+ * Immutable snapshot computed at delivery, absent on older deliveries.
+ */
+merge_check?: DeliveryMergeCheck, version: string, task_ref: string, head_sha: string, files_touched: Array<ManifestFile>, tests: Array<ManifestTest>, dod_status: Array<ManifestDodStatus>, docs: Array<string>, migrations: Array<string>, risks: Array<string>, limitations: Array<string>, summary: string,
 /**
  * KT-1246 — absent on deliveries made before the field existed and on
  * joined-CLI deliveries; a spawned worker must always state it.
  */
 tests_executed?: TestsExecuted | null, };
+
+export type DeliveryMergeCheck = { target_branch: string, target_sha: string | null, tree_sha: string | null, state: DeliveryMergeState, conflicts: Array<string>, };
+
+/**
+ * KT-1702. Only the server records the outcome of a simulated integration.
+ */
+export type DeliveryMergeState = "clean" | "citations" | "conflicts" | "unavailable";
 
 /**
  * KT-2409 — why a contact refused a chat message, for `WsMessage::DeliveryRefused`.
@@ -13305,7 +13316,11 @@ validations: Array<TaskExecutionValidationBuild>, };
  * sourced from the orchestration aggregate; task DoD, manifests, validations
  * and telemetry are joined here so clients never reconstruct lineage from chat.
  */
-export type TaskExecutionDetail = { lineage: TaskExecutionLineage, target_branch: string | null,
+export type TaskExecutionDetail = {
+/**
+ * While awaiting review, the delivered commit checked against the current target.
+ */
+review_merge?: DeliveryMergeCheck, lineage: TaskExecutionLineage, target_branch: string | null,
 /**
  * KT-1688 — the integration target's worktree and who owns it, so a wrong
  * target shows before the integration, not at it.

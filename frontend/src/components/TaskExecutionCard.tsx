@@ -49,6 +49,7 @@ export function TaskExecutionCard({
 
   const { lineage, target_branch, definition_of_done, attempts, validation_runs, usage, recovery } = detail;
   const exec = lineage.execution;
+  const merge = exec.status === 'AwaitingReview' ? detail.review_merge : undefined;
   const subDiscussionId = lineage.sub_discussion_id;
   const actions = allowedActions(exec.status, exec.interrupted_from_status);
   const cli = cliTokens(usage);
@@ -106,7 +107,22 @@ export function TaskExecutionCard({
         <dd data-testid="orch-exec-branch">{exec.child_branch ?? '—'}</dd>
 
         <dt>{t('orch.exec.target')}</dt>
-        <dd data-testid="orch-exec-target">{target_branch ?? '—'}</dd>
+        <dd data-testid="orch-exec-target">
+          {target_branch ?? '—'}{merge?.target_sha && `@${merge.target_sha.slice(0, 10)}`}
+          {merge && (
+            <span
+              className={merge.state === 'clean' ? undefined : 'orch-exec-partial'}
+              data-testid="orch-exec-merge"
+            >
+              {merge.state === 'clean' && <> · {t('orch.exec.mergeClean')}</>}
+              {merge.state === 'citations' && t('orch.exec.mergeCitations')}
+              {merge.state === 'unavailable' && t('orch.exec.mergeUnavailable')}
+              {merge.state === 'conflicts' && (
+                <>{t('orch.exec.mergeConflicts')} · {merge.conflicts.join(', ')}</>
+              )}
+            </span>
+          )}
+        </dd>
 
         <dt>{t('orch.exec.integrated')}</dt>
         <dd data-testid="orch-exec-integrated">{exec.integrated_sha ?? '—'}</dd>

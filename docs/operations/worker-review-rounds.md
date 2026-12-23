@@ -22,6 +22,22 @@ quota, integration failures) are unchanged. What it does not bound is a worker l
 never converges: that burns tokens until one of those, or the token budget below, stops it. Settings and
 the extend form say so next to the checkbox.
 
+### A delivery that conflicts with the target
+
+Before requesting review, Kronn simulates a merge of the delivered commit into the current local
+target with `git merge-tree`. It leaves both checkouts untouched. A conflict lists the paths and
+keeps the worker in `Working` without spending a review round. Merge the target into the worker
+branch, resolve the conflicts and deliver again. Ask the principal to do this if the worker
+cannot merge. Integration still handles conflicts limited to documentation citation anchors.
+`[src: file: backend/src/api/orchestration/delivery_merge.rs:12-70#simulate]`
+`[src: file: backend/src/api/orchestration/delivery_merge.rs:92-102#refusal]`
+
+The server records `merge_check` on a delivery with a target. While awaiting review, the execution
+card and `task_exec_status` show the current result. The full view lists any new conflicts under
+`review_merge.conflicts`. The original delivery stays unchanged when the target moves. If the
+check cannot run, the review shows it as unavailable. Integration still checks the target again.
+`[src: file: backend/src/api/orchestration/delivery_merge.rs:128-171#refresh_review_merge]`
+
 ### The token budget stays authoritative
 
 A campaign's `token_budget` (`NULL` = none; single-task launches have none) is checked, against the tokens

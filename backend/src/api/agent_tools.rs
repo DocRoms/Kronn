@@ -3151,7 +3151,14 @@ impl KronnToolExecutor {
                     })
                     .await;
                 match result {
-                    Ok(detail) => ok(call, json!(detail)),
+                    Ok(mut detail) => {
+                        crate::api::orchestration::delivery_merge::refresh_review_merge(
+                            &self.state.db,
+                            &mut detail,
+                        )
+                        .await;
+                        ok(call, json!(detail))
+                    }
                     Err(error) => fail(call, error.to_string()),
                 }
             }

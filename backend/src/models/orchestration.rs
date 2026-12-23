@@ -1674,6 +1674,10 @@ pub struct TaskExecutionIntegrationTarget {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TaskExecutionDetail {
+    /// While awaiting review, the delivered commit checked against the current target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review_merge: Option<DeliveryMergeCheck>,
     pub lineage: TaskExecutionLineage,
     pub target_branch: Option<String>,
     /// KT-1688 — the integration target's worktree and who owns it, so a wrong
@@ -2093,6 +2097,27 @@ pub struct ManifestDodStatus {
     pub evidence: Option<String>,
 }
 
+/// KT-1702. Only the server records the outcome of a simulated integration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DeliveryMergeState {
+    Clean,
+    Citations,
+    Conflicts,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DeliveryMergeCheck {
+    pub target_branch: String,
+    pub target_sha: Option<String>,
+    pub tree_sha: Option<String>,
+    pub state: DeliveryMergeState,
+    pub conflicts: Vec<String>,
+}
+
 /// Worker → backend/principal delivery (ADR §5, KT-319 DoD-1). Every field DoD-1
 /// enumerates is REQUIRED: `docs` / `migrations` / `risks` / `limitations` are
 /// present even when empty, so "no migrations" is an explicit `[]`, never a
@@ -2100,6 +2125,10 @@ pub struct ManifestDodStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DeliveryManifestV1 {
+    /// Immutable snapshot computed at delivery, absent on older deliveries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub merge_check: Option<DeliveryMergeCheck>,
     pub version: String,
     pub task_ref: String,
     pub head_sha: String,

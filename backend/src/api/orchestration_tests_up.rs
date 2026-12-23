@@ -4043,6 +4043,7 @@ fn delivery_without_a_passing_clippy_all_targets_entry_warns_the_principal() {
             risks: vec![],
             limitations: vec![],
             summary: "s".into(),
+            merge_check: None,
             tests_executed: None,
         }
     };
@@ -9998,11 +9999,6 @@ async fn every_send_back_after_approval_notifies_the_principal_that_approved() {
     assert!(git(Path::new(&path), &["commit", "-m", "worker readme"])
         .status
         .success());
-    std::fs::write(repo.path().join("README.md"), "parent version").unwrap();
-    assert!(git(repo.path(), &["add", "."]).status.success());
-    assert!(git(repo.path(), &["commit", "-m", "parent readme"])
-        .status
-        .success());
     let manifest = manifest_json_with_files_for_dod(
         &git_rev(Path::new(&path), "HEAD"),
         serde_json::json!([{ "path": "README.md", "kind": "modified" }]),
@@ -10016,6 +10012,12 @@ async fn every_send_back_after_approval_notifies_the_principal_that_approved() {
         matches!(redelivery, DeliverOutcome::Delivered { .. }),
         "{redelivery:?}"
     );
+    // Clean when delivered: the target moves only now.
+    std::fs::write(repo.path().join("README.md"), "parent version").unwrap();
+    assert!(git(repo.path(), &["add", "."]).status.success());
+    assert!(git(repo.path(), &["commit", "-m", "parent readme"])
+        .status
+        .success());
     let approval = decide_review(
         &db,
         &exec_id,
@@ -24578,6 +24580,170 @@ async fn assert_nothing_was_delivered(db: &Database, exec_id: &str, parent: &str
         .await
         .unwrap();
     assert_eq!(journaled.as_deref(), Some(detail));
+}
+
+fn commit_merge_fixture(repo: &Path, path: &str, body: &str) {
+    std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
+    std::fs::write(repo.join(path), body).unwrap();
+    assert!(git(repo, &["add", path]).status.success());
+    assert!(git(repo, &["commit", "-m", "change"]).status.success());
+}
+
+async fn merge_fixture(
+    db: &Database,
+    repo: &Path,
+    file: &str,
+    body: &str,
+) -> (String, String, String) {
+    let (_, parent, _, id) = attached_cli_worker(db, repo).await;
+    let e = id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE orchestration_runs SET target_branch='main' WHERE id = \
+             (SELECT orchestration_run_id FROM task_executions WHERE id = ?1)",
+            [e],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let path = managed_worktree_path(db, &id).await;
+    let worker = Path::new(&path);
+    commit_merge_fixture(worker, file, body);
+    let manifest = manifest_json_with_files_for_dod(
+        &git_rev(worker, "HEAD"),
+        serde_json::json!([{"path":file,"kind":"added"}]),
+        &dod_id_for_execution(db, &id).await,
+        true,
+    );
+    (parent, id, manifest)
+}
+
+#[tokio::test]
+async fn delivery_merge_conflicts_refused_without_review_or_worktree_changes() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let file = "a file.txt";
+    let (parent, id, manifest) = merge_fixture(&db, repo.path(), file, "worker\n").await;
+    commit_merge_fixture(repo.path(), file, "target\n");
+    let path = managed_worktree_path(&db, &id).await;
+    let worker = Path::new(&path);
+    let before = git_rev(worker, "HEAD");
+    let result = deliver_worker_manifest(&db, &id, "ClaudeCode", "sess-a", &manifest)
+        .await
+        .unwrap();
+    let DeliverOutcome::InvalidManifest(reason) = result else {
+        panic!("{result:?}")
+    };
+    for needle in ["a file.txt", "main", "merge", "redeliver"] {
+        assert!(reason.contains(needle), "{reason}");
+    }
+    assert_nothing_was_delivered(&db, &id, &parent, &reason).await;
+    assert_eq!(exec_of(&db, &id).await.review_rounds, 0);
+    assert_eq!(git_rev(worker, "HEAD"), before);
+    for tree in [repo.path(), worker] {
+        assert!(git(tree, &["status", "--porcelain"]).stdout.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn delivery_merge_snapshot_is_authoritative_and_review_tracks_the_target() {
+    use crate::models::DeliveryMergeState;
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let file = "a file.txt";
+    let (parent, id, manifest) = merge_fixture(&db, repo.path(), file, "worker\n").await;
+    let mut supplied: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    supplied["merge_check"] = serde_json::json!({"state":"clean","target_branch":"other","target_sha":"fake","tree_sha":"fake","conflicts":[]});
+    let head = git_rev(repo.path(), "main");
+    let result = deliver_worker_manifest(&db, &id, "ClaudeCode", "sess-a", &supplied.to_string())
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, DeliverOutcome::Delivered { .. }),
+        "{result:?}"
+    );
+    let target_at_delivery = format!("main@{}", short_sha(&head));
+    assert!(messages_of(&db, &parent)
+        .await
+        .iter()
+        .any(|m| m.content.contains(&target_at_delivery)));
+    let e = id.clone();
+    let mut detail = db
+        .with_conn(move |conn| execution_detail(conn, &e))
+        .await
+        .unwrap();
+    let snapshot = detail.attempts[0]
+        .delivery
+        .as_ref()
+        .unwrap()
+        .merge_check
+        .clone()
+        .unwrap();
+    assert_eq!(snapshot.state, DeliveryMergeState::Clean);
+    assert_eq!(snapshot.target_branch, "main");
+    assert_eq!(snapshot.target_sha.as_ref(), Some(&head));
+    let path = managed_worktree_path(&db, &id).await;
+    assert_eq!(
+        snapshot.tree_sha,
+        Some(git_rev(Path::new(&path), "HEAD^{tree}"))
+    );
+    delivery_merge::refresh_review_merge(&db, &mut detail).await;
+    assert_eq!(detail.review_merge.as_ref(), Some(&snapshot));
+    commit_merge_fixture(repo.path(), file, "target\n");
+    // A later worker commit would now merge cleanly. The principal reviews the submitted one.
+    commit_merge_fixture(Path::new(&path), file, "target\n");
+    delivery_merge::refresh_review_merge(&db, &mut detail).await;
+    let live = detail.review_merge.as_ref().unwrap();
+    assert_eq!(live.state, DeliveryMergeState::Conflicts);
+    assert_eq!(live.target_sha, Some(git_rev(repo.path(), "HEAD")));
+    assert_eq!(live.conflicts, [file]);
+    let compact = compact_execution_status(&detail, None);
+    assert_eq!(compact.review_merge, Some(DeliveryMergeState::Conflicts));
+    assert!(compact.next_action.unwrap().reason.contains("conflicts"));
+    assert_eq!(
+        detail.attempts[0]
+            .delivery
+            .as_ref()
+            .unwrap()
+            .merge_check
+            .as_ref(),
+        Some(&snapshot)
+    );
+    detail.target_branch = Some("missing".to_owned());
+    delivery_merge::refresh_review_merge(&db, &mut detail).await;
+    assert_eq!(
+        detail.review_merge.unwrap().state,
+        DeliveryMergeState::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn delivery_merge_leaves_citation_only_conflicts_to_integration() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_, id, manifest) = merge_fixture(&db, repo.path(), OVERVIEW, &overview(15, 35)).await;
+    commit_merge_fixture(repo.path(), OVERVIEW, &overview(13, 33));
+    let result = deliver_worker_manifest(&db, &id, "ClaudeCode", "sess-a", &manifest)
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, DeliverOutcome::Delivered { .. }),
+        "{result:?}"
+    );
+    let detail = db
+        .with_conn(move |conn| execution_detail(conn, &id))
+        .await
+        .unwrap();
+    let check = detail.attempts[0]
+        .delivery
+        .as_ref()
+        .unwrap()
+        .merge_check
+        .as_ref()
+        .unwrap();
+    assert_eq!(check.state, crate::models::DeliveryMergeState::Citations);
+    assert_eq!(check.conflicts, [OVERVIEW]);
 }
 
 /// KT-1992 — a manifest with no commit past the base and no DoD item met is a

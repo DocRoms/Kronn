@@ -27,6 +27,7 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod delivery_merge;
 use crate::core::room_lang::RoomLang;
 use crate::core::task_worker_env::{Capability, ToolchainCapabilities};
 use crate::core::{scanner, worktree};
@@ -13018,6 +13019,26 @@ async fn deliver_authorized_worker_manifest_inner(
         }
     }
     let child = exec.sub_discussion_id.clone().unwrap_or_default();
+    // KT-1702: compute before requesting review, without holding the checkpoint lock.
+    // Replace any worker claim while retaining extension fields in the original JSON.
+    let merge_check = if let Some(target) = git_facts.target_branch.clone() {
+        let check = delivery_merge::check(git_facts.repo, target, git_facts.head_sha, None).await;
+        if let Some(reason) = delivery_merge::refusal(&check) {
+            return Ok(DeliverOutcome::InvalidManifest(reason));
+        }
+        Some(check)
+    } else {
+        None
+    };
+    let mut stored: serde_json::Value = serde_json::from_str(&normalized_manifest_json)
+        .map_err(|error| ProvisionError::Internal(error.to_string()))?;
+    if let Some(object) = stored.as_object_mut() {
+        object.remove("merge_check");
+        if let Some(check) = &merge_check {
+            object.insert("merge_check".to_owned(), serde_json::json!(check));
+        }
+    }
+    let normalized_manifest_json = stored.to_string();
     let provider_changes = {
         let exec_id = exec.id.clone();
         db.with_read_conn(move |conn| crate::db::orchestration::provider_changes(conn, &exec_id))
@@ -13040,6 +13061,12 @@ async fn deliver_authorized_worker_manifest_inner(
         &provider_changes,
         lang,
     );
+    if let Some(check) = &merge_check {
+        review_request.content.push_str("\n\n");
+        review_request
+            .content
+            .push_str(&delivery_merge::notice(check, lang));
+    }
     if let Some(warning) = delivery_lint_gate_warning(&manifest, lang) {
         review_request.content.push_str("\n\n");
         review_request.content.push_str(&warning);
@@ -13126,6 +13153,7 @@ async fn deliver_authorized_worker_manifest_inner(
 
 #[derive(Debug)]
 pub struct DeliveryGitFacts {
+    target_branch: Option<String>,
     repo: std::path::PathBuf,
     base_sha: String,
     head_sha: String,
@@ -13411,6 +13439,7 @@ fn unchanged_delivery_refusal(
         return None;
     }
     let claims = |manifest: &DeliveryManifestV1| DeliveryManifestV1 {
+        merge_check: None,
         summary: String::new(),
         head_sha: String::new(),
         ..manifest.clone()
@@ -13470,7 +13499,13 @@ async fn delivery_git_facts(
         .ok_or_else(|| "execution has no pinned base_sha".to_string())?;
     let upstream = execution_upstream_source(db, exec).await;
     // KT-2115 item 27 — read even when the run has no project.
-    let target = execution_target_branch(db, &exec.id).await;
+    let run_id = exec.orchestration_run_id.clone();
+    let target = db
+        .with_read_conn(move |conn| crate::db::orchestration::get_orchestration_run(conn, &run_id))
+        .await
+        .map_err(|error| format!("cannot read integration target: {error}"))?
+        .ok_or_else(|| "execution has no orchestration run".to_string())?
+        .target_branch;
     delivery_git_facts_from_repo(repo, base_rev, upstream, target.as_deref())
 }
 
@@ -13534,6 +13569,7 @@ pub fn delivery_git_facts_from_repo(
         && worktree::has_own_commit_since(&repo, &base, &current, target_branch)
             .map_err(|error| format!("cannot inspect the delivered commits: {error}"))?;
     Ok(DeliveryGitFacts {
+        target_branch: target_branch.map(str::to_owned),
         repo,
         base_sha: base,
         head_sha: current,
@@ -16216,16 +16252,16 @@ pub fn brief_for_agent(content: String, agent_type: Option<&str>, lang: RoomLang
     );
     let replacement = lang.pick(
         "## Intégrer la branche cible\n\
-         Votre sandbox ne peut pas écrire le dossier git de ce worktree : le principal intègre \
+         Avant de livrer, signalez au principal tout conflit avec la cible à jour. Votre sandbox ne peut pas écrire le dossier git de ce worktree : le principal intègre \
          la branche cible dans votre branche quand c'est nécessaire, vous ne fusionnez pas.\n\n",
         "## Integrate the target branch\n\
-         Your sandbox cannot write this worktree's git directory: the principal integrates \
+         Before delivering, report conflicts with the current target to the principal. Your sandbox cannot write this worktree's git directory: the principal integrates \
          the target branch into your branch when it is needed, you do not merge.\n\n",
         "## Integrar la rama de destino\n\
-         Tu sandbox no puede escribir el directorio git de este worktree: el principal integra \
+         Antes de entregar, informa al principal de los conflictos con el destino actualizado. Tu sandbox no puede escribir el directorio git de este worktree: el principal integra \
          la rama de destino en tu rama cuando hace falta, tú no fusionas.\n\n",
         "## 集成目标分支\n\
-         您的沙箱无法写入此工作树的 git 目录：需要时由主代理把目标分支集成到您的分支，您不需要合并。\n\n",
+         交付前请向主代理报告与最新目标分支的冲突。您的沙箱无法写入此工作树的 git 目录：需要时由主代理把目标分支集成到您的分支，您不需要合并。\n\n",
     );
     let Some(start) = content.find(heading) else {
         return content;
@@ -19022,7 +19058,7 @@ pub fn worker_brief_markdown_in(
         lang.pick(
             format!(
                 "## Intégrer la branche cible\n\
-                 Quand le principal vous demande d'intégrer la branche cible dans votre branche, c'est le \
+                 Avant de livrer, intégrez la cible à jour dans votre branche si elle a avancé. C'est le \
                  seul merge permis (il va dans ce sens : cible → votre branche, jamais l'inverse).\n\
                  1. Lancez `git merge --no-commit --no-ff <cible>` dans votre worktree.\n\
                  2. En cas de conflit, résolvez-le dans les fichiers.\n\
@@ -19037,7 +19073,7 @@ pub fn worker_brief_markdown_in(
             ),
             format!(
                 "## Integrate the target branch\n\
-                 When the principal asks you to integrate the target branch into your branch, it is the \
+                 Before delivering, merge the current target into your branch if it has advanced. This is the \
                  only merge allowed (it goes in that direction: target → your branch, never the reverse).\n\
                  1. Run `git merge --no-commit --no-ff <target>` in your worktree.\n\
                  2. In case of a conflict, resolve it in the files.\n\
@@ -19051,7 +19087,7 @@ pub fn worker_brief_markdown_in(
             ),
             format!(
                 "## Integrar la rama de destino\n\
-                 Cuando el principal te pida integrar la rama de destino en tu rama, es el único \
+                 Antes de entregar, integra el destino actualizado en tu rama si ha avanzado. Es el único \
                  merge permitido (va en ese sentido: destino → tu rama, nunca al revés).\n\
                  1. Ejecuta `git merge --no-commit --no-ff <destino>` en tu worktree.\n\
                  2. Si hay un conflicto, resuélvelo en los archivos.\n\
@@ -19066,7 +19102,7 @@ pub fn worker_brief_markdown_in(
             ),
             format!(
                 "## 集成目标分支\n\
-                 当主代理要求您把目标分支集成到您的分支时，这是唯一允许的 merge（方向是：目标分支 → \
+                 交付前，如果目标分支有更新，请将其合并到您的分支。这是唯一允许的 merge（方向是：目标分支 → \
                  您的分支，绝不反过来）。\n\
                  1. 在您的工作树中运行 `git merge --no-commit --no-ff <目标分支>`。\n\
                  2. 如有冲突，请在文件中解决。\n\
@@ -19082,7 +19118,7 @@ pub fn worker_brief_markdown_in(
         lang.pick(
             format!(
                 "## Intégrer la branche cible\n\
-                 Quand le principal vous demande d'intégrer la branche cible dans votre branche, c'est le \
+                 Avant de livrer, intégrez la cible à jour dans votre branche si elle a avancé. C'est le \
                  seul merge permis (il va dans ce sens : cible → votre branche, jamais l'inverse).\n\
                  1. Lancez `{merge_cmd} <cible>` dans votre worktree.\n\
                  2. En cas de conflit, résolvez-le, `git add` les fichiers résolus, puis terminez avec \
@@ -19094,7 +19130,7 @@ pub fn worker_brief_markdown_in(
             ),
             format!(
                 "## Integrate the target branch\n\
-                 When the principal asks you to integrate the target branch into your branch, it is the \
+                 Before delivering, merge the current target into your branch if it has advanced. This is the \
                  only merge allowed (it goes in that direction: target → your branch, never the reverse).\n\
                  1. Run `{merge_cmd} <target>` in your worktree.\n\
                  2. In case of a conflict, resolve it, `git add` the resolved files, then finish with \
@@ -19105,7 +19141,7 @@ pub fn worker_brief_markdown_in(
             ),
             format!(
                 "## Integrar la rama de destino\n\
-                 Cuando el principal te pida integrar la rama de destino en tu rama, es el único \
+                 Antes de entregar, integra el destino actualizado en tu rama si ha avanzado. Es el único \
                  merge permitido (va en ese sentido: destino → tu rama, nunca al revés).\n\
                  1. Ejecuta `{merge_cmd} <destino>` en tu worktree.\n\
                  2. Si hay un conflicto, resuélvelo, haz `git add` de los archivos resueltos y \
@@ -19117,7 +19153,7 @@ pub fn worker_brief_markdown_in(
             ),
             format!(
                 "## 集成目标分支\n\
-                 当主代理要求您把目标分支集成到您的分支时，这是唯一允许的 merge（方向是：目标分支 → \
+                 交付前，如果目标分支有更新，请将其合并到您的分支。这是唯一允许的 merge（方向是：目标分支 → \
                  您的分支，绝不反过来）。\n\
                  1. 在您的工作树中运行 `{merge_cmd} <目标分支>`。\n\
                  2. 如有冲突，请解决冲突，对已解决的文件执行 `git add`，然后用 `{finish_merge_cmd}` \
@@ -20679,6 +20715,7 @@ pub fn execution_detail(
     let validation_runs = crate::db::orchestration::list_validation_runs(conn, exec_id)?;
     let build_timing = execution_build_timing(conn, &lineage.execution, &validation_runs)?;
     Ok(crate::models::TaskExecutionDetail {
+        review_merge: None,
         lineage,
         target_branch: run.target_branch,
         integration_target,
@@ -21011,6 +21048,7 @@ pub async fn get_execution_detail(
     {
         Ok(mut view) => {
             attach_runtime_liveness(&state, &mut view);
+            delivery_merge::refresh_review_merge(&state.db, &mut view).await;
             Json(ApiResponse::ok(view))
         }
         Err(error) => Json(ApiResponse::err_coded(
@@ -25217,6 +25255,8 @@ pub struct CompactNextAction {
 /// characters; `view: full` keeps the whole projection.
 #[derive(Debug, Clone, Serialize)]
 pub struct TaskExecutionCompactStatus {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_merge: Option<crate::models::DeliveryMergeState>,
     pub id: String,
     pub task: String,
     pub status: TaskExecutionStatus,
@@ -25438,6 +25478,8 @@ pub fn compact_next_action(
     }
     let (tool, reason) = match execution.status {
         Done | Failed | Cancelled => return None,
+        AwaitingReview if detail.review_merge.as_ref().is_some_and(|check| check.state == crate::models::DeliveryMergeState::Conflicts) =>
+            (Some("task_exec_review"), "target conflicts with the delivery; see review_merge.conflicts in full status"),
         AwaitingReview => (Some("task_exec_review"), "review the delivery at head_sha"),
         Blocked
             if execution.blocked_reason_code
@@ -25778,6 +25820,7 @@ pub fn compact_execution_status(
 ) -> TaskExecutionCompactStatus {
     let execution = &detail.lineage.execution;
     let mut compact = TaskExecutionCompactStatus {
+        review_merge: detail.review_merge.as_ref().map(|check| check.state),
         id: execution.id.clone(),
         task: detail.lineage.task_reference.clone(),
         status: execution.status,
@@ -26025,6 +26068,7 @@ pub async fn task_exec_status(
         }
     };
     attach_runtime_liveness(&state, &mut detail);
+    delivery_merge::refresh_review_merge(&state.db, &mut detail).await;
     let body = match view {
         TaskExecStatusView::Compact => {
             serde_json::to_value(compact_execution_status(&detail, wait))
@@ -29918,6 +29962,7 @@ pub mod tests {
         let mediated = brief_for(true, true);
         for needle in [
             "## Intégrer la branche cible",
+            "Avant de livrer, intégrez la cible à jour dans votre branche",
             "git merge --no-commit --no-ff <cible>",
             "Appelez `task_exec_commit` avec les fichiers résolus",
             "deux parents",

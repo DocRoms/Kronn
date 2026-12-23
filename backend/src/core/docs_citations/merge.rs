@@ -315,6 +315,21 @@ fn resolve_anchor_only(text: &str) -> Option<String> {
     (conflicts > 0).then_some(out)
 }
 
+/// Apply exactly the integration predicate to the conflict markers in a
+/// simulated merge. Neither checkout has a merge in progress at delivery.
+pub fn anchor_only_in_tree(root: &Path, tree: &str, path: &str) -> bool {
+    if !is_checked_doc(path) {
+        return false;
+    }
+    crate::core::lane_git::git_output_without_drivers(
+        root,
+        &["cat-file", "blob", &format!("{tree}:{path}")],
+        &[],
+    )
+    .and_then(|bytes| String::from_utf8(bytes).ok())
+    .is_some_and(|text| resolve_anchor_only(&text).is_some())
+}
+
 /// Resolves, in the merge in progress, every doc whose conflicts are only
 /// citation anchors: the target's side (`MERGE_HEAD`) wins and the file is
 /// staged. Any other conflict is left exactly as git wrote it.
