@@ -296,7 +296,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   run the agent's save changed** [src: file: backend/src/api/quick_execs.rs:181-202#approve_by_trust].
   The run then puts the line under that sandbox, which closes the data dir and
   the container runtimes to it (KT-2295)
-  [src: file: backend/src/workflows/exec_step.rs:144-155#confined_for_level].
+  [src: file: backend/src/workflows/exec_step.rs:147-158#confined_for_level].
   The sandbox confines the line's own process, not a daemon it talks to: a
   container or VM runtime client (`docker run -v <data dir>:/x …`, `docker
   cp`, `kubectl cp`) has its daemon read any host path. So a level never
@@ -313,7 +313,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   for the decision and the wrap
   [src: file: backend/src/workflows/exec_step.rs:225-232#confined_quick_exec_line].
   A CollectApiData Exec source, saved or inline, is launched the same way
-  [src: file: backend/src/workflows/collect_api_data_step.rs:278#execute_quick_exec_line],
+  [src: file: backend/src/workflows/collect_api_data_step.rs:287#execute_quick_exec_line],
   so an inline source a level approved also fails closed at the spawn without a
   sandbox; its refusal names the command line, not a Quick Exec. Every other
   workflow Exec step keeps KT-1492 (it runs unconfined without a sandbox, as
@@ -452,11 +452,11 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/core/argv_roles.rs:291-296#level_never_approves]
     [src: file: backend/src/api/quick_execs.rs:208#level_never_approves].
     The same holds for an agent's workflow Exec step, its setup and its inline
-    sources [src: file: backend/src/workflows/exec_step.rs:663-667#step_level_refusal_reason].
+    sources [src: file: backend/src/workflows/exec_step.rs:728-732#step_level_refusal_reason].
     A line or step a level approved before the rule is held at run, and the
     approval withdrawn and journaled
     [src: file: backend/src/api/quick_execs.rs:2324#level_refusal_reason]
-    [src: file: backend/src/workflows/exec_step.rs:679-683#level_argument_program_refusal].
+    [src: file: backend/src/workflows/exec_step.rs:744-748#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
     [src: file: backend/src/core/argv_roles.rs:2354-2364#npm_command]; pnpm runs a
@@ -783,7 +783,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/quick_execs.rs:94#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
-    [src: file: backend/src/api/agent_tools.rs:5447-5448#stale],
+    [src: file: backend/src/api/agent_tools.rs:5456-5457#stale],
     and readiness reports it as a command to edit, not an approval to give
     [src: file: backend/src/workflows/readiness.rs:22-24#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
@@ -798,12 +798,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     refused by the runner before it starts, on the main path and in
     `on_failure`; when only a level approved it, that approval is withdrawn and
     journaled, so the step shows again among those a human must look at
-    [src: file: backend/src/workflows/exec_step.rs:698-707#hold_stale_step]
-    [src: file: backend/src/workflows/exec_step.rs:622-624#stale_step_refusal].
+    [src: file: backend/src/workflows/exec_step.rs:763-772#hold_stale_step]
+    [src: file: backend/src/workflows/exec_step.rs:687-689#stale_step_refusal].
     A withdrawal that fails is logged only: the step is refused all the same.
     Readiness lists each stale command, the main command, the setup and every
     inline source, as a validation error with the `stale_command` reason
-    [src: file: backend/src/workflows/exec_step.rs:568-571#stale_phases]
+    [src: file: backend/src/workflows/exec_step.rs:633-636#stale_phases]
     [src: file: backend/src/workflows/readiness.rs:1047#stale_phases], and
     never also as an approval to give: the approval findings of a stale phase
     are left out [src: file: backend/src/workflows/readiness.rs:1132#stale_phase].
@@ -815,8 +815,8 @@ the user, outside the vault sandbox, with its output returned to the model.
     background job refuses a stale saved line first, and the list of lines an
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
-    [src: file: backend/src/api/agent_jobs.rs:436#stale_quick_exec_refusal]
-    [src: file: backend/src/api/agent_tools.rs:5447#stale_quick_exec_refusal].
+    [src: file: backend/src/api/agent_jobs.rs:517#stale_quick_exec_refusal]
+    [src: file: backend/src/api/agent_tools.rs:5456#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
     another program than the binary compared [src: file: backend/src/api/workflows.rs:299-304#FORBIDDEN].
@@ -851,8 +851,8 @@ the user, outside the vault sandbox, with its output returned to the model.
     the project's workflows [src: file: backend/src/db/quick_execs.rs:289#list_workflows],
     and the run checks the block again for a step or an inline source only a
     level approved, which covers a grant that won a race
-    [src: file: backend/src/workflows/exec_step.rs:534-538#level_block_refusal]
-    [src: file: backend/src/workflows/collect_api_data_step.rs:212#binary_block].
+    [src: file: backend/src/workflows/exec_step.rs:599-603#level_block_refusal]
+    [src: file: backend/src/workflows/collect_api_data_step.rs:221#binary_block].
   - **Lifting.** With an authenticator enrolled, the lift dialog asks the code
     before its first request; a lift sent without a code is answered « code
     needed » without checking it, so asking never counts a failed attempt
@@ -1049,7 +1049,7 @@ its step starts, not when the run starts: Quick Execs are not pinned per run
 (KT-1096 pins Quick Prompts and Quick APIs only). A CollectApiData source
 refuses an agent line whose `updated_at` is later than the root run's start, so
 an agent edit made mid-run, even one its level re-approved, does not run in that
-run [src: file: backend/src/workflows/collect_api_data_step.rs:386-392#refuse_agent_line_changed_during_run].
+run [src: file: backend/src/workflows/collect_api_data_step.rs:395-401#refuse_agent_line_changed_during_run].
 This is fail-closed: a human activation made mid-run is refused for that run
 too, and the next run reads it. Two cases are not covered:
 - An Exec step that reaches a Quick Exec through `{{refs.x}}` / `KRONN_REF_*`
@@ -1109,7 +1109,7 @@ too, and the next run reads it. Two cases are not covered:
   agent mark (the mark was only set for templated lines), so it stays active.
   Nothing in the database tells it apart from a human's line.
 - An activation approves a program **name**, resolved through the `PATH` the
-  child inherits at the spawn [src: file: backend/src/workflows/exec_step.rs:79#step_command].
+  child inherits at the spawn [src: file: backend/src/workflows/exec_step.rs:82#step_command].
   A directory on that `PATH` the agent can write to (`/opt/homebrew/bin`,
   `~/.local/bin`) can put another binary in front of the one the human
   activated. This sits with the files a program loads: the activation does not

@@ -26,7 +26,7 @@ not every `JoinError`. The claim stops at the drain: on Unix `shutdown` first
 kills the process group the child leads, so only a descendant outside that group
 can still hold the inherited pipe, and that one is not Kronn's to terminate.
 [src: file: backend/src/acp.rs:693-735#finish]
-[src: file: backend/src/acp.rs:1939-1973#shutdown]
+[src: file: backend/src/acp.rs:1945-1979#shutdown]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
 
 The Unix-only regression fixtures observe a real subprocess over a socket the
@@ -43,9 +43,9 @@ A FIFO read through `tokio::fs` was tried first and rejected: it is delegated to
 red run could pin a blocking-pool thread for the rest of the suite. The timeouts
 that remain are anti-hang bounds, never waits — every one of them resolves on a
 socket event.
-[src: file: backend/src/acp.rs:4583-4600#FixtureLink]
-[src: file: backend/src/acp.rs:4620-4655#command]
-[src: file: backend/src/acp.rs:4602-4605#FIXTURE_GUARD]
+[src: file: backend/src/acp.rs:4593-4610#FixtureLink]
+[src: file: backend/src/acp.rs:4630-4665#command]
+[src: file: backend/src/acp.rs:4612-4615#FIXTURE_GUARD]
 
 The in-process tests pin the ownership rules without a subprocess and without
 timing, including that a PANICKING drain is reported as an error rather than
@@ -53,9 +53,9 @@ folded into the non-fatal cancellation policy: the drained task holds a `oneshot
 the event that the task was dropped. The cancellation test polls the `shutdown`
 future once before dropping it — an unpolled `async fn` has not run its body, so
 dropping it would exercise nothing and pass for the wrong reason.
-[src: file: backend/src/acp.rs:4461-4478#dropping_the_dispatcher_owner_cancels_the_drain]
-[src: file: backend/src/acp.rs:4528-4550#a_panicking_drain_is_reported_as_an_error]
-[src: file: backend/src/acp.rs:4552-4581#cancelling_a_shutdown_in_flight_still_cancels_the_drain]
+[src: file: backend/src/acp.rs:4471-4488#dropping_the_dispatcher_owner_cancels_the_drain]
+[src: file: backend/src/acp.rs:4538-4560#a_panicking_drain_is_reported_as_an_error]
+[src: file: backend/src/acp.rs:4562-4591#cancelling_a_shutdown_in_flight_still_cancels_the_drain]
 
 Before the runner hands ownership to its turn task, every startup failure must
 finish the ACP host: each error return goes through `acp_start_failure`, none
@@ -65,9 +65,9 @@ session-creation failures, and no longer discards its own cleanup error. A
 scripted transport counts its shutdowns, so "did this path clean up?" is
 asserted on all three outcomes rather than read off the source — and a failing
 cleanup never replaces the failure that caused it.
-[src: file: backend/src/agents/runner.rs:7271-7280#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:7271-7282#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:7271-7279#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7303-7312#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7303-7314#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7303-7311#acp_start_failure]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:417-428#ScriptedTransport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:512-552#discovery_shuts_the_transport_down_when_initialize_fails]

@@ -1,0 +1,8 @@
+{
+  "name": "kronn-image-playwright-mcp",
+  "private": true,
+  "description": "What backend/Dockerfile installs with `npm ci` to fetch the browser. After a version change, run `npm install --package-lock-only --ignore-scripts` here.",
+  "dependencies": {
+    "@playwright/mcp": "0.0.88"
+  }
+}

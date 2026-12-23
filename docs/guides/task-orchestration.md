@@ -236,10 +236,10 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:17960-17961#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:18016-18017#has_room_publication]
 [src: file: backend/src/api/orchestration.rs:18042-18124#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:14633-14657#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:26450-26560#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs:14689-14713#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs:26569-26679#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -248,7 +248,7 @@ guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
 [src: file: backend/src/models/setup.rs:1256-1267#agent_handoff_paid_limit]
-[src: file: backend/src/db/discussions.rs:2073-2074#MAX_AGENT_HANDOFF_DEPTH]
+[src: file: backend/src/db/discussions.rs:2070-2071#MAX_AGENT_HANDOFF_DEPTH]
 [src: file: backend/src/db/discussions.rs:2077-2112#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:2298-2338#cli_mention_targets]
 [src: file: backend/src/db/discussions.rs:2378-2421#already_scheduled]
@@ -724,7 +724,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:22819#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:22875#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

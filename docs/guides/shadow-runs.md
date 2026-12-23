@@ -85,10 +85,10 @@ Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
 [src: file: backend/src/api/workflows.rs:4147#AGENT_SHADOW_REFUSAL]
-[src: file: backend/src/workflows/shadow.rs:1838-1840#keep_stored_shadows]
+[src: file: backend/src/workflows/shadow.rs:1890-1892#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
-[src: file: backend/src/workflows/shadow.rs:1683-1685#validate]
+[src: file: backend/src/workflows/shadow.rs:1735-1737#validate]
 An Artifact's **Quick Prompts and skills** panel also adds a shadow that tests a
 version on a step, changes the version a shadow tests, and removes a shadow.
 
@@ -106,7 +106,7 @@ A shadow never runs such a step, and never a Gate: saving refuses shadows on
 them, and one saved by hand is recorded as *skipped* instead of run. A later step
 marked `external_effect` runs once, in the main path: no GitHub write, no message,
 no publication happens because of a shadow.
-[src: file: backend/src/workflows/shadow.rs:1463-1465#run_one]
+[src: file: backend/src/workflows/shadow.rs:1520-1522#run_one]
 
 Two cautions:
 
@@ -138,7 +138,7 @@ stopped run, a guard stop, an error or a Gate reject stops them at once.
 - the **token and cost budgets** are checked when the shadow ends: one that
   spent more is marked *over budget* with the limit, its output kept;
   `max_tokens` is also handed to an agent that takes a generation cap;
-  [src: file: backend/src/workflows/shadow.rs:1615-1616#budget_exceeded]
+  [src: file: backend/src/workflows/shadow.rs:1667-1668#budget_exceeded]
 - a shadow left running by a restart is marked *interrupted*.
   [src: file: backend/src/db/step_shadows.rs:154-158#interrupt_running]
 
@@ -150,7 +150,7 @@ outputs with the run's.
 
 Open a run: for each step that ran shadows, the run view shows the main
 execution beside its shadows.
-[src: file: backend/src/workflows/shadow.rs:2115-2117#comparisons]
+[src: file: backend/src/workflows/shadow.rs:2167-2169#comparisons]
 `GET /api/workflows/{id}/runs/{run_id}/step-shadows` returns the same data.
 
 - **a header per execution** says what differs from the others (agent, model,
@@ -248,7 +248,7 @@ a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
 [src: file: backend/src/api/step_artifacts.rs:200-208#redact_agent_output_ahead]
 [src: file: backend/src/core/redact.rs:4559-4608#redact_agent_output]
-[src: file: backend/src/db/discussions.rs:3355-3364#mask_agent_output]
+[src: file: backend/src/db/discussions.rs:3363-3372#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see
 [the Artifacts architecture](../architecture/live-pages.md#run-folders-kt-1990)).
@@ -284,7 +284,7 @@ rest of the workflow. Measured on the pull-request review above, two different
 first passes merged find more than either alone; but a shadow on a small local
 model may invent a finding, so the merge **verifies every point before it keeps
 it**.
-[src: file: backend/src/workflows/shadow_merge.rs:1179-1184#merge_step]
+[src: file: backend/src/workflows/shadow_merge.rs:1184-1189#merge_step]
 
 - **Which shadows merge**: one, several or all of the step's shadows
   (`shadows`, empty means all). The others still run and are compared.
@@ -421,7 +421,7 @@ loads and the one each of its shadows tests.
 
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
-[src: file: backend/src/workflows/shadow.rs:1900#promote]
+[src: file: backend/src/workflows/shadow.rs:1952#promote]
 [src: file: backend/src/api/workflows.rs:4068-4072#promote_shadow]
 
 ## From the workflow-level shadow
@@ -433,8 +433,8 @@ of a flat shadow is named `shadow`, a lane keeps its id, label, projects,
 sampling, skills, prompt and budget, and an agent set for a named step goes to
 that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
-[src: file: backend/src/workflows/shadow.rs:2162#legacy_shadow_to_steps]
-[src: file: backend/src/workflows/shadow.rs:2162#migrate_workflow_shadows]
+[src: file: backend/src/workflows/shadow.rs:2214#legacy_shadow_to_steps]
+[src: file: backend/src/workflows/shadow.rs:2214#migrate_workflow_shadows]
 [src: file: backend/src/db/workflows.rs:2722-2725#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.

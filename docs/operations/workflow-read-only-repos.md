@@ -69,21 +69,21 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5412-5413#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6298-6301#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5576-5578#launch_policy]
+[src: file: backend/src/agents/runner.rs:5433-5434#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6319-6322#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5597-5599#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3762-3772#apply]
-[src: file: backend/src/agents/runner.rs:16604-16613#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16839-16843#CLAUDE_CODE_BUBBLEWRAP]
-[src: file: backend/src/acp/codex_adapter.rs:138-155#worker_args]
+[src: file: backend/src/agents/runner.rs:16698-16707#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16933-16937#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
 `-c projects={...}` inline table containing the working directory and, when
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16431-16450#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16616-16630#is_codex]
+[src: file: backend/src/agents/runner.rs:16525-16544#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16710-16724#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -328,7 +328,7 @@ it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/core/run_dirs.rs:184-192#ensure]
-[src: file: backend/src/workflows/steps.rs:389-410#artifacts_read_only_dirs]
+[src: file: backend/src/workflows/steps.rs:396-417#artifacts_read_only_dirs]
 [src: file: backend/src/agents/read_only_repos.rs:3139-3170#resolve_with_dirs]
 
 ```json
@@ -416,11 +416,11 @@ async executor.
 [src: file: backend/src/core/run_dirs.rs:62-106#resolve_root]
 [src: file: backend/src/core/run_dirs.rs:110-124#refusal]
 [src: file: backend/src/core/run_dirs.rs:148-174#open_root]
-[src: file: backend/src/core/run_dirs.rs:231-239#open_run_dir]
-[src: file: backend/src/core/rooted_fd.rs:453-519#remove_child]
+[src: file: backend/src/core/run_dirs.rs:328-336#open_run_dir]
+[src: file: backend/src/core/rooted_fd.rs:459-525#remove_child]
 [src: file: backend/src/workflows/run_artifacts.rs:362-403#migrate_from]
-[src: file: backend/src/workflows/run_artifacts.rs:203-221#move_into]
-[src: file: backend/src/workflows/run_artifacts.rs:228-260#sweep_root]
+[src: file: backend/src/workflows/run_artifacts.rs:209-227#move_into]
+[src: file: backend/src/workflows/run_artifacts.rs:234-266#sweep_root]
 
 Access across runs (KT-1587): run artifacts sit outside the data directory, so
 the vault protection does not hide them; a rule of their own does. An Agent step
@@ -458,8 +458,8 @@ setup output, a `CollectApiData` source and a Quick Exec run keep the
 historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
-[src: file: backend/src/workflows/exec_step.rs:1725-1770#captured_text]
-[src: file: backend/src/workflows/exec_step.rs:1745-1762#truncation_marker]
+[src: file: backend/src/workflows/exec_step.rs:1790-1835#captured_text]
+[src: file: backend/src/workflows/exec_step.rs:1810-1827#truncation_marker]
 
 ### Approved repository scripts (KT-918)
 
@@ -494,7 +494,7 @@ the copy. The run's checkout is in `KRONN_WORKTREE`, the copy in
 `KRONN_APPROVED_SCRIPTS_DIR`. The setup command still runs in the checkout.
 [src: file: backend/src/workflows/exec_step.rs:256-276#approved_script_child]
 [src: file: backend/src/workflows/exec_step.rs:280-304#prepare_approved_scripts]
-[src: file: backend/src/workflows/exec_step.rs:998-1010#approved_copy]
+[src: file: backend/src/workflows/exec_step.rs:1063-1075#approved_copy]
 [src: file: backend/src/workflows/exec_step.rs:256-262#approved_script_child]
 
 Limits: only the declared files are verified. Absolute imports, paths built
@@ -522,8 +522,8 @@ including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
 [src: file: backend/tests/adapter_worker_policy.rs:193-223#trust_overrides]
 [src: file: backend/tests/adapter_worker_policy.rs:226-316#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:13161-13222#codex_project_trust_override_preserves_paths_and_host_alias]
-[src: file: backend/src/acp/codex_adapter.rs:279-291#codex_project_mcp_override]
+[src: file: backend/src/agents/runner_test_tests_up.rs:13218-13279#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/src/acp/codex_adapter.rs:301-313#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations
 and OS sandbox privileges:

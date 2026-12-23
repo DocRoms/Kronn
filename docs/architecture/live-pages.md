@@ -158,8 +158,8 @@ keep calling the originals.
 [src: file: backend/src/core/export_report.rs:565-568#replace_pasted_ids_in_files]
 [src: file: backend/src/core/skill_bundle.rs:288-291#same_but_pasted]
 [src: file: backend/src/core/binding_bundle.rs:440-442#apply_decided]
-[src: file: backend/src/core/bridge_token.rs:1897-1901#ReadScope]
-[src: file: backend/src/core/bridge_token.rs:1928-1933#keeps_whole]
+[src: file: backend/src/core/bridge_token.rs:1903-1907#ReadScope]
+[src: file: backend/src/core/bridge_token.rs:1934-1939#keeps_whole]
 [src: file: backend/src/db/resource_identities.rs:85-85#CopyKind]
 [src: file: backend/src/db/resource_identities.rs:133-138#copy_is_live]
 [src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
@@ -169,7 +169,7 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/pages/PagesPage.tsx:324-328#artifactRebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:8854-8869#call_workflow_clone]
+[src: file: backend/scripts/disc-introspection-mcp.py:8869-8884#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
@@ -217,7 +217,7 @@ same masking applies to a workflow export, a single Quick Prompt export and a
 repository render, except that a render replaces a secret inside free text by a
 `secret://NAME` reference itself and keeps the rest of the text. A field that
 cannot take the marker back fails the export with a message instead.
-[src: file: backend/src/core/export_secrets.rs:4113-4145#redact_as]
+[src: file: backend/src/core/export_secrets.rs:4242-4274#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:471-475#remap_value]
@@ -370,7 +370,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10548-10574#delete_run]
+[src: file: backend/src/api/workflows.rs:10573-10599#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -496,7 +496,7 @@ block and the workflow definition), so approvals stay valid; deleting a dataset
 a button binds needs `force`, after which that button fails at launch.
 `[src: file: backend/src/api/live_pages.rs:779-811#delete_dataset]`
 `[src: file: backend/src/api/live_pages.rs:815-848#update_dataset]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:8192-8199#call_page_delete_dataset]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:8207-8214#call_page_delete_dataset]`
 
 CSV export normalizes that retained JSON into tabular rows: top-level arrays
 become rows, a single array inside an object envelope is expanded while scalar
@@ -938,7 +938,7 @@ stored as the JSON value; if it does not parse, the step fails the same way.
 Other text is published as a string. The Exec output is scrubbed of the
 project's GitHub token before it reaches the run record or an Artifact.
 `[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
-`[src: file: backend/src/workflows/exec_step.rs:926-931#secrets]`
+`[src: file: backend/src/workflows/exec_step.rs:991-996#secrets]`
 `[src: file: backend/src/workflows/publish_page_step.rs:158-171#from_exec]`
 `[src: file: backend/src/workflows/publish_page_step.rs:186-232#exec_value]`
 
@@ -1134,10 +1134,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:23100-23301#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:24486-24528#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:24782-24830#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:24832-24902#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:23156-23357#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:24542-24584#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:24838-24886#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:24888-24958#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1176,8 +1176,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10317-10357#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10816#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10332-10374#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10860#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:396-403#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1535,8 +1535,8 @@ JSON parsing failures retain their respective diagnostics. The workflow history
 list deliberately omits outputs; expanding a run fetches its full detail and
 reports a failed detail read with a retry action. A focused navigation keeps
 the full run even when the compact list already contains its id.
-[src: file: backend/src/workflows/collect_api_data_step.rs:674-695#source_id]
-[src: file: backend/src/workflows/collect_api_data_step.rs:1145-1188#missing_required_api_keeps_its_alias_id_and_cause]
+[src: file: backend/src/workflows/collect_api_data_step.rs:683-704#source_id]
+[src: file: backend/src/workflows/collect_api_data_step.rs:1154-1197#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1360-1370#focusedRun]
 
@@ -1619,7 +1619,7 @@ object or array is stored as that value, by `page_create` and `page_add_dataset`
 in the native tools and the bridge alike; any other string stays a string. Stored
 as text, a model's double-encoded rows would reach the Artifact as one string.
 [src: file: backend/src/api/agent_page_tools.rs:54-66#unwrap_dataset_json_text]
-[src: file: backend/scripts/disc-introspection-mcp.py:8051-8067#_unwrap_dataset_json_text]
+[src: file: backend/scripts/disc-introspection-mcp.py:8066-8082#_unwrap_dataset_json_text]
 
 ## Scope sequence
 

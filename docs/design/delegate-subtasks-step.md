@@ -38,12 +38,12 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   the worker, and escalates (`Escalated`, principal solicited) when the budget
   is spent. `[src: file: backend/src/models/orchestration.rs:2190-2196#ReviewVerdict]`
   `[src: file: backend/src/models/orchestration.rs:2233-2256#ReviewDecisionV1]`
-  `[src: file: backend/src/api/orchestration.rs:13871-13878#decide_review]`
+  `[src: file: backend/src/api/orchestration.rs:13927-13934#decide_review]`
   `[src: file: backend/src/db/orchestration.rs:6346-6355#ReviewCheckpoint]`
   `[src: file: backend/src/db/orchestration.rs:6383-6395#ReviewCheckpointOutcome]`
 - **Reassignment** is its own operation (`reassign_execution`), and a human
-  decision has `human_review`. `[src: file: backend/src/api/orchestration.rs:23100-23112#reassign_execution]`
-  `[src: file: backend/src/api/orchestration.rs:27680-27689#human_review]`
+  decision has `human_review`. `[src: file: backend/src/api/orchestration.rs:23156-23168#reassign_execution]`
+  `[src: file: backend/src/api/orchestration.rs:27736-27745#human_review]`
 - **Integration saga.** `run_integration` integrates an `Approved` execution
   into `run.target_branch`, through the single worktree where that branch is
   checked out (or by moving the ref when no worktree has it), refusing a dirty
@@ -53,7 +53,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
 - **Workflow side.** `on_result` routes on a `[SIGNAL: X]` line among the last
   five of the step output; an Agent step can join a room through `room_id`
   (KT-793); `SubWorkflow` foreach records durable per-item markers.
-  `[src: file: backend/src/workflows/steps.rs:2911-2945#evaluate_conditions]`
+  `[src: file: backend/src/workflows/steps.rs:2948-2982#evaluate_conditions]`
   `[src: file: backend/src/models/workflows.rs:1333-1337#room_id]`
   `[src: file: backend/src/workflows/sub_workflow_step.rs:1236-1253#record_foreach_done]`
 
@@ -78,9 +78,9 @@ branch. Checked against the code:
   the discussion, or the room's native agent during its own running turn. The
   review obligation and the escalation are messages posted to the principal of
   that discussion.
-  `[src: file: backend/src/api/orchestration.rs:23618-23631#principal_is_authorized]`
-  `[src: file: backend/src/api/orchestration.rs:23620-23662#room_agent_is_authorized]`
-  `[src: file: backend/src/api/orchestration.rs:12525-12532#deliver_worker_manifest]`
+  `[src: file: backend/src/api/orchestration.rs:23674-23687#principal_is_authorized]`
+  `[src: file: backend/src/api/orchestration.rs:23676-23718#room_agent_is_authorized]`
+  `[src: file: backend/src/api/orchestration.rs:12581-12588#deliver_worker_manifest]`
   `[src: file: backend/src/db/orchestration.rs:6297-6304#EscalationDelivery]`
 - A workflow run works in its own worktree on branch
   `kronn/<workflow>/<run8>`. `[src: file: backend/src/workflows/workspace.rs:1279-1282#build_branch_name]`
@@ -147,7 +147,7 @@ Behaviour:
    500 ms, capped at 170 s).
    `[src: file: backend/src/workflows/delegate_subtasks_step.rs:42-45#IDLE_POLL]`
    `[src: file: backend/src/workflows/delegate_subtasks_step.rs:285-295#idle]`
-   `[src: file: backend/src/api/orchestration.rs:25082-25123#wait_for_execution_status]`
+   `[src: file: backend/src/api/orchestration.rs:25138-25179#wait_for_execution_status]`
 4. On each `AwaitingReview`: start **one fresh reviewer session** with a
    compact context (task title, DoD, delivered diff against `base_sha`, the
    worker's manifest and the validation results), no room history and no MCP

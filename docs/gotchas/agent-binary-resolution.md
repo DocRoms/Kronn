@@ -27,10 +27,10 @@ five-minute cache keyed by command and working directory. Workflow attempts reta
 facts separately from the output, including through serialization and templates.
 Settings detection is a cached backend-level probe, not a record of a particular
 project's run. A missing version remains unknown.
-[src: file: backend/src/agents/runner.rs:5772-5807#record_npx_fallback]
+[src: file: backend/src/agents/runner.rs:5793-5828#record_npx_fallback]
 [src: file: backend/src/agents/provenance.rs:7-19#AgentRuntimeProvenance]
 [src: file: backend/src/agents/provenance.rs:23-34#record_npx_fallback]
-[src: file: backend/src/models/workflows.rs:2638-2672#WorkflowAgentAttempt]
+[src: file: backend/src/models/workflows.rs:2638-2678#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/steps.rs:2146-2167#npx_fallback_command]
 [src: file: backend/src/workflows/template.rs:224-265#set_step_provenance]
 [src: file: backend/src/agents/mod.rs:45-46#RUNTIME_CACHE]

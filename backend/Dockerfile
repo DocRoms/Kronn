@@ -167,12 +167,15 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 # is not installed" and the agent's browser tooling never worked. KT-1975 — the
 # version is the catalogue's (`core/registry.rs`, PLAYWRIGHT_MCP_PACKAGE): an
 # upstream release must not install a build the pinned server does not drive.
-# KT-2597 — `install-deps` runs the `playwright` that same MCP version depends
-# on, never a floating one. The tree is root-owned and read-only to the runtime
-# user: Playwright writes there only to install, and the pinned build is here.
-ARG PLAYWRIGHT_MCP_VERSION=0.0.88
-RUN npx -y -p "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" playwright install-deps chromium \
-    && npx -y "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" install-browser chrome-for-testing \
+# KT-2597 — both commands run as root, so they come from the lockfile: `npm ci`
+# checks each package. The tree is root-owned and read-only to the runtime user:
+# Playwright writes there only to install, and the pinned build is here.
+COPY image/playwright-mcp /app/image/playwright-mcp
+RUN cd /app/image/playwright-mcp \
+    && npm ci --ignore-scripts --omit=dev --no-audit --no-fund \
+    && node_modules/.bin/playwright install-deps chromium \
+    && node_modules/.bin/playwright-mcp install-browser chrome-for-testing \
+    && rm -rf node_modules && npm cache clean --force \
     && chown -R root:root /ms-playwright \
     && chmod -R u+rwX,go+rX,go-w /ms-playwright \
     && rm -rf /var/lib/apt/lists/*
