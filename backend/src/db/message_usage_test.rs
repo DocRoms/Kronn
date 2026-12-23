@@ -5,11 +5,12 @@
 //! the real input, and on every absence staying an absence — a reply that only
 //! reported a total must never turn into "all of it was input".
 
-use super::*;
+use super::message_usage::*;
 use crate::core::pricing::{price_reply, TokenCounters, UnknownCost};
 use crate::db::cli_telemetry::cost_for_discussion;
 use crate::db::migrations;
 use chrono::Utc;
+use rusqlite::{params, Connection};
 
 fn test_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();

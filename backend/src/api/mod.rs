@@ -19,6 +19,6 @@
 //! A module moves between crates by moving its `pub mod` line; the size of
 //! each crate is capped (`backend/scripts/ci/crate_size.py`).
 
-pub mod agent_workspace_structure;
-pub mod attachment;
+pub use kronn_models::api::agent_workspace_structure;
+pub use kronn_models::api::attachment;
 pub mod gravatar;

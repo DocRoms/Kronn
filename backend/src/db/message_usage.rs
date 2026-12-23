@@ -136,7 +136,3 @@ pub fn unknown_cost_reasons(conn: &Connection, disc_id: &str) -> Result<Vec<Stri
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(reasons)
 }
-
-#[cfg(all(test, feature = "full-tests"))]
-#[path = "message_usage_test.rs"]
-mod message_usage_test;

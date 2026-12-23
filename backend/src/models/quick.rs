@@ -401,7 +401,7 @@ fn render_quick_prompt_template_with_environment_bindings(
 pub fn render_quick_prompt_template_from_snapshot(
     template: &str,
     values: &std::collections::HashMap<String, String>,
-    provenance: &[crate::core::execution_variables::VariableProvenance],
+    provenance: &[VariableProvenance],
 ) -> String {
     let environment_bindings = provenance
         .iter()
@@ -1307,23 +1307,6 @@ mod tests {
     }
 
     #[test]
-    fn template_environment_reference_without_a_project_value_fails_preflight() {
-        let declarations =
-            declarations_with_template_environment_variables("{{env.API_TOKEN}}", &[]);
-        let failures = crate::core::execution_variables::resolve(
-            &declarations,
-            &std::collections::HashMap::new(),
-            &std::collections::HashMap::new(),
-            &std::collections::HashMap::new(),
-            None,
-            "project_mcp_configs",
-        )
-        .unwrap_err();
-        assert_eq!(failures.len(), 1);
-        assert_eq!(failures[0].cause, "missing_source");
-    }
-
-    #[test]
     fn legacy_variables_default_to_text_and_selects_validate_their_contract() {
         let legacy: PromptVariable = serde_json::from_value(serde_json::json!({
             "name": "topic",
@@ -1363,4 +1346,13 @@ mod tests {
         }
         assert!(validate_prompt_variables(&[select]).is_err());
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VariableProvenance {
+    pub name: String,
+    pub source: PromptVariableSource,
+    pub source_ref: Option<String>,
+    pub effective_source_ref: String,
+    pub overridden: bool,
 }

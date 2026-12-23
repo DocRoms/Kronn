@@ -25,7 +25,10 @@ pub mod github_connections;
 pub mod legacy_shadow;
 pub mod mcps;
 pub mod media_jobs;
-pub mod message_usage;
+pub use kronn_models::db::message_usage;
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "message_usage_test.rs"]
+mod message_usage_test;
 pub mod migrations;
 pub mod planning;
 pub mod planning_proposals;

@@ -22,15 +22,15 @@ async fn run_shell_cmd(cmd: &str) -> Result<std::process::Output> {
     }
 }
 
-pub mod activity;
+pub use kronn_models::agents::activity;
 pub mod http_diagnostics;
 pub mod idle_watchdog;
 pub mod login;
 pub mod media_asset_url;
-pub mod media_capabilities;
+pub use kronn_models::agents::media_capabilities;
 pub mod media_worker;
 pub mod provenance;
-pub mod run_progress;
+pub use kronn_models::agents::run_progress;
 pub mod tool_trace;
 pub mod vision;
 pub mod wsl;

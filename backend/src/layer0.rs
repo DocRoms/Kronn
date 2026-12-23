@@ -16,15 +16,22 @@
     allow(dead_code, unused_imports)
 )]
 
-pub mod acp {
-    pub mod secret_files;
-}
+pub use kronn_models::acp;
 pub mod agents;
 pub mod api;
 pub mod core;
 pub mod db;
 pub mod delivery;
-pub mod models;
+pub mod models {
+    pub use kronn_models::models::*;
+    pub mod drift;
+    pub mod launch_refusal;
+    pub use drift::*;
+    pub mod projects {
+        pub use super::drift::*;
+        pub use kronn_models::models::projects::*;
+    }
+}
 pub mod workflows {
     pub mod api_call_ratelimit;
     pub mod api_call_security;

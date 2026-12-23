@@ -14,9 +14,10 @@ path = "../../src/layer0.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["kronn-host/test-support", "dep:tempfile", "dep:http-body-util"]
+test-support = ["kronn-models/test-support", "kronn-host/test-support", "dep:tempfile", "dep:http-body-util"]
 
 [dependencies]
+kronn-models = { path = "../models", default-features = false }
 kronn-host = { path = "../host", default-features = false }
 kronn-redact = { path = "../redact", default-features = false }
 aho-corasick = { workspace = true }
@@ -77,6 +78,7 @@ apple-native-keyring-store = { workspace = true }
 errno = { workspace = true }
 
 [dev-dependencies]
+kronn-models = { path = "../models", default-features = false, features = ["test-support"] }
 kronn-host = { path = "../host", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
