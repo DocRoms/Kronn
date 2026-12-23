@@ -1228,11 +1228,14 @@ async fn http_step_preflight_a_sub_workflow_that_cannot_load_is_refused_before_a
         )
     };
 
+    // Deleted before the launch, so absent from the run's pin: it is not
+    // found, never "launch a new run", which would be refused the same way.
     let deleted = run_with("child-deleted", "wf-gone", vec![]).await;
     let refusal = refused_before_any_step(&deleted, "lancer");
-    for part in ["Sub-workflow(s) that cannot load", "`wf-gone`"] {
+    for part in ["Sub-workflow(s) that cannot load", "`wf-gone` not found"] {
         assert!(refusal.contains(part), "{part} missing from: {refusal}");
     }
+    assert!(!refusal.contains("launch a new run"), "{refusal}");
     assert!(!refusal.contains("Quick Prompt(s)"), "{refusal}");
 
     let nested = child("wf-mid", "milieu", vec![start("descendre", "wf-gone")]);

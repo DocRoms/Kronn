@@ -409,7 +409,19 @@ pub async fn planned_agent_steps_at(
                                         &target,
                                     )))
                                 }
-                                Err(reason) => return Ok(Err(reason)),
+                                // Absent from the pin: a child deleted before
+                                // the run was pinned is not found, which a new
+                                // run would not change either.
+                                Err(reason) => {
+                                    return Ok(Err(
+                                        match crate::db::workflows::get_workflow(conn, &target)? {
+                                            Some(_) => reason,
+                                            None => {
+                                                super::sub_workflow_step::child_not_found(&target)
+                                            }
+                                        },
+                                    ))
+                                }
                             };
                             if !child.enabled {
                                 return Ok(Ok(child));

@@ -184,7 +184,7 @@ fn validate_retention(retention: &WorkflowRetention) -> Result<(), String> {
 /// in `WaitingApproval`, but rollback runs after final-status
 /// determination so the second pause would never get unstuck. Caught
 /// here at save time so the wizard can surface the error inline.
-fn validate_on_failure_steps(steps: &[WorkflowStep]) -> Result<(), String> {
+pub fn validate_on_failure_steps(steps: &[WorkflowStep]) -> Result<(), String> {
     for s in steps {
         if matches!(s.step_type, StepType::Gate) {
             return Err(format!(

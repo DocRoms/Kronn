@@ -622,8 +622,10 @@ pub async fn repository_skills_for_discussion(
 }
 
 /// [`repository_skills_for_discussion`] for a discussion that may be an item of
-/// the batch run `batch_run`: an item of a pinned workflow run takes its
-/// repository skills from that pin, never from the checkout (#1153).
+/// the batch run `batch_run`: an item of a pinned workflow run takes the
+/// repository skills its run's prompts name from that pin, never from the
+/// checkout (#1153); one added to the item since is read as a discussion reads
+/// it.
 pub async fn repository_skills_for_item(
     db: &crate::db::Database,
     discussion_project_id: Option<&str>,
@@ -654,7 +656,9 @@ pub async fn repository_skills_for_item(
 }
 
 /// The repository skills among `skill_ids` as `run_id` pinned them; `None`
-/// when the run has no pin.
+/// when the run has no pin. A skill no prompt of the run names was added to the
+/// item after the run started: it is read from the checkout, as a discussion
+/// reads it.
 fn pinned_repository_skills(
     conn: &rusqlite::Connection,
     run_id: &str,
@@ -665,12 +669,22 @@ fn pinned_repository_skills(
     if !pins::has_pin(conn, run_id)? {
         return Ok(None);
     }
+    let mut named = std::collections::BTreeSet::new();
+    for (_, json) in pins::list_kind(conn, run_id, pins::QUICK_PROMPT)? {
+        let prompt: crate::models::QuickPrompt = serde_json::from_str(&json)?;
+        named.extend(prompt.skill_ids);
+    }
     let mut seen = std::collections::BTreeSet::new();
     let mut result = RepositorySkills::default();
+    let mut added_since = Vec::new();
     for id in skill_ids.iter().filter(|id| seen.insert(id.as_str())) {
         let Some((owner, _)) = parse_repository_skill_id(id) else {
             continue;
         };
+        if !named.contains(id) {
+            added_since.push(id.clone());
+            continue;
+        }
         // A pin holds the skills of every project its run tree reaches.
         let problem = if project_id != Some(owner) {
             RepositorySkillProblem::OtherProject
@@ -684,6 +698,12 @@ fn pinned_repository_skills(
             id: id.clone(),
             problem,
         });
+    }
+    if !added_since.is_empty() {
+        let live = resolve_repository_skills(conn, project_id, &added_since)?;
+        result.resolved.extend(live.resolved);
+        result.unresolved.extend(live.unresolved);
+        result.truncated.extend(live.truncated);
     }
     Ok(Some(result))
 }

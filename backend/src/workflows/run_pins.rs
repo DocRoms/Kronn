@@ -22,8 +22,7 @@ use crate::models::{
     AgentProfile, Directive, QuickApi, QuickPrompt, Skill, StepType, Workflow, WorkflowRun,
 };
 
-pub const QUICK_PROMPT: &str = "quick_prompt";
-pub use crate::db::workflow_run_pins::{QUICK_API, SKILL};
+pub use crate::db::workflow_run_pins::{QUICK_API, QUICK_PROMPT, SKILL};
 pub const WORKFLOW: &str = "workflow";
 pub const DIRECTIVE: &str = "directive";
 pub const PROFILE: &str = "profile";
@@ -1929,7 +1928,9 @@ mod tests {
 
     /// #1153 — a batch's items run in their Quick Prompt's own project: its
     /// repository skill, and a chain prompt's, are pinned from there, and an
-    /// item reads that revision whatever the checkout holds since.
+    /// item reads that revision whatever the checkout holds since. A skill
+    /// added to the item later, and every skill of a manual batch (no pin),
+    /// is read from the checkout.
     #[tokio::test]
     async fn a_batch_prompt_of_another_project_pins_the_skills_its_items_load() {
         let repo_q = repository_with_skill("PINNED-BODY");
@@ -1951,10 +1952,12 @@ mod tests {
                 let mut batch = prompt("qp-batch", "item");
                 batch.project_id = Some("pQ".into());
                 let mut chain = prompt("qp-chain", "then");
+                // `absent` is named but never pinned: the project does not use it.
+                let named = vec![id.into(), "repository:pQ:absent".into()];
                 if in_chain {
-                    chain.skill_ids = vec![id.into()];
+                    chain.skill_ids = named;
                 } else {
-                    batch.skill_ids = vec![id.into()];
+                    batch.skill_ids = named;
                 }
                 crate::db::quick_prompts::insert_quick_prompt(conn, &batch)?;
                 crate::db::quick_prompts::insert_quick_prompt(conn, &chain)?;
@@ -1974,7 +1977,19 @@ mod tests {
                 batch_run.run_type = "batch".into();
                 batch_run.parent_run_id = Some("run-1".into());
                 crate::db::workflows::insert_run(conn, &batch_run)?;
-                inherit_for_batch(conn, "run-1", "batch-1")
+                inherit_for_batch(conn, "run-1", "batch-1")?;
+                let mut manual = self::run("batch-manual", "parent");
+                manual.run_type = "batch".into();
+                crate::db::workflows::insert_run(conn, &manual)?;
+                // Added to the project, and to the item, after the run started.
+                crate::db::project_skill_references::upsert(
+                    conn,
+                    "pQ",
+                    "late-skill",
+                    ".agents/skills/late-skill/SKILL.md",
+                    "Late skill",
+                    "2026-10-10T00:00:00Z",
+                )
             })
             .await
             .unwrap();
@@ -1984,6 +1999,13 @@ mod tests {
                 .join(".agents/skills/block-migration/SKILL.md");
             let committed = std::fs::read_to_string(&file).unwrap();
             std::fs::write(&file, committed.replace("PINNED-BODY", "LATER-BODY")).unwrap();
+            let late_dir = repo_q.path().join(".agents/skills/late-skill");
+            std::fs::create_dir_all(&late_dir).unwrap();
+            std::fs::write(
+                late_dir.join("SKILL.md"),
+                "---\nname: late-skill\n---\nLATE-BODY\n",
+            )
+            .unwrap();
             let load = |project: &'static str, run: Option<&'static str>, wanted: &str| {
                 let (db, ids) = (&db, vec![wanted.to_string()]);
                 async move {
@@ -2000,7 +2022,10 @@ mod tests {
             let live = load("pQ", None, id).await;
             let elsewhere = load("pA", Some("batch-1"), id).await;
             let unknown = load("pQ", Some("batch-1"), "repository:pQ:absent").await;
+            let late = load("pQ", Some("batch-1"), "repository:pQ:late-skill").await;
+            let manual = load("pQ", Some("batch-manual"), id).await;
             std::fs::write(&file, committed).unwrap();
+            std::fs::remove_dir_all(&late_dir).unwrap();
 
             assert_eq!(item.resolved.len(), 1, "{in_chain}: {:?}", item.notice());
             assert!(item.resolved[0].content.contains("PINNED-BODY"));
@@ -2011,6 +2036,15 @@ mod tests {
             assert!(unknown.resolved.is_empty());
             let notice = unknown.notice().unwrap();
             assert!(notice.contains("`absent`") && notice.contains("did not record it"));
+            assert_eq!(late.resolved.len(), 1, "{in_chain}: {:?}", late.notice());
+            assert!(late.resolved[0].content.contains("LATE-BODY"));
+            assert_eq!(
+                manual.resolved.len(),
+                1,
+                "{in_chain}: {:?}",
+                manual.notice()
+            );
+            assert!(manual.resolved[0].content.contains("LATER-BODY"));
         }
     }
 

@@ -240,7 +240,7 @@ read-only with a Copy button in the audit view; it never writes into the
 checkout, and only a human publishes it
 [src: file: backend/src/core/lane_git.rs:106-110#default_branch_ref]
 [src: file: backend/src/core/project_profile.rs:203-254#schema_error]
-[src: file: backend/src/workflows/run_pins.rs:36#PROJECT_PROFILE]
+[src: file: backend/src/workflows/run_pins.rs:35#PROJECT_PROFILE]
 [src: file: backend/src/workflows/run_pins.rs:377-397#record_project_profile]
 [src: file: backend/src/workflows/run_pins.rs:605-617#revision_fingerprint_with_profiles]
 [src: file: backend/src/core/project_profile.rs:793-812#draft_if_missing]
