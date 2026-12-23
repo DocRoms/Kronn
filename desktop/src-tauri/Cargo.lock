@@ -2963,6 +2963,7 @@ dependencies = [
  "kronn-models",
  "kronn-redact",
  "kronn-repository",
+ "kronn-secrets",
  "libc",
  "open",
  "regex-lite",
@@ -3440,6 +3441,44 @@ dependencies = [
  "tracing",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "kronn-secrets"
+version = "0.15.4"
+dependencies = [
+ "aes-gcm",
+ "aho-corasick",
+ "anyhow",
+ "apple-native-keyring-store",
+ "argon2",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "futures",
+ "getrandom 0.4.4",
+ "governor",
+ "html5ever",
+ "inventory",
+ "keyring-core",
+ "kronn-host",
+ "kronn-models",
+ "libc",
+ "regex-lite",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "windows-native-keyring-store",
+ "windows-sys 0.101.0",
+ "zeroize",
 ]
 
 [[package]]
