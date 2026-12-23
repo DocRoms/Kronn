@@ -55,6 +55,7 @@ kronn-artifacts = { path = "crates/artifacts", default-features = false }
 kronn-plugins = { path = "crates/plugins", default-features = false }
 kronn-rooms = { path = "crates/rooms", default-features = false }
 kronn-l3 = { path = "crates/l3", default-features = false }
+kronn-documents = { path = "crates/documents", default-features = false }
 axum = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
@@ -132,6 +133,7 @@ kronn-artifacts = { path = "crates/artifacts", default-features = false, feature
 kronn-plugins = { path = "crates/plugins", default-features = false, features = ["test-support"] }
 kronn-rooms = { path = "crates/rooms", default-features = false, features = ["test-support"] }
 kronn-l3 = { path = "crates/l3", default-features = false, features = ["test-support"] }
+kronn-documents = { path = "crates/documents", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 http-body-util = { workspace = true }

@@ -1,0 +1,37 @@
+[package]
+name = "kronn-documents"
+description = "Kronn backend, feature crate: the rules a project's documentation follows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_documents"
+path = "../../src/documents.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "kronn-l1/test-support", "kronn-audit/test-support"]
+
+[dependencies]
+tempfile = { workspace = true, optional = true }
+kronn-l1 = { path = "../l1", default-features = false }
+kronn-audit = { path = "../audit", default-features = false }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+walkdir = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+kronn-audit = { path = "../audit", default-features = false, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+tempfile = { workspace = true }
+walkdir = { workspace = true }

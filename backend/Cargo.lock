@@ -1685,6 +1685,7 @@ dependencies = [
  "keyring-core",
  "kronn-artifacts",
  "kronn-audit",
+ "kronn-documents",
  "kronn-federation",
  "kronn-l0",
  "kronn-l1",
@@ -1887,6 +1888,23 @@ dependencies = [
  "tracing-subscriber",
  "ts-rs",
  "uuid",
+ "walkdir",
+]
+
+[[package]]
+name = "kronn-documents"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "inventory",
+ "kronn-audit",
+ "kronn-l1",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
  "walkdir",
 ]
 
@@ -2148,6 +2166,7 @@ dependencies = [
  "keyring-core",
  "kronn-artifacts",
  "kronn-audit",
+ "kronn-documents",
  "kronn-federation",
  "kronn-l0",
  "kronn-l1",
