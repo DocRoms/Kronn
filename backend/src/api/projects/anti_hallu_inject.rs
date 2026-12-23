@@ -131,19 +131,18 @@ pub async fn inject(
         Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
     };
 
-    let _lease =
-        match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
-            Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
-        };
+    let _lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
+        Ok(lease) => lease,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
     let project_path = scanner::resolve_host_path(&project.path);
-    match crate::api::audit::anti_hallu_step::apply(&project_path) {
+    match crate::core::anti_hallu_step::apply(&project_path) {
         Ok(result) => {
             let label = match result {
-                crate::api::audit::anti_hallu_step::AntiHalluApplyResult::Inserted => "inserted",
-                crate::api::audit::anti_hallu_step::AntiHalluApplyResult::Refreshed => "refreshed",
-                crate::api::audit::anti_hallu_step::AntiHalluApplyResult::NoOp => "noop",
-                crate::api::audit::anti_hallu_step::AntiHalluApplyResult::FileMissing => "missing",
+                crate::core::anti_hallu_step::AntiHalluApplyResult::Inserted => "inserted",
+                crate::core::anti_hallu_step::AntiHalluApplyResult::Refreshed => "refreshed",
+                crate::core::anti_hallu_step::AntiHalluApplyResult::NoOp => "noop",
+                crate::core::anti_hallu_step::AntiHalluApplyResult::FileMissing => "missing",
             };
             Json(ApiResponse::ok(AntiHalluInjectResponse {
                 status: "ok",
@@ -188,11 +187,10 @@ pub async fn sync_redirectors(
         Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
     };
 
-    let _lease =
-        match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
-            Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
-        };
+    let _lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
+        Ok(lease) => lease,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
     let project_path = scanner::resolve_host_path(&project.path);
     let template_dir = super::template::resolve_templates_dir();
     if !template_dir.exists() {
@@ -224,7 +222,7 @@ pub async fn sync_redirectors(
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
-    use crate::api::audit::anti_hallu_step::{self, AntiHalluApplyResult};
+    use crate::core::anti_hallu_step::{self, AntiHalluApplyResult};
 
     #[test]
     fn inject_into_fresh_project_creates_section() {

@@ -914,126 +914,9 @@ pub fn build_validation_prompt(
     prompt
 }
 
-/// The first of `candidates` (relative to the project) that exists.
-fn first_existing_marker(project_path: &std::path::Path, candidates: &[&str]) -> Option<String> {
-    candidates
-        .iter()
-        .find(|candidate| project_path.join(candidate).exists())
-        .map(|candidate| (*candidate).to_string())
-}
-
-/// Skills the project's stack suggests, each with the file that triggered it
-/// (`("devops", "Dockerfile")`). Pure filesystem look, no logging: the listing
-/// calls it on every read.
-pub fn detect_project_skill_markers(project_path: &std::path::Path) -> Vec<(String, String)> {
-    let mut skills: Vec<(String, String)> = Vec::new();
-    let mut push = |id: &str, marker: Option<String>| {
-        if let Some(marker) = marker {
-            skills.push((id.to_string(), marker));
-        }
-    };
-
-    // ── Language detection (from package managers / config files) ──
-    push("rust", first_existing_marker(project_path, &["Cargo.toml"]));
-    if project_path.join("package.json").exists() {
-        // Check if TypeScript
-        push(
-            "typescript",
-            first_existing_marker(project_path, &["tsconfig.json", "tsconfig.app.json"]),
-        );
-    }
-    push(
-        "python",
-        first_existing_marker(
-            project_path,
-            &["requirements.txt", "pyproject.toml", "setup.py"],
-        ),
-    );
-    push("go", first_existing_marker(project_path, &["go.mod"]));
-    push(
-        "php",
-        first_existing_marker(project_path, &["composer.json"]),
-    );
-
-    // ── Domain detection ──
-    // DevOps: Dockerfile, CI/CD, IaC
-    push(
-        "devops",
-        first_existing_marker(
-            project_path,
-            &[
-                "Dockerfile",
-                "docker-compose.yml",
-                "docker-compose.yaml",
-                ".github/workflows",
-                ".gitlab-ci.yml",
-                "Makefile",
-            ],
-        ),
-    );
-
-    // Database: migrations, schema files
-    push(
-        "database",
-        first_existing_marker(project_path, &["migrations", "db", "prisma", "drizzle"]),
-    );
-
-    // Security: auth configs, security headers
-    push(
-        "security",
-        first_existing_marker(
-            project_path,
-            &[
-                ".env.example",
-                "security.yaml",
-                "config/packages/security.yaml",
-            ],
-        ),
-    );
-
-    // ── Business detection ──
-    // Web performance: frontend projects with build tools
-    push(
-        "web-performance",
-        first_existing_marker(
-            project_path,
-            &[
-                "webpack.config.js",
-                "vite.config.ts",
-                "vite.config.js",
-                "next.config.js",
-                "next.config.ts",
-            ],
-        ),
-    );
-
-    // SEO: robots.txt, sitemap
-    push(
-        "seo",
-        first_existing_marker(project_path, &["robots.txt", "public/robots.txt"]),
-    );
-
-    // Filter to only keep skills that actually exist in the system
-    skills
-        .into_iter()
-        .filter(|(id, _)| crate::core::skills::get_skill(id).is_some())
-        .collect()
-}
-
-/// Auto-detect skills from project filesystem (config files, package managers, etc.)
-pub fn detect_project_skills(project_path: &std::path::Path) -> Vec<String> {
-    let valid: Vec<String> = detect_project_skill_markers(project_path)
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect();
-
-    tracing::info!(
-        "Auto-detected skills for {}: {:?}",
-        project_path.display(),
-        valid
-    );
-    valid
-}
+pub use crate::core::project_stack::{
+    check_ai_dir_permissions, detect_project_skill_markers, detect_project_skills,
+};
 
 pub(super) fn detect_issue_tracker_mcp(project_path: &std::path::Path) -> bool {
     let mcp_file = project_path.join(".mcp.json");
@@ -1049,47 +932,9 @@ pub(super) fn detect_issue_tracker_mcp(project_path: &std::path::Path) -> bool {
     false
 }
 
-/// Try to detect permission issues on an existing docs/ directory.
-/// Returns Ok(()) if all files are accessible, or Err with description if unfixable.
-pub fn check_ai_dir_permissions(ai_dir: &std::path::Path) -> Result<(), String> {
-    for entry in walkdir::WalkDir::new(ai_dir).max_depth(5).into_iter() {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(e) => return Err(format!("Cannot traverse {}: {}", ai_dir.display(), e)),
-        };
-        let path = entry.path();
-        if path.is_file() {
-            if let Err(e) = std::fs::read(path) {
-                return Err(format!("{}: {}", path.display(), e));
-            }
-        }
-    }
-    Ok(())
-}
-
-#[derive(Debug)]
-pub struct ValidatedDocsSnapshot {
-    files: Vec<(String, String)>,
-    briefing: (std::path::PathBuf, Option<Vec<u8>>),
-}
-
-/// Every doc an audit may edit, plus the immutable briefing before the step.
-pub fn capture_validated_docs(
-    project_path: &std::path::Path,
-) -> Result<ValidatedDocsSnapshot, String> {
-    let files = crate::core::doc_provenance::snapshot_tracked(project_path)?;
-    let path = crate::core::scanner::detect_docs_dir(project_path).join("briefing.md");
-    crate::core::fs_guard::assert_contained_no_symlink(project_path, &path)?;
-    let briefing = match std::fs::read(&path) {
-        Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("Cannot snapshot briefing: {e}")),
-    };
-    Ok(ValidatedDocsSnapshot {
-        files,
-        briefing: (path, briefing),
-    })
-}
+pub use crate::core::validated_docs::{
+    capture_validated_docs, mark_validated_doc_writes, restore_step_briefing, ValidatedDocsSnapshot,
+};
 
 /// Restoration of a project-wide badge must cover every previously validated
 /// doc, including documents outside this refresh's declared step targets.
@@ -1099,7 +944,7 @@ pub fn validation_restore_snapshots(
 ) -> Result<Vec<(String, super::validation::TargetSnapshot)>, String> {
     let tracked = capture_validated_docs(project_path)?;
     let mut snapshots: std::collections::BTreeMap<_, _> = tracked
-        .files
+        .into_files()
         .into_iter()
         .map(|(doc, content)| {
             (
@@ -1116,49 +961,6 @@ pub fn validation_restore_snapshots(
             .or_insert(super::validation::target_snapshot(project_path, target)?);
     }
     Ok(snapshots.into_iter().collect())
-}
-
-/// Mark every tracked doc one agent attempt changed "to reconfirm". The
-/// write itself stays on disk: human ownership never reverts it (KT-1079).
-pub fn mark_validated_doc_writes(
-    project_path: &std::path::Path,
-    snapshot: &ValidatedDocsSnapshot,
-    writer: crate::core::doc_provenance::DocWriter,
-) -> Result<usize, String> {
-    let protected = restore_step_briefing(project_path, snapshot);
-    let marked =
-        crate::core::doc_provenance::note_snapshot_writes(project_path, &snapshot.files, writer);
-    protected?;
-    marked
-}
-
-/// An audit step may read the briefing, but only a human briefing review may edit it.
-pub fn restore_step_briefing(
-    project_path: &std::path::Path,
-    snapshot: &ValidatedDocsSnapshot,
-) -> Result<(), String> {
-    let (path, before) = &snapshot.briefing;
-    crate::core::fs_guard::assert_contained_no_symlink(project_path, path)?;
-    let after = match std::fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("Cannot check protected briefing: {e}")),
-    };
-    if before == &after {
-        return Ok(());
-    }
-    match before {
-        Some(bytes) => {
-            crate::core::fs_guard::guarded_replace(project_path, path, bytes)
-                .map_err(|e| format!("Cannot restore protected briefing: {e}"))?;
-        }
-        None => crate::core::fs_guard::guarded_remove_file(project_path, path)
-            .map_err(|e| format!("Cannot remove unauthorized briefing: {e}"))?,
-    }
-    Err(
-        "The audit step changed the protected briefing; its original contents were restored."
-            .into(),
-    )
 }
 
 /// Remove the legacy KRONN:BOOTSTRAP block from the docs entry file (the run

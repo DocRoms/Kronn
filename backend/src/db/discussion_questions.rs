@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use ts_rs::TS;
 
+pub mod briefing;
 mod withdrawal;
 pub use withdrawal::{
     may_take_back, reopen, DiscussionQuestionEvent, DiscussionQuestionEventKind,
@@ -704,9 +705,8 @@ fn kronn_card_owner(
         )
         .optional()?
         .flatten();
-    let briefing = |task_ref: Option<&str>| {
-        task_ref.is_some_and(|r| r.starts_with(crate::api::audit::briefing_cards::TASK_REF_PREFIX))
-    };
+    let briefing =
+        |task_ref: Option<&str>| task_ref.is_some_and(|r| r.starts_with(briefing::TASK_REF_PREFIX));
     if briefing(first_task_ref.as_deref()) || briefing(spec.task_ref.as_deref()) {
         return Ok(Some(BRIEFING_OWNED));
     }
@@ -1891,8 +1891,8 @@ pub(crate) fn answer_with_confirmation(
             // A briefing's folder move and file run only once its rows are
             // committed; a failure leaves the folder as it was (KT-1192).
             if let Some(after) = briefing_after {
-                if let Err(e) = after.apply() {
-                    tracing::warn!("briefing saved, folder left as it was: {}", e.message());
+                if let Err(error) = after() {
+                    tracing::warn!("briefing saved, folder left as it was: {error}");
                 }
             }
             Ok(question)
@@ -2019,7 +2019,7 @@ fn answer_inner(
     request: &AnswerDiscussionQuestionRequest,
     (author_pseudo, author_avatar_email): (&str, Option<&str>),
     confirmed: bool,
-    briefing_after: &mut Option<crate::api::audit::briefing::BriefingAfterCommit>,
+    briefing_after: &mut Option<briefing::AfterCommit>,
 ) -> Result<DiscussionQuestion, AnswerError> {
     let mut question = list(conn, discussion_id)?
         .questions
@@ -2129,16 +2129,18 @@ fn answer_inner(
     if let Some(task_ref) = question
         .task_ref
         .as_deref()
-        .filter(|r| r.starts_with(crate::api::audit::briefing_cards::TASK_REF_PREFIX))
+        .filter(|r| r.starts_with(briefing::TASK_REF_PREFIX))
     {
-        *briefing_after = crate::api::audit::briefing_cards::on_card_answered(
+        let save = crate::core::uplink::required::<briefing::OnCardAnswered>()
+            .map_err(|error| AnswerError::Invalid(error.to_string()))?;
+        *briefing_after = (save.0)(briefing::Answer {
             conn,
             discussion_id,
             task_ref,
-            &question,
-            selected.first().map(String::as_str),
-            text.as_deref(),
-        )
+            question: &question,
+            option: selected.first().map(String::as_str),
+            text: text.as_deref(),
+        })
         .map_err(AnswerError::Invalid)?;
     }
     let audit_resolutions = if let Some(td_id) = question

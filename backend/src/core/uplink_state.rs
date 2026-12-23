@@ -42,3 +42,27 @@ pub struct WorkflowTestTools(
     pub fn(AppState, Option<String>, String, bool) -> Arc<dyn ToolExecutor>,
 );
 inventory::collect!(WorkflowTestTools);
+
+/// Posts a message in the room an Agent step joined, as that step's agent and
+/// through the same path as `disc_append`.
+pub struct StepRoomAppend(
+    pub fn(AppState, StepRoomMember, String) -> Async<'static, Result<serde_json::Value, String>>,
+);
+inventory::collect!(StepRoomAppend);
+
+/// Stop the project's validation turns while a documentation writer holds the lease.
+pub struct StopValidationAgents(
+    pub for<'a> fn(&'a AppState, &'a str, &'a [String]) -> Async<'a, ()>,
+);
+inventory::collect!(StopValidationAgents);
+
+/// Save a reviewed briefing before the discussion reports completion.
+pub struct CompleteReviewedBriefing(
+    pub  fn(
+        &AppState,
+        String,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) -> Async<'_, Result<(), String>>,
+);
+inventory::collect!(CompleteReviewedBriefing);

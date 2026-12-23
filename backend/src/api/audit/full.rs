@@ -220,42 +220,7 @@ async fn wait_for_cancel_ack(
     }
 }
 
-/// KT-1134 — stop every agent still answering in a validation discussion linked
-/// to one of the project's audit runs: it writes `docs/`, which the audit
-/// starting now owns. Returns the discussions stopped.
-pub async fn stop_validation_agents(state: &AppState, project_id: &str) -> Vec<String> {
-    let pid = project_id.to_string();
-    let linked = state
-        .db
-        .with_conn(move |conn| {
-            let mut linked = Vec::new();
-            for id in crate::db::audit_runs::validation_discussion_ids(conn, &pid)? {
-                let active = crate::db::agent_dispatch::has_active_for_discussion(conn, &id)?;
-                linked.push((id, active));
-            }
-            Ok(linked)
-        })
-        .await
-        .unwrap_or_else(|e| {
-            tracing::error!("Could not list the validation agents of project {project_id}: {e}");
-            Vec::new()
-        });
-    let stopped: Vec<String> = {
-        let registry = state.cancel_registry.lock().ok();
-        linked
-            .into_iter()
-            .filter(|(id, active)| {
-                *active || registry.as_ref().is_some_and(|map| map.contains_key(id))
-            })
-            .map(|(id, _)| id)
-            .collect()
-    };
-    for id in &stopped {
-        let _ = crate::api::discussions::stop_agent(State(state.clone()), Path(id.clone())).await;
-        tracing::warn!("Stopped the validation agent of discussion {id}: an audit of project {project_id} starts");
-    }
-    stopped
-}
+pub use crate::api::discussions::stop_validation_agents;
 
 /// One-shot SSE error response, used for every pre-launch refusal (bad
 /// project, non-resumable run, already-running, unwired kind). Keeps the

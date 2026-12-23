@@ -350,7 +350,7 @@ impl KronnToolExecutor {
         if normalized == own {
             return None;
         }
-        let owner = crate::api::audit::steps_for(crate::models::AuditKind::Full, &docs_root)
+        let owner = crate::core::audit_steps::steps_for(crate::models::AuditKind::Full, &docs_root)
             .iter()
             .position(|step| step.target_file == normalized)?;
         Some(format!(
@@ -2496,7 +2496,7 @@ impl ToolExecutor for KronnToolExecutor {
                 };
                 match required_string(call, "project") {
                     None => {
-                        let (_, Json(res)) = crate::api::discussion_scope::get_scope(
+                        let (_, Json(res)) = crate::api::discussion_scope_request::get_scope(
                             State(self.state.clone()),
                             Path(discussion_id.clone()),
                             gated.admitted.as_ref().map(|admitted| axum::Extension(admitted.caller.clone())),
@@ -2527,7 +2527,7 @@ impl ToolExecutor for KronnToolExecutor {
                             .admitted
                             .as_ref()
                             .map(|admitted| axum::Extension(admitted.caller.clone()));
-                        let (_, Json(res)) = crate::api::discussion_scope::file_request(
+                        let (_, Json(res)) = crate::api::discussion_scope_request::file_request(
                             State(self.state.clone()),
                             caller,
                             Path(discussion_id),

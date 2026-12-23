@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub mod delivery_merge;
+mod held_reviews;
 use crate::core::room_lang::RoomLang;
 use crate::core::task_worker_env::{Capability, ToolchainCapabilities};
 use crate::core::{scanner, worktree};
@@ -43,6 +44,7 @@ use crate::models::{
     TaskExecution, TaskExecutionStatus, TaskWorkerScope, DELIVERY_CONTRACT_VERSION,
 };
 use crate::AppState;
+pub use held_reviews::{release_held_reviews_in_room, wake_released_reviews};
 
 /// Structured input to the launch saga.
 pub struct ProvisionInput {

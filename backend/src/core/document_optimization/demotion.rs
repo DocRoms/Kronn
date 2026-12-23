@@ -68,7 +68,7 @@ pub fn scrub_secret_markers(project: &Path, content: &str) -> String {
 /// Rewrites each `[src: file: …]` marker `replace` answers for; inline code and
 /// fenced code are quoted examples and are never offered to it.
 fn rewrite_markers(content: &str, mut replace: impl FnMut(&str) -> Option<String>) -> String {
-    let mask = crate::api::audit::anti_hallu_enforce::code_line_mask(content, true);
+    let mask = crate::core::anti_halluc::code_line_mask(content, true);
     let mut output = String::with_capacity(content.len());
     for (index, line) in content.split_inclusive('\n').enumerate() {
         if mask.in_fence.get(index).copied().unwrap_or(false) {

@@ -40512,7 +40512,7 @@ async fn a_held_review_is_released_when_its_card_disappears_with_its_message() {
     assert!(message_row(&db, &notice).await.is_none());
 
     // Still pending: nothing is released.
-    crate::api::discussion_questions::release_held_reviews_in_room(&state, &parent).await;
+    crate::api::orchestration::release_held_reviews_in_room(&state, &parent).await;
     assert!(message_row(&db, &notice).await.is_none());
 
     db.with_conn(|conn| {
@@ -40524,7 +40524,7 @@ async fn a_held_review_is_released_when_its_card_disappears_with_its_message() {
     })
     .await
     .unwrap();
-    crate::api::discussion_questions::release_held_reviews_in_room(&state, &parent).await;
+    crate::api::orchestration::release_held_reviews_in_room(&state, &parent).await;
 
     assert!(message_row(&db, &notice).await.is_some());
     assert!(recovery_review_dispatch(&db, &exec_id).await.is_some());

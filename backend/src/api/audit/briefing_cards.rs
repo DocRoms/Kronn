@@ -7,21 +7,7 @@ use crate::models::*;
 
 use super::briefing::{BriefingDefaults, BriefingFormRequest};
 
-/// Every briefing card carries `audit-briefing:<project>:<discussion>:<set>`:
-/// the answers are accepted only in that discussion, for that project, and
-/// only for the latest set posted there.
-pub const TASK_REF_PREFIX: &str = "audit-briefing:";
-
-pub fn task_ref(project_id: &str, discussion_id: &str, set: &str) -> String {
-    format!("{TASK_REF_PREFIX}{project_id}:{discussion_id}:{set}")
-}
-
-/// `(project, discussion, set)` of a briefing card's task reference.
-pub fn parse_task_ref(task_ref: &str) -> Option<(&str, &str, &str)> {
-    let mut parts = task_ref.strip_prefix(TASK_REF_PREFIX)?.splitn(3, ':');
-    let parsed = (parts.next()?, parts.next()?, parts.next()?);
-    (!parsed.2.is_empty()).then_some(parsed)
-}
+pub use crate::db::discussion_questions::briefing::{parse_task_ref, task_ref, TASK_REF_PREFIX};
 
 /// A card's key is `briefing-<field>.<set>`: question keys are unique per
 /// discussion, so a second request there needs keys of its own.
@@ -762,6 +748,25 @@ pub fn on_card_answered(
         .map(Some)
         .map_err(|e| e.message())
 }
+
+// Save with the answer and defer only the disk update until RELEASE succeeds.
+fn save_card_answer(
+    answer: crate::db::discussion_questions::briefing::Answer<'_>,
+) -> Result<Option<crate::db::discussion_questions::briefing::AfterCommit>, String> {
+    use crate::db::discussion_questions::briefing::AfterCommit;
+    let pending = on_card_answered(
+        answer.conn,
+        answer.discussion_id,
+        answer.task_ref,
+        answer.question,
+        answer.option,
+        answer.text,
+    )?;
+    Ok(pending
+        .map(|work| Box::new(move || work.apply().map_err(|error| error.message())) as AfterCommit))
+}
+
+inventory::submit! { crate::db::discussion_questions::briefing::OnCardAnswered(save_card_answer) }
 
 #[cfg(test)]
 mod tests {

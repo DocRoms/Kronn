@@ -21,9 +21,6 @@ pub mod agent_fallback;
 pub mod agent_fallback_override;
 pub mod agent_fallback_start;
 pub mod ceilings;
-#[cfg(all(test, unix, feature = "full-tests"))]
-// scripts a POSIX sh stand-in for the claude CLI (other_projects_fixture::recording_claude), which Windows cannot exec
-mod companion_privacy_tests;
 pub mod context;
 pub mod crud;
 pub mod messaging;
@@ -36,6 +33,8 @@ mod isolated_workspace_tests;
 mod review_workspace_tests;
 pub mod routing;
 pub mod runtime;
+mod validation;
+pub use validation::stop_validation_agents;
 pub mod slash_markers;
 pub mod start_refusal;
 pub mod streaming;

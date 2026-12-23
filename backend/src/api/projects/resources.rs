@@ -900,7 +900,7 @@ fn project_skills(
     // triggered it. Kept apart from `repository_skills`: none of these is a
     // file of the repository.
     let suggestions: BTreeMap<String, String> =
-        crate::api::audit::detect_project_skill_markers(root)
+        crate::core::project_stack::detect_project_skill_markers(root)
             .into_iter()
             .collect();
 

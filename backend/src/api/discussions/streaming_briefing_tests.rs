@@ -120,13 +120,9 @@ async fn briefing_completion_requires_stored_text_before_archiving() {
                 Ok(())
             }).await.unwrap();
         }
-        let response = super::make_agent_stream_inner(
+        let response = crate::api::discussions::streaming::make_agent_stream(
             state,
             discussion_id.clone(),
-            None,
-            None,
-            None,
-            None,
             None,
         )
         .await

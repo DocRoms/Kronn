@@ -3695,7 +3695,7 @@ pub(super) async fn make_agent_stream_inner(
     // repository now, at send time: a SKILL.md edited since the last message
     // is read again, and one that cannot be is said so in the reply rather than
     // left out without a word.
-    let repository_skills = crate::api::projects::used_skills::repository_skills_for_discussion(
+    let repository_skills = crate::core::repository_skills::repository_skills_for_discussion(
         &state.db,
         disc.project_id.as_deref(),
         &skill_ids,
@@ -4054,11 +4054,11 @@ pub(super) async fn make_agent_stream_inner(
                 );
                 let docs_root = crate::core::docs_location::DocsRoot::of(&root);
                 let targets: Vec<String> =
-                    crate::api::audit::steps_for(crate::models::AuditKind::Full, &docs_root)
+                    crate::core::audit_steps::steps_for(crate::models::AuditKind::Full, &docs_root)
                         .into_iter()
                         .map(|step| step.target_file.to_string())
                         .collect();
-                if let Err(error) = crate::api::audit::redact_artifacts::sanitize_all(
+                if let Err(error) = crate::core::redact_artifacts::sanitize_all(
                     &root,
                     &targets,
                     "validation-pre-agent",
@@ -5315,7 +5315,7 @@ pub(super) async fn make_agent_stream_inner(
     // another turn in the same discussion. Legacy non-dispatch streams keep
     // the discussion id key used by the global Stop action.
 
-    let cancel_guard = match crate::api::audit::docs_write::validation_cancel_guard(
+    let cancel_guard = match crate::core::docs_write::validation_cancel_guard(
         &state,
         disc_id.clone(),
         dispatch_job_id.clone(),
@@ -6271,7 +6271,7 @@ pub(super) async fn make_agent_stream_inner(
                     validation_redaction_scope
                         .as_ref()
                         .and_then(|(root, targets)| {
-                            crate::api::audit::redact_artifacts::sanitize_all(
+                            crate::core::redact_artifacts::sanitize_all(
                                 root,
                                 targets,
                                 "validation-post-agent",
@@ -6323,13 +6323,12 @@ pub(super) async fn make_agent_stream_inner(
                         let resolved = crate::core::scanner::resolve_host_path(&project_path);
                         let file =
                             crate::core::scanner::detect_docs_dir(&resolved).join("briefing.md");
-                        crate::api::audit::briefing::complete_reviewed_briefing(
-                            &state,
-                            pid.clone(),
-                            resolved,
-                            file,
-                        )
-                        .await
+                        match crate::core::uplink::required::<
+                            crate::core::uplink_state::CompleteReviewedBriefing,
+                        >() {
+                            Ok(save) => (save.0)(&state, pid.clone(), resolved, file).await,
+                            Err(error) => Err(error.to_string()),
+                        }
                     } else {
                         Err("No project is linked to this briefing.".to_string())
                     };
@@ -7023,7 +7022,7 @@ pub(super) async fn make_agent_stream_inner(
                         }
                         // KT-2588 — a card its author took back held a review.
                         if crate::db::discussion_questions::may_take_back(&agent_msg.content) {
-                            crate::api::discussion_questions::release_held_reviews_in_room(
+                            crate::api::orchestration::release_held_reviews_in_room(
                                 &state, &disc_id,
                             )
                             .await;
@@ -11571,10 +11570,6 @@ mod http_run_progress_tests {
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "streaming_pin_tests.rs"]
 mod pinned_batch_child_tests;
-
-#[cfg(test)]
-#[path = "streaming_briefing_tests.rs"]
-mod briefing_completion_tests;
 
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "streaming_access_record_tests.rs"]

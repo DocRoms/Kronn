@@ -137,11 +137,10 @@ pub async fn set(
         }
     };
 
-    let lease =
-        match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
-            Ok(lease) => lease,
-            Err(error) => return coded(StatusCode::CONFLICT, ApiErrorCode::Conflict, error),
-        };
+    let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
+        Ok(lease) => lease,
+        Err(error) => return coded(StatusCode::CONFLICT, ApiErrorCode::Conflict, error),
+    };
     let requested = request
         .dir
         .as_deref()

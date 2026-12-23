@@ -59,7 +59,7 @@ pub fn bootstrap_agent_refusal(agent: &AgentType, detected: &[AgentDetection]) -
 
 /// [`bootstrap_agent_refusal`] with the code the interface words (KT-2340).
 fn agent_refusal(agent: &AgentType, detected: &[AgentDetection]) -> Option<(ApiErrorCode, String)> {
-    if !crate::api::audit::agent_can_audit(agent) {
+    if !crate::core::cross_audit::agent_can_audit(agent) {
         return Some((
             ApiErrorCode::BootstrapAgentCannotAudit,
             format!(
@@ -257,17 +257,16 @@ async fn bootstrap_in(
     let agent_type = req.agent;
     let configured_adapter = crate::core::root_agent_files::adapter_for_agent_type(&agent_type);
 
-    let lease =
-        match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project_id).await {
-            Ok(lease) => lease,
-            Err(error) => {
-                return refused(
-                    ApiErrorCode::ProjectCreateFailed,
-                    &error,
-                    &[("detail", &error)],
-                )
-            }
-        };
+    let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project_id).await {
+        Ok(lease) => lease,
+        Err(error) => {
+            return refused(
+                ApiErrorCode::ProjectCreateFailed,
+                &error,
+                &[("detail", &error)],
+            )
+        }
+    };
 
     // 2. Create directory + git init on blocking thread
     let setup_result = lease

@@ -32,6 +32,7 @@ pub mod api {
     pub mod disc_source;
     pub mod discussion_questions;
     pub mod discussion_scope;
+    pub mod discussion_scope_request;
     pub mod discussions;
     pub mod health;
     pub mod projects;
@@ -42,9 +43,17 @@ pub mod core {
     pub use kronn_artifacts::core::default_todo;
     pub use kronn_plugins::core::*;
     pub use kronn_rooms::core::pull_request_ci; // kronn-l2's core and the plugin modules
+    pub mod anti_hallu_step;
+    pub mod audit_steps;
     pub mod bridge_admit;
+    pub mod discussion_cancel;
+    pub mod docs_write;
     pub mod document_optimization;
+    pub mod document_sections;
+    pub mod project_stack;
+    pub mod redact_artifacts;
     pub mod template_manifest;
+    pub mod validated_docs;
 }
 pub mod db {
     pub use kronn_artifacts::db::{
@@ -73,6 +82,15 @@ pub use crate::workflows::WorkflowEngine;
 mod uptests {
     #[cfg(all(test, feature = "full-tests"))]
     mod agents__runner__acp_resume_tests;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod api__agent_tools__quick_prompt_turn_tests;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod api__agent_tools__room_post_tests;
+    #[cfg(test)]
+    mod api__discussions__briefing_completion_tests;
+    #[cfg(all(test, unix, feature = "full-tests"))]
+    // runs a POSIX sh script in place of the claude CLI
+    mod api__discussions__companion_privacy_tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__child_env__child_env_test;
     #[cfg(all(test, feature = "full-tests"))]

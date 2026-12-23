@@ -1386,7 +1386,7 @@ pub async fn revise_message(
     if !outcome.receipt.duplicate {
         crate::api::federation::federate_message_revision(&state, &outcome.event).await;
         // The edit deleted every later reply: a decision card among them held a review.
-        crate::api::discussion_questions::release_held_reviews_in_room(&state, &id).await;
+        crate::api::orchestration::release_held_reviews_in_room(&state, &id).await;
     }
 
     if !has_local_dispatch || outcome.receipt.duplicate {
@@ -1844,10 +1844,7 @@ pub async fn stop_running_turn(state: &AppState, discussion_id: &str) -> bool {
     stopped
 }
 
-/// The cancel-registry key of a discussion's running debate.
-pub(crate) fn debate_cancel_key(discussion_id: &str) -> String {
-    format!("debate:{discussion_id}")
-}
+pub(super) use crate::core::discussion_cancel::debate_cancel_key;
 
 /// A lowering whose affected turns or runs cannot be read fails closed: every
 /// running process is stopped, since none can be shown to keep its level.

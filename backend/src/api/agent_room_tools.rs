@@ -7,9 +7,7 @@
 //! running, its session still active, and a room named in the arguments must be
 //! the step's own. A step without a `room_id` is never offered them.
 use super::*;
-use crate::models::{MessageChannel, MessageRole};
 use crate::workflows::step_room::StepRoomMember;
-use axum::{extract::State, Json};
 
 /// The names the room tools are declared and dispatched under.
 pub(super) const NAMES: &[&str] = &["disc_read", "disc_append", "disc_question_list"];
@@ -163,31 +161,15 @@ impl KronnToolExecutor {
         else {
             return fail(call, "missing required field `content`");
         };
-        let request = crate::api::disc_source::DiscAppendRequest {
-            disc_id: member.context.discussion_id.clone(),
-            messages: vec![crate::api::disc_source::DiscAppendMessage {
-                source_msg_id: format!("step-{}", uuid::Uuid::new_v4()),
-                role: MessageRole::Agent,
-                channel: MessageChannel::Main,
-                content: content.to_string(),
-                agent_type: Some(member.agent_type.clone()),
-                targets: Vec::new(),
-                target_agent: None,
-                reply_to_message_id: None,
-                expects_reply: None,
-            }],
-            // The session the orchestrator joined for the step: it is what
-            // makes the step's agent the author of the message.
-            session_id: Some(member.session_id.clone()),
-            since_sort_order: None,
-            session_credential: None,
-            publication_grant: None,
-            publication_proof: None,
-            room_agent: None,
-        };
-        let Json(res) =
-            crate::api::disc_source::disc_append(State(self.state.clone()), Json(request)).await;
-        unwrap_api(call, res.success, res.data, res.error)
+        let post =
+            match crate::core::uplink::required::<crate::core::uplink_state::StepRoomAppend>() {
+                Ok(post) => post.0,
+                Err(error) => return fail(call, error.to_string()),
+            };
+        match post(self.state.clone(), member.clone(), content.to_string()).await {
+            Ok(data) => ok(call, data),
+            Err(error) => fail(call, error),
+        }
     }
 
     async fn step_room_questions(&self, call: &ToolCall, room: &str) -> ToolOutcome {

@@ -238,6 +238,12 @@ pub async fn complete_reviewed_briefing(
     Ok(())
 }
 
+inventory::submit! {
+    crate::core::uplink_state::CompleteReviewedBriefing(|state, project, root, file| {
+        Box::pin(complete_reviewed_briefing(state, project, root, file))
+    })
+}
+
 /// POST /api/projects/:id/start-briefing
 /// Creates a conversational briefing discussion for a project.
 pub async fn start_briefing(

@@ -16,7 +16,7 @@ pub const VALIDATION_SIGNAL: &str = "KRONN:VALIDATION_COMPLETE";
 /// completion hook, the validate gate, the timeline and the repair. The
 /// frontend never re-parses; it reads the `finished` verdict of the server.
 pub fn is_validation_signal(content: &str) -> bool {
-    crate::api::discussions::ends_with_terminal_signal(content, VALIDATION_SIGNAL)
+    crate::db::discussions::ends_with_terminal_signal(content, VALIDATION_SIGNAL)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -366,7 +366,7 @@ mod tests {
             let expected = case["ends_with_signal"].as_bool().unwrap();
             assert_eq!(is_validation_signal(content), expected, "{content:?}");
             assert_eq!(
-                crate::api::discussions::ends_with_terminal_signal(content, VALIDATION_SIGNAL),
+                crate::db::discussions::ends_with_terminal_signal(content, VALIDATION_SIGNAL),
                 expected,
                 "{content:?}"
             );
@@ -392,37 +392,6 @@ mod tests {
         let stored = record(&conn, "r1").unwrap();
         assert_eq!(stored.completed_at.as_deref(), Some("t2"));
         assert_eq!(stored.completed_message_id.as_deref(), Some("m2"));
-    }
-
-    #[test]
-    fn inserting_an_agent_message_stamps_the_run_through_the_real_write_path() {
-        let conn = conn();
-        discussion(
-            &conn,
-            "d1",
-            "Validation audit AI",
-            "2026-08-28T20:00:00+00:00",
-            false,
-        );
-        completed_run(&conn, "r1", "2026-08-28T19:00:00+00:00", "d1");
-        let mut msg: crate::models::DiscussionMessage = serde_json::from_value(serde_json::json!({
-            "id": "m-signal", "role": "Agent", "content": "Fin.\nKRONN:VALIDATION_COMPLETE",
-            "timestamp": "2026-08-28T21:37:00Z", "tokens_used": 0
-        }))
-        .unwrap();
-        crate::db::discussions::insert_message(&conn, "d1", &msg).unwrap();
-        msg.id = "m-later".into();
-        msg.content = "Commit pushed for PR #34".into();
-        crate::db::discussions::insert_message(&conn, "d1", &msg).unwrap();
-        let stored = record(&conn, "r1").unwrap();
-        assert_eq!(stored.completed_message_id.as_deref(), Some("m-signal"));
-        assert_eq!(
-            effective_completion(&conn, "r1", "d1")
-                .unwrap()
-                .map(|c| c.0)
-                .as_deref(),
-            Some("m-signal")
-        );
     }
 
     #[test]

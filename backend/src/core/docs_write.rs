@@ -35,7 +35,13 @@ impl DocsWriteLease {
 
     pub async fn acquire(state: &AppState, project_id: &str) -> Result<Self, String> {
         let lease = Self::try_acquire(state, project_id)?;
-        super::full::stop_validation_agents(state, project_id).await;
+        let rooms = active_validation_rooms(state, project_id).await;
+        if !rooms.is_empty() {
+            let stop =
+                crate::core::uplink::required::<crate::core::uplink_state::StopValidationAgents>()
+                    .map_err(|error| error.to_string())?;
+            (stop.0)(state, project_id, &rooms).await;
+        }
         Ok(lease)
     }
 
@@ -93,6 +99,36 @@ pub async fn validation_cancel_guard(
         })
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Validation discussions that may still write files in the project.
+pub async fn active_validation_rooms(state: &AppState, project_id: &str) -> Vec<String> {
+    let pid = project_id.to_string();
+    let linked = state
+        .db
+        .with_conn(move |conn| {
+            let mut linked = Vec::new();
+            for id in crate::db::audit_runs::validation_discussion_ids(conn, &pid)? {
+                let active = crate::db::agent_dispatch::has_active_for_discussion(conn, &id)?;
+                linked.push((id, active));
+            }
+            Ok(linked)
+        })
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!("Could not list the validation agents of project {project_id}: {e}");
+            Vec::new()
+        });
+    {
+        let registry = state.cancel_registry.lock().ok();
+        linked
+            .into_iter()
+            .filter(|(id, active)| {
+                *active || registry.as_ref().is_some_and(|map| map.contains_key(id))
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
 }
 
 #[cfg(test)]

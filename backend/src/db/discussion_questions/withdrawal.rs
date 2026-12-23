@@ -136,7 +136,7 @@ fn kronn_applies(conn: &Connection, question: &DiscussionQuestion) -> Result<boo
         || key.starts_with(crate::db::orchestration::DOCKER_ELEVATION_KEY_PREFIX)
         || key.starts_with(super::super::discussion_mcp::PREFIX)
         || task.starts_with("audit-td")
-        || task.starts_with(crate::api::audit::briefing_cards::TASK_REF_PREFIX)
+        || task.starts_with(super::briefing::TASK_REF_PREFIX)
         || conn.query_row(
             "SELECT COALESCE(kind, 'standard') <> 'standard' FROM messages WHERE id=?1",
             [&question.source_message_id],

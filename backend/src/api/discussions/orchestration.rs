@@ -240,13 +240,12 @@ pub async fn orchestrate(
     // KT-923 — the skills only the project's repository holds, read from it now
     // (see `make_agent_stream`); what cannot be loaded is said in the debate's
     // opening system message.
-    let orch_repository_skills =
-        crate::api::projects::used_skills::repository_skills_for_discussion(
-            &state.db,
-            disc.project_id.as_deref(),
-            &orch_skill_ids,
-        )
-        .await;
+    let orch_repository_skills = crate::core::repository_skills::repository_skills_for_discussion(
+        &state.db,
+        disc.project_id.as_deref(),
+        &orch_skill_ids,
+    )
+    .await;
     let orch_repository_skills_notice = orch_repository_skills.notice();
     let orch_directive_ids = if req_directive_ids.is_empty() {
         disc.directive_ids.clone()

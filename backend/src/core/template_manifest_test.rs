@@ -35,7 +35,8 @@ fn legacy_audited_project_gets_new_files_and_current_owning_steps_without_invent
     assert_eq!(update.installed_version.as_deref(), Some("1.0"));
     assert_eq!(update.current_version.as_deref(), Some("1.1"));
     assert!(update.renames.is_empty());
-    let chain = crate::api::audit::steps_for(crate::models::AuditKind::Full, &DocsRoot::default());
+    let chain =
+        crate::core::audit_steps::steps_for(crate::models::AuditKind::Full, &DocsRoot::default());
     for path in ["docs/environments.md", "docs/operations/mcp-servers.md"] {
         let missing = update
             .missing_files
@@ -295,4 +296,18 @@ fn a_folder_swapped_after_the_walk_never_receives_the_spec_update() {
     let _ = record_install(&project, &template);
     assert!(swap_probe::fired(), "the swap really happened");
     assert!(std::fs::read_dir(&external).unwrap().next().is_none());
+}
+
+#[cfg(feature = "full-tests")]
+#[test]
+fn template_lookup_reaches_repo_root_from_llvm_cov_target() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let templates = tmp.path().join("templates");
+    std::fs::create_dir(&templates).unwrap();
+    let executable = tmp
+        .path()
+        .join("target/llvm-cov-target/debug/deps/kronn-tests");
+    std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+
+    assert_eq!(templates_dir_near_executable(&executable), Some(templates),);
 }

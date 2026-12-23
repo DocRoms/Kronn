@@ -52,7 +52,7 @@ pub fn check(project: &Path, template_docs: &Path) -> Result<TemplateUpdate, Str
     let root = DocsRoot::for_project(project)?;
     let docs = scanner::detect_docs_dir(project);
     let previous = kronn_state::read(project).and_then(|s| s.template);
-    let chain = crate::api::audit::steps_for(crate::models::AuditKind::Full, &root);
+    let chain = crate::core::audit_steps::steps_for(crate::models::AuditKind::Full, &root);
     let path_of = |rel: &str| {
         docs.join(rel)
             .strip_prefix(project)
@@ -69,7 +69,7 @@ pub fn check(project: &Path, template_docs: &Path) -> Result<TemplateUpdate, Str
             let step = chain
                 .iter()
                 .position(|s| {
-                    s.target_file == path && crate::api::audit::partial_selectable(s, &root)
+                    s.target_file == path && crate::core::audit_steps::partial_selectable(s, &root)
                 })
                 .map(|i| i + 1);
             PlaceholderDoc { path, step }
@@ -244,7 +244,7 @@ fn retain_unresolved(
 /// (the manifest part lives here: it needs the audit chain above `kronn_state`).
 pub fn record_audit(project_path: &Path, audit_type: &str) -> Result<(), String> {
     kronn_state::record_audit_with(project_path, audit_type, |previous| {
-        let templates = crate::api::projects::template::resolve_templates_dir().join("docs");
+        let templates = resolve_templates_dir().join("docs");
         if !templates.is_dir() {
             return Ok(None);
         }
@@ -262,6 +262,39 @@ pub fn for_audit(
     manifest.installed_spec_sha256 = previous.and_then(|p| p.installed_spec_sha256.clone());
     retain_unresolved(project, previous, &mut manifest)?;
     Ok(manifest)
+}
+
+/// Resolve the templates directory (Docker mount or local)
+pub fn resolve_templates_dir() -> std::path::PathBuf {
+    if let Ok(dir) = crate::core::child_env::var("KRONN_TEMPLATES_DIR") {
+        return std::path::PathBuf::from(dir);
+    }
+    // Docker default
+    let docker_path = std::path::PathBuf::from("/app/templates");
+    if docker_path.exists() {
+        return docker_path;
+    }
+    // Local dev: resolve relative to the BINARY, not the CWD — a backend
+    // started from anywhere else silently lost every template install.
+    // target/{debug,release}/kronn → repo root is two levels up.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(candidate) = templates_dir_near_executable(&exe) {
+            return candidate;
+        }
+    }
+    // Last resort: CWD-relative (pre-existing behaviour).
+    std::path::PathBuf::from("templates")
+}
+
+/// Locate repository templates from binaries nested under Cargo's regular or
+/// instrumented target trees. Coverage inserts an extra
+/// `target/llvm-cov-target/` layer, so a fixed four-parent search stopped one
+/// directory before the repository root.
+fn templates_dir_near_executable(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    exe.ancestors().skip(1).take(8).find_map(|ancestor| {
+        let candidate = ancestor.join("templates");
+        candidate.is_dir().then_some(candidate)
+    })
 }
 
 #[cfg(test)]

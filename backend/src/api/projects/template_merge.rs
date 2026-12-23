@@ -760,7 +760,7 @@ pub async fn template_merge_start(
     body: Option<Json<TemplateMergeRequest>>,
 ) -> Json<ApiResponse<TemplateMergeView>> {
     let base = body.map(|Json(b)| b.base).unwrap_or_default();
-    let lease = match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &id).await {
+    let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &id).await {
         Ok(lease) => lease,
         Err(error) => return respond(Err(error)),
     };
@@ -783,7 +783,7 @@ pub async fn template_merge_accept(
     AxPath(id): AxPath<String>,
     Json(body): Json<TemplateMergeAcceptRequest>,
 ) -> Json<ApiResponse<TemplateMergeAccepted>> {
-    let lease = match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &id).await {
+    let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &id).await {
         Ok(lease) => lease,
         Err(error) => return respond(Err(error)),
     };
@@ -802,7 +802,7 @@ pub async fn template_merge_discard(
     State(state): State<AppState>,
     AxPath(id): AxPath<String>,
 ) -> Json<ApiResponse<()>> {
-    let lease = match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &id).await {
+    let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &id).await {
         Ok(lease) => lease,
         Err(error) => return respond(Err(error)),
     };

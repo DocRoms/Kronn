@@ -9,8 +9,7 @@ use std::path::Path;
 use crate::core::commit_facts::CommitFacts;
 use crate::core::docs_location::DocsRoot;
 
-/// The commit-conventions document, under the docs root.
-pub(super) const COMMITS_DOC: &str = "workflow/commits.md";
+pub(super) use crate::core::audit_steps::COMMITS_DOC;
 
 /// The step that writes [`COMMITS_DOC`]: the coding rules, where the
 /// conventions observed in the repository are recorded.

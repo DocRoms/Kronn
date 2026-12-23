@@ -305,7 +305,7 @@ pub async fn clone_project(
     super::sync_new_project(&state, &project.id, &project.path).await;
 
     // Auto-detect skills
-    let detected = crate::api::audit::detect_project_skills(&host_path);
+    let detected = crate::core::project_stack::detect_project_skills(&host_path);
     if !detected.is_empty() {
         let pid = project_id.clone();
         let skills = detected.clone();
