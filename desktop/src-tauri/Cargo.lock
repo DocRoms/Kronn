@@ -2531,6 +2531,7 @@ dependencies = [
  "kronn-portability",
  "kronn-projects",
  "kronn-rooms",
+ "kronn-task-journal",
  "libc",
  "open",
  "pdf-extract",
@@ -3001,6 +3002,7 @@ dependencies = [
  "kronn-lanes",
  "kronn-pinned-config",
  "kronn-portability",
+ "kronn-task-journal",
  "libc",
  "open",
  "pdf-extract",
@@ -3292,6 +3294,25 @@ dependencies = [
  "tokio",
  "tracing",
  "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "kronn-task-journal"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "inventory",
+ "kronn-l1",
+ "kronn-lanes",
+ "kronn-pinned-config",
+ "open",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
  "uuid",
 ]
 

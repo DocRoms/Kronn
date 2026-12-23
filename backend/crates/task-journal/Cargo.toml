@@ -1,0 +1,41 @@
+[package]
+name = "kronn-task-journal"
+description = "Kronn backend, feature crate: the journal of task executions, their workers and offers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_task_journal"
+path = "../../src/task_journal.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "dep:serial_test", "kronn-l1/test-support", "kronn-lanes/test-support", "kronn-pinned-config/test-support"]
+
+[dependencies]
+serial_test = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+kronn-l1 = { path = "../l1", default-features = false }
+kronn-lanes = { path = "../lanes", default-features = false }
+kronn-pinned-config = { path = "../pinned-config", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+open = { workspace = true }
+sha2 = { workspace = true }
+uuid = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+kronn-lanes = { path = "../lanes", default-features = false, features = ["test-support"] }
+kronn-pinned-config = { path = "../pinned-config", default-features = false, features = ["test-support"] }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
