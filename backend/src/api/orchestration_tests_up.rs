@@ -5819,8 +5819,40 @@ fn scripted_validation(control: &Path, lines: &[&str]) -> ValidationSpec {
     ValidationSpec {
         command: format!("python3 {}", script.display()),
         quick_exec_id: None,
-        timeout_secs: Some(60),
+        // Long enough for a loaded machine: a validation past its time holds
+        // the execution `Interrupted`, which is not what these tests are about.
+        timeout_secs: Some(600),
     }
+}
+
+/// Asserts the status, or says what the execution went through instead.
+async fn assert_exec_status(db: &Database, exec_id: &str, expected: TaskExecutionStatus) {
+    let exec = exec_of(db, exec_id).await;
+    if exec.status == expected {
+        return;
+    }
+    let id = exec_id.to_string();
+    let events: Vec<String> = db
+        .with_conn(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT action || ' → ' || COALESCE(to_status, '') || ' ' || \
+                        COALESCE(substr(changes_json, 1, 400), '') \
+                   FROM task_execution_events WHERE task_execution_id = ?1 \
+                  ORDER BY rowid DESC LIMIT 6",
+            )?;
+            let rows = stmt
+                .query_map([id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        })
+        .await
+        .unwrap();
+    panic!(
+        "expected {expected:?}, got {:?}: {:?}\nlast events, newest first:\n{}",
+        exec.status,
+        exec.blocked_reason,
+        events.join("\n")
+    );
 }
 
 async fn wait_for_file(path: &Path) {
@@ -6157,8 +6189,8 @@ async fn a_target_that_keeps_moving_parks_the_integration_then_resumes() {
         matches!(outcome, IntegrationOutcome::Refused { .. }),
         "got {outcome:?}"
     );
+    assert_exec_status(&db, &execution.id, TaskExecutionStatus::Blocked).await;
     let held = exec_of(&db, &execution.id).await;
-    assert_eq!(held.status, TaskExecutionStatus::Blocked);
     assert_eq!(
         held.blocked_from_status,
         Some(TaskExecutionStatus::Applying)
