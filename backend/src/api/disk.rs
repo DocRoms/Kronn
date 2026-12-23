@@ -422,7 +422,7 @@ fn scan_lanes(
 }
 
 fn scan_worktrees(repo: &Path, report_deadline: Instant) -> Vec<RawWorktree> {
-    let base = repo.join(".kronn").join("worktrees");
+    let base = worktree::worktree_base_dir(repo);
     let Ok(entries) = std::fs::read_dir(&base) else {
         return Vec::new();
     };
@@ -1060,7 +1060,7 @@ async fn purge_one(
             .await
             .unwrap_or_else(|error| refused(raw, format!("seed purge failed: {error}")));
     }
-    let managed_root = repo.join(".kronn").join("worktrees");
+    let managed_root = worktree::worktree_base_dir(repo);
     // A cache: `<repo>/.kronn/worktrees/<name>/target`.
     if name == "target" && path.parent().and_then(Path::parent) == Some(managed_root.as_path()) {
         let worktree_path = path.parent().expect("checked above").to_path_buf();
@@ -1332,7 +1332,7 @@ impl DiskPressure {
 /// Free bytes on the volume(s) a launch writes to: the repository's worktrees
 /// and its `target/`.
 pub fn launch_volume_available(repo: &Path) -> Option<u64> {
-    [repo.join(".kronn").join("worktrees"), repo.join("target")]
+    [worktree::worktree_base_dir(repo), repo.join("target")]
         .iter()
         .filter_map(|path| disk_usage::available_bytes(path))
         .min()

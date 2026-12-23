@@ -1079,8 +1079,7 @@ pub(super) fn plan_checkout(
         &run_id[..8.min(run_id.len())]
     );
     let unique = uuid::Uuid::new_v4().to_string();
-    let path = repo
-        .join(".kronn/worktrees")
+    let path = crate::core::worktree::worktree_base_dir(&repo)
         .join(super::workspace::build_worktree_dir_name(&name, &unique));
     let branch = super::workspace::build_branch_name(&name, &unique);
     Ok(CheckoutRecord {

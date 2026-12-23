@@ -1377,7 +1377,7 @@ impl Workspace {
         };
 
         // Worktree path: alongside the repo, in a .kronn/worktrees directory
-        let worktree_base = repo_path.join(".kronn/worktrees");
+        let worktree_base = crate::core::worktree::worktree_base_dir(repo_path);
         std::fs::create_dir_all(&worktree_base)?;
         if let Some(p) = repo_path.to_str() {
             let p = p.to_string();
@@ -1971,14 +1971,14 @@ mod tests {
     #[test]
     fn worktree_base_is_inside_repo() {
         let repo = PathBuf::from("/home/user/project");
-        let base = repo.join(".kronn/worktrees");
+        let base = crate::core::worktree::worktree_base_dir(&repo);
         assert_eq!(base, PathBuf::from("/home/user/project/.kronn/worktrees"));
     }
 
     #[test]
     fn worktree_path_combines_base_and_dir() {
         let repo = PathBuf::from("/repos/myapp");
-        let base = repo.join(".kronn/worktrees");
+        let base = crate::core::worktree::worktree_base_dir(&repo);
         let dir_name = build_worktree_dir_name("audit", "aabbccdd-1234");
         let full = base.join(&dir_name);
         assert_eq!(

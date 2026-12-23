@@ -208,7 +208,10 @@ mod uplink_tests {
             .map(|step| step.order)
             .collect();
         orders.sort_unstable();
-        assert_eq!(orders, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]);
+        // Windows repairs the separators of saved worktree paths first.
+        let first: &[u16] = if cfg!(windows) { &[5] } else { &[] };
+        let expected = [first, &[10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]].concat();
+        assert_eq!(orders, expected);
     }
 }
 

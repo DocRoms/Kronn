@@ -789,7 +789,7 @@ pub async fn worktree_unlock(
     }
 
     let wp = match &disc.workspace_path {
-        Some(p) if p.contains(".kronn/worktrees") || p.contains(".kronn-worktrees") => p.clone(),
+        Some(p) if crate::core::worktree::is_worktree_path(std::path::Path::new(p)) => p.clone(),
         Some(_) => return Json(ApiResponse::err("Workspace is not a worktree")),
         None => return Json(ApiResponse::err("No worktree to unlock")),
     };
@@ -1897,7 +1897,11 @@ mod tests {
         let indent = |line: &str| line.len() - line.trim_start().len();
         let leaves = |line: &str| line.contains("off_runtime(") || line.contains("spawn_blocking(");
         // Neither runs git nor reads a file.
-        let pure = ["validate_exec_command", "default_pr_template"];
+        let pure = [
+            "validate_exec_command",
+            "default_pr_template",
+            "is_worktree_path",
+        ];
         let mut on_runtime = Vec::new();
         for (at, line) in lines.iter().enumerate() {
             // A name asked for by itself is found unqualified too (an imported function).

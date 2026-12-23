@@ -296,6 +296,9 @@ Release notes for 0.9.3 and earlier are available in the
   (KT-2650).
 - HTTP agents: on Windows, an agent at Full access can open the other registered projects
   (KT-2651).
+- Disk page: on Windows, the work folder of a discussion or a worker shows its owner and is
+  no longer offered for deletion. Folders saved by an earlier version are recognized
+  (KT-2655).
 
 ### Internal
 

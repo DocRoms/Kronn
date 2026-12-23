@@ -6030,6 +6030,182 @@ fn seed_managed_workspace(
 }
 
 #[test]
+fn a_windows_worktree_saved_with_mixed_separators_keeps_its_owner_and_lease() {
+    let conn = setup();
+    let old = r"C:\repo\.kronn/worktrees\task-one";
+    let native = r"C:\repo\.kronn\worktrees\task-one";
+    let exec = launch_and_finish(&conn, "task-windows", 9101);
+    seed_managed_workspace(&conn, "ws", &exec, old, "detached", None);
+    seed_session(&conn, 4243, "Codex", "sess-win");
+    conn.execute(
+        "INSERT INTO discussion_workspace_history_leases
+         (id, disc_id, session_pk, canonical_path, branch, backup_ref, head_sha,
+          acquired_at, expires_at)
+         VALUES ('lease', ?1, 4243, ?2, 'kt/branch', 'refs/kronn/backup', 'deadbeef',
+                 '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z')",
+        params![DISC, old],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE discussions SET workspace_path = ?1 WHERE id = ?2",
+        params![old, DISC],
+    )
+    .unwrap();
+    assert!(disk_owner_of_workspace(&conn, native).unwrap().is_none());
+    assert_eq!(repair_windows_worktree_paths(&conn).unwrap(), 4);
+    assert_eq!(repair_windows_worktree_paths(&conn).unwrap(), 0);
+    assert_eq!(
+        disk_owner_of_workspace(&conn, native)
+            .unwrap()
+            .unwrap()
+            .execution_id,
+        exec
+    );
+    assert!(matches!(worktree_cleanup_liveness(&conn, native).unwrap(),
+        crate::core::worktree::ExecutionLiveness::Active(reason) if reason.contains("lease")));
+    assert!(workspace_row_names_path(&conn, native).unwrap());
+    assert!(!workspace_row_names_path(&conn, r"C:\repo\.kronn\worktrees\task-two").unwrap());
+}
+
+#[test]
+fn conflicting_windows_workspace_leases_leave_only_that_checkout_unchanged() {
+    let conn = setup();
+    let old = r"C:\repo\.kronn/worktrees\task";
+    let native = r"C:\repo\.kronn\worktrees\task";
+    let exec = launch_and_finish(&conn, "task-conflict", 9103);
+    seed_managed_workspace(&conn, "blocked", &exec, old, "detached", None);
+    let other = launch_and_finish(&conn, "task-other", 9104);
+    seed_managed_workspace(
+        &conn,
+        "other",
+        &other,
+        r"C:\repo\.kronn/worktrees\other",
+        "detached",
+        None,
+    );
+    seed_session(&conn, 4243, "Codex", "sess-win");
+    conn.execute(
+        "UPDATE discussions SET workspace_path = ?1 WHERE id = ?2",
+        params![old, DISC],
+    )
+    .unwrap();
+    for (id, path) in [("first", old), ("second", native)] {
+        conn.execute(
+            "INSERT INTO discussion_workspace_history_leases
+             (id, disc_id, session_pk, canonical_path, branch, backup_ref, head_sha,
+              acquired_at, expires_at)
+             VALUES (?1, ?2, 4243, ?3, 'main', 'refs/kronn/backup', 'deadbeef',
+                     '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z')",
+            params![id, DISC, path],
+        )
+        .unwrap();
+    }
+    assert_eq!(repair_windows_worktree_paths(&conn).unwrap(), 2);
+    assert!(
+        disk_owner_of_workspace(&conn, r"C:\repo\.kronn\worktrees\other")
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        disk_owner_of_workspace(&conn, old)
+            .unwrap()
+            .unwrap()
+            .execution_id,
+        exec
+    );
+    if cfg!(windows) {
+        assert!(workspace_row_names_path(&conn, native).unwrap());
+    }
+    for path in [old, native] {
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM discussion_workspace_history_leases WHERE canonical_path = ?1",
+            [path], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+    }
+    let stored: String = conn
+        .query_row(
+            "SELECT workspace_path FROM discussions WHERE id = ?1",
+            [DISC],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, old);
+}
+
+#[test]
+fn a_windows_worktree_claimed_by_two_discussions_stays_protected() {
+    let conn = setup();
+    let old = r"C:\repo\.kronn/worktrees\claimed";
+    let native = r"C:\repo\.kronn\worktrees\claimed";
+    conn.execute(
+        "INSERT INTO discussions (id, title, project_id, created_at, updated_at)
+         VALUES ('second', 'D2', 'p1', '2026-01-01', '2026-01-01')",
+        [],
+    )
+    .unwrap();
+    for (disc, path) in [(DISC, old), ("second", native)] {
+        conn.execute(
+            "INSERT INTO discussion_workspaces
+             (id, disc_id, project_id, workspace_path, canonical_path, branch, ownership,
+              state, created_at, updated_at)
+             VALUES (?1, ?1, 'p1', ?2, ?2, 'main', 'managed', 'attached', '2026-01-01', '2026-01-01')",
+            params![disc, path],
+        ).unwrap();
+    }
+    assert_eq!(repair_windows_worktree_paths(&conn).unwrap(), 0);
+    for (disc, path) in [(DISC, old), ("second", native)] {
+        let pair: (String, String) = conn.query_row(
+            "SELECT workspace_path, canonical_path FROM discussion_workspaces WHERE disc_id = ?1",
+            [disc], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(pair, (path.to_string(), path.to_string()));
+    }
+    assert!(workspace_row_names_path(&conn, native).unwrap());
+}
+
+#[test]
+fn a_windows_workflow_run_is_found_after_repair_without_rewriting_unrelated_paths() {
+    let conn = setup();
+    conn.execute(
+        "INSERT INTO workflows (id, name, trigger_json, steps_json, created_at, updated_at)
+         VALUES ('wf', 'W', '{}', '[]', '2026-01-01', '2026-01-01')",
+        [],
+    )
+    .unwrap();
+    let unrelated = r"C:\repo\.kronn/worktrees-other\run";
+    for (id, path) in [
+        ("run", r"C:\repo\.kronn/worktrees\run"),
+        ("other", unrelated),
+    ] {
+        conn.execute(
+            "INSERT INTO workflow_runs (id, workflow_id, status, workspace_path, started_at)
+             VALUES (?1, 'wf', 'Running', ?2, '2026-01-01')",
+            params![id, path],
+        )
+        .unwrap();
+    }
+    assert_eq!(repair_windows_worktree_paths(&conn).unwrap(), 1);
+    for path in [r"C:\repo\.kronn\worktrees\run", unrelated] {
+        assert!(
+            crate::db::discussion_workspaces::is_registered_managed_checkout(
+                &conn,
+                std::path::Path::new(path)
+            )
+        );
+    }
+}
+
+#[test]
+fn a_worktree_name_alone_protects_a_checkout_with_another_parent() {
+    let conn = setup();
+    let exec = launch_and_finish(&conn, "task-alias", 9102);
+    let old = std::path::Path::new("first").join("claimed");
+    seed_managed_workspace(&conn, "ws", &exec, old.to_str().unwrap(), "detached", None);
+    assert!(workspace_row_names_path(&conn, "other/claimed").unwrap());
+    assert!(!workspace_row_names_path(&conn, "other/unclaimed").unwrap());
+}
+
+#[test]
 fn git_commit_authority_requires_the_exact_working_managed_workspace() {
     let conn = setup();
     let execution = launch_and_drive(

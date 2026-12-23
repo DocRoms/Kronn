@@ -206,7 +206,10 @@ async fn each_isolated_batch_child_gets_its_own_worktree_before_its_agent_runs()
             !same_dir(&workspace, repo.path()),
             "the agent's work dir must not be the project folder: {workspace}"
         );
-        assert!(workspace.contains(".kronn/worktrees"), "{workspace}");
+        assert!(
+            crate::core::worktree::is_worktree_path(std::path::Path::new(&workspace)),
+            "{workspace}"
+        );
         let checkout = std::path::Path::new(&workspace);
         assert_eq!(
             run_git(checkout, &["rev-parse", "--abbrev-ref", "HEAD"]),

@@ -5159,7 +5159,9 @@ async fn an_isolated_run_with_base_ref_starts_from_the_remote_tip() {
     assert!(
         run.workspace_path
             .as_deref()
-            .is_some_and(|path| path.contains(".kronn/worktrees")),
+            .is_some_and(
+                |path| crate::core::worktree::is_worktree_path(std::path::Path::new(path))
+            ),
         "it ran in its own worktree"
     );
 }
