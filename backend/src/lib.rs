@@ -37,7 +37,6 @@ pub mod api {
     pub mod docs;
     pub mod execution_variables;
     pub mod github_connection;
-    pub mod health;
     pub mod human_credentials;
     pub mod id_resolver;
     pub mod learnings;
@@ -4710,16 +4709,6 @@ mod startup_config_tests {
 #[cfg(test)]
 #[allow(non_snake_case)] // <module path>__<test module>
 mod uptests {
-    #[cfg(all(test, feature = "full-tests"))]
-    mod agents__runner_test__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod api__audit__agent_launch__acp_tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod api__audit__agent_launch__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod api__audit__briefing_docs__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod api__audit__cross_audit__tests;
     #[cfg(test)]
     mod api__audit__run__docs_writer_tests;
     #[cfg(all(test, feature = "full-tests"))]
@@ -4728,8 +4717,6 @@ mod uptests {
     mod api__live_pages__dataset_api_tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod api__mcps__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod api__orchestration__tests;
     #[cfg(test)]
     mod api__projects__crud__lane_registry_wiring_test;
     #[cfg(all(test, feature = "full-tests"))]
@@ -4750,12 +4737,6 @@ mod uptests {
     mod api__workflows__readiness_tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod api_tests__tests;
-    #[cfg(test)]
-    mod core__adr__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod core__anti_halluc__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod core__api_access__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__audit_validation__tests;
     #[cfg(all(test, feature = "full-tests"))]
@@ -4764,12 +4745,8 @@ mod uptests {
     mod core__rtk_state__rtk_state_test;
     #[cfg(test)]
     mod core__strong_confirm__strong_confirm_tests;
-    #[cfg(test)]
-    mod core__td_index__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__usage__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod db__discussions__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__discussions_test__tests;
     #[cfg(all(test, feature = "full-tests"))]
@@ -4780,8 +4757,6 @@ mod uptests {
     mod db__live_page_actions__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__live_page_datasets__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod workflows__delegate_subtasks_step__tests;
 }
 
 // This crate's test build is a unit-test binary for the crates below it.

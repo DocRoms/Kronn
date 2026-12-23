@@ -1764,6 +1764,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "kronn-agent-tests"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "inventory",
+ "kronn-l3",
+ "libc",
+ "regex-lite",
+ "reqwest",
+ "rusqlite",
+ "serde_json",
+ "serde_json_path",
+ "serial_test",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "ts-rs",
+ "uuid",
+ "walkdir",
+ "wiremock",
+]
+
+[[package]]
 name = "kronn-agents"
 version = "0.15.4"
 dependencies = [
@@ -2193,6 +2222,31 @@ dependencies = [
  "ts-rs",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "kronn-orchestration-tests"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "chrono",
+ "chrono-tz",
+ "futures",
+ "inventory",
+ "kronn-l3",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

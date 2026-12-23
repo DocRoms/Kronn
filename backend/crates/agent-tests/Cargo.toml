@@ -1,0 +1,42 @@
+[package]
+name = "kronn-agent-tests"
+description = "Kronn backend, tests of the agent runners, the audit and the discussions store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_agent_tests"
+path = "../../src/agent_tests.rs"
+doctest = false
+
+[features]
+default = ["full-tests"]
+full-tests = []
+
+# Tests only: outside a test build this crate is empty and depends on nothing.
+[dev-dependencies]
+kronn-l3 = { path = "../l3", default-features = false, features = ["test-support"] }
+axum = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tokio-util = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+libc = { workspace = true }
+futures = { workspace = true }
+sha2 = { workspace = true }
+reqwest = { workspace = true }
+serde_json_path = { workspace = true }
+async-trait = { workspace = true }
+uuid = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+regex-lite = { workspace = true }
+walkdir = { workspace = true }
+ts-rs = { workspace = true }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+wiremock = { workspace = true }

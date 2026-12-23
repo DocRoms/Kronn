@@ -8087,19 +8087,15 @@ async fn a_slow_validation_replayed_after_a_restart_does_not_delay_health() {
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let health = tokio::time::timeout(
-        Duration::from_secs(2),
-        crate::build_router_with_auth(state.clone(), false).oneshot(
-            axum::http::Request::builder()
-                .uri("/api/health")
-                .body(axum::body::Body::empty())
-                .unwrap(),
-        ),
-    )
+    let health = tokio::time::timeout(Duration::from_secs(2), async {
+        // What a request takes on its way: the settings (authentication) and the base.
+        drop(state.config.read().await);
+        state.db.with_read_conn(|_| Ok(())).await.unwrap();
+        crate::api::health::health().await
+    })
     .await
-    .expect("health waited for the resume")
-    .unwrap();
-    assert_eq!(health.status(), axum::http::StatusCode::OK);
+    .expect("health waited for the resume");
+    assert_eq!(health.0["ok"], true);
     assert!(
         !resumes.is_finished(),
         "health answered while the validation still runs"

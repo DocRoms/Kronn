@@ -33,6 +33,7 @@ pub mod api {
     pub mod discussion_questions;
     pub mod discussion_scope;
     pub mod discussions;
+    pub mod health;
     pub mod projects;
     pub mod skills;
     pub mod trust;
