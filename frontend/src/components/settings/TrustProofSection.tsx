@@ -12,6 +12,7 @@ import { localizedRefusal } from '../../lib/userError';
 import { useLockExpiry } from '../../hooks/useLockExpiry';
 import type { TrustEnrolment, TrustOverview, TrustProofView } from '../../types/generated';
 import { TRUST_PROOF_SECTION } from '../TrustLevel';
+import { CodeValiditySetting } from './CodeValiditySetting';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { useConfirm } from '../ui/useConfirm';
@@ -430,6 +431,7 @@ export function TrustProofSection() {
               </Button>
             </div>
             {failureLine}
+            <CodeValiditySetting />
             <p className="set-meta" data-testid="trust-proof-reset">
               {withSlot(t('trust.proof.reset'), dirSlot ?? t('trust.proof.dataDirFallback'))}
             </p>

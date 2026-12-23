@@ -336,7 +336,8 @@ import type {
 } from '../types/generated';
 import { ApiRequestError } from './apiRequestError';
 import { isLocalizedRefusal, storedLocaleRefusal } from './userError';
-import { registerGrantMinter, strongFetch, withStrongConfirm } from './strongConfirm';
+import { CONFIRMATION_LOCKED, registerGrantMinter, strongFetch, withStrongConfirm } from './strongConfirm';
+import { closeCodeWindow, registerWindowCloser, WINDOW_HEADER } from './strongCodeWindow';
 import { rememberAccessPolicies, rememberLaunchReviews, rememberPluginConfigs, rememberSubjectNames } from './strongActions';
 import { looksLikeBackendDown, reportBackendSuspect } from './backendReachability';
 import { isGatewayStatus, noteBackendAnswered, noteSuspectedOutage, recordServerError } from './notifications';
@@ -425,6 +426,7 @@ let _authToken: string | null = _ls?.getItem('kronn_auth_token') ?? null;
 
 export function setAuthToken(token: string | null) {
   clearSharedGets();
+  closeCodeWindow();
   _authToken = token;
   if (token) {
     _ls?.setItem('kronn_auth_token', token);
@@ -919,7 +921,7 @@ async function api<T>(
   if (method !== 'GET') clearSharedGets();
   // The trust routes take their code in the body, from their own dialog: a
   // grant would not reach them (`protection` leaves `/api/trust` open).
-  if (isTrustRoute(path)) return execute();
+  if (isTrustRoute(path)) return trustCall(method, path, execute);
   // KT-1496: a route that returns a secret or destroys data asks for the strong
   // confirmation when one is enrolled; the owner types the code in a dialog and
   // the same request is sent again with it.
@@ -928,6 +930,20 @@ async function api<T>(
 
 // KT-1496: the code the owner types buys a single-use grant for the one call
 // that asked, so the code itself never travels with the protected request.
+/** A change of a level or of the authenticator, or a lockout, ends every code
+ *  still valid on the server (KT-2152): this tab's countdown goes with it. A
+ *  call refused for any other reason leaves it alone. */
+async function trustCall<T>(method: string, path: string, call: () => Promise<T>): Promise<T> {
+  try {
+    const data = await call();
+    if (method !== 'GET' && !path.startsWith('/trust/quick-exec-blocks')) closeCodeWindow();
+    return data;
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.code === CONFIRMATION_LOCKED) closeCodeWindow();
+    throw error;
+  }
+}
+
 // Not through `api()`: a wrong code answers with the same "confirmation
 // required" code, which must reach the dialog, not open another one.
 registerGrantMinter(async (method, path, code) => {
@@ -941,7 +957,14 @@ registerGrantMinter(async (method, path, code) => {
   if (!json?.success || !json.data) {
     throw new ApiRequestError(json?.error ?? `Grant refused (HTTP ${res.status})`, json?.error_code, json ?? undefined);
   }
-  return json.data.grant;
+  return json.data;
+});
+registerWindowCloser(token => {
+  // Best effort: the server ends it by itself at its term.
+  void fetch(`${_apiBase}/api/trust/code-window`, {
+    method: 'DELETE',
+    headers: { ...authHeaders(), [WINDOW_HEADER]: token },
+  }).catch(() => undefined);
 });
 
 // ─── Setup ──────────────────────────────────────────────────────────────────
@@ -955,7 +978,7 @@ export const setup = {
   browse: (path?: string) =>
     api<BrowseListing>('GET', path ? `/setup/browse?path=${encodeURIComponent(path)}` : '/setup/browse'),
   complete: () => api<void>('POST', '/setup/complete'),
-  reset: () => api<void>('POST', '/setup/reset'),
+  reset: () => api<void>('POST', '/setup/reset').then(closeCodeWindow),
 };
 
 export const version = {
@@ -1180,7 +1203,7 @@ export const config = {
       'GET',
       `/discussion-weights?discussion_ids=${encodeURIComponent(discussionIds.join(','))}`,
     ),
-  setServerConfig: (req: { domain?: string; max_concurrent_agents?: number; agent_stall_timeout_min?: number; agent_global_timeout_min?: number; local_agent_global_timeout_min?: number; pseudo?: string; avatar_email?: string; bio?: string; debug_mode?: boolean; discussion_notes_enabled?: boolean; default_model_tier?: 'economy' | 'default' | 'reasoning'; default_summary_strategy?: 'OnDemand' | 'Off'; agent_handoffs_enabled?: boolean; agent_handoff_paid_limit?: number; agent_handoff_paid_unlimited?: boolean; agent_handoff_blocked_agents?: AgentType[]; discussion_weight?: DiscussionWeightConfig; execution_variable_retention_days?: number; run_payload_retention_days?: number; run_payload_keep_last_runs?: number; run_payload_scheduled_days?: number; run_step_output_max_kib?: number; disk_launch_min_free_gib?: number; disk_sweep_idle_hours?: number; disk_stalled_build_days?: number; lane_seeds_copy_enabled?: boolean; lane_seeds_adopt_suggested?: boolean; lane_seeds_strong_confirm?: boolean; p2p_enabled?: boolean; frontend_origins?: string[]; timezone?: string }) => api<void>('POST', '/config/server', req),
+  setServerConfig: (req: { domain?: string; max_concurrent_agents?: number; agent_stall_timeout_min?: number; agent_global_timeout_min?: number; local_agent_global_timeout_min?: number; pseudo?: string; avatar_email?: string; bio?: string; debug_mode?: boolean; discussion_notes_enabled?: boolean; default_model_tier?: 'economy' | 'default' | 'reasoning'; default_summary_strategy?: 'OnDemand' | 'Off'; agent_handoffs_enabled?: boolean; agent_handoff_paid_limit?: number; agent_handoff_paid_unlimited?: boolean; agent_handoff_blocked_agents?: AgentType[]; discussion_weight?: DiscussionWeightConfig; execution_variable_retention_days?: number; run_payload_retention_days?: number; run_payload_keep_last_runs?: number; run_payload_scheduled_days?: number; run_step_output_max_kib?: number; disk_launch_min_free_gib?: number; disk_sweep_idle_hours?: number; disk_stalled_build_days?: number; lane_seeds_copy_enabled?: boolean; lane_seeds_adopt_suggested?: boolean; lane_seeds_strong_confirm?: boolean; strong_code_valid_secs?: number; p2p_enabled?: boolean; frontend_origins?: string[]; timezone?: string }) => api<void>('POST', '/config/server', req),
   regenerateAuthToken: () => api<string>('POST', '/config/auth-token/regenerate'),
 };
 

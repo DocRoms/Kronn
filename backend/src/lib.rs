@@ -1757,6 +1757,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route("/api/trust", get(api::trust::overview))
         .route("/api/trust/audit", get(api::trust::audit))
         .route("/api/trust/grants", post(api::strong_confirm::mint_grant))
+        .route(
+            "/api/trust/code-window",
+            delete(api::strong_confirm::close_code_window),
+        )
         .route("/api/trust/proof", get(api::trust::get_proof))
         .route("/api/trust/proof/enroll", post(api::trust::enroll_proof))
         .route("/api/trust/proof/confirm", post(api::trust::confirm_proof))
@@ -3942,7 +3946,7 @@ mod auth_tests {
     /// without a token.
     #[test]
     fn trust_levels_are_human_only() {
-        let routes: [(&str, &str); 19] = [
+        let routes: [(&str, &str); 20] = [
             ("GET", "/api/trust"),
             ("GET", "/api/trust/audit"),
             ("PUT", "/api/trust/instance"),
@@ -3951,6 +3955,7 @@ mod auth_tests {
             ("PUT", "/api/trust/workflows/{id}"),
             ("DELETE", "/api/trust/workflows/{id}"),
             ("GET", "/api/trust/proof"),
+            ("DELETE", "/api/trust/code-window"),
             ("POST", "/api/trust/proof/enroll"),
             ("POST", "/api/trust/proof/confirm"),
             ("POST", "/api/trust/proof/recovery-codes"),

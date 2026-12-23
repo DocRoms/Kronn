@@ -11999,6 +11999,10 @@ lane_seeds_adopt_suggested: boolean,
  */
 lane_seeds_strong_confirm: boolean,
 /**
+ * KT-2152 - seconds a confirmation code stays valid for its tab; 0 is single use.
+ */
+strong_code_valid_secs: number,
+/**
  * The zone set in Settings; `None` follows the machine.
  */
 timezone: string | null,
@@ -13125,6 +13129,30 @@ export type StepType = { "type": "Agent" } | { "type": "ApiCall" } | { "type": "
  */
 export type StoredRun = { id: string, template_id: string | null, spec_fingerprint: string, head_sha: string | null, status: QuickExecStatus, exit_code: number | null, summary: string, failed_tests: Array<string>, artifact_path: string | null, findings_complete: boolean, duration_ms: number, created_at: string, };
 
+export type StrongCodeCovered = "show" | "confirm";
+
+/**
+ * KT-2152 — a code that stays valid for the tab that typed it.
+ */
+export type StrongCodeWindow = {
+/**
+ * Sent as `X-Kronn-Code-Window` on a covered call. Kept in memory only.
+ */
+token: string, valid_for_secs: number, };
+
+/**
+ * KT-2152 — what a code is worth on one call, for the dialog that asks for it.
+ */
+export type StrongCodeWorth = {
+/**
+ * Seconds a code stays valid; 0 when it is single use, by the setting.
+ */
+valid_for_secs: number,
+/**
+ * `None`: this call takes a new code each time.
+ */
+covered: StrongCodeCovered | null, };
+
 /**
  * A single-use grant for the one call it names.
  */
@@ -13132,7 +13160,12 @@ export type StrongGrant = {
 /**
  * Sent as `X-Kronn-Grant` on the protected call.
  */
-grant: string, expires_in_secs: number, };
+grant: string, expires_in_secs: number,
+/**
+ * KT-2152 — the code stays valid for this tab, when the setting says so and
+ * the call is one it covers.
+ */
+code_window?: StrongCodeWindow, };
 
 /**
  * A code, to exchange for a grant on one route and one object.

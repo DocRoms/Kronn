@@ -1149,6 +1149,7 @@ pub async fn get_server_config(
         lane_seeds_copy_enabled: config.server.lane_seeds_copy_enabled,
         lane_seeds_adopt_suggested: config.server.lane_seeds_adopt_suggested,
         lane_seeds_strong_confirm: config.server.lane_seeds_strong_confirm,
+        strong_code_valid_secs: config.server.strong_code_valid_secs,
         timezone: config.server.timezone.clone(),
         timezone_effective: crate::core::timezone::current().name().to_string(),
         timezone_detected: crate::core::timezone::detect_machine_timezone()
@@ -1190,6 +1191,24 @@ pub async fn set_server_config(
         },
     };
 
+    // KT-2152 — with no authenticator nobody proved who asks: a duration set
+    // now would apply to the codes of a later enrolment.
+    let code_valid_secs = req.strong_code_valid_secs;
+    if code_valid_secs.is_some_and(|secs| secs > crate::core::strong_window::MAX_VALID_SECS) {
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::Validation,
+            "a confirmation code stays valid for 900 seconds at most",
+        ));
+    }
+    if code_valid_secs.is_some_and(|secs| secs > 0)
+        && !matches!(crate::api::strong_confirm::is_enrolled().await, Ok(true))
+    {
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::NotEnrolled,
+            "set up the authenticator before choosing how long its codes stay valid",
+        ));
+    }
+
     let mut config = state.config.write().await;
     if let Some(timezone) = timezone {
         crate::core::timezone::apply(timezone.as_deref());
@@ -1211,6 +1230,10 @@ pub async fn set_server_config(
     }
     if let Some(ask) = req.lane_seeds_strong_confirm {
         config.server.lane_seeds_strong_confirm = ask;
+    }
+    if let Some(secs) = code_valid_secs {
+        config.server.strong_code_valid_secs = secs;
+        crate::core::strong_window::close_all();
     }
     if let Some(weight) = req.discussion_weight {
         config.server.discussion_weight = weight;
@@ -1611,6 +1634,9 @@ pub async fn set_network_exposure(
         // The recovery proof the owner will need behind this proxy, ready now.
         crate::core::net_expose::arm_local_proof(&next.server);
         *config = next;
+        if issued.is_some() {
+            crate::core::strong_window::close_all();
+        }
         issued
     };
     let mut exposure = network_exposure_snapshot(&state).await;
@@ -1634,6 +1660,7 @@ pub async fn regenerate_auth_token(State(state): State<AppState>) -> Json<ApiRes
         Ok(_) => {
             next.server.auth_locked = false;
             *config = next;
+            crate::core::strong_window::close_all();
             Json(ApiResponse::ok(new_token))
         }
         Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
@@ -3705,6 +3732,8 @@ pub async fn reset(State(state): State<AppState>) -> Json<ApiResponse<()>> {
     cfg.server.lane_seeds_copy_enabled = previous.server.lane_seeds_copy_enabled;
     cfg.server.lane_seeds_adopt_suggested = previous.server.lane_seeds_adopt_suggested;
     cfg.server.lane_seeds_strong_confirm = previous.server.lane_seeds_strong_confirm;
+    // Codes are single use again (KT-2152): the default is the stricter choice.
+    crate::core::strong_window::close_all();
     cfg.server.auth_locked = previous.server.auth_locked;
     cfg.server.auth_token_session_only = previous.server.auth_token_session_only;
     // Defaults turn P2P off; the gate follows.

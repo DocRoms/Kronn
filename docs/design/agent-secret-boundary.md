@@ -167,7 +167,10 @@ plus human-credential administration) requires a **proof bound to one action**:
 - the human authorises it with a factor the agent does not hold (section 4.2);
 - the proof is single-use, consumed atomically (two concurrent requests with
   the same proof: exactly one succeeds), short-lived (60 s), and valid for that
-  exact action only. There is no session-wide elevation window.
+  exact action only. There is no session-wide elevation window. The owner may
+  accept a narrower one (KT-2152, off by default): a code then stays valid in the
+  tab that typed it, for showing a secret or confirming a plugin export only. See
+  [strong-confirmation-routes](../architecture/strong-confirmation-routes.md).
 
 Tests: an agent's request during a valid human proof is refused; a proof
 replayed for another verb, resource, id or parameter set is refused; two

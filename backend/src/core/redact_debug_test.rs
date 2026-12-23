@@ -221,6 +221,8 @@ fn rows() -> Vec<Row> {
             &crate::api::strong_confirm::Presented {
                 code: Some("Fake2043Code".into()),
                 grant: Some("Fake2043Grant".into()),
+                window: Some("Fake2043Window".into()),
+                confirmed: true,
             },
             &["Some("],
         ),

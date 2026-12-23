@@ -93,6 +93,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Rooms: a discussion is told once when the CI of a pull request linked in its plan
   turns green or fails, with the failing job and step. How often Kronn asks GitHub is
   set in Settings > Workers (KT-2569).
+- Security: a confirmation code can stay valid for up to 15 minutes in the tab where
+  it was typed (Settings > Security > Authenticator, single use by default). Secrets
+  then show directly, a plugin export still asks to confirm, and every page shows the
+  time left (KT-2152).
 
 ### Changed
 

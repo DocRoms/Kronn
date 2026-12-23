@@ -22,6 +22,10 @@
 //! `core::trust_proof`. A grant is bound to a method and a path, expires after
 //! two minutes and is spent by the first attempt that names it.
 //!
+//! The owner may let a code stay valid for a while (KT-2152,
+//! [`crate::core::strong_window`]): the tab that typed it then sends the
+//! window's token instead, on the few routes a window covers.
+//!
 //! Routes where only some calls matter ask from the handler, through
 //! [`Strong::require`]. A bridge request on a route of its own list
 //! (`BRIDGE_ROUTES`) is left to that list's scoping, as before.
@@ -38,10 +42,12 @@ use axum::{
 };
 
 use crate::core::strong_confirm::{self as strong, Protection};
+use crate::core::strong_window::{self, Covered};
 use crate::core::trust_proof::{self, Binding, Channel, ProofError};
 use crate::db::trust::Refusal;
 use crate::models::{
-    ApiErrorCode, ApiResponse, StrongGrant, StrongGrantRequest, TrustProofKind, TrustProofRefusal,
+    ApiErrorCode, ApiResponse, StrongCodeCovered, StrongCodeWindow, StrongCodeWorth, StrongGrant,
+    StrongGrantRequest, TrustProofKind, TrustProofRefusal,
 };
 use crate::AppState;
 
@@ -65,8 +71,13 @@ pub struct StrongProven;
 pub struct Presented {
     pub code: Option<String>,
     pub grant: Option<String>,
+    /// KT-2152 — the token of a code still valid, never read from a request an
+    /// agent marked as its own.
+    pub window: Option<String>,
+    /// The user confirmed this call in the dialog, the code being still valid.
+    pub confirmed: bool,
 }
-crate::debug_without_secrets!(Presented { ; masked: code, grant });
+crate::debug_without_secrets!(Presented { confirmed; masked: code, grant, window });
 
 impl Presented {
     pub fn from_headers(headers: &HeaderMap) -> Self {
@@ -81,6 +92,9 @@ impl Presented {
         Self {
             code: read(CONFIRM_HEADER),
             grant: read(strong::GRANT_HEADER),
+            window: read(strong_window::WINDOW_HEADER)
+                .filter(|_| !headers.contains_key(crate::core::bridge_token::AGENT_MARKER_HEADER)),
+            confirmed: read(strong_window::CONFIRMED_HEADER).as_deref() == Some("1"),
         }
     }
 
@@ -352,7 +366,12 @@ async fn spend(
     // No proof at all is the first request of a dialog, not a failed guess: it
     // neither counts toward the lockout nor fills the journal.
     let Some(code) = presented.code.clone() else {
-        return Err(required(NO_PROOF));
+        if trusted && window_proves(state, presented, &binding, target).await {
+            let reason = "accepted (a code still valid for this tab)";
+            journal(state, TrustProofKind::Grant, None, binding, reason).await;
+            return Ok(());
+        }
+        return Err(required_with_worth(state, target).await);
     };
     let (key, dir) = store(state).await?;
     let spent_on = binding.clone();
@@ -371,6 +390,63 @@ async fn spend(
         journal(state, TrustProofKind::Code, refused, binding, &reason).await;
     }
     checked.map_err(proof_refusal)
+}
+
+/// KT-2152 — whether a code still valid proves this call: it comes from the
+/// screen, the route is one a window covers, and any call but showing a value
+/// was confirmed in the dialog.
+async fn window_proves(
+    state: &AppState,
+    presented: &Presented,
+    binding: &Binding,
+    target: &str,
+) -> bool {
+    let Some(token) = presented.window.as_deref() else {
+        return false;
+    };
+    let allowed = match covered_target(target) {
+        Some(Covered::Show) => true,
+        Some(Covered::Confirm) => presented.confirmed,
+        None => false,
+    };
+    if !allowed || binding.channel != Channel::Ui {
+        return false;
+    }
+    let valid_secs = state.config.read().await.server.strong_code_valid_secs;
+    strong_window::remaining(token, valid_secs, now_secs()) > 0
+}
+
+/// The refusal of a call that carried no proof, saying what a code would be
+/// worth on it, for the dialog that asks for one (KT-2152).
+async fn required_with_worth(state: &AppState, target: &str) -> Response {
+    let valid_secs = state.config.read().await.server.strong_code_valid_secs;
+    let covered = covered_target(target).map(|covered| match covered {
+        Covered::Show => StrongCodeCovered::Show,
+        Covered::Confirm => StrongCodeCovered::Confirm,
+    });
+    let mut refused = ApiResponse::<StrongCodeWorth>::err_coded(
+        ApiErrorCode::StrongConfirmationRequired,
+        NO_PROOF,
+    );
+    refused.data = Some(StrongCodeWorth {
+        valid_for_secs: valid_secs.min(strong_window::MAX_VALID_SECS),
+        covered,
+    });
+    (StatusCode::FORBIDDEN, Json(refused)).into_response()
+}
+
+/// What a window covers of `METHOD /path`.
+fn covered_target(target: &str) -> Option<Covered> {
+    let (method, path) = target.split_once(' ')?;
+    strong_window::covered(method, path)
+}
+
+/// DELETE /api/trust/code-window — the user ends the window of this tab.
+pub async fn close_code_window(headers: HeaderMap) -> Json<ApiResponse<bool>> {
+    if let Some(token) = Presented::from_headers(&headers).window {
+        strong_window::close(&token);
+    }
+    Json(ApiResponse::ok(true))
 }
 
 /// The gate. A protected route of an instance with no enrolment is untouched.
@@ -604,7 +680,8 @@ pub async fn mint_grant(
             .map(|code| code.trim().to_owned())
             .filter(|code| !code.is_empty())
             .or(parts.0.code),
-        grant: None,
+        // A window is spent on the call itself, never turned into a grant.
+        ..Presented::default()
     };
     let binding = Binding {
         channel: parts.1,
@@ -612,23 +689,36 @@ pub async fn mint_grant(
         object: "grant".to_owned(),
     };
     let target = strong::target_of(&method, &path);
+    let epoch = strong_window::epoch();
     if let Err(refused) = spend(&state, &presented, binding, &target, parts.2).await {
         return refused;
     }
     let grant = strong::mint(&target, now_secs());
+    // KT-2152 — typed on the screen, for a call a window covers.
+    let from_screen = parts.1 == Channel::Ui && !parts.3;
+    let valid_secs = state.config.read().await.server.strong_code_valid_secs;
+    let code_window = (from_screen && strong_window::covered(&method, &path).is_some())
+        .then(|| strong_window::open(valid_secs, now_secs(), epoch))
+        .flatten()
+        .map(|token| StrongCodeWindow {
+            valid_for_secs: strong_window::remaining(&token, valid_secs, now_secs()),
+            token,
+        });
     (
         StatusCode::OK,
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
         Json(ApiResponse::ok(StrongGrant {
             grant,
             expires_in_secs: strong::GRANT_TTL_SECS as u32,
+            code_window,
         })),
     )
         .into_response()
 }
 
-/// The code a mint request carries in its header, the channel it came by, and
-/// whether its caller may present one.
-pub struct StrongMint(Presented, Channel, bool);
+/// The code a mint request carries in its header, the channel it came by,
+/// whether its caller may present one, and whether an agent marked it.
+pub struct StrongMint(Presented, Channel, bool, bool);
 
 impl<S: Send + Sync> FromRequestParts<S> for StrongMint {
     type Rejection = std::convert::Infallible;
@@ -638,6 +728,9 @@ impl<S: Send + Sync> FromRequestParts<S> for StrongMint {
             Presented::from_headers(&parts.headers),
             channel_of(parts),
             may_present_proof(&parts.extensions),
+            parts
+                .headers
+                .contains_key(crate::core::bridge_token::AGENT_MARKER_HEADER),
         ))
     }
 }

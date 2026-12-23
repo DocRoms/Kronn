@@ -113,6 +113,7 @@ pub mod settings_paths;
 pub mod sse_limits;
 pub mod stored_redaction;
 pub mod strong_confirm;
+pub mod strong_window;
 pub mod tailscale;
 pub mod task_worker_root_marks;
 pub mod td_sheet;

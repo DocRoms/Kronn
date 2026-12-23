@@ -46,6 +46,47 @@
 /* KT-2332: the action the code is asked for, in words, first. */
 .trust-dialog-action { margin: 0 0 var(--kr-sp-4); font-weight: var(--kr-weight-semibold); }
 
+/* KT-2152: what the code is worth on this action, before it is typed. */
+.trust-code-worth {
+  margin: 0;
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  border: 1px solid var(--kr-border-strong);
+  border-radius: var(--kr-r-md);
+  font-size: var(--kr-fs-sm);
+}
+
+/* KT-2152: the countdown of a code still valid, above the page, under dialogs. */
+.trust-window-badge {
+  position: fixed;
+  bottom: var(--kr-sp-6);
+  left: 0;
+  right: 0;
+  z-index: var(--kr-z-drawer);
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-4);
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--kr-sp-6));
+  margin: 0 auto;
+  padding: var(--kr-sp-3) var(--kr-sp-6);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.6);
+  border-radius: var(--kr-r-2xl);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.trust-window-badge > svg { flex-shrink: 0; }
+.trust-window-badge > .trust-btn { white-space: nowrap; }
+
+.trust-validity { margin: var(--kr-sp-6) 0 0; padding: 0; border: 0; font-size: var(--kr-fs-xs); }
+.trust-validity > legend { padding: 0; font-weight: var(--kr-weight-semibold); }
+.trust-validity > label { display: flex; align-items: center; gap: var(--kr-sp-3); margin: var(--kr-sp-3) 0; }
+
+.trust-validity > label > .set-input { flex: 0 0 auto; width: auto; }
+.trust-validity > label > .trust-validity-amount { width: 5rem; }
+
 .trust-blocked {
   margin: var(--kr-sp-4) 0 0;
   padding: var(--kr-sp-3) var(--kr-sp-4);

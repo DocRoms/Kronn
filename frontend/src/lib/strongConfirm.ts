@@ -7,6 +7,8 @@
 import { ApiRequestError } from './apiRequestError';
 import { getUILocale, t } from './i18n';
 import { describeStrongAction, type StrongAction } from './strongActions';
+import { closeCodeWindow, dropCodeWindow, liveCodeWindow, openCodeWindow, WINDOW_CONFIRMED_HEADER, WINDOW_HEADER } from './strongCodeWindow';
+import type { StrongCodeWorth, StrongGrant } from '../types/generated';
 
 export const STRONG_CONFIRMATION_REQUIRED = 'strong_confirmation_required';
 export const CONFIRM_HEADER = 'X-Kronn-Confirm';
@@ -27,7 +29,10 @@ export interface StrongPrompt {
   messageCode?: string;
   /** Any other refusal of the code (the grant refused, the network down): the dialog words it. */
   refusal?: unknown;
-  answer: (code: string | null) => void;
+  /** KT-2152 — what the server says a code is worth on this call. */
+  worth?: StrongCodeWorth;
+  /** A code or `null` to give up; `true` confirms with the code still valid. */
+  answer: (code: string | true | null) => void;
 }
 
 /** The owner closed the dialog: the action is simply not done, nothing to report
@@ -65,7 +70,7 @@ const takesTheCode = (method: string, path: string) =>
   CODE_ONLY_ROUTES.has(`${method.toUpperCase()} ${callPath(path)}`);
 
 type Listener = () => void;
-type Minter = (method: string, path: string, code: string) => Promise<string>;
+type Minter = (method: string, path: string, code: string) => Promise<Pick<StrongGrant, 'grant' | 'code_window'>>;
 
 const listeners = new Set<Listener>();
 const waiting: StrongPrompt[] = [];
@@ -94,13 +99,26 @@ export function subscribeStrongPrompt(listener: Listener): () => void {
   };
 }
 
+interface PromptDetails { action?: StrongAction; messageCode?: string; refusal?: unknown; worth?: StrongCodeWorth }
+
 /** Ask the owner for the code of `method path`; `null` when they decline. */
-export function askStrongCode(
+export async function askStrongCode(
   method: string,
   path: string,
   message: string | null,
-  details: { action?: StrongAction; messageCode?: string; refusal?: unknown } = {},
+  details: Omit<PromptDetails, 'worth'> = {},
 ): Promise<string | null> {
+  // Without a worth the dialog offers no confirmation but the code.
+  const answer = await askStrong(method, path, message, details);
+  return typeof answer === 'string' ? answer : null;
+}
+
+function askStrong(
+  method: string,
+  path: string,
+  message: string | null,
+  details: PromptDetails,
+): Promise<string | true | null> {
   return new Promise(resolve => {
     const prompt: StrongPrompt = {
       method,
@@ -109,6 +127,7 @@ export function askStrongCode(
       message,
       messageCode: details.messageCode,
       refusal: details.refusal,
+      worth: details.worth,
       answer: code => {
         resolve(code);
         advance();
@@ -135,6 +154,19 @@ export const isCodeRefusal = (code: string | undefined | null): boolean =>
 
 interface Refusal { message: string | null; code?: string; error?: unknown }
 
+/** The worth of a code, carried by the refusal of a call that had no proof. */
+const worthOf = (body: unknown): StrongCodeWorth | undefined =>
+  (body as { data?: StrongCodeWorth | null } | null | undefined)?.data ?? undefined;
+
+/** The refusal the dialog words, `null` when nothing the owner typed was refused.
+ *  A code window that no longer passes is forgotten: the dialog asks for a code. */
+function refusalOf(sent: Record<string, string>, code: string | undefined, message: string | null): Refusal {
+  if (sent[WINDOW_HEADER]) dropCodeWindow(sent[WINDOW_HEADER]);
+  if (code === CONFIRMATION_LOCKED) closeCodeWindow();
+  const typed = Object.keys(sent).length > 0 && !sent[WINDOW_HEADER];
+  return typed || code === CONFIRMATION_LOCKED ? { message, code } : { message: null };
+}
+
 /** Ask for the code until it yields a grant (or, with no minter, a code header).
  *  `declined` when the owner closes the dialog, `null` when they run out of tries. */
 async function proofHeaders(
@@ -142,15 +174,35 @@ async function proofHeaders(
   path: string,
   refusal: Refusal,
   action: StrongAction,
+  worth?: StrongCodeWorth,
 ): Promise<Record<string, string> | 'declined' | null> {
   let shown = refusal;
+  // KT-2152 — showing a value needs no dialog while a code is valid.
+  const live = liveCodeWindow();
+  if (live && worth?.covered === 'show') return { [WINDOW_HEADER]: live.token };
   for (let asked = 0; asked < MAX_ASKS; asked += 1) {
-    const code = await askStrongCode(method, path, shown.message, { action, messageCode: shown.code, refusal: shown.error });
+    const code = await askStrong(method, path, shown.message, { action, messageCode: shown.code, refusal: shown.error, worth });
     if (code === null) return 'declined';
+    if (code === true) {
+      const confirmed = liveCodeWindow();
+      if (confirmed) return { [WINDOW_HEADER]: confirmed.token, [WINDOW_CONFIRMED_HEADER]: '1' };
+      // It ended between the click and here: this was no try of a code.
+      shown = { message: null };
+      asked -= 1;
+      continue;
+    }
     if (!mint || takesTheCode(method, path)) return { [CONFIRM_HEADER]: code };
     try {
-      return { [GRANT_HEADER]: await mint(method, callPath(path), code) };
+      const minted = await mint(method, callPath(path), code);
+      // The code typed last is the one that stays valid.
+      if (minted.code_window) {
+        closeCodeWindow();
+        openCodeWindow(minted.code_window);
+      }
+      return { [GRANT_HEADER]: minted.grant };
     } catch (error) {
+      // A lockout ended every window on the server.
+      if (error instanceof ApiRequestError && error.code === CONFIRMATION_LOCKED) closeCodeWindow();
       shown = {
         message: error instanceof Error ? error.message : String(error),
         code: error instanceof ApiRequestError ? error.code : undefined,
@@ -173,20 +225,16 @@ export async function withStrongConfirm<T>(
 ): Promise<T> {
   const action = describeStrongAction(method, path, body);
   let headers: Record<string, string> = {};
+  let worth: StrongCodeWorth | undefined;
   for (let asked = 0; ; asked += 1) {
     try {
       return await attempt(headers);
     } catch (error) {
       if (!(error instanceof ApiRequestError) || !isCodeRefusal(error.code)) throw error;
       if (asked >= MAX_ASKS) throw new StrongConfirmExhausted(error);
+      worth = worthOf(error.body) ?? worth;
       // The refusal of a code just sent, or a lock met before any: a backup code lifts it.
-      const shown = Object.keys(headers).length > 0 || error.code === CONFIRMATION_LOCKED;
-      const granted = await proofHeaders(
-        method,
-        path,
-        shown ? { message: error.message, code: error.code } : { message: null },
-        action,
-      );
+      const granted = await proofHeaders(method, path, refusalOf(headers, error.code, error.message), action, worth);
       if (granted === 'declined') throw new StrongConfirmDeclined(error);
       if (granted === null) throw new StrongConfirmExhausted(error);
       headers = granted;
@@ -201,23 +249,20 @@ export async function strongFetch(url: string, init: RequestInit & { method?: st
   const action = describeStrongAction(method, path);
   const callWith = (extra: Record<string, string>) =>
     fetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), ...extra } });
-  let response = await callWith({});
+  let headers: Record<string, string> = {};
+  let worth: StrongCodeWorth | undefined;
+  let response = await callWith(headers);
   for (let asked = 0; ; asked += 1) {
     if (response.status !== 403 && response.status !== 429) return response;
     const body = await response.clone().json().catch(() => null) as { error_code?: string; error?: string } | null;
     if (!isCodeRefusal(body?.error_code)) return response;
     const refused = new ApiRequestError(body?.error ?? '', body?.error_code, body);
     if (asked >= MAX_ASKS) throw new StrongConfirmExhausted(refused);
-    const granted = await proofHeaders(
-      method,
-      path,
-      asked > 0 || body?.error_code === CONFIRMATION_LOCKED
-        ? { message: body?.error ?? null, code: body?.error_code }
-        : { message: null },
-      action,
-    );
+    worth = worthOf(body) ?? worth;
+    const granted = await proofHeaders(method, path, refusalOf(headers, body?.error_code, body?.error ?? null), action, worth);
     if (granted === 'declined') throw new StrongConfirmDeclined(refused);
     if (granted === null) throw new StrongConfirmExhausted(refused);
-    response = await callWith(granted);
+    headers = granted;
+    response = await callWith(headers);
   }
 }

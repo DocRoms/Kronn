@@ -25,5 +25,40 @@ pub struct StrongGrant {
     /// Sent as `X-Kronn-Grant` on the protected call.
     pub grant: String,
     pub expires_in_secs: u32,
+    /// KT-2152 — the code stays valid for this tab, when the setting says so and
+    /// the call is one it covers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code_window: Option<StrongCodeWindow>,
 }
-crate::debug_without_secrets!(StrongGrant { expires_in_secs; masked: grant });
+crate::debug_without_secrets!(StrongGrant { expires_in_secs, code_window; masked: grant });
+
+/// KT-2152 — a code that stays valid for the tab that typed it.
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StrongCodeWindow {
+    /// Sent as `X-Kronn-Code-Window` on a covered call. Kept in memory only.
+    pub token: String,
+    pub valid_for_secs: u32,
+}
+crate::debug_without_secrets!(StrongCodeWindow { valid_for_secs; masked: token });
+
+/// KT-2152 — what a code is worth on one call, for the dialog that asks for it.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StrongCodeWorth {
+    /// Seconds a code stays valid; 0 when it is single use, by the setting.
+    pub valid_for_secs: u32,
+    /// `None`: this call takes a new code each time.
+    pub covered: Option<StrongCodeCovered>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StrongCodeCovered {
+    /// Shows a value: passes with no dialog while the code is valid.
+    Show,
+    /// The user confirms it in the dialog, without typing the code.
+    Confirm,
+}

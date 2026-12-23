@@ -1313,6 +1313,7 @@ fn every_session_keyed_request_is_reviewed() {
         ("WorkspaceHistoryLease", "a stored row, never a request"),
         ("DiscussionSession", "a stored row, never a request"),
         ("InviteTokenIssued", "a server answer, never a request"),
+        ("StrongCodeWindow", "a server answer, never a request"),
         ("JoinViaTokenResult", "a server answer, never a request"),
         ("WorkflowAgentAttempt", "a stored row, never a request"),
         ("PlanningTaskEvent", "a stored row, never a request"),

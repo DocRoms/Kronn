@@ -9,6 +9,9 @@ import { useT } from '../lib/I18nContext';
 import { CONFIRMATION_LOCKED, STRONG_CONFIRMATION_REQUIRED, currentStrongPrompt, subscribeStrongPrompt } from '../lib/strongConfirm';
 import { strongActionText } from '../lib/strongActions';
 import { localizedRefusal } from '../lib/userError';
+import { useCodeWindowSeconds } from '../hooks/useCodeWindow';
+import { codeDuration } from '../lib/strongCodeWindow';
+import { TRUST_PROOF_SECTION, TrustSectionLink } from './TrustLevel';
 import { LaunchReviewDetails } from './plugins/LaunchReview';
 import './TrustLevel.css';
 
@@ -23,6 +26,10 @@ function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStron
   const { t, tp, locale } = useT();
   const titleId = useId();
   const [code, setCode] = useState('');
+  // KT-2152: with a code still valid the owner confirms without typing it. When
+  // it ends while the dialog is open, the code field comes back.
+  const left = useCodeWindowSeconds();
+  const confirmOnly = left > 0 && prompt.worth?.covered === 'confirm';
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -33,6 +40,10 @@ function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStron
   }, [prompt]);
 
   const submit = () => {
+    if (confirmOnly) {
+      prompt.answer(true);
+      return;
+    }
     const trimmed = code.trim();
     if (trimmed !== '') prompt.answer(trimmed);
   };
@@ -59,7 +70,7 @@ function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStron
       >
         <h3 id={titleId} className="trust-dialog-title">
           <KeyRound size={16} aria-hidden="true" />
-          {t('strongConfirm.title')}
+          {t(confirmOnly ? 'strongConfirm.titleValid' : 'strongConfirm.title')}
         </h3>
         {text.action && (
           <p className="trust-dialog-action" data-testid="strong-confirm-action">
@@ -72,26 +83,44 @@ function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStron
             {t('strongConfirm.credentialKeys', prompt.action.credentialKeys.join(', '))}
           </p>
         )}
-        <p className="trust-dialog-intro" data-testid="strong-confirm-why">{text.why}</p>
-        <p className="set-meta">{t('strongConfirm.once')}</p>
+        {/* The reason says why a code is asked: with one still valid, none is. */}
+        {!confirmOnly && <p className="trust-dialog-intro" data-testid="strong-confirm-why">{text.why}</p>}
+        <p className="trust-code-worth" data-testid="strong-confirm-worth">
+          {confirmOnly ? t('strongConfirm.worth.still', codeDuration(locale, left))
+            : !prompt.worth ? t('strongConfirm.once')
+            : !prompt.worth.covered ? t('strongConfirm.worth.always')
+            : prompt.worth.valid_for_secs > 0
+              ? t('strongConfirm.worth.valid', codeDuration(locale, prompt.worth.valid_for_secs))
+              : t('strongConfirm.worth.single')}
+          {prompt.worth?.covered && !confirmOnly && (
+            <>
+              {' '}
+              <TrustSectionLink section={TRUST_PROOF_SECTION} onFollow={() => prompt.answer(null)}>
+                {t('strongConfirm.worth.set')}
+              </TrustSectionLink>
+            </>
+          )}
+        </p>
         {refused && (
           <p className="trust-blocked" role="alert" data-testid="strong-confirm-refused">
             {refused}
           </p>
         )}
-        <label className="trust-proof">
-          <span>{t('strongConfirm.label')}</span>
-          <input
-            type="text"
-            autoComplete="one-time-code"
-            spellCheck={false}
-            autoFocus
-            value={code}
-            onChange={event => setCode(event.target.value)}
-            placeholder="123456"
-            data-testid="strong-confirm-input"
-          />
-        </label>
+        {!confirmOnly && (
+          <label className="trust-proof">
+            <span>{t('strongConfirm.label')}</span>
+            <input
+              type="text"
+              autoComplete="one-time-code"
+              spellCheck={false}
+              autoFocus
+              value={code}
+              onChange={event => setCode(event.target.value)}
+              placeholder="123456"
+              data-testid="strong-confirm-input"
+            />
+          </label>
+        )}
         <div className="trust-dialog-actions">
           <button type="button" className="trust-btn" onClick={() => prompt.answer(null)} data-testid="strong-confirm-cancel">
             {t('common.cancel')}
@@ -99,7 +128,8 @@ function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStron
           <button
             type="submit"
             className="trust-btn trust-btn-danger"
-            disabled={code.trim() === ''}
+            autoFocus={confirmOnly}
+            disabled={!confirmOnly && code.trim() === ''}
             data-testid="strong-confirm-submit"
           >
             {t('strongConfirm.confirm')}
