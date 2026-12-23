@@ -61,6 +61,7 @@ kronn-agent-tools = { path = "crates/agent-tools", default-features = false }
 kronn-discussions = { path = "crates/discussions", default-features = false }
 kronn-projects = { path = "crates/projects", default-features = false }
 kronn-audit-runs = { path = "crates/audit-runs", default-features = false }
+kronn-pinned-config = { path = "crates/pinned-config", default-features = false }
 axum = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
@@ -144,6 +145,7 @@ kronn-agent-tools = { path = "crates/agent-tools", default-features = false, fea
 kronn-discussions = { path = "crates/discussions", default-features = false, features = ["test-support"] }
 kronn-projects = { path = "crates/projects", default-features = false, features = ["test-support"] }
 kronn-audit-runs = { path = "crates/audit-runs", default-features = false, features = ["test-support"] }
+kronn-pinned-config = { path = "crates/pinned-config", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 http-body-util = { workspace = true }

@@ -4,6 +4,7 @@
 //! and spawns runs.
 
 pub use kronn_l1::workflows::*;
+pub use kronn_pinned_config::workflows::{quick_api_hydrate, quick_prompt_hydrate, run_pins};
 pub mod agent_fallback_step;
 pub mod autocode_issue_template;
 pub mod batch_apicall_step;
@@ -21,12 +22,9 @@ pub mod gate_step;
 pub mod json_data_step;
 pub mod notify_step;
 pub mod publish_page_step;
-pub mod quick_api_hydrate;
-pub mod quick_prompt_hydrate;
 pub mod quota_wait;
 pub mod readiness;
 pub mod run_effect;
-pub mod run_pins;
 pub mod run_preflight;
 pub mod runner;
 pub mod schedule_pause;
