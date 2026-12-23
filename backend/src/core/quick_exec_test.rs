@@ -8,6 +8,46 @@
 
 use super::*;
 
+async fn drain_complete(input: &[u8], cap: usize) -> (Vec<u8>, u64) {
+    let (kept, total, eof) = drain_capped(
+        input,
+        cap,
+        CancellationToken::new(),
+        std::time::Duration::ZERO,
+    )
+    .await;
+    assert!(eof);
+    (kept, total)
+}
+
+#[tokio::test]
+async fn a_pipe_still_open_after_a_stop_keeps_the_complete_failure_lines() {
+    use std::time::Duration;
+    let (mut writer, reader) = tokio::io::duplex(512);
+    let output = b"test interrupted ... FAILED\npartial";
+    writer.write_all(output).await.unwrap();
+    let done = CancellationToken::new();
+    let drain = drain_capped(
+        reader,
+        ARTIFACT_MAX_BYTES,
+        done.clone(),
+        Duration::from_millis(10),
+    );
+    tokio::pin!(drain);
+    // Let the reader consume the output. A descendant still owns the writer.
+    assert!(tokio::time::timeout(Duration::from_millis(25), &mut drain)
+        .await
+        .is_err());
+    done.cancel();
+    let (kept, total, eof) = tokio::time::timeout(Duration::from_secs(2), drain)
+        .await
+        .unwrap();
+    assert!(!eof);
+    assert_eq!(total, output.len() as u64);
+    assert_eq!(kept, b"test interrupted ... FAILED\n");
+    drop(writer);
+}
+
 fn spec(binary: &str, argv: &[&str], cwd: &Path) -> QuickExecSpec {
     QuickExecSpec {
         binary: binary.to_string(),
@@ -1434,7 +1474,7 @@ async fn a_stream_cut_at_the_cap_drops_its_last_partial_line() {
     let stream = format!("first line\nthread panicked: bad credential {token}\nlast\n");
     // A cap that falls inside the token, as the GitHub shape needs 30 characters.
     let cap = stream.find(token).unwrap() + 11;
-    let (kept, total) = drain_capped(stream.as_bytes(), cap).await;
+    let (kept, total) = drain_complete(stream.as_bytes(), cap).await;
     assert!(
         (kept.len() as u64) < total,
         "a cut stream reads as truncated"
@@ -1455,14 +1495,14 @@ async fn a_stream_cut_at_the_cap_drops_its_last_partial_line() {
     );
 
     // A stream kept whole is read as it is, its last line included.
-    let (kept, total) = drain_capped(stream.as_bytes(), 1 << 20).await;
+    let (kept, total) = drain_complete(stream.as_bytes(), 1 << 20).await;
     assert_eq!(kept.len() as u64, total);
     assert_eq!(whole_lines(&kept), stream);
     let unterminated = "no newline at the end";
-    let (kept, _) = drain_capped(unterminated.as_bytes(), 1 << 20).await;
+    let (kept, _) = drain_complete(unterminated.as_bytes(), 1 << 20).await;
     assert_eq!(whole_lines(&kept), unterminated);
     // A capped stream of a single line keeps nothing of it.
-    let (kept, _) = drain_capped(unterminated.as_bytes(), 5).await;
+    let (kept, _) = drain_complete(unterminated.as_bytes(), 5).await;
     assert_eq!(whole_lines(&kept), "");
 }
 
@@ -1473,7 +1513,7 @@ async fn a_stream_over_the_cap_keeps_its_start_and_its_end() {
     let lines: Vec<String> = (0..2_000).map(|n| format!("line {n:04}\n")).collect();
     let stream = lines.concat();
     let cap = 4_096;
-    let (kept, total) = drain_capped(stream.as_bytes(), cap).await;
+    let (kept, total) = drain_complete(stream.as_bytes(), cap).await;
     assert_eq!(total, stream.len() as u64);
     assert!(kept.len() <= cap, "{} bytes kept", kept.len());
     let text = whole_lines(&kept);
@@ -1528,7 +1568,7 @@ async fn a_red_nextest_run_longer_than_the_capture_still_names_its_late_failure(
     );
     let cap = 16_384;
     assert!(stream.len() > 10 * cap);
-    let (kept, total) = drain_capped(stream.as_bytes(), cap).await;
+    let (kept, total) = drain_complete(stream.as_bytes(), cap).await;
     assert!((kept.len() as u64) < total);
     let extracted = summarise(
         Summariser::CargoNextest,
@@ -1575,7 +1615,7 @@ async fn a_credential_cut_where_the_kept_end_begins_is_not_kept() {
     let long_line = format!("bad credential {} {token}\n", "y".repeat(cap));
     stream.push_str(&long_line);
     stream.push_str("the end\n");
-    let (kept, _) = drain_capped(stream.as_bytes(), cap).await;
+    let (kept, _) = drain_complete(stream.as_bytes(), cap).await;
     let text = whole_lines(&kept);
     assert!(text.ends_with("the end\n"), "{text}");
     assert!(!text.contains("ghp_"), "{text}");
