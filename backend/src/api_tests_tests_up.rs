@@ -2442,6 +2442,127 @@ async fn app_documents_carry_the_host_frame_policy() {
     assert!(asset.headers().contains_key("content-security-policy"));
 }
 
+/// KT-2615: scripts and styles travel compressed to a client that accepts it;
+/// documents, small files, images, ranges and the API do not change.
+#[tokio::test]
+async fn app_scripts_and_styles_are_compressed_on_request() {
+    use std::io::Read;
+    let dist = tempfile::TempDir::new().unwrap();
+    let assets = dist.path().join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let script = "export const kronn = 'réponse';\n".repeat(200);
+    let page = format!(
+        "<!doctype html><html><head><title>k</title></head>{}</html>",
+        "<p>text</p>".repeat(300)
+    );
+    std::fs::write(dist.path().join("index.html"), &page).unwrap();
+    std::fs::write(assets.join("app.js"), &script).unwrap();
+    std::fs::write(assets.join("app.css"), "a{color:red}\n".repeat(200)).unwrap();
+    std::fs::write(assets.join("tiny.js"), "export {};").unwrap();
+    std::fs::write(assets.join("photo.png"), vec![0u8; 4096]).unwrap();
+    let state = test_state();
+    let app = axum::Router::new()
+        .route(
+            "/api/stream",
+            axum::routing::get(|| async {
+                let chunks = futures::stream::iter(
+                    (0..200).map(|n| Ok::<_, std::io::Error>(format!("data: {n} padding\n\n"))),
+                );
+                (
+                    [("content-type", "text/event-stream")],
+                    Body::from_stream(chunks),
+                )
+            }),
+        )
+        .fallback_service(crate::api::live_pages::serve_app_documents(
+            dist.path(),
+            state,
+        ));
+    let ask = |method: &'static str, uri: &'static str, headers: Vec<(&'static str, String)>| {
+        let app = app.clone();
+        async move {
+            let mut request = Request::builder().method(method).uri(uri);
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            let response = app
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let (parts, body) = response.into_parts();
+            (parts, body.collect().await.unwrap().to_bytes().to_vec())
+        }
+    };
+    let gzip = || vec![("accept-encoding", "gzip, deflate, br".to_string())];
+
+    let (parts, body) = ask("GET", "/assets/app.js", gzip()).await;
+    assert_eq!(parts.status, StatusCode::OK);
+    assert_eq!(parts.headers["content-encoding"], "gzip");
+    assert_eq!(parts.headers["vary"], "accept-encoding");
+    assert!(parts.headers.contains_key("content-security-policy"));
+    assert!(body.len() < script.len() / 4);
+    let mut decoded = String::new();
+    flate2::read::GzDecoder::new(&body[..])
+        .read_to_string(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, script);
+
+    // The compressed copy still revalidates.
+    let etag = parts.headers["etag"].to_str().unwrap().to_string();
+    assert!(etag.starts_with("W/"), "{etag}");
+    let mut again = gzip();
+    again.push(("if-none-match", etag));
+    let (parts, body) = ask("GET", "/assets/app.js", again).await;
+    assert_eq!(parts.status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+
+    let (parts, _) = ask("GET", "/assets/app.css", gzip()).await;
+    assert_eq!(parts.headers["content-encoding"], "gzip");
+
+    // Declined, or never asked for: the file's own bytes.
+    for headers in [
+        vec![],
+        vec![("accept-encoding", "identity".to_string())],
+        vec![("accept-encoding", "gzip;q=0".to_string())],
+        vec![("accept-encoding", "br".to_string())],
+    ] {
+        let (parts, body) = ask("GET", "/assets/app.js", headers.clone()).await;
+        assert_eq!(parts.status, StatusCode::OK, "{headers:?}");
+        assert!(
+            !parts.headers.contains_key("content-encoding"),
+            "{headers:?}"
+        );
+        assert_eq!(parts.headers["vary"], "accept-encoding", "{headers:?}");
+        assert_eq!(body, script.as_bytes(), "{headers:?}");
+    }
+
+    let mut range = gzip();
+    range.push(("range", "bytes=0-9".to_string()));
+    let (parts, body) = ask("GET", "/assets/app.js", range).await;
+    assert_eq!(parts.status, StatusCode::PARTIAL_CONTENT);
+    assert!(!parts.headers.contains_key("content-encoding"));
+    assert_eq!(body, &script.as_bytes()[..10]);
+
+    let (parts, body) = ask("HEAD", "/assets/app.js", gzip()).await;
+    assert_eq!(parts.status, StatusCode::OK);
+    assert!(body.is_empty());
+
+    for uri in [
+        "/",
+        "/discussions/d1",
+        "/assets/tiny.js",
+        "/assets/photo.png",
+        "/api/stream",
+    ] {
+        let (parts, body) = ask("GET", uri, gzip()).await;
+        assert_eq!(parts.status, StatusCode::OK, "{uri}");
+        assert!(!parts.headers.contains_key("content-encoding"), "{uri}");
+        assert!(!body.is_empty(), "{uri}");
+    }
+    let (parts, _) = ask("GET", "/assets/gone.js", gzip()).await;
+    assert_eq!(parts.status, StatusCode::NOT_FOUND);
+}
+
 /// A deep address of the app (a reload on `/projects/<id>/code?file=…`, a
 /// shared discussion, a standalone Page) is answered by the SPA fallback
 /// with the same frame policy as `/`: the app, its CSP, the marker that

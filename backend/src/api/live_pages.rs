@@ -1074,12 +1074,13 @@ const MAX_APP_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
 pub fn serve_app_documents(dist_dir: &std::path::Path, state: AppState) -> axum::Router {
     // The files of the build, then the app for every client-side route
     // (`/discussions/<id>`, …): a reload on a deep address is not a 404.
-    axum::Router::new()
+    let app = axum::Router::new()
         .fallback_service(crate::core::frontend_spa::frontend_spa_service(dist_dir))
         .layer(axum::middleware::from_fn_with_state(
             state,
             document_frame_policy,
-        ))
+        ));
+    crate::core::frontend_spa::compress_scripts_and_styles(app)
 }
 
 /// POST /api/config/embed-origins: allow and revoke origins, then persist.

@@ -138,6 +138,7 @@ http-body-util = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+flate2 = { workspace = true }
 futures = { workspace = true }
 wiremock = { workspace = true }
 walkdir = { workspace = true }
@@ -146,7 +147,7 @@ proptest = { workspace = true }
 [workspace.dependencies]
 # Web framework
 axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
-tower-http = { version = "0.7", features = ["cors", "fs", "trace"] }
+tower-http = { version = "0.7", features = ["compression-gzip", "cors", "fs", "trace"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "process", "sync", "time", "io-util", "signal"] }
 tokio-util = "0.7"
 
@@ -179,6 +180,7 @@ which = "8"           # Find executables in PATH
 libc = "0.2"          # Unix process control (setpgid, kill -pgid)
 
 # Async streams
+flate2 = "1"
 futures = "0.3"
 async-stream = "0.3"
 
