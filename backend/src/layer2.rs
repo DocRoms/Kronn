@@ -31,24 +31,21 @@ pub mod api {
     pub use kronn_federation::api::{contacts, federation, ws};
     pub use kronn_l1::api::*;
     pub use kronn_lanes::api::agent_workspace_tools;
+    pub use kronn_orchestration::api::{
+        delivery_publication, disc_git, disk, orchestration, planning, publication,
+        worker_time_limit,
+    };
     pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
     pub mod activity;
     pub mod agent_api;
     pub mod assistant_conversations;
     pub mod contact_grants;
-    pub mod delivery_publication;
-    pub mod disc_git;
-    pub mod disk;
     pub mod export_file;
     pub mod mcp_remote;
     pub mod ollama;
-    pub mod orchestration;
-    pub mod planning;
-    pub mod publication;
     pub mod quick_apis;
     pub mod quick_execs;
     pub mod quick_prompts;
-    pub mod worker_time_limit;
     pub mod workflows;
 }
 pub mod core {
@@ -60,6 +57,10 @@ pub mod core {
         task_worker_warm_plan, task_worker_warm_skip, warm_beacon,
     };
     pub use kronn_lanes::core::{task_worker_dep_fetch, task_worker_lane_seeds};
+    pub use kronn_orchestration::core::{
+        agent_fallback, backup_files, connection_fallback, db_reclaim, endpoint_reachability,
+        run_retention, upstream_mirror, workflow_discussions,
+    };
     pub use kronn_pinned_config::core::project_profile;
     pub use kronn_portability::core::{
         binding_bundle, connection_import, export_graph, export_report, repository_bundles,
@@ -69,20 +70,13 @@ pub mod core {
     pub use kronn_workflow_steps::core::{
         approved_scripts, argv_roles, inline_code, quick_exec_rules,
     };
-    pub mod agent_fallback;
-    pub mod backup_files;
-    pub mod connection_fallback;
-    pub mod db_reclaim;
-    pub mod endpoint_reachability;
     pub mod run_notify;
-    pub mod run_retention;
-    pub mod upstream_mirror;
-    pub mod workflow_discussions;
 }
 pub mod db {
     pub use kronn_agent_jobs::db::agent_jobs;
     pub use kronn_audit::db::{audit_cross, audit_run_cost};
     pub use kronn_l1::db::*;
+    pub use kronn_orchestration::db::run_retention;
     pub use kronn_portability::db::repository_bundles;
     pub use kronn_task_journal::db::{
         cli_worker_bindings, discussion_ceiling_requests, discussion_scope, orchestration,
@@ -90,7 +84,6 @@ pub mod db {
     };
     pub use kronn_workflow_steps::db::{step_shadow_merges, step_shadows};
     pub mod compare;
-    pub mod run_retention;
 }
 pub use kronn_l1::debug_without_secrets;
 pub use kronn_l1::delivery;
