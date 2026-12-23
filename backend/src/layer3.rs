@@ -23,6 +23,7 @@ pub mod agents {
 }
 pub mod api {
     pub use kronn_artifacts::api::{artifact_portability, export_keep, signal_catalog};
+    pub use kronn_cards::api::discussion_questions;
     pub use kronn_plugins::api::*; // kronn-l2's api and the plugin modules
     pub use kronn_rooms::api::{
         disc_helpers, disc_introspection, disc_invite, disc_prompts, disc_turns,
@@ -30,7 +31,6 @@ pub mod api {
     pub mod agent_tools;
     pub mod audit;
     pub mod disc_source;
-    pub mod discussion_questions;
     pub mod discussion_scope;
     pub mod discussion_scope_request;
     pub mod discussions;
@@ -55,10 +55,9 @@ pub mod db {
     pub use kronn_artifacts::db::{
         discussion_actions, kronn_action_engine, live_page_action_trusts, live_page_actions,
     };
+    pub use kronn_cards::db::{discussion_questions, message_ingest};
     pub use kronn_documents::db::audit_validation;
     pub use kronn_plugins::db::*; // kronn-l2's db and the MCP tool pins
-    pub mod discussion_questions;
-    pub mod message_ingest;
 }
 pub use kronn_l2::debug_without_secrets;
 pub use kronn_l2::delivery;
