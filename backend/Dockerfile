@@ -1,8 +1,10 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# External images carry a digest and the downloaded tools a sha256, both kept in
+# the repository: scripts/ci/image_pins.py checks them in CI and refreshes them.
 # ── Build stage ───────────────────────────────────────────────────────────────
 # The builder's Debian is the runtime's (trixie): a binary linked against a newer
 # glibc than the runtime ships would not start.
-FROM rust:1-slim-trixie AS builder
+FROM rust:1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS builder
 WORKDIR /build
 
 # CARGO_PROFILE: "release" for prod (LTO, slow), "fast" for dev (no LTO, ~4x faster)
@@ -57,8 +59,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
     cargo clippy --workspace --all-targets -- -D warnings
 
+# ── Images the runtime copies tools from ─────────────────────────────────────
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node-runtime
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv-tools
+
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # Create the non-root runtime user. APP_UID/APP_GID are only the ids it is born
 # with: the PUBLISHED image (ghcr.io/docroms/kronn-backend, built once for every
@@ -111,8 +117,8 @@ RUN printf '%s\n' \
 
 # Node.js and npm from the official image, for the agents and the npm MCP
 # servers: Debian's Node 20 is out of support.
-COPY --from=node:26-trixie-slim /usr/local/bin/node /usr/local/bin/node
-COPY --from=node:26-trixie-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && node --version && npm --version && npx --version
@@ -171,17 +177,19 @@ RUN npx -y -p "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" playwright install-dep
     && chmod -R u+rwX,go+rX,go-w /ms-playwright \
     && rm -rf /var/lib/apt/lists/*
 
+# Checked downloads: `fetch.sh` stops the build unless the archive has the sha256
+# recorded in `image/downloads.sha256` for that version and architecture.
+COPY image /app/image
+
 # Install glab (GitLab CLI) for MR creation and `glab mcp serve`. Held at
 # 1.130.0: 1.131.0 removed `glab mcp serve`, which the catalogue's GitLab
 # server (`mcp-gitlab` in core/registry.rs) still launches.
 ARG GLAB_VERSION=1.130.0
 RUN ARCH=$(dpkg --print-architecture) && \
     cd /tmp && \
-    curl -fsSLO "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${ARCH}.deb" && \
-    curl -fsSLo glab-checksums "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/checksums.txt" && \
-    sha256sum --ignore-missing --check glab-checksums && \
+    /app/image/fetch.sh glab "$GLAB_VERSION" "$ARCH" "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_${ARCH}.deb" && \
     dpkg -i "glab_${GLAB_VERSION}_linux_${ARCH}.deb" && \
-    rm -f "glab_${GLAB_VERSION}_linux_${ARCH}.deb" glab-checksums
+    rm -f "glab_${GLAB_VERSION}_linux_${ARCH}.deb"
 
 # Fastly's official MCP server shells out to the Fastly CLI. Bake both pinned
 # Go binaries so the registry entry works in Docker without user-side installs.
@@ -199,35 +207,30 @@ RUN ARCH=$(dpkg --print-architecture) && \
       *) echo "Unsupported arch for Fastly: $ARCH" && exit 1 ;; \
     esac && \
     cd /tmp && \
-    curl -fsSLO "https://github.com/fastly/cli/releases/download/v${FASTLY_CLI_VERSION}/fastly_v${FASTLY_CLI_VERSION}_linux-${FASTLY_ARCH}.tar.gz" && \
-    curl -fsSLo fastly-cli-checksums "https://github.com/fastly/cli/releases/download/v${FASTLY_CLI_VERSION}/fastly_v${FASTLY_CLI_VERSION}_SHA256SUMS" && \
-    sha256sum --ignore-missing --check fastly-cli-checksums && \
-    curl -fsSLO "https://github.com/fastly/mcp/releases/download/v${FASTLY_MCP_VERSION}/fastly-mcp_v${FASTLY_MCP_VERSION}_linux-${FASTLY_ARCH}.tar.gz" && \
-    curl -fsSLo fastly-mcp-checksums "https://github.com/fastly/mcp/releases/download/v${FASTLY_MCP_VERSION}/fastly-mcp_v${FASTLY_MCP_VERSION}_SHA256SUMS" && \
-    sha256sum --ignore-missing --check fastly-mcp-checksums && \
+    /app/image/fetch.sh fastly "$FASTLY_CLI_VERSION" "$ARCH" "https://github.com/fastly/cli/releases/download/v${FASTLY_CLI_VERSION}/fastly_v${FASTLY_CLI_VERSION}_linux-${FASTLY_ARCH}.tar.gz" && \
+    /app/image/fetch.sh fastly-mcp "$FASTLY_MCP_VERSION" "$ARCH" "https://github.com/fastly/mcp/releases/download/v${FASTLY_MCP_VERSION}/fastly-mcp_v${FASTLY_MCP_VERSION}_linux-${FASTLY_ARCH}.tar.gz" && \
     tar -xzf "fastly_v${FASTLY_CLI_VERSION}_linux-${FASTLY_ARCH}.tar.gz" fastly && \
     install -m 0755 fastly /usr/local/bin/fastly-real && \
     tar -xzf "fastly-mcp_v${FASTLY_MCP_VERSION}_linux-${FASTLY_ARCH}.tar.gz" fastly-mcp && \
     install -m 0755 fastly-mcp /usr/local/bin/fastly-mcp && \
-    rm -f fastly fastly-mcp fastly-*-checksums fastly_*.tar.gz fastly-mcp_*.tar.gz
+    rm -f fastly fastly-mcp fastly_*.tar.gz fastly-mcp_*.tar.gz
 COPY scripts/fastly-docker-wrapper.sh /usr/local/bin/fastly
 RUN chmod 0755 /usr/local/bin/fastly
 
 # Install Bun for MCP servers and agent tooling that require it.
 ARG BUN_VERSION=1.5.0
-RUN BUN_ARCH=$(dpkg --print-architecture | sed 's/amd64/x64/' | sed 's/arm64/aarch64/') && \
+RUN ARCH=$(dpkg --print-architecture) && \
+    BUN_ARCH=$(echo "$ARCH" | sed 's/amd64/x64/; s/arm64/aarch64/') && \
     cd /tmp && \
-    curl -fsSLO "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-${BUN_ARCH}.zip" && \
-    curl -fsSLo bun-checksums "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/SHASUMS256.txt" && \
-    sha256sum --ignore-missing --check bun-checksums && \
+    /app/image/fetch.sh bun "$BUN_VERSION" "$ARCH" "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-${BUN_ARCH}.zip" && \
     unzip -o "bun-linux-${BUN_ARCH}.zip" -d /tmp/bun && \
     mv "/tmp/bun/bun-linux-${BUN_ARCH}/bun" /usr/local/bin/bun && \
     chmod +x /usr/local/bin/bun && \
-    rm -rf /tmp/bun "bun-linux-${BUN_ARCH}.zip" bun-checksums
+    rm -rf /tmp/bun "bun-linux-${BUN_ARCH}.zip"
 
 # Install uv (pinned version) as root, then make available to kronn user
-COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
-COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uvx /usr/local/bin/uvx
+COPY --from=uv-tools /uv /usr/local/bin/uv
+COPY --from=uv-tools /uvx /usr/local/bin/uvx
 
 # Install RTK (Rust Token Killer) — compresses shell outputs from agents
 # before they reach the LLM context. Pinned: each bump is manual + validated
@@ -246,25 +249,22 @@ RUN ARCH=$(dpkg --print-architecture) && \
       *) echo "Unsupported arch for RTK: $ARCH" && exit 1 ;; \
     esac && \
     cd /tmp && \
-    curl -fsSLO "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-oss-${RTK_TARGET}.tar.gz" && \
-    curl -fsSLo rtk-checksums "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/checksums.txt" && \
-    sha256sum --ignore-missing --check rtk-checksums && \
+    /app/image/fetch.sh rtk "$RTK_VERSION" "$ARCH" "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-oss-${RTK_TARGET}.tar.gz" && \
     tar -xzf "rtk-oss-${RTK_TARGET}.tar.gz" -C /usr/local/bin rtk && \
     chmod +x /usr/local/bin/rtk && \
-    rm -f "rtk-oss-${RTK_TARGET}.tar.gz" rtk-checksums
+    rm -f "rtk-oss-${RTK_TARGET}.tar.gz"
 
-# Install ccusage (agent CLI usage/cost reporter) globally so `GET /api/usage`
-# can shell out to it with zero runtime npx fetch — same "pre-installed, pinned"
-# discipline as RTK above. Reads the CLIs' local JSONL logs (Claude / Codex /
-# Gemini …) and reports real token + cache breakdown with up-to-date pricing.
-ARG CCUSAGE_VERSION=20.1.4
-RUN npm install -g ccusage@${CCUSAGE_VERSION} && npm cache clean --force \
-    # ccusage 20.x ships a native binary it tries to `chmod +x` on first run.
-    # The backend runs as the non-root `kronn` user, who can't chmod a
-    # root-owned file → EPERM at runtime. Pre-make it executable AND hand the
-    # ccusage tree to kronn so any runtime self-heal chmod is permitted.
-    && chmod -R a+rx /usr/local/lib/node_modules/ccusage \
-    && chown -R kronn:kronn /usr/local/lib/node_modules/ccusage
+# Install ccusage (agent CLI usage/cost reporter) so `GET /api/usage` can shell
+# out to it with zero runtime npx fetch — same "pre-installed, pinned" discipline
+# as RTK above. Reads the CLIs' local JSONL logs (Claude / Codex / Gemini …) and
+# reports real token + cache breakdown with up-to-date pricing. `npm ci` takes the
+# version and the content of the lockfile, native binaries of both architectures
+# included. The tree stays root-owned: ccusage's launcher only chmods a binary
+# that is not executable yet. The check runs as the kronn user.
+RUN cd /app/image/ccusage \
+    && npm ci --ignore-scripts --omit=dev --no-audit --no-fund && npm cache clean --force \
+    && ln -s /app/image/ccusage/node_modules/.bin/ccusage /usr/local/bin/ccusage \
+    && setpriv --reuid=kronn --regid=kronn --clear-groups env HOME=/home/kronn ccusage --version
 
 # ── kronn-docs sidecar (PDF/DOCX/XLSX/PPTX generation) ──────────────────────
 # The backend spawns a Python sidecar (FastAPI + WeasyPrint/python-docx/…) from
@@ -322,7 +322,7 @@ ENV PATH="/home/kronn/.local/bin:/usr/local/bin:${PATH}"
 # EACCES, both at boot (entrypoint) and from the "Install" button. Point the
 # global prefix at the user-writable, already-on-PATH ~/.local so every
 # `npm install -g` lands in /home/kronn/.local/bin. Declared AFTER the
-# build-time `npm install -g ccusage` above so that one still uses /usr/local.
+# build-time installs above, which keep the image's own prefix.
 # Container-scoped only — the Tauri/host build never sees this Dockerfile.
 ENV NPM_CONFIG_PREFIX=/home/kronn/.local
 EXPOSE 3140

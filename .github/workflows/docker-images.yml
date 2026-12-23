@@ -88,7 +88,7 @@ jobs:
       # Republishing an OLD tag (workflow_dispatch) must not bake that tag's
       # packaging: a Dockerfile older than the runtime UID/GID remap pins uid
       # 1000, which breaks every host user that is not 1000. The application
-      # source comes from the tag; the two packaging files from the commit
+      # source comes from the tag; the packaging files from the commit
       # this workflow runs at. On a tag push they are the same commit.
       - name: Checkout the current backend packaging
         if: matrix.service == 'backend'
@@ -100,6 +100,7 @@ jobs:
           sparse-checkout: |
             backend/Dockerfile
             backend/entrypoint.sh
+            backend/image/
           sparse-checkout-cone-mode: false
 
       - name: Use the current backend packaging
@@ -107,6 +108,8 @@ jobs:
         run: |
           cp packaging/backend/Dockerfile backend/Dockerfile
           cp packaging/backend/entrypoint.sh backend/entrypoint.sh
+          rm -rf backend/image
+          cp -R packaging/backend/image backend/image
           rm -rf packaging
           grep -q kronn_drop_to_host_user backend/entrypoint.sh
 

@@ -948,6 +948,9 @@ esac
         self.assertIn("backend/Dockerfile\n            backend/entrypoint.sh", build)
         self.assertIn("cp packaging/backend/Dockerfile backend/Dockerfile", build)
         self.assertIn("cp packaging/backend/entrypoint.sh backend/entrypoint.sh", build)
+        # What that Dockerfile downloads and installs is described beside it.
+        self.assertIn("backend/entrypoint.sh\n            backend/image/\n", build)
+        self.assertIn("cp -R packaging/backend/image backend/image", build)
         self.assertIn("grep -q kronn_drop_to_host_user backend/entrypoint.sh", build)
         self.assertEqual(build.count("if: matrix.service == 'backend'"), 2)
 
