@@ -852,7 +852,16 @@ fn a_pull_request_changing_the_ui_is_opened_with_the_required_screenshots_sectio
     std::fs::create_dir_all(dry.checkout.join("frontend/src")).unwrap();
     std::fs::write(dry.checkout.join("frontend/src/App.css"), "a{}\n").unwrap();
     git(&dry.checkout, &["add", "frontend"]);
-    git(&dry.checkout, &["commit", "-m", "style the header"]);
+    git(
+        &dry.checkout,
+        &[
+            "commit",
+            "-m",
+            "style the header",
+            "-m",
+            "```ui-captures\n- route: /projects   state: dense-project   name: New header\n```",
+        ],
+    );
     let (out, log) = publish(&dry, true, false);
     assert!(
         out.status.success(),
@@ -863,6 +872,8 @@ fn a_pull_request_changing_the_ui_is_opened_with_the_required_screenshots_sectio
         "## Screenshots (UI changes)",
         "Required: this pull request changes `frontend/`",
         "`pr-screenshots`",
+        "```ui-captures",
+        "state: dense-project",
         "docs/conventions/pull-requests.md",
     ] {
         assert!(log.contains(needle), "missing `{needle}`: {log}");

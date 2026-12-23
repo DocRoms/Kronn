@@ -346,7 +346,9 @@ class E2eContainerWorkflowTests(unittest.TestCase):
                 continue
             label_triggered.append(path.name)
             self.assertFalse(test_jobs & set(job_sections(workflow)), path.name)
-        self.assertEqual(label_triggered, ["ci-verdict.yml"])
+        # ui-captures reads its screens in the PR body, so an edit runs it; its jobs
+        # are not required checks and share no name with a test job (above).
+        self.assertEqual(label_triggered, ["ci-verdict.yml", "ui-captures.yml"])
         for path, *_ in TEST_WORKFLOWS:
             self.assertEqual(
                 pull_request_types(path.read_text()), ["opened", "reopened", "synchronize"], path.name

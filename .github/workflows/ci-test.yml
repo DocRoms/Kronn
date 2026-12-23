@@ -692,6 +692,9 @@ jobs:
           python3 scripts/ci/test_lint_private_identifiers.py
           python3 scripts/ci/lint_private_identifiers.py
 
+      - name: Test UI capture planning and publication
+        run: python3 -m unittest discover -s scripts/ci/ui_captures -v
+
       - name: Run MCP helper tests
         run: python3 -m unittest discover -s backend/scripts -p 'test_*.py' -v
 

@@ -1,0 +1,40 @@
+name: Publish UI captures
+
+on:
+  workflow_run:
+    workflows: ['UI captures']
+    types: [completed]
+  # Cleanup only. Never check out a PR ref in this workflow.
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: publish-ui-${{ github.event.workflow_run.head_repository.id || github.event.pull_request.head.repo.id }}-${{ github.event.workflow_run.head_branch || github.event.pull_request.head.ref }}
+      cancel-in-progress: false
+    permissions:
+      # Download only the triggering run's named artifact.
+      actions: read
+      # Read trusted scripts and fast-forward pr-screenshots.
+      contents: write
+      # Read PRs and maintain one comment on the associated PR.
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci/ui_captures
+          persist-credentials: false
+      - name: Publish or remove the managed images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/ui_captures/publish.py

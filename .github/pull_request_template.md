@@ -17,7 +17,15 @@ Closes #
 <!-- Which agents and projects this covers; anything specific to one agent, provider or machine, and why. -->
 
 ## Screenshots (UI changes)
-**Required** when the diff changes what renders under `frontend/` (components, CSS, on-screen strings): before (`main`) / after (this PR head), each changed screen, light and dark. Otherwise replace this text with **N/A — no UI change**. Rules, location and how to capture: `docs/conventions/pull-requests.md`.
-<!-- Desktop width, mobile too when responsive. Publish on the `pr-screenshots` branch (folder `<pr-number>/`) and embed here. After every push that changes a captured screen, retake and post one comment naming the new head sha. Cannot capture a screen: say which and why. -->
+For visible changes under `frontend/`, declare each changed screen in one `ui-captures` block. Check the CI comment for both themes after each push. Include mobile for responsive changes. Otherwise replace this section's text with **N/A — no UI change**.
+
+<!-- Copy this example outside the comment and edit it. Use mock data only.
+```ui-captures
+- route: /projects/demo/audit
+  state: docs-edited-outside-kronn
+  name: Step 4 banner
+  mobile: true
+```
+If CI misses a screen, add manual before/after images here or explain which screen is missing and why. See docs/conventions/pull-requests.md. -->
 
 <!-- Before asking for review: commits signed off (git commit -s) · one commit per issue, rebased on main · works for every agent and any project, no provider-only code · docs updated · no secrets in fixtures -->
