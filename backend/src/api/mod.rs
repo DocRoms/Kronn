@@ -21,4 +21,4 @@
 
 pub use kronn_models::api::agent_workspace_structure;
 pub use kronn_models::api::attachment;
-pub mod gravatar;
+pub use kronn_secrets::api::gravatar;

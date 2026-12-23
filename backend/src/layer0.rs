@@ -27,8 +27,8 @@ pub mod models {
     pub mod launch_refusal;
 }
 pub mod workflows {
-    pub mod api_call_ratelimit;
-    pub mod api_call_security;
+    pub use kronn_secrets::workflows::api_call_ratelimit;
+    pub use kronn_secrets::workflows::api_call_security;
     pub mod api_call_step;
     pub mod authoring_doctrine;
     pub mod doctrine_warnings;
@@ -36,8 +36,8 @@ pub mod workflows {
     pub mod guard_counters;
     pub mod project_scope;
     pub mod safety;
-    pub mod tracker;
     pub use kronn_repository::workflows::trigger;
+    pub use kronn_secrets::workflows::tracker;
 }
 
 pub use crate::db::Database;

@@ -1049,6 +1049,10 @@ fn move_owner_only_no_follow(_dir: &Path, path: &Path, _target_name: &str) -> Re
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "config_copy_fixtures.rs"]
+pub mod fixtures;
+
 #[cfg(test)]
 #[path = "config_copies_tests.rs"]
 mod tests;
