@@ -414,6 +414,7 @@ fn provenance_snapshot_keeps_escalation_after_config_changes_and_unknown_acp_def
             session_id: None,
             cost_usd: None,
             cost_unknown_reason: None,
+            tokens_used: None,
         }],
     }));
     let mut step = step();
@@ -615,6 +616,7 @@ fn step_cache_totals_sum_reporting_attempts_and_stay_unknown_otherwise() {
         session_id: None,
         cost_usd: None,
         cost_unknown_reason: None,
+        tokens_used: None,
     };
     let mut provenance = WorkflowAgentProvenance::default();
     assert_eq!(provenance.prompt_cache_totals(), (None, None));

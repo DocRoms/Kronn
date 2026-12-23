@@ -245,6 +245,10 @@ Release notes for 0.9.3 and earlier are available in the
   (KT-2637).
 - Diagrams: the fullscreen view uses the colours of the current theme, and a
   diagram printed from a dark theme is drawn in dark ink on white (KT-2606).
+- Usage: the costs card shows calls, priced calls and tokens per HTTP provider.
+  A failed workflow attempt keeps the tokens and cost of its finished turns, and a
+  call that failed before using anything is no longer a missing cost. When a
+  provider returns no cost, Kronn says so instead of guessing one (KT-1215).
 
 ### Internal
 

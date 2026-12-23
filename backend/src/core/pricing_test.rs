@@ -111,7 +111,7 @@ fn a_bare_token_total_is_never_split_into_a_figure() {
 
 #[test]
 fn an_agent_whose_cache_accounting_is_unknown_yields_no_counters() {
-    for agent in ["GeminiCli", "Vibe", "Kiro", "CopilotCli", "LiteLlm"] {
+    for agent in ["GeminiCli", "Vibe", "Kiro", "CopilotCli"] {
         assert!(
             TokenCounters::from_agent_report(agent, 1_000, 500, Some(0), Some(0)).is_none(),
             "agent={agent}"
@@ -262,7 +262,7 @@ fn ollama_is_free_whatever_was_reported_and_litellm_is_not_assumed_free() {
     // LiteLLM proxies an arbitrary upstream: never 0.0.
     assert_eq!(
         message_cost("LiteLlm", Some("some-cloud-model"), None),
-        CostOutcome::Unknown(UnknownCost::NoTokenBreakdown)
+        CostOutcome::Unknown(UnknownCost::ProviderCostMissing)
     );
     assert_eq!(message_cost("UnknownAgent", None, None).usd(), None);
 }
@@ -276,6 +276,7 @@ fn every_unknown_reason_can_be_stated() {
         UnknownCost::CacheWriteUnpriced,
         UnknownCost::ModelNotReported,
         UnknownCost::NoRateForModel,
+        UnknownCost::ProviderCostMissing,
     ] {
         assert!(!reason.reason().is_empty());
     }
@@ -402,4 +403,27 @@ fn without_an_observation_the_requested_model_stands_in() {
 fn several_served_models_leave_no_single_rate() {
     let observed = vec!["claude-haiku-4-5".to_string(), "claude-opus-5".to_string()];
     assert_eq!(serving_model_for_pricing(Some("haiku"), &observed), None);
+}
+
+/// KT-1215: a proxy that returns no cost keeps its counters and says so, even
+/// for a model Kronn has a list rate for.
+#[test]
+fn an_http_provider_without_a_cost_keeps_its_counters_and_is_never_estimated() {
+    for agent in ["LiteLlm", "Custom", "Nvidia"] {
+        let counters = |cached| TokenCounters::from_agent_report(agent, 1_000, 500, cached, None);
+        let split = counters(Some(400)).unwrap();
+        assert_eq!(
+            (split.input_tokens, split.cache_read_tokens),
+            (600, Some(400))
+        );
+        let whole = counters(None).unwrap();
+        assert_eq!((whole.input_tokens, whole.cache_read_tokens), (1_000, None));
+
+        let priced = price_reply(agent, Some("gpt-4.1"), 1_500, None, Some(split));
+        assert_eq!(priced.cost_usd, None, "{agent}");
+        assert_eq!(priced.counters, Some(split), "{agent}");
+        assert_eq!(priced.cost_unknown, Some(UnknownCost::ProviderCostMissing));
+        let billed = price_reply(agent, Some("gpt-4.1"), 1_500, Some(0.02), Some(split));
+        assert_eq!((billed.cost_usd, billed.cost_unknown), (Some(0.02), None));
+    }
 }

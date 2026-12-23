@@ -93,7 +93,7 @@ interface UsageSectionProps {
 }
 
 export function UsageSection(_props: UsageSectionProps) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const [period, setPeriod] = useState<Period>('daily');
   const kind = reportKind(period);
   const [report, setReport] = useState<UsageReport | null>(null);
@@ -263,7 +263,7 @@ export function UsageSection(_props: UsageSectionProps) {
           {httpError && <div role="alert">{t('usage.httpFailed')}</div>}
           {period !== 'all' && dates.length > 0 && (
             <div className="usage-period">
-              <Field label={t('usage.period')}>
+              <Field label={t('usage.period')} help={period === 'weekly' ? t('usage.weekHelp') : undefined}>
                 <Select
                   data-testid="usage-bucket"
                   value={selected}
@@ -296,7 +296,15 @@ export function UsageSection(_props: UsageSectionProps) {
                     <dt>{source.provider === 'other' ? t('usage.otherHttp') : source.provider}</dt>
                     <dd>
                       {amount(source.cost)}
+                      <span>
+                        {tp('usage.httpCalls', source.calls, source.calls - source.unpriced - source.failed)}
+                        {' · '}
+                        {source.tokens === null
+                          ? t('usage.tokensUnknown')
+                          : tp('usage.httpTokens', source.tokens, fmtTokens(source.tokens))}
+                      </span>
                       {source.unpriced > 0 && <span>{t('usage.unpriced', source.unpriced)}</span>}
+                      {source.failed > 0 && <span>{tp('usage.httpFailedCalls', source.failed)}</span>}
                     </dd>
                   </div>
                 ))}

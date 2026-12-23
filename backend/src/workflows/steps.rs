@@ -2016,6 +2016,8 @@ async fn run_agent_with_timeout(
     } else {
         None
     };
+    // Read after a failure: the turns already reported were billed.
+    let mut meter: Option<runner::ToolActivityProbe> = None;
     let result = async {
         let (catalog_skill_ids, repository_skills) =
             step_skills(&step.skill_ids, project_id, run_id)?;
@@ -2102,6 +2104,7 @@ async fn run_agent_with_timeout(
             None => launch.await,
         }
         .map_err(|e| anyhow::anyhow!(e))?;
+        meter = Some(agent_process.tool_activity_probe());
 
         // 0.8.8 — the post-spawn consumption loop + finalize is extracted into
         // `drive_agent_to_output` (generic over `runner::AgentIo`) so it's
@@ -2123,12 +2126,18 @@ async fn run_agent_with_timeout(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     let id = provenance.attempts.len() as u32 + 1;
-    let (cost_usd, cost_unknown_reason) = attempt_cost(
-        &step.agent,
-        &runtime.observed_models,
-        runtime.resolved_model.as_deref().or(requested_model),
-        &result,
-    );
+    let (cost_usd, cost_unknown_reason, tokens_used) = match &result {
+        Ok(output) => {
+            let (cost, reason) = attempt_cost(
+                &step.agent,
+                &runtime.observed_models,
+                runtime.resolved_model.as_deref().or(requested_model),
+                &result,
+            );
+            (cost, reason, output.tokens_used)
+        }
+        Err(_) => spent_before_failure(meter.as_ref()),
+    };
     provenance.attempts.push(WorkflowAgentAttempt {
         id,
         role,
@@ -2167,6 +2176,7 @@ async fn run_agent_with_timeout(
         session_id: runtime.session_id,
         cost_usd,
         cost_unknown_reason,
+        tokens_used,
     });
     result.and_then(|mut output: AgentOutput| {
         if output.text.trim().is_empty() {
@@ -2175,6 +2185,27 @@ async fn run_agent_with_timeout(
         output.attempt_id = id;
         Ok(output)
     })
+}
+
+/// What a failed attempt spent before it failed: the turns its runtime had
+/// already reported were billed. The turn it died in is not known.
+fn spent_before_failure(
+    meter: Option<&runner::ToolActivityProbe>,
+) -> (Option<f64>, Option<String>, Option<u64>) {
+    let tokens = meter
+        .and_then(runner::ToolActivityProbe::usage)
+        .map(|usage| usage.input_tokens.saturating_add(usage.output_tokens));
+    let cost = meter
+        .and_then(runner::ToolActivityProbe::cost_so_far_usd_micros)
+        .map(|micros| micros as f64 / 1_000_000.0);
+    let reason = if cost.is_some() {
+        "partial: the attempt failed, only the turns that reported a cost are counted"
+    } else if tokens.is_some() {
+        "the attempt failed before the runtime reported a cost"
+    } else {
+        "the attempt failed before the runtime reported its usage"
+    };
+    (cost, Some(reason.into()), tokens)
 }
 
 /// What one finished attempt cost, or why that is unknown — priced exactly like

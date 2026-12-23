@@ -46,6 +46,7 @@ vi.mock('../../../lib/I18nContext', () => ({
   useT: () => ({
     t: (key: string, ...args: (string | number)[]) =>
       args.length ? `${key}(${args.join('|')})` : key,
+    tp: (key: string, ...args: (string | number)[]) => `${key}(${args.join('|')})`,
     locale: 'en-US',
   }),
 }));
@@ -326,9 +327,9 @@ describe('UsageSection — period switching', () => {
       })),
     });
     usageApi.http.mockResolvedValue([
-      { day: '2024-02-29', provider: 'OpenRouter', cost_usd: 2, unpriced: 0 },
-      { day: '2025-12-31', provider: 'LiteLLM', cost_usd: 1, unpriced: 1 },
-      { day: '2026-01-01', provider: 'LiteLLM', cost_usd: 3, unpriced: 0 },
+      { day: '2024-02-29', provider: 'OpenRouter', cost_usd: 2, unpriced: 0, calls: 1, failed_without_usage: 0, tokens: null },
+      { day: '2025-12-31', provider: 'LiteLLM', cost_usd: 1, unpriced: 1, calls: 2, failed_without_usage: 0, tokens: null },
+      { day: '2026-01-01', provider: 'LiteLLM', cost_usd: 3, unpriced: 0, calls: 1, failed_without_usage: 0, tokens: null },
     ]);
     render(<UsageSection />);
     fireEvent.click(screen.getByTestId('usage-period-yearly'));
@@ -482,10 +483,10 @@ describe('UsageSection — refresh', () => {
 describe('combined agent spending', () => {
   it('keeps known zero, unknown prices and the CLI subtotal distinct', async () => {
     usageApi.http.mockResolvedValue([
-      { day: '2026-05-28', provider: 'OpenRouter', cost_usd: 0.58, unpriced: 1 },
-      { day: '2026-05-28', provider: 'LiteLLM', cost_usd: null, unpriced: 2 },
-      { day: '2026-05-28', provider: 'Ollama', cost_usd: 0, unpriced: 0 },
-      { day: '2026-05-27', provider: 'LiteLLM', cost_usd: 3, unpriced: 0 },
+      { day: '2026-05-28', provider: 'OpenRouter', cost_usd: 0.58, unpriced: 1, calls: 2, failed_without_usage: 0, tokens: null },
+      { day: '2026-05-28', provider: 'LiteLLM', cost_usd: null, unpriced: 2, calls: 3, failed_without_usage: 0, tokens: null },
+      { day: '2026-05-28', provider: 'Ollama', cost_usd: 0, unpriced: 0, calls: 1, failed_without_usage: 0, tokens: null },
+      { day: '2026-05-27', provider: 'LiteLLM', cost_usd: 3, unpriced: 0, calls: 1, failed_without_usage: 0, tokens: null },
     ]);
     render(<UsageSection />);
     expect(await screen.findByTestId('usage-combined')).toHaveTextContent('$1.00');
@@ -499,12 +500,31 @@ describe('combined agent spending', () => {
     expect(screen.getByTestId('usage-combined')).toHaveTextContent('$4.00');
   });
 
+  it('counts calls, priced calls, failures and tokens per provider over the period', async () => {
+    usageApi.http.mockResolvedValue([
+      { day: '2026-05-28', provider: 'LiteLLM', cost_usd: 0.4, unpriced: 1, calls: 9, failed_without_usage: 5, tokens: 700 },
+      { day: '2026-05-28', provider: 'Ollama', cost_usd: null, unpriced: 0, calls: 2, failed_without_usage: 2, tokens: null },
+    ]);
+    render(<UsageSection />);
+    const litellm = await screen.findByTestId('usage-http-LiteLLM');
+    expect(litellm).toHaveTextContent('usage.httpCalls(9|3)');
+    expect(litellm).toHaveTextContent('usage.httpTokens(700|700)');
+    expect(litellm).toHaveTextContent('usage.unpriced(1)');
+    expect(litellm).toHaveTextContent('usage.httpFailedCalls(5)');
+    const ollama = screen.getByTestId('usage-http-Ollama');
+    expect(ollama).toHaveTextContent('usage.tokensUnknown');
+    expect(ollama).not.toHaveTextContent('usage.unpriced');
+    expect(screen.queryByText('usage.weekHelp')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('usage-period-weekly'));
+    expect(await screen.findByText('usage.weekHelp')).toBeInTheDocument();
+  });
+
   it('groups HTTP days by Monday and month, even without ccusage', async () => {
     usageApi.get.mockRejectedValue(new Error('ccusage not available'));
     usageApi.http.mockResolvedValue([
-      { day: '2026-03-29', provider: 'LiteLLM', cost_usd: 4, unpriced: 0 },
-      { day: '2026-03-30', provider: 'OpenRouter', cost_usd: 2, unpriced: 0 },
-      { day: '2026-04-01', provider: 'OpenRouter', cost_usd: 1, unpriced: 0 },
+      { day: '2026-03-29', provider: 'LiteLLM', cost_usd: 4, unpriced: 0, calls: 1, failed_without_usage: 0, tokens: null },
+      { day: '2026-03-30', provider: 'OpenRouter', cost_usd: 2, unpriced: 0, calls: 1, failed_without_usage: 0, tokens: null },
+      { day: '2026-04-01', provider: 'OpenRouter', cost_usd: 1, unpriced: 0, calls: 1, failed_without_usage: 0, tokens: null },
     ]);
     render(<UsageSection />);
     expect(await screen.findByTestId('usage-combined')).toHaveTextContent('$1.00');
@@ -520,7 +540,7 @@ describe('combined agent spending', () => {
   });
 
   it('does not turn a missing HTTP price into a free call', async () => {
-    usageApi.http.mockResolvedValue([{ day: '2026-05-29', provider: 'other', cost_usd: null, unpriced: 1 }]);
+    usageApi.http.mockResolvedValue([{ day: '2026-05-29', provider: 'other', cost_usd: null, unpriced: 1, calls: 2, failed_without_usage: 0, tokens: null }]);
     render(<UsageSection />);
     expect(await screen.findByTestId('usage-combined')).toHaveTextContent('usage.unknown');
     expect(screen.queryByTestId('usage-total-cost')).toBeNull();

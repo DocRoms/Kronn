@@ -2661,9 +2661,15 @@ pub struct WorkflowAgentAttempt {
     /// never free — `cost_unknown_reason` then says why.
     #[serde(default)]
     pub cost_usd: Option<f64>,
-    /// Why `cost_usd` is `null`. Absent when the cost is known.
+    /// Why `cost_usd` is `null`, or only a part of what a failed attempt spent.
+    /// Absent when the whole cost is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_unknown_reason: Option<String>,
+    /// Tokens the runtime reported, up to the failure for a failed attempt.
+    /// `None`: nothing was reported, or the attempt predates this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tokens_used: Option<u64>,
 }
 
 impl WorkflowAgentAttempt {
