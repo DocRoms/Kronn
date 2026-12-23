@@ -63,6 +63,7 @@ pub mod core {
         task_worker_warm_plan, task_worker_warm_skip, warm_beacon,
     };
     pub use kronn_lanes::core::{task_worker_dep_fetch, task_worker_lane_seeds};
+    pub use kronn_pinned_config::core::project_profile;
     pub use kronn_portability::core::{
         binding_bundle, connection_import, export_graph, export_report, repository_bundles,
         skill_bundle,
@@ -76,7 +77,6 @@ pub mod core {
     pub mod endpoint_reachability;
     pub mod inline_code;
     pub mod orchestration_messages;
-    pub mod project_profile;
     pub mod quick_exec_rules;
     pub mod run_notify;
     pub mod run_retention;

@@ -2526,6 +2526,7 @@ dependencies = [
  "kronn-l2",
  "kronn-l3",
  "kronn-lanes",
+ "kronn-pinned-config",
  "kronn-plugins",
  "kronn-portability",
  "kronn-projects",
@@ -2998,6 +2999,7 @@ dependencies = [
  "kronn-l0",
  "kronn-l1",
  "kronn-lanes",
+ "kronn-pinned-config",
  "kronn-portability",
  "libc",
  "open",
@@ -3135,6 +3137,24 @@ dependencies = [
  "tracing",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "kronn-pinned-config"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "inventory",
+ "kronn-l1",
+ "kronn-lanes",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
