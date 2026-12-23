@@ -69,7 +69,7 @@ pub fn protect_vault_setting() -> bool {
 /// resolved (Seatbelt matches real paths, bubblewrap mounts by path).
 pub fn protected_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Ok(dir) = crate::core::config::config_dir() {
+    if let Ok(dir) = crate::core::data_dir::config_dir() {
         dirs.push(dir);
     }
     dirs.extend(backup_dir_of(crate::core::child_env::var_os(

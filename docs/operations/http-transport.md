@@ -192,7 +192,7 @@ under an unrelated agent.
   An agent's turn posted through `disc_append` does the same: each connection
   agent it names gets a dispatch on its own connection, and the `peer:` dedupe
   key names that connection, so two of them no longer fold into one (KT-2515).
-  [src: file: backend/src/db/discussions.rs:2022-2034#human_turn_dispatch]
+  [src: file: backend/src/db/discussions.rs:2000-2012#human_turn_dispatch]
 - **Quick Prompts** — connection picker already existed (KT-339/486).
 - **Compare** — the AI judge and prompt-improver launch now accept an
   optional `connection_id`, validated against the chosen `agent` the same

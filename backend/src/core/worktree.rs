@@ -2438,7 +2438,7 @@ pub fn create_discussion_worktree_made(
     })
 }
 
-pub use crate::db::discussions::REVIEW_WORKSPACE_MODE;
+pub use crate::models::discussions::REVIEW_WORKSPACE_MODE;
 
 /// What [`create_review_worktree`] hands back: the checkout and the commits the
 /// review was pinned to.

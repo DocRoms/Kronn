@@ -351,7 +351,7 @@ thread again: ask before renaming a room you did not open.
    The worker of a live task execution is shown from the execution itself and
    is not removable here.
    `[src: file: backend/scripts/disc-introspection-mcp.py:5130-5167#_assignee_arg]`
-   `[src: file: backend/src/db/planning.rs:1281-1319#actor_assignee]`
+   `[src: file: backend/src/db/planning.rs:1243-1281#actor_assignee]`
    `proposal_list` and `proposal_get` expose the human validation inbox as
    read-only context; no MCP tool can accept or reject a proposal.
    `[src: file: backend/scripts/disc-introspection-mcp.py:4844-4905#call_plan_get]`
@@ -511,7 +511,7 @@ owning public object is the addressable boundary.
   and renders them as a human-gated inbox. The user accepts or rejects each
   item; no mutation occurs before acceptance. `open` is navigation-only and is
   never persisted as a proposal.
-  `[src: file: backend/src/db/planning_proposals.rs:383-396#ingest_message_proposals]`
+  `[src: file: backend/src/db/proposal_ingest.rs:270-283#ingest_message_proposals]`
   `[src: file: backend/scripts/disc-introspection-mcp.py:4975-5007#call_task_create]`
 
 Ollama and LiteLLM do not run this stdio bridge. Kronn exposes their compact
@@ -1378,7 +1378,7 @@ other visible timeline message.
 [src: file: backend/src/api/disc_invite.rs:130-132#note_count] [src: file: backend/src/api/disc_invite.rs:449-454#note_count]
 [src: file: backend/src/api/disc_source.rs:1834-1921#disc_load_other]
 [src: file: backend/src/api/discussions/messaging.rs:620-697#MessageChannel]
-[src: file: backend/src/db/discussions.rs:1783-1823#insert_note_message]
+[src: file: backend/src/db/discussions.rs:1761-1801#insert_note_message]
 
 A workflow Agent step receives its rendered `prompt_template` separately from
 the room transcript. A workflow may therefore inject a launch variable into

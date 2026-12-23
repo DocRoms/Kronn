@@ -386,7 +386,7 @@ fn the_confinement_hides_the_data_dir_of_this_install() {
             set_test_wrap(true);
             let confinement = launch_confinement().expect("the setting is on by default");
             set_test_wrap(false);
-            let data = crate::core::config::config_dir().unwrap();
+            let data = crate::core::data_dir::config_dir().unwrap();
             assert!(confinement.protected().contains(&data));
         },
     );
@@ -395,7 +395,7 @@ fn the_confinement_hides_the_data_dir_of_this_install() {
 #[test]
 #[serial]
 fn every_claude_launch_denies_the_data_dir_to_its_file_tools() {
-    let data = crate::core::config::config_dir().unwrap();
+    let data = crate::core::data_dir::config_dir().unwrap();
     let settings: serde_json::Value =
         serde_json::from_str(&claude_vault_settings().unwrap().expect("on by default")).unwrap();
     let deny: Vec<&str> = settings["permissions"]["deny"]
@@ -2076,7 +2076,7 @@ fn a_home_whose_name_is_not_utf8_closes_its_own_virtualbox_folder() {
 // saved language and names the folder, never the path.
 #[test]
 fn a_missing_closed_project_is_refused_in_the_saved_language_by_its_name() {
-    let _french = crate::core::config::test_ui_language::set("fr");
+    let _french = crate::core::saved_language::test_ui_language::set("fr");
     let refused = missing_closed_refusal(Path::new("/srv/projects/gone"));
     assert!(
         refused.contains("« gone »") && refused.contains("absent du disque"),

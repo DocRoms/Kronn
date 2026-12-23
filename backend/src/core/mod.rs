@@ -1,3 +1,4 @@
+pub use kronn_access::core::*;
 pub use kronn_config::core::config;
 pub use kronn_config::core::config_salvage;
 pub use kronn_config::core::contribution;
@@ -8,8 +9,6 @@ pub use kronn_config::core::keystore;
 pub use kronn_config::core::project_toolchains;
 pub use kronn_config::core::seed_prune;
 pub use kronn_config::core::task_worker_root_marks;
-pub use kronn_conversation_store::core::execution_variables;
-pub use kronn_conversation_store::core::peer_names;
 pub use kronn_models::core::*;
 pub use kronn_repository::core::adr;
 pub use kronn_repository::core::audit_documents;
@@ -31,15 +30,6 @@ pub use kronn_repository::core::run_provenance;
 pub use kronn_repository::core::scanner;
 pub use kronn_repository::core::td_sheet;
 pub use kronn_repository::core::version_sources;
-pub use kronn_runtime::core::agent_orphans;
-pub use kronn_runtime::core::agent_skill;
-pub use kronn_runtime::core::dispatch_reaper;
-pub use kronn_runtime::core::quota_text;
-pub use kronn_runtime::core::resume_bundle;
-pub use kronn_runtime::core::rtk_detect;
-pub use kronn_runtime::core::rtk_state;
-pub use kronn_runtime::core::run_eta;
-pub use kronn_runtime::core::versions;
 pub use kronn_secrets::core::config_copies;
 pub use kronn_secrets::core::config_key;
 pub use kronn_secrets::core::content_memo;
@@ -68,3 +58,12 @@ pub use kronn_store::core::stored_redaction;
 // richer inline `tests` module (roundtrip / wrong-key / base64 / parse / mask),
 // adding duplicate tests with zero new coverage. The inline suite + proptest
 // module in crypto.rs is the single source of truth.
+
+pub mod agent_user_config;
+pub mod commit_hooks;
+pub mod commit_policy;
+pub mod docs_citations;
+pub mod git_guard;
+pub mod task_worker_env;
+pub mod task_worker_lane_settings;
+pub mod worktree;

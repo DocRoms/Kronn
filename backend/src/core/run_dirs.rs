@@ -26,7 +26,7 @@ pub fn root() -> Option<PathBuf> {
     if crate::core::test_mode::on() {
         #[cfg(any(test, feature = "test-support"))]
         {
-            let data = crate::core::config::config_dir().ok();
+            let data = crate::core::data_dir::config_dir().ok();
             let cache =
                 std::env::temp_dir().join(format!("kronn-test-cache-{}", std::process::id()));
             let protected = crate::core::trust_sandbox::protected_dirs();
@@ -40,7 +40,7 @@ pub fn root() -> Option<PathBuf> {
         static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
         ROOT.get_or_init(|| {
             let configured = crate::core::child_env::var(ROOT_ENV).ok();
-            let data = crate::core::config::config_dir().ok();
+            let data = crate::core::data_dir::config_dir().ok();
             let cache = directories::ProjectDirs::from("com", "kronn", "kronn")
                 .map(|dirs| dirs.cache_dir().to_path_buf());
             let protected = crate::core::trust_sandbox::protected_dirs();
@@ -75,8 +75,9 @@ pub fn resolve_root(
         warnings.push("no data directory: runs get no artifacts directory".to_string());
         return (None, warnings);
     };
-    let key =
-        crate::core::checksums::sha256_of_bytes(real_path(data_dir).to_string_lossy().as_bytes());
+    let key = crate::core::content_hash::sha256_of_bytes(
+        real_path(data_dir).to_string_lossy().as_bytes(),
+    );
     let under = |base: &Path| base.join(OWN_DIR).join(&key[..12]);
     let configured = configured
         .map(str::trim)
@@ -425,7 +426,7 @@ mod tests {
     /// The root this test process resolves is the production resolution.
     #[test]
     fn the_test_root_is_resolved_like_production() {
-        let data = crate::core::config::config_dir().unwrap();
+        let data = crate::core::data_dir::config_dir().unwrap();
         let root = root().unwrap();
         assert!(!root.starts_with(&data));
         assert!(root.parent().unwrap().ends_with(OWN_DIR));
@@ -436,7 +437,7 @@ mod tests {
     /// KT-2572 — the working directory of a run without a project.
     #[test]
     fn a_scratch_directory_is_empty_and_apart_from_the_data_and_artifacts() {
-        let data = real_path(&crate::core::config::config_dir().unwrap());
+        let data = real_path(&crate::core::data_dir::config_dir().unwrap());
         let main = ensure_scratch(LIVE, MAIN_SCRATCH).unwrap();
         let shadow = ensure_scratch(LIVE, "shadow-1").unwrap();
         for dir in [&main, &shadow] {
@@ -487,7 +488,7 @@ mod tests {
     #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     fn a_root_that_now_resolves_into_the_vault_is_refused() {
-        let data = crate::core::config::config_dir().unwrap();
+        let data = crate::core::data_dir::config_dir().unwrap();
         let inside = data.join(format!("kt1585-link-target-{}", std::process::id()));
         let kept = inside.join(OWN_DIR).join("0123456789ab").join(DONE);
         std::fs::create_dir_all(&kept).unwrap();

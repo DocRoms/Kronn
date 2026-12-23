@@ -191,7 +191,7 @@ fn the_stores_are_hidden_with_the_vault_setting_off_and_no_kronn_data_with_them(
             set_test_wrap(false);
 
             let home = real_path(home.path());
-            let data = crate::core::config::config_dir().unwrap();
+            let data = crate::core::data_dir::config_dir().unwrap();
             for (family, restricted, open) in results {
                 let restricted = restricted.unwrap_or_else(|| panic!("{family:?}: not confined"));
                 let open = open.unwrap_or_else(|| panic!("{family:?}: not confined"));
@@ -233,7 +233,7 @@ fn with_the_vault_setting_on_the_data_dir_is_hidden_along_with_the_stores() {
             });
             set_test_wrap(false);
             assert!(hides(&confinement, &real_home, ".codex"));
-            let data = crate::core::config::config_dir().unwrap();
+            let data = crate::core::data_dir::config_dir().unwrap();
             assert!(confinement.protected().contains(&data));
         },
     );

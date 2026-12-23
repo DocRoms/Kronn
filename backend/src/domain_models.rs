@@ -69,6 +69,7 @@ pub mod core {
     pub mod message_file_links;
     pub mod pricing;
     pub mod room_lang;
+    pub mod saved_language;
     #[cfg(all(test, feature = "full-tests"))]
     #[path = "ts_rs_bindings_test.rs"]
     mod ts_rs_bindings_test;

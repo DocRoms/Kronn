@@ -365,7 +365,7 @@ sections.
   no agent and writes no doc. It is a human action only: the route is not on
   the bridge list, and the handler refuses any bridge caller. It takes the
   audit lease.
-  [src: file: backend/src/lib.rs:1950-1953#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:102-107#bridge] [src: file: backend/src/api/audit/drift.rs:112-116#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs:864-895#acknowledge_sections]
+  [src: file: backend/src/lib.rs:1950-1953#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:102-107#bridge] [src: file: backend/src/api/audit/drift.rs:112-116#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs:853-884#acknowledge_sections]
 
 ## The action offered in each state
 
@@ -439,7 +439,7 @@ committed provenance nor a matching timestamp replaces this local proof.
 Historical runs without fingerprints require a new audit before signoff.
 [src: file: backend/src/core/audit_documents.rs:11-45#capture]
 [src: file: backend/src/core/audit_documents.rs:51-65#verify]
-[src: file: backend/src/db/discussions.rs:2214-2251#insert_native_agent_message_with_audit_documents]
+[src: file: backend/src/db/discussions.rs:2192-2229#insert_native_agent_message_with_audit_documents]
 [src: file: backend/src/api/discussions/streaming.rs:6325-6364#validation_documents]
 [src: file: backend/src/db/sql/260_audit_document_fingerprints.sql:1-3#final_doc_fingerprints_json]
 

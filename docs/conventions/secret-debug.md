@@ -21,7 +21,7 @@ crate::debug_without_secrets!(ServerConfig { host, port; masked: auth_token; .. 
 - A masked `String` prints `"***REDACTED***"` (an empty one stays `""`).
   `Option` keeps `None` / `Some(…)`, a map (`HashMap`, `BTreeMap`) keeps its
   keys, and a `Vec` keeps its length.
-- In a crate above `kronn-l0`, call it as `crate::debug_without_secrets!`. Each
+- In a crate above `kronn-redact`, call it as `crate::debug_without_secrets!`. Each
   layer root re-exports it.
 - The macro covers structs only. For an enum, write `Debug` by hand and wrap
   each secret in `crate::core::redact::Masked`, as `RepoSourceAuth` does

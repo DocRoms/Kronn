@@ -880,7 +880,7 @@ Where a board acts (KT-2210):
 `[src: file: backend/src/workflows/task_board_step.rs:229-231#board_task]`
 `[src: file: backend/src/workflows/task_board_step.rs:510-518#board_project]`
 `[src: file: backend/src/workflows/task_board_step.rs:539-543#board_projects]`
-`[src: file: backend/src/db/planning.rs:549-555#keep_board_tags]`
+`[src: file: backend/src/db/planning.rs:511-517#keep_board_tags]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:21#kt2210_board_tasks]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:65#kt2210_board_rooms]`
 `[src: file: backend/src/db/task_boards.rs:115#task_board_orders]`

@@ -332,7 +332,7 @@ mod tests {
 
     /// KT-2285 — the CPU time of polling a 5 MB run, as `get_run` serves it:
     /// the stored JSON parsed, every step output masked, the run serialized.
-    /// `cargo test --release -p kronn-l0 --lib polling_a_5_mb_run -- --ignored --nocapture`
+    /// `cargo test --release -p kronn-store --lib polling_a_5_mb_run -- --ignored --nocapture`
     #[cfg(unix)] // reads the CPU time through getrusage, which Windows lacks
     #[test]
     #[ignore = "a measurement, run by hand in a release build"]

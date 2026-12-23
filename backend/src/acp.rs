@@ -12,7 +12,7 @@ mod codex_session_watch;
 pub mod permission_broker;
 
 use async_trait::async_trait;
-pub use kronn_l0::acp::*;
+pub use kronn_models::acp::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};

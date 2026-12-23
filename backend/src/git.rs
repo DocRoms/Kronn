@@ -19,21 +19,18 @@
     allow(dead_code, unused_imports)
 )]
 
-pub use kronn_access::{acp, agents, db, debug_without_secrets, delivery, models, workflows};
-pub mod api {
-    pub use kronn_access::api::*;
-    pub mod git_ops;
-}
-pub mod core {
-    pub use kronn_access::core::*;
-    pub mod agent_user_config;
-    pub mod commit_hooks;
-    pub mod commit_policy;
-    pub mod docs_citations;
-    pub mod git_guard;
-    pub mod task_worker_env;
-    pub mod task_worker_lane_settings;
-    pub mod worktree;
+pub use kronn_access::agents;
+pub use kronn_models::{acp, debug_without_secrets};
+pub use kronn_repository::models;
+pub use kronn_store::db;
+pub mod api;
+pub mod core;
+pub mod workflows {
+    pub use kronn_config::workflows::project_scope;
+    pub use kronn_repository::workflows::trigger;
+    pub use kronn_secrets::workflows::api_call_ratelimit;
+    pub use kronn_secrets::workflows::api_call_security;
+    pub use kronn_secrets::workflows::tracker;
 }
 
 /// Tests of modules of a lower crate that need this one.

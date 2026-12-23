@@ -493,7 +493,7 @@ const LAUNCH_SETTINGS_DIR: &str = "launch-settings";
 const LAUNCH_SETTINGS_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
 
 fn launch_settings_dir() -> Result<PathBuf, String> {
-    crate::core::config::config_dir()
+    crate::core::data_dir::config_dir()
         .map(|dir| dir.join(LAUNCH_SETTINGS_DIR))
         .map_err(|error| format!("no Kronn data directory for the launch settings: {error}"))
 }
@@ -2777,7 +2777,7 @@ impl VerifiedCheckout {
     pub fn verify(agent: &AgentType, work_dir: &Path, location: &str) -> Result<Self, String> {
         check_room_platform(agent)?;
         let work_dir = canonical_directory(work_dir)?;
-        let path = crate::core::scanner::resolve_host_path(location);
+        let path = crate::core::host_paths::resolve_host_path(location);
         if !path.is_absolute() || location.trim().is_empty() {
             return Err(format!(
                 "a project checkout needs an absolute local path: {location:?}"
@@ -2839,7 +2839,7 @@ impl VerifiedCheckout {
         if cfg!(windows) {
             return None;
         }
-        let path = crate::core::scanner::resolve_host_path(location);
+        let path = crate::core::host_paths::resolve_host_path(location);
         if !path.is_absolute() || location.trim().is_empty() {
             return None;
         }
@@ -3025,7 +3025,7 @@ impl LaunchNeeds {
         let held = [
             git_dir,
             crate::core::child_env::var_os("HOME").map(PathBuf::from),
-            crate::core::config::config_dir().ok(),
+            crate::core::data_dir::config_dir().ok(),
             Some(std::env::temp_dir()),
             std::env::current_exe().ok(),
         ]
@@ -3191,7 +3191,7 @@ impl ReadOnlyRepos {
             push_unique(&mut roots, root);
         }
         for location in declared {
-            let path = crate::core::scanner::resolve_host_path(location);
+            let path = crate::core::host_paths::resolve_host_path(location);
             if !path.is_absolute() || location.trim().is_empty() {
                 return Err(format!(
                     "read_only_repos requires an absolute local path: {location:?}"
@@ -3755,7 +3755,7 @@ impl ReadOnlyRepos {
         too_many_projects_refusal_in(
             &names(&self.code_roots),
             &names(&self.roots),
-            &crate::core::config::saved_ui_language(),
+            &crate::core::saved_language::saved_ui_language(),
         )
     }
 
@@ -5447,7 +5447,7 @@ mod tests {
             .unwrap();
         let at = launch.iter().position(|arg| arg == "--settings").unwrap();
         let document = &launch[at + 1];
-        let data = crate::core::config::config_dir().unwrap();
+        let data = crate::core::data_dir::config_dir().unwrap();
         assert!(document.contains(&data.display().to_string()), "{document}");
         assert!(!launch
             .iter()
@@ -5459,7 +5459,7 @@ mod tests {
     fn a_confined_room_refuses_a_work_dir_that_is_shared_or_holds_kronn_data() {
         for dir in [
             std::env::temp_dir(),
-            crate::core::config::config_dir().unwrap(),
+            crate::core::data_dir::config_dir().unwrap(),
         ] {
             std::fs::create_dir_all(&dir).unwrap();
             assert!(
@@ -5858,7 +5858,7 @@ mod tests {
     #[cfg(unix)] // a link made with std::os::unix::fs::symlink
     #[test]
     fn a_work_dir_that_is_a_link_into_kronn_data_is_refused() {
-        let data = crate::core::config::config_dir().unwrap();
+        let data = crate::core::data_dir::config_dir().unwrap();
         std::fs::create_dir_all(&data).unwrap();
         let temp = tempfile::tempdir().unwrap();
         let link = temp.path().join("work");
@@ -6046,7 +6046,7 @@ mod tests {
     #[cfg(unix)] // links made with std::os::unix::fs::symlink
     #[test]
     fn a_codex_room_never_opens_kronn_data_a_shared_directory_or_too_many_paths() {
-        let data = crate::core::config::config_dir().unwrap();
+        let data = crate::core::data_dir::config_dir().unwrap();
         std::fs::create_dir_all(&data).unwrap();
         let temp = tempfile::tempdir().unwrap();
         let link = temp.path().join("work");
@@ -6818,7 +6818,7 @@ mod tests {
     #[serial_test::serial] // reads KRONN_DATA_DIR, which room_reach tests point elsewhere
     #[test]
     fn a_native_room_never_opens_kronn_data_or_a_shared_directory() {
-        let data = crate::core::config::config_dir().unwrap();
+        let data = crate::core::data_dir::config_dir().unwrap();
         std::fs::create_dir_all(&data).unwrap();
         let temp = tempfile::tempdir().unwrap();
         let link = temp.path().join("work");

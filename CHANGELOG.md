@@ -321,6 +321,10 @@ Release notes for 0.9.3 and earlier are available in the
   journal, the jobs an agent starts and the configuration a run keeps are now crates of
   their own. Their former layer goes from 199,800 lines to 10,400, with no change in
   behaviour (KT-2135, KT-1926).
+- Backend: processes and files, the models, the scan of a repository, keys and encryption,
+  the database, the settings, agent detection and the storage of discussions are now
+  crates of their own. The former lower layer, 196,100 lines, is gone: the largest of the
+  eight holds 37,200, with no change in behaviour (KT-2135, KT-1926).
 
 ## [0.15.4] - 2026-12-20
 
