@@ -1096,6 +1096,128 @@ fn assigned_suspicious(line: &str, first: &str) -> bool {
     second != first && suspicious(&second)
 }
 
+/// A quoted text, its escaping aside, a perl `q{…}`/`qw(…)` list.
+const QUOTED: &str =
+    r#"(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\bq[qw]?\s*[\[({</|!]([^\])}>/|!]*))"#;
+
+/// The names a code fragment holds: `password` in `$cfg["password"]`.
+fn holds_secret_name(code: &str) -> bool {
+    code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| !word.is_empty() && secret_name(word))
+}
+
+/// Whether a quoted text of `code` is a value: not empty, not a separator, a
+/// placeholder or a variable, nor a name (`"PASSWORD"`, `"password"`).
+fn holds_quoted_value(code: &str) -> bool {
+    static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(QUOTED).expect("a valid pattern"));
+    TEXT.captures_iter(code).any(|found| {
+        // `$ENV{"USER"}`, `$_ENV["USER"]`: a key, not a value.
+        let before = &code[..found.get(0).map_or(0, |whole| whole.start())];
+        let key = before
+            .strip_suffix(['[', '{'])
+            .and_then(|owner| owner.chars().next_back())
+            .is_some_and(|c| c.is_ascii_alphanumeric() || "_]}".contains(c));
+        let text = (1..=3).find_map(|index| found.get(index));
+        !key && text.is_some_and(|text| code_value(text.as_str()))
+    })
+}
+
+fn code_value(text: &str) -> bool {
+    let literal = without_shell_variables(text);
+    literal.chars().any(char::is_alphanumeric)
+        && literal_value(&mark_references(&literal), true)
+        && !(env_name(&literal) && (secret_name(&literal) || literal == literal.to_uppercase()))
+}
+
+/// KT-2599 — the third reading of a shell line or a script: a value written
+/// beside a secret's name without a plain assignment. It only adds masks.
+/// - compared: `$password === "…"`, `"…" == $password`, `[ "$TOKEN" = "…" ]`;
+/// - handed out in a list: `($user, $password) = ("…", "…")`;
+/// - given to a function that compares or defines: `hash_equals("…", $token)`;
+/// - under a key a variable completes: `api-key-$ENV=…`.
+fn value_beside_a_name(line: &str) -> bool {
+    static COMPARED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"===|!==|==|!=|=~|<=>|\s(?:eq|ne|=)\s").expect("a valid pattern")
+    });
+    static LISTED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[(\[]([^()\[\]]*)[)\]]\s*=([^=~>][^;]*)").expect("a valid pattern")
+    });
+    static CALLED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"\b(?:define|hash_equals|strn?(?:case)?cmp|password_verify|compare_digest|timingSafeEqual)\s*\(([^;\n]*)",
+        )
+        .expect("a valid pattern")
+    });
+    static COMPLETED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"([A-Za-z_][A-Za-z0-9_.-]*)\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_])[A-Za-z0-9_.${}-]*=([^\s"'&;=][^\s"'&;]*)"#,
+        )
+        .expect("a valid pattern")
+    });
+    let text = literal_part(line).replace('\\', "");
+    COMPARED.find_iter(&text).any(|operator| {
+        let (left, right) = (
+            compared_before(&text[..operator.start()]),
+            compared_after(&text[operator.end()..]),
+        );
+        (holds_secret_name(left) && compared_value(right))
+            || (holds_secret_name(right) && compared_value(left))
+    }) || LISTED
+        .captures_iter(&text)
+        .any(|found| holds_secret_name(&found[1]) && holds_quoted_value(&found[2]))
+        || CALLED
+            .captures_iter(&text)
+            .any(|found| holds_secret_name(&found[1]) && holds_quoted_value(&found[1]))
+        || COMPLETED.captures_iter(&text).any(|found| {
+            secret_name(&found[1])
+                && literal_value(&mark_references(&without_shell_variables(&found[2])), true)
+        })
+}
+
+/// The operand that ends `before` an operator: a quoted text, or the last run
+/// without a blank or a separator.
+fn compared_before(before: &str) -> &str {
+    let before = before.trim_end();
+    if let Some(quote) = before.chars().next_back().filter(|c| "\"'".contains(*c)) {
+        let inside = &before[..before.len() - 1];
+        return inside.rfind(quote).map_or(before, |start| &before[start..]);
+    }
+    // Stops at the previous operator, so a chain of them is walked once.
+    before
+        .rsplit(|c: char| c.is_whitespace() || "(;,&|!=".contains(c))
+        .next()
+        .unwrap_or(before)
+}
+
+/// The operand that starts `after` an operator.
+fn compared_after(after: &str) -> &str {
+    let after = after.trim_start();
+    if let Some(quote) = after.chars().next().filter(|c| "\"'".contains(*c)) {
+        return after[1..]
+            .find(quote)
+            .map_or(after, |end| &after[..end + 2]);
+    }
+    // A perl `q(…)` keeps its bracket.
+    let q = after.starts_with("q(") || after.starts_with("qq(");
+    let end = after.find(|c: char| c.is_whitespace() || ";,&|)=".contains(c) || (!q && c == '('));
+    match end {
+        // A call's name is no value.
+        Some(end) if after[end..].starts_with('(') => "",
+        Some(end) => &after[..end],
+        None => after,
+    }
+}
+
+/// A quoted value, or a bare shell word shaped like one: letters and digits.
+fn compared_value(operand: &str) -> bool {
+    holds_quoted_value(operand)
+        || (!operand.starts_with(['"', '\'', '$'])
+            && operand.len() >= 6
+            && !holds_secret_name(operand)
+            && operand.chars().any(|c| c.is_ascii_digit())
+            && operand.chars().any(|c| c.is_ascii_alphabetic()))
+}
+
 /// `-HX-Api-Key: abc`, `-H"Cookie: sid=abc"`: a header attached to `-H`.
 fn attached_header(word: &str) -> Option<&str> {
     word.strip_prefix("-H")
@@ -3629,6 +3751,12 @@ impl Scope<'_> {
                 || secret_flag_after(arg, programs.clone(), true)
                 || self.keyed_json_secret(arg)
                 || (whole && assigned_suspicious(arg, &shape))
+                // `--script=$password=…`: the option's value is itself read.
+                || (!whole
+                    && value.is_some_and(|value| {
+                        assigned_suspicious(value, &literal_part(&without_shell_variables(value)))
+                    }))
+                || value_beside_a_name(arg)
             {
                 self.mask(arg, join(prefix, &index.to_string()));
             }
@@ -3660,6 +3788,7 @@ impl Scope<'_> {
             || suspicious(&first)
             || self.keyed_json_secret(value)
             || assigned_suspicious(value, &first)
+            || value_beside_a_name(value)
         {
             self.mask(value, field.to_owned());
         }
