@@ -38,9 +38,9 @@ pub mod api {
     pub mod trust;
 }
 pub mod core {
+    pub use kronn_artifacts::core::default_todo;
     pub use kronn_plugins::core::*; // kronn-l2's core and the plugin modules
     pub mod bridge_admit;
-    pub mod default_todo;
     pub mod document_optimization;
     pub mod template_manifest;
 }

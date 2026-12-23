@@ -199,12 +199,14 @@ and kronn-l2's `api::workflows`, `api::live_pages`, `api::quick_execs`,
 kronn-plugins uses them. `kronn-l3` re-exports them in `api` and `db`. Its
 manifest is `backend/crates/artifacts/Cargo.toml`.
 
-The board Kronn installs by default (`core::default_todo`) stays in kronn-l3
-with the tests of `workflows::runner` and `workflows::readiness` that install
-it. Installing it stores the Page's actions through the `PageActionIngest`
-hook, which kronn-l3's `db::message_ingest` provides: in the test binary of a
-lower crate that hook is absent, and those tests fail. To keep kronn-l3 under
-the limit, four of its uptests moved up to the server crate, whose test binary
+The board Kronn installs by default (`core::default_todo`) followed from
+kronn-l3 in 0.15.5 (KT-1926): it only uses workflows, Artifacts and their
+import. The tests of `workflows::runner` and `workflows::readiness` that
+install it, and its test of the recorded page actions, stay in kronn-l3.
+Installing it stores the Page's actions through the `PageActionIngest` hook,
+which kronn-l3's `db::message_ingest` provides: in the test binary of a lower
+crate that hook is absent, and those tests fail. To keep kronn-l3 under the
+limit, four of its uptests moved up to the server crate, whose test binary
 links the same hooks: `uptests::core__anti_halluc__tests`,
 `uptests::core__api_access__tests`, `uptests::core__adr__tests` and
 `uptests::core__td_index__tests`. They reach kronn-l3's `api::audit` and
