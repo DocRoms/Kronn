@@ -14,9 +14,10 @@ path = "../../src/layer0.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["kronn-runtime/test-support", "kronn-config/test-support", "kronn-store/test-support", "kronn-secrets/test-support", "kronn-repository/test-support", "kronn-models/test-support", "kronn-host/test-support", "dep:tempfile", "dep:http-body-util"]
+test-support = ["kronn-conversation-store/test-support", "kronn-runtime/test-support", "kronn-config/test-support", "kronn-store/test-support", "kronn-secrets/test-support", "kronn-repository/test-support", "kronn-models/test-support", "kronn-host/test-support", "dep:tempfile", "dep:http-body-util"]
 
 [dependencies]
+kronn-conversation-store = { path = "../conversation-store", default-features = false }
 kronn-runtime = { path = "../runtime", default-features = false }
 kronn-config = { path = "../config", default-features = false }
 kronn-store = { path = "../store", default-features = false }
@@ -83,6 +84,7 @@ apple-native-keyring-store = { workspace = true }
 errno = { workspace = true }
 
 [dev-dependencies]
+kronn-conversation-store = { path = "../conversation-store", default-features = false, features = ["test-support"] }
 kronn-runtime = { path = "../runtime", default-features = false, features = ["test-support"] }
 kronn-config = { path = "../config", default-features = false, features = ["test-support"] }
 kronn-store = { path = "../store", default-features = false, features = ["test-support"] }

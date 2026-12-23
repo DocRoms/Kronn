@@ -1,0 +1,42 @@
+[package]
+name = "kronn-conversation-store"
+description = "Kronn backend, discussion and planning storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_conversation_store"
+path = "../../src/conversation_store.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+test-support = ["kronn-host/test-support", "kronn-models/test-support", "kronn-secrets/test-support", "kronn-store/test-support", "kronn-runtime/test-support"]
+
+[dependencies]
+kronn-host = { path = "../host", default-features = false }
+kronn-models = { path = "../models", default-features = false }
+kronn-secrets = { path = "../secrets", default-features = false }
+kronn-store = { path = "../store", default-features = false }
+kronn-runtime = { path = "../runtime", default-features = false }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+inventory = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+kronn-host = { path = "../host", default-features = false, features = ["test-support"] }
+kronn-models = { path = "../models", default-features = false, features = ["test-support"] }
+kronn-secrets = { path = "../secrets", default-features = false, features = ["test-support"] }
+kronn-store = { path = "../store", default-features = false, features = ["test-support"] }
+kronn-runtime = { path = "../runtime", default-features = false, features = ["test-support"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
