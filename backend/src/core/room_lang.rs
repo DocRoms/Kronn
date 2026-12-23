@@ -395,17 +395,11 @@ mod tests {
                 .iter()
                 .any(|word| text.contains(word))
         };
-        // Known and not room notices: a prompt written for an agent, and an audit
-        // helper that picks its language by hand. Nothing else is exempt.
-        const EXEMPT: [&str; 2] = ["api/agent_jobs.rs", "api/audit/helpers.rs"];
         let mut problems = Vec::new();
         for file in &files {
             let source = shipped(&std::fs::read_to_string(file).unwrap());
             let text = source.as_bytes();
             let name = file.strip_prefix(&root).unwrap().display().to_string();
-            if EXEMPT.contains(&name.as_str()) {
-                continue;
-            }
             let picks: Vec<(usize, usize)> = source
                 .match_indices(".pick(")
                 .map(|(at, _)| (at, paren_end(text, at + ".pick".len())))

@@ -10612,7 +10612,14 @@ pub fn environment_cause(
 
 /// KT-2295 — why Docker stays closed to a validation a trust level reached,
 /// and where the human reopens it. No elevation card: the setting is the way.
-pub const DOCKER_HELD_FIX: &str = "Docker reste fermé à cette validation : un niveau de confiance l'a lancée, et le réglage « Docker pour les validations d'un niveau de confiance » de ce projet est désactivé. Il l'est par défaut, car un démon de conteneurs tourne hors du bac à sable et peut monter le dossier de données de Kronn (clés, base) dans un conteneur. Si ces validations ont besoin de Docker, activez-le dans Projets → ce projet → Vue d'ensemble → « Accès des validations d'intégration », puis reprenez l'intégration.";
+pub fn docker_held_fix(lang: RoomLang) -> &'static str {
+    lang.pick(
+        "Docker reste fermé à cette validation : un niveau de confiance l'a lancée, et le réglage « Docker pour les validations d'un niveau de confiance » de ce projet est désactivé. Il l'est par défaut, car un démon de conteneurs tourne hors du bac à sable et peut monter le dossier de données de Kronn (clés, base) dans un conteneur. Si ces validations ont besoin de Docker, activez-le dans Projets → ce projet → Vue d'ensemble → « Accès des validations d'intégration », puis reprenez l'intégration.",
+        "Docker is disabled for this validation because it was started under a trust level. The project setting “Docker for the validations a trust level runs” is off by default. The container daemon runs outside the sandbox and can mount Kronn’s data directory, including its keys and database. If these validations require Docker, enable it under Projects → this project → Overview → “Integration validation access”, then resume integration.",
+        "Esta validación se inició con un nivel de confianza. La opción «Docker para las validaciones de un nivel de confianza» está desactivada por defecto. El servicio de contenedores se ejecuta fuera del entorno aislado y puede montar el directorio de datos de Kronn, incluidas las claves y la base de datos. Si estas validaciones necesitan Docker, actívalo en Proyectos → este proyecto → Vista general → «Acceso de las validaciones de integración» y reanuda la integración.",
+        "本次验证由信任级别启动，项目设置“信任级别运行的验证可使用 Docker”默认关闭。容器守护进程在沙箱外运行，可以挂载 Kronn 的数据目录，其中包含密钥和数据库。如果这些验证需要 Docker，请在“项目 → 当前项目 → 概览 → 集成验证的访问权限”中启用该选项，然后继续集成。",
+    )
+}
 
 /// [`environment_cause`], knowing whether Docker was held from a level's reach
 /// (KT-2295): its refusal then names the project's setting, whatever the
@@ -10628,10 +10635,15 @@ pub fn environment_cause_held(
     let output = failure.output.to_ascii_lowercase();
     if failure.exit_code.is_none() && output.trim_start().starts_with("refused:") {
         return Some(EnvironmentCause {
-            fix: format!(
-                "Kronn n'a pas pu lancer la validation : {}. Corrigez ce point sur cette machine, puis reprenez l'intégration.",
-                first_line(&failure.output)
-            ),
+            fix: {
+                let detail = first_line(&failure.output);
+                lang.pick(
+                    format!("Kronn n'a pas pu lancer la validation : {detail}. Corrigez ce point sur cette machine, puis reprenez l'intégration."),
+                    format!("Kronn could not start validation. {detail}. Fix this on the host, then resume integration."),
+                    format!("Kronn no pudo iniciar la validación. {detail}. Corrige el problema en este equipo y reanuda la integración."),
+                    format!("Kronn 无法启动验证。{detail}。请在此设备上解决问题，然后继续集成。"),
+                )
+            },
             docker_elevation: false,
         });
     }
@@ -10662,14 +10674,14 @@ pub fn environment_cause_held(
                 });
             }
         }
-        return lane_environment_cause(failure.exit_code, &tail, test_failed);
+        return lane_environment_cause(failure.exit_code, &tail, test_failed, lang);
     };
     if test_failed {
         return None;
     }
     if docker_held {
         return Some(EnvironmentCause {
-            fix: DOCKER_HELD_FIX.to_string(),
+            fix: docker_held_fix(lang).to_string(),
             docker_elevation: false,
         });
     }
@@ -10677,24 +10689,42 @@ pub fn environment_cause_held(
         refusal.contains("permission denied") || refusal.contains("operation not permitted");
     Some(match (access, socket) {
         (ValidationsAccess::Sandbox, _) if denied => EnvironmentCause {
-            fix: "Le bac à sable des validations garde Docker fermé pour ce projet. Autorisez Docker sur la carte d'élévation (pour cette discussion ou pour le projet) : l'intégration reprend seule.".to_string(),
+            fix: lang.pick(
+                "Le bac à sable des validations garde Docker fermé pour ce projet. Autorisez Docker sur la carte d'élévation (pour cette discussion ou pour le projet) : l'intégration reprend seule.",
+                "The validation sandbox blocks Docker for this project. Allow Docker for this discussion or project on the access request card. Integration will resume automatically.",
+                "El entorno aislado de validación bloquea Docker para este proyecto. Autoriza Docker para esta conversación o proyecto en la tarjeta de permisos. La integración se reanudará automáticamente.",
+                "此项目的验证沙箱禁止使用 Docker。请在权限申请卡中为此讨论或项目授权使用 Docker，集成将自动恢复。",
+            ).to_string(),
             docker_elevation: true,
         },
         (ValidationsAccess::Docker, Some(Ok(socket))) if denied => EnvironmentCause {
-            fix: format!(
-                "Docker est ouvert aux validations, mais le socket {} a refusé la connexion. Vérifiez qu'il appartient à votre utilisateur (redémarrez Docker au besoin), puis reprenez l'intégration.",
-                socket.display()
-            ),
+            fix: {
+                let socket = socket.display();
+                lang.pick(
+                    format!("Docker est ouvert aux validations, mais le socket {socket} a refusé la connexion. Vérifiez qu'il appartient à votre utilisateur (redémarrez Docker au besoin), puis reprenez l'intégration."),
+                    format!("Validations can use Docker, but the socket {socket} refused the connection. Check that your user owns the socket, restart Docker if needed, then resume integration."),
+                    format!("Las validaciones pueden usar Docker, pero el socket {socket} rechazó la conexión. Comprueba que pertenece a tu usuario, reinicia Docker si es necesario y reanuda la integración."),
+                    format!("验证可以使用 Docker，但套接字 {socket} 拒绝了连接。请确认该套接字归当前用户所有，必要时重启 Docker，然后继续集成。"),
+                )
+            },
             docker_elevation: false,
         },
         (ValidationsAccess::Docker, Some(Err(reason))) => EnvironmentCause {
-            fix: format!(
-                "Docker est ouvert aux validations, mais aucun socket n'est utilisable : {reason}. Démarrez Docker, puis reprenez l'intégration."
+            fix: lang.pick(
+                format!("Docker est ouvert aux validations, mais aucun socket n'est utilisable : {reason}. Démarrez Docker, puis reprenez l'intégration."),
+                format!("Validations can use Docker, but no socket is available. {reason}. Start Docker, then resume integration."),
+                format!("Las validaciones pueden usar Docker, pero no hay ningún socket disponible. {reason}. Inicia Docker y reanuda la integración."),
+                format!("验证可以使用 Docker，但没有可用的套接字。{reason}。请启动 Docker，然后继续集成。"),
             ),
             docker_elevation: false,
         },
         _ => EnvironmentCause {
-            fix: "Docker ne répond pas. Démarrez-le (OrbStack, Docker Desktop ou Colima), vérifiez `docker info`, puis reprenez l'intégration.".to_string(),
+            fix: lang.pick(
+                "Docker ne répond pas. Démarrez-le (OrbStack, Docker Desktop ou Colima), vérifiez `docker info`, puis reprenez l'intégration.",
+                "Docker is not responding. Start it with OrbStack, Docker Desktop or Colima, check `docker info`, then resume integration.",
+                "Docker no responde. Inícialo con OrbStack, Docker Desktop o Colima, comprueba `docker info` y reanuda la integración.",
+                "Docker 未响应。请通过 OrbStack、Docker Desktop 或 Colima 启动 Docker，检查 `docker info`，然后继续集成。",
+            ).to_string(),
             docker_elevation: false,
         },
     })
@@ -10997,6 +11027,7 @@ fn lane_environment_cause(
     exit_code: Option<i32>,
     tail: &[&str],
     test_failed: bool,
+    lang: RoomLang,
 ) -> Option<EnvironmentCause> {
     if test_failed {
         return None;
@@ -11015,19 +11046,44 @@ fn lane_environment_cause(
         .iter()
         .any(|line| line.contains("failed to open:") && line.contains(".cargo-build-lock"));
     let fix = if cargo_target_refusal {
-        "Cargo a voulu écrire son dossier de build hors des racines d'écriture de la lane. Retirez `--target-dir` (ou `CARGO_TARGET_DIR=`) : la validation compile déjà dans le dossier de build de la lane, puis reprenez l'intégration."
+        lang.pick(
+            "Cargo a voulu écrire son dossier de build hors des racines d'écriture de la lane. Retirez `--target-dir` (ou `CARGO_TARGET_DIR=`) : la validation compile déjà dans le dossier de build de la lane, puis reprenez l'intégration.",
+            "Cargo tried to write outside the build directories allowed for this worker. Remove `--target-dir` or `CARGO_TARGET_DIR=` and resume integration. Validation already uses the worker’s build directory.",
+            "Cargo intentó escribir fuera de los directorios permitidos para el agente. Quita `--target-dir` o `CARGO_TARGET_DIR=` y reanuda la integración. La validación ya usa el directorio de compilación del agente.",
+            "Cargo 尝试写入工作进程允许范围之外的目录。验证已使用该进程的构建目录。请移除 `--target-dir` 或 `CARGO_TARGET_DIR=`，然后继续集成。",
+        )
     } else if missing_tool {
-        "La commande de la validation (code 127) n'existe pas sur cette machine ou dans le PATH de la lane : installez l'outil (ou donnez-le à la lane), puis reprenez l'intégration."
+        lang.pick(
+            "La commande de la validation (code 127) n'existe pas sur cette machine ou dans le PATH de la lane : installez l'outil (ou donnez-le à la lane), puis reprenez l'intégration.",
+            "The validation command was not found on this machine or in the worker’s PATH (exit code 127). Install the tool or make it available to the worker, then resume integration.",
+            "No se encontró el comando de validación en este equipo ni en el PATH del agente (código 127). Instala la herramienta o ponla a disposición del agente y reanuda la integración.",
+            "此设备或工作进程的 PATH 中找不到验证命令（退出码 127）。请安装该工具或将其加入工作进程的 PATH，然后继续集成。",
+        )
     } else if any(SANDBOX_REFUSALS) {
-        "Le bac à sable de la lane a refusé une opération (écriture hors de ses racines, par exemple). Ce n'est pas une erreur du code livré : ouvrez ce chemin au profil du projet ou lancez la validation sur l'hôte, puis reprenez l'intégration."
+        lang.pick(
+            "Le bac à sable de la lane a refusé une opération (écriture hors de ses racines, par exemple). Ce n'est pas une erreur du code livré : ouvrez ce chemin au profil du projet ou lancez la validation sur l'hôte, puis reprenez l'intégration.",
+            "The worker sandbox blocked an operation, such as a write outside its allowed directories. Allow the path in the project profile or run validation on the host, then resume integration.",
+            "El entorno aislado del agente bloqueó una operación, como escribir fuera de los directorios permitidos. Autoriza la ruta en el perfil del proyecto o ejecuta la validación en el equipo anfitrión y reanuda la integración.",
+            "工作进程的沙箱阻止了一项操作，例如写入允许目录以外的位置。请在项目配置中允许该路径，或在主机上运行验证，然后继续集成。",
+        )
     } else if any(OFFLINE_MARKERS) {
-        "La validation a besoin du réseau, que la lane n'a pas (dépendances à récupérer, hôte à résoudre). Mettez les dépendances en cache ou dans le dépôt, ou lancez la validation sur l'hôte, puis reprenez l'intégration."
+        lang.pick(
+            "La validation a besoin du réseau, que la lane n'a pas (dépendances à récupérer, hôte à résoudre). Mettez les dépendances en cache ou dans le dépôt, ou lancez la validation sur l'hôte, puis reprenez l'intégration.",
+            "Validation needs network access to fetch dependencies or resolve a host. Cache the dependencies, include them in the repository or run validation on the host, then resume integration.",
+            "La validación necesita acceso a la red para descargar dependencias o resolver un nombre de host. Guarda las dependencias en caché o en el repositorio, o ejecuta la validación en el equipo anfitrión y reanuda la integración.",
+            "验证需要网络连接才能获取依赖项或解析主机名。请缓存依赖项、将其放入仓库，或在主机上运行验证，然后继续集成。",
+        )
     } else if any(COMPOSE_MARKERS)
         || tail
             .iter()
             .any(|line| line.contains("service \"") && line.contains("is not running"))
     {
-        "La validation exécute une commande dans un service compose qui n'est pas démarré. Démarrez la pile compose du projet, puis reprenez l'intégration."
+        lang.pick(
+            "La validation exécute une commande dans un service compose qui n'est pas démarré. Démarrez la pile compose du projet, puis reprenez l'intégration.",
+            "Validation needs a service that is not running. Start the project’s `docker compose` services, then resume integration.",
+            "La validación necesita un servicio que no está en marcha. Inicia los servicios de `docker compose` del proyecto y reanuda la integración.",
+            "验证所需的服务尚未运行。请启动项目的 `docker compose` 服务，然后继续集成。",
+        )
     } else {
         return None;
     };

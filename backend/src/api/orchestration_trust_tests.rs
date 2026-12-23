@@ -476,7 +476,7 @@ async fn with_the_setting_off_a_level_never_opens_docker_and_the_refusal_names_i
             let cause = held
                 .environment_cause(&docker_refused(output))
                 .expect("held for a human");
-            assert_eq!(cause.fix, DOCKER_HELD_FIX);
+            assert_eq!(cause.fix, docker_held_fix(held.lang));
             assert!(
                 !cause.docker_elevation,
                 "the setting is the way, not a card"
@@ -488,8 +488,9 @@ async fn with_the_setting_off_a_level_never_opens_docker_and_the_refusal_names_i
         ));
         assert!(held.environment_cause(&red).is_none());
     }
-    assert!(DOCKER_HELD_FIX.contains("« Docker pour les validations d'un niveau de confiance »"));
-    assert!(DOCKER_HELD_FIX.contains("« Accès des validations d'intégration »"));
+    assert!(docker_held_fix(RoomLang::Fr)
+        .contains("« Docker pour les validations d'un niveau de confiance »"));
+    assert!(docker_held_fix(RoomLang::Fr).contains("« Accès des validations d'intégration »"));
 
     // Standard opens nothing either: the KT-1433 card, as before.
     let standard = reach_of_run(ValidationsAccess::Sandbox, false, TrustLevel::Standard).await;
@@ -497,10 +498,10 @@ async fn with_the_setting_off_a_level_never_opens_docker_and_the_refusal_names_i
         .environment_cause(&docker_refused(SEATBELT_REFUSAL))
         .unwrap();
     assert!(cause.docker_elevation);
-    assert_ne!(cause.fix, DOCKER_HELD_FIX);
+    assert_ne!(cause.fix, docker_held_fix(standard.lang));
     // Podman's refusal names the setting only when Docker was held.
     let podman = standard.environment_cause(&docker_refused(PODMAN_REFUSAL));
-    assert!(podman.is_none_or(|cause| cause.fix != DOCKER_HELD_FIX));
+    assert!(podman.is_none_or(|cause| cause.fix != docker_held_fix(standard.lang)));
 }
 
 /// KT-2295 review — Docker is held only where something closed it. The lane
@@ -527,14 +528,14 @@ fn docker_is_held_only_where_a_sandbox_closed_it() {
                 let cause = trusted
                     .environment_cause(&docker_refused(output))
                     .expect("held for a human");
-                assert_eq!(cause.fix, DOCKER_HELD_FIX);
+                assert_eq!(cause.fix, docker_held_fix(trusted.lang));
             }
             assert_eq!(full.launch(), ValidationReachLaunch::TrustHostWithDocker);
             for reach in [&full, &bare] {
                 assert!(!reach.docker_held);
                 for output in [SEATBELT_REFUSAL, BWRAP_REFUSAL] {
                     let cause = reach.environment_cause(&docker_refused(output));
-                    assert!(cause.is_none_or(|cause| cause.fix != DOCKER_HELD_FIX));
+                    assert!(cause.is_none_or(|cause| cause.fix != docker_held_fix(reach.lang)));
                 }
             }
         },
@@ -564,7 +565,7 @@ async fn the_setting_or_a_human_s_docker_reopens_it_to_a_level_s_validations() {
     assert_eq!(human.launch(), ValidationReachLaunch::TrustHostWithDocker);
     for reopened in [&trusted, &full, &human] {
         let cause = reopened.environment_cause(&docker_refused(SEATBELT_REFUSAL));
-        assert!(cause.is_none_or(|cause| cause.fix != DOCKER_HELD_FIX));
+        assert!(cause.is_none_or(|cause| cause.fix != docker_held_fix(reopened.lang)));
     }
 }
 

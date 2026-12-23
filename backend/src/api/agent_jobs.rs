@@ -14,6 +14,7 @@ use chrono::{Duration, Utc};
 use uuid::Uuid;
 
 use crate::core::quick_exec::{self, QuickExecSpec, QuickExecStatus, Summariser};
+use crate::core::room_lang::RoomLang;
 use crate::models::{
     AgentResumeFailureKind, AgentResumeJobKind, AgentResumeJobStatus, AgentResumeJobView,
     AgentType, ApiErrorCode, ApiResponse, DiscussionMessage, MessageRole, MessageTarget,
@@ -329,18 +330,55 @@ async fn enqueue_wake(
 }
 
 fn completion_message(
+    lang: RoomLang,
     job: &crate::db::agent_jobs::AgentResumeJobRecord,
     result: Option<&quick_exec::QuickExecResult>,
 ) -> DiscussionMessage {
-    let result_block = result.map_or_else(
-        || "Réveil programmé arrivé à échéance.".to_string(),
-        |result| {
-            format!(
-                "Commande terminée avec le statut `{:?}` (exit {:?}, {} ms).\n\nRésumé borné :\n{}",
-                result.status, result.exit_code, result.duration_ms, result.summary
-            )
-        },
+    let title = lang.pick(
+        "Reprise durable Kronn",
+        "Durable resume in Kronn",
+        "Reanudación persistente de Kronn",
+        "Kronn 持久任务恢复",
     );
+    let job_label = lang.pick("Tâche", "Job", "Tarea", "任务");
+    let reason = lang.pick("Raison", "Reason", "Motivo", "原因");
+    let guidance = lang.pick(
+        "Relisez l’état enregistré avant d’agir. Ne rejouez pas le travail déjà terminé.",
+        "Check the saved state before acting. Do not repeat completed work.",
+        "Consulta el estado guardado antes de actuar. No repitas el trabajo ya terminado.",
+        "操作前请查看已保存的状态。请勿重复已完成的工作。",
+    );
+    let result_block = match result {
+        None => lang
+            .pick(
+                "Réveil programmé arrivé à échéance.",
+                "Scheduled wake is due.",
+                "Ha llegado la hora del aviso programado.",
+                "定时唤醒时间已到。",
+            )
+            .to_string(),
+        Some(result) => {
+            let status = lang.pick(
+                "État de la commande",
+                "Command status",
+                "Estado del comando",
+                "命令状态",
+            );
+            let exit = lang.pick("code de sortie", "exit code", "código de salida", "退出码");
+            let summary = lang.pick("Résumé", "Summary", "Resumen", "摘要");
+            let code = result.exit_code.map_or_else(
+                || {
+                    lang.pick("inconnu", "unknown", "desconocido", "未知")
+                        .to_string()
+                },
+                |code| code.to_string(),
+            );
+            format!(
+                "{status} `{:?}` ({exit} {code}, {} ms).\n\n**{summary}**\n{}",
+                result.status, result.duration_ms, result.summary
+            )
+        }
+    };
     DiscussionMessage {
         recovered_partial: false,
         session_tokens_at_message: None,
@@ -354,7 +392,7 @@ fn completion_message(
         role: MessageRole::User,
         channel: crate::models::MessageChannel::Main,
         content: format!(
-            "**Reprise durable Kronn**\n\nJob : `{}`\nRaison : {}\n{}\n\nRelisez l’état durable lié avant d’agir ; ne rejouez pas le travail déjà terminé.",
+            "**{title}**\n\n{job_label} `{}`\n{reason} {}\n{}\n\n{guidance}",
             job.view.id, job.view.reason, result_block
         ),
         agent_type: None,
@@ -363,7 +401,15 @@ fn completion_message(
         auth_mode: None,
         model_tier: None,
         cost_usd: None,
-        author_pseudo: Some("⏱ Kronn · reprise durable".into()),
+        author_pseudo: Some(
+            lang.pick(
+                "⏱ Kronn · reprise durable",
+                "⏱ Kronn · durable resume",
+                "⏱ Kronn · reanudación persistente",
+                "⏱ Kronn · 持久任务恢复",
+            )
+            .into(),
+        ),
         author_avatar_email: None,
         source_msg_id: None,
         duration_ms: None,
@@ -393,7 +439,8 @@ pub(crate) fn settle_and_dispatch(
         transaction.commit()?;
         return Ok(None);
     }
-    let message = completion_message(&current, result);
+    let lang = crate::db::discussions::room_lang(&transaction, &current.view.discussion_id);
+    let message = completion_message(lang, &current, result);
     let target = MessageTarget::agent(current.view.target_agent.clone());
     let dispatch_id = Uuid::new_v4().to_string();
     let dispatch_dedupe = format!("agent-resume-completion:{}", current.view.id);
@@ -879,6 +926,102 @@ mod tests {
             )
             .unwrap();
         assert_eq!((messages, dispatches), (1, 1));
+    }
+
+    #[test]
+    fn resume_notices_use_the_language_at_settlement_for_timers_and_commands() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&db).unwrap();
+        let now = Utc::now().to_rfc3339();
+        db.execute(
+            "INSERT INTO discussions (id,title,agent,language,created_at,updated_at)
+             VALUES ('room','Resume','Ollama','en',?1,?1)",
+            [&now],
+        )
+        .unwrap();
+        let command = quick_exec::QuickExecResult {
+            status: QuickExecStatus::Passed,
+            exit_code: Some(0),
+            summary: "exec-output".into(),
+            failed_tests: vec![],
+            diagnostics: vec![],
+            artifact: None,
+            duration_ms: 157,
+            stdout_bytes: 11,
+            stderr_bytes: 0,
+            findings_complete: true,
+            build: None,
+        };
+        let spec = QuickExecSpec {
+            binary: "git".into(),
+            argv: vec![],
+            cwd: std::env::temp_dir(),
+            timeout_secs: Some(1),
+            stdin: None,
+            summariser: Summariser::for_command::<String>("git", &[]),
+        };
+        for (code, title, timer, summary) in [
+            ("fr", "Reprise durable", "Réveil", "Résumé"),
+            ("es-MX", "Reanudación", "programado", "Resumen"),
+            ("zh_CN", "恢复", "定时", "摘要"),
+            ("en", "Durable resume", "Scheduled", "Summary"),
+            ("de", "Durable resume", "Scheduled", "Summary"),
+        ] {
+            for result in [None, Some(&command)] {
+                let id = format!("{code}-{}", result.is_some());
+                crate::db::agent_jobs::create(
+                    &db,
+                    crate::db::agent_jobs::NewAgentResumeJob {
+                        id: &id,
+                        discussion_id: "room",
+                        target_agent: &AgentType::Ollama,
+                        source_dispatch_job_id: None,
+                        task_execution_id: None,
+                        quick_exec_id: None,
+                        kind: if result.is_some() {
+                            AgentResumeJobKind::Command
+                        } else {
+                            AgentResumeJobKind::Wake
+                        },
+                        dedupe_key: &id,
+                        reason: "external-state",
+                        command_spec: result.map(|_| &spec),
+                        scheduled_at: Utc::now(),
+                        chain_depth: 0,
+                        wake_budget: 3,
+                    },
+                )
+                .unwrap();
+                let job = crate::db::agent_jobs::claim(&db, &id).unwrap().unwrap();
+                db.execute("UPDATE discussions SET language=?1 WHERE id='room'", [code])
+                    .unwrap();
+                settle_and_dispatch(&db, &job, result).unwrap().unwrap();
+                let (body, author): (String, String) = db
+                    .query_row(
+                        "SELECT content, author_pseudo FROM messages WHERE id=?1",
+                        [format!("agent-resume-result:{id}")],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .unwrap();
+                for part in [
+                    title,
+                    &id,
+                    "external-state",
+                    if result.is_some() { summary } else { timer },
+                ] {
+                    assert!(body.contains(part), "{code}: {body}");
+                }
+                assert!(
+                    author.to_lowercase().contains(&title.to_lowercase()),
+                    "{author}"
+                );
+                if result.is_some() {
+                    for part in ["Passed", "157", "exec-output"] {
+                        assert!(body.contains(part), "{body}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

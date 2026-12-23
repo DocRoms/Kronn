@@ -45,7 +45,7 @@ itself is stopped.
   validation a level ran that needed Docker is held with a message naming the
   setting, and no elevation card is posted.
   [src: file: backend/src/api/orchestration.rs:10396#of_run]
-  [src: file: backend/src/api/orchestration.rs:10613-10615#DOCKER_HELD_FIX]
+  [src: file: backend/src/api/orchestration.rs:10613-10622#docker_held_fix]
 - The reach changes the sandbox, never where a validation builds (KT-2024):
   at every reach the command gets the environment of its lane (its build and
   data directories, ports and build budget), whatever target directory the

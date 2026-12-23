@@ -731,7 +731,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
     and is held with a message that names the setting and where to turn it on,
     never sent back to the worker
-    [src: file: backend/src/api/orchestration.rs:10613-10615#DOCKER_HELD_FIX]. It is
+    [src: file: backend/src/api/orchestration.rs:10613-10622#docker_held_fix]. It is
     held only where a sandbox closed Docker: the lane's for a Trusted
     validation, which the vault protection does not turn off, and for Full
     access the level's, which it does. With no sandbox on the host, neither

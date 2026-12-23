@@ -7,6 +7,7 @@
 // `pub(crate)` items are also reachable from `api::projects::*` callers
 // (see template.rs/clone.rs/bootstrap.rs).
 
+use crate::core::room_lang::RoomLang;
 use crate::core::scanner;
 use crate::models::*;
 
@@ -18,11 +19,12 @@ use crate::models::*;
 /// STEP 0). This pointer is the minimum reminder for code paths that bypass
 /// the runner chokepoint PREAMBLE and the audit PROMPT_PREAMBLE.
 fn anti_halluc_doc_writer_block(language: &str) -> &'static str {
-    match language {
-        "en" => "**Anti-hallucination** — when editing any `docs/` file, follow the project's `docs/AGENTS.md` § Anti-Hallucination Protocol : cite `[src: file: <path>:<line>]` for every non-trivial assertion ; convert unverifiable claims to `<!-- TODO: ask user -->`. Never invent.\n\n",
-        "es" => "**Anti-alucinación** — al editar cualquier archivo `docs/`, sigue el `docs/AGENTS.md` § Anti-Hallucination Protocol del proyecto : cita `[src: file: <ruta>:<línea>]` en cada afirmación técnica ; convierte lo no verificable en `<!-- TODO: ask user -->`. Nunca inventes.\n\n",
-        _ => "**Anti-hallucination** — quand vous éditez un fichier `docs/`, suivez le `docs/AGENTS.md` § Anti-Hallucination Protocol du projet : citez `[src: file: <chemin>:<ligne>]` pour chaque affirmation technique ; convertissez l'invérifiable en `<!-- TODO: ask user -->`. N'inventez jamais.\n\n",
-    }
+    RoomLang::from_code(language).pick(
+        "**Anti-hallucination** — Quand vous modifiez un fichier de `docs/`, suivez la section Anti-Hallucination Protocol de `docs/AGENTS.md`. Citez `[src: file: <chemin>:<ligne>]` pour chaque affirmation technique. Remplacez toute affirmation invérifiable par `<!-- TODO: ask user -->`. N’inventez jamais.\n\n",
+        "**Anti-hallucination** — When editing a file in `docs/`, follow the Anti-Hallucination Protocol in `docs/AGENTS.md`. Cite `[src: file: <path>:<line>]` for each non-trivial claim. Replace unverifiable claims with `<!-- TODO: ask user -->`. Never invent facts.\n\n",
+        "**Anti-alucinación** — Al editar un archivo de `docs/`, sigue la sección Anti-Hallucination Protocol de `docs/AGENTS.md`. Cita `[src: file: <ruta>:<línea>]` en cada afirmación técnica. Sustituye lo que no puedas verificar por `<!-- TODO: ask user -->`. No inventes datos.\n\n",
+        "**防止幻觉** — 编辑 `docs/` 中的文件时，请遵循 `docs/AGENTS.md` 中的 Anti-Hallucination Protocol。每项技术断言都要注明 `[src: file: <路径>:<行号>]`。请将无法核实的内容替换为 `<!-- TODO: ask user -->`。切勿编造事实。\n\n",
+    )
 }
 
 /// Compute audit info (files + TODOs) from the filesystem.
@@ -1265,6 +1267,27 @@ fn build_briefing_legacy_prompt(language: &str) -> String {
 #[cfg(all(test, feature = "full-tests"))]
 mod compute_audit_info_tests {
     use super::*;
+
+    #[test]
+    fn audit_writer_notice_uses_the_room_language_and_keeps_citation_markers() {
+        for (code, fragment) in [
+            ("fr-CA", "vous"),
+            ("en", "editing"),
+            ("ES_mx", "editar"),
+            ("zh-CN", "编辑"),
+            ("de", "editing"),
+        ] {
+            let notice = anti_halluc_doc_writer_block(code);
+            for part in [
+                fragment,
+                "docs/AGENTS.md",
+                "[src: file:",
+                "<!-- TODO: ask user -->",
+            ] {
+                assert!(notice.contains(part), "{code}: {notice}");
+            }
+        }
+    }
 
     #[test]
     fn real_todo_markers_counted_template_instructions_ignored() {
