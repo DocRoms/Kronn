@@ -4,12 +4,14 @@
 #[test]
 fn every_trust_write_of_the_router_is_a_trust_confirm_route() {
     // They hand back the seed or the recovery codes; the grant is minted
-    // by its own gate (`api::strong_confirm`).
-    const NOT_TO_AN_AGENT: [&str; 4] = [
+    // by its own gate (`api::strong_confirm`). An agent has no code window to
+    // close (KT-2152).
+    const NOT_TO_AN_AGENT: [&str; 5] = [
         "/api/trust/proof/enroll",
         "/api/trust/proof/confirm",
         "/api/trust/proof/recovery-codes",
         "/api/trust/grants",
+        "/api/trust/code-window",
     ];
     let router = crate::core::test_mode::repository_source("src/lib.rs");
     let mut writes = Vec::new();

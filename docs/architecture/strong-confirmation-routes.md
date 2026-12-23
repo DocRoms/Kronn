@@ -677,6 +677,38 @@ feature adds none of its own to the code):
 An unreadable enrolment record is an error (HTTP 500), never "not enrolled": a
 protected route does not open on a failure.
 
+### A code that stays valid (KT-2152)
+
+Off by default: a code serves one action. The owner may set
+`server.strong_code_valid_secs` (Settings › Security › Authenticator, 900 at
+most, refused with no authenticator). Changing it always takes a new code.
+
+A code typed on the screen for a covered call then also opens a **window**: a
+random token returned with the grant (`code_window`, `Cache-Control: no-store`),
+kept in the memory of the page that asked, never in storage, a cookie or a URL.
+The page sends it as `X-Kronn-Code-Window` on the covered calls only
+(`core::strong_window::covered`, an explicit list):
+
+| Covered | With a window |
+|---|---|
+| The three `reveal` routes | the value shows with no dialog |
+| `POST /api/mcps/bundles/export` | the dialog opens, says how long the code stays valid, and the owner confirms without typing it (`X-Kronn-Code-Window-Confirmed: 1`) |
+| Every other protected route | a new code, always; a route added later too |
+
+The server checks the token at each use: an unmarked request of the screen, from
+a caller that may present a proof, never a bridge token, never the
+`X-Kronn-Agent` marker. It cannot be exchanged for a grant. Each use is
+journalled. The end is fixed when the code is typed and is never extended; the
+button of the countdown, a restart, a lockout, a reset, a new API token, and any change of
+an access level, of the authenticator or of the setting end it at once. The tab
+that makes the change drops its countdown with it; another tab learns it at its
+next covered call, or at the end of its countdown: the server already refuses
+its token.
+
+Two limits, by design. An agent that drives that very tab benefits from the
+window, which the setting says. The server knows the page declared a
+confirmation, not that a person clicked.
+
 ## Where it is enforced
 
 `api::strong_confirm::strong_gate` is a route layer inside the auth layer, so it
@@ -706,7 +738,9 @@ same request is sent again with it (`lib/strongConfirm.ts`: `withStrongConfirm`,
 prompt the dialog reads keeps the words it shows, built before it is stored,
 never the request body, which can hold a passphrase or a key. A refused
 code keeps the dialog open with the reason, worded from its code (wrong or used,
-locked). Closing the dialog rejects the call with `StrongConfirmDeclined`, on
+locked). The refusal also says what a code is worth on that call
+(`StrongCodeWorth`), so the dialog states « valid for … » or « single use » before
+the code is typed. Closing the dialog rejects the call with `StrongConfirmDeclined`, on
 `strongFetch` too, which a screen treats as « nothing done », not as an error. Settings › Security tells an
 owner with no authenticator what it would protect.
 

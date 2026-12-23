@@ -1195,6 +1195,7 @@ pub fn default_config() -> AppConfig {
             lane_seeds_copy_enabled: true,
             lane_seeds_adopt_suggested: false,
             lane_seeds_strong_confirm: true,
+            strong_code_valid_secs: 0,
             p2p_enabled: false,
             frontend_origins: vec![],
             failure_notify_url: None,

@@ -2356,6 +2356,10 @@ impl Default for Entry<'_> {
 }
 
 fn journal(conn: &Connection, entry: Entry<'_>) -> Result<()> {
+    // KT-2152 — a level changed: a code typed before it proves nothing more.
+    if entry.event == "setting" {
+        crate::core::strong_window::close_all();
+    }
     let kept = kept_as(entry.facts.as_ref());
     let origin = entry.origin;
     let workflow_id = match (&origin.workflow_id, &origin.workflow_run_id) {

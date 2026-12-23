@@ -1064,6 +1064,11 @@ pub struct ServerConfig {
     #[serde(default = "default_true")]
     #[ts(skip)]
     pub lane_seeds_strong_confirm: bool,
+    /// KT-2152 — how long a code typed on the screen stays valid for that tab,
+    /// on the calls `core::strong_window` lists. `0`: single use.
+    #[serde(default)]
+    #[ts(skip)]
+    pub strong_code_valid_secs: u32,
     /// KT-1596 — the owner declares that a TLS-terminating reverse proxy
     /// (nginx, Caddy, `tailscale serve`) on THIS machine carries every peer's
     /// traffic. Kronn cannot verify it. It lifts the plain-HTTP refusal of the
@@ -2670,6 +2675,8 @@ pub struct ServerConfigPublic {
     pub lane_seeds_adopt_suggested: bool,
     /// KT-1438 - changing a project's lane seeds asks for the strong confirmation.
     pub lane_seeds_strong_confirm: bool,
+    /// KT-2152 - seconds a confirmation code stays valid for its tab; 0 is single use.
+    pub strong_code_valid_secs: u32,
     /// The zone set in Settings; `None` follows the machine.
     pub timezone: Option<String>,
     /// The zone in effect: `timezone`, else `timezone_detected`.
@@ -2745,6 +2752,9 @@ pub struct UpdateServerConfigRequest {
     /// KT-1438 - `server.lane_seeds_strong_confirm`.
     #[serde(default)]
     pub lane_seeds_strong_confirm: Option<bool>,
+    /// KT-2152 - `server.strong_code_valid_secs`, 900 at most.
+    #[serde(default)]
+    pub strong_code_valid_secs: Option<u32>,
     #[serde(default)]
     pub p2p_enabled: Option<bool>,
     /// Replaces the whole list; every entry must be an exact origin.

@@ -280,7 +280,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   },
   {
     id: 'settings-authenticator', page: 'security', title: 'trust.proof.nav',
-    fields: ['trust.proof.step1', 'trust.proof.adminSecret', 'trust.proof.firstCode', 'trust.proof.actionCode'],
+    fields: ['trust.proof.step1', 'trust.proof.adminSecret', 'trust.proof.firstCode', 'trust.proof.actionCode', 'trust.validity.title'],
   },
   { id: 'settings-trust', page: 'security', title: 'trust.nav', fields: ['trust.section.title', 'trust.audit.title'] },
   {

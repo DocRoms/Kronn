@@ -490,7 +490,10 @@ pub fn confirm_enrolment(
     let seed = seed_of(&record, key)?;
     let Some(step) = totp::verify(&seed, code, now) else {
         return Err(match note_failure(dir, now)? {
-            Some(secs) => ProofError::NowLocked(secs),
+            Some(secs) => {
+                crate::core::strong_window::close_all();
+                ProofError::NowLocked(secs)
+            }
             None => ProofError::Invalid,
         });
     };
@@ -500,6 +503,7 @@ pub fn confirm_enrolment(
     record.last_step = step;
     record.recovery = digests;
     write(dir, &record)?;
+    crate::core::strong_window::close_all();
     Ok(plain)
 }
 
@@ -581,7 +585,10 @@ fn check_inner(
         return Ok(());
     }
     Err(match note_failure(dir, now)? {
-        Some(secs) => ProofError::NowLocked(secs),
+        Some(secs) => {
+            crate::core::strong_window::close_all();
+            ProofError::NowLocked(secs)
+        }
         None => ProofError::Invalid,
     })
 }
@@ -595,6 +602,7 @@ pub fn regenerate_recovery(dir: &Path, key: &[u8; 32]) -> Result<Vec<String>, Pr
     let (digests, plain) = fresh_recovery(key);
     record.recovery = digests;
     write(dir, &record)?;
+    crate::core::strong_window::close_all();
     Ok(plain)
 }
 
@@ -602,6 +610,7 @@ pub fn regenerate_recovery(dir: &Path, key: &[u8; 32]) -> Result<Vec<String>, Pr
 /// enrolment afterwards.
 pub fn disable(dir: &Path) -> Result<(), ProofError> {
     let _guard = exclusive();
+    crate::core::strong_window::close_all();
     match std::fs::remove_file(path(dir)) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

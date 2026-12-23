@@ -6411,3 +6411,272 @@ async fn a_contact_removed_during_chat_confirmation_is_not_found() {
     assert_eq!(result.error_code.as_deref(), Some("contact_not_found"));
     assert_eq!(count().await.unwrap(), before);
 }
+
+impl Req {
+    /// As the Kronn screen sends it.
+    fn screen(mut self) -> Self {
+        self.headers.push(("sec-fetch-site", "same-origin".into()));
+        self
+    }
+
+    fn window(mut self, token: &str) -> Self {
+        self.headers.push(("x-kronn-code-window", token.to_owned()));
+        self
+    }
+
+    fn header(mut self, name: &'static str, value: &str) -> Self {
+        self.headers.push((name, value.to_owned()));
+        self
+    }
+}
+
+const REVEAL: &str = "/api/mcps/configs/c1/reveal";
+const PLUGIN_EXPORT: &str = "/api/mcps/bundles/export";
+
+fn reveal() -> Req {
+    req("POST", REVEAL, Some(json!({})))
+}
+
+fn plugin_export() -> Req {
+    let body = json!({"include_values": true, "passphrase": "mine", "config_ids": ["c1"]});
+    req("POST", PLUGIN_EXPORT, Some(body))
+}
+
+impl Harness {
+    async fn valid_for(&self, secs: u32) {
+        self.state
+            .config
+            .write()
+            .await
+            .server
+            .strong_code_valid_secs = secs;
+    }
+
+    /// What a code typed for `path` answers: a grant, and maybe a window.
+    async fn typed(&self, code: usize, path: &str, screen: bool) -> Value {
+        let body = json!({"method": "POST", "path": path, "code": self.codes[code]});
+        let ask = req("POST", "/api/trust/grants", Some(body));
+        let (status, minted) = self.send(if screen { ask.screen() } else { ask }).await;
+        assert_eq!(status, 200, "{minted}");
+        minted["data"].clone()
+    }
+
+    async fn window(&self, code: usize) -> String {
+        let minted = self.typed(code, REVEAL, true).await;
+        minted["code_window"]["token"].as_str().unwrap().to_owned()
+    }
+
+    async fn asked(&self, request: Req) -> bool {
+        let (status, body) = self.send(request).await;
+        asks(status, &body)
+    }
+}
+
+/// KT-2152: a code still valid shows a value at once; an export still says it
+/// was confirmed; every other protected call takes a new code.
+#[tokio::test]
+async fn a_code_still_valid_covers_the_listed_calls_only() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_code_still_valid_covers_the_listed_calls_only",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let single = harness.typed(0, REVEAL, true).await;
+    assert!(single["code_window"].is_null(), "single use by default");
+    // The refusal says what a code would be worth on that call.
+    let worth = |body: &Value| body["data"].clone();
+    let (_, refused) = harness.send(reveal().screen()).await;
+    assert_eq!(
+        worth(&refused),
+        json!({"valid_for_secs": 0, "covered": "show"})
+    );
+    let (_, refused) = harness.send(plugin_export().screen()).await;
+    assert_eq!(worth(&refused)["covered"], "confirm");
+    let (_, refused) = harness
+        .send(req("POST", "/api/setup/reset", Some(json!({}))))
+        .await;
+    assert!(worth(&refused)["covered"].is_null(), "{refused}");
+
+    harness.valid_for(120).await;
+    let minted = harness.typed(1, REVEAL, true).await;
+    assert_eq!(minted["code_window"]["valid_for_secs"], 120);
+    let token = minted["code_window"]["token"].as_str().unwrap();
+    for _ in 0..2 {
+        assert!(!harness.asked(reveal().screen().window(token)).await);
+    }
+    assert!(harness.asked(plugin_export().screen().window(token)).await);
+    let confirmed = || {
+        plugin_export()
+            .screen()
+            .window(token)
+            .header("x-kronn-code-window-confirmed", "1")
+    };
+    assert!(!harness.asked(confirmed()).await);
+
+    for (method, path, body) in families() {
+        if path.ends_with("/reveal") || path == PLUGIN_EXPORT {
+            continue;
+        }
+        let request = req(method, path, body)
+            .screen()
+            .window(token)
+            .header("x-kronn-code-window-confirmed", "1");
+        assert!(harness.asked(request).await, "{method} {path}");
+    }
+
+    // A code typed for a call that always takes a new one opens nothing.
+    let other = harness.typed(2, "/api/setup/reset", true).await;
+    assert!(other["code_window"].is_null());
+    // The window is no code: it buys no grant.
+    let body = json!({"method": "POST", "path": REVEAL});
+    let mint = req("POST", "/api/trust/grants", Some(body));
+    assert!(harness.asked(mint.screen().window(token)).await);
+
+    let journal = harness
+        .state
+        .db
+        .with_conn(|conn| kronn::db::trust::audit_entries(conn, 100))
+        .await
+        .unwrap();
+    let used = journal
+        .iter()
+        .filter(|line| line.detail.contains("still valid"))
+        .count();
+    assert_eq!(used, 3, "each use is journalled: {journal:?}");
+    assert!(!format!("{journal:?}").contains(token));
+}
+
+/// KT-2152: only the screen that typed the code benefits.
+#[tokio::test]
+async fn an_agent_and_another_tab_are_still_asked_for_a_code() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_agent_and_another_tab_are_still_asked_for_a_code",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    harness.valid_for(120).await;
+    let token = harness.window(0).await;
+
+    assert!(harness.asked(reveal().screen()).await, "another tab");
+    assert!(harness.asked(reveal().screen().window("kcw_guess")).await);
+    assert!(harness.asked(reveal().window(&token)).await, "a script");
+    let marked = reveal().screen().window(&token);
+    assert!(harness.asked(marked.header("x-kronn-agent", "1")).await);
+    let bridge = bridge();
+    let bearer = format!("Bearer {}", bridge.value());
+    for request in [reveal(), plugin_export()] {
+        let sent = request
+            .screen()
+            .window(&token)
+            .header("x-kronn-code-window-confirmed", "1")
+            .header("authorization", &bearer);
+        let (status, body) = harness.send(sent).await;
+        assert!(matches!(status, 401 | 403), "{status} {body}");
+    }
+    let mut stranger = reveal().screen().window(&token);
+    stranger.peer = Some(SocketAddr::from(([192, 0, 2, 7], 40404)));
+    let (status, body) = harness.send(stranger).await;
+    assert!(matches!(status, 401 | 403), "{status} {body}");
+
+    // Neither a script nor a marked agent opens a window with a real code.
+    let script = harness.typed(1, REVEAL, false).await;
+    assert!(script["code_window"].is_null());
+    let body = json!({"method": "POST", "path": REVEAL, "code": harness.codes[2]});
+    let mint = req("POST", "/api/trust/grants", Some(body)).screen();
+    let (_, minted) = harness.send(mint.header("x-kronn-agent", "1")).await;
+    assert!(minted["data"]["code_window"].is_null(), "{minted}");
+    assert!(!harness.asked(reveal().screen().window(&token)).await);
+}
+
+/// KT-2152: the button, a level change, the authenticator and the setting end it.
+#[tokio::test]
+async fn a_code_stops_being_valid_when_something_changes() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_code_stops_being_valid_when_something_changes",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    harness.valid_for(120).await;
+
+    let token = harness.window(0).await;
+    let close = req("DELETE", "/api/trust/code-window", None).screen();
+    assert_eq!(harness.send(close.window(&token)).await.0, 200);
+    assert!(harness.asked(reveal().screen().window(&token)).await);
+
+    let token = harness.window(1).await;
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            use kronn::models::{TrustLevel, TrustScope};
+            kronn::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Trusted, "o")
+        })
+        .await
+        .unwrap();
+    assert!(harness.asked(reveal().screen().window(&token)).await);
+
+    let token = harness.window(2).await;
+    harness.valid_for(0).await;
+    assert!(harness.asked(reveal().screen().window(&token)).await);
+
+    // The setting takes a code, whatever window is open.
+    harness.valid_for(120).await;
+    let token = harness.window(3).await;
+    let set = |secs: u32| {
+        let body = json!({"strong_code_valid_secs": secs});
+        req("POST", "/api/config/server", Some(body)).screen()
+    };
+    let windowed = set(300).window(&token);
+    let confirmed = windowed.header("x-kronn-code-window-confirmed", "1");
+    assert!(harness.asked(confirmed).await);
+    let (_, refused) = harness.send(set(901).code(&harness.codes[4])).await;
+    assert_eq!(refused["success"], false, "{refused}");
+    let (_, saved) = harness.send(set(300).code(&harness.codes[5])).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    assert!(harness.asked(reveal().screen().window(&token)).await);
+
+    // Declaring a proxy hands out a new API token.
+    use kronn::core::strong_window::{epoch, open, remaining};
+    let clock = || chrono::Utc::now().timestamp() as u64;
+    let token = harness.window(6).await;
+    assert!(remaining(&token, 300, clock()) > 0);
+    let proxied = json!({
+        "exposed": false,
+        "tls_terminated_by_proxy": true,
+        "public_origin": "https://kronn.example.com",
+    });
+    let exposure = req("POST", "/api/config/network-exposure", Some(proxied)).screen();
+    let (status, answer) = harness.send(exposure.code(&harness.codes[7])).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer["data"]["issued_auth_token"].is_string(), "{answer}");
+    assert_eq!(remaining(&token, 300, clock()), 0);
+
+    let token = open(300, 0, epoch()).unwrap();
+    kronn::core::trust_proof::disable(harness.data.path()).unwrap();
+    assert_eq!(remaining(&token, 300, 0), 0);
+}
+
+/// Without an authenticator the duration cannot be prepared for a later one.
+#[tokio::test]
+async fn the_duration_is_set_only_with_an_authenticator() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "the_duration_is_set_only_with_an_authenticator",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let set = req(
+        "POST",
+        "/api/config/server",
+        Some(json!({"strong_code_valid_secs": 60})),
+    );
+    let (_, refused) = harness.send(set).await;
+    assert_eq!(refused["error_code"], "not_enrolled", "{refused}");
+}
