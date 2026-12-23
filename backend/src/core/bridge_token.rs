@@ -518,6 +518,12 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
         &[("id", D)],
     ),
     r("GET", "/api/discussions/{id}/wait", Own, &[("id", D)]),
+    r(
+        "POST",
+        "/api/discussions/{id}/turns/settle",
+        Own,
+        &[("id", D)],
+    ),
     r("POST", "/api/discussions/{id}/summarize", Own, &[("id", D)]),
     r("POST", "/api/discussions/{id}/telemetry", Own, &[("id", D)]),
     r(

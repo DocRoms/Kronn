@@ -15779,6 +15779,7 @@ async fn cli_worker_room_append_never_falls_back_to_a_native_worker() {
                 targets: vec![],
                 target_agent: None,
                 reply_to_message_id: None,
+                expects_reply: None,
             }],
         }),
     )

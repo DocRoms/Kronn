@@ -174,6 +174,7 @@ impl KronnToolExecutor {
                 targets: Vec::new(),
                 target_agent: None,
                 reply_to_message_id: None,
+                expects_reply: None,
             }],
             // The session the orchestrator joined for the step: it is what
             // makes the step's agent the author of the message.

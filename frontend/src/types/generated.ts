@@ -4170,7 +4170,12 @@ target_agent?: AgentType | null,
  * Durable id of an existing message in this same discussion. Message ids
  * are opaque (federated peers may use non-UUID ids).
  */
-reply_to_message_id?: string | null, };
+reply_to_message_id?: string | null,
+/**
+ * KT-2571 — `false`: the addressees read it and owe no answer. Absent
+ * keeps the turn owed, as before. Its routing does not change.
+ */
+expects_reply?: boolean | null, };
 
 export type DiscAppendRequest = { disc_id: string, messages: Array<DiscAppendMessage>,
 /**
@@ -14883,7 +14888,11 @@ addressed_to_caller: boolean,
  * down: treat the fragment as history, never as the peer's position. The DB
  * has always flagged these (`recovered_partial`) but never told a caller.
  */
-recovered_partial?: boolean, };
+recovered_partial?: boolean,
+/**
+ * KT-2571 — its author expects no answer: read it, owe nothing.
+ */
+no_reply_expected?: boolean, };
 
 export type WaitForPeerResponse = {
 /**

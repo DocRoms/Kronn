@@ -253,6 +253,10 @@ pub struct DiscAppendMessage {
     /// are opaque (federated peers may use non-UUID ids).
     #[serde(default)]
     pub reply_to_message_id: Option<String>,
+    /// KT-2571 — `false`: the addressees read it and owe no answer. Absent
+    /// keeps the turn owed, as before. Its routing does not change.
+    #[serde(default)]
+    pub expects_reply: Option<bool>,
 }
 
 /// A bridge-held secret, carried without ever being printed.
@@ -950,6 +954,7 @@ pub async fn disc_append(
             }),
         };
         let stamp_job_id = native_turn.as_ref().map(|turn| turn.job_id.clone());
+        let no_reply = incoming.expects_reply == Some(false);
         let did_insert = did_for_loop.clone();
         let msg_clone = msg.clone();
         let typed_targets = requested_targets.clone();
@@ -998,6 +1003,12 @@ pub async fn disc_append(
                         &dispatches,
                         author_cli_session_id,
                     )?;
+                if no_reply {
+                    tx.execute(
+                        "INSERT INTO message_no_reply (message_id) VALUES (?1)",
+                        rusqlite::params![msg_clone.id],
+                    )?;
+                }
                 if let Some(job_id) = stamp_job_id.as_deref() {
                     tx.execute(
                         "UPDATE messages SET agent_dispatch_job_id = ?2 WHERE id = ?1",
@@ -1997,6 +2008,7 @@ mod tests {
             targets: Vec::new(),
             target_agent: None,
             reply_to_message_id: None,
+            expects_reply: None,
         }
     }
 
@@ -4680,6 +4692,7 @@ mod tests {
             targets: Vec::new(),
             target_agent: None,
             reply_to_message_id: None,
+            expects_reply: None,
         };
         let out = append(&state, vec![user]).await;
         assert!(out.lint.is_none(), "user messages must not lint");
@@ -4963,6 +4976,7 @@ mod tests {
             targets: Vec::new(),
             target_agent: None,
             reply_to_message_id: None,
+            expects_reply: None,
         }
     }
 
@@ -5031,6 +5045,89 @@ mod tests {
         .await;
         assert_eq!(carded.appended, 1);
         assert_eq!(carded.important.map(|i| i.published), Some(1));
+    }
+
+    /// KT-2571 — `expects_reply: false` wakes and reaches the addressee like any
+    /// other turn, says so, and is not owed. Left out, the turn is owed.
+    #[tokio::test]
+    #[serial]
+    async fn a_message_expecting_no_reply_is_delivered_and_not_owed() {
+        let _mode = crate::core::anti_halluc::ModeOverride::set("off");
+        let (state, _tmp) = lint_state(false).await;
+        let (claude, codex) = state
+            .db
+            .with_conn(|conn| {
+                let join = crate::db::discussion_sessions::join_disc_session;
+                Ok((
+                    join(conn, "d-lint", "ClaudeCode", "claude-news")?,
+                    join(conn, "d-lint", "Codex", "codex-news")?,
+                ))
+            })
+            .await
+            .unwrap();
+        let to_claude = |id: &str, expects_reply| DiscAppendMessage {
+            targets: vec![MessageTarget::cli(AgentType::ClaudeCode, claude)],
+            expects_reply,
+            ..agent_msg(id, id)
+        };
+        for message in [
+            to_claude("news", Some(false)),
+            to_claude("review", None),
+            to_claude("explicit", Some(true)),
+        ] {
+            append_as(&state, vec![message], Some("codex-news")).await;
+        }
+        let wait = crate::api::disc_invite::wait_for_peer(
+            axum::extract::State(state.clone()),
+            axum::extract::Path("d-lint".into()),
+            axum::extract::Query(
+                serde_json::from_value(serde_json::json!({
+                    "since_sort_order": -1, "timeout_secs": 0,
+                    "exclude_agent_type": "ClaudeCode", "session_id": "claude-news",
+                }))
+                .unwrap(),
+            ),
+        )
+        .await
+        .0
+        .data
+        .unwrap();
+        let seen: Vec<_> = wait
+            .messages
+            .iter()
+            .map(|m| {
+                (
+                    m.content.as_str(),
+                    m.addressed_to_caller,
+                    m.no_reply_expected,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("news", true, true),
+                ("review", true, false),
+                ("explicit", true, false)
+            ]
+        );
+        let (owed, author) = state
+            .db
+            .with_conn(move |conn| {
+                let owed = |session| {
+                    crate::api::disc_invite::open_addressed_turns(conn, "d-lint", session)
+                };
+                Ok((owed(claude)?, owed(codex)?))
+            })
+            .await
+            .unwrap();
+        let owed: Vec<_> = owed
+            .items
+            .iter()
+            .map(|turn| turn.excerpt.as_str())
+            .collect();
+        assert_eq!(owed, ["review", "explicit"]);
+        assert_eq!(author.total, 0);
     }
 
     /// KT-619 — the card and its message share one transaction, so a failure

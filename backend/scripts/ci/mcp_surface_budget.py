@@ -214,7 +214,10 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # the failure read, paid for inside its own description: 26 B less (83_713).
 # Only a human confirms an uncertain replay, so the tool drops
 # `retry_uncertain_effect`: 47 B less (83_666).
-CATALOGUE_MAX_BYTES = 83_666
+# KT-2571: `disc_append` takes `expects_reply` and `disc_meta` takes `settle`,
+# paid for by three descriptions of legacy arguments and empty `required` lists:
+# ceiling lowered by 26 B (83_666 -> 83_640).
+CATALOGUE_MAX_BYTES = 83_640
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is
@@ -223,7 +226,7 @@ CATALOGUE_MAX_BYTES = 83_666
 # Also corrected: this used to add raw `description` bytes to a separately
 # serialised schema, which counted neither the JSON envelope nor the escaping. It
 # now measures the whole declaration exactly as sent.
-DECLARATION_MAX_BYTES = 2_717
+DECLARATION_MAX_BYTES = 2_661
 
 # Tools allowed above DECLARATION_MAX_BYTES, with the reason. An entry here is a
 # debt acknowledged in writing, not an exemption to forget: shrink the tool and

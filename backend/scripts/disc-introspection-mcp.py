@@ -219,10 +219,10 @@ TOOLS = [
         "description": (
             "Room metadata. Before a mention: `addressable` has exact aliases and kinds "
             "(discussion_agent vs cli); bare aliases in `ambiguous_aliases` are refused. "
-            "Before a status: `open_addressed` lists turns to you that no reply of yours "
-            "(`reply_to_message_id`; a note acks) has closed."
+            "Before a status: `open_addressed` lists the turns you owe a reply "
+            "(`reply_to_message_id`; a note acks). `settle` their ids to close them silently."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "inputSchema": {"type": "object", "properties": {"settle": {"type": "array", "items": {"type": "string"}}}},
     },
     {
         "name": "room_scope",
@@ -683,7 +683,7 @@ TOOLS = [
             "Post here. Decision: `kronn-question` fence "
             "(`tool_manual disc_question_list`); if refused, fix what `invalid_cards` says, then repost. "
             "NEVER invent a pseudo: the human is `@user`; "
-            "reports start no turn. Hand off via "
+            "reports start no turn; news: `expects_reply:false`. Hand off via "
             "`@claude`, `@codex`, `@opencode`, `@vibe`, `@gemini`, `@kiro`, "
             "`@copilot`, `@ollama`; joined CLI: exact `@…-cli[-N]` alias "
             "from `disc_meta`; ambiguous aliases fail. POSTING ALSO LISTENS unless "
@@ -697,8 +697,8 @@ TOOLS = [
                 "content": {"type": "string"},
                 "role": {"type": "string", "description": "Default Agent; User is for imports."},
                 "channel": {"type": "string", "enum": ["main", "note"], "description": "Default main; notes do not wake."},
-                "agent_type": {"type": "string", "description": "Normally inferred."},
-                "target_agent": {"type": "string", "description": "Legacy responder override."},
+                "agent_type": {"type": "string"},
+                "target_agent": {"type": "string"},
                 "targets": {
                     "type": "array",
                     "description": "Exact responders; prefer mentions.",
@@ -720,6 +720,7 @@ TOOLS = [
                     "description": "Unique local files; atomic upload, max 8 × 10 MB.",
                 },
                 "wait_for_reply": {"type": "boolean"},
+                "expects_reply": {"type": "boolean"},
                 "source_msg_id": {"type": "string", "description": "Explicit dedup key."},
                 "wait_timeout_secs": {"type": "integer", "description": "Default 60 s."},
                 "disc_id": {"type": "string", "description": "Defaults to the bound discussion."},
@@ -734,7 +735,7 @@ TOOLS = [
                             "channel": {"type": "string", "enum": ["main", "note"]},
                             "content": {"type": "string"},
                             "agent_type": {"type": "string"},
-                            "target_agent": {"type": "string", "description": "Legacy live responder."},
+                            "target_agent": {"type": "string"},
                             "targets": {
                                 "type": "array",
                                 "description": "Live typed responders.",
@@ -1320,7 +1321,7 @@ TOOLS = [
             "Tokens are multi-use within their TTL (10 min) so the "
             "same invite can onboard multiple peers."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "disc_create_room",
@@ -1354,7 +1355,7 @@ TOOLS = [
             "participants will see you disappear from the header on "
             "next refresh."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "disc_wait_for_peer",
@@ -4719,10 +4720,20 @@ def call_disc_meta(args):
     agent_type = _agent_type_for_session()
     if agent_type and agent_type != "Unknown":
         params["agent_type"] = agent_type
+    settlement = None
+    if args.get("settle"):
+        # KT-2571 — first, so the list below is the one left to answer.
+        settlement = _unwrap(_http(
+            "POST",
+            f"/api/discussions/{disc_id}/turns/settle",
+            {**params, "message_ids": args["settle"]},
+        ))
     query = "?" + urllib.parse.urlencode(params) if params["session_id"] else ""
     meta = _unwrap(_http("GET", f"/api/discussions/{disc_id}/meta{query}"))
     if not isinstance(meta, dict):
         return meta
+    if settlement is not None:
+        meta["settlement"] = settlement
     try:
         participants = _unwrap(
             _http("GET", f"/api/discussions/{disc_id}/participants")
@@ -5578,6 +5589,8 @@ def call_disc_append(args):
                 or None
             ),
         }
+        if args.get("expects_reply") is False:
+            message["expects_reply"] = False
         if message["channel"] not in ("main", "note"):
             raise RuntimeError("disc_append: channel must be 'main' or 'note'")
         target_agent = args.get("target_agent")
@@ -10345,7 +10358,9 @@ ROOM_WORK_PROTOCOL = (
     "`kronn_room.context` are context, not your turns. Answer addressed turns using the exact "
     "`reply_to_message_id` and CLI target, never a native fallback for an unreachable CLI. "
     "Before a status report, read `disc_meta`: an `open_addressed` turn stays open until a "
-    "reply of yours names it in `reply_to_message_id` (a `note` reply acknowledges it). "
+    "reply of yours names it in `reply_to_message_id` (a `note` reply acknowledges it, "
+    "`disc_meta({settle: [ids]})` closes several silently). Post news nobody has to answer "
+    "with `expects_reply: false`. "
     "A wait moved to the background stays active until its terminal result: DO NOT start "
     "another wait or end on a summary meanwhile. Any other Kronn call is an interruption "
     "that ends it: handle it, then re-arm. A human gate pauses only its affected lot. "
@@ -10753,9 +10768,27 @@ TOOL_MANUALS = {
         "Kronn UI after a previous import. Warn the user before pushing more: "
         "further updates would be layered onto a transcript a human has already "
         "changed by hand.\n\n"
+        "**`expects_reply: false`** — the addressees receive the message as usual, but "
+        "it never joins their `open_addressed` list. Use it for news, such as a "
+        "finished step or a thank-you: writing « no answer needed » in the text changes "
+        "nothing. Leave it out for a question, "
+        "a review request, or a delivery you want checked. It changes neither who is woken "
+        "nor a decision card.\n\n"
         "Everything else about this tool — mentions, targets, the fact that "
         "posting also listens — is in its own description, because getting it "
         "wrong means a peer never hears you."
+    ),
+    "disc_meta": (
+        "`open_addressed` holds the newest ten turns this CLI session still owes, with "
+        "their `total`. A turn closes when a message of this session names it in "
+        "`reply_to_message_id`: a normal reply answers it, a `channel: \"note\"` reply "
+        "acknowledges it.\n\n"
+        "`settle: [message_id, …]` (200 at most) closes turns that need no answer without "
+        "posting or waking anyone. It counts for this session only, and repeating it is "
+        "harmless. The answer carries `settlement` (`settled`, `already_settled`, `refused` "
+        "with each reason) and the next open turns, so a long list takes a few calls. Read "
+        "each excerpt first: a request you settle unread is a request lost. A turn written "
+        "by a human, or carrying a decision card still pending, is refused."
     ),
     "disc_wait_for_peer": (
         ROOM_WORK_PROTOCOL + "\n\n"

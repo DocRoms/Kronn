@@ -4797,6 +4797,52 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
                 self.assertEqual(query, expected)
                 self.assertEqual(meta["open_addressed"], owed)
 
+    def test_disc_meta_settles_the_named_turns_before_listing_the_rest(self):
+        # KT-2571: one call closes turns in bulk and returns the next ones.
+        calls = []
+
+        def http(method, path, body=None, **kwargs):
+            calls.append((method, path.split("?", 1)[0], body))
+            if path.endswith("/turns/settle"):
+                return {"success": True, "data": {"settled": 2, "already_settled": 0}}
+            if path.split("?", 1)[0].endswith("/meta"):
+                return {"success": True, "data": {"id": "d1", "agent": "ClaudeCode"}}
+            return {"success": True, "data": []}
+
+        with mock.patch.object(self.mod, "_disc_id", return_value="d1"), \
+             mock.patch.object(self.mod, "_session_id_for_caller", return_value="sess"), \
+             mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"), \
+             mock.patch.object(self.mod, "_http", side_effect=http):
+            meta = self.mod.call_disc_meta({"settle": ["m1", "m2"]})
+            self.assertEqual(calls[0], (
+                "POST", "/api/discussions/d1/turns/settle",
+                {"session_id": "sess", "agent_type": "Codex", "message_ids": ["m1", "m2"]},
+            ))
+            self.assertEqual(calls[1][1], "/api/discussions/d1/meta")
+            self.assertEqual(meta["settlement"]["settled"], 2)
+            calls.clear()
+            self.assertNotIn("settlement", self.mod.call_disc_meta({}))
+            self.assertNotIn("POST", [method for method, _, _ in calls])
+
+    def test_disc_append_forwards_only_an_explicit_no_reply(self):
+        for args, expected in (
+            ({"expects_reply": False}, False), ({"expects_reply": True}, None), ({}, None),
+        ):
+            sent = []
+
+            def http(method, path, body=None, **kwargs):
+                if path == "/api/disc/append":
+                    sent.append(body)
+                return {"success": True, "data": {"appended": 1}}
+
+            with self.subTest(args=args), \
+                 mock.patch.object(self.mod, "_disc_id", return_value="d1"), \
+                 mock.patch.object(self.mod, "_session_id_for_caller", return_value="sess"), \
+                 mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"), \
+                 mock.patch.object(self.mod, "_http", side_effect=http):
+                self.mod.call_disc_append({"content": "Done.", "wait_for_reply": False, **args})
+            self.assertEqual(sent[0]["messages"][0].get("expects_reply"), expected)
+
     def test_disc_tools_name_the_right_tool_for_an_unexpected_argument(self):
         # KT-1158: Vibe called disc_meta({id}) for another discussion; the id
         # was dropped and it read the current room instead.
