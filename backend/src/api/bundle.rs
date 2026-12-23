@@ -409,10 +409,12 @@ async fn create_bundle_as(
         mark_bundle_lines(&mut child.steps, writer);
         mark_bundle_lines(&mut child.on_failure, writer);
     }
-    // Exec lines get the same save-time rules as the editor (allowlist,
-    // inline-code interpolation), for the parent and every child.
+    // Exec lines and rollback chains get the same save-time rules as the
+    // editor (allowlist, inline-code interpolation, no Gate / DelegateSubtasks
+    // / SubWorkflow in `on_failure`), for the parent and every child.
     for workflow in std::iter::once(&wf_to_insert).chain(prepared_children.iter()) {
         if let Err(error) = crate::api::workflows::validate_exec_definition(workflow)
+            .and_then(|()| crate::api::workflows::validate_on_failure_steps(&workflow.on_failure))
             .and_then(|()| crate::api::workflows::validate_workflow_models(workflow))
             .and_then(|()| crate::api::workflows::validate_foreach_files(workflow))
             .and_then(|()| crate::workflows::refs::validate_syntax(&workflow.refs))
@@ -1237,6 +1239,45 @@ mod tests {
             .await
             .unwrap()
             .len()
+    }
+
+    /// #1169 — a rollback `SubWorkflow` is refused at save through the bundle
+    /// path too, on the parent and on a child, before anything is inserted.
+    #[tokio::test]
+    async fn a_bundle_with_a_rollback_sub_workflow_is_refused_and_inserts_nothing() {
+        let state = bundle_state();
+        let undo = json!({"name": "undo", "step_type": {"type": "SubWorkflow"},
+                          "sub_workflow_id": "@bundle:child-one"});
+        let ask = json!({"name": "ask", "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+                         "prompt_template": "Answer"});
+
+        let mut request = connection_pair_bundle(ask.clone());
+        request.workflow.on_failure = serde_json::from_value(json!([undo.clone()])).unwrap();
+        let Json(refused) = create_bundle(State(state.clone()), Json(request)).await;
+        assert!(!refused.success, "bundle saved");
+        let error = refused.error.unwrap_or_default();
+        assert!(
+            error.contains("undo") && error.contains("SubWorkflow"),
+            "{error}"
+        );
+        assert_eq!(connection_pair_stored(&state).await, 0, "nothing inserted");
+
+        let mut request = connection_pair_bundle(ask.clone());
+        request.child_workflows[0].request.on_failure =
+            serde_json::from_value(json!([undo])).unwrap();
+        let Json(refused) = create_bundle_as(
+            state.clone(),
+            request,
+            crate::api::workflows::WorkflowWriter::Human,
+        )
+        .await;
+        assert!(!refused.success, "bundle saved");
+        let error = refused.error.unwrap_or_default();
+        assert!(
+            error.contains("undo") && error.contains("SubWorkflow"),
+            "{error}"
+        );
+        assert_eq!(connection_pair_stored(&state).await, 0, "nothing inserted");
     }
 
     #[tokio::test]

@@ -184,7 +184,7 @@ fn validate_retention(retention: &WorkflowRetention) -> Result<(), String> {
 /// in `WaitingApproval`, but rollback runs after final-status
 /// determination so the second pause would never get unstuck. Caught
 /// here at save time so the wizard can surface the error inline.
-fn validate_on_failure_steps(steps: &[WorkflowStep]) -> Result<(), String> {
+pub fn validate_on_failure_steps(steps: &[WorkflowStep]) -> Result<(), String> {
     for s in steps {
         if matches!(s.step_type, StepType::Gate) {
             return Err(format!(
@@ -195,6 +195,13 @@ fn validate_on_failure_steps(steps: &[WorkflowStep]) -> Result<(), String> {
         if matches!(s.step_type, StepType::DelegateSubtasks) {
             return Err(format!(
                 "Rollback step « {} » : type DelegateSubtasks interdit dans la chaîne on_failure (une compensation ne lance pas de nouveau travail).",
+                s.name
+            ));
+        }
+        // The runtime refuses it too (`sub_workflow_step::forbidden_in_rollback`).
+        if matches!(s.step_type, StepType::SubWorkflow) {
+            return Err(format!(
+                "Rollback step « {} » : type SubWorkflow interdit dans la chaîne on_failure (un sous-pipeline en compensation invite aux boucles et aux blocages).",
                 s.name
             ));
         }
@@ -12547,6 +12554,20 @@ mod tests {
         assert!(err.to_lowercase().contains("gate"));
     }
 
+    #[test]
+    fn validate_on_failure_rejects_sub_workflow_step() {
+        // #1169 — the runtime refuses it: saved, it would only ever fail.
+        let chain = vec![
+            mk_step("notify_ops", StepType::Notify),
+            mk_step("undo_all", StepType::SubWorkflow),
+        ];
+        let err = validate_on_failure_steps(&chain).expect_err("expected validation error");
+        assert!(
+            err.contains("undo_all") && err.contains("SubWorkflow"),
+            "{err}"
+        );
+    }
+
     // ─── Phase 5 — Exec allowlist validation ─────────────────────────────
 
     #[test]
@@ -13117,13 +13138,21 @@ mod tests {
         let mut request = calling(&child_id, false, cron());
         request.project_id = Some("p1".into());
         request.enabled = Some(false);
-        request.on_failure = std::mem::take(&mut request.steps);
+        let rollback = std::mem::take(&mut request.steps);
         request.steps = exec_request(serde_json::json!([{
             "name": "emit", "step_type": {"type": "JsonData"}, "json_data_payload": {"a": 1}
         }]))
         .steps;
         let Json(saved) = create_as(state.clone(), request, WorkflowWriter::Human).await;
-        let parent = saved.data.expect("saved off");
+        // Refused at save since #1169: a workflow saved before still holds one.
+        let mut parent = saved.data.expect("saved off");
+        parent.on_failure = rollback;
+        let stored = parent.clone();
+        state
+            .db
+            .with_conn(move |conn| crate::db::workflows::update_workflow(conn, &stored))
+            .await
+            .unwrap();
         let Json(off) = update_as(
             state.clone(),
             child_id.clone(),

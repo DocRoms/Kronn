@@ -3694,10 +3694,12 @@ pub(super) async fn make_agent_stream_inner(
     // KT-923 — a skill only the project's repository holds is read from that
     // repository now, at send time: a SKILL.md edited since the last message
     // is read again, and one that cannot be is said so in the reply rather than
-    // left out without a word.
-    let repository_skills = crate::api::projects::used_skills::repository_skills_for_discussion(
+    // left out without a word. An item of a pinned workflow batch reads the
+    // revision its run pinned instead (#1153).
+    let repository_skills = crate::core::repository_skills::repository_skills_for_item(
         &state.db,
         disc.project_id.as_deref(),
+        disc.workflow_run_id.as_deref(),
         &skill_ids,
     )
     .await;

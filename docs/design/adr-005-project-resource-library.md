@@ -210,7 +210,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:127-134#validate_files]
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
-[src: file: backend/src/api/workflows.rs:2148-2227#pin_exec_script_files]
+[src: file: backend/src/api/workflows.rs:2155-2234#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1925-1962#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
 
@@ -240,7 +240,7 @@ read-only with a Copy button in the audit view; it never writes into the
 checkout, and only a human publishes it
 [src: file: backend/src/core/lane_git.rs:106-110#default_branch_ref]
 [src: file: backend/src/core/project_profile.rs:203-254#schema_error]
-[src: file: backend/src/workflows/run_pins.rs:37#PROJECT_PROFILE]
+[src: file: backend/src/workflows/run_pins.rs:35#PROJECT_PROFILE]
 [src: file: backend/src/workflows/run_pins.rs:377-397#record_project_profile]
 [src: file: backend/src/workflows/run_pins.rs:605-617#revision_fingerprint_with_profiles]
 [src: file: backend/src/core/project_profile.rs:793-812#draft_if_missing]
@@ -313,7 +313,7 @@ reads each one as committed on the default branch and pins it, so neither the
 checkout's branch nor the run's worktree changes it; one the pin lacks stops
 the step by name. A discussion still reads the checkout as it is.
 `[src: file: backend/src/workflows/run_pins.rs:777-791#DefaultBranch]`
-`[src: file: backend/src/core/repository_skills.rs:481-514#default_branch_commit]`
+`[src: file: backend/src/core/repository_skills.rs:486-519#default_branch_commit]`
 `[src: file: backend/src/api/projects/used_skills.rs:24-40#resolve_repository_skills]`
 
 ## Identity

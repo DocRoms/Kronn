@@ -188,13 +188,15 @@ async fn a_child_sub_workflow_runs_the_revision_its_parent_pinned() {
     );
 }
 
+/// #1170 — deleted before the first step, the child refuses the run; deleted
+/// while the run waits at a Gate, it fails its own step.
 #[tokio::test]
-async fn a_sub_workflow_deleted_mid_run_fails_its_step_cleanly() {
+async fn a_sub_workflow_deleted_before_the_run_starts_refuses_it() {
     let (state, tokens, agents) = test_state_and_configs();
-    let (parent, mut run) = parent_and_child(&state, "pin-gone").await;
+    let (parent, mut run) = parent_and_child(&state, "pin-gone-first").await;
     state
         .db
-        .with_conn(|conn| crate::db::workflows::delete_workflow(conn, "pin-gone-child"))
+        .with_conn(|conn| crate::db::workflows::delete_workflow(conn, "pin-gone-first-child"))
         .await
         .unwrap();
 
@@ -209,6 +211,58 @@ async fn a_sub_workflow_deleted_mid_run_fails_its_step_cleanly() {
         None,
     )
     .await
+    .expect("a refused run is not an engine error");
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.step_results.len(), 1, "{:?}", run.step_results);
+    let output = output_of(&run, "__preflight__");
+    assert!(
+        output.contains("'sub'") && output.contains("`pin-gone-first-child` was deleted"),
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn a_sub_workflow_deleted_mid_run_fails_its_step_cleanly() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let mut child = make_workflow_with_artifacts(Default::default());
+    child.id = "pin-gone-child".into();
+    child.steps = vec![json_data_step("leaf", serde_json::json!({ "v": 1 }))];
+    state
+        .db
+        .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &child))
+        .await
+        .unwrap();
+    let mut parent = make_workflow_with_artifacts(Default::default());
+    parent.id = "pin-gone-parent".into();
+    let mut gate = fake_step("review");
+    gate.step_type = StepType::Gate;
+    let mut sub = fake_step("sub");
+    sub.step_type = StepType::SubWorkflow;
+    sub.sub_workflow_id = Some("pin-gone-child".into());
+    parent.steps = vec![gate, sub];
+    let mut run = pending_run("pin-gone-run", &parent.id);
+    run.status = RunStatus::Running;
+    let mut paused = fake_result("review");
+    paused.status = RunStatus::WaitingApproval;
+    run.step_results = vec![paused];
+    insert_wf_and_run(&state, &parent, &run).await;
+    pin_now(&state, &parent, &run).await;
+    state
+        .db
+        .with_conn(|conn| crate::db::workflows::delete_workflow(conn, "pin-gone-child"))
+        .await
+        .unwrap();
+
+    resume_run(
+        state.clone(),
+        &parent,
+        &mut run,
+        GateDecision::Approve { comment: None },
+        &tokens,
+        &agents,
+        None,
+    )
+    .await
     .expect("a failed step is not an engine error");
     assert_eq!(run.status, RunStatus::Failed);
     let output = output_of(&run, "sub");
@@ -219,7 +273,8 @@ async fn a_sub_workflow_deleted_mid_run_fails_its_step_cleanly() {
 }
 
 /// An isolated run whose first step optionally leaves an untracked file, then
-/// starts a sub-workflow deleted after the run pinned it.
+/// starts a sub-workflow its step fails on: it maps a variable the child does
+/// not declare.
 #[derive(Clone, Copy, PartialEq)]
 enum Leftover {
     Clean,
@@ -278,7 +333,7 @@ fn holds_leftover(repo: &std::path::Path, leftover: Leftover) -> bool {
     })
 }
 
-async fn run_stopped_by_a_deleted_child(
+async fn run_stopped_by_its_child(
     id: &str,
     leftover: Leftover,
 ) -> (WorkflowRun, tempfile::TempDir) {
@@ -307,6 +362,7 @@ async fn run_stopped_by_a_deleted_child(
     let mut sub = fake_step("sub");
     sub.step_type = StepType::SubWorkflow;
     sub.sub_workflow_id = Some(child.id.clone());
+    sub.sub_workflow_variables = [("undeclared".to_string(), "x".to_string())].into();
     steps.push(sub);
     parent.steps = steps;
     // KT-2088 — a compensation that ran makes the failure final: the run's
@@ -318,12 +374,6 @@ async fn run_stopped_by_a_deleted_child(
     let mut run = pending_run(&format!("{id}-run"), &parent.id);
     insert_wf_and_run(&state, &parent, &run).await;
     pin_now(&state, &parent, &run).await;
-    let gone = child.id.clone();
-    state
-        .db
-        .with_conn(move |conn| crate::db::workflows::delete_workflow(conn, &gone))
-        .await
-        .unwrap();
 
     execute_run(
         state.clone(),
@@ -338,7 +388,7 @@ async fn run_stopped_by_a_deleted_child(
     .await
     .expect("a failed step is not an engine error");
     assert_eq!(run.status, RunStatus::Failed, "{:?}", run.step_results);
-    assert!(output_of(&run, "sub").contains("was deleted while this run"));
+    assert!(output_of(&run, "sub").contains("declares no launch variable"));
     let row_id = run.id.clone();
     let stored = state
         .db
@@ -362,7 +412,7 @@ fn kronn_worktrees(repo: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_failed_run_keeps_a_worktree_holding_uncommitted_work() {
-    let (run, repo) = run_stopped_by_a_deleted_child("pin-keep", Leftover::Dirty).await;
+    let (run, repo) = run_stopped_by_its_child("pin-keep", Leftover::Dirty).await;
     let kept: Vec<_> = kronn_worktrees(repo.path())
         .into_iter()
         .filter(|path| path.join("wip.txt").exists())
@@ -382,7 +432,7 @@ async fn a_failed_run_keeps_a_worktree_holding_uncommitted_work() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_failed_run_still_removes_a_clean_worktree() {
-    let (run, repo) = run_stopped_by_a_deleted_child("pin-clean", Leftover::Clean).await;
+    let (run, repo) = run_stopped_by_its_child("pin-clean", Leftover::Clean).await;
     assert!(
         kronn_worktrees(repo.path()).is_empty(),
         "{:?}",
@@ -394,7 +444,7 @@ async fn a_failed_run_still_removes_a_clean_worktree() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_failed_run_keeps_a_dirty_nested_worktree() {
-    let (run, repo) = run_stopped_by_a_deleted_child("pin-nested", Leftover::DirtyNested).await;
+    let (run, repo) = run_stopped_by_its_child("pin-nested", Leftover::DirtyNested).await;
     assert!(holds_leftover(repo.path(), Leftover::DirtyNested));
     let output = &run.step_results.last().expect("a result").output;
     assert!(output.contains("nested worktree"), "{output}");
@@ -403,8 +453,7 @@ async fn a_failed_run_keeps_a_dirty_nested_worktree() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_failed_run_still_removes_a_clean_nested_worktree() {
-    let (_run, repo) =
-        run_stopped_by_a_deleted_child("pin-nested-clean", Leftover::CleanNested).await;
+    let (_run, repo) = run_stopped_by_its_child("pin-nested-clean", Leftover::CleanNested).await;
     assert!(
         kronn_worktrees(repo.path()).is_empty(),
         "{:?}",

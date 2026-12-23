@@ -14,6 +14,9 @@ use crate::models::Workflow;
 pub const RUN_KIND: &str = "run";
 /// Pin kind of a Quick API.
 pub const QUICK_API: &str = "quick_api";
+/// Pin kind of a Quick Prompt.
+pub const QUICK_PROMPT: &str = "quick_prompt";
+pub const SKILL: &str = "skill";
 
 pub fn has_pin(conn: &Connection, run_id: &str) -> Result<bool> {
     Ok(conn

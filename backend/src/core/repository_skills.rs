@@ -309,6 +309,8 @@ pub enum RepositorySkillProblem {
     /// A workflow reads it from the default branch, and it is not committed
     /// there (or the repository has no default branch).
     NotOnDefaultBranch,
+    /// The workflow run that started this batch item did not pin it.
+    NotPinned,
 }
 
 /// Where a repository skill is read from. A discussion takes the checkout as it
@@ -327,6 +329,9 @@ impl RepositorySkillProblem {
             Self::ProjectGone => "its project no longer exists",
             Self::NotUsed => "the project no longer uses it",
             Self::Unreadable => "its SKILL.md cannot be read from the repository",
+            Self::NotPinned => {
+                "the workflow run did not record it when it started (not committed on the default branch then, or no longer used by the project)"
+            }
             Self::NotOnDefaultBranch => "its SKILL.md is not committed on the default branch",
         }
     }
@@ -611,18 +616,109 @@ pub async fn repository_skills_for_discussion(
         Ok(skills) => skills,
         Err(error) => {
             tracing::warn!("repository skills: cannot resolve the selection: {error}");
-            RepositorySkills {
-                unresolved: skill_ids
-                    .iter()
-                    .filter(|id| parse_repository_skill_id(id).is_some())
-                    .map(|id| UnresolvedRepositorySkill {
-                        id: id.clone(),
-                        problem: RepositorySkillProblem::Unreadable,
-                    })
-                    .collect(),
-                ..RepositorySkills::default()
+            all_unreadable(skill_ids)
+        }
+    }
+}
+
+/// [`repository_skills_for_discussion`] for a discussion that may be an item of
+/// the batch run `batch_run`: an item of a pinned workflow run takes the
+/// repository skills its run's prompts name from that pin, never from the
+/// checkout (#1153); one added to the item since is read as a discussion reads
+/// it.
+pub async fn repository_skills_for_item(
+    db: &crate::db::Database,
+    discussion_project_id: Option<&str>,
+    batch_run: Option<&str>,
+    skill_ids: &[String],
+) -> RepositorySkills {
+    let names_one = skill_ids
+        .iter()
+        .any(|id| parse_repository_skill_id(id).is_some());
+    if let (Some(run), true) = (batch_run, names_one) {
+        let (run, ids) = (run.to_string(), skill_ids.to_vec());
+        let project_id = discussion_project_id.map(str::to_string);
+        match db
+            .with_read_conn(move |conn| {
+                pinned_repository_skills(conn, &run, project_id.as_deref(), &ids)
+            })
+            .await
+        {
+            Ok(Some(skills)) => return skills,
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!("repository skills: cannot read the run's pin: {error}");
+                return all_unreadable(skill_ids);
             }
         }
+    }
+    repository_skills_for_discussion(db, discussion_project_id, skill_ids).await
+}
+
+/// The repository skills among `skill_ids` as `run_id` pinned them; `None`
+/// when the run has no pin. A skill no prompt of the run names was added to the
+/// item after the run started: it is read from the checkout, as a discussion
+/// reads it.
+fn pinned_repository_skills(
+    conn: &rusqlite::Connection,
+    run_id: &str,
+    project_id: Option<&str>,
+    skill_ids: &[String],
+) -> anyhow::Result<Option<RepositorySkills>> {
+    use crate::db::workflow_run_pins as pins;
+    if !pins::has_pin(conn, run_id)? {
+        return Ok(None);
+    }
+    let mut named = std::collections::BTreeSet::new();
+    for (_, json) in pins::list_kind(conn, run_id, pins::QUICK_PROMPT)? {
+        let prompt: crate::models::QuickPrompt = serde_json::from_str(&json)?;
+        named.extend(prompt.skill_ids);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut result = RepositorySkills::default();
+    let mut added_since = Vec::new();
+    for id in skill_ids.iter().filter(|id| seen.insert(id.as_str())) {
+        let Some((owner, _)) = parse_repository_skill_id(id) else {
+            continue;
+        };
+        if !named.contains(id) {
+            added_since.push(id.clone());
+            continue;
+        }
+        // A pin holds the skills of every project its run tree reaches.
+        let problem = if project_id != Some(owner) {
+            RepositorySkillProblem::OtherProject
+        } else if let Some(json) = pins::get(conn, run_id, pins::SKILL, id)? {
+            result.resolved.push(serde_json::from_str(&json)?);
+            continue;
+        } else {
+            RepositorySkillProblem::NotPinned
+        };
+        result.unresolved.push(UnresolvedRepositorySkill {
+            id: id.clone(),
+            problem,
+        });
+    }
+    if !added_since.is_empty() {
+        let live = resolve_repository_skills(conn, project_id, &added_since)?;
+        result.resolved.extend(live.resolved);
+        result.unresolved.extend(live.unresolved);
+        result.truncated.extend(live.truncated);
+    }
+    Ok(Some(result))
+}
+
+fn all_unreadable(skill_ids: &[String]) -> RepositorySkills {
+    RepositorySkills {
+        unresolved: skill_ids
+            .iter()
+            .filter(|id| parse_repository_skill_id(id).is_some())
+            .map(|id| UnresolvedRepositorySkill {
+                id: id.clone(),
+                problem: RepositorySkillProblem::Unreadable,
+            })
+            .collect(),
+        ..RepositorySkills::default()
     }
 }
 

@@ -282,6 +282,117 @@ async fn batch_children_start_on_the_pinned_skills_and_directives_even_after_a_r
     let _ = crate::core::directives::delete_custom_directive(&directive);
 }
 
+/// #1153 — an item of a pinned batch receives the repository skill as its
+/// workflow run pinned it, not as the checkout holds it now.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_batch_item_receives_the_repository_skill_its_run_pinned() {
+    let _data_dir = crate::core::config::TestDataDir::new();
+    let project = tempfile::tempdir().unwrap();
+    let project_path = project.path().to_str().unwrap().to_owned();
+    let skill_dir = project.path().join(".agents/skills/block-migration");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    let write = |body: &str| {
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            format!("---\nname: block-migration\n---\n{body}\n"),
+        )
+        .unwrap()
+    };
+    write("PINNED-REPO-BODY");
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "t@example.com"],
+        &["config", "user.name", "t"],
+        &["add", "--", "."],
+        &["commit", "-q", "-m", "skill"],
+    ] {
+        let status = crate::core::cmd::git_cmd()
+            .args(args)
+            .current_dir(project.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let work_dir =
+        crate::agents::runner::resolve_agent_work_dir(Some(&project_path), &project_path).unwrap();
+    let _route = crate::agents::runner::test_acp_routes::route(
+        &work_dir,
+        Arc::new(Recording(prompts.clone(), Box::new(|| {}))),
+    );
+    let _saved = crate::core::config::test_saved_access::set(&AgentType::ClaudeCode, true);
+    let skill = "repository:proj-pin:block-migration";
+
+    let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+    let now = chrono::Utc::now();
+    let project_row = |id: &str, path: &str| -> crate::models::Project {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "path": path,
+            "repo_url": null, "token_override": null, "ai_config": {"detected": false, "configs": []},
+            "created_at": now, "updated_at": now
+        }))
+        .unwrap()
+    };
+    let rows = [
+        project_row("proj-pin", &project_path),
+        project_row("proj-caller", "/nonexistent/caller"),
+    ];
+    db.with_conn(move |conn| {
+        for row in &rows {
+            crate::db::projects::insert_project(conn, row)?;
+        }
+        crate::db::project_skill_references::upsert(
+            conn,
+            "proj-pin",
+            "block-migration",
+            ".agents/skills/block-migration/SKILL.md",
+            "Block migration",
+            "2026-10-09T00:00:00Z",
+        )?;
+        let prompt: crate::models::QuickPrompt = serde_json::from_value(serde_json::json!({
+            "id": "qp-batch", "name": "batch", "icon": "P", "prompt_template": "item",
+            "variables": [], "agent": "ClaudeCode", "project_id": "proj-pin",
+            "skill_ids": [skill], "tier": "default", "description": "",
+            "created_at": now, "updated_at": now
+        }))?;
+        crate::db::quick_prompts::insert_quick_prompt(conn, &prompt)?;
+        let workflow: crate::models::Workflow = serde_json::from_value(serde_json::json!({
+            "id": "wf-pin-batch", "name": "batch", "project_id": "proj-caller",
+            "trigger": {"type": "Manual"},
+            "steps": [{"name": "fan", "step_type": {"type": "BatchQuickPrompt"},
+                       "batch_quick_prompt_id": "qp-batch"}],
+            "actions": [],
+            "safety": {"sandbox": false, "max_files": null, "max_lines": null, "require_approval": false},
+            "workspace_config": null, "concurrency_limit": null, "enabled": true,
+            "created_at": now, "updated_at": now,
+        }))?;
+        crate::db::workflows::insert_workflow(conn, &workflow)?;
+        let mut run: crate::models::WorkflowRun = serde_json::from_value(serde_json::json!({
+            "id": "wf-run-pin", "workflow_id": "wf-pin-batch", "status": "Running",
+            "step_results": [], "tokens_used": 0, "started_at": now
+        }))?;
+        crate::db::workflows::insert_run(conn, &run)?;
+        crate::workflows::run_pins::pin_or_load(conn, &workflow, &run)?
+            .map_err(anyhow::Error::msg)?;
+        run.id = "batch-pin".into();
+        run.run_type = "batch".into();
+        run.parent_run_id = Some("wf-run-pin".into());
+        crate::db::workflows::insert_run(conn, &run)?;
+        crate::workflows::run_pins::inherit_for_batch(conn, "wf-run-pin", "batch-pin")
+    })
+    .await
+    .unwrap();
+    write("LATER-REPO-BODY");
+    child(&db, "child-repo", skill, "no-such-directive").await;
+    start(state_on(db.clone()), "child-repo").await;
+
+    let prompts = prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(prompts[0].contains("PINNED-REPO-BODY"), "{}", prompts[0]);
+    assert!(!prompts[0].contains("LATER-REPO-BODY"), "{}", prompts[0]);
+}
+
 /// KT-2261 — a launch refused for good (a skill of another project) ends its
 /// dispatch at once: `Failed` with the reason and the error card linked to it.
 /// It used to be settled as an unavailable runtime and deferred, then retried.
