@@ -339,6 +339,8 @@ Release notes for 0.9.3 and earlier are available in the
   the database, the settings, agent detection and the storage of discussions are now
   crates of their own. The former lower layer, 196,100 lines, is gone: the largest of the
   eight holds 37,200, with no change in behaviour (KT-2135, KT-1926).
+- CI: the nightly Windows run builds the backend tests once and runs them in four parallel
+  groups (KT-2644).
 
 ## [0.15.4] - 2026-12-20
 

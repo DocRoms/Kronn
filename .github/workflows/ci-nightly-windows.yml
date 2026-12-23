@@ -35,13 +35,15 @@ concurrency:
   group: ci-nightly-windows
   cancel-in-progress: false
 
+# One job compiles, four run a quarter of the tests each: the tests take three
+# times as long as the build.
 jobs:
-  test-backend-lib-windows:
+  build-backend-lib-windows:
     runs-on: windows-latest
     # The full lib-test binary needs 13 GB in rustc (docs/gotchas/
     # ci-macos-portability-memory.md): two build jobs keep it inside the 16 GB
     # of the Windows runner. The first run is cold; later ones restore the cache.
-    timeout-minutes: 240
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: backend
@@ -73,29 +75,22 @@ jobs:
         with:
           tool: cargo-nextest
 
-      # Every test in its own process, as in ci-test.yml: the same isolation, so a
-      # Windows failure is a Windows difference, not a shared-state one. The `ci`
-      # profile (backend/.config/nextest.toml) reports every failure at the end.
-      - name: Full backend lib suite
+      - name: Build the test archive
         env:
           NEXTEST_PROFILE: ci
-          KRONN_TEMPLATES_DIR: ${{ github.workspace }}\templates
-        run: cargo nextest run --workspace --lib --locked --build-jobs 2
+        run: >-
+          cargo nextest archive --workspace --lib --locked --build-jobs 2
+          --archive-file "${{ runner.temp }}/kronn-tests.tar.zst"
 
-      - name: Upload the nextest JUnit report
-        if: always()
+      - name: Upload the test archive
         uses: actions/upload-artifact@v7
         with:
-          name: nightly-windows-junit
-          # nextest writes <store>/nextest/ci/junit.xml: `backend/target` when it
-          # keeps its store next to the workspace (what a local run does), the
-          # repository `target` when it follows `.cargo/config.toml`. Either is
-          # fine; neither means the report was lost, and the step must say so.
-          path: |
-            backend/target/nextest/ci/junit.xml
-            target/nextest/ci/junit.xml
+          name: nightly-windows-test-archive
+          path: ${{ runner.temp }}/kronn-tests.tar.zst
           if-no-files-found: error
-          retention-days: 14
+          # Already zstd-compressed.
+          compression-level: 0
+          retention-days: 1
 
       # A schedule runs on the default branch: the cache it saves serves every run after.
       - name: Save cargo registry and build
@@ -107,3 +102,54 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ steps.cache-nightly.outputs.cache-primary-key }}
+
+  test-backend-lib-windows:
+    needs: build-backend-lib-windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      # A failing quarter must not hide the failures of the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Download the test archive
+        uses: actions/download-artifact@v8
+        with:
+          name: nightly-windows-test-archive
+          path: ${{ runner.temp }}
+
+      # Every test in its own process, as in ci-test.yml: the same isolation, so a
+      # Windows failure is a Windows difference, not a shared-state one. The `ci`
+      # profile (backend/.config/nextest.toml) reports every failure at the end.
+      - name: Backend lib suite, slice ${{ matrix.shard }}/4
+        env:
+          NEXTEST_PROFILE: ci
+          KRONN_TEMPLATES_DIR: ${{ github.workspace }}\templates
+        run: >-
+          cargo nextest run
+          --archive-file "${{ runner.temp }}/kronn-tests.tar.zst"
+          --workspace-remap "${{ github.workspace }}/backend"
+          --partition slice:${{ matrix.shard }}/4
+
+      # With an archive, nextest keeps its store under the remapped workspace.
+      - name: Upload the nextest JUnit report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-windows-junit-${{ matrix.shard }}
+          path: backend/target/nextest/ci/junit.xml
+          if-no-files-found: error
+          retention-days: 14
