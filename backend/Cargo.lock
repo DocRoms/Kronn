@@ -1683,6 +1683,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring-core",
+ "kronn-agent-jobs",
  "kronn-agent-tools",
  "kronn-artifacts",
  "kronn-audit",
@@ -1770,6 +1771,31 @@ dependencies = [
  "walkdir",
  "which",
  "wiremock",
+]
+
+[[package]]
+name = "kronn-agent-jobs"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "image",
+ "inventory",
+ "kronn-l1",
+ "kronn-task-journal",
+ "kronn-workflow-steps",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "uuid",
 ]
 
 [[package]]
@@ -2223,6 +2249,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring-core",
+ "kronn-agent-jobs",
  "kronn-audit",
  "kronn-federation",
  "kronn-l0",

@@ -1,0 +1,45 @@
+[package]
+name = "kronn-agent-jobs"
+description = "Kronn backend, feature crate: the jobs an agent starts: commands and media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_agent_jobs"
+path = "../../src/agent_jobs.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["dep:tempfile", "kronn-l1/test-support", "kronn-task-journal/test-support", "kronn-workflow-steps/test-support"]
+
+[dependencies]
+tempfile = { workspace = true, optional = true }
+kronn-l1 = { path = "../l1", default-features = false }
+kronn-task-journal = { path = "../task-journal", default-features = false }
+kronn-workflow-steps = { path = "../workflow-steps", default-features = false }
+axum = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+image = { workspace = true }
+reqwest = { workspace = true }
+uuid = { workspace = true }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+tracing = { workspace = true }
+ts-rs = { workspace = true }
+
+[dev-dependencies]
+kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+kronn-task-journal = { path = "../task-journal", default-features = false, features = ["test-support"] }
+kronn-workflow-steps = { path = "../workflow-steps", default-features = false, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+tempfile = { workspace = true }

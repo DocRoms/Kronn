@@ -20,10 +20,13 @@ pub mod acp {
     pub use kronn_l1::acp::*;
 }
 pub mod agents {
+    pub use kronn_agent_jobs::agents::media_codec;
     pub use kronn_l1::agents::*;
-    pub mod media_codec;
 }
 pub mod api {
+    pub use kronn_agent_jobs::api::{
+        agent_jobs, media, media_reference_settings, media_request_guard, shared_runs,
+    };
     pub use kronn_audit::api::ai_docs;
     pub use kronn_federation::api::{contacts, federation, ws};
     pub use kronn_l1::api::*;
@@ -31,7 +34,6 @@ pub mod api {
     pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
     pub mod activity;
     pub mod agent_api;
-    pub mod agent_jobs;
     pub mod assistant_conversations;
     pub mod contact_grants;
     pub mod delivery_publication;
@@ -39,9 +41,6 @@ pub mod api {
     pub mod disk;
     pub mod export_file;
     pub mod mcp_remote;
-    pub mod media;
-    pub mod media_reference_settings;
-    pub mod media_request_guard;
     pub mod ollama;
     pub mod orchestration;
     pub mod planning;
@@ -49,7 +48,6 @@ pub mod api {
     pub mod quick_apis;
     pub mod quick_execs;
     pub mod quick_prompts;
-    pub mod shared_runs;
     pub mod worker_time_limit;
     pub mod workflows;
 }
@@ -82,6 +80,7 @@ pub mod core {
     pub mod workflow_discussions;
 }
 pub mod db {
+    pub use kronn_agent_jobs::db::agent_jobs;
     pub use kronn_audit::db::{audit_cross, audit_run_cost};
     pub use kronn_l1::db::*;
     pub use kronn_portability::db::repository_bundles;
@@ -90,7 +89,6 @@ pub mod db {
         worker_offers, worker_processes,
     };
     pub use kronn_workflow_steps::db::{step_shadow_merges, step_shadows};
-    pub mod agent_jobs;
     pub mod compare;
     pub mod run_retention;
 }

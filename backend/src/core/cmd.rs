@@ -1899,6 +1899,7 @@ mod tests {
             ("backend/src/pinned_config.rs", 1),
             ("backend/src/task_journal.rs", 1),
             ("backend/src/workflow_steps.rs", 1),
+            ("backend/src/agent_jobs.rs", 1),
             ("backend/tests/api_tests.rs", 1),
             // macOS test only: the helper process and the ps/pgrep/lsof probes
             ("backend/tests/power_guard_orphan.rs", 1),
