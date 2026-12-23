@@ -2789,6 +2789,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "kronn-config"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "fs2",
+ "inventory",
+ "kronn-host",
+ "kronn-models",
+ "kronn-secrets",
+ "kronn-store",
+ "libc",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "ts-rs",
+ "uuid",
+ "windows-sys 0.101.0",
+ "zeroize",
+]
+
+[[package]]
 name = "kronn-desktop"
 version = "0.15.4"
 dependencies = [
@@ -2959,6 +2990,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring-core",
+ "kronn-config",
  "kronn-host",
  "kronn-models",
  "kronn-redact",
