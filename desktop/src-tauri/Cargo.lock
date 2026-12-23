@@ -2820,6 +2820,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "kronn-conversation-store"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "inventory",
+ "kronn-host",
+ "kronn-models",
+ "kronn-runtime",
+ "kronn-secrets",
+ "kronn-store",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
 name = "kronn-desktop"
 version = "0.15.4"
 dependencies = [
@@ -2991,6 +3012,7 @@ dependencies = [
  "inventory",
  "keyring-core",
  "kronn-config",
+ "kronn-conversation-store",
  "kronn-host",
  "kronn-models",
  "kronn-redact",

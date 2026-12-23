@@ -20,44 +20,7 @@ pub use kronn_models::acp;
 pub use kronn_runtime::agents;
 pub mod api;
 pub mod core;
-pub mod db {
-    pub use kronn_store::db::*;
-    pub mod acp_runtime_sessions;
-    pub mod agent_dispatch;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod assistant_conversations_tests;
-    pub mod audit_documents;
-    pub use kronn_runtime::db::audit_runs;
-    pub mod cli_telemetry;
-    pub mod contacts;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod conversation_migration_tests;
-    pub mod delivery_summaries;
-    pub mod disc_source;
-    pub mod discussion_mcp;
-    pub mod discussion_monitor;
-    pub mod discussion_sessions;
-    pub mod discussion_workspaces;
-    pub mod discussions;
-    pub mod execution_variable_snapshots;
-    #[cfg(all(test, feature = "full-tests"))]
-    #[path = "message_usage_test.rs"]
-    mod message_usage_test;
-    pub mod planning;
-    pub mod planning_proposals;
-    pub mod proposal_ingest;
-    pub mod review_ledger;
-    pub mod run_outcome;
-    pub mod run_state;
-    pub mod step_artifacts;
-    pub mod task_boards;
-    pub mod task_reference;
-    pub mod worker_deliveries;
-    pub mod worker_reviews;
-    pub mod workflow_run_pins;
-    pub mod workflow_step_rooms;
-    pub mod workflow_watch_state;
-}
+pub use kronn_conversation_store::db;
 pub use kronn_runtime::delivery;
 pub use kronn_runtime::models;
 pub mod workflows {
