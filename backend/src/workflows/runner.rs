@@ -6133,18 +6133,9 @@ pub fn persist_declared_artifacts(
                 continue;
             }
         };
-        let target = work_dir.join(&spec.path);
-        if let Some(parent) = target.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                tracing::warn!(
-                    target: "kronn::workflow_artifact",
-                    artifact = %name, path = %target.display(),
-                    "failed to create artifact parent dir: {}", e
-                );
-                continue;
-            }
-        }
-        match std::fs::write(&target, content) {
+        let target = work_dir.join(spec.path.trim());
+        // The agent writes in this folder too: a link it left there is refused.
+        match crate::core::fs_guard::guarded_replace(work_dir, &target, content.as_bytes()) {
             Ok(()) => tracing::info!(
                 target: "kronn::workflow_artifact",
                 artifact = %name, path = %target.display(), bytes = content.len(),
@@ -7883,6 +7874,57 @@ mod tests {
         let written = dir.path().join(".kronn/plan.md");
         assert!(written.exists(), "artifact must be written");
         assert_eq!(std::fs::read_to_string(&written).unwrap(), "# Plan body");
+    }
+
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn persist_never_writes_through_a_linked_parent_folder() {
+        let base = tempfile::TempDir::new().unwrap();
+        let (run, outside) = (base.path().join("run"), base.path().join("outside"));
+        std::fs::create_dir_all(run.join(".kronn")).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("kept.md"), "kept").unwrap();
+        std::os::unix::fs::symlink(&outside, run.join(".kronn/out")).unwrap();
+        let spec = |path: &str| ArtifactSpec {
+            path: path.into(),
+            format: None,
+        };
+        let wf = make_workflow_with_artifacts(
+            [
+                ("kept".to_string(), spec(".kronn/out/kept.md")),
+                ("new".to_string(), spec(".kronn/out/deep/new.md")),
+            ]
+            .into(),
+        );
+        let extracted = ["kept", "new"]
+            .map(|name| (name.to_string(), "from the agent".to_string()))
+            .into();
+        persist_declared_artifacts(&wf, &extracted, &run);
+        assert_eq!(
+            std::fs::read_to_string(outside.join("kept.md")).unwrap(),
+            "kept"
+        );
+        assert!(!outside.join("deep").exists());
+    }
+
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn persist_never_writes_through_a_link_at_the_declared_path() {
+        let base = tempfile::TempDir::new().unwrap();
+        let (run, outside) = (base.path().join("run"), base.path().join("kept.md"));
+        std::fs::create_dir_all(run.join(".kronn")).unwrap();
+        std::fs::write(&outside, "kept").unwrap();
+        let declared = run.join(".kronn/plan.md");
+        std::os::unix::fs::symlink(&outside, &declared).unwrap();
+        let spec = ArtifactSpec {
+            path: ".kronn/plan.md".into(),
+            format: None,
+        };
+        let wf = make_workflow_with_artifacts([("plan".to_string(), spec)].into());
+        let extracted = [("plan".to_string(), "from the agent".to_string())].into();
+        persist_declared_artifacts(&wf, &extracted, &run);
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "kept");
+        assert!(declared.symlink_metadata().unwrap().is_symlink());
     }
 
     #[test]
