@@ -428,6 +428,50 @@ fn card_withdrawal_late_answer_to_a_replaced_card_is_told_and_decides_nothing() 
     ));
 }
 
+/// KT-2641 — the card was reopened, then replaced: a click from before the
+/// withdrawal is not a late answer to it.
+#[test]
+fn card_withdrawal_a_click_from_before_a_reopening_is_no_late_answer() {
+    let conn = database();
+    insert(&conn, "m", ask("a"));
+    insert(&conn, "w", withdraw_fence("a"));
+    let id = "question:m:0";
+    let seen = ReopenDiscussionQuestionRequest { revision: 1 };
+    reopen(&conn, "d", id, &seen, "Romu").unwrap();
+    insert(&conn, "r", replacing("b", "a"));
+    let replaced = card(&conn, id);
+    for revision in [None, Some(1)] {
+        assert!(matches!(
+            click(&conn, id, revision),
+            Err(AnswerError::Conflict)
+        ));
+    }
+    assert_eq!(card(&conn, id), replaced);
+    let late = click(&conn, id, Some(2)).unwrap();
+    assert_eq!(
+        late.history.last().unwrap().kind,
+        DiscussionQuestionEventKind::LateAnswer
+    );
+}
+
+/// Two rounds of a key recorded in the same instant: the later one stays the
+/// latest, whatever the ids of their messages.
+#[test]
+fn card_withdrawal_cards_of_one_instant_keep_their_order() {
+    let conn = database();
+    insert(&conn, "z", ask("a"));
+    insert(&conn, "w", withdraw_fence("a"));
+    insert(&conn, "b", ask("a"));
+    conn.execute("UPDATE discussion_questions SET created_at='now'", [])
+        .unwrap();
+    let seen = ReopenDiscussionQuestionRequest { revision: 1 };
+    assert!(matches!(
+        reopen(&conn, "d", "question:z:0", &seen, "Romu"),
+        Err(AnswerError::Conflict)
+    ));
+    assert_eq!(list(&conn, "d").unwrap().pending_count, 1);
+}
+
 /// Two writers on one file: whichever transaction commits first settles the
 /// card, and the other changes nothing.
 #[test]

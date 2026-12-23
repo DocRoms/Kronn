@@ -260,6 +260,8 @@ Release notes for 0.9.3 and earlier are available in the
   and task executions. When one does not stop in time, nothing is deleted (KT-2096).
 - Export: more forms of a script argument are masked, such as a comparison with a
   function call (KT-2638).
+- Rooms: a click left over from before a decision card was reopened is refused
+  (KT-2641).
 
 ### Internal
 
