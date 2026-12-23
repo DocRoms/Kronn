@@ -171,9 +171,10 @@ reasons.
 
 ## 3. Nightly: the full lib suite on Windows
 
-`ci-nightly-windows.yml` runs `cargo nextest run --lib` (profile `ci`, one process
-per test, `--build-jobs 2` because the full lib-test binary needs about 13 GB of
-rustc, see [ci-macos-portability-memory](../gotchas/ci-macos-portability-memory.md))
-at 02:17 UTC and on demand. Every failure is a Windows defect: fix it, or ticket it
-and gate the test `#[cfg(unix)] // see KT-<n>`. The JUnit report is attached to the
-run.
+`ci-nightly-windows.yml` runs the workspace's lib tests (profile `ci`, one process
+per test) at 02:17 UTC and on demand. One job builds a nextest archive, with
+`--build-jobs 2` because the full lib-test binary needs about 13 GB of rustc, see
+[ci-macos-portability-memory](../gotchas/ci-macos-portability-memory.md); four jobs
+then run a quarter of the tests each. Every failure is a Windows defect: fix it, or
+ticket it and gate the test `#[cfg(unix)] // see KT-<n>`. Each quarter attaches its
+JUnit report to the run (`nightly-windows-junit-1` to `-4`).
