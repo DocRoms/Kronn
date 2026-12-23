@@ -2223,6 +2223,7 @@ dependencies = [
  "kronn-models",
  "kronn-redact",
  "kronn-repository",
+ "kronn-runtime",
  "kronn-secrets",
  "kronn-store",
  "libc",
@@ -2779,6 +2780,43 @@ dependencies = [
  "tracing",
  "ts-rs",
  "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "kronn-runtime"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "futures",
+ "image",
+ "inventory",
+ "kronn-config",
+ "kronn-host",
+ "kronn-models",
+ "kronn-repository",
+ "kronn-store",
+ "libc",
+ "regex-lite",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_json_path",
+ "serial_test",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing",
+ "ts-rs",
+ "uuid",
+ "which",
  "wiremock",
 ]
 

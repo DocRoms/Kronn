@@ -17,7 +17,7 @@
 )]
 
 pub use kronn_models::acp;
-pub mod agents;
+pub use kronn_runtime::agents;
 pub mod api;
 pub mod core;
 pub mod db {
@@ -27,7 +27,7 @@ pub mod db {
     #[cfg(all(test, feature = "full-tests"))]
     mod assistant_conversations_tests;
     pub mod audit_documents;
-    pub mod audit_runs;
+    pub use kronn_runtime::db::audit_runs;
     pub mod cli_telemetry;
     pub mod contacts;
     #[cfg(all(test, feature = "full-tests"))]
@@ -58,22 +58,19 @@ pub mod db {
     pub mod workflow_step_rooms;
     pub mod workflow_watch_state;
 }
-pub mod delivery;
-pub mod models {
-    pub use kronn_repository::models::*;
-    pub mod launch_refusal;
-}
+pub use kronn_runtime::delivery;
+pub use kronn_runtime::models;
 pub mod workflows {
+    pub use kronn_config::workflows::project_scope;
+    pub use kronn_repository::workflows::trigger;
+    pub use kronn_runtime::workflows::api_call_step;
+    pub use kronn_runtime::workflows::authoring_doctrine;
+    pub use kronn_runtime::workflows::doctrine_warnings;
+    pub use kronn_runtime::workflows::gate_checkpoint;
+    pub use kronn_runtime::workflows::guard_counters;
+    pub use kronn_runtime::workflows::safety;
     pub use kronn_secrets::workflows::api_call_ratelimit;
     pub use kronn_secrets::workflows::api_call_security;
-    pub mod api_call_step;
-    pub mod authoring_doctrine;
-    pub mod doctrine_warnings;
-    pub mod gate_checkpoint;
-    pub mod guard_counters;
-    pub use kronn_config::workflows::project_scope;
-    pub mod safety;
-    pub use kronn_repository::workflows::trigger;
     pub use kronn_secrets::workflows::tracker;
 }
 

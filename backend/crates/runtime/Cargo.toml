@@ -1,0 +1,57 @@
+[package]
+name = "kronn-runtime"
+description = "Kronn backend, agent detection and runtime checks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_runtime"
+path = "../../src/runtime.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+test-support = ["kronn-host/test-support", "kronn-models/test-support", "kronn-repository/test-support", "kronn-store/test-support", "dep:tempfile"]
+
+[dependencies]
+kronn-host = { path = "../host", default-features = false }
+kronn-models = { path = "../models", default-features = false }
+kronn-repository = { path = "../repository", default-features = false }
+kronn-store = { path = "../store", default-features = false }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+futures = { workspace = true }
+image = { workspace = true }
+inventory = { workspace = true }
+libc = { workspace = true }
+regex-lite = { workspace = true }
+reqwest = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_json_path = { workspace = true }
+tempfile = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+ts-rs = { workspace = true }
+which = { workspace = true }
+
+[dev-dependencies]
+kronn-config = { path = "../config", default-features = false, features = ["test-support"] }
+kronn-host = { path = "../host", default-features = false, features = ["test-support"] }
+kronn-models = { path = "../models", default-features = false, features = ["test-support"] }
+kronn-repository = { path = "../repository", default-features = false, features = ["test-support"] }
+kronn-store = { path = "../store", default-features = false, features = ["test-support"] }
+async-stream = { workspace = true }
+axum = { workspace = true }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+uuid = { workspace = true }
+wiremock = { workspace = true }
