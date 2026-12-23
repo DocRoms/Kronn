@@ -31,7 +31,7 @@ pub use kronn_models::agents::media_capabilities;
 pub mod media_worker;
 pub mod provenance;
 pub use kronn_models::agents::run_progress;
-pub mod tool_trace;
+pub use kronn_repository::agents::tool_trace;
 pub mod vision;
 pub mod wsl;
 

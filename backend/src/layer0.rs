@@ -23,14 +23,8 @@ pub mod core;
 pub mod db;
 pub mod delivery;
 pub mod models {
-    pub use kronn_models::models::*;
-    pub mod drift;
+    pub use kronn_repository::models::*;
     pub mod launch_refusal;
-    pub use drift::*;
-    pub mod projects {
-        pub use super::drift::*;
-        pub use kronn_models::models::projects::*;
-    }
 }
 pub mod workflows {
     pub mod api_call_ratelimit;
@@ -43,7 +37,7 @@ pub mod workflows {
     pub mod project_scope;
     pub mod safety;
     pub mod tracker;
-    pub mod trigger;
+    pub use kronn_repository::workflows::trigger;
 }
 
 pub use crate::db::Database;

@@ -1,0 +1,45 @@
+[package]
+name = "kronn-repository"
+description = "Kronn backend, repository scans, citations and provenance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_repository"
+path = "../../src/repository.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+test-support = ["kronn-host/test-support", "kronn-models/test-support", "dep:tempfile"]
+
+[dependencies]
+kronn-host = { path = "../host", default-features = false }
+kronn-models = { path = "../models", default-features = false }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+cron = { workspace = true }
+directories = { workspace = true }
+futures = { workspace = true }
+inventory = { workspace = true }
+regex-lite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_json_path = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true, optional = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+walkdir = { workspace = true }
+
+[dev-dependencies]
+kronn-host = { path = "../host", default-features = false, features = ["test-support"] }
+kronn-models = { path = "../models", default-features = false, features = ["test-support"] }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
