@@ -258,6 +258,8 @@ Release notes for 0.9.3 and earlier are available in the
   use the language of the room (KT-2573).
 - Projects: deleting a project with its folder first stops its agents, commands, runs
   and task executions. When one does not stop in time, nothing is deleted (KT-2096).
+- Export: more forms of a script argument are masked, such as a comparison with a
+  function call (KT-2638).
 
 ### Internal
 
