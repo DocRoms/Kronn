@@ -653,7 +653,7 @@ A protected request carries one of:
    (`lib.rs`, `strong_code_gate`), and only when a strong confirmation is
    enrolled. A bridge request on a route of its own list (`BRIDGE_ROUTES`) keeps
    that list's scoping, as before. The plugin reach routes and bootstrap
-   (`PERSON_ONLY_ROUTES`) refuse it, code or not (**Plugin reach** above). [src: file: backend/src/lib.rs:842-891#strong_code_gate]
+   (`PERSON_ONLY_ROUTES`) refuse it, code or not (**Plugin reach** above). [src: file: backend/src/lib.rs:867-916#strong_code_gate]
 
 A passkey stays UI-only by nature; the TOTP code works everywhere.
 

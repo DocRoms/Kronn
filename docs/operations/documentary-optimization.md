@@ -5,7 +5,7 @@ reconciliation and before validation. It writes
 `.kronn/audit/document-optimization.json`, Kronn's local working state (listed
 in `.git/info/exclude`, never in your `.gitignore`); any blocking diagnostic prevents the
 audit from completing and the validation endpoint re-runs the same gate before
-recording validated state. [src: file: backend/src/api/audit/full.rs:3337-3404#analyze_and_write] [src: file: backend/src/core/document_optimization.rs:240-250#analyze_and_write] [src: file: backend/src/core/audit_state.rs:38-58#state_dir]
+recording validated state. [src: file: backend/src/api/audit/full.rs:3302-3369#analyze_and_write] [src: file: backend/src/core/document_optimization.rs:240-250#analyze_and_write] [src: file: backend/src/core/audit_state.rs:38-58#state_dir]
 [src: file: backend/src/api/audit/validate.rs:634-650#blocking_diagnostics]
 
 Defaults are 220 words per root adapter, 800 words for `docs/AGENTS.md`, 1,200
@@ -35,12 +35,12 @@ row without its `Latest stable` or `Support end` source and date (or
 `not verified: no source`) raises the non-blocking `stack_currency` warning.
 [src: file: backend/src/core/document_optimization.rs:1586-1601#inspect_stack_currency]
 [src: file: backend/src/core/document_optimization.rs:1840-1912#stack_currency_problems]
-[src: file: backend/src/core/document_optimization.rs:1914-1934#diag]
+[src: file: backend/src/core/document_optimization.rs:1911-1931#diag]
 
 A citation into a path git ignores (a vendored dependency, a build output) that
 is absent from the checkout is refused as before, but the message says the path
 is git-ignored and cannot be verified from a fresh clone, instead of leaving a
-bare "does not exist". [src: file: backend/src/core/document_optimization.rs:895-905#ignored_citation_message]
+bare "does not exist". [src: file: backend/src/core/document_optimization.rs:892-902#ignored_citation_message]
 
 A tech-debt sheet is referenced from prose with a markdown link relative to the
 document, or with the `:exists` presence form of a file citation; the rows Kronn

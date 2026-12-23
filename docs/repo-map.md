@@ -18,7 +18,7 @@ Kronn/
 │   └── src/
 │       ├── main.rs             # Entrypoint, server startup, graceful shutdown (SIGTERM/SIGINT)
 │       ├── lib.rs              # Top crate root: router definition (build_router), auth middleware, CORS
-│       ├── layer0.rs..layer3.rs, access.rs, git.rs, resources.rs, agent_runtime.rs, lanes.rs, audit.rs, portability.rs, federation.rs, plugins.rs, artifacts.rs, rooms.rs, redact.rs # Roots of the crates: which module belongs to which crate
+│       ├── layer0.rs..layer3.rs, access.rs, git.rs, resources.rs, agent_runtime.rs, lanes.rs, audit.rs, portability.rs, federation.rs, plugins.rs, artifacts.rs, rooms.rs, documents.rs, cards.rs, agent_toolbox.rs, discussion_turns.rs, project_folders.rs, audit_runs.rs, redact.rs # Roots of the crates: which module belongs to which crate
 │       ├── uptests/            # Wrappers for tests compiled by a higher crate than their module
 │       ├── models/             # Data models, one module per domain; mod.rs re-exports them (`pub use *`)
 │       ├── api/                # HTTP handlers (one file per domain)

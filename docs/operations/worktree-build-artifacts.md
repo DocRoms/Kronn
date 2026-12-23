@@ -161,7 +161,7 @@ debug information, disable incremental compilation, and explicitly retain
 debug assertions and overflow checks. A developer needing full debug info may
 use Cargo's explicit command-line override, for example
 `cargo build --config 'profile.dev.debug=true'`; this is a local choice and is
-not a global Cargo setting. [src: file: backend/Cargo.toml:272-283#profile.dev]
+not a global Cargo setting. [src: file: backend/Cargo.toml:284-295#profile.dev]
 [src: file: desktop/src-tauri/Cargo.toml:52-58#profile.dev]
 
 Qualification validation resolves a Cargo validation's effective target through
@@ -516,7 +516,7 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_lane_warm.rs:2690-2702#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:649#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:445-499#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:17314-17367#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:17316-17369#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -1094,7 +1094,7 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:16607-16612#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:16609-16614#warm_lane_for_validations]
 [src: file: backend/src/api/orchestration.rs:17519-17522#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:9876#refusal_for]
 
@@ -1315,13 +1315,13 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1252-1256#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1232-1241#exceeded]
-[src: file: backend/src/api/orchestration.rs:15746-15759#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:21834#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:25495#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:15748-15761#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:21836#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:25497#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2898-2998#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
-[src: file: backend/src/api/orchestration.rs:5210#WaitExceeded]
+[src: file: backend/src/api/orchestration.rs:5212#WaitExceeded]
 
 **A seed that fails or times out.** Its slot frees and the lanes queued behind
 it take a slot in turn. A lane at the tip finds the failure recorded for that

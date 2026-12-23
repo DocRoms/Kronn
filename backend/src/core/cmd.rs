@@ -1895,6 +1895,7 @@ mod tests {
             ("backend/src/agent_toolbox.rs", 1),
             ("backend/src/discussion_turns.rs", 1),
             ("backend/src/project_folders.rs", 1),
+            ("backend/src/audit_runs.rs", 1),
             ("backend/tests/api_tests.rs", 1),
             // macOS test only: the helper process and the ps/pgrep/lsof probes
             ("backend/tests/power_guard_orphan.rs", 1),

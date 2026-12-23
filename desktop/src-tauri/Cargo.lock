@@ -2516,6 +2516,7 @@ dependencies = [
  "kronn-agent-tools",
  "kronn-artifacts",
  "kronn-audit",
+ "kronn-audit-runs",
  "kronn-cards",
  "kronn-discussions",
  "kronn-documents",
@@ -2699,6 +2700,39 @@ dependencies = [
  "toml",
  "tracing",
  "ts-rs",
+ "walkdir 3.1.1",
+]
+
+[[package]]
+name = "kronn-audit-runs"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "axum",
+ "chrono",
+ "futures",
+ "inventory",
+ "kronn-agent-tools",
+ "kronn-artifacts",
+ "kronn-cards",
+ "kronn-discussions",
+ "kronn-documents",
+ "kronn-l2",
+ "kronn-plugins",
+ "kronn-projects",
+ "kronn-rooms",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ts-rs",
+ "uuid",
  "walkdir 3.1.1",
 ]
 
@@ -3030,6 +3064,7 @@ dependencies = [
  "kronn-agent-tools",
  "kronn-artifacts",
  "kronn-audit",
+ "kronn-audit-runs",
  "kronn-cards",
  "kronn-discussions",
  "kronn-documents",
