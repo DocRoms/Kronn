@@ -169,7 +169,7 @@ or parent-milestone section: a bounded edit has neither.
 `[src: file: backend/src/api/agent_workspace_tools.rs:2380-2397#validate_range_indentation]`
 `[src: file: backend/src/agents/runner.rs:1401-1415#structural_refusal]`
 `[src: file: backend/src/agents/runner.rs:1417-1434#worker_repair_iteration_limit]`
-`[src: file: backend/src/api/orchestration.rs:15388-15399#worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:15421-15432#worker_scope]`
 
 For a pure insertion, do not make the worker reproduce a paragraph inside a
 replacement range. Use one verified anchor line:
@@ -212,8 +212,8 @@ range. When anything outside the range changed, the range was deleted
 entirely, or it grew past 200 lines, the rework is refused with
 `stale range: …; relaunch with a new worker_scope`, naming the launch range
 and the observed change.
-`[src: file: backend/src/api/orchestration.rs:5482-5550#reanchor_worker_scope]`
-`[src: file: backend/src/api/orchestration.rs:5606-5663#reanchor_execution_scope]`
+`[src: file: backend/src/api/orchestration.rs:5513-5581#reanchor_worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:5637-5694#reanchor_execution_scope]`
 `task_exec_status` now exposes `usage.http` — cumulative HTTP traffic, context peak, and per-phase detail — without prompts or arguments.
 
 Native HTTP delivery — and delivery from a spawned host CLI worker that uses
@@ -304,8 +304,8 @@ like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3754-3759#is_http_chat_agent]
 [src: file: backend/src/agents/runner.rs:11068-11101#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15743-15756#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:16082-16087#Ollama]
+[src: file: backend/src/agents/runner.rs:15751-15764#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:16090-16095#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's

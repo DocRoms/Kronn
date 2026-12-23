@@ -309,6 +309,7 @@ mod tests {
         db
     }
 
+    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[tokio::test]
     async fn the_sweep_removes_what_no_run_will_read_again() {
         let db = db_with_runs().await;
@@ -328,6 +329,7 @@ mod tests {
 
     /// KT-1585 — a base a person chose (`$HOME`-like, or containing the data
     /// dir) is never listed: only Kronn's own directory under it is swept.
+    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[tokio::test]
     async fn the_sweep_never_removes_anything_outside_kronns_own_directory() {
         let db = db_with_runs().await;
@@ -422,6 +424,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[tokio::test]
     async fn the_legacy_directories_move_and_the_dead_ones_are_dropped() {
         let db = db_with_runs().await;

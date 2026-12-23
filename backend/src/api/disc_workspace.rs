@@ -238,9 +238,11 @@ fn validate_workspace(
         "workspace does not belong to the discussion project repositories".to_string()
     })?;
 
+    // Compare in Git's spelling. Keep the canonical path for the declaration.
+    let git_root = crate::core::lane_git::without_verbatim_prefix(top_level.clone());
     let is_registered = registered_worktrees(&repo_root)?
-        .iter()
-        .any(|path| path == &top_level);
+        .into_iter()
+        .any(|path| crate::core::lane_git::without_verbatim_prefix(path) == git_root);
     if !is_registered {
         return Err("workspace is not a registered Git worktree".into());
     }

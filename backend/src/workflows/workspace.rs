@@ -1392,26 +1392,23 @@ impl Workspace {
 
         // Create the worktree with a new branch. A SHA start point sets up no
         // tracking, so `@{u}` keeps meaning "the agent pushed".
-        let mut add = crate::core::cmd::git_cmd();
-        add.args(["worktree", "add", "-b", &branch])
-            .arg(&worktree_path)
-            .current_dir(repo_path);
-        if let Some(sha) = &start_point {
-            add.arg(sha);
-        }
+        let git = crate::core::cmd::git_cmd();
         // Bounded and off the runtime (KT-2100): a FIFO in another registration never ends.
         let (repo, path, made) = (
             repo_path.to_path_buf(),
             worktree_path.clone(),
             branch.clone(),
         );
-        let start = start_point.clone().unwrap_or_else(|| "HEAD".to_string());
+        let start = start_point.clone();
         let output = tokio::task::spawn_blocking(move || {
             crate::core::worktree::bounded_worktree_add(
                 &repo,
-                add,
+                git,
                 &path,
-                Some((&made, &start)),
+                crate::core::worktree::WorktreeAdd::New {
+                    branch: &made,
+                    start: start.as_deref(),
+                },
                 || crate::core::worktree::remove_owned_worktree(&repo, &path),
             )
         })
@@ -1975,10 +1972,7 @@ mod tests {
     fn worktree_base_is_inside_repo() {
         let repo = PathBuf::from("/home/user/project");
         let base = repo.join(".kronn/worktrees");
-        assert_eq!(
-            base.to_str().unwrap(),
-            "/home/user/project/.kronn/worktrees"
-        );
+        assert_eq!(base, PathBuf::from("/home/user/project/.kronn/worktrees"));
     }
 
     #[test]
@@ -1988,8 +1982,8 @@ mod tests {
         let dir_name = build_worktree_dir_name("audit", "aabbccdd-1234");
         let full = base.join(&dir_name);
         assert_eq!(
-            full.to_str().unwrap(),
-            "/repos/myapp/.kronn/worktrees/audit-aabbccdd"
+            full,
+            PathBuf::from("/repos/myapp/.kronn/worktrees/audit-aabbccdd")
         );
     }
 
@@ -2587,7 +2581,8 @@ mod tests {
         let (_dir, repo) = make_test_repo().await;
         let sentinel = repo.join("sentinel.txt");
         let hooks = WorkspaceHooks {
-            after_create: Some(format!("echo touched > {}", sentinel.display())),
+            // Quoted: the shell drops the separators of a bare Windows path.
+            after_create: Some(format!("echo touched > '{}'", sentinel.display())),
             before_run: None,
             after_run: None,
             before_remove: None,

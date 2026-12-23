@@ -825,7 +825,15 @@ mod tests {
         let mut chemins: Vec<&str> = repos.iter().map(|r| r.path.as_str()).collect();
         chemins.sort();
         assert!(
-            chemins.iter().filter(|p| p.contains("/git/")).count() == 3
+            chemins
+                .iter()
+                .filter(|p| {
+                    std::path::Path::new(p)
+                        .iter()
+                        .any(|component| component == "git")
+                })
+                .count()
+                == 3
                 && chemins.iter().any(|p| p.ends_with("2e-cerveau")),
             "trois dépôts sous git/<organisation>/, plus celui à côté: {chemins:?}"
         );

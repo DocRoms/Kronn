@@ -1527,6 +1527,7 @@ fn claude_edits_at_standard() -> bool {
 
 /// The reply of a request granted at once: an asker that cannot edit the project it was
 /// just granted is told so, and told not to work on a copy.
+#[cfg(unix)] // a confined room needs sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_request_granted_at_once_tells_an_asker_that_cannot_edit() {
     use crate::core::config::test_saved_access;

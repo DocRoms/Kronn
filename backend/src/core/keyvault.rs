@@ -1034,10 +1034,15 @@ mod tests {
         let sc = SidecarFile::in_dir(dir.path());
         std::fs::create_dir(sc.path()).unwrap();
         let err = sc.retrieve().unwrap_err();
-        assert!(matches!(
-            err.downcast_ref::<VaultError>(),
-            Some(VaultError::Unavailable(_))
-        ));
+        // Windows answers « access denied » when a folder is read as a file.
+        assert!(
+            match err.downcast_ref::<VaultError>() {
+                Some(VaultError::Unavailable(_)) => true,
+                Some(VaultError::Denied(_)) => cfg!(windows),
+                _ => false,
+            },
+            "{err:#}"
+        );
     }
 
     #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have

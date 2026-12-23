@@ -372,6 +372,7 @@ async fn the_billing_guard_stops_a_step_after_a_failed_generation_and_caps_them(
     assert!(fresh.ok, "{}", fresh.content);
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn a_step_waits_for_the_job_and_finds_the_asset_in_the_run_artifacts() {
     let state = state_with_run(vec![connection(
@@ -1082,6 +1083,7 @@ async fn a_directory_swapped_for_a_link_is_refused_not_followed() {
     assert_eq!(queued(&state).await, 0);
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn a_path_through_a_file_is_not_a_directory_not_a_link() {
     let state = state_with_run(one_connection()).await;
@@ -1141,6 +1143,7 @@ async fn a_project_file_over_the_cap_is_refused() {
     );
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn a_project_file_is_a_picture_by_its_first_bytes_not_its_name() {
     let state = state_with_run(one_connection()).await;
@@ -1192,6 +1195,7 @@ async fn a_project_file_is_a_picture_by_its_first_bytes_not_its_name() {
     assert!(bare.ok, "{}", bare.content);
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn a_name_that_matches_nothing_gets_the_one_scope_refusal() {
     let state = state_with_run(one_connection()).await;
@@ -1263,6 +1267,7 @@ async fn complete_with_picture(state: &AppState, job: &str, file: &str) {
         .unwrap();
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn an_earlier_step_s_picture_is_a_reference_by_job_id_or_artifact_path() {
     let state = state_with_run(one_connection()).await;
@@ -1333,6 +1338,7 @@ async fn an_earlier_step_s_picture_is_a_reference_by_job_id_or_artifact_path() {
     crate::workflows::run_artifacts::remove("media-run");
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn another_run_s_or_project_s_generation_is_not_a_reference() {
     let state = state_with_run(one_connection()).await;

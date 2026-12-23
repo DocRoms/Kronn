@@ -285,7 +285,7 @@ async fn main_tree_fixture(
 async fn git_in(cwd: &std::path::Path, args: &[&str]) -> String {
     let out = crate::core::cmd::async_git_cmd()
         .args(["-c", "commit.gpgsign=false"])
-        .args(args)
+        .args(crate::core::cmd::hostile_git::fixture_args(args))
         .current_dir(cwd)
         .output()
         .await
@@ -3185,6 +3185,7 @@ async fn refusal_stores_no_secret(project: &str, profile: &str) {
 
 // ─── KT-910 — the run's artifacts directory ──────────────────────────
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn an_exec_step_writes_an_image_the_next_steps_find_and_the_run_end_removes() {
     let (state, tokens, agents) = test_state_and_configs();
@@ -4604,6 +4605,7 @@ async fn run_scripts(state: &crate::AppState, workflow: &Workflow, project: &str
     run
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn an_approved_script_loads_its_approved_helper_not_the_worktree_one() {
     let (state, _, _) = test_state_and_configs();
@@ -4658,6 +4660,7 @@ async fn an_approved_script_loads_its_approved_helper_not_the_worktree_one() {
     );
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn a_one_line_change_to_the_script_or_a_module_blocks_the_run_and_names_the_file() {
     let (state, _, _) = test_state_and_configs();
@@ -4723,6 +4726,7 @@ async fn a_one_line_change_to_the_script_or_a_module_blocks_the_run_and_names_th
     assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[tokio::test]
 async fn a_script_saved_by_an_agent_does_not_run_until_a_human_approves_it() {
     let (state, _, _) = test_state_and_configs();

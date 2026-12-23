@@ -10641,17 +10641,18 @@ pub async fn test_worktree(
     // and a duplicate branch would conflict). The operator can then
     // experiment freely; deleting the worktree leaves the original
     // preserved branch untouched.
-    let mut add = crate::core::cmd::git_cmd(); // lane-git-allow: registered checkout
-    add.args(["worktree", "add", "--detach"])
-        .arg(&test_dir)
-        .arg(&branch.head_sha)
-        .current_dir(&repo_path);
+    let git = crate::core::cmd::git_cmd(); // lane-git-allow: registered checkout
+    let head = branch.head_sha.clone();
     // Bounded and off the runtime (KT-2100): a FIFO in another registration never ends.
     let (repo, made, run) = (repo_path.clone(), test_dir.clone(), run_id.clone());
     let added = tokio::task::spawn_blocking(move || {
-        crate::core::worktree::bounded_worktree_add(&repo, add, &made, None, || {
-            crate::core::worktree::remove_test_run_worktree(&repo, &run)
-        })
+        crate::core::worktree::bounded_worktree_add(
+            &repo,
+            git,
+            &made,
+            crate::core::worktree::WorktreeAdd::Detached(&head),
+            || crate::core::worktree::remove_test_run_worktree(&repo, &run),
+        )
     })
     .await
     .unwrap_or_else(|e| Err(format!("task failed: {e}")));
@@ -12592,8 +12593,21 @@ mod tests {
 
     #[test]
     fn the_documented_safe_inline_script_forms_are_accepted() {
+        // Bash can be the WSL launcher. On Windows this shape needs approval.
+        let mut shell = mk_exec_step(
+            "inline",
+            Some("bash"),
+            vec!["-c", "echo \"$1\"", "_", "{{issue.title}}"],
+            None,
+        );
+        let allow = ["bash".to_string()];
+        assert_eq!(
+            validate_exec_steps(std::slice::from_ref(&shell), &allow).is_err(),
+            cfg!(windows)
+        );
+        shell.exec_unmodelled_args_approved = Some(true);
+        assert!(validate_exec_steps(&[shell], &allow).is_ok());
         for (cmd, args) in [
-            ("bash", vec!["-c", "echo \"$1\"", "_", "{{issue.title}}"]),
             (
                 "bash",
                 vec!["-c", "echo run {{run.id}} at {{time.now|fmt:unix}}"],
@@ -13577,10 +13591,10 @@ mod tests {
         let request = || -> CreateWorkflowRequest {
             serde_json::from_value(serde_json::json!({
                 "name": "plan", "project_id": null, "trigger": {"type": "Manual"},
-                "exec_allowlist": ["bash"],
+                "exec_allowlist": ["python3"],
                 "steps": [{"name": "plan", "step_type": {"type": "Exec"},
-                           "exec_command": "bash",
-                           "exec_args": ["-c", "echo \"$1\"", "_", "{{x}}"],
+                           "exec_command": "python3",
+                           "exec_args": ["-c", "import sys; print(sys.argv[1])", "{{x}}"],
                            "exec_unmodelled_args_approved": true}]
             }))
             .unwrap()
@@ -13655,7 +13669,7 @@ mod tests {
         }
         // A hard refusal stays refused at save for an agent too.
         let mut hard = request();
-        hard.steps[0].exec_args = vec!["-c".into(), "echo {{x}}".into()];
+        hard.steps[0].exec_args = vec!["-c".into(), "print({{x}})".into()];
         let Json(refused) = create_as(state.clone(), hard, WorkflowWriter::Agent).await;
         assert!(!refused.success);
         // A human's line in the same shape is trusted and carries no mark.
@@ -13949,11 +13963,10 @@ mod tests {
             vec!["main: aws", "setup: terraform"]
         );
         let human_shape = ExecLineCheckRequest {
-            command: "bash".into(),
+            command: "python3".into(),
             args: vec![
                 "-c".into(),
-                "echo \"$1\"".into(),
-                "_".into(),
+                "import sys; print(sys.argv[1])".into(),
                 "{{x}}".into(),
             ],
             stdin: None,
@@ -13971,11 +13984,10 @@ mod tests {
             .covered
             .is_empty());
         let agent_shape = ExecLineCheckRequest {
-            command: "bash".into(),
+            command: "python3".into(),
             args: vec![
                 "-c".into(),
-                "echo \"$1\"".into(),
-                "_".into(),
+                "import sys; print(sys.argv[1])".into(),
                 "{{x}}".into(),
             ],
             stdin: None,
@@ -13992,7 +14004,7 @@ mod tests {
                 .data
                 .unwrap()
                 .covered,
-            vec!["main: bash"]
+            vec!["main: python3"]
         );
     }
 
@@ -16984,7 +16996,7 @@ mod tests {
         let state = agent_state();
         let mut wf = mk_workflow_for_export("approved");
         wf.project_id = None;
-        wf.exec_allowlist = vec!["terraform".into(), "bash".into()];
+        wf.exec_allowlist = vec!["terraform".into(), "python3".into()];
         let mut plan = mk_exec_step("plan", Some("terraform"), vec!["plan", "{{x}}"], None);
         plan.exec_unmodelled_args_approved = Some(true);
         wf.steps = vec![plan];
@@ -17049,8 +17061,8 @@ mod tests {
         let mut shape = wf.clone();
         shape.steps = vec![mk_exec_step(
             "plan",
-            Some("bash"),
-            vec!["-c", "terraform plan \"$1\"", "_", "{{x}}"],
+            Some("python3"),
+            vec!["-c", "import sys; print(sys.argv[1])", "{{x}}"],
             None,
         )];
         let by_human = import(shape.clone(), false).await;
@@ -17069,7 +17081,7 @@ mod tests {
         let request = |steps: Vec<WorkflowStep>| -> CreateWorkflowRequest {
             serde_json::from_value(serde_json::json!({
                 "name": "shape", "project_id": null, "trigger": {"type": "Manual"},
-                "exec_allowlist": ["bash"], "steps": steps
+                "exec_allowlist": ["python3"], "steps": steps
             }))
             .unwrap()
         };
@@ -17081,7 +17093,7 @@ mod tests {
         .await;
         assert!(
             agent.notice.is_some(),
-            "a bash -c wrap by an agent still waits for a human"
+            "a python3 -c line by an agent still waits for a human"
         );
         let step = &agent.data.unwrap().steps[0];
         assert!(crate::core::inline_code::runtime_refusal(step).is_some());
@@ -17963,7 +17975,9 @@ mod tests {
         let mut step = mk_step("inspect", StepType::Agent);
         step.prompt_template = "Inspect".into();
         step.agent = AgentType::ClaudeCode;
-        step.read_only_repos = vec!["/repos/API équipe".into()];
+        let dir = tempfile::tempdir().unwrap();
+        let repos = dir.path().join("repos");
+        step.read_only_repos = vec![repos.join("API équipe").display().to_string()];
         validate_step_required_fields(&step).unwrap();
         let json = serde_json::to_value(&step).unwrap();
         let decoded: WorkflowStep = serde_json::from_value(json).unwrap();
@@ -17981,7 +17995,7 @@ mod tests {
                 .unwrap_err()
                 .contains("read_only_repos"));
         }
-        step.read_only_repos = vec!["/repos/backend".into()];
+        step.read_only_repos = vec![repos.join("backend").display().to_string()];
         step.step_type = StepType::Exec;
         assert!(validate_step_required_fields(&step)
             .unwrap_err()

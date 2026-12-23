@@ -262,12 +262,13 @@ async fn the_install_is_refused_with_the_fix_when_python3_is_not_on_the_path() {
 
 #[test]
 fn a_run_whose_python3_disappeared_says_what_to_install() {
-    // A real spawn of `python3` with no python3 on the child's PATH.
+    // Changing the child's PATH can still find the parent's Python on Windows.
+    // Name a missing file directly and collect any unexpected child.
     let empty = tempfile::tempdir().unwrap();
-    let error = Command::new("python3")
-        .env("PATH", empty.path())
-        .spawn()
-        .expect_err("no python3 on that PATH");
+    let error = Command::new(empty.path().join("python3"))
+        .output()
+        .expect_err("the empty directory has no python3");
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     let step = &template(None).contribute.steps[0];
     let message = crate::workflows::exec_step::spawn_failure(&step.name, "python3", &error);
     assert_eq!(

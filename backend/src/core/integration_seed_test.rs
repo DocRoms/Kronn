@@ -56,6 +56,27 @@ fn commit_change(repo: &Path, file: &str, text: &str) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
+#[test]
+fn seed_git_uses_git_path_spelling_for_the_checkout_and_private_index() {
+    let (_tmp, repo) = repo();
+    let layout = SeedLayout::at(PathBuf::from(r"\\?\C:\seed space"));
+    let cmd = seed_git(&repo, r"\\?\UNC\server\share\repo.git", &layout).unwrap();
+    let plain = SeedLayout::at(PathBuf::from(r"C:\seed space"));
+    assert_eq!(cmd.get_current_dir(), Some(layout.root.as_path()));
+    let args: Vec<_> = cmd.get_args().collect();
+    let tree = format!("--work-tree={}", plain.checkout.display());
+    assert!(
+        args.ends_with(&[r"--git-dir=\\server\share\repo.git".as_ref(), tree.as_ref()]),
+        "{args:?}"
+    );
+    let index = cmd
+        .get_envs()
+        .find(|(key, _)| *key == "GIT_INDEX_FILE")
+        .unwrap()
+        .1;
+    assert_eq!(index, Some(plain.root.join(INDEX_FILE).as_os_str()));
+}
+
 type OnBuild = Box<dyn Fn(&ProbeCommand) + Send + Sync>;
 
 /// Records the commands; succeeds or fails the builds; writes a `debug/` like Cargo.
@@ -660,6 +681,7 @@ fn the_seed_inputs_are_read_from_the_tip_checkout() {
     );
 }
 
+#[cfg(unix)] // Windows has no build copies: clone_tree is Unix-only and the open lock prevents renaming
 #[test]
 fn seeds_of_gone_branches_are_pruned_and_live_ones_kept() {
     let (_tmp, repo) = repo();
@@ -854,6 +876,7 @@ fn a_filter_the_tip_selects_never_runs_in_the_seed_checkout() {
     );
 }
 
+#[cfg(unix)] // Windows has no build copies: clone_tree is Unix-only and the open lock prevents renaming
 #[test]
 fn a_lock_waited_on_while_the_seed_was_removed_is_not_taken() {
     let (_tmp, repo) = repo();

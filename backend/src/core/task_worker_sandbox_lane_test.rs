@@ -104,6 +104,7 @@ fn the_profile_never_opens_the_per_user_darwin_temp_dir() {
     assert!(writable.iter().any(|root| tmp.starts_with(root)));
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn confining_a_probe_keeps_its_command_cwd_env_and_timeout() {
     let layout = layout();

@@ -8,19 +8,23 @@ fn write(path: &Path, text: &str) {
 
 /// A `debug/` with one unit per case, named as Cargo names them.
 fn debug_with_units(dir: &Path, seed: &Path, seed_debug: &Path) {
-    let seed = seed.display();
-    let seed_debug = seed_debug.display();
     // Names a file outside its package by its absolute path.
     write(
         &dir.join(".fingerprint/x-1111aaaa/dep-lib-x"),
-        &format!("\u{0}\u{1}{seed}/x/src/../../shared.txt"),
+        &format!(
+            "\u{0}\u{1}{}",
+            seed.join("x/src/../../shared.txt").display()
+        ),
     );
     write(&dir.join("deps/x-1111aaaa.d"), "x: src/lib.rs\n");
     // Names only the seed's own target (an OUT_DIR): Cargo relocates it.
     write(&dir.join(".fingerprint/p-2222bbbb/dep-lib-p"), "src/lib.rs");
     write(
         &dir.join("deps/p-2222bbbb.d"),
-        &format!("# env-dep:OUT_DIR={seed_debug}/build/p-3333cccc/out\n"),
+        &format!(
+            "# env-dep:OUT_DIR={}\n",
+            seed_debug.join("build/p-3333cccc/out").display()
+        ),
     );
     // `env!("CARGO_MANIFEST_DIR")`: only rustc's dep-info keeps it.
     write(
@@ -29,7 +33,10 @@ fn debug_with_units(dir: &Path, seed: &Path, seed_debug: &Path) {
     );
     write(
         &dir.join("deps/q_q-4444dddd.d"),
-        &format!("# env-dep:CARGO_MANIFEST_DIR={seed}/q\n"),
+        &format!(
+            "# env-dep:CARGO_MANIFEST_DIR={}\n",
+            seed.join("q").display()
+        ),
     );
     // A build script that printed a path of the checkout.
     write(
@@ -38,7 +45,7 @@ fn debug_with_units(dir: &Path, seed: &Path, seed_debug: &Path) {
     );
     write(
         &dir.join("build/r-5555eeee/output"),
-        &format!("cargo:rustc-env=DATA={seed}/r/data\n"),
+        &format!("cargo:rustc-env=DATA={}\n", seed.join("r/data").display()),
     );
     // A registry crate: nothing of the checkout.
     write(
@@ -70,11 +77,13 @@ fn units_naming_the_seed_checkout_are_dropped_and_the_rest_is_kept() {
 
 /// The same cases in the layout of Cargo 1.100: `build/<pkg>/<hash>/`.
 fn debug_with_units_v2(dir: &Path, seed: &Path, seed_debug: &Path) {
-    let (seed, seed_debug) = (seed.display(), seed_debug.display());
     let unit = |pkg: &str, hash: &str| dir.join(BUILD_DIR).join(pkg).join(hash);
     write(
         &unit("x", "1111aaaa").join("fingerprint/dep-test-lib-x"),
-        &format!("\u{0}\u{1}{seed}/x/src/../../shared.txt"),
+        &format!(
+            "\u{0}\u{1}{}",
+            seed.join("x/src/../../shared.txt").display()
+        ),
     );
     write(
         &unit("x", "1111aaaa").join("out/x-1111aaaa.d"),
@@ -86,7 +95,10 @@ fn debug_with_units_v2(dir: &Path, seed: &Path, seed_debug: &Path) {
     );
     write(
         &unit("p", "2222bbbb").join("out/p-2222bbbb.d"),
-        &format!("# env-dep:OUT_DIR={seed_debug}/build/p/3333cccc/out\n"),
+        &format!(
+            "# env-dep:OUT_DIR={}\n",
+            seed_debug.join("build/p/3333cccc/out").display()
+        ),
     );
     write(
         &unit("q", "4444dddd").join("fingerprint/dep-test-lib-q"),
@@ -94,7 +106,10 @@ fn debug_with_units_v2(dir: &Path, seed: &Path, seed_debug: &Path) {
     );
     write(
         &unit("q", "4444dddd").join("out/q-4444dddd.d"),
-        &format!("# env-dep:CARGO_MANIFEST_DIR={seed}/q\n"),
+        &format!(
+            "# env-dep:CARGO_MANIFEST_DIR={}\n",
+            seed.join("q").display()
+        ),
     );
     // A build script's run printed a checkout path; its compile did not.
     write(
@@ -103,7 +118,7 @@ fn debug_with_units_v2(dir: &Path, seed: &Path, seed_debug: &Path) {
     );
     write(
         &unit("r", "5555eeee").join("run/stdout"),
-        &format!("cargo:rustc-env=DATA={seed}/r/data\n"),
+        &format!("cargo:rustc-env=DATA={}\n", seed.join("r/data").display()),
     );
     write(
         &unit("r", "5656eeee").join("fingerprint/build-script-build-script-build.json"),
@@ -215,10 +230,7 @@ fn mtimes_follow_the_seed_checkout_for_files_of_the_same_size() {
     write(&seed.join("src/other.rs"), "short");
     write(&lane.join("src/other.rs"), "longer text");
     let old = SystemTime::now() - Duration::from_secs(3600);
-    std::fs::File::open(seed.join("src/lib.rs"))
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
+    crate::core::test_mode::set_fixture_mtime(seed.join("src/lib.rs"), old);
 
     let files = [
         PathBuf::from("src/lib.rs"),
@@ -346,10 +358,7 @@ fn seeded() -> Seeded {
     // Sources older than the build, as in a checkout written before it.
     let old = SystemTime::now() - Duration::from_secs(600);
     for file in SOURCES.iter().chain(["shared.txt"].iter()) {
-        std::fs::File::open(seed.join(file))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+        crate::core::test_mode::set_fixture_mtime(seed.join(file), old);
     }
     let seed_target = tmp.path().join("seed-target");
     build(&seed, &seed_target);
@@ -465,7 +474,10 @@ fn an_oversized_file_or_a_build_script_dep_info_naming_the_checkout_drops_its_un
     );
     write(
         &debug.join("build/w-9999bbbb/build_script_build-9999bbbb.d"),
-        &format!("# env-dep:CARGO_MANIFEST_DIR={}/w\n", seed.display()),
+        &format!(
+            "# env-dep:CARGO_MANIFEST_DIR={}\n",
+            seed.join("w").display()
+        ),
     );
     write(
         &debug.join(".fingerprint/v-1212cccc/dep-lib-v"),
@@ -534,10 +546,7 @@ fn a_build_script_that_baked_the_seed_checkout_in_reruns_from_the_lane() {
     baking_workspace(&seed);
     let old = SystemTime::now() - Duration::from_secs(600);
     for file in ["Cargo.toml", "y/Cargo.toml", "y/build.rs", "y/src/lib.rs"] {
-        std::fs::File::open(seed.join(file))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+        crate::core::test_mode::set_fixture_mtime(seed.join(file), old);
     }
     let seed_target = tmp.path().join("seed-target");
     build(&seed, &seed_target);
@@ -568,10 +577,7 @@ fn touched_files_are_dated_and_symlinks_left_alone() {
     let outside = tmp.path().join("outside.txt");
     write(&outside, "o");
     let old = SystemTime::now() - Duration::from_secs(3600);
-    std::fs::File::open(&outside)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
+    crate::core::test_mode::set_fixture_mtime(&outside, old);
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, root.join("link.txt")).unwrap();
     let now = SystemTime::now();
@@ -602,7 +608,7 @@ fn a_fingerprint_directory_that_is_a_link_is_refused_and_nothing_it_leads_to_goe
     // What the link leads to looks like a foreign unit.
     write(
         &projects.join("my-project/notes"),
-        &format!("{}/x/src/lib.rs", seed.display()),
+        &format!("{}", seed.join("x/src/lib.rs").display()),
     );
     let debug = tmp.path().join("lane-target/debug");
     std::fs::create_dir_all(&debug).unwrap();
@@ -630,7 +636,10 @@ fn a_foreign_build_script_compile_drops_its_run_as_well() {
     );
     write(
         &debug.join("build/s-7777aaaa/build_script_build-7777aaaa.d"),
-        &format!("# env-dep:CARGO_MANIFEST_DIR={}/s\n", seed.display()),
+        &format!(
+            "# env-dep:CARGO_MANIFEST_DIR={}\n",
+            seed.join("s").display()
+        ),
     );
     write(
         &debug.join(".fingerprint/s-8888bbbb/run-build-script-build-script-build.json"),
@@ -678,10 +687,7 @@ fn files_are_dated_only_through_real_directories_and_only_when_regular() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("rc"), "mine").unwrap();
     let old = SystemTime::now() - Duration::from_secs(90 * 24 * 3600);
-    std::fs::File::open(outside.join("rc"))
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
+    crate::core::test_mode::set_fixture_mtime(outside.join("rc"), old);
     std::os::unix::fs::symlink(&outside, root.join("src")).unwrap();
     let fifo = std::ffi::CString::new(root.join("pipe").to_str().unwrap()).unwrap();
     // SAFETY: a NUL-terminated path.
@@ -854,7 +860,7 @@ fn a_v1_build_script_directory_holding_a_fingerprint_below_it_is_still_read() {
     );
     write(
         &debug.join("build/foo-1234abcd/output"),
-        &format!("cargo:rustc-env=DATA={}/foo/data\n", seed.display()),
+        &format!("cargo:rustc-env=DATA={}\n", seed.join("foo/data").display()),
     );
     write(
         &debug.join("build/foo-1234abcd/sub/fingerprint/dep-lib-foo"),
@@ -881,7 +887,7 @@ fn a_foreign_build_script_in_one_layout_drops_the_package_scripts_of_the_other()
     );
     write(
         &debug.join("build/m-1111aaaa/output"),
-        &format!("cargo:rustc-env=DATA={}/m\n", seed.display()),
+        &format!("cargo:rustc-env=DATA={}\n", seed.join("m").display()),
     );
     write(
         &debug.join("build/m/2222bbbb/fingerprint/build-script-build-script-build.json"),
@@ -898,7 +904,7 @@ fn a_foreign_build_script_in_one_layout_drops_the_package_scripts_of_the_other()
     );
     write(
         &debug.join("build/n/3333cccc/run/stdout"),
-        &format!("cargo:rustc-env=DATA={}/n\n", seed.display()),
+        &format!("cargo:rustc-env=DATA={}\n", seed.join("n").display()),
     );
     write(
         &debug.join(".fingerprint/n-4444dddd/build-script-build-script-build.json"),
@@ -929,7 +935,10 @@ fn a_foreign_build_script_compile_with_a_clean_run_drops_both_in_either_layout()
     );
     write(
         &unit("7777aaaa").join("out/build_script_build.d"),
-        &format!("# env-dep:CARGO_MANIFEST_DIR={}/s\n", seed.display()),
+        &format!(
+            "# env-dep:CARGO_MANIFEST_DIR={}\n",
+            seed.join("s").display()
+        ),
     );
     write(
         &unit("8888bbbb").join("fingerprint/run-build-script-build-script-build.json"),
@@ -954,7 +963,7 @@ fn a_foreign_build_script_compile_with_a_clean_run_drops_both_in_either_layout()
     );
     write(
         &debug.join("build/u-2222dddd/output"),
-        &format!("cargo:rustc-env=DATA={}/u\n", seed.display()),
+        &format!("cargo:rustc-env=DATA={}\n", seed.join("u").display()),
     );
 
     let report = drop_foreign_units(&debug, &seed, &[]).unwrap();
@@ -973,7 +982,7 @@ fn a_v2_run_whose_fingerprint_is_gone_still_drops_its_compile() {
     let unit = |hash: &str| debug.join("build/r").join(hash);
     write(
         &unit("5555eeee").join("run/stdout"),
-        &format!("cargo:rustc-env=DATA={}/r/data\n", seed.display()),
+        &format!("cargo:rustc-env=DATA={}\n", seed.join("r/data").display()),
     );
     write(
         &unit("5656eeee").join("fingerprint/build-script-build-script-build.json"),

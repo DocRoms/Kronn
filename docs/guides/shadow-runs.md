@@ -84,7 +84,7 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:4148#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/api/workflows.rs:4150#AGENT_SHADOW_REFUSAL]
 [src: file: backend/src/workflows/shadow.rs:1895-1897#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
@@ -421,8 +421,8 @@ loads and the one each of its shadows tests.
 
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
-[src: file: backend/src/workflows/shadow.rs:1957#promote]
-[src: file: backend/src/api/workflows.rs:4069-4073#promote_shadow]
+[src: file: backend/src/workflows/shadow.rs:1956#promote]
+[src: file: backend/src/api/workflows.rs:4071-4075#promote_shadow]
 
 ## From the workflow-level shadow
 
@@ -433,8 +433,8 @@ of a flat shadow is named `shadow`, a lane keeps its id, label, projects,
 sampling, skills, prompt and budget, and an agent set for a named step goes to
 that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
-[src: file: backend/src/workflows/shadow.rs:2219#legacy_shadow_to_steps]
-[src: file: backend/src/workflows/shadow.rs:2219#migrate_workflow_shadows]
+[src: file: backend/src/workflows/shadow.rs:2218#legacy_shadow_to_steps]
+[src: file: backend/src/workflows/shadow.rs:2218#migrate_workflow_shadows]
 [src: file: backend/src/db/workflows.rs:2722-2725#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.

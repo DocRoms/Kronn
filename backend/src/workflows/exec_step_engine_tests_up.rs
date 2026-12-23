@@ -64,8 +64,15 @@ async fn readiness_reports_the_executor_s_static_refusals() {
     setup.exec_setup_args = vec!["push".into(), "-f".into()];
     let mut templated = exec_step("later", Some("git"), vec!["push", "{{mode}}"], None);
     templated.exec_unmodelled_args_approved = Some(true);
+    let work = tempfile::tempdir().unwrap();
     for (step, phase) in [(&mut main, "main"), (&mut setup, "setup")] {
-        let outcome = execute_exec_step(step, &allow, "/tmp", &TemplateContext::new()).await;
+        let outcome = execute_exec_step(
+            step,
+            &allow,
+            work.path().to_str().unwrap(),
+            &TemplateContext::new(),
+        )
+        .await;
         assert_eq!(outcome.result.status, RunStatus::Failed);
         let mut wf: Workflow = serde_json::from_value(serde_json::json!({
             "id": "w", "name": "w", "project_id": null, "trigger": {"type": "Manual"},

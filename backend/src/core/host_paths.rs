@@ -380,6 +380,7 @@ mod tests {
     /// The Claude round-2 case: `/home/u` is a symlink to `/data/u`, so the
     /// declared folder reads `/data/u/Repositories` while projects are stored
     /// under `/home/u`. The mount table still says the folder is writable.
+    #[cfg(unix)] // reads a POSIX mount table
     #[test]
     #[serial]
     fn a_repository_on_a_read_write_mount_is_writable_whatever_spelling_declared_it() {

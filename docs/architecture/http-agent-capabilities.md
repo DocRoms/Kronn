@@ -51,7 +51,7 @@ capability they appear to have is a **tool Kronn executes server-side on their b
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
 any MCP environment is built [src: file: backend/src/agents/runner.rs:11068-11101#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15579-15596#insert_claude_mcp_config].
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15587-15604#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -164,7 +164,7 @@ Returning to Standard or Trusted restores the saved permissions on the next
 check. A worker still runs in the checkout assigned to its task.
 [src: file: backend/src/db/discussion_scope.rs:137#room_runs_workers_on]
 [src: file: backend/src/db/discussion_scope.rs:407#scope_for_caller]
-[src: file: backend/src/api/agent_tools_http_roots_tests.rs:257#full_access_temporarily_supersedes_a_read_grant]
+[src: file: backend/src/api/agent_tools_http_roots_tests.rs:262#full_access_temporarily_supersedes_a_read_grant]
 
 For a task in another repository, pass its `project_id` to `agent_list`.
 Kronn checks the room's current code access before checking workers against
@@ -172,9 +172,9 @@ that project. Omit the id for the room's own repository. Copy an available
 `worker` into `task_exec_prepare`, including the exact session id for a CLI.
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
-[src: file: backend/src/api/orchestration.rs:24606-24636#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:24639-24669#target_aware_task_worker_catalogue_for_discussion]
 [src: file: backend/src/core/agent_fallback.rs:338-341#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:28891-28892#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:28924-28925#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -274,7 +274,7 @@ discussion receives a request to select a worker with Git access through
 `task_exec_reassign`. The hold survives restarts. Choosing another HTTP worker
 is refused for this attempt. A failed validation can still return to the same worker.
 [src: file: backend/src/db/orchestration.rs:11855-11857#awaiting_git_worker]
-[src: file: backend/src/api/orchestration.rs:10041-10193#send_merge_conflict]
+[src: file: backend/src/api/orchestration.rs:10072-10224#send_merge_conflict]
 [src: file: backend/src/db/orchestration.rs:6962-7067#commit_integration_rework]
 
 The general HTTP agent can check `git_status` up to 24 times by default, enough to check
@@ -369,7 +369,7 @@ overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:437-490#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
 [src: file: backend/src/workflows/steps.rs:2064-2068#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:14977-14981#validate]
+[src: file: backend/src/agents/runner.rs:14985-14989#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -479,7 +479,7 @@ one.
 killing the lifeline PID does not stop it. A Full audit therefore registers a
 cancellation token per step, and `cancel_audit` trips it
 [src: file: backend/src/api/audit/full.rs:1915-1920#agent_cancels]
-[src: file: backend/src/api/audit/full.rs:4753-4756#agent_cancels]. Since KT-927 the partial audit does
+[src: file: backend/src/api/audit/full.rs:4761-4764#agent_cancels]. Since KT-927 the partial audit does
 the same, and so does an ACP agent, whose PID is a lifeline too: see
 [auditing with an ACP agent](audit-acp-agents.md).
 

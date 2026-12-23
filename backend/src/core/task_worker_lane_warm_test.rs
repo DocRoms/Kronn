@@ -738,15 +738,9 @@ fn seed_unit(debug: &Path, hash: &str, age_days: u64) {
     )
     .unwrap();
     for file in ["test-lib-kronn", "test-lib-kronn.json"] {
-        std::fs::File::open(fingerprint.join(file))
-            .unwrap()
-            .set_modified(age)
-            .unwrap();
+        crate::core::test_mode::set_fixture_mtime(fingerprint.join(file), age);
     }
-    std::fs::File::open(&fingerprint)
-        .unwrap()
-        .set_modified(age)
-        .unwrap();
+    crate::core::test_mode::set_fixture_mtime(&fingerprint, age);
     std::fs::write(debug.join("deps").join(format!("kronn-{hash}")), "bin").unwrap();
 }
 
@@ -2305,7 +2299,7 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
             "-c",
             "commit.gpgsign=false",
         ])
-        .args(args)
+        .args(crate::core::cmd::hostile_git::fixture_args(args))
         .current_dir(dir)
         .output()
         .unwrap();
@@ -2403,7 +2397,11 @@ impl ProbeRunner for SeedCargo {
         std::fs::create_dir_all(fingerprints.join("b-2222bbbb")).unwrap();
         std::fs::write(
             fingerprints.join("b-2222bbbb/dep-lib-b"),
-            format!("{}/backend/../shared.txt", probe.cwd.display()),
+            probe
+                .cwd
+                .join("backend/../shared.txt")
+                .to_string_lossy()
+                .as_bytes(),
         )
         .unwrap();
         std::fs::write(target.join("debug").join(CARGO_BUILD_LOCK), "").unwrap();
@@ -2569,16 +2567,19 @@ fn a_main_checkout_seed_loses_the_units_that_name_the_main_checkout() {
     std::fs::create_dir_all(fingerprints.join("kronn-9999aaaa")).unwrap();
     std::fs::write(
         fingerprints.join("kronn-9999aaaa/dep-lib-kronn"),
-        format!(
-            "{}/backend/crates/host/../../src/host.rs",
-            fx.repo.display()
-        ),
+        fx.repo
+            .join("backend/crates/host/../../src/host.rs")
+            .to_string_lossy()
+            .as_bytes(),
     )
     .unwrap();
     std::fs::create_dir_all(fingerprints.join("serde-1234abcd")).unwrap();
     std::fs::write(
         fingerprints.join("serde-1234abcd/dep-lib-serde"),
-        format!("{}/debug/build/serde-1234abcd/out/x.rs", target.display()),
+        target
+            .join("debug/build/serde-1234abcd/out/x.rs")
+            .to_string_lossy()
+            .as_bytes(),
     )
     .unwrap();
 

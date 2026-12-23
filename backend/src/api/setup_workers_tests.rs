@@ -631,14 +631,28 @@ fn managed_worktree_roots_are_validated_absolute_paths() {
         managed_worktree_roots: roots.iter().map(|root| root.to_string()).collect(),
         ..Default::default()
     };
-    assert!(with(&["/srv/lanes", "/Users/me/.kronn/autocode-worktrees"])
-        .validate()
-        .is_ok());
-    for bad in ["", "relative/lane", "/srv/../etc", "/", "/srv/\0lane"] {
+    let base = std::env::temp_dir();
+    let lanes = base.join("lanes");
+    let worktrees = base.join(".kronn/autocode-worktrees");
+    assert!(
+        with(&[lanes.to_str().unwrap(), worktrees.to_str().unwrap()])
+            .validate()
+            .is_ok()
+    );
+    let parent = base.join("srv/../etc");
+    let root = base.ancestors().last().unwrap().to_str().unwrap();
+    let nul = base.join("bad\0lane");
+    for bad in [
+        "",
+        "relative/lane",
+        parent.to_str().unwrap(),
+        root,
+        nul.to_str().unwrap(),
+    ] {
         assert!(with(&[bad]).validate().is_err(), "{bad:?} must be refused");
     }
     let too_many: Vec<String> = (0..=crate::models::MAX_MANAGED_WORKTREE_ROOTS)
-        .map(|n| format!("/srv/lane-{n}"))
+        .map(|n| base.join(format!("lane-{n}")).display().to_string())
         .collect();
     assert!(WorkersConfig {
         managed_worktree_roots: too_many,
@@ -648,17 +662,15 @@ fn managed_worktree_roots_are_validated_absolute_paths() {
     .is_err());
 
     // A hand-edited config.toml never widens the managed set past valid paths.
-    let hand_edited = with(&["/srv/ok", "relative", "/", "/a/../b"]);
+    let ok = lanes.to_str().unwrap();
+    let hand_edited = with(&[ok, "relative", root, parent.to_str().unwrap()]);
     assert_eq!(
         crate::models::effective_managed_worktree_roots(&hand_edited.managed_worktree_roots),
-        vec![std::path::PathBuf::from("/srv/ok")]
+        vec![lanes.clone()]
     );
     let round_trip: WorkersConfig =
-        toml::from_str(&toml::to_string(&with(&["/srv/ok"])).unwrap()).unwrap();
-    assert_eq!(
-        round_trip.managed_worktree_roots,
-        vec!["/srv/ok".to_string()]
-    );
+        toml::from_str(&toml::to_string(&with(&[ok])).unwrap()).unwrap();
+    assert_eq!(round_trip.managed_worktree_roots, vec![ok]);
 }
 
 /// KT-2129 — the ceiling is project over global over default, inside [60, 14400].

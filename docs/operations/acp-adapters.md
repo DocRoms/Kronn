@@ -50,7 +50,7 @@ the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs:6136-6164#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4381-4399#task_worker_route_policy]
 [src: file: backend/src/agents/runner.rs:5477#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:16933-16943#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16961-16971#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -59,8 +59,8 @@ process wait. Cancellation during startup remains effective when the child is
 registered; abandoning the prompt releases its owned process group. Explicit
 cancellation reaps the child. Cleanup failures are reported through the same
 redacted runner diagnostic as prompt failures, never as a clean success.
-[src: file: backend/src/acp/adapter_process.rs:184-245#AdapterTurn]
-[src: file: backend/src/acp/adapter_process.rs:248-267#install]
+[src: file: backend/src/acp/adapter_process.rs:217-291#AdapterTurn]
+[src: file: backend/src/acp/adapter_process.rs:294-313#install]
 [src: file: backend/src/acp/adapter_process.rs:292-302#cancel]
 [src: file: backend/src/agents/runner.rs:7193-7224#acp_failure_diagnostic]
 [src: file: backend/src/agents/runner.rs:7193-7218#acp_failure_diagnostic]
@@ -106,7 +106,7 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:15198-15249#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:15206-15257#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
@@ -130,7 +130,7 @@ to the displayed reply. Thought, tool-content and unknown labelled updates do
 not become answer text; tool and usage events still follow their own paths.
 Older runtimes with unlabelled content retain their compatibility path.
 An echo without an agent message therefore supplies no answer text.
-[src: file: backend/src/acp.rs:1603-1610#is_answer]
+[src: file: backend/src/acp.rs:1738-1745#is_answer]
 [ACP session updates](https://agentclientprotocol.com/protocol/v1/prompt-turn#session-updates)
 
 Native tool banners retain the reported tool name, a bounded redacted input
@@ -186,7 +186,7 @@ subject to that filter. A permission request for a runtime-registered Kronn
 tool may read or write with `full_access=false`, but must still identify the
 bound protocol session and an authorized server/tool. Missing or ambiguous
 identity remains refused; registration does not grant filesystem access.
-[src: file: backend/src/acp.rs:1679-1718#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1814-1853#native_session_mcp_servers]
 [src: file: backend/src/acp/permission_broker.rs:630-638#trusted_internal_call]
 
 An untargeted `disc_append` from a native agent, a workflow step or a
@@ -269,7 +269,7 @@ project path never reuses that identifier.
   checks both ownership records, the command, arguments and environment
   before using the host key. Only the permission is passed on the command
   line. Ambiguous names and mismatched credential entries get no such grant.
-  [src: file: backend/src/core/mcp_scanner.rs:7529-7610#synced_codex_project_keys]
+  [src: file: backend/src/core/mcp_scanner.rs:7572-7653#synced_codex_project_keys]
   [src: file: backend/src/acp/codex_adapter.rs:1574-1661#synced_project_tools_use_the_codex_key_without_exposing_credentials]
   [src: file: backend/src/acp/codex_adapter.rs:305-446#codex_project_mcp_override]
   [src: file: backend/src/acp/codex_adapter.rs:592-619]

@@ -1139,11 +1139,11 @@ tokens. Recheck the selected target with execution preflight before launching,
 preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
-[src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:23049-23250#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:24398-24440#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:24694-24742#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:24744-24814#task_exec_prepare]
+[src: file: backend/src/models/orchestration.rs:1224-1247#TaskWorkerTier]
+[src: file: backend/src/api/orchestration.rs:23082-23283#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:24431-24473#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:24727-24775#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:24777-24847#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1222,7 +1222,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7599-7601#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7601-7603#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are

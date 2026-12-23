@@ -275,7 +275,7 @@ of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:297-310#tool_stall_reason]
 [src: file: backend/src/agents/runner.rs:7010#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7067-7082#begin_tool]
 [src: file: backend/src/agents/runner_idle_test.rs:2032-2155#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
-[src: file: backend/src/acp.rs:1632-1646#ToolCallEnded] [src: file: backend/src/acp.rs:484-489#Activity]
+[src: file: backend/src/acp.rs:1767-1781#ToolCallEnded] [src: file: backend/src/acp.rs:619-624#Activity]
 
 **Input validation**: title ≤ 500 chars, content ≤ 100KB, workflow ≤ 20 steps, workflow name ≤ 200 chars.
 
@@ -693,7 +693,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   prunable entries under `<repo>/.kronn/`. Boot repeats that prune for every
   project. It never runs a blanket `git worktree prune`: that would also drop
   a user's own worktree on an unmounted drive.
-  [src: file: backend/src/core/worktree.rs:3070-3078#remove_nested_worktrees]
+  [src: file: backend/src/core/worktree.rs:3067-3075#remove_nested_worktrees]
   [src: file: backend/src/core/worktree.rs:3111-3121#prune_kronn_worktrees]
   [src: file: backend/src/workflows/workspace.rs:1149-1167#prune_orphan_worktrees]
   Kronn removes the checkout and its registration itself, as above; the run's own
@@ -743,7 +743,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
 
   Isolation itself stays the workflow's decision: inheriting a recipe never
   turns a read-only fan-out into an isolated run.
-  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6854-6866#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
+  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6845-6857#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
 
 **MCP injection:**
 - `read_all_mcp_contexts()` reads `.mcp.json` and per-project MCP context files (`docs/operations/mcp-servers/*.md`).
@@ -1074,7 +1074,7 @@ definition from the database — keep it, and the step provenance names the agen
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
 `[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:232-289#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1703-1723#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8281-8283#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8280-8336#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8051#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/api/workflows.rs:8283-8285#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8280-8336#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8053#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:

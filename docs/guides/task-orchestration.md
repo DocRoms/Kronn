@@ -236,10 +236,10 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:17973-17974#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:17997-18079#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:14661-14685#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:26735-26845#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs:18006-18007#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:18030-18112#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:14694-14718#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs:26755-26865#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -316,9 +316,9 @@ delivery manifest and diff, then choose one of:
   worktree, these checks followed by `git merge --ff-only` are not an atomic
   compare-and-swap transaction; a target no worktree has checked out advances
   by a `git update-ref` compare-and-swap instead.
-  [src: file: backend/src/core/worktree.rs:6051-6079#write_backup_ref]
-  [src: file: backend/src/core/worktree.rs:6858-6878#fast_forward_target_to]
-  [src: file: backend/src/core/worktree.rs:6803-6856#update_ref_target_to]
+  [src: file: backend/src/core/worktree.rs:6100-6128#write_backup_ref]
+  [src: file: backend/src/core/worktree.rs:6907-6927#fast_forward_target_to]
+  [src: file: backend/src/core/worktree.rs:6852-6905#update_ref_target_to]
 - **Request changes** — enter concrete feedback. The same worker, discussion,
   branch and worktree resume for the next bounded review round.
 
@@ -332,7 +332,7 @@ files in the one checkout stop the operation without switching or overwriting
 another checkout. Unrelated changes in the registered project's
 main checkout do not block a clean target in another worktree. See
 [`pinned-target-worktree.md`](../testing/pinned-target-worktree.md).
-[src: file: backend/src/core/worktree.rs:6472-6479#integration_target]
+[src: file: backend/src/core/worktree.rs:6521-6528#integration_target]
 
 Worker-written DoD claims, a checked box in the live Planning task and a
 principal approval without attempt-scoped evidence are all insufficient. This
@@ -381,8 +381,8 @@ integration branch stays green on the strict `docs_citations_resolve_in_the_repo
 test without a release-time sweep. A citation the lane breaks for good (symbol
 removed or renamed) is the lane's to fix; the worker brief says so. The merge a
 worker finishes with `task_exec_commit` runs the same settlement.
-[src: file: backend/src/core/worktree.rs:6094-6198#build_candidate_detailed]
-[src: file: backend/src/core/worktree.rs:6318-6381#settle_branch_docs]
+[src: file: backend/src/core/worktree.rs:6143-6247#build_candidate_detailed]
+[src: file: backend/src/core/worktree.rs:6367-6430#settle_branch_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:333-349#resolve_anchor_only_conflicts]
 [src: file: backend/src/core/docs_citations/merge.rs:781-841#newly_unresolved]
 [src: file: backend/src/api/delivery_publication.rs:91-123#citations_settled_point]
@@ -724,7 +724,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:22768#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:22801#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

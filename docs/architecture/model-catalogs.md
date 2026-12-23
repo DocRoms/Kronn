@@ -82,8 +82,8 @@ nothing else of the response, and no OpenCode config or credential file, is
 read into the catalogue. A select option may also group its values (ACP allows
 both shapes): groups are flattened, a value offered twice is kept once.
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:122-158#models_from_config_options]
-[src: file: backend/src/acp.rs:437-442#is_model_option_id]
-[src: file: backend/src/acp.rs:412-443#collect_config_values]
+[src: file: backend/src/acp.rs:572-577#is_model_option_id]
+[src: file: backend/src/acp.rs:547-578#collect_config_values]
 
 **The list depends on the directory.** OpenCode loads its providers per working
 directory: the user-level config (`opencode.json[c]` in its config directory),
@@ -131,8 +131,8 @@ session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
 [src: file: backend/src/agents/runner.rs:6874-6928#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2026-2035#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2036-2067#select_model]
+[src: file: backend/src/acp.rs:2161-2170#offers_model_catalogue]
+[src: file: backend/src/acp.rs:2171-2202#select_model]
 
 ## Launch safety and UI
 
@@ -220,8 +220,8 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:15717-15757#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:15853-15884#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15725-15765#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15861-15892#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs:6136-6164#adapter_task_worker_args]

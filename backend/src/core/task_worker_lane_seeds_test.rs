@@ -4,7 +4,7 @@ use crate::core::task_worker_lane_warm::clone_tree;
 fn run_git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .args(["-c", "user.email=t@t.com", "-c", "user.name=T"])
-        .args(args)
+        .args(crate::core::cmd::hostile_git::fixture_args(args))
         .current_dir(dir)
         .output()
         .expect("git runs");

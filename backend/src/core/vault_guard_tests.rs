@@ -155,6 +155,7 @@ fn rule<'a>(profile: &'a str, head: &str) -> Vec<&'a str> {
         .collect()
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_replaced_codex_read_only_sandbox_writes_only_tmp_and_codex_home() {
     let profile = codex_seatbelt_profile(CodexMode::ReadOnly, &codex_roots(), &vault()).unwrap();
@@ -176,6 +177,7 @@ fn a_replaced_codex_read_only_sandbox_writes_only_tmp_and_codex_home() {
     assert!(!profile.contains("network"));
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_replaced_codex_workspace_write_sandbox_adds_the_worktree_but_not_its_git_dir() {
     let profile =
@@ -542,6 +544,7 @@ fn denied_reads(profile: &str) -> Vec<String> {
 /// KT-1495 — the data dir and the work dir are siblings under one temp root
 /// (the live probe, and any install whose data dir is a neighbour of a
 /// project): the profile closes the data dir and no ancestor of the work dir.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_work_dir_next_to_the_data_dir_is_not_closed_by_any_profile() {
     let root = PathBuf::from("/private/var/folders/xx/T");
@@ -652,9 +655,16 @@ fn the_vault_rules_fold_into_the_policy_settings_document() {
         assert!(deny.iter().any(|d| d == rule.as_str()), "{rule}");
     }
     assert_eq!(settings["sandbox"]["filesystem"]["denyWrite"][0], "/repo");
+    // A store listed twice (one home under two variables) is denied once.
+    let mut expected: Vec<String> = Vec::new();
+    for dir in claude_sandbox_deny_read().unwrap() {
+        if !expected.contains(&dir) {
+            expected.push(dir);
+        }
+    }
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyRead"],
-        serde_json::json!(claude_sandbox_deny_read().unwrap())
+        serde_json::json!(expected)
     );
     // Folding twice adds nothing.
     let once = args.clone();
@@ -768,6 +778,7 @@ fn data_dirs(room: &RoomFixture) -> Vec<PathBuf> {
 
 // KT-2103 — the Seatbelt profile of a room launch writes the room's roots and
 // takes `.git` back only where Git runs from it.
+#[cfg(unix)] // the Codex room profile runs on sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_room_profile_writes_the_work_dir_and_opened_projects_and_closes_the_rest() {
     let room = room_fixture();
@@ -829,6 +840,7 @@ fn the_room_profile_writes_the_work_dir_and_opened_projects_and_closes_the_rest(
     }
 }
 
+#[cfg(unix)] // the Codex room profile runs on sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_room_bubblewrap_args_bind_the_roots_close_what_runs_later_and_hide_secrets_last() {
     let room = room_fixture();
@@ -909,6 +921,7 @@ fn the_room_bubblewrap_args_bind_the_roots_close_what_runs_later_and_hide_secret
 
 // KT-2103 — the typed mode is what a resumed turn follows: `codex exec resume`
 // takes `-c sandbox_mode=` (never `--sandbox`), so the arguments alone say read-only.
+#[cfg(unix)] // the Codex room profile runs on sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_resumed_codex_room_turn_keeps_the_room_profile_from_its_typed_mode() {
     let room = room_fixture();
@@ -952,6 +965,7 @@ fn a_resumed_codex_room_turn_keeps_the_room_profile_from_its_typed_mode() {
 
 // KT-2103 — full access, a launch that is not Codex and a Claude launch are not
 // touched by a room policy: it narrows the Codex sandbox only.
+#[cfg(unix)] // the Codex room profile runs on sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_room_policy_never_changes_full_access_or_another_agent() {
     let room = room_fixture();
@@ -987,6 +1001,7 @@ fn a_room_policy_never_changes_full_access_or_another_agent() {
 
 // KT-2103 — without a sandbox on the host nothing is written: the launch keeps
 // Codex's own read-only default, which the typed mode never raises.
+#[cfg(unix)] // the Codex room profile runs on sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_room_launch_without_a_confinement_stays_on_codexs_read_only_default() {
     let room = room_fixture();
@@ -1276,6 +1291,7 @@ const PLANTED: [&str; 5] = [
 
 // B1 — the own main checkout's `.git` is closed whole in the Seatbelt profile and
 // only what a commit on the current branch writes is reopened, `objects/info` closed again.
+#[cfg(unix)] // the Codex room profile runs on sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_room_profile_reopens_only_a_commit_on_the_current_branch_in_the_own_git_dir() {
     let (_temp, work) = main_checkout_fixture();
@@ -1337,6 +1353,7 @@ fn the_room_profile_reopens_only_a_commit_on_the_current_branch_in_the_own_git_d
 // B1, KT-2103 — `bwrap` cannot reopen below a read-only bind nor close a name
 // that does not exist yet, so the own `.git` is bound read-only whole, after the
 // work directory: nothing in it is created, and it cannot be renamed.
+#[cfg(unix)] // the Codex room profile runs on sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_room_bubblewrap_args_seal_the_own_git_dir() {
     let (_temp, work) = main_checkout_fixture();
@@ -1491,6 +1508,7 @@ fn a_main_checkout_commits_on_its_branch_behind_the_codex_profile_and_plants_not
 // C-Y7 — a writable root of the launch inside a registered project it hides
 // (a shared build directory in the main checkout) is hidden around, never
 // under a mount.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_writable_root_inside_a_hidden_project_is_hidden_around() {
     let temp = tempfile::tempdir().unwrap();

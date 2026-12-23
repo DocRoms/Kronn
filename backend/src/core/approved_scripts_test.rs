@@ -134,6 +134,7 @@ fn status_reports_approved_changed_pending_and_invalid() {
     );
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 fn a_one_line_change_to_the_script_or_a_module_blocks_the_copy_and_names_the_file() {
     let dir = repo();
@@ -185,6 +186,7 @@ fn an_unapproved_file_is_never_copied() {
     assert!(!dest.exists());
 }
 
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 fn the_copy_replaces_a_previous_one_and_steps_get_distinct_directories() {
     let dir = repo();
@@ -245,6 +247,7 @@ fn a_planted_link_never_takes_the_copy_into_the_vault() {
 
 /// A dir a step creates between the removal of the previous copy and the new
 /// one is never adopted: removed once, refused if it comes back.
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 fn a_copy_dir_recreated_by_a_step_is_never_adopted() {
     let dir = repo();

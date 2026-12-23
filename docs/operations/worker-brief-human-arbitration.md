@@ -26,10 +26,10 @@ them to report any other verified notable fact (progress, a blocker, a result)
 through their actually available output and to explicitly ask the principal to
 relay it toward the parent room — without promising automatic visibility,
 guaranteed delivery, or a publication tool the surface does not declare.
-[src: file: backend/src/api/orchestration.rs:17997-18079#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:18030-18112#parent_milestones]
 [src: file: backend/src/db/orchestration.rs:10260-10304#get_execution_lineage]
 [src: file: backend/src/api/orchestration_tests_up.rs:297-449#worker_briefs_make_human_arbitration_and_parent_milestones_transport_aware]
-[src: file: backend/src/models/orchestration.rs:1389-1402#TaskExecutionLineage]
+[src: file: backend/src/models/orchestration.rs:1378-1391#TaskExecutionLineage]
 
 The bridge documents that `disc_question_list` reads durable question state and
 that `disc_append` is the live discussion publication tool; its implementation

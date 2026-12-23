@@ -13,7 +13,7 @@ use crate::models::WorkerCommitHooks;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
-        .args(args)
+        .args(crate::core::cmd::hostile_git::fixture_args(args))
         .current_dir(dir)
         .output()
         .unwrap();
@@ -92,7 +92,7 @@ impl World {
         fs::write(main.path().join("README.md"), "one\ntwo\nthree\n").unwrap();
         git(main.path(), &["add", "."]);
         git(main.path(), &["commit", "-m", "init"]);
-        let root = main.path().canonicalize().unwrap();
+        let root = without_verbatim_prefix(main.path().canonicalize().unwrap());
         let worktree = root.join(".kronn/worktrees/task-kt-1745-poc");
         fs::create_dir_all(worktree.parent().unwrap()).unwrap();
         git(
@@ -110,7 +110,7 @@ impl World {
     }
 
     fn root(&self) -> PathBuf {
-        self.main.path().canonicalize().unwrap()
+        without_verbatim_prefix(self.main.path().canonicalize().unwrap())
     }
 
     fn marker(&self, name: &str) -> PathBuf {
@@ -216,9 +216,10 @@ fn a_managed_worktree_is_pinned_to_its_registration_not_to_its_pointer() {
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
+    let work_tree = args.iter().find_map(|arg| arg.strip_prefix("--work-tree="));
+    assert_eq!(work_tree.map(Path::new), Some(world.worktree.as_path()));
     for expected in [
         format!("--git-dir={}", pinned.git_dir.display()),
-        format!("--work-tree={}", world.worktree.display()),
         "core.hooksPath=/dev/null".to_string(),
         "core.fsmonitor=false".to_string(),
         "commit.gpgSign=false".to_string(),

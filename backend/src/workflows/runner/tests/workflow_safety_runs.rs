@@ -74,7 +74,8 @@ async fn a_sandboxed_workflow_refuses_to_start_outside_a_container() {
 
 /// Isolated, with hooks that leave sentinels in `out`.
 fn hooked(mut workflow: Workflow, out: &std::path::Path) -> Workflow {
-    let sentinel = |name: &str| format!("touch {}", out.join(name).display());
+    // Quoted: the shell drops the separators of a bare Windows path.
+    let sentinel = |name: &str| format!("touch '{}'", out.join(name).display());
     workflow.workspace_config = Some(
         serde_json::from_value(serde_json::json!({
             "hooks": {"after_create": sentinel("after_create"), "before_run": sentinel("before_run")},

@@ -15,6 +15,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use super::AcpSessionEvent;
+use crate::core::fs_guard::{identity_and_size, FileKey};
 
 pub(super) const POLL: Duration = Duration::from_secs(5);
 /// Polls that each search a missing file; later only one in [`SEARCH_EVERY`]
@@ -32,27 +33,6 @@ pub(super) fn codex_home() -> Option<PathBuf> {
     })
 }
 
-/// What tells a file from the one that replaced it under the same name.
-#[cfg(unix)]
-type FileId = (u64, u64);
-#[cfg(not(unix))]
-type FileId = Option<std::time::SystemTime>;
-
-/// Identity and size of the ordinary file at `path`; a link is not followed.
-fn identity_and_size(path: &Path) -> Option<(FileId, u64)> {
-    let meta = std::fs::symlink_metadata(path)
-        .ok()
-        .filter(|meta| meta.is_file())?;
-    #[cfg(unix)]
-    let id = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
-    };
-    #[cfg(not(unix))]
-    let id = meta.created().ok();
-    Some((id, meta.len()))
-}
-
 /// The session file of one thread.
 struct SessionFile {
     sessions: PathBuf,
@@ -61,7 +41,7 @@ struct SessionFile {
     polls: u32,
     /// Identity and size at the last poll: the reference growth is measured
     /// from.
-    last: Option<(FileId, u64)>,
+    last: Option<(FileKey, u64)>,
 }
 
 impl SessionFile {

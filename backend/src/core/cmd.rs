@@ -1041,6 +1041,37 @@ pub fn skip_without_real_sandbox(missing: &str) {
 pub mod hostile_git {
     use std::path::{Path, PathBuf};
 
+    /// Keep a fixture's canonical path for assertions, but pass a spelling
+    /// that Git for Windows accepts to either form of worktree add.
+    pub fn fixture_args<'a>(args: &'a [&'a str]) -> impl Iterator<Item = std::ffi::OsString> + 'a {
+        let add = args.starts_with(&["worktree", "add"]);
+        args.iter().map(move |&arg| {
+            if add && arg.starts_with(r"\\?\") {
+                crate::core::lane_git::without_verbatim_prefix(arg.into()).into_os_string()
+            } else {
+                arg.into()
+            }
+        })
+    }
+
+    #[test]
+    fn fixture_worktree_args_preserve_refs_and_other_commands() {
+        let path = r"\\?\C:\lane space";
+        let args = ["worktree", "add", "-q", "--detach", path, "HEAD"];
+        assert_eq!(
+            fixture_args(&args).collect::<Vec<_>>(),
+            [
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                r"C:\lane space",
+                "HEAD"
+            ]
+        );
+        assert_eq!(fixture_args(&["show", path]).last().unwrap(), path);
+    }
+
     /// `git` for a fixture (identity set, no signing); panics on failure.
     pub fn git(dir: &Path, args: &[&str]) -> String {
         let out = super::git_cmd()
@@ -1052,7 +1083,7 @@ pub mod hostile_git {
             ])
             .args(["-c", "commit.gpgsign=false", "-C"])
             .arg(dir)
-            .args(args)
+            .args(fixture_args(args))
             .output()
             .expect("git runs");
         assert!(
@@ -1075,7 +1106,9 @@ pub mod hostile_git {
 
     /// A worktree of `repo` where Kronn puts a worker's (`.kronn/worktrees/lane`).
     pub fn managed_worktree(repo: &Path) -> PathBuf {
-        let worktree = repo.canonicalize().unwrap().join(".kronn/worktrees/lane");
+        // Return the same path Git registers and the lane readers report.
+        let worktree = crate::core::lane_git::without_verbatim_prefix(repo.canonicalize().unwrap())
+            .join(".kronn/worktrees/lane");
         std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
         let path = worktree.to_str().unwrap();
         git(repo, &["worktree", "add", "-q", "-b", "lane", path]);

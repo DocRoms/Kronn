@@ -136,7 +136,7 @@ fn link_scope(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
 /// replaced by the copy.
 fn own_copy(from: &Path, to: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(to) {
-        Ok(meta) if meta.file_type().is_symlink() => std::fs::remove_file(to)
+        Ok(meta) if meta.file_type().is_symlink() => super::remove_link(to)
             .map_err(|error| format!("cannot replace the link {}: {error}", to.display()))?,
         Ok(_) => return Ok(()),
         Err(_) => {}

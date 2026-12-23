@@ -209,14 +209,16 @@ pub fn validate_new_validation_specs_under(
     Ok(())
 }
 
-/// KT-2224 — a Cargo target the lane sandbox can never open: an absolute path,
-/// or a relative one that climbs out of the lane through `..`.
+/// KT-2224 — only paths relative to the lane are allowed. A Windows path
+/// can select a drive or start at its root without being absolute.
 fn cargo_target_dir_escapes_lane(path: &str) -> bool {
-    let path = std::path::Path::new(path);
-    path.is_absolute()
-        || path
-            .components()
-            .any(|component| component == std::path::Component::ParentDir)
+    use std::path::Component;
+    std::path::Path::new(path).components().any(|component| {
+        matches!(
+            component,
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir
+        )
+    })
 }
 
 /// Extract an explicit Cargo target directory from the literal command form
@@ -940,6 +942,39 @@ impl WorkerProcessStop {
 /// and the dispatch tag are read on unix only.
 pub const WORKER_PROCESSES_CAN_BE_LOOKED_FOR: bool = cfg!(unix);
 
+/// A test that supplies its own process table can exercise the lookup even
+/// on a host without one. A stop may run in a spawned task, so the scope is
+/// the test's runtime, shared by its tasks but not by parallel tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod simulated_worker_lookup {
+    use std::collections::HashSet;
+    use std::sync::{LazyLock, Mutex};
+    use tokio::runtime::{Handle, Id};
+
+    static ACTIVE: LazyLock<Mutex<HashSet<Id>>> = LazyLock::new(Mutex::default);
+
+    #[must_use]
+    pub struct Guard(Id);
+
+    pub fn enable() -> Guard {
+        let id = Handle::current().id();
+        assert!(ACTIVE.lock().unwrap().insert(id));
+        Guard(id)
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ACTIVE.lock().unwrap().remove(&self.0);
+        }
+    }
+
+    pub fn can_look(supported: bool) -> bool {
+        supported
+            || (crate::core::test_mode::on()
+                && ACTIVE.lock().unwrap().contains(&Handle::current().id()))
+    }
+}
+
 /// The journaled `agent` of a stop on a platform that cannot look.
 pub const WORKER_STOP_UNSUPPORTED: &str = "unsupported";
 
@@ -1012,14 +1047,10 @@ where
     K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Send + 'static,
     R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Send + 'static,
 {
-    stop_worker_dispatch_processes_on(
-        db,
-        dispatch_job_id,
-        kill,
-        reap,
-        WORKER_PROCESSES_CAN_BE_LOOKED_FOR,
-    )
-    .await
+    let can_look = WORKER_PROCESSES_CAN_BE_LOOKED_FOR;
+    #[cfg(any(test, feature = "test-support"))]
+    let can_look = simulated_worker_lookup::can_look(can_look);
+    stop_worker_dispatch_processes_on(db, dispatch_job_id, kill, reap, can_look).await
 }
 
 /// [`stop_worker_dispatch_processes_with`] with the platform's ability to look
@@ -28931,8 +28962,21 @@ pub mod tests {
     async fn a_plain_discussion_reads_its_worker_catalogue_without_a_room_session() {
         let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
         let mut connection = media_connection(None, Some("google/veo-3.1-lite"));
-        // Closed on purpose: the reachability probe must fail at once.
-        connection.endpoint = Some("http://127.0.0.1:1".into());
+        let endpoint = "http://127.0.0.1:1/catalogue";
+        connection.endpoint = Some(endpoint.into());
+        if cfg!(windows) {
+            // Wait for the loopback refusal before the short catalogue probe.
+            use crate::core::endpoint_reachability::{ProbeBudget, SHARED};
+            SHARED
+                .observe(
+                    endpoint,
+                    ProbeBudget {
+                        connect: std::time::Duration::from_secs(8),
+                        total: std::time::Duration::from_secs(10),
+                    },
+                )
+                .await;
+        }
         db.with_conn(move |conn| {
             conn.execute(
                 "INSERT INTO discussions (id, title, created_at, updated_at) \

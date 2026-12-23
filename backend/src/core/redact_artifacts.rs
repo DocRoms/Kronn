@@ -376,7 +376,7 @@ mod tests {
         let directory = tmp.path().join("docs/directory.md");
         std::fs::create_dir_all(&directory).unwrap();
         let err = sanitize_files(tmp.path(), &[directory], "test").unwrap_err();
-        assert!(err.contains("not a regular file"), "{err}");
+        assert!(err.contains("a non-regular file is refused"), "{err}");
     }
 
     #[test]

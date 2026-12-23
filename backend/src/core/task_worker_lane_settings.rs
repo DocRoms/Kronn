@@ -443,7 +443,10 @@ fn project_listing(path: &Path) -> Option<PathBuf> {
             .into_iter()
             .collect()
     };
-    let rank = |project: &PathBuf, tree: &PathBuf| (tree.components().count(), tree == project);
+    // Git writes `C:/lane` where a key is `\\?\C:\lane`: compared in one spelling.
+    let plain = crate::core::lane_git::without_verbatim_prefix;
+    let path = &plain(path.to_path_buf());
+    let rank = |own: &PathBuf, tree: &PathBuf| (tree.components().count(), tree == own);
     let mut unreadable = false;
     let mut owners: Vec<((usize, bool), PathBuf, PathBuf)> = candidates
         .into_iter()
@@ -473,11 +476,13 @@ fn project_listing(path: &Path) -> Option<PathBuf> {
                 }
                 Err(_) => {}
             }
+            let own = plain(project.clone());
             let tree = trees
                 .into_iter()
+                .map(plain)
                 .filter(|tree| path.starts_with(tree))
-                .max_by_key(|tree| rank(&project, tree))?;
-            Some((rank(&project, &tree), project, tree))
+                .max_by_key(|tree| rank(&own, tree))?;
+            Some((rank(&own, &tree), project, tree))
         })
         .collect();
     if unreadable {

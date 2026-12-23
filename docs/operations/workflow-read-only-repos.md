@@ -23,8 +23,8 @@ includes external Git metadata for linked worktrees. Missing/non-Git paths,
 permission-pattern characters, overlap with the working directory, unsupported
 agents and native Windows launches are rejected before dispatch. The list does
 not accept workflow template expressions.
-[src: file: backend/src/agents/read_only_repos.rs:3139-3378#resolve_with_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:4202-4232#canonical_directory]
+[src: file: backend/src/agents/read_only_repos.rs:3153-3392#resolve_with_dirs]
+[src: file: backend/src/agents/read_only_repos.rs:4216-4251#canonical_directory]
 [src: file: backend/src/api/workflow_step_schema.json:18#read_only_repos]
 
 Claude receives `--add-dir` together with `Edit` deny rules and sandbox
@@ -72,9 +72,9 @@ container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:5439-5440#read_only_repos]
 [src: file: backend/src/agents/runner.rs:6319-6322#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5603-5605#launch_policy]
-[src: file: backend/src/agents/read_only_repos.rs:3762-3772#apply]
-[src: file: backend/src/agents/runner.rs:16704-16713#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16939-16943#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
+[src: file: backend/src/agents/runner.rs:16732-16741#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16967-16971#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -82,8 +82,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16531-16550#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16710-16724#is_codex]
+[src: file: backend/src/agents/runner.rs:16559-16578#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16738-16752#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -125,7 +125,7 @@ two launch routes (the direct CLI and the ACP adapter) build their arguments fro
 the same policy at every launch, so a revoke applies from the next turn; revoking
 a `code` grant (or lowering the trust level that gave it) also stops the room's
 running turn, which still holds the checkout open.
-[src: file: backend/src/agents/read_only_repos.rs:3271-3342#resolve_room]
+[src: file: backend/src/agents/read_only_repos.rs:3285-3356#resolve_room]
 [src: file: backend/src/api/discussions/messaging.rs:1798-1827#stop_running_turn]
 
 A writable root never opens what a later program runs or what is secret, whether
@@ -329,7 +329,7 @@ requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/core/run_dirs.rs:184-192#ensure]
 [src: file: backend/src/workflows/steps.rs:396-417#artifacts_read_only_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:3139-3170#resolve_with_dirs]
+[src: file: backend/src/agents/read_only_repos.rs:3153-3184#resolve_with_dirs]
 
 ```json
 [
@@ -418,7 +418,7 @@ async executor.
 [src: file: backend/src/core/run_dirs.rs:148-174#open_root]
 [src: file: backend/src/core/run_dirs.rs:328-336#open_run_dir]
 [src: file: backend/src/core/rooted_fd.rs:459-525#remove_child]
-[src: file: backend/src/workflows/run_artifacts.rs:362-403#migrate_from]
+[src: file: backend/src/workflows/run_artifacts.rs:364-405#migrate_from]
 [src: file: backend/src/workflows/run_artifacts.rs:209-227#move_into]
 [src: file: backend/src/workflows/run_artifacts.rs:234-266#sweep_root]
 
@@ -510,7 +510,7 @@ path, since the cwd is the copy. The copy goes with the artifacts directory.
 The automated policy and dispatch regressions use temporary repositories and
 fake CLI processes. They verify declarations and arguments; they do not prove
 vendor sandbox enforcement.
-[src: file: backend/src/agents/read_only_repos.rs:4250-4271#fixture]
+[src: file: backend/src/agents/read_only_repos.rs:4269-4290#fixture]
 [src: file: backend/tests/adapter_worker_policy.rs:41#default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries]
 
 The dispatch regression checks initial and resumed Codex adapter arguments:
@@ -522,7 +522,7 @@ including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
 [src: file: backend/tests/adapter_worker_policy.rs:193-223#trust_overrides]
 [src: file: backend/tests/adapter_worker_policy.rs:226-316#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:13218-13279#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/src/agents/runner_test_tests_up.rs:13263-13328#codex_project_trust_override_preserves_paths_and_host_alias]
 [src: file: backend/src/acp/codex_adapter.rs:301-313#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations

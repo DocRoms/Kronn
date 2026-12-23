@@ -497,14 +497,18 @@ mod tests {
 
     #[test]
     fn plan_drops_temp_dirs_stale_worktrees_and_duplicates_only() {
-        let temp = [PathBuf::from("/var/folders")];
+        let base = std::env::temp_dir();
+        let temp = [base.join("temp")];
+        let temporary = temp[0].join("ab/T/.tmpXYZ");
+        let gone = base.join("repo/.kronn/worktrees/gone");
+        let alive = base.join("repo/.kronn/worktrees/alive");
         let entries = list(&[
             "/home/u/repo",
-            "/var/folders/ab/T/.tmpXYZ",
+            temporary.to_str().unwrap(),
             "/home/u/repo",
             "*",
-            "/home/u/repo/.kronn/worktrees/gone",
-            "/home/u/repo/.kronn/worktrees/alive",
+            gone.to_str().unwrap(),
+            alive.to_str().unwrap(),
             "relative/dir",
             "/home/u/other",
             "*",
@@ -519,7 +523,7 @@ mod tests {
             list(&[
                 "/home/u/repo",
                 "*",
-                "/home/u/repo/.kronn/worktrees/alive",
+                alive.to_str().unwrap(),
                 "relative/dir",
                 "/home/u/other"
             ])
@@ -532,9 +536,13 @@ mod tests {
         let file = dir.path().join("gitconfig");
         let mut text = String::from("[user]\n\tname = Someone\n[core]\n\teditor = vi\n[safe]\n");
         for i in 0..50 {
-            text.push_str("\tdirectory = /var/folders/zz/T/.tmp");
-            text.push_str(&i.to_string());
-            text.push('\n');
+            let temp = dir.path().join(format!(".tmp{i}"));
+            let entry = temp
+                .to_str()
+                .unwrap()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
+            text.push_str(&format!("\tdirectory = \"{entry}\"\n"));
         }
         text.push_str("\tdirectory = /home/u/repo\n\tdirectory = /home/u/repo\n");
         std::fs::write(&file, &text).unwrap();

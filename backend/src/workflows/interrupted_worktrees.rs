@@ -707,6 +707,7 @@ mod tests {
 
     /// git itself agrees: under a temp folder named like a lane's (`.kronn-tmp`) the option
     /// branch is refused as a ref name, and under `ref_safe_base` of it, it is accepted.
+    #[cfg(unix)] // Windows cannot name a path in a ref: git refuses its `:` and `\\`
     #[tokio::test]
     async fn git_accepts_the_option_branch_only_under_the_ref_safe_base() {
         let lane = ref_safe_scratch("lane-");

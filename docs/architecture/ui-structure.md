@@ -328,8 +328,8 @@ again in case a checkout changed. If launch fails after creation, the dialog
 reuses the saved campaign on retry and checks whether the discussion has
 reached its CLI limit across repositories.
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:291-312#cli_concurrency_limit]
-[src: file: backend/src/api/orchestration.rs:15075-15090#resolve_launch_target]
-[src: file: backend/src/api/orchestration_tests_up.rs:37747#immediate_campaign_launch_keeps_a_refused_target_editable]
+[src: file: backend/src/api/orchestration.rs:15108-15123#resolve_launch_target]
+[src: file: backend/src/api/orchestration_tests_up.rs:37759#immediate_campaign_launch_keeps_a_refused_target_editable]
 
 ## Discussion inline automation actions
 

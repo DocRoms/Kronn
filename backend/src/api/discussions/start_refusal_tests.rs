@@ -379,7 +379,22 @@ async fn an_unreachable_endpoint_fails_its_agent_fast_and_the_others_still_start
     let room = room().await;
     discussion(&room.db, "d-lite", "LiteLlm", "default", None).await;
     discussion(&room.db, "d-claude", "ClaudeCode", "default", None).await;
-    let state = state_on(room.db.clone(), CLOSED_ENDPOINT);
+    let endpoint = "http://127.0.0.1:1/start-refusal";
+    if cfg!(windows) {
+        // Windows retries a refused TCP connection past the start budget.
+        // Only a confirmed transport failure should stop this launch.
+        use crate::core::endpoint_reachability::{ProbeBudget, SHARED};
+        SHARED
+            .observe(
+                endpoint,
+                ProbeBudget {
+                    connect: Duration::from_secs(8),
+                    total: Duration::from_secs(10),
+                },
+            )
+            .await;
+    }
+    let state = state_on(room.db.clone(), endpoint);
 
     let ((lite, _), (claude, _)) = tokio::join!(
         start(state.clone(), "d-lite"),

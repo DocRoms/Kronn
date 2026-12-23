@@ -156,10 +156,45 @@ pub fn assert_test_directory(module: &str, test: &str) {
     });
 }
 
+/// Backdate a fixture file or directory. Windows requires a handle that can
+/// write timestamps and the backup semantics flag to open a directory.
+#[cfg(any(test, feature = "test-support"))]
+#[track_caller]
+pub fn set_fixture_mtime(path: impl AsRef<std::path::Path>, when: std::time::SystemTime) {
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        };
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap()
+    };
+    #[cfg(not(windows))]
+    let file = std::fs::File::open(path).unwrap();
+    file.set_modified(when).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn fixture_times_apply_to_both_files_and_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("entry");
+        fs::write(&file, "fixture").unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        for path in [file.as_path(), dir.path()] {
+            super::set_fixture_mtime(path, time);
+            assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), time);
+        }
+        assert_eq!(fs::read_to_string(file).unwrap(), "fixture");
+    }
 
     /// Only manifests count. A previous branch may have left bindings
     /// under a crate directory whose manifest has since been removed.

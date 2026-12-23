@@ -61,11 +61,11 @@ Direct host-sync planner tests use `#[serial]`, own a temporary host directory,
 and restore their prior host override. The receipt regression retains its
 Written, Unchanged, and ReadOnly assertions with RAII restoration of every
 override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:43-55]
-[src: file: backend/src/core/mcp_scanner_test.rs:58-107#HOST_ENV]
-[src: file: backend/src/core/mcp_scanner_test.rs:3515-3594#unavailable_command_is_skipped_by_codex_and_copilot_writers]
-[src: file: backend/src/core/mcp_scanner_test.rs:3731-3764#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
-[src: file: backend/src/core/mcp_scanner.rs:6553-6600#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
-[src: file: backend/src/core/mcp_scanner.rs:6602-6661#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
+[src: file: backend/src/core/mcp_scanner_test.rs:64-113#HOST_ENV]
+[src: file: backend/src/core/mcp_scanner_test.rs:3520-3599#unavailable_command_is_skipped_by_codex_and_copilot_writers]
+[src: file: backend/src/core/mcp_scanner_test.rs:3736-3769#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
+[src: file: backend/src/core/mcp_scanner.rs:6596-6643#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
+[src: file: backend/src/core/mcp_scanner.rs:6645-6704#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
 
 Host-discovery and agent-auth unit tests that change `KRONN_HOST_HOME` are
 serial and restore the saved value; they exercise discovery/auth reads rather

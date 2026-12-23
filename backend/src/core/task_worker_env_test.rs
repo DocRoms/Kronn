@@ -501,8 +501,11 @@ fn frontend_deps_are_linked_entry_by_entry_and_never_a_write_root() {
     let metadata = std::fs::symlink_metadata(&modules).unwrap();
     assert!(metadata.is_dir() && !metadata.file_type().is_symlink());
     assert_eq!(
-        std::fs::read_link(modules.join("react")).unwrap(),
-        source.join("react")
+        std::fs::read_link(modules.join("react"))
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+        source.join("react").canonicalize().unwrap()
     );
     assert!(modules.join(".bin").join("vitest").exists());
     assert!(!modules.join(".vite-temp").exists());
@@ -673,7 +676,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "-c",
             "commit.gpgsign=false",
         ])
-        .args(args)
+        .args(crate::core::cmd::hostile_git::fixture_args(args))
         .current_dir(dir)
         .output()
         .expect("git runs");
@@ -952,9 +955,10 @@ fn a_healthy_lane_records_every_capability_with_its_reason() {
     assert_eq!(lines[0], "cargo nextest --version");
     assert_eq!(lines[1], "cargo fetch --offline --locked");
     assert!(
-        lines[2].ends_with("node_modules/.bin/vitest --version"),
+        std::path::Path::new(&calls[2].program).ends_with("node_modules/.bin/vitest"),
         "{lines:?}"
     );
+    assert_eq!(calls[2].args, ["--version"]);
     // Every probe runs with the worker's own lane environment.
     for call in calls.iter() {
         let names: Vec<&str> = call.env.iter().map(|(name, _)| name.as_str()).collect();

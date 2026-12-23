@@ -913,10 +913,16 @@ fn seed_git(repo: &Path, common: &str, layout: &SeedLayout) -> Result<Command, S
     // lane-git-allow: Kronn's seed checkout and the registered repository's objects.
     let mut command = crate::core::cmd::agent_touched_git_cmd(repo)
         .ok_or("the repository's git configuration cannot be read in time")?;
+    // Git for Windows cannot lock an index named with a verbatim prefix.
+    // Keep the original paths for filesystem operations and the child's cwd.
+    use crate::core::lane_git::without_verbatim_prefix as git_path;
     command
-        .arg(format!("--git-dir={common}"))
-        .arg(format!("--work-tree={}", layout.checkout.display()))
-        .env("GIT_INDEX_FILE", layout.root.join(INDEX_FILE))
+        .arg(format!("--git-dir={}", git_path(common.into()).display()))
+        .arg(format!(
+            "--work-tree={}",
+            git_path(layout.checkout.clone()).display()
+        ))
+        .env("GIT_INDEX_FILE", git_path(layout.root.join(INDEX_FILE)))
         .current_dir(&layout.root);
     Ok(command)
 }

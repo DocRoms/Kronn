@@ -2367,7 +2367,10 @@ mod tests {
         let dir = scratch.join(".gemini");
         std::fs::create_dir_all(dir.join("hooks")).unwrap();
         std::fs::write(dir.join("GEMINI.md"), RTK_GEMINI_MD).unwrap();
-        std::fs::write(dir.join("hooks/rtk-hook-gemini.sh"), RTK_GEMINI_HOOK).unwrap();
+        // The serialized command must use the same relative spelling as
+        // existing settings, including the separators after the home folder.
+        let script = scratch.join(".gemini/hooks/rtk-hook-gemini.sh");
+        std::fs::write(&script, RTK_GEMINI_HOOK).unwrap();
         std::fs::write(dir.join("hooks/.rtk-hook.sha256"), RTK_GEMINI_SUM).unwrap();
         #[cfg(unix)]
         {
@@ -2375,16 +2378,16 @@ mod tests {
             let mode = |path: PathBuf, mode| {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
             };
-            mode(dir.join("hooks/rtk-hook-gemini.sh"), 0o755);
+            mode(script.clone(), 0o755);
             mode(dir.join("hooks/.rtk-hook.sha256"), 0o444);
         }
-        let script = dir.join("hooks/rtk-hook-gemini.sh");
         std::fs::write(
             dir.join("settings.json"),
-            format!(
-                r#"{{"hooks":{{"BeforeTool":[{{"matcher":"run_shell_command","hooks":[{{"type":"command","command":"{}"}}]}}]}}}}"#,
-                script.display()
-            ),
+            serde_json::json!({"hooks": {"BeforeTool": [{
+                "matcher": "run_shell_command",
+                "hooks": [{"type": "command", "command": script}],
+            }]}})
+            .to_string(),
         )
         .unwrap();
         Ok(RtkRun {
@@ -2396,6 +2399,17 @@ mod tests {
             .into_bytes(),
             stderr: Vec::new(),
         })
+    }
+
+    #[test]
+    fn fake_gemini_settings_round_trip_the_hook_path() {
+        let home = tempfile::tempdir().unwrap();
+        // On Unix the backslash is literal. On Windows the path uses native separators.
+        let scratch = home.path().join(r"nested\profile with spaces");
+        fake_rtk_gemini(&scratch).unwrap();
+        let file = std::fs::read(scratch.join(".gemini/settings.json")).unwrap();
+        let settings: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        assert_eq!(settings["hooks"]["BeforeTool"][0], gemini_entry(&scratch));
     }
 
     fn gemini_entry(home: &Path) -> serde_json::Value {

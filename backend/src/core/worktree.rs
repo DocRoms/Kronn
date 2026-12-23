@@ -1563,6 +1563,7 @@ pub fn ensure_local_git_exclude(repo_path: &Path, pattern: &str) -> Result<(), S
         let inside = exclude
             .parent()
             .and_then(|parent| parent.canonicalize().ok())
+            .map(crate::core::lane_git::without_verbatim_prefix)
             .is_none_or(|real| real.starts_with(&pinned.common_dir));
         if !inside {
             return Err(format!(
@@ -2382,29 +2383,15 @@ pub fn create_discussion_worktree_made(
     crate::core::git_global_config::ensure_safe_directory(repo_path);
     crate::core::git_global_config::ensure_safe_directory(&worktree_path);
 
-    // Create the worktree with a new branch based on base_branch
-    // `--end-of-options` (KT-2209): the base is never read as an option.
-    // `--no-track`: a base such as `origin/main` must not become the new
-    // branch's upstream, or a bare `git pull` / `git push` in the worktree
-    // would merge from, or write to, that remote branch.
-    let mut add = crate::core::cmd::project_git_cmd();
-    add.args([
-        "worktree",
-        "add",
-        "--no-track",
-        "-b",
-        &branch,
-        "--end-of-options",
-    ])
-    .arg(&worktree_path)
-    .arg(base_branch)
-    .current_dir(repo_path);
     // Bounded (KT-2100): git reads every registration, and a FIFO in one never ends.
     let output = bounded_worktree_add(
         repo_path,
-        add,
+        crate::core::cmd::project_git_cmd(),
         &worktree_path,
-        Some((&branch, base_branch)),
+        WorktreeAdd::Discussion {
+            branch: &branch,
+            base: base_branch,
+        },
         || remove_owned_worktree(repo_path, &worktree_path),
     )
     .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
@@ -2495,14 +2482,13 @@ pub fn create_review_worktree(
     crate::core::git_global_config::ensure_safe_directory(repo_path);
     crate::core::git_global_config::ensure_safe_directory(&worktree_path);
 
-    let mut add = crate::core::cmd::project_git_cmd();
-    add.args(["worktree", "add", "--detach"])
-        .arg(&worktree_path)
-        .arg(&head_sha)
-        .current_dir(repo_path);
-    let output = bounded_worktree_add(repo_path, add, &worktree_path, None, || {
-        remove_owned_worktree(repo_path, &worktree_path)
-    })
+    let output = bounded_worktree_add(
+        repo_path,
+        crate::core::cmd::project_git_cmd(),
+        &worktree_path,
+        WorktreeAdd::Detached(&head_sha),
+        || remove_owned_worktree(repo_path, &worktree_path),
+    )
     .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
     if !output.status.success() {
         return Err(format!(
@@ -3461,16 +3447,70 @@ pub fn bounded_change(
     }
 }
 
+/// Only the checkout argument passed to Git drops the Windows verbatim prefix.
+/// Registration, cleanup and the working directory use the original paths.
+fn git_checkout_argument(path: &Path) -> PathBuf {
+    crate::core::lane_git::without_verbatim_prefix(path.to_owned())
+}
+
+/// The checkout to create and the branch, if any, to undo on a stopped add.
+pub enum WorktreeAdd<'a> {
+    Discussion {
+        branch: &'a str,
+        base: &'a str,
+    },
+    Detached(&'a str),
+    Existing(&'a str),
+    New {
+        branch: &'a str,
+        start: Option<&'a str>,
+    },
+}
+
+impl<'a> WorktreeAdd<'a> {
+    fn command(
+        self,
+        mut git: std::process::Command,
+        repo: &Path,
+        checkout: &Path,
+    ) -> (std::process::Command, Option<(&'a str, &'a str)>) {
+        git.args(["worktree", "add"]).current_dir(repo);
+        let (start, made_branch) = match self {
+            Self::Discussion { branch, base } => {
+                // A remote base must not become the branch's upstream.
+                git.args(["--no-track", "-b", branch, "--end-of-options"]);
+                (Some(base), Some((branch, base)))
+            }
+            Self::Detached(sha) => {
+                git.arg("--detach");
+                (Some(sha), None)
+            }
+            Self::Existing(branch) => {
+                // KT-2209: neither the path nor the branch is read as an option.
+                git.arg("--end-of-options");
+                (Some(branch), None)
+            }
+            Self::New { branch, start } => {
+                git.args(["-b", branch]);
+                (start, Some((branch, start.unwrap_or("HEAD"))))
+            }
+        };
+        git.arg(git_checkout_argument(checkout)).args(start);
+        (git, made_branch)
+    }
+}
+
 /// `git worktree add` of `worktree_path`, bounded as [`bounded_change`]. Stopped at its bound,
 /// git's own cleanup never ran (KT-2100): `remove` takes the checkout and registration it left,
-/// unless the folder was there before, and `made_branch` goes while still at its start commit.
+/// unless the folder was there before, and the new branch goes while still at its start commit.
 pub fn bounded_worktree_add(
     repo_path: &Path,
-    add: std::process::Command,
+    git: std::process::Command,
     worktree_path: &Path,
-    made_branch: Option<(&str, &str)>,
+    mode: WorktreeAdd<'_>,
     remove: impl FnOnce() -> Result<(), String>,
 ) -> Result<std::process::Output, String> {
+    let (add, made_branch) = mode.command(git, repo_path, worktree_path);
     add_and_lock(
         repo_path,
         add,
@@ -3599,7 +3639,7 @@ fn lock_registration(repo_path: &Path, checkout: &Path) -> Result<(), LockFailur
         .args(["worktree", "lock", "--reason"])
         .arg(crate::core::lane_git::KRONN_LOCK_REASON)
         .arg("--end-of-options")
-        .arg(checkout);
+        .arg(git_checkout_argument(checkout));
     let output = bounded(command, "worktree lock").map_err(LockFailure::Repository)?;
     if output.status.success() {
         Ok(())
@@ -3616,7 +3656,7 @@ fn unlock_registration(repo_path: &Path, checkout: &Path) -> Result<(), LockFail
     let mut command = delete_git(repo_path).map_err(LockFailure::Repository)?;
     command
         .args(["worktree", "unlock", "--end-of-options"])
-        .arg(checkout);
+        .arg(git_checkout_argument(checkout));
     let output = bounded(command, "worktree unlock").map_err(LockFailure::Repository)?;
     if output.status.success() {
         Ok(())
@@ -3719,16 +3759,13 @@ pub fn reattach_worktree_made(
         tracing::warn!(repo = %repo_path.display(), "no registration pruned: {error}");
     }
 
-    // Attach existing branch to new worktree path (no -b, branch already exists)
-    let mut add = crate::core::cmd::project_git_cmd();
-    // `--end-of-options` (KT-2209): neither the path nor the branch is read as an option.
-    add.args(["worktree", "add", "--end-of-options"])
-        .arg(&worktree_path)
-        .arg(existing_branch)
-        .current_dir(repo_path);
-    let output = bounded_worktree_add(repo_path, add, &worktree_path, None, || {
-        remove_owned_worktree(repo_path, &worktree_path)
-    })
+    let output = bounded_worktree_add(
+        repo_path,
+        crate::core::cmd::project_git_cmd(),
+        &worktree_path,
+        WorktreeAdd::Existing(existing_branch),
+        || remove_owned_worktree(repo_path, &worktree_path),
+    )
     .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
 
     if !output.status.success() {
@@ -5189,6 +5226,7 @@ fn seeded_paths(repo_path: &Path, checkout: &Path) -> Vec<String> {
     let Some(git_dir) = checkout
         .canonicalize()
         .ok()
+        .map(crate::core::lane_git::without_verbatim_prefix)
         .and_then(|checkout| crate::core::lane_git::registration_of(repo_path, &checkout).ok())
         .flatten()
     else {
@@ -7297,16 +7335,14 @@ pub fn create_task_worktree(
     crate::core::git_global_config::ensure_safe_directory(&worktree_path);
 
     // Create from the EXACT pinned commit (a SHA, not a branch name).
-    let mut add = crate::core::cmd::project_git_cmd();
-    add.args(["worktree", "add", "-b", &branch])
-        .arg(&worktree_path)
-        .arg(base_sha)
-        .current_dir(repo_path);
     let output = bounded_worktree_add(
         repo_path,
-        add,
+        crate::core::cmd::project_git_cmd(),
         &worktree_path,
-        Some((&branch, base_sha)),
+        WorktreeAdd::New {
+            branch: &branch,
+            start: Some(base_sha),
+        },
         || remove_owned_worktree(repo_path, &worktree_path),
     )
     .map_err(|e| format!("Failed to execute git worktree add: {e}"))?;
@@ -9570,6 +9606,78 @@ mod tests {
     }
 
     // ── Worktree lifecycle tests ─────────────────────────────────────────────
+
+    #[test]
+    fn discussion_worktree_add_uses_git_path_spelling_only_for_the_argument() {
+        let repo = Path::new(r"\\?\C:\my repo");
+        for (checkout, expected) in [
+            (r"\\?\C:\my repo\lane", r"C:\my repo\lane"),
+            (r"\\?\UNC\server\share\lane", r"\\server\share\lane"),
+            ("/repo/lane", "/repo/lane"),
+        ] {
+            let branch = "kronn/topic";
+            let sha = "abc1234";
+            let cases = [
+                (
+                    WorktreeAdd::Discussion {
+                        branch,
+                        base: "main",
+                    },
+                    vec![
+                        "--no-track",
+                        "-b",
+                        branch,
+                        "--end-of-options",
+                        expected,
+                        "main",
+                    ],
+                    Some((branch, "main")),
+                ),
+                (
+                    WorktreeAdd::Detached(sha),
+                    vec!["--detach", expected, sha],
+                    None,
+                ),
+                (
+                    WorktreeAdd::Existing(branch),
+                    vec!["--end-of-options", expected, branch],
+                    None,
+                ),
+                (
+                    WorktreeAdd::New {
+                        branch,
+                        start: Some(sha),
+                    },
+                    vec!["-b", branch, expected, sha],
+                    Some((branch, sha)),
+                ),
+                (
+                    WorktreeAdd::New {
+                        branch,
+                        start: None,
+                    },
+                    vec!["-b", branch, expected],
+                    Some((branch, "HEAD")),
+                ),
+            ];
+            for (mode, tail, cleanup) in cases {
+                let (cmd, made) = mode.command(
+                    crate::core::cmd::project_git_cmd(),
+                    repo,
+                    Path::new(checkout),
+                );
+                assert_eq!(cmd.get_current_dir(), Some(repo));
+                assert_eq!(made, cleanup);
+                let expected: Vec<_> = ["worktree", "add"]
+                    .into_iter()
+                    .chain(tail)
+                    .map(std::ffi::OsStr::new)
+                    .collect();
+                let args: Vec<_> = cmd.get_args().collect();
+                assert!(args.ends_with(&expected), "{args:?}");
+            }
+        }
+    }
 
     #[test]
     fn test_create_discussion_worktree_creates_branch_and_dir() {
@@ -12450,23 +12558,7 @@ mod tests {
         Err("execution is Working".to_string())
     }
 
-    /// Windows opens a directory only with backup semantics, and setting a
-    /// time needs write access there.
-    fn set_mtime(path: &Path, when: std::time::SystemTime) {
-        #[cfg(windows)]
-        let file = {
-            use std::os::windows::fs::OpenOptionsExt;
-            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-            fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-                .open(path)
-                .unwrap()
-        };
-        #[cfg(not(windows))]
-        let file = fs::File::open(path).unwrap();
-        file.set_modified(when).unwrap();
-    }
+    use crate::core::test_mode::set_fixture_mtime as set_mtime;
 
     /// Back-date every entry under `path` (children first, so writing a
     /// directory's mtime is not undone by its own children).
@@ -14038,8 +14130,8 @@ mod tests {
         fs::write(root.join("new.txt"), "n").unwrap();
         let now = std::time::SystemTime::now();
         let at = |secs: u64| now - std::time::Duration::from_secs(secs);
-        set_mtime(&root.join("a/b/old.txt"), at(120));
-        set_mtime(&root.join("new.txt"), at(30));
+        set_mtime(root.join("a/b/old.txt"), at(120));
+        set_mtime(root.join("new.txt"), at(30));
         for path in [root.join("a/b"), root.join("a"), root.to_path_buf()] {
             set_mtime(&path, at(600));
         }
@@ -15726,12 +15818,13 @@ mod tests {
             ));
             let mut add = std::process::Command::new("sleep");
             add.arg("60");
-            bounded_worktree_add(
+            add_and_lock(
                 &repo_path,
                 add,
                 &path,
                 Some(("kronn/before", "HEAD")),
                 || Ok(()),
+                lock_new_registration,
             )
         });
         assert!(outcome.expect("the add was not stopped").is_err());

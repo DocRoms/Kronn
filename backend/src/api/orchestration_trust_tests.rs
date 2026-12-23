@@ -65,6 +65,7 @@ fn spawned(launch: &ValidationLaunch) -> (String, Vec<String>) {
     )
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 #[serial_test::serial]
 fn full_access_by_a_level_launches_under_the_level_sandbox_never_unconfined() {
@@ -112,6 +113,7 @@ fn full_access_by_a_level_launches_under_the_level_sandbox_never_unconfined() {
 
 /// KT-2295 — the project's setting (or a human who opened Docker) leaves the
 /// runtimes to the host a level opened: the vault sandbox alone, as before.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 #[serial_test::serial]
 fn full_access_by_a_level_keeps_docker_where_the_project_reopened_it() {
@@ -256,6 +258,7 @@ fn the_target_lookup_of_an_unsandboxed_validation_reads_the_lane() {
     );
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 #[serial_test::serial]
 fn docker_by_a_level_keeps_the_lane_sandbox_and_closes_the_data_dir() {
@@ -324,6 +327,7 @@ fn docker_by_a_level_is_not_refused_when_the_lane_has_no_sandbox_to_hide_the_dat
     assert!(matches!(launch, Ok(ValidationLaunch::Unconfined)));
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[tokio::test]
 #[serial_test::serial]
 async fn a_docker_volume_naming_the_data_dir_is_refused_before_it_runs() {

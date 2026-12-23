@@ -19,6 +19,7 @@ fn step(command: &str, args: &[&str], by_trust: bool) -> WorkflowStep {
     }
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 #[serial]
 fn only_a_step_a_level_approved_is_wrapped_in_the_sandbox() {
@@ -37,6 +38,7 @@ fn only_a_step_a_level_approved_is_wrapped_in_the_sandbox() {
 /// KT-2295 — an Exec step and a Quick Exec line a level approved lose the
 /// container and VM runtimes, always: no project setting reopens them (the
 /// wrap reads none), unlike a validation's.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 #[serial]
 fn a_level_approved_step_or_quick_exec_line_never_reaches_a_runtime_socket() {
