@@ -65,6 +65,7 @@ kronn-pinned-config = { path = "crates/pinned-config", default-features = false 
 kronn-task-journal = { path = "crates/task-journal", default-features = false }
 kronn-workflow-steps = { path = "crates/workflow-steps", default-features = false }
 kronn-agent-jobs = { path = "crates/agent-jobs", default-features = false }
+kronn-orchestration = { path = "crates/orchestration", default-features = false }
 axum = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
@@ -152,6 +153,7 @@ kronn-pinned-config = { path = "crates/pinned-config", default-features = false,
 kronn-task-journal = { path = "crates/task-journal", default-features = false, features = ["test-support"] }
 kronn-workflow-steps = { path = "crates/workflow-steps", default-features = false, features = ["test-support"] }
 kronn-agent-jobs = { path = "crates/agent-jobs", default-features = false, features = ["test-support"] }
+kronn-orchestration = { path = "crates/orchestration", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 http-body-util = { workspace = true }
