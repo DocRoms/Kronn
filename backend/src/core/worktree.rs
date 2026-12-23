@@ -1492,8 +1492,19 @@ fn is_main_checkout(entry: &WorktreeEntry, repo_path: &Path) -> bool {
 }
 
 /// Base directory for worktrees: `.kronn/worktrees/` inside the repo.
-fn worktree_base_dir(repo_path: &Path) -> PathBuf {
-    repo_path.join(".kronn/worktrees")
+pub fn worktree_base_dir(repo_path: &Path) -> PathBuf {
+    // The disk report looks up the stored path by exact text (KT-2655).
+    repo_path.join(".kronn").join("worktrees")
+}
+
+/// Whether `path` is a checkout Kronn made for a discussion or a run, judged on
+/// its folders: a path saved by an earlier Windows version mixes separators.
+pub fn is_worktree_path(path: &Path) -> bool {
+    let folders: Vec<_> = path.components().map(|part| part.as_os_str()).collect();
+    folders
+        .windows(2)
+        .any(|pair| pair[0] == ".kronn" && pair[1] == "worktrees")
+        || folders.iter().any(|folder| *folder == ".kronn-worktrees")
 }
 
 /// Ignore Kronn's machine-owned checkout directory without editing the user's
@@ -2661,7 +2672,7 @@ fn managed_root(repo_path: &Path) -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(|error| format!("{} cannot be resolved: {error}", repo_path.display()))?;
     let repo = crate::core::lane_git::without_verbatim_prefix(repo);
-    let root = repo.join(".kronn").join("worktrees");
+    let root = worktree_base_dir(&repo);
     crate::core::fs_guard::assert_contained_no_symlink(&repo, &root)?;
     assert_no_reparse_component(&repo, &root)?;
     Ok(root)
@@ -3161,7 +3172,7 @@ pub fn sweep_kronn_registrations_as(
     let mut sweep = RegistrationSweep::default();
     let mut locking = true;
     for root in [
-        repo.join(".kronn").join("worktrees"),
+        worktree_base_dir(&repo),
         repo.join(".kronn").join("test-runs"),
     ] {
         let names = crate::core::fs_guard::guarded_list(&repo, &root)
@@ -9702,13 +9713,26 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_path_is_told_by_its_folders() {
+        let repo = Path::new("repo");
+        for path in [
+            worktree_base_dir(repo).join("feat"),
+            repo.join(".kronn/worktrees").join("feat"),
+            repo.join(".kronn-worktrees").join("feat"),
+        ] {
+            assert!(is_worktree_path(&path), "{}", path.display());
+        }
+        for path in ["repo", "repo/.kronn/worktrees-other/x", "repo/.kronn/x"] {
+            assert!(!is_worktree_path(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
     fn test_create_worktree_in_kronn_worktrees_dir() {
         let repo = make_test_repo("basedir");
         let result = create_discussion_worktree(repo.path(), "proj", "feat", "main").unwrap();
-        let expected_base = repo.path().join(".kronn/worktrees");
-        assert!(result
-            .path
-            .starts_with(&expected_base.to_string_lossy().to_string()));
+        let expected_base = worktree_base_dir(repo.path());
+        assert!(Path::new(&result.path).starts_with(&expected_base));
     }
 
     #[test]

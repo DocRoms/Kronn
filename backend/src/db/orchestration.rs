@@ -640,9 +640,9 @@ pub fn workspace_row_names_path(conn: &Connection, path: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM discussion_workspaces
                         WHERE canonical_path = ?1 OR workspace_path = ?1
-                           OR substr(canonical_path, -(length(?2) + 1)) = '/' || ?2
-                           OR substr(workspace_path, -(length(?2) + 1)) = '/' || ?2)",
-        params![path, name],
+                           OR substr(canonical_path, -(length(?2) + 1)) IN ('/' || ?2, ?3 || ?2)
+                           OR substr(workspace_path, -(length(?2) + 1)) IN ('/' || ?2, ?3 || ?2))",
+        params![path, name, std::path::MAIN_SEPARATOR_STR],
         |row| row.get(0),
     )?)
 }
@@ -11982,6 +11982,75 @@ pub fn list_interrupted_execution_ids(conn: &Connection) -> Result<Vec<String>> 
         .collect::<rusqlite::Result<Vec<String>>>()?;
     Ok(rows)
 }
+
+/// KT-2655 — older Windows builds joined ".kronn/worktrees" as one
+/// component. Repair only that mixed segment, leaving the project path,
+/// unrelated paths and retired rows' NULL canonical paths alone. Keep each
+/// checkout and its history leases together if old claims conflict.
+#[cfg(any(windows, test))]
+fn repair_windows_worktree_paths(conn: &Connection) -> Result<usize> {
+    const OLD: &str = r"\.kronn/worktrees\";
+    const NATIVE: &str = r"\.kronn\worktrees\";
+    let mut tx = conn.unchecked_transaction()?;
+    // Scan each column once. In particular, do not scan all historical
+    // workflow runs once per workspace.
+    let mut paths = std::collections::BTreeMap::<String, Vec<(&str, &str, i64)>>::new();
+    for (table, column) in [
+        ("discussions", "workspace_path"),
+        ("discussion_workspaces", "workspace_path"),
+        ("discussion_workspaces", "canonical_path"),
+        ("discussion_workspace_history_leases", "canonical_path"),
+        ("workflow_runs", "workspace_path"),
+    ] {
+        let mut query = tx.prepare(&format!(
+            "SELECT rowid, {column} FROM {table} WHERE instr({column}, ?1) > 0"
+        ))?;
+        let mut rows = query.query([OLD])?;
+        while let Some(row) = rows.next()? {
+            paths
+                .entry(row.get(1)?)
+                .or_default()
+                .push((table, column, row.get(0)?));
+        }
+    }
+    let mut changed = 0;
+    'checkout: for (old, cells) in paths {
+        let native = old.replace(OLD, NATIVE);
+        let savepoint = tx.savepoint()?;
+        for &(table, column, rowid) in &cells {
+            let result = savepoint.execute(
+                &format!("UPDATE {table} SET {column} = ?1 WHERE rowid = ?2"),
+                params![native, rowid],
+            );
+            if let Err(rusqlite::Error::SqliteFailure(code, _)) = &result {
+                if matches!(
+                    code.extended_code.get(),
+                    rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER
+                        | rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                ) {
+                    // Roll back only this path. Its name still protects it
+                    // from ownerless cleanup.
+                    savepoint.finish()?;
+                    tracing::warn!(path = ?old, "Conflicting Windows worktree claims; keeping the stored paths");
+                    continue 'checkout;
+                }
+            }
+            result?;
+        }
+        savepoint.commit()?;
+        changed += cells.len();
+    }
+    tx.commit()?;
+    Ok(changed)
+}
+
+// Before any lease recovery, run reconciliation or checkout cleanup.
+#[cfg(windows)]
+inventory::submit! { super::BootStep { order: 5, run: |conn, _| {
+    anyhow::Context::context(repair_windows_worktree_paths(conn),
+        "Cannot reconcile Windows worktree paths and ownership before cleanup")?;
+    Ok(())
+} } }
 
 fn boot_recover_commit_leases(conn: &Connection, boot: &mut super::BootReport) -> Result<()> {
     if !boot.recover_commit_leases {

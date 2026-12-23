@@ -130,7 +130,10 @@ async fn a_review_discussion_runs_in_a_detached_worktree_at_the_reviewed_head() 
         !same_dir(&workspace, repo.path()),
         "the review must not run in the main checkout"
     );
-    assert!(workspace.contains(".kronn/worktrees"), "{workspace}");
+    assert!(
+        crate::core::worktree::is_worktree_path(std::path::Path::new(&workspace)),
+        "{workspace}"
+    );
     let checkout = std::path::Path::new(&workspace);
     assert_eq!(
         run_git(checkout, &["rev-parse", "HEAD"]),
