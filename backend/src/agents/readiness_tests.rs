@@ -167,8 +167,15 @@ impl Project {
     }
 }
 
-fn login_fixture(dir: &Path, body: &str) -> std::path::PathBuf {
-    crate::acp::test_support::write_fixture_script(dir, body)
+fn login_fixture(dir: &Path, shell: &str, batch: &str) -> std::path::PathBuf {
+    // Login probes launch the detected path directly, outside the ACP runner.
+    if cfg!(windows) {
+        let path = dir.join("fixture-cli.cmd");
+        std::fs::write(&path, format!("@echo off\r\n{batch}\r\n")).unwrap();
+        path
+    } else {
+        crate::acp::test_support::write_fixture_script(dir, shell)
+    }
 }
 
 async fn one(ctx: &ProbeContext, agent: AgentType) -> AgentReadiness {
@@ -261,6 +268,7 @@ async fn a_signed_out_cli_is_not_ready_and_a_signed_in_one_is_ready() {
     let signed_out = login_fixture(
         bin.path(),
         r#"case "$*" in whoami) echo 'Not logged in'; exit 1;; *) exit 2;; esac"#,
+        "if not \"%~1 %~2\"==\"whoami \" exit /b 2\r\necho Not logged in\r\nexit /b 1",
     );
     let project = Project::new();
     let agent = ProbeAgent::new(Session::Opens);
@@ -276,6 +284,7 @@ async fn a_signed_out_cli_is_not_ready_and_a_signed_in_one_is_ready() {
     let signed_in = login_fixture(
         bin.path(),
         r#"case "$*" in "auth status --json") printf '{"loggedIn": true}';; *) exit 2;; esac"#,
+        "if not \"%~1 %~2 %~3 %~4\"==\"auth status --json \" exit /b 2\r\necho {\"loggedIn\": true}\r\nexit /b 0",
     );
     let project = Project::new();
     let ctx = project.context(vec![detection("ClaudeCode", true, Some(&signed_in))]);
@@ -291,6 +300,7 @@ async fn a_status_command_the_cli_does_not_know_is_unknown_never_ready() {
     let unknown = login_fixture(
         bin.path(),
         "echo \"error: unknown command 'login'\" >&2; exit 2",
+        "echo error: unknown command 'login' 1>&2\r\nexit /b 2",
     );
     let project = Project::new();
     let ctx = project.context(vec![detection("Codex", true, Some(&unknown))]);
@@ -302,7 +312,11 @@ async fn a_status_command_the_cli_does_not_know_is_unknown_never_ready() {
 #[tokio::test]
 async fn a_signed_out_cli_with_a_key_kronn_hands_it_is_unknown_not_refused() {
     let bin = tempfile::tempdir().unwrap();
-    let signed_out = login_fixture(bin.path(), r#"printf '{"loggedIn": false}'"#);
+    let signed_out = login_fixture(
+        bin.path(),
+        r#"printf '{"loggedIn": false}'"#,
+        r#"echo {"loggedIn": false}"#,
+    );
     let project = Project::new();
     let mut ctx = project.context(vec![detection("ClaudeCode", true, Some(&signed_out))]);
     ctx.tokens.keys.push(crate::models::ApiKey {

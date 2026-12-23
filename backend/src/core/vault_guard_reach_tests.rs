@@ -100,6 +100,7 @@ fn only_a_full_access_launch_without_a_sandbox_of_its_own_keeps_the_shared_store
     }
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_restricted_launch_of_any_agent_hides_the_shared_stores_a_full_access_one_keeps_them() {
     crate::core::test_mode::in_own_process(
@@ -154,6 +155,7 @@ fn a_restricted_launch_of_any_agent_hides_the_shared_stores_a_full_access_one_ke
     );
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_stores_are_hidden_with_the_vault_setting_off_and_no_kronn_data_with_them() {
     crate::core::test_mode::in_own_process(
@@ -216,6 +218,7 @@ fn the_stores_are_hidden_with_the_vault_setting_off_and_no_kronn_data_with_them(
     );
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn with_the_vault_setting_on_the_data_dir_is_hidden_along_with_the_stores() {
     crate::core::test_mode::in_own_process(
@@ -241,6 +244,7 @@ fn with_the_vault_setting_on_the_data_dir_is_hidden_along_with_the_stores() {
 
 /// The wrap carries every store: the argv a restricted Gemini, Kiro, Copilot or
 /// Vibe launch really gets names `~/.ssh`, which a full-access one does not.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_wrapped_argv_of_a_restricted_launch_names_the_shared_stores() {
     crate::core::test_mode::in_own_process(

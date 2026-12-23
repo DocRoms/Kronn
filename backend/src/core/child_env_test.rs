@@ -845,7 +845,17 @@ fn reads_fall_back_to_withheld_variables() {
                 .iter()
                 .any(|(key, value)| key == "KRONN_R8_SENTINEL_HOST" && value == "h"));
             // A live variable wins and is listed once.
-            assert_eq!(all.iter().filter(|(key, _)| key == "PATH").count(), 1);
+            assert_eq!(
+                all.iter()
+                    // Windows spells it `Path`.
+                    .filter(|(key, _)| if cfg!(windows) {
+                        key.eq_ignore_ascii_case("PATH")
+                    } else {
+                        key == "PATH"
+                    })
+                    .count(),
+                1
+            );
             assert_ne!(var("PATH").as_deref(), Ok("withheld-duplicate"));
             if cfg!(windows) {
                 assert_eq!(var("KRONN_R8_MIXED_TOKEN").as_deref(), Ok("x"));

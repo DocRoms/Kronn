@@ -81,8 +81,11 @@ fn every_detected_dependency_dir_is_layered_read_only_from_the_main_checkout() {
     let vendor = repo.worktree.join("vendor");
     assert!(vendor.is_dir() && !vendor.is_symlink());
     assert_eq!(
-        std::fs::read_link(vendor.join("acme")).unwrap(),
-        repo.main.join("vendor/acme")
+        std::fs::read_link(vendor.join("acme"))
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+        repo.main.join("vendor/acme").canonicalize().unwrap()
     );
     assert!(vendor.join(".kronn-lane-layer").is_file());
     // Nothing was written into the main checkout.

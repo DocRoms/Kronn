@@ -69,8 +69,10 @@ fn an_ordinary_workspace_path_never_costs_a_lookup() {
     for plain in ["src/main.rs", "docs/AGENTS.md", "a/b/c.txt", "..\\x\\y"] {
         assert!(!ws::could_reference_attachment(plain), "{plain}");
     }
+    let dir = tempfile::tempdir().unwrap();
+    let absolute = dir.path().join(".kronn/context-files/a_b.png");
     for candidate in [
-        "/Users/x/.kronn/context-files/a_b.png",
+        absolute.to_str().unwrap(),
         "817c89b9_image.png",
         ".kronn/context-files/817c89b9_image.png",
     ] {

@@ -1,8 +1,14 @@
+// Sync tests check for a program in PATH but never execute the entry.
+pub(crate) const SHELL: &str = if cfg!(windows) { "cmd" } else { "sh" };
+
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
+    use super::SHELL;
     use crate::core::mcp_scanner::*;
     use serial_test::serial;
     use std::collections::{BTreeSet, HashMap};
+
+    const SCRIPT_HOST: &str = if cfg!(windows) { "cmd" } else { "python3" };
 
     // Tests that mutate `KRONN_TEMPLATES_DIR` share the
     // `kronn_templates_env` key with audit::validation::tests so
@@ -1400,8 +1406,7 @@ command = "manual-command"
     #[test]
     fn is_command_available_finds_common_commands() {
         use crate::core::mcp_scanner::is_command_available;
-        // `sh` should always be available on any Unix system
-        assert!(is_command_available("sh"), "sh should be available");
+        assert!(is_command_available(SHELL), "{SHELL} should be available");
         // Nonexistent command
         assert!(
             !is_command_available("kronn_nonexistent_cmd_12345"),
@@ -3321,7 +3326,7 @@ args = ["@example/old-mcp"]
             assert!(!host_mcp_command_available(
                 "definitely-not-a-binary-kronn-test"
             ));
-            assert!(host_mcp_command_available("sh"));
+            assert!(host_mcp_command_available(SHELL));
         }
 
         // Docker + host bin present as a DANGLING symlink (brew Cellar) → kept.
@@ -3355,7 +3360,7 @@ args = ["@example/old-mcp"]
         let tmp = setup_tmp("host-sync-secrets");
         let home = tmp.join("fake-home");
         std::fs::create_dir_all(&home).unwrap();
-        // The `sh` command is judged against the backend PATH: no Docker host bin.
+        // The shell is judged against the backend PATH: no Docker host bin.
         let env_guard = HostEnv::explicit(None, None, Some(&home), None);
 
         let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -3376,7 +3381,7 @@ args = ["@example/old-mcp"]
                     name: label.into(),
                     description: String::new(),
                     transport: crate::models::McpTransport::Stdio {
-                        command: "sh".into(),
+                        command: SHELL.into(),
                         args: vec![format!("{label}-mcp")],
                     },
                     source: crate::models::McpSource::Manual,
@@ -3903,7 +3908,7 @@ args = ["@example/old-mcp"]
                 name: "GitHub".into(),
                 description: String::new(),
                 transport: McpTransport::Stdio {
-                    command: "python3".into(),
+                    command: SCRIPT_HOST.into(),
                     args: vec!["github-mcp.py".into()],
                 },
                 source: McpSource::Manual,
@@ -3993,7 +3998,7 @@ args = ["@example/old-mcp"]
                 name: "N".into(),
                 description: String::new(),
                 transport: McpTransport::Stdio {
-                    command: "python3".into(),
+                    command: SCRIPT_HOST.into(),
                     args: vec!["n.py".into()],
                 },
                 source: McpSource::Manual,
@@ -4097,7 +4102,7 @@ args = ["@example/old-mcp"]
                     name: label.into(),
                     description: String::new(),
                     transport: crate::models::McpTransport::Stdio {
-                        command: "sh".into(),
+                        command: SHELL.into(),
                         args: vec![format!("{id}-mcp")],
                     },
                     source: crate::models::McpSource::Manual,
@@ -4252,7 +4257,7 @@ args = ["@example/old-mcp"]
                     name: id.into(),
                     description: String::new(),
                     transport: crate::models::McpTransport::Stdio {
-                        command: "sh".into(),
+                        command: SHELL.into(),
                         args: vec![format!("{id}-mcp")],
                     },
                     source: crate::models::McpSource::Manual,
@@ -4379,7 +4384,7 @@ args = ["@example/old-mcp"]
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         for (id, command) in [
-            ("db-sh", "sh"),
+            ("db-sh", SHELL),
             ("db-missing", "kronn-kt2333-no-such-program"),
         ] {
             crate::db::mcps::upsert_server(
@@ -4498,7 +4503,7 @@ args = ["@example/old-mcp"]
                     name: id.into(),
                     description: String::new(),
                     transport: crate::models::McpTransport::Stdio {
-                        command: "sh".into(),
+                        command: SHELL.into(),
                         args: vec![format!("{id}-mcp")],
                     },
                     source: crate::models::McpSource::Manual,
@@ -4771,7 +4776,7 @@ args = ["@example/old-mcp"]
                 name: "GitHub".into(),
                 description: String::new(),
                 transport: McpTransport::Stdio {
-                    command: "python3".into(),
+                    command: SCRIPT_HOST.into(),
                     args: vec!["github-mcp.py".into()],
                 },
                 source: McpSource::Manual,
@@ -4894,7 +4899,7 @@ args = ["@example/old-mcp"]
                 name: "GitHub".into(),
                 description: String::new(),
                 transport: McpTransport::Stdio {
-                    command: "python3".into(),
+                    command: SCRIPT_HOST.into(),
                     args: vec!["github-mcp.py".into()],
                 },
                 source: McpSource::Manual,
@@ -4927,7 +4932,10 @@ args = ["@example/old-mcp"]
         // by the old `kronn mcp sync`, plus an unrelated entry of the user's.
         std::fs::write(
             repo.join(".mcp.json"),
-            r#"{"mcpServers":{"github":{"command":"python3","args":["github-mcp.py"],"env":{"GITHUB_TOKEN":"ghp_project_secret"}},"mine":{"command":"node","args":["mine.js"]}}}"#,
+            serde_json::json!({"mcpServers":{
+                "github":{"command":SCRIPT_HOST,"args":["github-mcp.py"],"env":{"GITHUB_TOKEN":"ghp_project_secret"}},
+                "mine":{"command":"node","args":["mine.js"]}
+            }}).to_string(),
         )
         .unwrap();
         let result = crate::agents::with_cold_detection_cache(|| {

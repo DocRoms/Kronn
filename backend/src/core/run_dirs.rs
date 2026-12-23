@@ -355,6 +355,7 @@ mod tests {
     const LIVE: &str = "0b4c1a52-7c51-4f0e-9d8a-1d2f3e4a5b6c";
     const DONE: &str = "1c5d2b63-8d62-4a1f-8e9b-2e3f4a5b6c7d";
 
+    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[test]
     fn each_run_gets_its_own_owner_only_directory() {
         let first = ensure("run-artifacts-a1").unwrap();
@@ -395,7 +396,7 @@ mod tests {
         let containing = [
             home.path().to_path_buf(),
             home.path().join(".config"),
-            PathBuf::from("/"),
+            home.path().ancestors().last().unwrap().to_path_buf(),
         ];
         for base in containing
             .iter()

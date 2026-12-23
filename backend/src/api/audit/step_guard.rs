@@ -1387,7 +1387,16 @@ mod tests {
             .displaced
             .clone()
             .expect("the displaced content is kept");
-        assert!(kept.starts_with("docs/stack.md.kronn-displaced-"), "{kept}");
+        let displaced = std::path::Path::new(&kept);
+        assert_eq!(displaced.parent(), Some(std::path::Path::new("docs")));
+        assert!(
+            displaced
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("stack.md.kronn-displaced-"),
+            "{kept}"
+        );
         assert_eq!(
             std::fs::read_to_string(root.path().join(&kept)).unwrap(),
             "# Stack\nwritten after the last observation\n"

@@ -23,8 +23,15 @@ fn grant(dir: &Path) -> Vec<PathBuf> {
     vec![dir.to_path_buf()]
 }
 
+/// `path` as Claude's rules and sandbox lists spell it on this host.
+fn rule_text(path: &Path) -> String {
+    claude_rule_text(path).unwrap().into_owned()
+}
+
 /// Whether a `Read(//dir/**)` rule covers `path`.
 fn read_rule_covers(rules: &[String], path: &Path) -> bool {
+    let path = rule_text(path);
+    let path = Path::new(&path);
     rules.iter().any(|rule| {
         rule.strip_prefix("Read(/")
             .and_then(|rest| rest.strip_suffix("/**)"))
@@ -85,12 +92,20 @@ fn only_a_direct_run_directory_of_the_root_counts_as_granted() {
 #[test]
 fn a_grant_with_a_parent_component_is_refused_even_when_it_resolves_to_a_run() {
     let (_temp, root) = root_with_two_runs();
-    for granted in [
-        root.join(OTHER).join("..").join(OWN),
-        root.join("a").join("..").join(OWN),
-        root.join(OWN).join("..").join(OWN),
-        root.join("..").join(root.file_name().unwrap()).join(OWN),
+    let name = root.file_name().unwrap().to_str().unwrap();
+    // Written as text: `join` removes the `..` of a Windows `\\?\` path.
+    for below in [
+        [OTHER, "..", OWN].as_slice(),
+        &["a", "..", OWN],
+        &[OWN, "..", OWN],
+        &["..", name, OWN],
     ] {
+        let mut text = root.to_str().unwrap().to_string();
+        for part in below {
+            text.push(std::path::MAIN_SEPARATOR);
+            text.push_str(part);
+        }
+        let granted = PathBuf::from(text);
         assert!(
             ArtifactsReach::new(root.clone(), &grant(&granted))
                 .own()
@@ -260,8 +275,8 @@ fn claude_with_a_grant_denies_each_other_run_by_its_literal_path() {
     assert!(reach
         .claude_sandbox_deny()
         .unwrap()
-        .contains(&root.display().to_string()));
-    assert_eq!(claude.sandbox_allow_read, [own.display().to_string()]);
+        .contains(&rule_text(&root)));
+    assert_eq!(claude.sandbox_allow_read, [rule_text(&own)]);
 }
 
 /// A step over the cap is not granted at all: the Read tool closes the whole
@@ -360,6 +375,7 @@ fn a_sibling_no_rule_spells_denies_the_root_whole_and_withholds_the_grant() {
 
 /// `vet_run_dir` looks at the path as given, under the root the production
 /// resolution gives (a temp cache in tests).
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[serial_test::serial]
 #[test]
 fn a_directory_is_classified_as_given_before_anything_resolves_it() {

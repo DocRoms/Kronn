@@ -3892,10 +3892,7 @@ mod lane_origin {
 
     fn set_mtime(dir: &Path, secs_ago: u64) {
         let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
-        std::fs::File::open(dir)
-            .unwrap()
-            .set_modified(when)
-            .unwrap();
+        crate::core::test_mode::set_fixture_mtime(dir, when);
     }
 
     /// More lanes than the scan cap: `lane-000` … plus `zz-active` (last by

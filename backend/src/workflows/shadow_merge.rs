@@ -775,7 +775,7 @@ fn run_worktrees(
         let Ok(real) = Path::new(printed).canonicalize() else {
             continue;
         };
-        named_by_steps.push(real);
+        named_by_steps.push(crate::core::lane_git::without_verbatim_prefix(real));
     }
     let registered: Vec<PathBuf> = checkouts
         .iter()

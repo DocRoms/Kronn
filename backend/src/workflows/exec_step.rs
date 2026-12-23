@@ -2270,6 +2270,7 @@ mod tests {
 
     /// KT-1570 — a 150 KB stdout read by a later step's template says it was
     /// cut, warns on the step, and its full scrubbed copy is readable.
+    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[tokio::test]
     async fn a_cut_stdout_is_marked_in_templates_and_kept_whole_on_disk() {
         let token = "ghp_kt1570SecretTokenValue";
@@ -2630,6 +2631,7 @@ mod tests {
     }
 
     /// Past the on-disk cap too, the marker says the file is partial.
+    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[test]
     fn a_stdout_past_the_disk_cap_says_its_file_is_partial() {
         let (_dir_base, dir) = run_dir();
@@ -2779,6 +2781,15 @@ mod tests {
         );
     }
 
+    async fn execute_in_tempdir(
+        step: &WorkflowStep,
+        allowlist: &[String],
+        ctx: &TemplateContext,
+    ) -> StepOutcome {
+        let work = tempfile::tempdir().unwrap();
+        execute_exec_step(step, allowlist, work.path().to_str().unwrap(), ctx).await
+    }
+
     // ─── 0.8.2 — Setup-phase tests ────────────────────────────────────────
 
     #[tokio::test]
@@ -2788,7 +2799,7 @@ mod tests {
         step.exec_setup_command = Some("true".into());
         step.exec_setup_args = vec![];
         let ctx = TemplateContext::new();
-        let outcome = execute_exec_step(&step, &["echo".into(), "true".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["echo".into(), "true".into()], &ctx).await;
         assert_eq!(
             outcome.result.status,
             RunStatus::Success,
@@ -2817,8 +2828,7 @@ mod tests {
         step.exec_setup_command = Some("false".into());
         step.exec_setup_args = vec![];
         let ctx = TemplateContext::new();
-        let outcome =
-            execute_exec_step(&step, &["echo".into(), "false".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["echo".into(), "false".into()], &ctx).await;
         assert_eq!(outcome.result.status, RunStatus::Failed);
         assert!(
             outcome.result.output.contains("setup"),
@@ -2840,7 +2850,7 @@ mod tests {
         step.exec_setup_command = Some("rm".into());
         step.exec_setup_args = vec![];
         let ctx = TemplateContext::new();
-        let outcome = execute_exec_step(&step, &["echo".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["echo".into()], &ctx).await;
         assert_eq!(outcome.result.status, RunStatus::Failed);
         assert!(
             outcome.result.output.contains("setup binary"),
@@ -2854,7 +2864,7 @@ mod tests {
         // No setup → behaves like the pre-0.8.2 executor (just runs main).
         let step = exec_step("run", Some("echo"), vec!["only-main"], None);
         let ctx = TemplateContext::new();
-        let outcome = execute_exec_step(&step, &["echo".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["echo".into()], &ctx).await;
         assert_eq!(outcome.result.status, RunStatus::Success);
         assert!(outcome.result.output.contains("only-main"));
         assert!(
@@ -2872,7 +2882,7 @@ mod tests {
         let mut step = exec_step("pipe", Some("cat"), vec![], None);
         step.exec_stdin = Some("HELLO-FROM-STDIN-42".into());
         let ctx = TemplateContext::new();
-        let outcome = execute_exec_step(&step, &["cat".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["cat".into()], &ctx).await;
         assert_eq!(
             outcome.result.status,
             RunStatus::Success,
@@ -2894,7 +2904,7 @@ mod tests {
         let mut step = exec_step("count", Some("wc"), vec!["-c"], None);
         step.exec_stdin = Some("y".repeat(200_000));
         let ctx = TemplateContext::new();
-        let outcome = execute_exec_step(&step, &["wc".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["wc".into()], &ctx).await;
         assert_eq!(
             outcome.result.status,
             RunStatus::Success,
@@ -2917,7 +2927,7 @@ mod tests {
         let mut step = exec_step("echo_big", Some("cat"), vec![], Some(30));
         step.exec_stdin = Some("x".repeat(300_000));
         let ctx = TemplateContext::new();
-        let outcome = execute_exec_step(&step, &["cat".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["cat".into()], &ctx).await;
         assert_eq!(
             outcome.result.status,
             RunStatus::Success,
@@ -3031,7 +3041,7 @@ mod tests {
         step.exec_unmodelled_args_approved = Some(true);
         let mut ctx = TemplateContext::new();
         ctx.set_step_output("fetch", "RENDERED-PAYLOAD-FROM-PREVIOUS-STEP");
-        let outcome = execute_exec_step(&step, &["cat".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["cat".into()], &ctx).await;
         assert_eq!(
             outcome.result.status,
             RunStatus::Success,
@@ -3229,7 +3239,7 @@ mod tests {
                 .into(),
         );
         let ctx = TemplateContext::new();
-        let outcome = execute_exec_step(&step, &["cat".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["cat".into()], &ctx).await;
         assert_eq!(
             outcome.result.status,
             RunStatus::Success,
@@ -3267,7 +3277,7 @@ mod tests {
         // a regression that left stdin a dangling pipe.
         let step = exec_step("nopipe", Some("cat"), vec![], Some(15));
         let ctx = TemplateContext::new();
-        let outcome = execute_exec_step(&step, &["cat".into()], "/tmp", &ctx).await;
+        let outcome = execute_in_tempdir(&step, &["cat".into()], &ctx).await;
         assert_eq!(
             outcome.result.status,
             RunStatus::Success,
@@ -3278,6 +3288,7 @@ mod tests {
 
     // KT-918 — the approved copy is the module root for Python too: a helper
     // found through the cwd is the approved one, never the worktree's.
+    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[tokio::test]
     async fn a_python_script_imports_its_approved_helper_from_the_copy() {
         let home = tempfile::tempdir().unwrap();

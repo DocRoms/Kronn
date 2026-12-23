@@ -3438,8 +3438,13 @@ mod tests {
         let tmp =
             std::env::temp_dir().join(format!("kronn-test-stub-agent-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();
-        let stub_path = tmp.join("claude");
-        std::fs::write(&stub_path, "#!/bin/sh\necho stub\n").unwrap();
+        let (name, body) = if cfg!(windows) {
+            ("claude.cmd", "@echo stub\r\n")
+        } else {
+            ("claude", "#!/bin/sh\necho stub\n")
+        };
+        let stub_path = tmp.join(name);
+        std::fs::write(&stub_path, body).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

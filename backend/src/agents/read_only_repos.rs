@@ -6365,16 +6365,19 @@ mod tests {
             error.starts_with("/projects/we\\nb\\u{202e} holds more"),
             "{error}"
         );
+        let separator = std::path::MAIN_SEPARATOR.escape_debug();
         assert!(
-            error.contains("most of them in /projects/we\\nb\\u{202e}/ico\\u{1b}[2Jns\\u{2067}/x:"),
+            error.contains(&format!(
+                "most of them in /projects/we\\nb\\u{{202e}}{separator}ico\\u{{1b}}[2Jns\\u{{2067}}/x:"
+            )),
             "{error}"
         );
         assert!(printable(&error), "{error}");
         let error = walk_cut_refusal(true, root, &WalkCut::Depth(root.join("d\u{7}")));
         assert!(
-            error.starts_with(
-                "/projects/we\\nb\\u{202e}/d\\u{7} lies deeper in /projects/we\\nb\\u{202e} than"
-            ),
+            error.starts_with(&format!(
+                "/projects/we\\nb\\u{{202e}}{separator}d\\u{{7}} lies deeper in /projects/we\\nb\\u{{202e}} than"
+            )),
             "{error}"
         );
         assert!(printable(&error), "{error}");
@@ -7002,7 +7005,9 @@ mod tests {
             assert!(error.contains("control character"), "{odd:?}: {error}");
             assert!(error.contains("sandbox lists, so"), "{error}");
         }
-        assert_eq!(settings_path(Path::new("/p/a[b]*")).unwrap(), "/p/a[b]*");
+        let dir = tempfile::tempdir().unwrap();
+        let literal = dir.path().join("a[b]*");
+        assert_eq!(settings_path(&literal).unwrap(), literal.to_str().unwrap());
         assert!(settings_path(Path::new("p/a")).is_err());
     }
 

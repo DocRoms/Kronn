@@ -140,6 +140,7 @@ fn a_relaunch_after_the_worker_changed_its_build_never_reaches_a_process_unconfi
 /// KT-1742 — a project's declared first-build command (`npm ci`, `composer
 /// install`) executes the worktree's own scripts, which the worker writes. The
 /// process Kronn starts for it is the OS sandbox, never the shell.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_declared_first_build_command_only_ever_runs_inside_the_os_sandbox() {
     let layout = layout();

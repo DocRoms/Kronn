@@ -41,13 +41,6 @@ pub mod test_support {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// Write an executable shell fixture and return its path. The adapters
-    /// always append their own CLI-specific flags (`--print`,
-    /// `--output-format`, `--session-id`, `--resume`, …); a fixture script
-    /// ignores whatever it does not recognize and reacts only to the
-    /// substrings it cares about, exactly like a real shell script would.
-    /// The fixture executes on POSIX hosts; its helper must also compile for
-    /// Windows, where the portability gate builds the complete test library.
     /// A Claude Code `stream-json` turn shaped like a real one: the served
     /// model on the assistant event, one `Read` call, a reply, and a `result`
     /// whose usage counts cache reads and writes apart from `input_tokens`.
@@ -122,18 +115,160 @@ for line in sys.stdin:
         path
     }
 
+    // A Windows process cannot launch a shebang file. Only scripts written by
+    // this test binary use Git's shell. Do not route other programs through it.
+    #[cfg(windows)]
+    static SHELL_FIXTURES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    #[cfg(any(windows, test))]
+    fn git_shell(git: &Path) -> Option<PathBuf> {
+        let root = git.parent()?.parent()?;
+        [root.join("bin/sh.exe"), root.join("usr/bin/sh.exe")]
+            .into_iter()
+            .find(|path| path.is_file())
+    }
+
+    #[cfg(any(windows, test))]
+    fn shell_args(script: &Path, args: &[String]) -> Vec<String> {
+        let path = crate::core::lane_git::without_verbatim_prefix(script.to_owned());
+        let mut argv = vec![path.to_string_lossy().into_owned()];
+        // Git's Windows shell can lose the tail starting at a JSON/TOML
+        // opening brace. Send one plain word per argument, even an empty one.
+        for arg in args {
+            use std::fmt::Write;
+            let mut word = String::from("x");
+            for byte in arg.bytes() {
+                if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.') {
+                    word.push(char::from(byte));
+                } else {
+                    write!(word, "_{byte:02x}").unwrap();
+                }
+            }
+            argv.push(word);
+        }
+        argv
+    }
+
+    // Git for Windows ships Bash as sh. Decode with its printf builtin,
+    // preserving empty arguments and trailing newlines without evaluating them.
+    #[cfg(any(windows, test))]
+    const RESTORE_FIXTURE_ARGS: &str = r#"
+for word do
+    shift
+    printf -v value '%b' "${word//_/\\x}" || exit 1
+    set -- "$@" "${value#x}"
+done
+unset word value
+"#;
+
+    #[cfg(windows)]
+    fn fixture_shell() -> PathBuf {
+        which::which("git.exe")
+            .ok()
+            .and_then(|git| git_shell(&git))
+            .or_else(|| which::which("sh.exe").ok())
+            .expect("the scripted agent fixture needs sh.exe from Git for Windows")
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn fixture_invocation(
+        binary: &str,
+        args: &[String],
+    ) -> Option<(String, Vec<String>, bool)> {
+        let script = Path::new(binary);
+        if !crate::core::test_mode::on()
+            || !SHELL_FIXTURES
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|path| path == script)
+        {
+            return None;
+        }
+        Some((
+            fixture_shell().to_string_lossy().into_owned(),
+            shell_args(script, args),
+            false,
+        ))
+    }
+
+    #[test]
+    fn windows_fixture_keeps_the_script_and_agent_arguments_separate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = tmp.path().join("Git tools/cmd/git.exe");
+        let sh = tmp.path().join("Git tools/bin/sh.exe");
+        std::fs::create_dir_all(sh.parent().unwrap()).unwrap();
+        std::fs::write(&sh, "").unwrap();
+        assert_eq!(git_shell(&git), Some(sh));
+        let script = Path::new(r"\\?\C:\a folder\fixture-cli");
+        let args = ["--model".into(), "one two".into(), "$literal".into()];
+        assert_eq!(
+            shell_args(script, &args),
+            [
+                r"C:\a folder\fixture-cli",
+                "x--model",
+                "xone_20two",
+                "x_24literal"
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_shell_fixture_receives_json_and_every_argument_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cli fixture");
+        std::fs::write(
+            &path,
+            format!("{RESTORE_FIXTURE_ARGS}\nprintf '%s\\0' \"$@\"\n"),
+        )
+        .unwrap();
+        let args = [
+            "mcp_servers={}".to_string(),
+            "--mcp-config".into(),
+            r#"{"command":"C:\\a b\\test","args":["a'b","$literal"]}"#.into(),
+            String::new(),
+            "é_20😀\n".into(),
+            "--strict-mcp-config".into(),
+        ];
+        #[cfg(windows)]
+        let shell = fixture_shell();
+        #[cfg(not(windows))]
+        let shell = "bash";
+        let output = std::process::Command::new(shell)
+            .args(shell_args(&path, &args))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, format!("{}\0", args.join("\0")).as_bytes());
+    }
+
+    /// The adapters append their usual arguments to this scripted agent.
     pub fn write_fixture_script(dir: &Path, body: &str) -> PathBuf {
         let path = dir.join("fixture-cli");
         let script = format!("#!/bin/sh\n[ -n \"$KRONN_FIXTURE_WARMUP\" ] && exit 0\n{body}\n");
+        // Git's POSIX tools (cat, sleep, ...) need not be on the runner's PATH.
+        #[cfg(windows)]
+        let script = format!("export PATH=/usr/bin:/bin:$PATH\n{RESTORE_FIXTURE_ARGS}\n{script}");
         #[cfg(not(unix))]
         fs::write(&path, script).expect("write fixture script");
         #[cfg(unix)]
+        crate::core::test_mode::write_executable(&path, &script);
+        #[cfg(any(unix, windows))]
         {
-            crate::core::test_mode::write_executable(&path, &script);
+            #[cfg(unix)]
+            let mut command = std::process::Command::new(&path);
+            #[cfg(windows)]
+            let mut command = {
+                SHELL_FIXTURES.lock().unwrap().push(path.clone());
+                let (shell, args, _) = fixture_invocation(path.to_str().unwrap(), &[]).unwrap();
+                let mut cmd = std::process::Command::new(shell);
+                cmd.args(args);
+                cmd
+            };
             // A fresh executable's first exec waits for the host's scan (about
             // 0.2 s idle, seconds under load); pay it here, not inside the
             // timeout a test measures.
-            let warmed = std::process::Command::new(&path)
+            let warmed = command
                 .env("KRONN_FIXTURE_WARMUP", "1")
                 .status()
                 .expect("warm fixture script");

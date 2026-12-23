@@ -280,6 +280,9 @@ Release notes for 0.9.3 and earlier are available in the
   (KT-2641).
 - CI: the images of merged pull requests are removed from the captures branch once a
   day; the former trigger never started (KT-2642).
+- Windows: opening a worktree of a discussion, finding a project from one of its
+  worktrees, starting an MCP program found on `PATH`, sharing dependency folders with a
+  worker and naming files to an agent now work with Windows paths (KT-2643).
 
 ### Internal
 

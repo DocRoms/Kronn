@@ -11029,6 +11029,11 @@ fn a_test_resolving_the_discussion_folder_under_the_real_home_fails_loudly() {
 #[serial_test::serial]
 fn a_scratch_home_keeps_the_discussion_folder_under_the_temp_dir() {
     let home = crate::agents::runner::ScratchHome::enter();
+    {
+        let nested = crate::agents::runner::ScratchHome::enter();
+        let dir = crate::agents::runner::discussion_scratch_dir("nested").unwrap();
+        assert_eq!(dir, nested.path().join(".kronn/discussions/nested"));
+    }
     let dir = crate::agents::runner::discussion_scratch_dir("scratch-discussion").unwrap();
     assert_eq!(
         dir.canonicalize().unwrap(),
@@ -11064,6 +11069,13 @@ fn claude_task_worker_keeps_its_narrow_tool_allowance() {
     );
 }
 
+/// `path` as Claude's rules and sandbox lists spell it on this host.
+fn rule_text(path: &std::path::Path) -> String {
+    crate::agents::read_only_repos::claude_rule_text(path)
+        .unwrap()
+        .into_owned()
+}
+
 /// KT-1495 — a full-access Claude launch (and so every audit) refuses its
 /// Read, Edit and Write tools the Kronn data directory; the bypass flag does
 /// not lift a deny rule.
@@ -11078,7 +11090,7 @@ fn a_full_access_claude_launch_denies_the_data_dir_to_its_file_tools() {
     let data = crate::core::config::config_dir().unwrap();
     let settings: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
     for tool in ["Read", "Edit", "Write"] {
-        let rule = format!("{tool}(/{}/**)", data.to_string_lossy());
+        let rule = format!("{tool}(/{}/**)", rule_text(&data));
         assert!(
             settings["permissions"]["deny"]
                 .as_array()
@@ -11143,11 +11155,9 @@ fn a_claude_task_worker_denies_the_data_dir_inside_its_own_sandbox() {
     let denied = settings["sandbox"]["filesystem"]["denyRead"]
         .as_array()
         .unwrap();
-    assert!(denied
-        .iter()
-        .any(|dir| dir == data.to_string_lossy().as_ref()));
+    assert!(denied.contains(&serde_json::json!(rule_text(&data))));
     assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
-    let rule = format!("Read(/{}/**)", data.to_string_lossy());
+    let rule = format!("Read(/{}/**)", rule_text(&data));
     assert!(settings["permissions"]["deny"]
         .as_array()
         .unwrap()
@@ -11251,7 +11261,7 @@ fn claude_task_worker_uses_fail_closed_workspace_sandbox() {
     assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
     assert_eq!(
         settings["sandbox"]["filesystem"]["allowWrite"],
-        serde_json::json!([worktree.path().canonicalize().unwrap()])
+        serde_json::json!([rule_text(&worktree.path().canonicalize().unwrap())])
     );
 }
 
@@ -11290,11 +11300,14 @@ fn claude_task_worker_sandbox_allows_loopback_and_its_lane_without_a_network_dom
     // the repo or the main checkout's own target.
     assert_eq!(
         sandbox["filesystem"]["allowWrite"],
-        serde_json::json!([worktree, repo.join("target").join("wt-kt-1246-test0001")])
+        serde_json::json!([
+            rule_text(&worktree),
+            rule_text(&repo.join("target").join("wt-kt-1246-test0001"))
+        ])
     );
     let writes = sandbox["filesystem"]["allowWrite"].as_array().unwrap();
-    assert!(!writes.contains(&serde_json::json!(repo)));
-    assert!(!writes.contains(&serde_json::json!(repo.join("target"))));
+    assert!(!writes.contains(&serde_json::json!(rule_text(&repo))));
+    assert!(!writes.contains(&serde_json::json!(rule_text(&repo.join("target")))));
     // What it may only read never overlaps what it may write.
     for read in sandbox["filesystem"]["allowRead"].as_array().unwrap() {
         let read = std::path::PathBuf::from(read.as_str().unwrap());
@@ -11321,11 +11334,11 @@ fn claude_task_worker_cannot_write_the_worktrees_git_pointer() {
     let pointer = worktree.join(".git");
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyWrite"],
-        serde_json::json!([pointer])
+        serde_json::json!([rule_text(&pointer)])
     );
     let deny = settings["permissions"]["deny"].as_array().unwrap();
     for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
-        let rule = format!("{tool}(/{})", pointer.to_string_lossy());
+        let rule = format!("{tool}(/{})", rule_text(&pointer));
         assert!(
             deny.contains(&serde_json::json!(rule)),
             "{rule} in {deny:?}"
@@ -11334,7 +11347,7 @@ fn claude_task_worker_cannot_write_the_worktrees_git_pointer() {
     // The worktree itself stays writable.
     assert_eq!(
         settings["sandbox"]["filesystem"]["allowWrite"][0],
-        serde_json::json!(worktree)
+        serde_json::json!(rule_text(&worktree))
     );
 }
 
@@ -11359,7 +11372,12 @@ fn claude_task_worker_sandbox_stays_fail_closed_after_the_widening() {
 /// refuses it) a name that is not UTF-8.
 fn unspellable_names() -> Vec<std::ffi::OsString> {
     #[allow(unused_mut)]
-    let mut names: Vec<std::ffi::OsString> = vec!["a[b]".into(), "a\nb".into()];
+    let mut names: Vec<std::ffi::OsString> = vec![
+        "a[b]".into(),
+        // Windows forbids control characters in on-disk filenames.
+        #[cfg(not(windows))]
+        "a\nb".into(),
+    ];
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -11553,6 +11571,7 @@ fn cargo_hook_allows(command: &str, file_path: &str) -> bool {
 /// `.cargo` (and no `allow` rule can lift it), so a `--print` worker could not
 /// edit `backend/.cargo/audit.toml`. The worker's settings answer that ask,
 /// for this worktree's own `.cargo` only.
+#[cfg(unix)] // runs the hook's shell script on POSIX paths
 #[test]
 #[serial] // the vault setting other tests turn off decides the deny list read here
 fn claude_task_worker_can_edit_its_projects_cargo_files_only_in_its_worktree() {
@@ -11869,11 +11888,19 @@ fn claude_task_worker_receipt_proves_unrelated_catalogue_is_not_spawned() {
 
     assert_eq!(
         settings["sandbox"]["filesystem"]["allowWrite"],
-        serde_json::json!([worktree.path().canonicalize().unwrap()])
+        serde_json::json!([rule_text(&worktree.path().canonicalize().unwrap())])
     );
-    assert_eq!(receipt.settings_bytes, args[settings_index + 1].len());
-    assert_eq!(receipt.mcp_config_bytes, mcp_config.len());
-    assert_eq!(receipt.system_prompt_bytes, "worker context".len());
+    // An argument is measured as the host passes it: UTF-16 on Windows.
+    let passed = |text: &str| {
+        if cfg!(windows) {
+            2 * text.encode_utf16().count()
+        } else {
+            text.len()
+        }
+    };
+    assert_eq!(receipt.settings_bytes, passed(&args[settings_index + 1]));
+    assert_eq!(receipt.mcp_config_bytes, passed(mcp_config));
+    assert_eq!(receipt.system_prompt_bytes, passed("worker context"));
     assert_eq!(receipt.stdin_bytes, "test prompt".len());
     // KT-1656 — the credential stores of this host's home are named twice
     // (`denyRead`, the Read tool's rule): a few dozen bytes per store that
@@ -11897,7 +11924,8 @@ fn claude_task_worker_receipt_proves_unrelated_catalogue_is_not_spawned() {
         .iter()
         .map(|dir| 4 * (dir.as_os_str().len() + 32))
         .sum();
-    let budget = 4096 + stores + pointer_rules + vault;
+    let unit = if cfg!(windows) { 2 } else { 1 };
+    let budget = unit * (4096 + stores + pointer_rules + vault);
     assert!(
         receipt.settings_bytes < budget,
         "settings are {} bytes, budget {budget}",
@@ -11972,7 +12000,7 @@ fn claude_task_worker_truncates_system_prompt_within_pre_spawn_limit() {
     );
 
     assert!(original_bytes > MAX_SINGLE_ARG_BYTES);
-    assert_eq!(truncated_bytes, system_prompt.len());
+    assert_eq!(truncated_bytes, native_argument_bytes(system_prompt));
     assert!(truncated_bytes <= MAX_SINGLE_ARG_BYTES);
     assert!(system_prompt.ends_with(crate::agents::runner::CLAUDE_SYSTEM_PROMPT_TRUNCATION_MARKER));
     assert_eq!(receipt.system_prompt_bytes, truncated_bytes);
@@ -12399,9 +12427,18 @@ async fn copilot_preflight_full_spawn_path_preserves_its_four_second_deadline() 
     assert_eq!(started.elapsed(), timeout);
 }
 
+fn native_argument_bytes(value: &str) -> usize {
+    if cfg!(windows) {
+        value.encode_utf16().count() * 2
+    } else {
+        value.len()
+    }
+}
+
 #[test]
 fn claude_task_worker_command_receipt_contains_sizes_not_values() {
     let secret_marker = "must-not-leak";
+    let prompt = "bounded context — テスト";
     let settings = r#"{"sandbox":{"enabled":true}}"#;
     let mut command = tokio::process::Command::new("claude");
     command
@@ -12412,7 +12449,7 @@ fn claude_task_worker_command_receipt_contains_sizes_not_values() {
             "--mcp-config",
             secret_marker,
             "--append-system-prompt",
-            "bounded context",
+            prompt,
         ])
         .env("KRONN_RECEIPT_TEST_SECRET", secret_marker);
 
@@ -12420,11 +12457,14 @@ fn claude_task_worker_command_receipt_contains_sizes_not_values() {
         crate::agents::runner::command_invocation_size_receipt(&command, Some("stdin prompt"));
     let rendered = receipt.compact();
 
-    assert_eq!(receipt.settings_bytes, settings.len());
-    assert_eq!(receipt.mcp_config_bytes, secret_marker.len());
-    assert_eq!(receipt.system_prompt_bytes, "bounded context".len());
+    assert_eq!(receipt.settings_bytes, native_argument_bytes(settings));
+    assert_eq!(
+        receipt.mcp_config_bytes,
+        native_argument_bytes(secret_marker)
+    );
+    assert_eq!(receipt.system_prompt_bytes, native_argument_bytes(prompt));
     assert_eq!(receipt.stdin_bytes, "stdin prompt".len());
-    assert!(receipt.environment_payload_bytes > secret_marker.len());
+    assert!(receipt.environment_payload_bytes > native_argument_bytes(secret_marker));
     assert!(!rendered.contains(secret_marker));
     assert!(!rendered.contains(settings));
 }
@@ -12530,10 +12570,8 @@ fn a_nul_byte_is_named_by_its_carrier_never_by_its_value() {
     );
 }
 
-/// The argument/program/cwd checks lean on a standard-library placeholder,
-/// so pin the behaviour they depend on: if a future release stops
-/// substituting `<string-with-nul>`, this fails instead of the detection
-/// silently going blind.
+/// Unix Command replaces invalid C strings with a placeholder. Windows
+/// retains the NUL in the wide string until spawn. Pin both forms.
 #[test]
 fn the_standard_library_still_masks_nul_bearing_values_it_cannot_encode() {
     let mut command = std::process::Command::new("/bin/echo");
@@ -12545,18 +12583,25 @@ fn the_standard_library_still_masks_nul_bearing_values_it_cannot_encode() {
         .expect("one argument")
         .to_string_lossy()
         .into_owned();
-    assert_eq!(masked, "<string-with-nul>");
+    let placeholder = "<string-with-nul>";
+    assert_eq!(
+        masked,
+        if cfg!(windows) {
+            "abc\0def"
+        } else {
+            placeholder
+        }
+    );
     assert_eq!(
         command
             .get_current_dir()
             .expect("a cwd")
             .to_string_lossy()
             .into_owned(),
-        "<string-with-nul>"
+        if cfg!(windows) { "/tm\0p" } else { placeholder }
     );
 
-    // Environment values, by contrast, keep their NUL — which is why the
-    // detection needs both a byte scan and the placeholder check.
+    // Both platforms keep NULs in environment values.
     let mut command = std::process::Command::new("/bin/echo");
     command.env("KRONN_PROBE", "abc\0def");
     let (_, value) = command.get_envs().next().expect("one variable");
@@ -13263,15 +13308,19 @@ fn codex_project_trust_override_preserves_paths_and_host_alias() {
         assert!(rendered.starts_with("projects={"), "{rendered}");
         let config: toml::Value = toml::from_str(&rendered).expect("valid TOML override");
         let projects = config["projects"].as_table().unwrap();
-        assert_eq!(projects.len(), expected.len(), "{rendered}");
-        for path in expected {
-            assert!(
-                projects
-                    .keys()
-                    .any(|key| std::path::Path::new(key) == std::path::Path::new(path)),
-                "missing {path}: {rendered}"
-            );
-        }
+        // The Docker alias /host-home can name the very same project with
+        // native separators when this test runs on Windows.
+        let paths = |values: Vec<&str>| {
+            values
+                .into_iter()
+                .map(std::path::PathBuf::from)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(
+            paths(projects.keys().map(String::as_str).collect()),
+            paths(expected),
+            "{rendered}"
+        );
         for entry in projects.values() {
             let entry = entry.as_table().unwrap();
             assert_eq!(entry.len(), 1, "{rendered}");
@@ -13471,21 +13520,18 @@ fn the_bridge_script_is_found_from_the_running_process_not_the_build_checkout() 
 
     // Run from a source checkout: its own script, whatever the binary's dir.
     let checkout = tempfile::tempdir().unwrap();
-    let script = touch_bridge(checkout.path(), "backend/scripts");
+    let script = std::fs::canonicalize(touch_bridge(checkout.path(), "backend/scripts")).unwrap();
+    let found = |bin: &std::path::Path, cwd: &std::path::Path| {
+        std::fs::canonicalize(find(Some(bin), Some(cwd)).expect("the checkout script")).unwrap()
+    };
     let backend = checkout.path().join("backend");
-    assert_eq!(
-        find(Some(empty.path()), Some(&backend)),
-        Some(script.clone())
-    );
-    assert_eq!(
-        find(Some(empty.path()), Some(checkout.path())),
-        Some(script.clone())
-    );
+    assert_eq!(found(empty.path(), &backend), script);
+    assert_eq!(found(empty.path(), checkout.path()), script);
 
     // A binary in that checkout's target dir finds it too.
     let target = checkout.path().join("target/lane/debug");
     std::fs::create_dir_all(&target).unwrap();
-    assert_eq!(find(Some(&target), Some(empty.path())), Some(script));
+    assert_eq!(found(&target, empty.path()), script);
 }
 
 #[test]
@@ -15736,6 +15782,7 @@ fn only_a_confined_codex_room_turn_takes_the_room_profile() {
 // KT-2261 — a Codex room Kronn cannot confine was deferred every 30 s for
 // hours: the launch now types it as a refusal, which the dispatch settles at
 // once, while an outage keeps its retryable kind.
+#[cfg(unix)] // the Codex room profile runs on sandbox-exec or bwrap: Windows has neither
 #[tokio::test]
 async fn a_confinement_kronn_cannot_build_is_typed_as_a_refusal() {
     use crate::core::access::Confinement;
@@ -19048,6 +19095,8 @@ fn fichiers_portant(root: &std::path::Path, valeur: &str) -> Vec<String> {
 /// files is two units.
 #[test]
 fn one_file_has_one_identity_whatever_spelling_names_it() {
+    use std::path::Path;
+
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("src/Admin")).unwrap();
@@ -19058,8 +19107,8 @@ fn one_file_has_one_identity_whatever_spelling_names_it() {
     let absolu = root.join("src/Admin/User.php").display().to_string();
     for graphie in ["src/Admin/User.php", "./src/Admin/User.php", &absolu] {
         assert_eq!(
-            relative_to(&root, graphie),
-            "src/Admin/User.php",
+            Path::new(&relative_to(&root, graphie)),
+            Path::new("src/Admin/User.php"),
             "graphie `{graphie}`"
         );
     }
@@ -20652,6 +20701,7 @@ fn granted_launch_args_with(
 /// KT-1585, KT-1587 — a real Claude launch for a step granted its run
 /// artifacts directory: no Read rule hides it, the sandbox re-opens it
 /// inside the denied root, every other run and the data dir stay closed.
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_claude_step_reads_its_own_run_artifacts_and_no_other_run() {
@@ -20718,6 +20768,7 @@ fn a_claude_step_reads_its_own_run_artifacts_and_no_other_run() {
 
 /// KT-1587 — the task worker and every Claude launch with no grant: the
 /// whole root is closed, to the Read tool and to the sandbox.
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_claude_launch_without_a_grant_reads_no_run_artifacts() {
@@ -20760,6 +20811,7 @@ fn wrapped_launch(
 
 /// KT-1587 — a Claude launch Kronn wraps (no sandbox of its own): the
 /// profile closes every run, the grant of the step is read again.
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_wrapped_claude_launch_reads_only_the_run_it_was_granted() {
@@ -20783,6 +20835,7 @@ fn a_wrapped_claude_launch_reads_only_the_run_it_was_granted() {
 
 /// KT-1587 — on Linux a tmpfs covers the root and only the granted run is
 /// bound back, read-only, for Claude and for Codex.
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn bubblewrap_binds_back_only_the_granted_run() {
@@ -20820,6 +20873,7 @@ fn bubblewrap_binds_back_only_the_granted_run() {
 /// artifacts, behind the Seatbelt profile that replaces its sandbox: its
 /// own run is readable, another run and the data dir are not. On macOS a
 /// shell under that profile proves it.
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_codex_step_reads_its_own_run_artifacts_and_no_other_run() {
@@ -20882,6 +20936,7 @@ fn a_codex_step_reads_its_own_run_artifacts_and_no_other_run() {
 /// `"<victim run>"="read"`. It travels in the prompt and in the system
 /// prompt, and a hostile argument could even stand alone in the vector: the
 /// grant is the typed one, so no layer opens the victim.
+#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_forged_grant_in_the_prompt_or_the_arguments_opens_no_other_run() {

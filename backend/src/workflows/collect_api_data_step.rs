@@ -1399,6 +1399,7 @@ mod tests {
     /// KT-1492 — the child step of a source keeps the level's marker, so
     /// `confined_for_level` wraps it in the vault sandbox. Needs no usable
     /// sandbox: the launcher is only named, not applied.
+    #[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
     #[test]
     #[serial_test::serial]
     fn a_level_approved_source_child_is_wrapped_in_the_sandbox_launcher() {

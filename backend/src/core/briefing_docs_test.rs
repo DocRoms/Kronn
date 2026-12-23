@@ -127,14 +127,12 @@ async fn the_last_commit_date_comes_from_git_and_is_none_outside_history() {
     git(root, &["add", "README.md"]);
     git(root, &["commit", "-q", "-m", "init"]);
     std::fs::write(root.join("NEW.md"), "x").unwrap();
-    // A pathspec-looking name is taken literally.
-    std::fs::write(root.join(":(glob)*"), "x").unwrap();
+    // This is a legal filename on Windows too. As a glob it matches README.md.
+    let pattern = "README.[m]d";
+    std::fs::write(root.join(pattern), "x").unwrap();
 
-    let dates = last_commit_dates(
-        root,
-        &["README.md".into(), "NEW.md".into(), ":(glob)*".into()],
-    )
-    .await;
+    let dates =
+        last_commit_dates(root, &["README.md".into(), "NEW.md".into(), pattern.into()]).await;
     assert_eq!(dates, vec![Some("2024-03-02".into()), None, None]);
 
     let plain = tempfile::tempdir().unwrap();

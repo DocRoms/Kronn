@@ -40,7 +40,7 @@ override changes the plumbing, not the process model.
 ### Bounded host check — September 8, 2026
 
 The native commands above match the compiled dispatch table.
-[src: file: backend/src/acp.rs:210#native_acp_command]
+[src: file: backend/src/acp.rs:345#native_acp_command]
 These checks inspect help/version metadata, not authentication, negotiated
 capabilities, provider availability or successful prompts.
 
@@ -91,7 +91,7 @@ first turn; history-tool discovery remains deferred until the third user
 message. This instruction contract does not imply a live provider validation
 or change session-resume and pricing limitations.
 [src: file: backend/src/api/disc_prompts.rs:1137-1167#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
-[src: file: backend/src/acp.rs:1689#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1824#native_session_mcp_servers]
 
 The database test for OpenCode covers identity persistence and idempotent
 replay below the launch checks. A native ACP session can coordinate tasks in a
@@ -130,7 +130,7 @@ the same job.
   reads Claude, Codex and Gemini logs. Missing cost therefore remains unknown,
   never free. This is an implementation limit, not a protocol prohibition.
   [ACP v1 UsageUpdate, checked 2026-09-08](https://agentclientprotocol.com/protocol/v1/schema#usageupdate)
-  [src: file: backend/src/acp.rs:1536#usage_from_prompt_result]
+  [src: file: backend/src/acp.rs:1671#usage_from_prompt_result]
   [src: file: backend/src/acp/claude_adapter.rs:585-606#Cost]
 - **Statistics distinguish missing cost from a recorded zero.** Token-usage
   aggregates retain recorded amounts, fresh pricing estimates and unpriced
@@ -175,7 +175,7 @@ for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
 [src: file: backend/src/agents/runner.rs:7283#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:18249-18250#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:18277-18278#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2988-3525#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)

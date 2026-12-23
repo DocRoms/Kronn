@@ -23,6 +23,7 @@ fn confinement(level: (TrustLevel, AccessSource, TrustLevel)) -> Confinement {
     discussion_access(&AgentType::ClaudeCode, level, true, &[own()]).confinement
 }
 
+#[cfg(unix)] // a confined room needs sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_room_with_no_setting_and_no_switch_is_confined_at_standard() {
     let conn = connection();
@@ -31,6 +32,7 @@ fn a_room_with_no_setting_and_no_switch_is_confined_at_standard() {
     assert_eq!(confinement(level), Confinement::ClaudeSandbox);
 }
 
+#[cfg(unix)] // a confined room needs sandbox-exec or bwrap: Windows has neither
 #[test]
 fn trusted_is_confined_like_standard() {
     let conn = connection();
@@ -55,6 +57,7 @@ fn a_switch_that_is_on_stays_unconfined_and_never_opens_every_project() {
     assert!(!access.every_project);
 }
 
+#[cfg(unix)] // a confined room needs sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_level_a_human_wrote_for_the_agent_outranks_the_old_switch() {
     let conn = connection();
@@ -87,6 +90,7 @@ fn codex_confinement(level: (TrustLevel, AccessSource, TrustLevel)) -> Confineme
 
 // KT-2103 — a Codex room launch reads the same level: Standard and Confiance run
 // inside Kronn's profile, Accès complet and a switch that is on stay unconfined.
+#[cfg(unix)] // a confined room needs sandbox-exec or bwrap: Windows has neither
 #[test]
 #[serial_test::serial]
 fn a_codex_room_is_confined_by_kronns_profile_at_standard_and_trusted() {
@@ -329,6 +333,7 @@ fn a_native_step_with_its_switch_on_and_no_level_row_is_refused() {
 
 // Argon B RED-4 — a level a human set on the room, the workflow or the instance
 // wins over the old switch and over the rows its migration wrote.
+#[cfg(unix)] // a confined room needs sandbox-exec or bwrap: Windows has neither
 #[test]
 #[serial_test::serial]
 fn a_human_scope_level_wins_over_the_switch_and_its_migration_rows() {

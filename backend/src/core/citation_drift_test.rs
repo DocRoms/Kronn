@@ -851,6 +851,8 @@ fn secret_fixture() -> tempfile::TempDir {
     .unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(".ssh/review-key", dir.join("key-view.txt")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(r".ssh\review-key", dir.join("key-view.txt")).unwrap();
     fs::write(
         dir.join("docs/glossary.md"),
         "Key [src: file: .ssh/review-key:2] and a range [src: file: .ssh/review-key:1-3]. \

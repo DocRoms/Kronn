@@ -6394,6 +6394,7 @@ pub async fn import_custom_plugin_file(
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+    use crate::core::mcp_scanner_test::SHELL;
 
     /// A creation as the owner's proven call makes it (KT-2355).
     async fn create_proven(
@@ -7284,7 +7285,7 @@ mod tests {
                         name: "db".into(),
                         description: String::new(),
                         transport: McpTransport::Stdio {
-                            command: "sh".into(),
+                            command: SHELL.into(),
                             args: vec!["db-own-mcp".into()],
                         },
                         source: McpSource::HostImported,
@@ -7497,7 +7498,7 @@ mod tests {
                             name: "db".into(),
                             description: String::new(),
                             transport: McpTransport::Stdio {
-                                command: "sh".into(),
+                                command: SHELL.into(),
                                 args: vec!["db-own-mcp".into()],
                             },
                             source: McpSource::HostImported,
@@ -7525,7 +7526,7 @@ mod tests {
             std::fs::write(
                 dir.path().join(".mcp.json"),
                 serde_json::json!({ "mcpServers": { "db": {
-                    "command": "sh", "args": ["db-own-mcp", "--key", key],
+                    "command": SHELL, "args": ["db-own-mcp", "--key", key],
                     "env": { "TOKEN": token }
                 } } })
                 .to_string(),
@@ -8367,7 +8368,7 @@ mod tests {
                             name: id.into(),
                             description: String::new(),
                             transport: McpTransport::Stdio {
-                                command: "sh".into(),
+                                command: SHELL.into(),
                                 args: vec![format!("{id}-mcp")],
                             },
                             source: McpSource::Manual,
@@ -8573,7 +8574,7 @@ mod tests {
         let file = dir.path().join(".mcp.json");
         let declare = |token: &str| {
             let entry = serde_json::json!({ "mcpServers": { "db": {
-                "command": "sh", "args": ["db-kt2333-mcp"], "env": { "TOKEN": token }
+                "command": SHELL, "args": ["db-kt2333-mcp"], "env": { "TOKEN": token }
             } } });
             std::fs::write(&file, entry.to_string()).unwrap();
         };
@@ -8632,7 +8633,7 @@ mod tests {
                     },
                     name: "own".into(),
                     transport: McpTransport::Stdio {
-                        command: "sh".into(),
+                        command: SHELL.into(),
                         args: vec!["own-kt2333-mcp".into()],
                     },
                     env_keys: vec!["TOKEN".into()],
@@ -8961,7 +8962,7 @@ mod tests {
                         name: "Victim".into(),
                         description: String::new(),
                         transport: McpTransport::Stdio {
-                            command: "sh".into(),
+                            command: SHELL.into(),
                             args: vec!["victim-kt2333-mcp".into()],
                         },
                         source: McpSource::Manual,
@@ -9699,6 +9700,7 @@ mod tests {
 
     /// KT-2355 — under the sandbox the launcher is what starts, so a missing
     /// plugin program is looked up first and still called missing (KT-2333).
+    #[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
     #[test]
     fn under_the_sandbox_a_missing_plugin_program_is_still_called_missing() {
         use crate::core::task_worker_sandbox::Mechanism;
@@ -11471,7 +11473,7 @@ mod tests {
 
     fn declare_db(dir: &std::path::Path, token: &str) {
         let entry = serde_json::json!({ "mcpServers": { "db": {
-            "command": "sh", "args": ["db-kt2333-mcp"], "env": { "TOKEN": token }
+            "command": SHELL, "args": ["db-kt2333-mcp"], "env": { "TOKEN": token }
         } } });
         std::fs::write(dir.join(".mcp.json"), entry.to_string()).unwrap();
     }
@@ -11792,7 +11794,7 @@ mod tests {
         assert_eq!(rescan(&state).await.configs_created, 0);
         state.config.write().await.encryption_secret = Some(crate::core::crypto::generate_secret());
         let edited = serde_json::json!({ "mcpServers": { "db": {
-            "command": "sh", "args": ["db-kt2333-mcp-v2"], "env": { "TOKEN": "G1-kt2333" }
+            "command": SHELL, "args": ["db-kt2333-mcp-v2"], "env": { "TOKEN": "G1-kt2333" }
         } } });
         std::fs::write(dir.path().join(".mcp.json"), edited.to_string()).unwrap();
         let report = rescan(&state).await;

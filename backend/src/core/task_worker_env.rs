@@ -774,7 +774,7 @@ impl WorkerLane {
                 // to the main checkout's directory is replaced by the layer
                 // below; any other link that resolves is the worker's own.
                 let ours = source.as_ref().is_some_and(|source| {
-                    std::fs::read_link(&destination).is_ok_and(|target| &target == source)
+                    std::fs::read_link(&destination).is_ok_and(|target| same_target(target, source))
                 });
                 if destination.is_dir() && !ours {
                     return FrontendDeps::AlreadyPresent;
@@ -815,7 +815,7 @@ impl WorkerLane {
             return FrontendDeps::SourceMissing;
         };
         if replace_link {
-            if let Err(error) = std::fs::remove_file(destination) {
+            if let Err(error) = remove_link(destination) {
                 return FrontendDeps::Failed(format!(
                     "cannot replace the link {}: {error}",
                     destination.display()
@@ -1033,10 +1033,10 @@ pub enum LinkState {
 pub fn ensure_symlink(source: &Path, destination: &Path) -> Result<LinkState, String> {
     match std::fs::symlink_metadata(destination) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            if std::fs::read_link(destination).is_ok_and(|current| current == source) {
+            if std::fs::read_link(destination).is_ok_and(|current| same_target(current, source)) {
                 return Ok(LinkState::AlreadyLinked);
             }
-            std::fs::remove_file(destination).map_err(|error| {
+            remove_link(destination).map_err(|error| {
                 format!("cannot replace the link {}: {error}", destination.display())
             })?;
         }
@@ -1059,6 +1059,28 @@ pub fn ensure_symlink(source: &Path, destination: &Path) -> Result<LinkState, St
         )
     })?;
     Ok(LinkState::Created)
+}
+
+/// Whether a link's target is `source`: Windows reads back `C:\…` for a link
+/// made to `\\?\C:\…`.
+fn same_target(target: PathBuf, source: &Path) -> bool {
+    use crate::core::lane_git::without_verbatim_prefix;
+    without_verbatim_prefix(target) == without_verbatim_prefix(source.to_path_buf())
+}
+
+/// Remove a link, never what it names: Windows removes a link to a folder as a folder.
+pub(crate) fn remove_link(link: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if std::fs::symlink_metadata(link)?
+            .file_type()
+            .is_symlink_dir()
+        {
+            return std::fs::remove_dir(link);
+        }
+    }
+    std::fs::remove_file(link)
 }
 
 #[cfg(unix)]

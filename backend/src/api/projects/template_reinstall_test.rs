@@ -106,22 +106,17 @@ fn only_the_templates_own_files_are_replaced() {
     assert_eq!(report.created, vec!["docs/architecture/overview.md"]);
     // Nothing else lands in the backup folder either.
     let backed_up: Vec<_> = walk(&project.join(".kronn/audit/template-backups/s1"));
-    assert_eq!(backed_up, vec!["docs/AGENTS.md".to_string()]);
+    assert_eq!(backed_up, [PathBuf::from("docs/AGENTS.md")]);
 }
 
-fn walk(dir: &Path) -> Vec<String> {
-    fn go(base: &Path, dir: &Path, out: &mut Vec<String>) {
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    fn go(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 go(base, &path, out);
             } else {
-                out.push(
-                    path.strip_prefix(base)
-                        .unwrap()
-                        .to_string_lossy()
-                        .into_owned(),
-                );
+                out.push(path.strip_prefix(base).unwrap().to_path_buf());
             }
         }
     }

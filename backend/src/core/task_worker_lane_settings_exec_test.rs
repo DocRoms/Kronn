@@ -143,7 +143,7 @@ fn git_in(dir: &Path, args: &[&str]) {
             "-c",
             "commit.gpgsign=false",
         ])
-        .args(args)
+        .args(crate::core::cmd::hostile_git::fixture_args(args))
         .current_dir(dir)
         .output()
         .expect("git runs");

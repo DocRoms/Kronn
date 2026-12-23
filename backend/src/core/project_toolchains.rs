@@ -39,14 +39,22 @@ pub struct RustRoot {
     pub manifest_dir: PathBuf,
 }
 
+/// Repository-relative names in events, build records and dependency fetches.
+/// The filesystem paths themselves keep the host's spelling.
+pub fn relative_label(path: &Path) -> String {
+    if path.as_os_str().is_empty() {
+        return ".".to_string();
+    }
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 impl RustRoot {
     /// The relative directory as shown in an event: `.` for the root.
     pub fn label(&self) -> String {
-        if self.rel_dir.as_os_str().is_empty() {
-            ".".to_string()
-        } else {
-            self.rel_dir.display().to_string()
-        }
+        relative_label(&self.rel_dir)
     }
 
     /// The same root in another checkout of the repository (the main checkout
@@ -150,12 +158,27 @@ pub fn select_roots(
     roots: Vec<RustRoot>,
     wanted: Option<&[String]>,
 ) -> (Vec<RustRoot>, Vec<String>) {
+    select_roots_on(roots, wanted, cfg!(windows))
+}
+
+fn select_roots_on(
+    roots: Vec<RustRoot>,
+    wanted: Option<&[String]>,
+    windows: bool,
+) -> (Vec<RustRoot>, Vec<String>) {
     let Some(wanted) = wanted else {
         return (roots, Vec::new());
     };
     let wanted: Vec<String> = wanted
         .iter()
-        .map(|entry| crate::models::normalize_lane_root(entry))
+        .map(|entry| {
+            // Older Windows projects can have native separators in rust_roots.
+            if windows {
+                crate::models::normalize_lane_root(&entry.replace('\\', "/"))
+            } else {
+                crate::models::normalize_lane_root(entry)
+            }
+        })
         .collect();
     let unknown = wanted
         .iter()
@@ -282,15 +305,7 @@ pub struct PackageRoot {
 impl PackageRoot {
     /// The relative directory as shown to a worker: `.` for the root.
     pub fn label(&self) -> String {
-        if self.rel_dir.as_os_str().is_empty() {
-            ".".to_string()
-        } else {
-            self.rel_dir
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/")
-        }
+        relative_label(&self.rel_dir)
     }
 
     /// The directory name its dependencies are installed in (see

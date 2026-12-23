@@ -7,3 +7,19 @@ frontend/src/types/generated.ts linguist-generated=true
 backend/bindings/*.ts linguist-generated=true
 # Parallel lanes all add CHANGELOG entries: keep both sides instead of a conflict.
 CHANGELOG.md merge=union
+
+# These sources are also read as text by repository checks.
+backend/src/lib.rs text eol=lf
+backend/src/core/bridge_token.rs text eol=lf
+desktop/src-tauri/src/main.rs text eol=lf
+backend/scripts/disc-introspection-mcp.py text eol=lf
+backend/Dockerfile text eol=lf
+
+# Keep embedded prompts, templates and byte-exact fixtures stable on checkout.
+backend/src/api/audit/prompts/*.md text eol=lf
+backend/src/api/fixtures/rtk-*.md text eol=lf
+backend/src/core/export_secrets_reviewed.txt text eol=lf
+backend/src/core/fixtures/agents-md-format-v1-legacy.md text eol=lf
+templates/docs/AGENTS.md text eol=lf
+templates/docs/decisions.md text eol=lf
+templates/docs/*/README.md text eol=lf

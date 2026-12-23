@@ -56,6 +56,22 @@ fn the_roots_a_project_names_are_kept_and_an_unknown_one_is_reported() {
 }
 
 #[test]
+fn a_saved_windows_root_matches_its_portable_label_only_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    write(repo, "desktop/src-tauri/Cargo.toml", "");
+    let roots = rust_roots(repo);
+    let saved = [r".\desktop\src-tauri\".to_string()];
+    let (kept, unknown) = select_roots_on(roots.clone(), Some(&saved), true);
+    assert!(unknown.is_empty());
+    assert_eq!(labels(&kept), ["desktop/src-tauri"]);
+    assert_eq!(kept[0].manifest_dir, repo.join("desktop/src-tauri"));
+    let (kept, unknown) = select_roots_on(roots, Some(&saved), false);
+    assert!(kept.is_empty());
+    assert_eq!(unknown, saved);
+}
+
+#[test]
 fn a_manifest_at_the_root_is_the_root_and_its_members_are_not_roots() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();

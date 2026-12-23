@@ -310,6 +310,17 @@ mod tests {
         total: Duration::from_millis(800),
     };
 
+    // Windows may keep retrying a refused loopback connection past both
+    // short probe budgets. Let the OS report the actual transport error.
+    const CLOSED_PORT: ProbeBudget = if cfg!(windows) {
+        ProbeBudget {
+            connect: Duration::from_secs(8),
+            total: Duration::from_secs(10),
+        }
+    } else {
+        FAST
+    };
+
     /// Answers every connection with `status` and records the request heads.
     async fn stub(
         status: u16,
@@ -466,7 +477,7 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let outcome = probe_endpoint(&format!("http://127.0.0.1:{port}"), FAST).await;
+        let outcome = probe_endpoint(&format!("http://127.0.0.1:{port}"), CLOSED_PORT).await;
         assert_eq!(
             outcome,
             ProbeOutcome::Unreachable {
@@ -572,6 +583,10 @@ mod tests {
     #[tokio::test]
     async fn a_launch_on_a_closed_port_is_refused_fast_and_remembered() {
         let cache = ReachabilityCache::new(Duration::from_secs(30));
+        if cfg!(windows) {
+            // A short probe timeout alone intentionally permits a launch.
+            cache.observe(CLOSED, CLOSED_PORT).await;
+        }
         let started = Instant::now();
         let refusal = cache.start_refusal(CLOSED, START_BUDGET).await;
         assert!(

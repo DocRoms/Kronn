@@ -2689,6 +2689,7 @@ mod tests {
         assert!(conn.is_autocommit());
     }
 
+    #[cfg(unix)] // relies on POSIX rename of a file SQLite holds open
     #[test]
     fn an_uninspectable_wal_fails_closed() {
         // Never read as "empty": the WAL SQLite names cannot be inspected.

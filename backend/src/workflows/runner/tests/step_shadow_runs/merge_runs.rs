@@ -318,7 +318,8 @@ async fn a_merge_resolves_its_evidence_in_the_worktree_a_step_of_the_run_printed
     )
     .await;
     let beside = tempfile::tempdir().unwrap();
-    let tree = beside.path().canonicalize().unwrap().join("pr-42");
+    let beside_dir = beside.path().canonicalize().unwrap();
+    let tree = crate::core::lane_git::without_verbatim_prefix(beside_dir).join("pr-42");
     git_in(
         &fx.work_dir,
         &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
@@ -370,11 +371,12 @@ async fn a_dead_shadow_never_hangs_the_merge_or_the_run() {
     dead.delay = Some(std::time::Duration::from_secs(300));
     fx.model_for(AgentType::Codex, dead);
     let mut short = merge();
-    short.timeout_secs = Some(1);
+    // Long enough for `other` to finish on a slow host, under the budget below.
+    short.timeout_secs = Some(5);
     let mut wf = merged_workflow(&fx, Some(short));
     // KT-2197: the run ends after its shadows, the dead one at its time budget.
     wf.steps[1].shadows[0].budget = Some(ShadowBudget {
-        max_duration_secs: Some(3),
+        max_duration_secs: Some(8),
         ..Default::default()
     });
 

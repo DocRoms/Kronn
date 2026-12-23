@@ -359,6 +359,7 @@ fn a_probe_runs_in_a_session_of_its_own() {
 
 // ── KT-1433: a project's validations may reach the Docker socket ─────────
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_seatbelt_profile_opens_the_docker_socket_alone_and_only_when_given() {
     assert!(!seatbelt_profile(&[PathBuf::from("/lane/worktree")])
@@ -392,6 +393,7 @@ fn the_seatbelt_profile_opens_the_docker_socket_alone_and_only_when_given() {
     );
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn bubblewrap_binds_the_docker_socket_back_after_emptying_run() {
     let args = bubblewrap_args_with(

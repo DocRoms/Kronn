@@ -184,8 +184,8 @@ fn fixable_blockers_are_not_human_only_and_carry_an_action() {
     let interpolated = WorkflowStep {
         name: "echo".into(),
         step_type: StepType::Exec,
-        exec_command: Some("bash".into()),
-        exec_args: vec!["-c".into(), "echo \"{{issue.title}}\"".into()],
+        exec_command: Some("python3".into()),
+        exec_args: vec!["-c".into(), "print('{{issue.title}}')".into()],
         ..Default::default()
     };
     let outside = WorkflowStep {

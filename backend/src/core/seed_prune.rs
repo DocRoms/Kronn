@@ -397,6 +397,10 @@ pub fn prune_and_lock_shared(
     // flock converts the lock held on this descriptor.
     FileExt::try_lock_shared(&lock)
         .map_err(|_| "a build took it while it was being pruned".to_string())?;
+    // Windows holds both instead, and one unlock releases the exclusive one first.
+    #[cfg(windows)]
+    FileExt::unlock(&lock)
+        .map_err(|error| format!("its exclusive lock cannot be released ({error})"))?;
     Ok((lock, report))
 }
 

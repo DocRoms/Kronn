@@ -66,7 +66,7 @@ spawns as a Windows program, and their ACP messages carry Windows paths
 (`cwd`, MCP servers). They are not routed through WSL. When one is found only
 inside WSL, the launch is refused with a message naming the binary: install it
 on Windows, or run Kronn inside WSL.
-[src: file: backend/src/acp.rs:782-792#native_acp_wsl_only_refusal]
+[src: file: backend/src/acp.rs:917-927#native_acp_wsl_only_refusal]
 [src: file: backend/src/agents/wsl.rs:338-344#native_acp_wsl_refusal]
 
 ## Limits

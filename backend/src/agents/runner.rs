@@ -14632,6 +14632,14 @@ pub fn claude_project_slug(work_dir: &Path) -> String {
 /// Working directory of a discussion without a project: one folder per
 /// discussion under `~/.kronn/discussions`, outside Kronn's data dir.
 pub fn discussion_scratch_dir(discussion_id: &str) -> Result<PathBuf, String> {
+    // ScratchHome sets HOME. On Windows BaseDirs reads the profile from the
+    // OS instead. Use the fixture in test binaries, still through the guard.
+    #[cfg(any(test, feature = "test-support"))]
+    if crate::core::test_mode::on() {
+        if let Some(home) = crate::core::child_env::var_os("HOME") {
+            return discussion_scratch_dir_under(Path::new(&home), discussion_id);
+        }
+    }
     let home = directories::BaseDirs::new()
         .ok_or_else(|| "The user home directory is unavailable".to_string())?;
     discussion_scratch_dir_under(home.home_dir(), discussion_id)
@@ -16132,18 +16140,34 @@ pub fn truncate_claude_system_prompt_argument(args: &mut [String]) -> Option<(us
         .iter()
         .position(|argument| argument == "--append-system-prompt")?;
     let value = args.get_mut(index + 1)?;
-    let original_bytes = value.len();
+    truncate_system_prompt(value, |text| os_str_bytes(text.as_ref()))
+}
+
+// Use the receipt's native byte count for both the prefix and the marker.
+// String::truncate still needs a UTF-8 boundary, even for a UTF-16 argument.
+fn truncate_system_prompt(
+    value: &mut String,
+    byte_len: impl Fn(&str) -> usize,
+) -> Option<(usize, usize)> {
+    let original_bytes = byte_len(value);
     if original_bytes <= MAX_SINGLE_ARG_BYTES {
         return None;
     }
 
-    let mut cut = MAX_SINGLE_ARG_BYTES.saturating_sub(CLAUDE_SYSTEM_PROMPT_TRUNCATION_MARKER.len());
-    while cut > 0 && !value.is_char_boundary(cut) {
-        cut -= 1;
+    let mut used = byte_len(CLAUDE_SYSTEM_PROMPT_TRUNCATION_MARKER);
+    let mut cut = 0;
+    for (start, ch) in value.char_indices() {
+        let end = start + ch.len_utf8();
+        let bytes = byte_len(&value[start..end]);
+        if used + bytes > MAX_SINGLE_ARG_BYTES {
+            break;
+        }
+        used += bytes;
+        cut = end;
     }
     value.truncate(cut);
     value.push_str(CLAUDE_SYSTEM_PROMPT_TRUNCATION_MARKER);
-    Some((original_bytes, value.len()))
+    Some((original_bytes, used))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16379,6 +16403,10 @@ fn resolve_agent_invocation(
     if let Some(package) = npx_package {
         Ok(super::npx_invocation(package, args))
     } else {
+        #[cfg(all(windows, any(test, feature = "test-support")))]
+        if let Some(invocation) = crate::acp::test_support::fixture_invocation(binary, args) {
+            return Ok(invocation);
+        }
         let location =
             super::find_binary(binary).ok_or_else(|| format!("Binary '{binary}' not found"))?;
         Ok((location.path, args.to_vec(), location.via_wsl))
@@ -18771,6 +18799,46 @@ mod acp_resume_tests {
         let short = acp_failure_diagnostic("prompt", "short 🦀 non-secret error");
         assert_eq!(short, "ACP prompt failed: short 🦀 non-secret error");
         assert!(!short.ends_with('…'));
+    }
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod system_prompt_tests {
+    use super::{
+        truncate_system_prompt, CLAUDE_SYSTEM_PROMPT_TRUNCATION_MARKER as MARKER,
+        MAX_SINGLE_ARG_BYTES as LIMIT,
+    };
+
+    #[test]
+    fn prompt_truncation_respects_utf8_and_utf16_scalar_boundaries() {
+        let encodings: [fn(&str) -> usize; 2] = [str::len, |s| s.encode_utf16().count() * 2];
+        for bytes in encodings {
+            let unit = bytes("a");
+            let mut exact = "a".repeat(LIMIT / unit);
+            assert_eq!(truncate_system_prompt(&mut exact, bytes), None);
+            assert_eq!(bytes(&exact), LIMIT);
+
+            // Leave room for only part of the emoji before the marker.
+            let padding = (LIMIT - bytes(MARKER) - bytes("é") - 2) / unit;
+            let prefix = format!("é{}", "a".repeat(padding));
+            let mut prompt = format!("{prefix}😀{}", "x".repeat(MARKER.len()));
+            let original = bytes(&prompt);
+            let result = truncate_system_prompt(&mut prompt, bytes);
+            assert_eq!(prompt, format!("{prefix}{MARKER}"));
+            assert_eq!(result, Some((original, LIMIT - 2)));
+            assert_eq!(bytes(&prompt), LIMIT - 2);
+
+            // Move the same emoji back by two bytes so it fits exactly.
+            let prefix = format!("é{}😀", "a".repeat(padding - 2 / unit));
+            let mut prompt = format!("{prefix}{}", "x".repeat(MARKER.len() + 1));
+            let original = bytes(&prompt);
+            assert_eq!(
+                truncate_system_prompt(&mut prompt, bytes),
+                Some((original, LIMIT))
+            );
+            assert_eq!(prompt, format!("{prefix}{MARKER}"));
+            assert_eq!(bytes(&prompt), LIMIT);
+        }
     }
 }
 

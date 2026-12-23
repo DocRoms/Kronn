@@ -4575,6 +4575,7 @@ mod chain_render_tests {
     /// from its creation through the stop of its processes, and not after.
     #[tokio::test]
     async fn the_completion_observer_is_registered_until_its_settlement_is_written() {
+        let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
         let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
         let (_execution_id, job) = cancelled_worker_fixture(&db).await;
         let state = crate::AppState::new_defaults(
@@ -5609,6 +5610,7 @@ mod chain_render_tests {
     /// and leaves the claim to the handoff guard.
     #[tokio::test]
     async fn a_hold_whose_deferral_cannot_be_written_reports_it() {
+        let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
         let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
         let (_execution_id, job) = db
             .with_conn(|conn| resumed_beside_a_recorded_session(conn, None))
@@ -5720,6 +5722,7 @@ mod chain_render_tests {
     /// run out the execution is parked and both rooms are told why.
     #[tokio::test]
     async fn a_previous_session_that_cannot_be_stopped_holds_the_launch_and_says_why() {
+        let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
         let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
         let (execution_id, mut job) = db
             .with_conn(|conn| resumed_beside_a_recorded_session(conn, None))
@@ -5975,6 +5978,7 @@ mod chain_render_tests {
     /// own id is never cancelled: its new run registers under that key.
     #[tokio::test]
     async fn a_requeued_dispatch_is_held_beside_its_own_previous_session() {
+        let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
         let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
         let (execution_id, job) = db
             .with_conn(|conn| {

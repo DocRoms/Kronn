@@ -259,30 +259,48 @@ fn a_claude_worker_is_told_every_store_in_its_settings() {
     let home = full_home();
     let previous = crate::core::child_env::var("HOME").ok();
     crate::core::child_env::set_var("HOME", home.path());
-    let deny_read = crate::core::vault_guard::claude_sandbox_deny_read().unwrap();
-    let permissions = crate::core::vault_guard::claude_permission_deny().unwrap();
+    let (deny_read, permissions) = if cfg!(windows) {
+        // Windows names the home itself, whatever HOME says.
+        use crate::core::vault_guard::{claude_reach_over, claude_sandbox_deny_read_over};
+        let stores = hidden_in(home.path(), None, Reach::Sandboxed);
+        (
+            claude_sandbox_deny_read_over(&[], &stores).unwrap(),
+            claude_reach_over(&[], &stores, &[], true)
+                .unwrap()
+                .permission_deny,
+        )
+    } else {
+        (
+            crate::core::vault_guard::claude_sandbox_deny_read().unwrap(),
+            crate::core::vault_guard::claude_permission_deny().unwrap(),
+        )
+    };
     match previous {
         Some(value) => crate::core::child_env::set_var("HOME", value),
         None => crate::core::child_env::remove_var("HOME"),
     }
 
     let real = real_path(home.path());
+    // As Claude's rules spell a path on this host.
+    let rule_text = |path: &Path| {
+        crate::agents::read_only_repos::claude_rule_text(path)
+            .unwrap()
+            .into_owned()
+    };
     for rel in agent_rels().into_iter().chain(shared_rels()) {
         let path = real.join(rel);
-        assert!(
-            deny_read.contains(&path.to_string_lossy().into_owned()),
-            "{rel} missing from denyRead"
-        );
+        let text = rule_text(&path);
+        assert!(deny_read.contains(&text), "{rel} missing from denyRead");
         let rule = if path.is_dir() {
-            format!("Read(/{}/**)", path.display())
+            format!("Read(/{text}/**)")
         } else {
-            format!("Read(/{})", path.display())
+            format!("Read(/{text})")
         };
         assert!(permissions.contains(&rule), "{rule} missing");
     }
     // The shell of a Claude worker loses its own login too: the CLI reads it
     // from outside its sandbox.
-    assert!(deny_read.contains(&real.join(".claude.json").to_string_lossy().into_owned()));
+    assert!(deny_read.contains(&rule_text(&real.join(".claude.json"))));
 }
 
 /// The launch of another agent: its own store open, the others' hidden, and the

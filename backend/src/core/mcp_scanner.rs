@@ -5318,16 +5318,59 @@ pub fn get_incompatibilities(servers: &[crate::models::McpServer]) -> Vec<McpInc
 /// Check if a command binary is available in PATH (or is an absolute path that exists).
 /// Used to warn about missing MCP server commands before writing configs.
 pub fn is_command_available(command: &str) -> bool {
-    // Absolute path — check directly
-    if command.starts_with('/') {
-        return Path::new(command).exists();
+    let path = crate::core::child_env::var_os("PATH");
+    command_available_in(command, path.as_deref(), cfg!(windows))
+}
+
+fn command_available_in(command: &str, path: Option<&std::ffi::OsStr>, windows: bool) -> bool {
+    let named = Path::new(command);
+    if named.file_name().is_none() {
+        return false;
     }
-    // npx/uvx are launchers that install on demand — always available if the binary exists
-    // For other commands, check PATH
-    crate::core::child_env::var("PATH")
-        .unwrap_or_default()
-        .split(':')
-        .any(|dir| Path::new(dir).join(command).exists())
+    let available = |candidate: &Path| {
+        candidate.is_file()
+            || (windows
+                && ["exe", "com", "cmd", "bat"]
+                    .iter()
+                    .any(|ext| candidate.with_added_extension(ext).is_file()))
+    };
+    if named.is_absolute() {
+        return available(named);
+    }
+    path.is_some_and(|list| std::env::split_paths(list).any(|dir| available(&dir.join(named))))
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod command_availability_tests {
+    use super::command_available_in;
+
+    #[test]
+    fn mcp_command_search_uses_native_path_lists_and_windows_launchers() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin with spaces");
+        std::fs::create_dir_all(bin.join("folder")).unwrap();
+        let path = std::env::join_paths([root.path(), &bin]).unwrap();
+        let found = |name: &str, windows| command_available_in(name, Some(&path), windows);
+        assert!(!found("", true));
+        assert!(!found("folder", true));
+        assert!(!found("missing", true));
+        for ext in ["exe", "cmd", "bat", "com"] {
+            let name = format!("launcher-{ext}");
+            let file = bin.join(&name).with_extension(ext);
+            std::fs::write(&file, "").unwrap();
+            assert!(found(&name, true));
+            assert!(!found(&name, false));
+            assert!(found(file.file_name().unwrap().to_str().unwrap(), true));
+            assert!(command_available_in(file.to_str().unwrap(), None, true));
+        }
+        std::fs::write(bin.join("plain"), "").unwrap();
+        assert!(found("plain", false));
+        assert!(!found("plain.exe", true));
+        std::fs::write(bin.join("python3.exe"), "").unwrap();
+        assert!(!found("python3.11", true));
+        std::fs::write(bin.join("python3.11.exe"), "").unwrap();
+        assert!(found("python3.11", true));
+    }
 }
 
 // ─── Path resolution ─────────────────────────────────────────────────────────

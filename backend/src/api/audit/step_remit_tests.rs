@@ -925,9 +925,18 @@ fn many_flagged_files_keep_their_index_and_are_never_rewritten_from_head() {
     }
     git(dir.path(), &["add", "-A"]);
     git(dir.path(), &["commit", "-q", "-m", "many"]);
-    let mut args = vec!["update-index", "--assume-unchanged"];
-    args.extend(many.iter().map(String::as_str));
-    git(dir.path(), &args);
+    // All 2,001 paths in one command exceed the Windows command line limit.
+    // Keep the full set in the index before the audit starts.
+    for batch in many.chunks(256) {
+        let mut args = vec!["update-index", "--assume-unchanged"];
+        args.extend(batch.iter().map(String::as_str));
+        git(dir.path(), &args);
+    }
+    let listed = git(dir.path(), &["ls-files", "-v", "--", "docs/tech-debt"]);
+    assert_eq!(
+        listed.lines().filter(|line| line.starts_with("h ")).count(),
+        many.len()
+    );
     write(dir.path(), "docs/tech-debt/f0.md", "user hidden wip\n");
     let remit = StepRemit::capture_blocking(dir.path(), &root(".ai")).unwrap();
     assert!(!remit.dirty_outside.contains_key("docs/tech-debt/f0.md"));

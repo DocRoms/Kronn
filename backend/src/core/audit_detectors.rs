@@ -1726,7 +1726,7 @@ mod tests {
         assert!(!files
             .iter()
             .any(|p| p.to_string_lossy().contains("node_modules")));
-        assert!(!files.iter().any(|p| p.to_string_lossy().contains("docs/")));
+        assert!(!files.iter().any(|p| p.starts_with(t.path().join("docs"))));
     }
 
     #[test]
@@ -1746,7 +1746,8 @@ mod tests {
             .collect()
         };
         let files = rels(&mut walk_skipping_generated(t.path()));
-        assert!(files.contains(&"src/a.html".to_string()));
+        let expected = Path::new("src").join("a.html");
+        assert!(files.iter().any(|f| Path::new(f) == expected));
         assert!(!files
             .iter()
             .any(|f| f.contains("generated") || f.contains("config.php") || f.contains("legacy")));
@@ -1756,7 +1757,7 @@ mod tests {
         assert!(all.iter().any(|f| f.contains("config.php")));
         let signals = detect_blank_without_noopener(t.path());
         assert_eq!(signals.len(), 1, "{signals:?}");
-        assert_eq!(signals[0].evidence, "src/a.html:1");
+        assert_eq!(signals[0].evidence, format!("{}:1", expected.display()));
     }
 
     /// A `.gitattributes` or a generated-looking folder must never hide a

@@ -1300,8 +1300,11 @@ fn a_cargo_fetch_runs_with_a_staged_cargo_home_that_links_only_the_registry() {
             assert_eq!(names, ["git", "registry"], "only the caches are linked");
             for name in ["registry", "git"] {
                 assert_eq!(
-                    std::fs::read_link(staged.join(name)).unwrap(),
-                    host_home.join(name)
+                    std::fs::read_link(staged.join(name))
+                        .unwrap()
+                        .canonicalize()
+                        .unwrap(),
+                    host_home.join(name).canonicalize().unwrap()
                 );
             }
             // Cargo reads these from `$CARGO_HOME`, so they must not be reachable.
@@ -1370,9 +1373,14 @@ fn the_toolchains_a_shim_looks_up_under_home_are_pinned_to_the_operators() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("operator");
     std::fs::create_dir_all(home.join(".rustup")).unwrap();
-    std::fs::create_dir_all(home.join(".cache").join("node").join("corepack")).unwrap();
+    let cache = home.join(".cache");
+    std::fs::create_dir_all(cache.join("node").join("corepack")).unwrap();
     let parent = |extra: &[(&str, &str)]| -> Vec<(OsString, OsString)> {
         let mut env = vec![(OsString::from("HOME"), home.clone().into_os_string())];
+        if cfg!(windows) {
+            // Corepack's cache is not under the home there.
+            env.push(("LOCALAPPDATA".into(), cache.clone().into_os_string()));
+        }
         env.extend(
             extra
                 .iter()

@@ -16,6 +16,7 @@ fn probe(program: &str, args: &[&str], cwd: &Path) -> ProbeCommand {
     }
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_seatbelt_profile_allows_by_default_and_closes_only_the_data_dir() {
     let profile = seatbelt_profile(&[PathBuf::from("/data/kronn")]).unwrap();
@@ -215,6 +216,7 @@ fn the_protected_dirs_hold_the_data_dir_as_given_and_resolved() {
     }
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_docker_argument_that_names_the_data_dir_or_a_parent_is_caught() {
     let protected = vec![PathBuf::from("/home/me/.config/kronn")];
@@ -239,6 +241,7 @@ fn a_docker_argument_that_names_the_data_dir_or_a_parent_is_caught() {
 
 /// Docker (pflag) reads a group of short flags letter by letter, the last one
 /// taking the glued value: every suffix after the leading letters is a source.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_docker_volume_glued_to_a_group_of_short_flags_is_caught() {
     let protected = vec![PathBuf::from("/home/me/.config/kronn")];
@@ -765,6 +768,7 @@ fn the_runtime_channels_hold_every_runtime_socket_and_vm_key_as_given_and_resolv
     assert!(bare.dirs.iter().all(system), "{bare:?}");
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_seatbelt_rules_deny_the_connect_the_file_and_a_rename_above_each_channel() {
     let runtimes = RuntimeChannels {
@@ -841,6 +845,7 @@ fn bubblewrap_masks_each_existing_socket_and_runtime_dir_resolved() {
 
 /// An agent launch keeps the runtimes (out of this rule's scope): its wrap is
 /// byte for byte what it was. What a level grants closes them.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 #[serial]
 fn an_agent_launch_keeps_its_wrap_and_what_a_level_grants_closes_the_runtimes() {
@@ -884,6 +889,7 @@ fn an_agent_launch_keeps_its_wrap_and_what_a_level_grants_closes_the_runtimes() 
 /// KT-2295 review — `unix:` in any case, Podman's `unix:/path`, normalized;
 /// never a relative path, a NUL, `/`, or an existing directory. A line break is
 /// kept (KT-2273): the writers refuse or mask it, never leave the socket open.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn a_unix_endpoint_names_an_absolute_socket_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
@@ -1306,6 +1312,7 @@ fn a_runtime_config_that_is_not_a_small_plain_file_closes_its_whole_folder() {
     assert!(channels.dirs.contains(&home.join(".ssh")), "{channels:?}");
 }
 
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn the_docker_contexts_are_read_only_to_what_a_level_grants() {
     let runtimes = RuntimeChannels {
@@ -1704,6 +1711,7 @@ fn the_folders_above_a_hidden_one_get_an_unlink_deny_once_each_and_never_the_roo
 }
 
 /// KT-2311 — the agent launch, Codex and lane profiles all carry the rule.
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
 #[test]
 fn every_seatbelt_profile_that_hides_a_folder_denies_an_unlink_above_it() {
     let hidden = vec![PathBuf::from("/h/a/data")];

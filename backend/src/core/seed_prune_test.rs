@@ -12,7 +12,7 @@ const GONE: &str = "dddddddddddddddd";
 
 fn set_age(path: &Path, age_secs: u64) {
     let time = SystemTime::now() - Duration::from_secs(age_secs);
-    fs::File::open(path).unwrap().set_modified(time).unwrap();
+    crate::core::test_mode::set_fixture_mtime(path, time);
 }
 
 /// Cargo's hash of the compiler, as in a real `.fingerprint/*/lib-*.json`.
@@ -484,6 +484,9 @@ fn the_lock_is_handed_back_shared_so_a_starting_build_waits_for_the_clone() {
         FileExt::try_lock_exclusive(&build).is_err(),
         "a build cannot start while the seed is being cloned"
     );
+    let reader = fs::File::open(dir.path().join(".cargo-lock")).unwrap();
+    FileExt::try_lock_shared(&reader).expect("a second clone reads the seed meanwhile");
+    FileExt::unlock(&reader).unwrap();
     FileExt::unlock(&lock).unwrap();
     assert!(FileExt::try_lock_exclusive(&build).is_ok());
 }

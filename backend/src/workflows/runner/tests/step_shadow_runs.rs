@@ -1002,7 +1002,7 @@ async fn cancelling_the_run_mid_step_stops_its_shadows_with_the_runs_token() {
     assert_eq!(later[0].finished_at, rows[0].finished_at);
 }
 
-/// A run limited to 3 s whose `local` shadow would answer in a minute, under
+/// A run limited to a few seconds whose `local` shadow would answer in a minute, under
 /// its own one-minute budget: only the run's limit can end it in time.
 fn limited_run_with_a_slow_shadow(fx: &mut Fixture) -> Workflow {
     let (mut local, _, _) = answering_late(fx);
@@ -1012,7 +1012,8 @@ fn limited_run_with_a_slow_shadow(fx: &mut Fixture) -> Workflow {
     });
     let mut wf = fx.workflow(vec![local]);
     wf.guards = Some(crate::models::WorkflowGuards {
-        timeout_seconds: Some(3),
+        // The steps themselves must end within it, on a slow Windows host too.
+        timeout_seconds: Some(if cfg!(windows) { 12 } else { 3 }),
         ..Default::default()
     });
     wf

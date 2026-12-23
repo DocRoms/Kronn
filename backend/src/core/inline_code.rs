@@ -2167,9 +2167,24 @@ mod tests {
 
     #[test]
     fn shell_values_move_to_positional_arguments_in_order() {
-        assert_eq!(
-            suggest_args("bash", &args(&["-c", "echo \"{{x}}\""])).unwrap(),
-            args(&["-c", "echo \"$1\"", "_", "{{x}}"])
+        // On Windows a shell may launch WSL, so even the rewritten line
+        // needs human approval and cannot be offered as an automatic fix.
+        let check = |cmd, line: &[&str], expected: &[&str]| {
+            let suggestion = suggest_args(cmd, &args(line));
+            if cfg!(windows) {
+                assert!(suggestion.unwrap_err().contains("correction manuelle"));
+                assert!(matches!(
+                    first_unsafe_placeholder(cmd, &args(expected)),
+                    Some(InlineFinding::UnmodelledProgram(..))
+                ));
+            } else {
+                assert_eq!(suggestion.unwrap(), args(expected));
+            }
+        };
+        check(
+            "bash",
+            &["-c", "echo \"{{x}}\""],
+            &["-c", "echo \"$1\"", "_", "{{x}}"],
         );
         // Unquoted, the original word-splits the value: not equivalent.
         assert!(suggest_args("bash", &args(&["-c", "echo {{x}}"]))
@@ -2183,48 +2198,39 @@ mod tests {
             .unwrap_err(),
             "correction manuelle requise : `|sh` entre guillemets doubles"
         );
-        assert_eq!(
-            suggest_args(
-                "bash",
-                &args(&[
-                    "-ec",
-                    "printf '%s %s' \"a={{a}}\" {{b|sh}} \"{{a}}\" {{run.id}}"
-                ])
-            )
-            .unwrap(),
-            args(&[
+        check(
+            "bash",
+            &[
+                "-ec",
+                "printf '%s %s' \"a={{a}}\" {{b|sh}} \"{{a}}\" {{run.id}}",
+            ],
+            &[
                 "-c",
                 "set -e\nprintf '%s %s' \"a=$1\" \"$2\" \"$1\" {{run.id}}",
                 "_",
                 "{{a}}",
-                "{{b}}"
-            ])
+                "{{b}}",
+            ],
         );
         // A whole quoted word next to a nested interpreter stays a shell word.
-        assert_eq!(
-            suggest_args(
-                "bash",
-                &args(&[
-                    "-c",
-                    "a=\"$(python3 -c 'print(1)')\"\n[ \"$a\" = \"{{x}}\" ] && echo y"
-                ])
-            )
-            .unwrap(),
-            args(&[
+        check(
+            "bash",
+            &[
+                "-c",
+                "a=\"$(python3 -c 'print(1)')\"\n[ \"$a\" = \"{{x}}\" ] && echo y",
+            ],
+            &[
                 "-c",
                 "a=\"$(python3 -c 'print(1)')\"\n[ \"$a\" = \"$1\" ] && echo y",
                 "_",
-                "{{x}}"
-            ])
+                "{{x}}",
+            ],
         );
         // Existing positional arguments keep their numbers.
-        assert_eq!(
-            suggest_args(
-                "sh",
-                &args(&["-c", "echo \"$1\" \"{{x ?? 'none'}}\"", "me", "one"])
-            )
-            .unwrap(),
-            args(&["-c", "echo \"$1\" \"$2\"", "me", "one", "{{x ?? 'none'}}"])
+        check(
+            "sh",
+            &["-c", "echo \"$1\" \"{{x ?? 'none'}}\"", "me", "one"],
+            &["-c", "echo \"$1\" \"$2\"", "me", "one", "{{x ?? 'none'}}"],
         );
     }
 
@@ -2333,8 +2339,13 @@ mod tests {
         let mut step = crate::models::WorkflowStep {
             name: "build".into(),
             step_type: crate::models::StepType::Exec,
-            exec_command: Some("bash".into()),
-            exec_args: args(&["-c", "echo \"$1\"", "_", "{{issue.title}}"]),
+            exec_command: Some("node".into()),
+            exec_args: args(&[
+                "-e",
+                "console.log(process.argv[1])",
+                "--",
+                "{{issue.title}}",
+            ]),
             exec_setup_command: Some("python3".into()),
             exec_setup_args: args(&["-c", "print('{{issue.body}}')"]),
             ..Default::default()
@@ -2456,9 +2467,11 @@ mod tests {
             ("echo", vec!["{{x}}"]),
             ("seq", vec!["--", "{{x}}"]),
         ] {
+            let expected = (cfg!(windows) && matches!(cmd, "bash" | "sh"))
+                .then(|| InlineFinding::UnmodelledProgram(cmd.into(), "x".into()));
             assert_eq!(
                 first_unsafe_placeholder(cmd, &args(&line)),
-                None,
+                expected,
                 "{cmd} {line:?}"
             );
         }
@@ -2623,11 +2636,12 @@ mod tests {
                 "{cmd} {line:?}"
             );
         }
-        // A shell given its script with `-c` reads stdin as data, like python3.
+        // Only a trusted shell can take a templated stdin without approval.
         for cmd in ["bash", "sh"] {
-            assert!(
+            assert_eq!(
                 stdin_validation_error("s", cmd, &args(&["-c", "cat > in.json"]), "{{x}}", false)
-                    .is_none(),
+                    .is_some(),
+                cfg!(windows),
                 "{cmd}"
             );
         }
@@ -2683,7 +2697,8 @@ mod tests {
             let line = args(&line);
             assert_eq!(
                 first_unsafe_placeholder(cmd, &line),
-                None,
+                (cfg!(windows) && cmd == "bash")
+                    .then(|| InlineFinding::UnmodelledProgram(cmd.into(), "x".into())),
                 "{cmd} by a human"
             );
             assert!(
@@ -2713,8 +2728,9 @@ mod tests {
         )
         .is_none());
         assert!(stdin_finding("bash", &args(&["-c", "psql"]), "{{x}}", &agent).is_some());
-        assert!(
-            stdin_validation_error("s", "bash", &args(&["-c", "psql"]), "{{x}}", false).is_none()
+        assert_eq!(
+            stdin_validation_error("s", "bash", &args(&["-c", "psql"]), "{{x}}", false).is_some(),
+            cfg!(windows)
         );
     }
 
@@ -2864,7 +2880,11 @@ mod tests {
         );
         assert_eq!(
             shape("bash", &["-c", "{{x}}"], &[f, t]),
-            Err(Untrusted::TemplatedCode)
+            Err(if cfg!(windows) {
+                Untrusted::Program
+            } else {
+                Untrusted::TemplatedCode
+            })
         );
         assert_eq!(
             shape("python3", &["{{s}}", "a"], &[t, f]),

@@ -115,6 +115,48 @@
 
 use std::path::{Component, Path, PathBuf};
 
+/// Volume and number of a file on it: what tells a file from the one that
+/// replaced it under the same name.
+pub type FileKey = (u64, u64);
+
+/// Identity and size of the ordinary file at `path`; a link is not followed.
+#[cfg(unix)]
+pub fn identity_and_size(path: &Path) -> Option<(FileKey, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|meta| meta.is_file())?;
+    Some(((meta.dev(), meta.ino()), meta.len()))
+}
+
+/// Identity and size of the ordinary file at `path`; a link is not followed.
+/// Asked of a handle: Windows gives a replaced file the creation time of the
+/// one it replaces.
+#[cfg(windows)]
+pub fn identity_and_size(path: &Path) -> Option<(FileKey, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES,
+    };
+
+    let file = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok().filter(|meta| meta.is_file())?;
+    // SAFETY: an all-zero struct is a valid out-parameter; the handle stays
+    // open for the whole call.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) } == 0 {
+        return None;
+    }
+    let number = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some(((u64::from(info.dwVolumeSerialNumber), number), meta.len()))
+}
+
 /// `path` with its longest existing ancestor canonicalized: a Cargo target that
 /// does not exist yet still resolves through `/tmp` → `/private/tmp`.
 pub fn real_path(path: &Path) -> PathBuf {

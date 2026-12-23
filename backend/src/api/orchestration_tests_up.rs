@@ -3884,11 +3884,6 @@ async fn cargo_validation_from_root_preserves_manifest_config_and_relative_targe
     )
     .unwrap();
     std::fs::write(backend.join("src/lib.rs"), "pub fn fixture() {}\n").unwrap();
-    let target = project
-        .path()
-        .canonicalize()
-        .unwrap()
-        .join("relative-target");
     let spec = ValidationSpec {
             command: "cargo test --manifest-path backend/Cargo.toml --config build.target-dir=\"ignored\" --target-dir relative-target".into(),
             quick_exec_id: None,
@@ -3898,7 +3893,18 @@ async fn cargo_validation_from_root_preserves_manifest_config_and_relative_targe
     let resolved = validation_build_path(&spec, project.path(), &ValidationLaunch::Unconfined)
         .await
         .unwrap();
-    assert_eq!(resolved, target);
+    assert_project_target(&resolved, project.path(), "relative-target");
+}
+
+// Cargo may return the short Windows name of the project. Its target
+// directory does not exist yet, so resolve only the parent.
+fn assert_project_target(target: &Path, project: &Path, name: &str) {
+    assert_eq!(target.file_name().unwrap(), name, "{target:?}");
+    assert_eq!(
+        target.parent().unwrap().canonicalize().unwrap(),
+        project.canonicalize().unwrap(),
+        "{target:?}"
+    );
 }
 
 /// KT-1636 — the full suite is the PR's CI's; fmt, clippy and targeted lib
@@ -4134,13 +4140,10 @@ async fn cargo_validation_wrappers_preserve_root_manifest_config_and_target() {
                 quick_exec_id: None,
                 timeout_secs: Some(5),
             };
-        assert_eq!(
-            validation_build_path(&spec, project.path(), &ValidationLaunch::Unconfined)
-                .await
-                .unwrap(),
-            project.path().canonicalize().unwrap().join(target_name),
-            "{prefix} must use Cargo's effective target"
-        );
+        let target = validation_build_path(&spec, project.path(), &ValidationLaunch::Unconfined)
+            .await
+            .unwrap();
+        assert_project_target(&target, project.path(), target_name);
     }
 }
 
@@ -8135,23 +8138,25 @@ async fn a_slow_validation_replayed_after_a_restart_does_not_delay_health() {
 /// waits for `go` when `hold`, then marks `<name>-ran`.
 fn kt2225_gate(control: &Path, name: &str, hold: bool) -> ValidationSpec {
     let script = control.join(format!("{name}.py"));
-    let control = control.display();
     let wait = if hold {
-        format!(
-            "deadline = time.time() + 60\n\
-             while not os.path.exists(os.path.join('{control}', 'go')) and time.time() < deadline:\n    \
-                 time.sleep(0.05)\n"
-        )
+        "deadline = time.time() + 60\n\
+         while not (control / 'go').exists() and time.time() < deadline:\n    \
+             time.sleep(0.05)\n"
     } else {
-        String::new()
+        ""
     };
+    // Never interpolate a Windows path into Python source. Backslashes in
+    // a Python string would be read as escape sequences.
     std::fs::write(
         &script,
         format!(
-            "import os, time\n\
-             open(os.path.join('{control}', '{name}-started'), 'w').write('')\n\
+            "from pathlib import Path\n\
+             import time\n\
+             script = Path(__file__)\n\
+             control = script.parent\n\
+             (control / (script.stem + '-started')).touch()\n\
              {wait}\
-             open(os.path.join('{control}', '{name}-ran'), 'w').write('')\n"
+             (control / (script.stem + '-ran')).touch()\n"
         ),
     )
     .unwrap();
@@ -8159,6 +8164,21 @@ fn kt2225_gate(control: &Path, name: &str, hold: bool) -> ValidationSpec {
         command: format!("python3 {}", script.display()),
         quick_exec_id: None,
         timeout_secs: Some(90),
+    }
+}
+
+#[test]
+fn kt2225_gate_source_is_independent_of_the_control_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let other = tmp.path().join("owner's folder");
+    std::fs::create_dir(&other).unwrap();
+    for hold in [false, true] {
+        kt2225_gate(tmp.path(), "clippy", hold);
+        kt2225_gate(&other, "clippy", hold);
+        assert_eq!(
+            std::fs::read(tmp.path().join("clippy.py")).unwrap(),
+            std::fs::read(other.join("clippy.py")).unwrap()
+        );
     }
 }
 
@@ -29223,13 +29243,10 @@ fn age_checkout(dir: &std::path::Path) {
                 walk(&path, old, false);
             }
             if !entry.file_type().unwrap().is_symlink() {
-                std::fs::File::open(&path)
-                    .unwrap()
-                    .set_modified(old)
-                    .unwrap();
+                crate::core::test_mode::set_fixture_mtime(&path, old);
             }
         }
-        std::fs::File::open(dir).unwrap().set_modified(old).unwrap();
+        crate::core::test_mode::set_fixture_mtime(dir, old);
     }
     walk(dir, old, true);
 }
@@ -30832,17 +30849,11 @@ fn age_lane(path: &std::path::Path, ago: Duration) {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     walk(&child, when);
                 } else {
-                    std::fs::File::open(&child)
-                        .unwrap()
-                        .set_modified(when)
-                        .unwrap();
+                    crate::core::test_mode::set_fixture_mtime(&child, when);
                 }
             }
         }
-        std::fs::File::open(path)
-            .unwrap()
-            .set_modified(when)
-            .unwrap();
+        crate::core::test_mode::set_fixture_mtime(path, when);
     }
     walk(path, std::time::SystemTime::now() - ago);
 }
@@ -30986,7 +30997,7 @@ async fn the_disk_report_groups_by_kind_and_task_and_the_default_purge_takes_orp
     let foreign = live
         .entries
         .iter()
-        .find(|e| e.path == fx.human_target.to_string_lossy())
+        .find(|e| Path::new(&e.path) == fx.human_target)
         .expect("the human's wt-* is listed");
     assert_eq!(
         (foreign.state, foreign.purgeable),
@@ -31030,6 +31041,7 @@ async fn the_disk_report_groups_by_kind_and_task_and_the_default_purge_takes_orp
 
 /// KT-1727 — the integration seeds are reported: kept while their branch
 /// exists, an orphan the default purge removes once it is gone.
+#[cfg(unix)] // Windows has no build copies: clone_tree is Unix-only and the open lock prevents renaming
 #[tokio::test]
 async fn the_disk_report_lists_the_integration_seeds_and_the_purge_takes_those_of_gone_branches() {
     use crate::core::disk_usage::{DiskKind, DiskState};
@@ -31295,7 +31307,7 @@ async fn a_foreign_build_dir_is_purgeable_per_entry_once_quiet_and_nothing_live_
         report
             .entries
             .iter()
-            .find(|entry| entry.path == fx.human_target.to_string_lossy())
+            .find(|entry| Path::new(&entry.path) == fx.human_target)
             .cloned()
             .expect("the foreign dir is listed")
     };
@@ -31367,7 +31379,7 @@ async fn an_ownerless_worktree_and_its_target_are_purgeable_per_entry_and_an_own
                 .unwrap()
                 .entries
                 .into_iter()
-                .find(|entry| entry.kind == kind && entry.path == path.to_string_lossy())
+                .find(|entry| entry.kind == kind && Path::new(&entry.path) == path)
                 .expect("listed")
         }
     };
@@ -41566,6 +41578,7 @@ async fn a_server_a_worker_left_is_stopped_and_journaled_when_its_dispatch_ends(
 /// still stopped and journaled: the recorded launch is the gate, not the pointer.
 #[tokio::test]
 async fn a_reassigned_workers_old_dispatch_is_still_reaped() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
@@ -41674,6 +41687,7 @@ async fn two_overlapping_stops_of_one_dispatch_journal_once() {
 /// and journals what it found.
 #[tokio::test]
 async fn a_stop_whose_caller_is_dropped_still_records_what_it_found() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
@@ -41717,6 +41731,7 @@ async fn a_stop_whose_caller_is_dropped_still_records_what_it_found() {
 /// outside the run holds a worker only while its own agent may be one of them.
 #[tokio::test]
 async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     use crate::core::dispatch_reaper::ReapReport;
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -41807,6 +41822,7 @@ async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
 /// KT-2118 — the audit events carry a worker process stop as its typed fields.
 #[tokio::test]
 async fn the_audit_events_carry_a_worker_stop_as_its_typed_fields() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
@@ -41847,6 +41863,7 @@ async fn the_audit_events_carry_a_worker_stop_as_its_typed_fields() {
 /// a completion observer settles it, nor while its processes may still run.
 #[tokio::test]
 async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
     let (_task, parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
@@ -42436,6 +42453,7 @@ async fn a_notice_error_that_ends_the_transaction_posts_nothing_alone() {
 /// says to reassign, as the next action does, processes left or not.
 #[tokio::test]
 async fn a_stall_after_two_undelivered_ends_tells_the_principal_to_reassign() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     for processes_left in [false, true] {
         let repo = init_repo();
         let db = Arc::new(Database::open_in_memory().unwrap());
@@ -42657,6 +42675,7 @@ fn the_backends_own_group_is_never_a_worker_session() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn the_checkout_stays_while_a_worker_session_may_still_run() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
@@ -42821,6 +42840,19 @@ async fn approving_a_delivery_ends_a_worker_turn_still_running() {
         1,
         "a turn already ended is not stopped again"
     );
+}
+
+#[tokio::test]
+async fn simulated_lookup_is_scoped_to_the_test_and_its_spawned_stops() {
+    assert!(!simulated_worker_lookup::can_look(false));
+    let guard = simulated_worker_lookup::enable();
+    assert!(
+        tokio::spawn(async { simulated_worker_lookup::can_look(false) })
+            .await
+            .unwrap()
+    );
+    drop(guard);
+    assert!(!simulated_worker_lookup::can_look(false));
 }
 
 /// KT-2021 — a platform that cannot look for a worker's processes claims
@@ -43328,6 +43360,26 @@ fn validation_specs_above_the_ceiling_are_refused_naming_the_setting() {
     assert!(validate_new_validation_specs_under(&spec(Some(0)), 1_800).is_err());
 }
 
+#[cfg(windows)]
+#[test]
+fn a_cargo_target_must_be_relative_to_the_lane_even_on_windows() {
+    let refusal = |path| {
+        validations_refusal(&[ValidationSpec {
+            command: format!("cargo test --target-dir {path}"),
+            quick_exec_id: None,
+            timeout_secs: None,
+        }])
+    };
+    for path in ["/tmp/x", r"\tmp\x", r"C:\x", "C:x", r"\\server\share\x"] {
+        let error = refusal(path).expect("a rooted or drive-relative target");
+        assert!(
+            error.detail.contains("outside the lane's write roots"),
+            "{path}: {error:?}"
+        );
+    }
+    assert!(refusal(r"target\custom").is_none());
+}
+
 #[test]
 fn escaping_cargo_target_overrides_are_refused_with_the_lane_target_fix() {
     for (command, path) in [
@@ -43623,6 +43675,7 @@ async fn messages_with_prefix(db: &Database, discussion: &str, prefix: &str) -> 
 /// target does not move.
 #[tokio::test]
 async fn a_worker_process_surviving_its_stop_holds_the_integration() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (execution, _, _) =
@@ -43679,6 +43732,7 @@ async fn a_worker_process_surviving_its_stop_holds_the_integration() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn an_approved_integration_with_no_surviving_process_integrates() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (execution, _, _) = approved_execution_with_commit(
@@ -43800,6 +43854,7 @@ async fn unreadable_worker_sessions_hold_the_integration() {
 /// integration like a survivor, with its own reason, and the room is told to wait and retry.
 #[tokio::test]
 async fn an_unverified_worker_stop_holds_the_integration() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (execution, _, _) = approved_execution_with_commit(
@@ -44022,6 +44077,7 @@ async fn a_pending_worker_dispatch_refuses_a_recovered_apply() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_surviving_worker_process_holds_a_recovered_apply() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (execution, _, _, sha) =
@@ -46682,6 +46738,8 @@ async fn kronn_creates_the_integration_branch_only_where_the_room_runs_workers()
     // ref file of its checked-out branch) would steer `feat2/v7` into tags.
     #[cfg(unix)]
     std::os::unix::fs::symlink("../tags", repo.join(".git/refs/heads/feat2")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir("../tags", repo.join(".git/refs/heads/feat2")).unwrap();
     let before = refs();
     for (base_rev, from) in [
         (Some("bad..name"), "main"),
@@ -46737,7 +46795,10 @@ async fn kronn_creates_the_integration_branch_only_where_the_room_runs_workers()
     }
     assert_eq!(refs(), before, "a refused name writes no ref");
     assert!(!repo.join(".git/refs/tags/v7").exists());
+    #[cfg(unix)]
     std::fs::remove_file(repo.join(".git/refs/heads/feat2")).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(repo.join(".git/refs/heads/feat2")).unwrap();
 
     // No program the checkout's configuration names runs.
     let marker = repo.join("hook-ran");

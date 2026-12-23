@@ -306,7 +306,10 @@ fn merge_state_sees_a_worktree_in_progress_without_writing() {
     let state = view.merge;
     assert!(state.worktree_exists);
     assert!(state.branch_exists);
-    assert_eq!(state.worktree_path, started.worktree_path);
+    assert_eq!(
+        std::fs::canonicalize(state.worktree_path.as_ref().unwrap()).unwrap(),
+        std::fs::canonicalize(started.worktree_path.as_ref().unwrap()).unwrap()
+    );
     assert_eq!(state.branch_ahead_commits, 0);
     assert_eq!(state.pending_files as usize, started.files.len());
     assert!(state.pending_files > 0);

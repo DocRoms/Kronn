@@ -5,14 +5,14 @@ process, and the task draining its stdout. `kill_on_drop` covers the child.
 Nothing covered the task, and a bare `JoinHandle` DETACHES on drop rather than
 cancelling — so `DispatcherOwner` holds it and aborts on drop, which is what
 makes an abandoned transport or a cancelled shutdown stop the drain too.
-[src: file: backend/src/acp.rs:709-772#DispatcherOwner]
-[src: file: backend/src/acp.rs:746-754#AcpProcess]
+[src: file: backend/src/acp.rs:844-907#DispatcherOwner]
+[src: file: backend/src/acp.rs:881-889#AcpProcess]
 
 The owner keeps that handle inside itself across every await. Taking it into a
 local first defeats the guard exactly where it is needed: a `shutdown` cancelled
 mid-await would drop the local — detaching — while `Drop` found nothing left to
 abort.
-[src: file: backend/src/acp.rs:693-735#finish]
+[src: file: backend/src/acp.rs:828-870#finish]
 
 Reaping the child does NOT close its stdout when a descendant inherited the
 pipe, so the join is bounded and then aborted, and the abort is awaited —
@@ -25,8 +25,8 @@ the nominal join — the non-fatal policy covers the cancellation we asked for,
 not every `JoinError`. The claim stops at the drain: on Unix `shutdown` first
 kills the process group the child leads, so only a descendant outside that group
 can still hold the inherited pipe, and that one is not Kronn's to terminate.
-[src: file: backend/src/acp.rs:693-735#finish]
-[src: file: backend/src/acp.rs:1945-1979#shutdown]
+[src: file: backend/src/acp.rs:828-870#finish]
+[src: file: backend/src/acp.rs:2080-2114#shutdown]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
 
 The Unix-only regression fixtures observe a real subprocess over a socket the
@@ -43,9 +43,9 @@ A FIFO read through `tokio::fs` was tried first and rejected: it is delegated to
 red run could pin a blocking-pool thread for the rest of the suite. The timeouts
 that remain are anti-hang bounds, never waits — every one of them resolves on a
 socket event.
-[src: file: backend/src/acp.rs:4593-4610#FixtureLink]
-[src: file: backend/src/acp.rs:4630-4665#command]
-[src: file: backend/src/acp.rs:4612-4615#FIXTURE_GUARD]
+[src: file: backend/src/acp.rs:4728-4745#FixtureLink]
+[src: file: backend/src/acp.rs:4765-4800#command]
+[src: file: backend/src/acp.rs:4747-4750#FIXTURE_GUARD]
 
 The in-process tests pin the ownership rules without a subprocess and without
 timing, including that a PANICKING drain is reported as an error rather than
@@ -53,9 +53,9 @@ folded into the non-fatal cancellation policy: the drained task holds a `oneshot
 the event that the task was dropped. The cancellation test polls the `shutdown`
 future once before dropping it — an unpolled `async fn` has not run its body, so
 dropping it would exercise nothing and pass for the wrong reason.
-[src: file: backend/src/acp.rs:4471-4488#dropping_the_dispatcher_owner_cancels_the_drain]
-[src: file: backend/src/acp.rs:4538-4560#a_panicking_drain_is_reported_as_an_error]
-[src: file: backend/src/acp.rs:4562-4591#cancelling_a_shutdown_in_flight_still_cancels_the_drain]
+[src: file: backend/src/acp.rs:4606-4623#dropping_the_dispatcher_owner_cancels_the_drain]
+[src: file: backend/src/acp.rs:4673-4695#a_panicking_drain_is_reported_as_an_error]
+[src: file: backend/src/acp.rs:4697-4726#cancelling_a_shutdown_in_flight_still_cancels_the_drain]
 
 Before the runner hands ownership to its turn task, every startup failure must
 finish the ACP host: each error return goes through `acp_start_failure`, none

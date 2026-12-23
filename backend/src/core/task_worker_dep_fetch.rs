@@ -1270,9 +1270,8 @@ pub fn fetch_pnpm(
 
 fn relative(worktree: &Path, path: &Path) -> String {
     path.strip_prefix(worktree)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .into_owned()
+        .map(crate::core::project_toolchains::relative_label)
+        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
 }
 
 /// KT-1727 — the integration seed's fetch: [`fetch_cargo`] on a lock of the seed
