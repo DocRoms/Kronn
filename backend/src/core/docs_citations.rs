@@ -257,6 +257,18 @@ pub fn check_doc(text: &str, root: &Path) -> Vec<DocCitationFailure> {
         .collect()
 }
 
+// Git addresses a document as e.g. HEAD:docs/api.md, including on Windows.
+// On Unix a backslash belongs to the file name. Preserve non-Unicode names
+// verbatim so the walk never opens a different file by lossy conversion.
+fn corpus_name(relative: &Path, windows: bool) -> PathBuf {
+    if windows {
+        if let Some(name) = relative.to_str() {
+            return PathBuf::from(name.replace('\\', "/"));
+        }
+    }
+    relative.to_path_buf()
+}
+
 fn collect_docs(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -270,7 +282,7 @@ fn collect_docs(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
         match entry.file_type() {
             Ok(t) if t.is_dir() => collect_docs(&path, root, out),
             Ok(t) if t.is_file() && path.extension().is_some_and(|e| e == "md") => {
-                out.push(rel.to_path_buf())
+                out.push(corpus_name(rel, cfg!(windows)))
             }
             _ => {}
         }
@@ -1021,6 +1033,20 @@ mod tests {
     }
 
     #[test]
+    fn corpus_names_use_git_separators_without_changing_unix_file_names() {
+        let relative = Path::new(r"backend/docs\guide\été.md");
+        // Path equality on Windows would accept either separator.
+        assert_eq!(
+            corpus_name(relative, true).to_str(),
+            Some("backend/docs/guide/été.md")
+        );
+        assert_eq!(
+            corpus_name(relative, false).as_os_str(),
+            relative.as_os_str()
+        );
+    }
+
+    #[test]
     fn the_corpus_walk_skips_release_notes() {
         let tmp = repo();
         let root = tmp.path();
@@ -1036,8 +1062,8 @@ mod tests {
         let failures = check_corpus(root);
         assert_eq!(failures.len(), 1);
         assert_eq!(
-            failures[0].0,
-            PathBuf::from("backend/docs/conventions/b.md")
+            failures[0].0.to_str(),
+            Some("backend/docs/conventions/b.md")
         );
         assert_eq!(failures[0].1.line, 2);
     }

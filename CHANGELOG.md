@@ -290,6 +290,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Validations: on Windows, a validation stopped by its time limit is reported as timed out,
   not as failed, and its programs stop with it. On every system, the output already
   written is kept when a program leaves the output open (KT-2648).
+- Documentation check: on Windows, a clean merge is no longer sent back because a document
+  is named with `\` on one side and `/` on the other (KT-2649).
 
 ### Internal
 
