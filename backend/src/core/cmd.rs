@@ -857,7 +857,7 @@ fn group_to_kill(pgid: u32, own: libc::pid_t) -> Option<libc::pid_t> {
 
 /// `taskkill /T /F` on `pid`: Windows stops a process with every process it
 /// started, as [`kill_group`] does on unix.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, feature = "test-support"))]
 pub fn taskkill_tree(pid: u32) -> std::process::Command {
     let mut stop = sync_tool_cmd("taskkill");
     stop.args(["/PID", &pid.to_string(), "/T", "/F"]);

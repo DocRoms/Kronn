@@ -4705,6 +4705,14 @@ pub fn delete_run_validation_discussion(
     Ok(Some(disc_id))
 }
 
+#[cfg(any(windows, all(test, feature = "full-tests")))]
+fn windows_audit_stop(pid: u32) -> std::process::Command {
+    let mut stop = crate::core::cmd::taskkill_tree(pid);
+    stop.stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    stop
+}
+
 /// POST /api/projects/:id/cancel-audit
 /// Cancel a running audit and remove ALL files created by the audit.
 pub async fn cancel_audit(
@@ -4783,10 +4791,7 @@ pub async fn cancel_audit(
             // Windows has no `kill`: the tree goes as a run's own stop ends it (KT-2396).
             #[cfg(windows)]
             {
-                let _ = crate::core::cmd::taskkill_tree(pid)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
+                let _ = windows_audit_stop(pid).status();
             }
         }
     }
@@ -5689,6 +5694,19 @@ mod cancel_ack_tests {
     use super::wait_for_cancel_ack;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[test]
+    fn cancelling_an_audit_on_windows_uses_the_shared_tree_stop() {
+        // Inspect the command without ever sending a signal to a real PID.
+        let stop = super::windows_audit_stop(7519);
+        let shared = crate::core::cmd::taskkill_tree(7519);
+        assert_eq!(stop.get_program(), shared.get_program());
+        assert!(stop.get_args().eq(shared.get_args()));
+        assert_eq!(
+            stop.get_args().collect::<Vec<_>>(),
+            ["/PID", "7519", "/T", "/F"]
+        );
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn returns_true_when_worker_acknowledges() {
