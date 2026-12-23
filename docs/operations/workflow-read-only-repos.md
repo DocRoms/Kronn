@@ -52,8 +52,11 @@ create bridge sockets") and every Bash command was refused. When
 `<work dir>/.kronn/tmp` passes 60 bytes, such a launch gets
 `/tmp/kronn-<uid>/<16 hex digits of its path>` instead, as `/tmp` resolves, on
 macOS, Linux and in the container. The user's folder is owner-only, and refused
-when another user made it, opened it to others or replaced it with a link; one
-folder per work directory keeps agents apart. The cost, for that launch only:
+when another user made it, opened it to others or replaced it with a link: owner
+and mode are read on the opened folder. Kronn then logs which folder to remove and
+uses `/tmp/kronn-<12 random hex digits>` until it restarts
+(`a_refused_tmpdir_folder_is_replaced_by_a_private_one`). One folder per work
+directory keeps agents apart. The cost, for that launch only:
 where `/tmp` is not on the project's filesystem, a rename from it into the work
 tree crosses devices, and a tool with no copy fallback fails there
 (`an_agent_in_a_deep_worktree_gets_a_tmpdir_its_sandbox_sockets_fit_in`).

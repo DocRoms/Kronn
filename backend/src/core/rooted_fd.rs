@@ -140,6 +140,10 @@ mod unix {
         pub modified: std::time::SystemTime,
         /// How many names it has.
         pub links: u64,
+        /// The user it belongs to.
+        pub owner: u32,
+        /// Its permission bits.
+        pub mode: u32,
     }
 
     impl EntryStat {
@@ -159,6 +163,8 @@ mod unix {
                 len: stat.st_size as u64,
                 modified,
                 links: stat.st_nlink as u64,
+                owner: stat.st_uid,
+                mode: stat.st_mode as u32 & 0o7777,
             }
         }
 
