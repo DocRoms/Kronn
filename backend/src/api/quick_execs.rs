@@ -2,7 +2,7 @@
 
 use axum::{
     extract::{Path, State},
-    http::{header, StatusCode},
+    http::StatusCode,
     response::IntoResponse,
     Json,
 };
@@ -1535,55 +1535,37 @@ pub async fn export(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> axum::response::Response {
-    let lookup_id = id.clone();
-    let item = match state
+    quick_exec_export_file(&state, id).await.into_response()
+}
+
+/// The file of [`export`], with what its masks took out.
+pub async fn quick_exec_export_file(
+    state: &AppState,
+    id: String,
+) -> Result<crate::api::export_file::ExportFile, axum::response::Response> {
+    use crate::api::export_file::{failed, ExportFile};
+    let found = state
         .db
-        .with_conn(move |conn| crate::db::quick_execs::get_quick_exec(conn, &lookup_id))
+        .with_conn(move |conn| crate::db::quick_execs::get_quick_exec(conn, &id))
         .await
-    {
-        Ok(Some(item)) => item,
-        Ok(None) => return (StatusCode::NOT_FOUND, "Quick Exec not found").into_response(),
-        Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
-        }
+        .map_err(failed)?;
+    let Some(mut quick_exec) = found else {
+        return Err((StatusCode::NOT_FOUND, "Quick Exec not found").into_response());
     };
-    let safe_name: String = item
-        .name
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || matches!(character, '-' | '_') {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let mut item = item;
+    let mut originals = crate::core::export_keep::Originals::default();
     let mut redacted_fields = Vec::new();
-    if let Err(error) =
-        crate::core::export_secrets::redact_quick_exec(&mut item, &mut redacted_fields)
-    {
-        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
-    }
-    let body = serde_json::to_string_pretty(&QuickExecExportEnvelope {
+    originals
+        .mask_quick_exec(&mut quick_exec, &mut redacted_fields)
+        .map_err(failed)?;
+    let name = quick_exec.name.clone();
+    let envelope = QuickExecExportEnvelope {
         kind: EXPORT_KIND.to_string(),
         version: EXPORT_VERSION,
         exported_at: Utc::now(),
-        quick_exec: item,
+        quick_exec,
         redacted_fields,
-    })
-    .unwrap_or_default();
-    (
-        [
-            (header::CONTENT_TYPE, "application/json"),
-            (
-                header::CONTENT_DISPOSITION,
-                &crate::api::attachment::attachment(&format!("{safe_name}.kronn-quick-exec.json")),
-            ),
-        ],
-        body,
-    )
-        .into_response()
+    };
+    ExportFile::of(&name, "kronn-quick-exec.json", &envelope, originals)
 }
 
 pub async fn import(

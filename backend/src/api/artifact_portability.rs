@@ -172,7 +172,7 @@ fn read_page(conn: &Connection, id: &str, with_data: bool) -> Result<ArtifactBun
 
 #[cfg(all(test, feature = "full-tests"))]
 fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
-    export_bundle_without(conn, id, &BTreeSet::new(), true, &BTreeSet::new())
+    export_bundle_within(conn, id, &BTreeSet::new(), true, ARTIFACT_LIMITS)
 }
 
 /// One object the Artifact export reads (KT-2206).
@@ -209,18 +209,9 @@ pub const ARTIFACT_LIMITS: crate::core::export_graph::Limits = crate::core::expo
 /// `follow_cited`, every saved object a bundled text cites by id (but those
 /// `excluded`), with what each one uses, transitively. A cited object that
 /// cannot be read or would break a limit is left out with the reason.
-fn export_bundle_without(
-    conn: &Connection,
-    id: &str,
-    excluded: &BTreeSet<String>,
-    follow_cited: bool,
-    keep: &BTreeSet<String>,
-) -> Result<ArtifactBundle> {
-    export_bundle_keeping(conn, id, excluded, follow_cited, keep, ARTIFACT_LIMITS)
-}
-
-/// [`export_bundle_without`] with the cited objects held to `limits` (a test
-/// sets low ones; the route always uses [`ARTIFACT_LIMITS`]).
+///
+/// The cited objects are held to `limits` (a test sets low ones; the route
+/// always uses [`ARTIFACT_LIMITS`]).
 pub fn export_bundle_within(
     conn: &Connection,
     id: &str,
@@ -228,20 +219,17 @@ pub fn export_bundle_within(
     follow_cited: bool,
     limits: crate::core::export_graph::Limits,
 ) -> Result<ArtifactBundle> {
-    export_bundle_keeping(conn, id, excluded, follow_cited, &BTreeSet::new(), limits)
+    export_bundle_masked(conn, id, excluded, follow_cited, limits).map(|(bundle, _)| bundle)
 }
 
-/// [`export_bundle_within`] writing as typed the Notify step URLs `keep`
-/// names (KT-2329); an entry naming anything else, or a URL changed since it
-/// was offered, fails the export with a [`KeepRefusal`](crate::core::export_secrets::KeepRefusal).
-pub fn export_bundle_keeping(
+/// [`export_bundle_within`], with what its masks took out (KT-2580).
+pub fn export_bundle_masked(
     conn: &Connection,
     id: &str,
     excluded: &BTreeSet<String>,
     follow_cited: bool,
-    keep: &BTreeSet<String>,
     limits: crate::core::export_graph::Limits,
-) -> Result<ArtifactBundle> {
+) -> Result<(ArtifactBundle, crate::core::export_keep::Originals)> {
     use crate::core::export_graph::{admit_all, walk, Key, Loaded, Walk};
     use crate::core::export_report as report;
     let known = report::KnownIds::load(conn)?;
@@ -418,27 +406,18 @@ pub fn export_bundle_keeping(
     let mut quick_apis: Vec<_> = quick_apis.into_values().collect();
     let mut quick_execs: Vec<_> = quick_execs.into_values().collect();
     let mut quick_prompts: Vec<_> = quick_prompts.into_values().collect();
-    let mut answered = BTreeSet::new();
+    let mut originals = crate::core::export_keep::Originals::default();
     for workflow in &mut workflows {
-        answered.extend(crate::core::export_secrets::redact_workflow_keeping(
-            workflow,
-            keep,
-            &mut redacted_fields,
-        )?);
-    }
-    let workflow_ids = workflows.iter().map(|workflow| workflow.id.as_str());
-    if let Some(refusal) = crate::core::export_secrets::keep_refusal(keep, &answered, workflow_ids)
-    {
-        return Err(refusal.into());
+        originals.mask_workflow(workflow, &mut redacted_fields)?;
     }
     for prompt in &mut quick_prompts {
-        crate::core::export_secrets::redact_quick_prompt(prompt, &mut redacted_fields)?;
+        originals.mask_quick_prompt(prompt, &mut redacted_fields)?;
     }
     for api in &mut quick_apis {
-        crate::core::export_secrets::redact_quick_api(api, &mut redacted_fields)?;
+        originals.mask_quick_api(api, &mut redacted_fields)?;
     }
     for exec in &mut quick_execs {
-        crate::core::export_secrets::redact_quick_exec(exec, &mut redacted_fields)?;
+        originals.mask_quick_exec(exec, &mut redacted_fields)?;
     }
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
     let (referenced_directives, referenced_profiles) = crate::core::binding_bundle::bundle_for(
@@ -494,38 +473,41 @@ pub fn export_bundle_keeping(
     if serde_json::to_vec(&bundle)?.len() > MAX_BUNDLE_BYTES {
         bail!("Artifact bundle exceeds 64 MiB");
     }
-    Ok(bundle)
+    Ok((bundle, originals))
 }
 
 pub async fn export(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     axum::extract::Query(query): axum::extract::Query<ExportQuery>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
+    // A download never keeps a value (KT-2580): an older screen is told so.
+    if !query.keep.is_empty() {
+        return crate::api::export_file::keep_forbidden();
+    }
+    match masked_bundle(&state, id, &query).await {
+        Ok((bundle, _)) => Json(ApiResponse::ok(bundle)).into_response(),
+        Err(error) => Json(ApiResponse::<()>::err(error.to_string())).into_response(),
+    }
+}
+
+/// The bundle [`export`] answers, read in one transaction, with what its masks
+/// took out.
+pub async fn masked_bundle(
+    state: &AppState,
+    id: String,
+    query: &ExportQuery,
+) -> Result<(ArtifactBundle, crate::core::export_keep::Originals)> {
     let excluded = query.excluded();
     let follow_cited = query.follows_cited();
-    let keep = query.kept();
-    // KT-2329 — a bridge caller reads the masked bundle only, whatever route
-    // lets it reach this handler.
-    if bridge.is_some() && !keep.is_empty() {
-        return crate::api::workflows::keep_forbidden();
-    }
-    match state
+    state
         .db
         .with_read_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
-            export_bundle_without(&tx, &id, &excluded, follow_cited, &keep)
+            export_bundle_masked(&tx, &id, &excluded, follow_cited, ARTIFACT_LIMITS)
         })
         .await
-    {
-        Ok(bundle) => Json(ApiResponse::ok(bundle)).into_response(),
-        Err(error) => match error.downcast_ref::<crate::core::export_secrets::KeepRefusal>() {
-            Some(refusal) => crate::api::workflows::keep_refused(*refusal),
-            None => Json(ApiResponse::<()>::err(error.to_string())).into_response(),
-        },
-    }
 }
 
 #[cfg(all(test, feature = "full-tests"))]

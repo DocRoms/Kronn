@@ -12,7 +12,7 @@ the resolved npx executable and arguments. The version comes from that command's
 successful `--version` output; failed or empty output leaves it unknown. Settings
 shows the command and explicitly warns about npx fallback. Refreshing detection
 also clears cached fallback versions.
-[src: file: backend/src/models/setup.rs:2345-2348#fallback_command]
+[src: file: backend/src/models/setup.rs:2376-2379#fallback_command]
 [src: file: backend/src/agents/mod.rs:765#fallback_command]
 [src: file: backend/src/agents/mod.rs:1291-1361#probe_npx_invocation]
 [src: file: backend/src/agents/mod.rs:1656-1683#version_from_output]

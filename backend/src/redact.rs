@@ -9,6 +9,8 @@
 
 pub mod core {
     pub mod baseline;
+    pub mod export_keep;
+    pub mod export_literals;
     pub mod export_secrets;
     pub mod redact;
 }

@@ -100,6 +100,9 @@ Release notes for 0.9.3 and earlier are available in the
 - CI: pull requests that change the interface get one updated comment comparing both
   revisions in light and dark themes, with optional mobile views and mock scenarios
   (KT-1493).
+- Export: masked values are listed one by one, and you can keep the ones you choose in
+  clear, notification URLs included. It takes a confirmation code, and the import says
+  the file holds secrets in clear (KT-2580).
 
 ### Changed
 

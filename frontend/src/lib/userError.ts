@@ -178,10 +178,11 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   variable_unavailable: [{ key: 'refusal.variableUnavailable', params: [] }],
   variable_reveal_failed: [{ key: 'refusal.variableRevealFailed', params: ['detail'] }],
   quick_exec_block_already_lifted: [{ key: 'refusal.quickExecBlockAlreadyLifted', params: [] }],
-  // KT-2329 — an export asked to keep what it does not offer, or a notify URL that changed since.
+  // KT-2580 — an export asked to keep nothing, what changed since it was shown, or by no person.
   export_keep_unknown: [{ key: 'refusal.exportKeepUnknown', params: [] }],
   export_keep_changed: [{ key: 'refusal.exportKeepChanged', params: [] }],
   export_keep_forbidden: [{ key: 'refusal.exportKeepForbidden', params: [] }],
+  not_enrolled: [{ key: 'refusal.notEnrolled', params: [] }],
   // KT-2152 — a line the review cannot approve as shown: two steps share its
   // name, or its step also waits on a script only the editor approves.
   approval_step_ambiguous: [{ key: 'refusal.approvalStepAmbiguous', params: ['workflow', 'step'] }],

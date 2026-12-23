@@ -47,9 +47,9 @@ with a resume hint, and `full_access` cannot override their worker policy.
 The common process launcher supplies delivery context and worktree-local
 temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
-[src: file: backend/src/agents/runner.rs:6130-6158#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:6136-6164#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4381-4399#task_worker_route_policy]
-[src: file: backend/src/agents/runner.rs:5471#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:5477#acp_resume_id]
 [src: file: backend/src/agents/runner.rs:16933-16943#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:14565-14568#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:14571-14574#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5887]
 [src: file: backend/src/agents/runner.rs:5991]
 [src: file: backend/src/api/discussions/streaming.rs:4862]
@@ -106,7 +106,7 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:15192-15243#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:15198-15249#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
@@ -169,7 +169,7 @@ lists it under its own name, with the CLI's detail when it gives one, else
 « failed to start, no detail from the CLI » (Claude 2.1.353 gives only the
 status).
 [src: file: backend/src/agents/tool_trace.rs:10-24#MARKER]
-[src: file: backend/src/agents/runner.rs:6657-6673#acp_call_marker]
+[src: file: backend/src/agents/runner.rs:6663-6679#acp_call_marker]
 [src: file: backend/src/agents/tool_trace.rs:53-76#ToolCallTimer]
 [src: file: backend/src/agents/tool_trace.rs:94-151#safe_excerpt]
 [src: file: backend/src/agents/tool_trace.rs:212-245#from_acp]
@@ -204,7 +204,7 @@ When the adapter route is taken, the backend logs an `info`-level line
 the direct compatibility override is also logged. The actual route is visible
 in the logs without inspecting code.
 [src: file: backend/src/agents/runner.rs:5455-5459#acp_route]
-[src: file: backend/src/agents/runner.rs:5538-5545#AdaptedAcp]
+[src: file: backend/src/agents/runner.rs:5544-5551#AdaptedAcp]
 
 Every permission decision — live, for a native ACP agent's
 `session/request_permission`, or the adapters' static pre-session policy — is
@@ -286,7 +286,7 @@ project path never reuses that identifier.
   user prompt, the history attaches them only when that prompt has one
   response. Unattributed calls remain in a separate disclosure. An MCP call
   can finish while the service it contacted rejected the request.
-  [src: file: backend/src/api/discussions/streaming.rs:7640-7667#saved_tool_call]
+  [src: file: backend/src/api/discussions/streaming.rs:7645-7672#saved_tool_call]
   [src: file: frontend/src/lib/discussionMessageGrouping.ts:54-112#groupMessagesWithToolFold]
   [src: file: frontend/src/components/ToolCallsGroup.tsx:52-93#ToolCallsGroup]
   [src: file: frontend/src/hooks/useTurnLogs.ts:7-29#useTurnLogs]
@@ -379,7 +379,7 @@ project path never reuses that identifier.
   injection without putting values in adapter argv/payloads yet, so they omit
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
-  [src: file: backend/src/agents/runner.rs:7358-7431#acp_project_mcp_servers]
+  [src: file: backend/src/agents/runner.rs:7364-7437#acp_project_mcp_servers]
   [src: file: backend/src/acp/claude_adapter.rs:174-299#initialize]
   [src: file: backend/src/acp/codex_adapter.rs:305-446#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
@@ -413,7 +413,7 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   [src: file: backend/src/acp/codex_adapter.rs:305-335#codex_project_mcp_override]
   [src: file: backend/src/models/workflows.rs:2124-2145#validate]
 - Native ACP agents: `session/new` offers only the narrowed bridge, or no
-  server. [src: file: backend/src/agents/runner.rs:7335-7356#declared_mcp_servers]
+  server. [src: file: backend/src/agents/runner.rs:7341-7362#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
   [src: file: backend/scripts/disc-introspection-mcp.py:6019-6034#_declared_step_tools]

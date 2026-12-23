@@ -1342,6 +1342,12 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/pages/{id}/export",
             get(api::artifact_portability::export),
         )
+        // KT-2580 — what an export can keep in clear, and the file that does.
+        .route("/api/exports/preview", post(api::export_keep::preview))
+        .route(
+            "/api/exports/{approval}/kept",
+            post(api::export_keep::export_kept),
+        )
         .route("/api/pages/{id}/data", get(api::live_pages::data))
         .route("/api/pages/{id}/revisions", get(api::live_pages::revisions))
         .route(

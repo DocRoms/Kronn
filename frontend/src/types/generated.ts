@@ -5717,6 +5717,114 @@ export type ExecutionRecoveryAction = "resume_provisioning" | "resume_worker" | 
 export type ExecutionTimeoutKind = "activity" | "total_duration" | "review_wait" | "human_wait" | "queue_wait";
 
 /**
+ * One masked value of an export, by its place: never the value.
+ */
+export type ExportKeepChoice = {
+/**
+ * What to send back to keep it; absent when it cannot be kept. It holds
+ * for this place and this value only.
+ */
+id?: string,
+/**
+ * `workflow`, `workflow_step`, `quick_prompt`, `quick_api` or `quick_exec`.
+ */
+kind: string, resource_id: string, name: string,
+/**
+ * Dotted location, as in `RedactedField::field`.
+ */
+field: string,
+/**
+ * The number of the step, from 1, among the steps or the rollback steps.
+ */
+step?: number, rollback: boolean,
+/**
+ * The line, from 1, of a field that holds several.
+ */
+line?: number,
+/**
+ * Its rank, from 1, among the values the field holds, when there are several.
+ */
+occurrence?: number,
+/**
+ * The text of the masked line on each side of the value.
+ */
+before: string, after: string,
+/**
+ * The file masks the whole text that holds this value: keeping it writes
+ * the rest too, as `ExportKeepOffer::opened` shows at this rank.
+ */
+opens?: number,
+/**
+ * `uncertain_bounds`, `too_large` or `not_text`: why it stays masked.
+ */
+refused?: string, };
+
+/**
+ * What an export offers to keep.
+ */
+export type ExportKeepOffer = { choices: Array<ExportKeepChoice>,
+/**
+ * The texts a choice opens, every value in them masked.
+ */
+opened: Array<string>,
+/**
+ * Masked values beyond the ones listed: they stay masked.
+ */
+not_listed: number,
+/**
+ * The entries asked for that are still offered.
+ */
+kept: Array<string>,
+/**
+ * Stands for this very content and `kept`: an export that keeps values
+ * names it, and is refused once either changed.
+ */
+approval: string, };
+
+/**
+ * What an export offers to keep, and whether this Kronn can keep it at all.
+ */
+export type ExportKeepPreview = {
+/**
+ * The masked file these choices come from, as its download gives it.
+ */
+filename: string, content: string,
+/**
+ * Keeping a value takes the code of an authenticator.
+ */
+enrolled: boolean, choices: Array<ExportKeepChoice>,
+/**
+ * The texts a choice opens, every value in them masked.
+ */
+opened: Array<string>,
+/**
+ * Masked values beyond the ones listed: they stay masked.
+ */
+not_listed: number,
+/**
+ * The entries asked for that are still offered.
+ */
+kept: Array<string>,
+/**
+ * Stands for this very content and `kept`: an export that keeps values
+ * names it, and is refused once either changed.
+ */
+approval: string, };
+
+/**
+ * KT-2580 — the export a human reads before keeping some of its masked values.
+ */
+export type ExportKeepRequest = { kind: ExportedKind, id: string,
+/**
+ * The cited objects left out, as in the download.
+ */
+exclude?: Array<string>,
+/**
+ * The entries of `ExportKeepOffer::choices` to keep.
+ */
+keep?: Array<string>, };
+
+/**
  * One value a configuration-only export withheld.
  */
 export type ExportPlaceholder = {
@@ -5744,6 +5852,8 @@ export type ExportPluginBundleRequest = { config_ids: Array<string>, include_val
  * The JSON type of a withheld value, so the typed value goes back as one.
  */
 export type ExportValueType = "text" | "number" | "boolean";
+
+export type ExportedKind = "page" | "workflow" | "quick_prompt" | "quick_api" | "quick_exec";
 
 /**
  * A named OpenAI-compatible API connection. This model persists only the
@@ -6527,6 +6637,19 @@ export type JoinViaTokenResult = { disc_id: string, session_pk: number,
 resume_token: string, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
+
+/**
+ * A value the file holds in clear because its owner kept it, by its place.
+ */
+export type KeptField = { kind: string, resource_id: string, name: string, field: string,
+/**
+ * The number of the step, from 1, among the steps or the rollback steps.
+ */
+step?: number, rollback: boolean, line?: number,
+/**
+ * Its rank, from 1, among the values the field holds, when there are several.
+ */
+occurrence?: number, };
 
 export type KronnOwnership = { "type": "NotManaged" } | { "type": "ManagedByMarker", "config_id": string } | { "type": "ManagedByHash", "config_id": string };
 
@@ -10497,23 +10620,7 @@ kind: string, resource_id: string, name: string,
 /**
  * Dotted location, e.g. `api_headers.Authorization` or `args.3`.
  */
-field: string,
-/**
- * A Notify step's URL only: the entry offered to keep it, bound to that
- * URL. Followed by `#` and the SHA-256 of the value the user was shown,
- * it writes it as typed ([`redact_workflow_keeping`]).
- */
-keep?: string,
-/**
- * A Notify step's URL only: why it cannot be kept. `secret`: it holds a
- * credential the export reads in free text.
- */
-keep_refused?: string,
-/**
- * A Notify step's URL only, kept or not: where it sits
- * ([`notify_url_place`]).
- */
-place?: string, };
+field: string, };
 
 /**
  * `POST /api/workflows/reenable` body: one id or many.

@@ -18,7 +18,7 @@ import { ApiRequestError } from '../apiRequestError';
 import {
   config, projects, mcps, discussions, workflows, quickPrompts, quickApis,
   profiles, stats, apiCallLogs, userContext, setApiBase, setAuthToken, health,
-  ollama, skills, contacts,
+  ollama, skills, contacts, exportsApi,
 } from '../api';
 
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -475,16 +475,21 @@ describe('api.workflows (rest)', () => {
     const out = await workflows.exportWorkflow('wf-1');
     expect(out.filename).toBe('Prévenir-Grace.kronn-workflow.json');
   });
-  // KT-2329 — the notify URLs the user keeps, next to the cited objects left out: each the
-  // entry offered, then the SHA-256 of the URL shown.
-  const KEPT = 'wf-1.steps.0.notify_config.url#0123456789abcdef#0c1f2522ca975928064829a8e1ee43a9fb9206660797abf05ef2d68644547ddf';
-  it('exportWorkflow sends the entries to keep with those to leave out', async () => {
-    await workflows.exportWorkflow('wf-1', ['qp-1', 'qp-2'], [KEPT]);
-    const [url] = fetchMock.mock.calls[0];
-    expect(url).toContain('%23');
-    const query = new URL(url, 'http://x').searchParams;
-    expect(query.get('exclude')).toBe('qp-1,qp-2');
-    expect(query.get('keep')).toBe(KEPT);
+  it('exportWorkflow sends the cited objects to leave out', async () => {
+    await workflows.exportWorkflow('wf-1', ['qp-1', 'qp-2']);
+    const query = new URL(fetchMock.mock.calls[0][0], 'http://x').searchParams;
+    expect([...query]).toEqual([['exclude', 'qp-1,qp-2']]);
+  });
+  // KT-2580 — the choices travel in the body; the path stands for the content shown.
+  it('exportsApi.kept sends the choices in the body, never in the address', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200, headers: { get: () => null }, blob: async () => new Blob(['x']) });
+    const request = { kind: 'workflow' as const, id: 'wf-1', exclude: ['qp-1'], keep: ['choice-1'] };
+    const out = await exportsApi.kept(request, 'abc123', 'nightly.json');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/api\/exports\/abc123\/kept$/);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual(request);
+    expect(out.filename).toBe('nightly.json');
   });
   it('exportWorkflow throws on non-ok', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404 });
@@ -492,12 +497,12 @@ describe('api.workflows (rest)', () => {
   });
   // KT-2329 — a coded refusal reaches the dialog with its code, a plain-text one as before.
   it('exportWorkflow throws a coded refusal with its code', async () => {
-    const body = { success: false, data: null, error: 'A notify URL to keep changed', error_code: 'export_keep_changed' };
+    const body = { success: false, data: null, error: 'What this export holds changed', error_code: 'export_keep_changed' };
     fetchMock.mockResolvedValue({ ok: false, status: 409, json: async () => body });
-    const refusal = await workflows.exportWorkflow('wf-1', [], [KEPT])
+    const refusal = await workflows.exportWorkflow('wf-1')
       .catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(ApiRequestError);
-    expect(refusal).toMatchObject({ message: 'A notify URL to keep changed', code: 'export_keep_changed', body });
+    expect(refusal).toMatchObject({ message: 'What this export holds changed', code: 'export_keep_changed', body });
     fetchMock.mockResolvedValue({ ok: false, status: 400, json: async () => { throw new SyntaxError('not JSON'); } });
     await expect(workflows.exportWorkflow('wf-1')).rejects.toThrow(/Export failed \(400\)/);
   });

@@ -58,6 +58,8 @@ import type {
   McpMissingRuntime,
   McpOverview,
   ApiAccessPolicy,
+  ExportKeepPreview,
+  ExportKeepRequest,
   McpConfigDisplay,
   McpProbeResponse,
   McpRescanReport,
@@ -928,8 +930,6 @@ async function api<T>(
   return withStrongConfirm(method, `/api${path}`, extra => execute(extra), body);
 }
 
-// KT-1496: the code the owner types buys a single-use grant for the one call
-// that asked, so the code itself never travels with the protected request.
 /** A change of a level or of the authenticator, or a lockout, ends every code
  *  still valid on the server (KT-2152): this tab's countdown goes with it. A
  *  call refused for any other reason leaves it alone. */
@@ -944,6 +944,8 @@ async function trustCall<T>(method: string, path: string, call: () => Promise<T>
   }
 }
 
+// KT-1496: the code the owner types buys a single-use grant for the one call
+// that asked, so the code itself never travels with the protected request.
 // Not through `api()`: a wrong code answers with the same "confirmation
 // required" code, which must reach the dialog, not open another one.
 registerGrantMinter(async (method, path, code) => {
@@ -3107,14 +3109,36 @@ export const planning = {
 
 // ─── Workflows ─────────────────────────────────────────────────────────────
 
-/** The query of an export: the cited objects it leaves out (KT-2206), the
- *  notify URLs it writes as typed (KT-2329). */
-function exportQuery(exclude: string[], keep: string[]): string {
-  const query = new URLSearchParams();
-  if (exclude.length > 0) query.set('exclude', exclude.join(','));
-  if (keep.length > 0) query.set('keep', keep.join(','));
-  const text = query.toString();
-  return text ? `?${text}` : '';
+/** The query of an export: the cited objects it leaves out (KT-2206). */
+const exportQuery = (exclude: string[]) =>
+  (exclude.length > 0 ? `?${new URLSearchParams({ exclude: exclude.join(',') })}` : '');
+
+/** KT-2580 — the masked values of an export, by place, and the file that keeps some. */
+export const exportsApi = {
+  preview: (request: ExportKeepRequest) => api<ExportKeepPreview>('POST', '/exports/preview', request),
+  /** The strong confirmation is always asked: the path stands for the content and the choices shown. */
+  kept: async (request: ExportKeepRequest, approval: string, fallback: string): Promise<{ filename: string; blob: Blob }> => {
+    const path = `/api/exports/${encodeURIComponent(approval)}/kept`;
+    const response = await strongFetch(`${_apiBase}${path}`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(request),
+    }, path);
+    if (!response.ok) throw await exportRefusal(response);
+    return {
+      filename: dispositionFilename(response.headers.get('content-disposition'), fallback),
+      blob: await response.blob(),
+    };
+  },
+};
+
+/** Why an export was refused: a coded refusal, which the dialog words, or its status. */
+async function exportRefusal(response: Response): Promise<Error> {
+  let json: Partial<ApiResponse<unknown>> | null = null;
+  try { json = await response.json(); } catch { /* a plain-text answer */ }
+  if (json && typeof json.error === 'string') return new ApiRequestError(json.error, json.error_code, json);
+  return new Error(`Export failed (${response.status})`);
 }
 
 export const workflows = {
@@ -3326,17 +3350,10 @@ export const workflows = {
    *  Triggers a browser file download via Content-Disposition. Different
    *  contract from the regular `api()` helper (binary-style response,
    *  not the {success, data} envelope), so we bypass it. */
-  exportWorkflow: async (id: string, exclude: string[] = [], keep: string[] = []): Promise<{ filename: string; blob: Blob }> => {
+  exportWorkflow: async (id: string, exclude: string[] = []): Promise<{ filename: string; blob: Blob }> => {
     // KT-2206 — `exclude`: the objects the steps cite that the file leaves out.
-    // KT-2329 — `keep`: the notify URLs the user chose to write as typed.
-    const r = await fetch(`/api/workflows/${id}/export${exportQuery(exclude, keep)}`, { credentials: 'same-origin' });
-    if (!r.ok) {
-      // A refusal the dialog words itself (a notify URL to keep that changed) comes coded.
-      let json: Partial<ApiResponse<unknown>> | null = null;
-      try { json = await r.json(); } catch { /* a plain-text answer */ }
-      if (json && typeof json.error === 'string') throw new ApiRequestError(json.error, json.error_code, json);
-      throw new Error(`Export failed (${r.status})`);
-    }
+    const r = await fetch(`/api/workflows/${id}/export${exportQuery(exclude)}`, { credentials: 'same-origin' });
+    if (!r.ok) throw await exportRefusal(r);
     const filename = dispositionFilename(r.headers.get('content-disposition'), `workflow-${id}.kronn-workflow.json`);
     return { filename, blob: await r.blob() };
   },
@@ -3509,8 +3526,8 @@ export const executionVariables = {
 
 export const pages = {
   /** KT-2206 — `exclude`: the objects the steps cite that the file leaves out. */
-  exportArtifact: (id: string, exclude: string[] = [], keep: string[] = []) => api<ArtifactBundle>('GET',
-    `/pages/${encodeURIComponent(id)}/export${exportQuery(exclude, keep)}`),
+  exportArtifact: (id: string, exclude: string[] = []) => api<ArtifactBundle>('GET',
+    `/pages/${encodeURIComponent(id)}/export${exportQuery(exclude)}`),
   previewImport: (request: ArtifactImportRequest) => api<ArtifactImportPreview>('POST', '/pages/import/preview', request),
   importArtifact: (request: ArtifactImportRequest) => api<ArtifactImportResult>('POST', '/pages/import', request),
   capability: () => api<LivePagesCapability>('GET', '/pages/capability'),

@@ -121,7 +121,7 @@ the same job.
   negotiated `session/resume` contract and exact proof boundaries.
   [src: file: backend/src/agents/runner.rs:2969#load_completed_checkpoint]
   [src: file: backend/src/api/discussions/streaming.rs:3282#resume_with_delta_if_possible]
-  [src: file: backend/src/api/discussions/streaming.rs:10324-10332#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+  [src: file: backend/src/api/discussions/streaming.rs:10329-10337#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 - **Kronn does not yet normalize ACP's optional session cost.** The current
   upstream v1 schema supports `usage_update.cost` as a cumulative amount with
   an explicit currency; this is not a per-turn USD price. Kronn's native ACP
@@ -174,8 +174,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:7277#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:18243-18244#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:7283#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:18249-18250#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2988-3525#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)
@@ -231,5 +231,5 @@ explicit null, and preserves historical message models. Isolated API tests
 cover this path, not provider inference or a new browser qualification.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
 [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1469#currentConnectionId]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1619#agentSettingsForSelection]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1587#agentSettingsForSelection]
 [src: file: backend/tests/discussion_target_model.rs:98-219#changing_agent_clears_the_previous_explicit_model]

@@ -428,7 +428,7 @@ Cancellation and reassignment preserve the same lineage. Cancellation first canc
 due dispatches, then applies the persisted cleanup policy; `remove_if_clean` removes only the proven
 managed checkout and preserves its branch. Reassignment keeps the task, sub-discussion, worktree,
 manifests, findings and SHAs while recording the exact typed worker identity and assignment generation
-`[src: file: backend/src/api/orchestration.rs:22495-22649#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:11757-11803#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:23156-23357#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:11415-11717#reassign_execution_worker]`. Boot also
+`[src: file: backend/src/api/orchestration.rs:22533-22687#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:11757-11803#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:23194-23395#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:11415-11717#reassign_execution_worker]`. Boot also
 collects `managed` workspace rows orphaned by `ON DELETE SET NULL`; dirty or unverifiable worktrees are
 left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:440-542#list_orphaned_managed]`
 `[src: file: backend/src/db/discussion_workspaces.rs:439-464]`.
@@ -463,7 +463,7 @@ and/or a `kronn-delivery` fence):
 ```
 
 **ReviewDecision v1** (principal → backend, via a new `task_exec_review` MCP tool; reuses the
-`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:5198-5221#GateDecision]`):
+`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:5215-5238#GateDecision]`):
 ```json
 { "version":"1", "task_ref":"KT-142", "decision":"approve|request_changes",
   "comment":"<required when request_changes>",
@@ -559,10 +559,10 @@ Explicitly deferred, to keep V1 = *one task → one worker → one sub-discussio
 - **Coordinator / ready-task selection / policies** (`OrchestrationRun`) → **KT-321**.
 - **Reconcile of the TaskExecution tree at boot (incl. the §4bis integration-saga reconciliation),
   explicit resume/cancel/reassign, independent timeout clocks and orphan-managed-workspace collection**
-  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:380-484#reconcile_at_boot]`
+  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:381-485#reconcile_at_boot]`
   `[src: file: backend/src/api/orchestration.rs:1865-2040#start_resilience_watchdog]`
-  `[src: file: backend/src/api/orchestration.rs:22495-22649#cancel_execution]`
-  `[src: file: backend/src/api/orchestration.rs:23156-23357#reassign_execution]`.
+  `[src: file: backend/src/api/orchestration.rs:22533-22687#cancel_execution]`
+  `[src: file: backend/src/api/orchestration.rs:23194-23395#reassign_execution]`.
 - **Actor-kind schema change** (`backend`/`system`) is a shared prerequisite, surfaced in KT-317.
 - The ADR began as a decision record; KT-317–KT-322 now implement its durable aggregate,
   provisioning, review, protected integration, coordination and recovery boundaries.

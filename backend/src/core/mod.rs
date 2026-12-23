@@ -8,6 +8,7 @@ pub mod audit_mcp_filter;
 pub mod audit_run_state;
 pub mod background_priority;
 pub use kronn_redact::core::baseline;
+pub use kronn_redact::core::export_keep;
 pub mod checkout_release;
 pub mod checksums;
 pub mod child_env;

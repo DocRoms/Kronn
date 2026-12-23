@@ -4,6 +4,7 @@ import { pages, projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
 import { describeRedacted, redactedFieldsIn } from '../lib/redactedFields';
+import { KeptFieldsNote } from './KeptFieldsNote';
 import { invalidateEmbedAllowedOrigins } from '../hooks/useEmbedAllowedOrigins';
 import { Button } from './ui/Button';
 import { SkillImportDecisions } from './SkillImportDecisions';
@@ -269,6 +270,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
           })}</ul>
         </div>}
         {preview.issues.length > 0 && <ul role="alert">{preview.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
+        <KeptFieldsNote content={content} className="artifact-import-warning" />
         {(() => {
           const masked = redactedFieldsIn(content);
           return masked.length > 0 && <div className="artifact-import-warning" role="note" data-testid="import-redacted-fields">

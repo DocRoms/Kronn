@@ -487,9 +487,7 @@ pub struct CitedPlace {
 /// KT-2206 — the export of an Artifact or a workflow without some of the
 /// objects its steps cite: `exclude` lists their ids, comma-separated.
 /// `follow_cited=false` follows no citation at all (a clone keeps calling
-/// the originals). KT-2329 — `keep` lists, comma-separated, the Notify step
-/// URLs the user chose to write as typed: each entry offered
-/// (`RedactedField::keep`), then `#` and the SHA-256 of the URL shown.
+/// the originals). `keep` is refused: an older screen sent it here (KT-2580).
 #[derive(Debug, Default, Deserialize)]
 pub struct ExportQuery {
     #[serde(default)]
@@ -505,14 +503,6 @@ impl ExportQuery {
         self.follow_cited.unwrap_or(true)
     }
 
-    pub fn kept(&self) -> std::collections::BTreeSet<String> {
-        self.keep
-            .split(',')
-            .map(|entry| entry.trim().to_owned())
-            .filter(|entry| !entry.is_empty())
-            .collect()
-    }
-
     pub fn excluded(&self) -> std::collections::BTreeSet<String> {
         self.exclude
             .split(',')
@@ -520,4 +510,42 @@ impl ExportQuery {
             .filter(|id| !id.is_empty())
             .collect()
     }
+}
+
+/// KT-2580 — the export a human reads before keeping some of its masked values.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportKeepRequest {
+    pub kind: ExportedKind,
+    pub id: String,
+    /// The cited objects left out, as in the download.
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    /// The entries of `ExportKeepOffer::choices` to keep.
+    #[serde(default)]
+    pub keep: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ExportedKind {
+    Page,
+    Workflow,
+    QuickPrompt,
+    QuickApi,
+    QuickExec,
+}
+
+/// What an export offers to keep, and whether this Kronn can keep it at all.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportKeepPreview {
+    #[serde(flatten)]
+    pub offer: crate::core::export_keep::ExportKeepOffer,
+    /// The masked file these choices come from, as its download gives it.
+    pub filename: String,
+    pub content: String,
+    /// Keeping a value takes the code of an authenticator.
+    pub enrolled: bool,
 }

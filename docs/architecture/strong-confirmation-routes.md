@@ -15,11 +15,11 @@ only suggests enrolling (Settings › Security). Agents keep everything else.
 ## What is protected
 
 `core::strong_confirm::protection` decides, from the method and the matched route
-pattern. [src: file: backend/src/core/strong_confirm.rs:197-230#protection]
+pattern. [src: file: backend/src/core/strong_confirm.rs:200-233#protection]
 
 | Class | Routes |
 | --- | --- |
-| Always | `POST /api/config/recovery/set` (the passphrase that wraps the encryption key), `GET /api/config/export`, the three `…/reveal` routes (plugin env, provider API key, run variables), `POST /api/config/auth-token/regenerate`, `POST /api/config/network-exposure`, `POST /api/config/sync-agent-tokens`, `POST /api/config/server`, `PUT /api/projects/{id}/github`, `POST /api/human-credentials/revoke`, the instance operations (`POST /api/setup/reset`, `POST /api/config/import`, `POST /api/config/recovery/reencrypt`, `PUT /api/projects/{id}/lane-seeds` (KT-1438, which copies files of the main checkout into task worktrees; the owner may release this one route, see **Lane seeds** below), `POST /api/agents/uninstall`, `POST /api/pages/import`, which can bring code) and **the sensitive deletions** below |
+| Always | `POST /api/config/recovery/set` (the passphrase that wraps the encryption key), `GET /api/config/export`, `POST /api/exports/{approval}/kept` (KT-2580, an export that keeps masked values in clear: from the screen only, and refused with no authenticator), the three `…/reveal` routes (plugin env, provider API key, run variables), `POST /api/config/auth-token/regenerate`, `POST /api/config/network-exposure`, `POST /api/config/sync-agent-tokens`, `POST /api/config/server`, `PUT /api/projects/{id}/github`, `POST /api/human-credentials/revoke`, the instance operations (`POST /api/setup/reset`, `POST /api/config/import`, `POST /api/config/recovery/reencrypt`, `PUT /api/projects/{id}/lane-seeds` (KT-1438, which copies files of the main checkout into task worktrees; the owner may release this one route, see **Lane seeds** below), `POST /api/agents/uninstall`, `POST /api/pages/import`, which can bring code) and **the sensitive deletions** below |
 | Conditional (the handler decides) | The five **Contact grants** below, after the request passes validation (KT-2369). `POST /api/projects/bootstrap` when it links plugins (KT-2342). `POST /api/mcps/bundles/export` with `include_values` (a passphrase the caller chooses is the same as plaintext); `PUT /api/mcps/custom/{server_id}` when `base_url` changes and `PUT /api/external-api/connections/{id}` when `endpoint` or `media_endpoint` changes (the stored credentials are then sent to the new place); `POST /api/quick-execs` and `PUT /api/quick-execs/{id}` when the request sets the human approval flag (`unmodelled_args_approved`) on a line a human has not already approved; `POST /api/workflows/approve-lines`, the Automation review's approval of the Exec lines it shows across workflows and the enable of those workflows, on every call once the handler finds the lines still those shown, so one code covers the whole list and a list that moved spends none; its proof is the code itself, spent on the one request that names the selection, and a grant, bound to the route only, is refused (KT-2152; human-only, and the bridge gate refuses a bridge token before its code is spent); `PUT /api/projects/{id}/validations-access` unless it is a strict lowering or changes nothing (KT-2332, **Validations access** below); `POST /api/agents/install` on every call, once the agent's prerequisite is found (KT-2332, **Agent install** below); `PATCH /api/mcps/configs/{id}`, `PATCH /api/mcps/configs/{id}/projects` and `PUT /api/mcps/servers/{server_id}/access-policy` unless the save narrows the plugin's reach or leaves it as stored (KT-2342, **Plugin reach** below); every write of a plugin launch other than the catalogue's own once an authenticator is enrolled: the same `PATCH /api/mcps/configs/{id}`, `POST /api/mcps/configs`, `POST /api/mcps/bundles/import` and `POST /api/mcps/host-discovery/adopt`, and `POST /api/mcps/configs/{id}/approve-launch` (KT-2355, **Plugin launch** below) |
 | Asked by the handler, human-only (KT-1491) | `POST /api/discussions/{id}/scope/grants` and `POST /api/discussions/{id}/scope/requests/{request_id}/approve` when the access granted is `code` (a room then edits another project's files); a planning grant, or narrowing a code request to planning, asks nothing. `POST /api/discussions/{id}/questions/{question_id}/answer` when it answers Kronn's Docker elevation card with « this discussion » or « the project » (KT-2332, **Docker elevation card** below); a refusal, and every other card, asks nothing. These routes are not in the gate's list on purpose: they stay human-only, so a bridge token is refused before the handler even with a code, and the proof is read from the headers (`X-Kronn-Confirm`, `X-Kronn-Grant`) |
 | Open on purpose | the non-secret maintenance routes `is_destructive` gates (debug log clear, API call log purge, provider quota rearm, audit-runs cleanup, rtk deactivate, `embed-origins`, context-audit baseline, audit attestation, `cleanup-orphan-env`), every plugin write that returns no secret and the host CLI scan (KT-2333: one rule in `is_destructive` gates any `POST`, `PUT`, `PATCH` or `DELETE` under `/api/mcps` and `GET /api/mcps/host-discovery`; only the probes, `test-all`, `check-tokens` and the two bundle previews stay open, and the bundle import, the creation, the host adoption and the launch approval are *Conditional* (KT-2355); the rule reads the route pattern and a source scan requires every plugin writer to sit on a gated route) and every everyday `DELETE` (below); `/api/trust/*` and `POST /api/config/agent-access` (KT-2103: a raise of the old full-access switch is a trust write; these routes ask for the code themselves and refuse a raise while no authenticator is enrolled; asking twice would spend two codes), `POST /api/config/recovery/restore` (it carries the recovery passphrase, its own proof), `POST /api/config/recovery/start-new-key` (the key is lost, so is the seed that would be checked) |
@@ -590,7 +590,7 @@ code: a message, a discussion, a task link, a workflow and its runs, a page, a
 Quick Prompt, a Quick API, a Quick Exec, a skill, a profile, a directive, a
 contact. They stay behind the destructive gate of `auth_allows` (local or token),
 which is unchanged. A new `DELETE` route is open until it is added to the list on
-purpose. [src: file: backend/src/core/strong_confirm.rs:105-112#SENSITIVE_DELETES]
+purpose. [src: file: backend/src/core/strong_confirm.rs:108-115#SENSITIVE_DELETES]
 
 **Contact grants (KT-2369, owner decision 11/12).** Each grant of access to
 another Kronn asks for the code once: generating a pairing code, adding a
@@ -628,7 +628,7 @@ Checked safe and left alone: `GET /api/config/tokens` (masked),
 `POST /api/projects/{id}/remap-path` refuse a path inside the Kronn data
 directory, equal to it, or containing it (symlinks resolved), because a project's
 commands (`projects/git.rs`, `disc_git.rs`) would otherwise read the vault from
-there. [src: file: backend/src/core/strong_confirm.rs:383-386#overlaps_data_dir]
+there. [src: file: backend/src/core/strong_confirm.rs:386-389#overlaps_data_dir]
 
 Out of scope on purpose: plugin sync writes decrypted MCP env into
 `<project>/.mcp.json`. Agents need those values to run their MCP servers; a
@@ -647,7 +647,7 @@ A protected request carries one of:
    typed, and what a download that cannot carry a code header needs. A grant
    expires after two minutes, lives in memory only (a restart ends it) and is
    burnt by the first attempt that names it, even on another call.
-   [src: file: backend/src/core/strong_confirm.rs:281-321#mint]
+   [src: file: backend/src/core/strong_confirm.rs:284-324#mint]
 3. A **bridge token** carrying either: accepted for that one action. This is the
    only exception to "refused to agents" on these routes
    (`lib.rs`, `strong_code_gate`), and only when a strong confirmation is
@@ -692,7 +692,7 @@ The page sends it as `X-Kronn-Code-Window` on the covered calls only
 | Covered | With a window |
 |---|---|
 | The three `reveal` routes | the value shows with no dialog |
-| `POST /api/mcps/bundles/export` | the dialog opens, says how long the code stays valid, and the owner confirms without typing it (`X-Kronn-Code-Window-Confirmed: 1`) |
+| `POST /api/mcps/bundles/export`, `POST /api/exports/{approval}/kept` | the dialog opens, says how long the code stays valid, and the owner confirms without typing it (`X-Kronn-Code-Window-Confirmed: 1`) |
 | Every other protected route | a new code, always; a route added later too |
 
 The server checks the token at each use: an unmarked request of the screen, from
@@ -717,7 +717,7 @@ before the handler runs. For a *Conditional* route it stores what the request
 carried and the handler asks with `Strong::require` once it knows the call is
 sensitive. The refusal is `403` with `error_code: "strong_confirmation_required"`
 (`429` and `confirmation_locked` on a lockout, the grant route included).
-[src: file: backend/src/api/strong_confirm.rs:373-434#strong_gate]
+[src: file: backend/src/api/strong_confirm.rs:452-513#strong_gate]
 
 The production-router tests are in `backend/tests/strong_confirm_gate.rs`: one
 request per route family with no proof, a wrong code and a wrong grant; the same

@@ -33,10 +33,10 @@ references for the lifecycle actions they steer. A worker is still offered
 so a local model never has to reconstruct an opaque UUID, and it answers only
 the execution's principal or its own native worker.
 `[src: file: backend/src/api/agent_tools.rs:1720-1863#worker_room_catalogue]`
-`[src: file: backend/src/api/agent_tools.rs:4693-4717#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api/agent_tools.rs:4693-4715#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4700-4724#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4700-4722#native_worker_execution_for_trusted_dispatch]`
 `[src: file: backend/src/api/agent_tools.rs:3112-3145#task_exec_status]`
-`[src: file: backend/src/api/agent_tools.rs:4655-4691#native_execution_for_caller]`
+`[src: file: backend/src/api/agent_tools.rs:4662-4698#native_execution_for_caller]`
 
 The discussion SSE path resolves this scope from the durable
 `task_executions.sub_discussion_id` lineage before it constructs the HTTP tool
@@ -303,9 +303,9 @@ call. Its command-builder branch is a non-inference `echo` sentinel,
 like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3754-3759#is_http_chat_agent]
-[src: file: backend/src/agents/runner.rs:11062-11095#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15737-15750#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:16076-16081#Ollama]
+[src: file: backend/src/agents/runner.rs:11068-11101#start_ollama_http_with_idle]
+[src: file: backend/src/agents/runner.rs:15743-15756#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:16082-16087#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -385,7 +385,7 @@ do not teach the next turn. No extra inference is needed.
 The answer gets the remaining space, up to 32,768 tokens by default. A step
 or shadow can set its own `max_tokens`. The estimate varies in accuracy by
 model and language. Ollama reports the measured input as `prompt_eval_count`.
-[src: file: backend/src/agents/runner.rs:8437-8482#fit_ollama_num_ctx_for]
+[src: file: backend/src/agents/runner.rs:8443-8488#fit_ollama_num_ctx_for]
 Kronn reuses the parsed model profile and a numerical input-cost ratio in
 `ollama-cache/` under its data directory. The cache file name hashes the
 endpoint, model tag and installed digest. It contains no prompts, responses
@@ -633,7 +633,7 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    validation are unchanged.
    Missing required line fields are reported separately from present-but-invalid
    values so the model can correct the shape instead of guessing a new number.
-   [src: file: backend/src/api/agent_tools.rs:4738-4766#count_arg] [src: file: backend/src/api/agent_tools.rs:4212-4255#edit_lines]
+   [src: file: backend/src/api/agent_tools.rs:4745-4773#count_arg] [src: file: backend/src/api/agent_tools.rs:4219-4262#edit_lines]
 5. **Rust edits are structurally atomic** — `write_file`, `edit_file` and
    `edit_lines` parse a proposed `.rs` file in memory before the first durable
    byte. A refusal reports the exact parser position and leaves the prior bytes
@@ -685,8 +685,8 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 `Continue` may keep invalid raw output. Prompt-based output is not a guarantee
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
-`[src: file: backend/src/agents/runner.rs:10780-10814#rejects_structured_output]`
-`[src: file: backend/src/agents/runner.rs:11615-11654#format_fallback_notice]`
+`[src: file: backend/src/agents/runner.rs:10786-10820#rejects_structured_output]`
+`[src: file: backend/src/agents/runner.rs:11621-11660#format_fallback_notice]`
 `[src: file: backend/src/workflows/steps.rs:1592-1615#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)
@@ -855,7 +855,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack
    prompt-prefix reuse (ollama/ollama#17829), which is not what a suggestion
    should steer a user to.
-   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8385-8389#mlx_prefix_cache_reused]
+   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8391-8395#mlx_prefix_cache_reused]
 
 When it is, the `-mlx` builds are listed first with an "Optimized for Mac" mark,
 then the portable list. Everywhere else the list is exactly the portable one.

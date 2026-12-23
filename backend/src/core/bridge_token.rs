@@ -873,8 +873,8 @@ pub fn trust_confirm_route(method: &str, pattern: &str) -> bool {
 }
 
 /// Routes only a person calls, code or not (KT-1026, KT-2342): a plugin's reach,
-/// a new project linked to plugins, and the approval of a workflow review's
-/// lines (KT-2152). A bridge token is refused before its code is spent.
+/// a new project linked to plugins, the approval of a workflow review's lines
+/// (KT-2152), and an export that keeps a masked value (KT-2580). A bridge token is refused before its code is spent.
 pub const PERSON_ONLY_ROUTES: &[(&str, &str)] = &[
     ("PATCH", "/api/mcps/configs/{id}"),
     ("PATCH", "/api/mcps/configs/{id}/projects"),
@@ -882,6 +882,8 @@ pub const PERSON_ONLY_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/projects/bootstrap"),
     // KT-2152 — approving Exec lines and enabling workflows is the human's.
     ("POST", "/api/workflows/approve-lines"),
+    // KT-2580 — so is keeping a masked value in an export.
+    ("POST", "/api/exports/{approval}/kept"),
 ];
 
 /// Whether this method and matched pattern is closed to a bridge token, code or not.

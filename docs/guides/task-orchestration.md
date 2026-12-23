@@ -236,10 +236,10 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:18016-18017#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:18042-18124#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:14689-14713#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:26569-26679#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs:18052-18053#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:18078-18160#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:14725-14749#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs:26735-26845#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -247,7 +247,7 @@ human turn. Removing that allowance explicitly does not remove structural
 guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
-[src: file: backend/src/models/setup.rs:1256-1267#agent_handoff_paid_limit]
+[src: file: backend/src/models/setup.rs:1287-1298#agent_handoff_paid_limit]
 [src: file: backend/src/db/discussions.rs:2070-2071#MAX_AGENT_HANDOFF_DEPTH]
 [src: file: backend/src/db/discussions.rs:2077-2112#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:2298-2338#cli_mention_targets]
@@ -383,8 +383,8 @@ removed or renamed) is the lane's to fix; the worker brief says so. The merge a
 worker finishes with `task_exec_commit` runs the same settlement.
 [src: file: backend/src/core/worktree.rs:6094-6198#build_candidate_detailed]
 [src: file: backend/src/core/worktree.rs:6318-6381#settle_branch_docs]
-[src: file: backend/src/core/docs_citations/merge.rs:318-334#resolve_anchor_only_conflicts]
-[src: file: backend/src/core/docs_citations/merge.rs:766-826#newly_unresolved]
+[src: file: backend/src/core/docs_citations/merge.rs:333-349#resolve_anchor_only_conflicts]
+[src: file: backend/src/core/docs_citations/merge.rs:781-841#newly_unresolved]
 [src: file: backend/src/api/delivery_publication.rs:91-123#citations_settled_point]
 
 ### The worker's own commit settles the citations its code shifted
@@ -413,7 +413,7 @@ A doc or a cited file with unstaged changes defers the re-anchoring
 next commit re-anchors. A commit that finishes a merge keeps the merge's own
 settlement above.
 [src: file: backend/src/api/agent_workspace_tools.rs:1223-1250#git_commit_payload_reanchoring_docs]
-[src: file: backend/src/core/docs_citations/merge.rs:669-681#reanchor_branch_leaving_unplaced]
+[src: file: backend/src/core/docs_citations/merge.rs:684-696#reanchor_branch_leaving_unplaced]
 
 ### Who a bridge token can be
 
@@ -718,13 +718,13 @@ Three rules:
   model has no shell, so it can neither build, run the tests nor commit. It is
   skipped and the next agent is tried: a mixed list gives its CLI agent. Only a
   prelocalised (`scoped`) worker continues on an HTTP model.
-  [src: file: backend/src/api/discussions/runtime.rs:1406#needs_shell]
+  [src: file: backend/src/api/discussions/runtime.rs:1413#needs_shell]
   The rule covers the moves Kronn makes on its own, and the reassignment
   itself refuses such a quota fallback, whichever step chose it. An explicit
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:22875#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:22913#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

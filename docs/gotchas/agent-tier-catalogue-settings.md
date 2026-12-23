@@ -130,8 +130,8 @@ model (KT-1994).
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:357#customModel]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2164-2195#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4107-4108#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2132-2163#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4030-4031#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -253,7 +253,7 @@ prompt, a change of agent, connection or tier is saved immediately and
 clears the previous model and reasoning overrides. Editing the text keeps
 the current header selection and its saved settings, including any token
 limit. Configure tier mappings in agent settings.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2164-2186#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2132-2154#changeQuickPromptAgent]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:161-180#handleSave]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:195-208#onTargetSelectionChange]
 
@@ -283,8 +283,8 @@ same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:460-489#renderAgentTierPicker]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1599-1631#changeStepAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2164-2195#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1567-1599#changeStepAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2132-2163#changeQuickPromptAgent]
 
 The creation wizard, full editor, inline inspector, pipeline and QP card receive
 the configured named targets. Their selectors display the saved explicit model

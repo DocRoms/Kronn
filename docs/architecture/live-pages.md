@@ -158,21 +158,21 @@ keep calling the originals.
 [src: file: backend/src/core/export_report.rs:565-568#replace_pasted_ids_in_files]
 [src: file: backend/src/core/skill_bundle.rs:288-291#same_but_pasted]
 [src: file: backend/src/core/binding_bundle.rs:440-442#apply_decided]
-[src: file: backend/src/core/bridge_token.rs:1903-1907#ReadScope]
-[src: file: backend/src/core/bridge_token.rs:1934-1939#keeps_whole]
+[src: file: backend/src/core/bridge_token.rs:1905-1909#ReadScope]
+[src: file: backend/src/core/bridge_token.rs:1936-1941#keeps_whole]
 [src: file: backend/src/db/resource_identities.rs:85-85#CopyKind]
 [src: file: backend/src/db/resource_identities.rs:133-138#copy_is_live]
 [src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
 [src: file: backend/src/db/resource_identities.rs:172-176#import_copies]
-[src: file: backend/src/api/artifact_portability.rs:210-212#export_bundle_without]
+[src: file: backend/src/api/artifact_portability.rs:226-226#export_bundle_masked]
 [src: file: backend/src/api/artifact_portability/import.rs:537-540#remap_value_counted]
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
-[src: file: frontend/src/pages/PagesPage.tsx:324-328#artifactRebuild]
+[src: file: frontend/src/hooks/useExportFile.tsx:95-95#rebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py:8869-8884#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:105#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -196,19 +196,25 @@ or Quick Exec (authorization header, secret query/body value, `--token`-style
 argument, `user:password@` in a URL) is replaced by a marker and listed in
 `redacted_fields`, never its value; the import preview shows that list. `{{…}}`
 references are kept. A Notify step's URL and a Gate's notify URL are always
-replaced: a URL can be the credential itself. The export dialog lets the user
-keep a Notify URL. The file offers each one by an entry (`redacted_fields[].keep`):
-its place, `<workflow id>.steps.<index>.notify_config.url` (`on_failure` for a
-rollback step), then `#` and a tag that binds it to the URL the export read,
-keyed by a secret drawn once per process. Each entry of the `keep` query is
-that entry, then `#` and the SHA-256 of the URL the dialog showed: the server
-writes the URL only when it is both the one offered and the one shown. A
-bridge caller gets 403 for any `keep`; an entry that names nothing gets 400
-`export_keep_unknown`, and one whose URL changed or differs from the one shown
-409 `export_keep_changed` (a restart changes the key: 409 too). Nothing is
-kept then. A URL the free-text readers mask is never offered and stays masked:
-an entry asking for it gets 409 too.
-[src: file: backend/src/core/export_secrets.rs:27-28#REDACTED]
+replaced: a URL can be the credential itself.
+
+The export dialog lists each masked value by its place (step, field, line) with
+the masked text around it, and the user may keep some in clear (KT-2580). None is
+kept by default, nothing is remembered, and it takes an authenticator: without
+one the masked file is still there. `POST /api/exports/preview` answers the
+choices and an `approval`, a keyed tag of the exported content and of the
+selection, good until Kronn restarts. `POST /api/exports/{approval}/kept` writes
+the file for the owner's confirmation code: another content or selection gets 409
+`export_keep_changed`. Both routes answer the screen only: an agent or a script
+gets 403 `export_keep_forbidden`, and a download with `?keep=` is refused the same way. The file lists what it holds in
+clear in `kept_fields`, by place, and the import preview says so first.
+
+A script, a command or a prompt is masked whole. One of its values can be kept
+only when its bounds are certain and the export's masks, run again on the rest,
+find nothing more there; the dialog shows that rest, which the file then holds.
+[src: file: backend/src/core/export_keep.rs:394-394#opened]
+[src: file: backend/src/core/export_keep.rs:250-250#keep]
+
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,
 JSON) and which identifiers are never scanned (ids, enum tags, dates, agents,
@@ -217,7 +223,7 @@ same masking applies to a workflow export, a single Quick Prompt export and a
 repository render, except that a render replaces a secret inside free text by a
 `secret://NAME` reference itself and keeps the rest of the text. A field that
 cannot take the marker back fails the export with a message instead.
-[src: file: backend/src/core/export_secrets.rs:4242-4274#redact_as]
+[src: file: backend/src/core/export_secrets.rs:4289-4321#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:471-475#remap_value]
@@ -262,7 +268,7 @@ Workflow run when that provenance still exists. A publication that changes no
 dataset at all writes no ledger entry (KT-1819), so the timeline lists data
 updates; the "Synced" time next to it is the Artifact's `last_published_at`, which
 every successful publication moves, changed or not.
-`[src: file: frontend/src/pages/PagesPage.tsx:1194-1195#lastRefreshAt]`
+`[src: file: frontend/src/pages/PagesPage.tsx:1147-1148#lastRefreshAt]`
 Every enabled linked Workflow also exposes a compact run
 action in this control; disabled Workflows remain visible but cannot be launched
 until the operator enables them from the Workflow screen.
@@ -370,7 +376,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10573-10599#delete_run]
+[src: file: backend/src/api/workflows.rs:10474-10500#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -506,7 +512,7 @@ normalization per observation and retain `observed_at` plus
 `workflow_run_id`. `[src: file: frontend/src/lib/live-page-csv.ts:1-106#ExportCell]` The
 export uses a semicolon for French and Spanish UI locales so spreadsheet tools
 configured with those regional separators open columns directly; other locales
-keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:844-868#exportDatasetCsv]`
+keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:797-821#exportDatasetCsv]`
 
 ## Theme and refresh behavior
 
@@ -690,9 +696,9 @@ the HTTP-agent tools, a repository import) is never refused: the last save
 wins, as before.
 `[src: file: backend/src/db/live_pages.rs:569-628#update_live_page_html_from]`
 `[src: file: backend/src/api/live_pages.rs:527-544#update_html_route]`
-`[src: file: frontend/src/pages/PagesPage.tsx:767-777#toggleHtmlEditor]`
+`[src: file: frontend/src/pages/PagesPage.tsx:720-730#toggleHtmlEditor]`
 `[src: file: frontend/src/pages/PagesPage.tsx:736-763#persistHtml]`
-`[src: file: frontend/src/pages/PagesPage.tsx:715-732#readConflictingHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx:668-685#readConflictingHtml]`
 
 ## Dressing the action card (`kronn-action-skin`)
 
@@ -1134,10 +1140,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:23156-23357#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:24542-24584#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:24838-24886#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:24888-24958#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:23194-23395#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:24580-24622#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:24876-24924#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:24926-24996#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1216,7 +1222,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7698-7700#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7599-7601#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1264,7 +1270,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:7966-8162#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:7867-8063#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1475,7 +1481,7 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:252#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:253#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
 [src: file: backend/src/api/artifact_portability/import.rs:1844-1849#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
@@ -1538,7 +1544,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:683-704#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs:1154-1197#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1360-1370#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1328-1338#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

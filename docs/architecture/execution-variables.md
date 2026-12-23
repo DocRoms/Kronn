@@ -22,7 +22,7 @@ project. Names load on demand. Picking one inserts the reference at the
 caret and returns focus to the editor. The picker receives names only.
 
 [src: file: backend/src/models/quick.rs:308-315#declarations_with_template_environment_variables]
-[src: file: backend/src/api/quick_prompts.rs:1210-1222#declarations_with_template_environment_variables]
+[src: file: backend/src/api/quick_prompts.rs:1172-1184#declarations_with_template_environment_variables]
 [src: file: backend/src/api/mcps.rs:1201-1222#project_environment_names]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:46-63#EnvironmentNames]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:265-267#EnvironmentNames]
@@ -67,7 +67,7 @@ the human left empty or no binding filled, launches like a manual trigger
 without the key. A present empty value from any other source (a step output,
 a trigger field) still does not fall back.
 [src: file: backend/src/workflows/template.rs:91-112#set_launch_variables]
-[src: file: backend/src/workflows/runner.rs:2605#set_launch_variables]
+[src: file: backend/src/workflows/runner.rs:2622#set_launch_variables]
 
 [src: file: backend/src/core/execution_variables.rs:54-188#resolve]
 [src: file: backend/src/api/execution_variables.rs:23-101#preview]
@@ -112,5 +112,5 @@ value-free errors.
 
 [src: file: backend/src/core/execution_variables.rs:326-1013#tests]
 [src: file: backend/src/db/execution_variable_snapshots.rs:319-597#tests]
-[src: file: backend/tests/api_tests.rs:13242-13452#execution_context_http_routes_keep_values_masked_reveal_on_demand_and_audit_extension]
+[src: file: backend/tests/api_tests.rs:12971-13181#execution_context_http_routes_keep_values_masked_reveal_on_demand_and_audit_extension]
 [src: file: frontend/src/components/workflows/__tests__/ProvidedVariablesPreview.test.tsx:71-120#ProvidedVariablesPreview]

@@ -6037,43 +6037,6 @@ pub async fn export_workflow(
     export_workflow_within(State(state), Path(id), bridge, scope, query, EXPORT_LIMITS).await
 }
 
-/// KT-2329 — an export asked by a bridge caller to keep a Notify URL:
-/// writing one as typed is the user's choice, made in the export dialog.
-pub fn keep_forbidden() -> axum::response::Response {
-    use axum::response::IntoResponse;
-    (
-        axum::http::StatusCode::FORBIDDEN,
-        axum::Json(ApiResponse::<()>::err_coded(
-            crate::models::ApiErrorCode::ExportKeepForbidden,
-            "Only the user can keep a notify URL in an export",
-        )),
-    )
-        .into_response()
-}
-
-/// KT-2329 — an export refused for its `keep` list, coded for the dialog: 400
-/// for an entry that names nothing, 409 for a URL that changed since it was
-/// offered.
-pub fn keep_refused(refusal: crate::core::export_secrets::KeepRefusal) -> axum::response::Response {
-    use crate::core::export_secrets::KeepRefusal;
-    use axum::response::IntoResponse;
-    let (status, code) = match refusal {
-        KeepRefusal::Unknown => (
-            axum::http::StatusCode::BAD_REQUEST,
-            crate::models::ApiErrorCode::ExportKeepUnknown,
-        ),
-        KeepRefusal::Changed => (
-            axum::http::StatusCode::CONFLICT,
-            crate::models::ApiErrorCode::ExportKeepChanged,
-        ),
-    };
-    (
-        status,
-        axum::Json(ApiResponse::<()>::err_coded(code, refusal.to_string())),
-    )
-        .into_response()
-}
-
 /// [`export_workflow`] with the cited objects held to `limits` (a test sets
 /// low ones; the route always uses [`EXPORT_LIMITS`]).
 pub async fn export_workflow_within(
@@ -6084,14 +6047,29 @@ pub async fn export_workflow_within(
     axum::extract::Query(query): axum::extract::Query<crate::models::ExportQuery>,
     limits: crate::core::export_graph::Limits,
 ) -> axum::response::Response {
-    let excluded = query.excluded();
-    let keep = query.kept();
-    use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
-    // KT-2329 — a bridge caller reads the masked file only.
-    if bridge.is_some() && !keep.is_empty() {
-        return keep_forbidden();
+    // A download never keeps a value (KT-2580): an older screen is told so.
+    if !query.keep.is_empty() {
+        return crate::api::export_file::keep_forbidden();
     }
+    workflow_export_file(&state, id, bridge.is_some(), scope, &query, limits)
+        .await
+        .into_response()
+}
+
+/// The file of [`export_workflow`], with what its masks took out.
+pub async fn workflow_export_file(
+    state: &AppState,
+    id: String,
+    by_agent: bool,
+    scope: Option<axum::Extension<crate::core::bridge_token::ReadScope>>,
+    query: &crate::models::ExportQuery,
+    limits: crate::core::export_graph::Limits,
+) -> Result<crate::api::export_file::ExportFile, axum::response::Response> {
+    use crate::api::export_file::{failed, ExportFile};
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    let excluded = query.excluded();
 
     let wf_id = id.clone();
     let wf = match state
@@ -6106,14 +6084,8 @@ pub async fn export_workflow_within(
         .await
     {
         Ok(Some(wf)) => wf,
-        Ok(None) => return (StatusCode::NOT_FOUND, "Workflow not found").into_response(),
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("DB error: {}", e),
-            )
-                .into_response()
-        }
+        Ok(None) => return Err((StatusCode::NOT_FOUND, "Workflow not found").into_response()),
+        Err(e) => return Err(failed(format!("DB error: {e}"))),
     };
 
     // #10 — bundle the transitive SubWorkflow children + every QP referenced
@@ -6339,13 +6311,7 @@ pub async fn export_workflow_within(
         .await
     {
         Ok(t) => t,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("DB error: {}", e),
-            )
-                .into_response()
-        }
+        Err(e) => return Err(failed(format!("DB error: {e}"))),
     };
 
     // A literal credential must not travel with a file meant to be shared.
@@ -6362,47 +6328,24 @@ pub async fn export_workflow_within(
         referenced_quick_apis,
         referenced_quick_execs,
     );
-    let mut answered = std::collections::BTreeSet::new();
+    let mut originals = crate::core::export_keep::Originals::default();
     let masked = (|| {
-        use crate::core::export_secrets as secrets;
-        answered.extend(secrets::redact_workflow_keeping(
-            &mut exported,
-            &keep,
-            &mut redacted_fields,
-        )?);
+        originals.mask_workflow(&mut exported, &mut redacted_fields)?;
         for workflow in &mut referenced_workflows {
-            answered.extend(secrets::redact_workflow_keeping(
-                workflow,
-                &keep,
-                &mut redacted_fields,
-            )?);
+            originals.mask_workflow(workflow, &mut redacted_fields)?;
         }
         for prompt in &mut referenced_quick_prompts {
-            secrets::redact_quick_prompt(prompt, &mut redacted_fields)?;
+            originals.mask_quick_prompt(prompt, &mut redacted_fields)?;
         }
         for api in &mut referenced_quick_apis {
-            secrets::redact_quick_api(api, &mut redacted_fields)?;
+            originals.mask_quick_api(api, &mut redacted_fields)?;
         }
         for exec in &mut referenced_quick_execs {
-            secrets::redact_quick_exec(exec, &mut redacted_fields)?;
+            originals.mask_quick_exec(exec, &mut redacted_fields)?;
         }
-        Ok::<_, secrets::RedactionError>(())
+        Ok::<_, crate::core::export_secrets::RedactionError>(())
     })();
-    if let Err(error) = masked {
-        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
-    }
-    // Only the URL of a Notify step of this file, as offered, can be kept:
-    // any other entry (a header, a Gate URL, another workflow, a URL its step
-    // no longer holds) refuses the export.
-    let workflow_ids = std::iter::once(exported.id.as_str()).chain(
-        referenced_workflows
-            .iter()
-            .map(|workflow| workflow.id.as_str()),
-    );
-    if let Some(refusal) = crate::core::export_secrets::keep_refusal(&keep, &answered, workflow_ids)
-    {
-        return keep_refused(refusal);
-    }
+    masked.map_err(failed)?;
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
     // KT-2203 — the plugin of each config the steps name travels with them.
     let config_ids = crate::core::connection_import::plugin_config_ids(
@@ -6415,13 +6358,7 @@ pub async fn export_workflow_within(
         .await
     {
         Ok(plugins) => plugins,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("DB error: {}", e),
-            )
-                .into_response()
-        }
+        Err(e) => return Err(failed(format!("DB error: {e}"))),
     };
     let (referenced_directives, referenced_profiles) = crate::core::binding_bundle::bundle_for(
         &std::iter::once(&exported)
@@ -6458,7 +6395,7 @@ pub async fn export_workflow_within(
         &rows,
         &known,
     );
-    if bridge.is_some() {
+    if by_agent {
         crate::core::export_report::hide_uncarried_names(&mut report.cited);
     }
     let envelope = WorkflowExportEnvelope {
@@ -6480,43 +6417,7 @@ pub async fn export_workflow_within(
         cited: report.cited,
     };
 
-    // Sanitised filename: `<workflow_name>.kronn-workflow.json`. Replace
-    // anything outside a-zA-Z0-9_- with `-`.
-    let safe_name: String = wf
-        .name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let filename = format!("{}.kronn-workflow.json", safe_name);
-
-    let body = match serde_json::to_string_pretty(&envelope) {
-        Ok(s) => s,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Serialization error: {}", e),
-            )
-                .into_response()
-        }
-    };
-
-    (
-        [
-            (header::CONTENT_TYPE, "application/json".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                crate::api::attachment::attachment(&filename),
-            ),
-        ],
-        body,
-    )
-        .into_response()
+    ExportFile::of(&wf.name, "kronn-workflow.json", &envelope, originals)
 }
 
 /// Validate one workflow from an import bundle exactly like a fresh create
@@ -17893,18 +17794,6 @@ mod tests {
             err.contains("fanout") && err.contains("relative to the worktree"),
             "{err}"
         );
-    }
-
-    /// KT-2329 — the bridge's keep refusal is coded, so the interface words it.
-    #[tokio::test]
-    async fn a_bridge_keep_refusal_is_coded() {
-        let response = keep_forbidden();
-        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["error_code"], "export_keep_forbidden", "{body}");
     }
 
     /// KT-2328 — no server message about a step opens on its enum (« Step DelegateSubtasks »):

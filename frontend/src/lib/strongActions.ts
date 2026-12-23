@@ -173,6 +173,7 @@ const RULES: readonly Rule[] = [
   { method: 'POST', pattern: '/api/config/auth-token/regenerate', key: 'strongConfirm.do.authToken', reason: 'secret' },
   { method: 'POST', pattern: '/api/config/sync-agent-tokens', key: 'strongConfirm.do.syncAgentTokens', reason: 'secret' },
   { method: 'POST', pattern: '/api/mcps/bundles/export', key: 'strongConfirm.do.bundleExport', reason: 'secret' },
+  { method: 'POST', pattern: '/api/exports/{approval}/kept', key: 'strongConfirm.do.exportKept', reason: 'secret' },
   { method: 'POST', pattern: '/api/mcps/bundles/import', key: 'strongConfirm.do.pluginLaunchImport', reason: 'credential' },
   { method: 'POST', pattern: '/api/mcps/configs', key: 'strongConfirm.do.pluginCreateLaunch', reason: 'approval' },
   { method: 'POST', pattern: '/api/mcps/host-discovery/adopt', key: 'strongConfirm.do.pluginAdoptLaunch', reason: 'approval' },
