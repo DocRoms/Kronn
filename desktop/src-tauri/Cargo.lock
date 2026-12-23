@@ -2513,6 +2513,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring-core",
+ "kronn-agent-tools",
  "kronn-artifacts",
  "kronn-audit",
  "kronn-cards",
@@ -2582,6 +2583,33 @@ dependencies = [
  "toml",
  "tracing",
  "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "kronn-agent-tools"
+version = "0.15.4"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "chrono",
+ "inventory",
+ "kronn-artifacts",
+ "kronn-cards",
+ "kronn-documents",
+ "kronn-l2",
+ "kronn-plugins",
+ "kronn-rooms",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "syn 3.0.10",
+ "tokio",
+ "toml",
+ "tracing",
  "uuid",
 ]
 
@@ -2964,6 +2992,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring-core",
+ "kronn-agent-tools",
  "kronn-artifacts",
  "kronn-audit",
  "kronn-cards",

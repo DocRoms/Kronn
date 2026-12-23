@@ -22,24 +22,23 @@ pub mod agents {
     pub use kronn_rooms::agents::room_reach;
 }
 pub mod api {
+    pub use kronn_agent_tools::api::{agent_tools, discussion_scope_request, skills};
     pub use kronn_artifacts::api::{artifact_portability, export_keep, signal_catalog};
     pub use kronn_cards::api::discussion_questions;
     pub use kronn_plugins::api::*; // kronn-l2's api and the plugin modules
     pub use kronn_rooms::api::{
         disc_helpers, disc_introspection, disc_invite, disc_prompts, disc_turns,
     };
-    pub mod agent_tools;
     pub mod audit;
     pub mod disc_source;
     pub mod discussion_scope;
-    pub mod discussion_scope_request;
     pub mod discussions;
     pub mod health;
     pub mod projects;
-    pub mod skills;
     pub mod trust;
 }
 pub mod core {
+    pub use kronn_agent_tools::core::bridge_admit;
     pub use kronn_artifacts::core::default_todo;
     pub use kronn_documents::core::{
         anti_hallu_step, audit_steps, discussion_cancel, docs_write, document_sections,
@@ -47,7 +46,6 @@ pub mod core {
     };
     pub use kronn_plugins::core::*;
     pub use kronn_rooms::core::pull_request_ci; // kronn-l2's core and the plugin modules
-    pub mod bridge_admit;
     pub mod document_optimization;
     pub mod template_manifest;
 }
