@@ -21965,3 +21965,33 @@ async fn repeated_media_job_status_reads_are_fresh_and_bounded() {
     assert!(reads[0]["content"].to_string().contains("running"));
     assert!(reads[1]["content"].to_string().contains("failed"));
 }
+
+/// KT-2338 — the limit named by its subtype only is the same limit, and the
+/// agent quoting a refusal is not one.
+#[test]
+fn a_turn_limit_named_by_its_subtype_is_no_provider_error() {
+    let line = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"result":"The API answers 429 rate limit exceeded."}"#;
+    let StreamJsonEvent::TerminalError(failure) = parse_claude_stream_line(line) else {
+        panic!("a terminal error");
+    };
+    assert_eq!(failure.terminal_reason.as_deref(), Some(TURN_LIMIT_REASON));
+    assert!(!failure.is_provider_error());
+    for (streamed, whole) in [
+        ("", "The API answers 429 rate limit exceeded."),
+        ("The API ans", "The API answers 429 rate limit exceeded."),
+        (
+            "First look.\n\nThe API ans",
+            "First look.\n\nThe API answers 429 rate limit exceeded.",
+        ),
+        (
+            "First look.",
+            "First look.\n\nThe API answers 429 rate limit exceeded.",
+        ),
+    ] {
+        let mut answer = streamed.to_string();
+        failure.complete_answer(&mut answer);
+        assert_eq!(answer, whole);
+        failure.complete_answer(&mut answer);
+        assert_eq!(answer, whole, "once");
+    }
+}

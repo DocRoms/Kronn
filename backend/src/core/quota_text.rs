@@ -98,6 +98,9 @@ pub fn is_transient_upstream_auth_error(output: &str) -> bool {
 }
 
 pub fn is_hard_quota_exhausted(output: &str) -> bool {
+    if output.contains(AGENT_STOPPED_EARLY) {
+        return false;
+    }
     let lower = output.to_lowercase();
     // NVIDIA's hosted NIM uses ResourceExhausted for shared worker saturation;
     // that is transient capacity, not the user's plan. Check it first.
@@ -233,9 +236,17 @@ const WALL_CLOCK_GRACE: Duration = Duration::minutes(2);
 /// Longest reset Kronn trusts; anything further is a misparse.
 const MAX_RESET_HORIZON: Duration = Duration::days(45);
 
+/// Opens the notice of a turn its runtime ended with an error no provider gave
+/// (KT-2338). The words after it are the agent's or the CLI's own: they may
+/// quote a quota or an outage and are never read as one.
+pub const AGENT_STOPPED_EARLY: &str = "[Agent stopped before the end]";
+
 /// A quota or session-limit refusal, as opposed to an agent failure. Shared
 /// capacity saturation (529, NVIDIA worker limits) is transient, not quota.
 pub fn is_quota_refusal(error: &str) -> bool {
+    if error.contains(AGENT_STOPPED_EARLY) {
+        return false;
+    }
     if is_hard_quota_exhausted(error) {
         return true;
     }

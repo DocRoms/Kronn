@@ -160,6 +160,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Claude Code: when it stops a turn itself (turn limit, internal error), the
+  answer it had given is kept, followed by the real reason. It is no longer
+  shown as a provider error, and never read as a quota refusal (KT-2338).
 - Workflows: an enabled workflow, a Cron in particular, can be disabled from
   its page (KT-2476). An Agent step whose agent answered nothing fails instead
   of succeeding; a tool call the agent was refused is listed in the step
@@ -315,6 +318,11 @@ Release notes for 0.9.3 and earlier are available in the
   login) and no fallback is set, Kronn no longer calls it again at every message.
   One card says until when the agent is paused, with Retry and a change of agent
   (KT-2056).
+- A model that an HTTP provider has retired is no longer called at every run. Kronn
+  reads a connection's model list again before a launch when it is over 10 minutes
+  old, and remembers a 404 or 410 from any discussion, debate, workflow step or
+  shadow. The workflow check then names the step, the model and the connection, and
+  a shadow on such a model is skipped with the reason (KT-2058).
 - When an HTTP provider is temporarily busy after a tool call, Kronn
   sends the same request again without repeating the tool. The room shows
   how long it will wait and lets you stop the run (KT-2199).
@@ -323,11 +331,6 @@ Release notes for 0.9.3 and earlier are available in the
   known context limit, the agent answers with what it has (KT-2207).
 - If an HTTP turn fails after using tools, the room asks before
   restarting the turn and warns that actions could run twice (KT-1855).
-- A model that an HTTP provider has retired is no longer called at every run. Kronn
-  reads a connection's model list again before a launch when it is over 10 minutes
-  old, and remembers a 404 or 410 from any discussion, debate, workflow step or
-  shadow. The workflow check then names the step, the model and the connection, and
-  a shadow on such a model is skipped with the reason (KT-2058).
 
 ### Internal
 

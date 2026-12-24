@@ -149,6 +149,8 @@ pub fn classify_trigger(error: &str) -> Option<Trigger> {
         || lower.contains("global timeout")
         || lower.contains("maximum duration exceeded")
         || lower.contains("agent interrupted by kronn")
+        // KT-2338 — no provider refused: what follows is the agent's own text.
+        || error.contains(crate::agents::runner::AGENT_STOPPED_EARLY)
     {
         return None;
     }

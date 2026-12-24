@@ -1445,6 +1445,10 @@ pub fn detect_agent_error_hint(
     output: &str,
     agent_type: &crate::models::AgentType,
 ) -> Option<String> {
+    // KT-2338 — the agent's own words, not a failure to explain.
+    if output.contains(crate::agents::runner::AGENT_STOPPED_EARLY) {
+        return None;
+    }
     // A provider that answered with 504 was reached. Its status takes
     // precedence over words like "timeout" anywhere in its response.
     if crate::agents::runner::is_http_chat_agent(agent_type) {
