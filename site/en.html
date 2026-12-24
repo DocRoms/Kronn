@@ -1,2498 +1,377 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Your multi-agent software factory · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <title>Kronn · Many agents. Zero chaos.</title>
-  <meta name="description" content="Kronn is a self-hosted agentic engineering platform. Deterministic workflows handle repeatable tasks. You decide when to bring in AI agents.">
-
-  <!-- 0.8.6 phase 4 — Open Graph + Twitter card. Mirrors index.html
-       but with en_US locale set as primary so EN-link previews show
-       the right title/description language. -->
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Kronn">
-  <meta property="og:title" content="Kronn · Many agents. Zero chaos.">
-  <meta property="og:description" content="Kronn is a self-hosted agentic engineering platform. Deterministic workflows handle repeatable tasks. You decide when to bring in AI agents.">
-  <meta property="og:url" content="https://docroms.github.io/Kronn/en.html">
-  <meta property="og:image" content="https://docroms.github.io/Kronn/og-image.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Kronn's Automation page showing a multi-step pull-request review workflow with deterministic, agent, gate and notification steps.">
-  <meta property="og:locale" content="en_US">
-  <meta property="og:locale:alternate" content="fr_FR">
-  <meta property="og:locale:alternate" content="es_ES">
-
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Kronn · Many agents. Zero chaos.">
-  <meta name="twitter:description" content="Kronn is a self-hosted agentic engineering platform. Deterministic workflows handle repeatable tasks. You decide when to bring in AI agents.">
-  <meta name="twitter:image" content="https://docroms.github.io/Kronn/og-image.png">
-  <meta name="twitter:image:alt" content="Kronn's Automation page showing a multi-step pull-request review workflow with deterministic, agent, gate and notification steps.">
-
   <link rel="canonical" href="https://docroms.github.io/Kronn/en.html">
-
   <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/">
   <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/en.html">
   <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/zh.html">
   <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/">
-
-  <!-- Self-hosted fonts (latin subset) — no Google dependency: zero IP leak,
-       no CDN latency, stable long cache. Preload the above-the-fold display
-       fonts so the hero paints in its final font (no CLS swap). -->
-  <link rel="preload" as="font" type="font/woff2" href="fonts/inter-latin.woff2" crossorigin>
-  <link rel="preload" as="font" type="font/woff2" href="fonts/russoone-latin.woff2" crossorigin>
-  <link rel="preload" as="font" type="font/woff2" href="fonts/pressstart2p-latin.woff2" crossorigin>
-  <link rel="preload" as="font" type="font/woff2" href="fonts/vt323-latin.woff2" crossorigin>
-  <style>
-    @font-face { font-family: 'Inter'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(fonts/inter-latin.woff2) format('woff2'); }
-    @font-face { font-family: 'Russo One'; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/russoone-latin.woff2) format('woff2'); }
-    @font-face { font-family: 'Press Start 2P'; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/pressstart2p-latin.woff2) format('woff2'); }
-    @font-face { font-family: 'VT323'; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/vt323-latin.woff2) format('woff2'); }
-    :root {
-      --bg: #140822;
-      --bg-deep: #07031a;
-      --bg-card: #1f1140;
-      --bg-card-hi: #2b1958;
-      --text: #f5edf2;
-      --text-dim: #a08fb8;
-      --magenta: #ff1ba8;
-      --magenta-dim: #c81472;
-      --magenta-bright: #ff5bbc;
-      --lila: #c8a0ff;
-      --lila-dim: #9a6dd9;
-      --electric: #8b5cf6;
-      --electric-bright: #b692ff;
-      --silver: #d8d0e8;
-      --kronn: #c8ff00;
-      --display: 'Russo One', sans-serif;
-      --body: 'Inter', sans-serif;
-      --pixel: 'Press Start 2P', monospace;
-      --terminal: 'VT323', monospace;
-    }
-    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--body);
-      font-size: 16px;
-      line-height: 1.55;
-      -webkit-font-smoothing: antialiased;
-      overflow-x: hidden;
-      position: relative;
-    }
-    body::before {
-      content: '';
-      position: fixed;
-      inset: 0;
-      background:
-        radial-gradient(ellipse at bottom, rgba(255, 27, 168, 0.12) 0%, transparent 50%),
-        radial-gradient(ellipse at top right, rgba(139, 92, 246, 0.10) 0%, transparent 50%);
-      pointer-events: none;
-      z-index: 1;
-    }
-    .container { max-width: 1180px; margin: 0 auto; padding: 0 40px; position: relative; z-index: 2; }
-
-    code {
-      font-family: var(--pixel);
-      font-size: 0.78em;
-      color: var(--kronn);
-      letter-spacing: 0.05em;
-      padding: 1px 4px;
-      background: transparent;
-    }
-
-    /* Header */
-    header {
-      padding: 58px 0 24px;
-      border-bottom: 1px solid rgba(255, 27, 168, 0.3);
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 24px;
-      flex-wrap: wrap;
-      font-family: var(--terminal);
-      font-size: 18px;
-      letter-spacing: 0.08em;
-      color: var(--text-dim);
-    }
-    header .left { color: var(--lila); }
-    header .center {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4em;
-      font-family: var(--display);
-      font-size: clamp(22px, 3vw, 30px);
-      color: var(--text);
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-    /* Sized in em so the mark follows the clamped wordmark instead of being
-       pinned to one viewport width. Transparent: the page is its ground. */
-    header .center .brand-mark { width: 1.45em; height: 1.45em; flex: none; }
-    header .center .ac { color: var(--magenta); }
-    header .right { color: var(--electric-bright); }
-    header .lang-switcher { font-family: var(--terminal); font-size: 18px; letter-spacing: 0.1em; }
-    header .lang-switcher a { color: var(--text-dim); text-decoration: none; padding: 0 2px; }
-    header .lang-switcher a:hover { color: var(--lila); }
-    header .lang-switcher .lang-active { color: var(--kronn); text-shadow: 0 0 4px rgba(200, 255, 0, 0.4); }
-
-    /* HERO */
-    .hero {
-      padding: 90px 0 80px;
-      text-align: center;
-      position: relative;
-    }
-    .insert-coin {
-      font-family: var(--pixel);
-      font-size: 10px;
-      color: var(--kronn);
-      letter-spacing: 0.18em;
-      margin-bottom: 40px;
-      animation: blink-coin 1.5s infinite;
-      text-shadow: 0 0 10px rgba(200, 255, 0, 0.55), 0 0 24px rgba(200, 255, 0, 0.25);
-    }
-    @keyframes blink-coin {
-      0%, 70% { opacity: 1; }
-      71%, 100% { opacity: 0.55; }
-    }
-    .slogan {
-      font-family: var(--display);
-      font-size: clamp(56px, 10vw, 144px);
-      line-height: 1;
-      letter-spacing: 0.01em;
-      text-transform: uppercase;
-      margin-bottom: 24px;
-    }
-    .slogan .pk {
-      color: var(--magenta);
-      text-shadow: 0 0 10px rgba(255, 27, 168, 0.65), 0 0 28px rgba(255, 91, 188, 0.35);
-    }
-    .slogan .li {
-      color: var(--lila);
-      text-shadow: 0 0 10px rgba(200, 160, 255, 0.65), 0 0 28px rgba(154, 109, 217, 0.35);
-    }
-    .baseline {
-      font-family: var(--terminal);
-      font-size: clamp(22px, 2.5vw, 28px);
-      color: var(--text-dim);
-      letter-spacing: 0.08em;
-      margin-bottom: 36px;
-    }
-    .baseline::before { content: '> '; color: var(--electric); }
-    .baseline::after { content: '_'; color: var(--electric); animation: blink-cursor 1s steps(2) infinite; }
-    @keyframes blink-cursor { 50% { opacity: 0; } }
-
-    .sub-pitch {
-      max-width: 700px;
-      margin: 0 auto;
-      font-family: var(--body);
-      font-size: 17px;
-      line-height: 1.55;
-      color: var(--text);
-      margin-bottom: 48px;
-    }
-    .sub-pitch strong { color: var(--lila); font-weight: 600; }
-    .sub-pitch em { color: var(--magenta); font-style: normal; font-weight: 500; }
-
-    .ctas {
-      display: flex;
-      gap: 16px;
-      justify-content: center;
-      flex-wrap: wrap;
-    }
-    .ea-disclaimer {
-      margin-top: 22px;
-      font-family: var(--terminal);
-      font-size: 11px;
-      letter-spacing: 0.06em;
-      color: var(--text-dim);
-      text-align: center;
-    }
-    .ea-disclaimer .ea-tag {
-      color: var(--magenta);
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.15em;
-      padding: 2px 8px;
-      border: 1px solid var(--magenta);
-      border-radius: 0;
-    }
-    .release-note {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      max-width: 760px;
-      margin: 16px auto 0;
-      padding: 10px 14px;
-      border: 1px solid rgba(200, 160, 255, 0.22);
-      background: rgba(200, 160, 255, 0.05);
-      font-family: var(--terminal);
-      font-size: 12px;
-      line-height: 1.5;
-      color: var(--text-dim);
-    }
-    .release-note strong { color: var(--lila); font-weight: 600; }
-    .release-note a { color: var(--electric); text-underline-offset: 3px; }
-    .btn {
-      font-family: var(--pixel);
-      font-size: 10px;
-      letter-spacing: 0.15em;
-      padding: 18px 26px;
-      background: var(--bg-deep);
-      color: var(--lila);
-      text-decoration: none;
-      transition: all 0.18s;
-      border: 2px solid var(--lila);
-      text-transform: uppercase;
-      box-shadow: 0 0 16px rgba(200, 160, 255, 0.25);
-    }
-    .btn:hover {
-      background: var(--lila);
-      color: var(--bg-deep);
-      box-shadow: 0 0 24px rgba(200, 160, 255, 0.5);
-    }
-    .btn-pink { color: var(--magenta); border-color: var(--magenta); box-shadow: 0 0 16px rgba(255, 27, 168, 0.3); }
-    .btn-pink:hover { background: var(--magenta); color: var(--bg-deep); box-shadow: 0 0 24px rgba(255, 27, 168, 0.55); }
-    .btn-electric { color: var(--electric-bright); border-color: var(--electric); box-shadow: 0 0 16px rgba(139, 92, 246, 0.3); }
-    .btn-electric:hover { background: var(--electric); color: var(--bg-deep); box-shadow: 0 0 24px rgba(139, 92, 246, 0.55); }
-
-    /* SECTIONS */
-    .section { padding: 80px 0; border-top: 1px solid rgba(200, 160, 255, 0.2); position: relative; }
-    .level-tag {
-      font-family: var(--pixel);
-      font-size: 10px;
-      letter-spacing: 0.2em;
-      color: var(--electric-bright);
-      margin-bottom: 22px;
-      display: inline-flex;
-      align-items: center;
-      gap: 12px;
-      text-shadow: 0 0 6px rgba(139, 92, 246, 0.5);
-      text-decoration: none;
-      cursor: pointer;
-      transition: color 0.18s, text-shadow 0.18s;
-    }
-    .level-tag::before {
-      content: '◆';
-      color: var(--kronn);
-      text-shadow: 0 0 8px rgba(200, 255, 0, 0.5);
-      transition: transform 0.2s;
-    }
-    .level-tag:hover {
-      color: var(--kronn);
-      text-shadow: 0 0 10px rgba(200, 255, 0, 0.55);
-    }
-    .level-tag:hover::before { transform: rotate(45deg); }
-    .level-tag::after {
-      content: '#';
-      color: var(--text-dim);
-      margin-left: 4px;
-      font-size: 12px;
-      opacity: 0;
-      transition: opacity 0.2s;
-    }
-    .level-tag:hover::after { opacity: 0.7; color: var(--kronn); }
-
-    /* Section anchored (clicked from level-tag) — glow burst */
-    .section:target .level-tag {
-      color: var(--kronn);
-      text-shadow: 0 0 12px rgba(200, 255, 0, 0.7), 0 0 28px rgba(200, 255, 0, 0.3);
-      animation: target-pulse 1.2s ease-out;
-    }
-    @keyframes target-pulse {
-      0% { transform: scale(1); }
-      30% { transform: scale(1.04); }
-      100% { transform: scale(1); }
-    }
-    .section-title {
-      font-family: var(--display);
-      font-size: clamp(36px, 5vw, 60px);
-      text-transform: uppercase;
-      line-height: 1.05;
-      letter-spacing: 0.01em;
-      margin-bottom: 28px;
-      color: var(--text);
-    }
-    .section-title .pk { color: var(--magenta); text-shadow: 0 0 8px rgba(255, 27, 168, 0.5); }
-    .section-title .li { color: var(--lila); text-shadow: 0 0 8px rgba(200, 160, 255, 0.5); }
-    .section-intro {
-      font-size: 17px;
-      line-height: 1.55;
-      max-width: 720px;
-      color: var(--text);
-      margin-bottom: 36px;
-    }
-    .section-intro strong { color: var(--lila); font-weight: 500; }
-
-    /* SCHEMA */
-    .schema {
-      margin-top: 24px;
-      padding: 36px 28px;
-      border: 2px solid var(--lila);
-      background: var(--bg-card);
-      box-shadow: 0 0 24px rgba(200, 160, 255, 0.18), inset 0 0 32px rgba(200, 160, 255, 0.06);
-      position: relative;
-    }
-    .schema-label {
-      position: absolute;
-      top: -10px;
-      left: 18px;
-      background: var(--bg);
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.18em;
-      color: var(--lila);
-      padding: 0 10px;
-      text-shadow: 0 0 6px rgba(200, 160, 255, 0.55);
-    }
-    .family-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-    .family-card {
-      border: 1.5px solid var(--magenta);
-      padding: 16px 14px;
-      text-align: center;
-      background: var(--bg-card-hi);
-    }
-    .family-card .family-name {
-      font-family: var(--display);
-      font-size: 15px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--magenta-bright);
-      text-shadow: 0 0 6px rgba(255, 91, 188, 0.4);
-    }
-    .family-card .family-examples {
-      font-family: var(--terminal);
-      font-size: 12px;
-      color: var(--lila);
-      letter-spacing: 0.02em;
-      margin-top: 6px;
-    }
-    .arrow-down {
-      text-align: center;
-      font-family: var(--terminal);
-      font-size: 30px;
-      color: var(--electric);
-      margin: 8px 0;
-      text-shadow: 0 0 6px rgba(139, 92, 246, 0.5);
-    }
-    .center-blob {
-      max-width: 340px;
-      margin: 0 auto;
-      background: var(--bg-deep);
-      border: 2.5px solid var(--magenta);
-      padding: 22px 28px;
-      text-align: center;
-      box-shadow: 0 0 28px rgba(255, 27, 168, 0.45), inset 0 0 32px rgba(255, 27, 168, 0.08);
-    }
-    .center-blob .name {
-      font-family: var(--display);
-      font-size: 32px;
-      color: var(--text);
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      text-shadow: 0 0 10px rgba(255, 27, 168, 0.6);
-    }
-    .center-blob .name .ac {
-      color: var(--kronn);
-      text-shadow: 0 0 12px rgba(200, 255, 0, 0.5), 0 0 24px rgba(200, 255, 0, 0.25);
-    }
-    .center-blob .sub {
-      font-family: var(--terminal);
-      font-size: 16px;
-      color: var(--lila);
-      letter-spacing: 0.1em;
-      margin-top: 4px;
-      text-transform: uppercase;
-    }
-    .leaves {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
-      margin-top: 28px;
-    }
-    .leaf {
-      border: 1.5px solid var(--electric);
-      padding: 18px 14px;
-      text-align: center;
-      background: var(--bg-card-hi);
-      box-shadow: 0 0 12px rgba(139, 92, 246, 0.18);
-    }
-    .leaf .title {
-      font-family: var(--display);
-      font-size: 18px;
-      color: var(--electric-bright);
-      text-transform: uppercase;
-      margin-bottom: 6px;
-      text-shadow: 0 0 6px rgba(139, 92, 246, 0.4);
-    }
-    .leaf .body { font-size: 13px; line-height: 1.5; color: var(--text); }
-    /* GALLERY — vraies captures de l'app (toutes lazy-loaded). 2 colonnes
-       pour que les screenshots restent lisibles ; 1 colonne sur mobile. */
-    .gallery-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 18px;
-      margin-top: 28px;
-    }
-    .gallery-card {
-      position: relative;
-      margin: 0;
-      border: 1.5px solid var(--electric);
-      background: var(--bg-card-hi);
-      box-shadow: 0 0 12px rgba(139, 92, 246, 0.18);
-      overflow: hidden;
-    }
-    .gallery-card a { display: block; line-height: 0; }
-    .gallery-card img { width: 100%; height: auto; display: block; transition: filter 0.15s; }
-    .gallery-card video { width: 100%; height: auto; display: block; background: #0b0816; }
-    .gallery-card a:hover img { filter: brightness(1.08); }
-    /* Une vignette animée ressemble à une capture fixe tant qu'on ne l'a pas regardée. */
-    .gallery-badge {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      padding: 3px 8px;
-      border: 1px solid var(--electric);
-      border-radius: 3px;
-      background: rgba(10, 8, 20, 0.82);
-      color: var(--lila);
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      line-height: 1.6;
-      pointer-events: none;
-    }
-    .gallery-card figcaption { padding: 10px 14px; font-size: 13px; line-height: 1.45; color: var(--text-dim); }
-    .gallery-card figcaption strong { color: var(--lila); }
-    @media (max-width: 760px) { .gallery-grid { grid-template-columns: 1fr; } }
-
-    /* LIGHTBOX — native gallery carousel */
-    .lb-overlay {
-      position: fixed; inset: 0; z-index: 1000;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 6px; padding: 3vh 2vw;
-      background: rgba(6, 8, 4, 0.93);
-      -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-      opacity: 0; visibility: hidden; transition: opacity 0.2s ease;
-    }
-    .lb-overlay.open { opacity: 1; visibility: visible; }
-    .lb-stage { position: relative; display: flex; align-items: center; justify-content: center; max-width: 100%; }
-    .lb-img, .lb-vid {
-      max-width: 90vw; max-height: 80vh; width: auto; height: auto;
-      border: 1.5px solid var(--lila); background: var(--bg-deep);
-      box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
-    }
-    .lb-vid[hidden], .lb-img[hidden] { display: none; }
-    .lb-cap { margin-top: 14px; max-width: 820px; text-align: center; font-family: var(--body); font-size: 14px; line-height: 1.5; color: var(--text-dim); }
-    .lb-cap strong { color: var(--lila); }
-    .lb-count { font-family: var(--terminal); font-size: 13px; color: var(--kronn); letter-spacing: 0.08em; margin-top: 4px; }
-    .lb-btn {
-      position: absolute; top: 50%; transform: translateY(-50%);
-      width: 52px; height: 52px; border-radius: 50%;
-      border: 1.5px solid var(--lila); background: rgba(10, 12, 8, 0.75);
-      color: var(--text); font-size: 30px; line-height: 1;
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer; user-select: none; transition: background 0.15s, color 0.15s;
-    }
-    .lb-btn:hover { background: var(--lila); color: var(--bg-deep); }
-    .lb-prev { left: -70px; } .lb-next { right: -70px; }
-    .lb-close {
-      position: fixed; top: 22px; right: 26px;
-      width: 44px; height: 44px; border-radius: 50%;
-      border: 1.5px solid var(--text-dim); background: rgba(10, 12, 8, 0.7);
-      color: var(--text); font-size: 26px; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-    .lb-close:hover { background: var(--kronn); color: var(--bg-deep); border-color: var(--kronn); }
-    .lb-link {
-      margin-top: 8px; padding: 5px 14px;
-      border: 1px solid var(--text-dim); border-radius: 999px;
-      background: rgba(10, 12, 8, 0.7); color: var(--text-dim);
-      font-family: var(--terminal); font-size: 12px; letter-spacing: 0.05em;
-      cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-    .lb-link:hover { background: var(--lila); color: var(--bg-deep); border-color: var(--lila); }
-    body.lb-lock { overflow: hidden; }
-    @media (max-width: 900px) {
-      .lb-prev { left: 8px; } .lb-next { right: 8px; }
-      .lb-btn { width: 44px; height: 44px; font-size: 24px; background: rgba(10, 12, 8, 0.88); }
-      .lb-img { max-width: 96vw; }
-    }
-    /* SYSTEM MAP — boucle asymétrique : COMMANDE (Kronn → CLI, électrique) vs
-       MCP (agent → Kronn, lila). Deux arêtes étiquetées en sens inverse. */
-    .schema-loop {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
-      max-width: 540px;
-      margin: 6px auto 14px;
-    }
-    .loop-edge {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 12px;
-      border: 1.5px solid var(--electric);
-      background: var(--bg-card-hi);
-      box-shadow: 0 0 12px rgba(139, 92, 246, 0.18);
-    }
-    .loop-mcp { flex-direction: row-reverse; text-align: right; border-color: var(--lila); }
-    .loop-glyph {
-      font-family: var(--terminal);
-      font-size: 26px;
-      line-height: 1;
-      color: var(--electric);
-      text-shadow: 0 0 6px rgba(139, 92, 246, 0.5);
-    }
-    .loop-mcp .loop-glyph { color: var(--lila); text-shadow: 0 0 6px rgba(200, 160, 255, 0.5); }
-    .loop-tag { font-size: 12px; line-height: 1.35; color: var(--text); }
-    .schema-caption { text-align: center; font-size: 13px; color: var(--text-dim); margin: 2px 0 4px; }
-    /* .pk / .li n'existent que scopés (titres) et .pk y est magenta (réservé
-       aux anti-patterns) ; helpers locaux en électrique/lila pour le schema. */
-    .schema .sk-pk {
-      font-family: var(--pixel);
-      font-size: 0.82em;
-      color: var(--electric-bright);
-      letter-spacing: 0.04em;
-      text-shadow: 0 0 6px rgba(139, 92, 246, 0.4);
-    }
-    .schema .sk-li { color: var(--lila); font-weight: 600; }
-    /* Point focal : Kronn "respire" en néon pour attirer l'œil au centre
-       (c'est le premier bloc visible). Coupé si prefers-reduced-motion. */
-    @keyframes kronn-pulse {
-      0%, 100% { box-shadow: 0 0 28px rgba(255, 27, 168, 0.45), inset 0 0 32px rgba(255, 27, 168, 0.08); }
-      50%      { box-shadow: 0 0 46px rgba(255, 27, 168, 0.72), inset 0 0 40px rgba(255, 27, 168, 0.14); }
-    }
-    .schema .center-blob { animation: kronn-pulse 3.4s ease-in-out infinite; }
-    @media (prefers-reduced-motion: reduce) { .schema .center-blob { animation: none; } }
-    @media (max-width: 760px) {
-      .schema-loop { grid-template-columns: 1fr; }
-      .loop-mcp { flex-direction: row; text-align: left; }
-    }
-
-    /* COMPARE GRID (Avant/Après) */
-    .compare-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 18px;
-      margin-top: 8px;
-    }
-    .compare-panel {
-      border: 2px solid var(--text-dim);
-      padding: 32px 26px 28px;
-      background: var(--bg-card);
-      position: relative;
-    }
-    .compare-panel.after {
-      border-color: var(--lila);
-      box-shadow: 0 0 22px rgba(200, 160, 255, 0.18);
-    }
-    .compare-panel .label {
-      position: absolute;
-      top: -10px;
-      left: 16px;
-      background: var(--bg);
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.22em;
-      padding: 0 10px;
-      text-transform: uppercase;
-    }
-    .compare-panel.before .label { color: var(--text-dim); }
-    .compare-panel.after .label {
-      color: var(--kronn);
-      text-shadow: 0 0 6px rgba(200, 255, 0, 0.45);
-    }
-    .compare-panel ul { list-style: none; margin-top: 4px; }
-    .compare-panel li {
-      padding: 14px 0;
-      border-bottom: 1px dashed rgba(255, 255, 255, 0.08);
-      font-family: var(--body);
-      font-size: 14.5px;
-      line-height: 1.5;
-      display: flex;
-      gap: 14px;
-      align-items: baseline;
-    }
-    .compare-panel li:last-child { border-bottom: 0; }
-    .compare-panel li::before {
-      font-family: var(--pixel);
-      font-size: 11px;
-      flex-shrink: 0;
-      letter-spacing: 0;
-    }
-    .compare-panel.before li { color: var(--text-dim); }
-    .compare-panel.before li::before {
-      content: '×';
-      color: var(--magenta);
-      text-shadow: 0 0 6px rgba(255, 27, 168, 0.4);
-    }
-    .compare-panel.after li { color: var(--text); }
-    .compare-panel.after li::before {
-      content: '✓';
-      color: var(--kronn);
-      text-shadow: 0 0 6px rgba(200, 255, 0, 0.4);
-    }
-
-    /* Decomposition diagram wrap */
-    .decomp-wrap {
-      margin-top: 36px;
-      padding: 28px 22px 22px;
-      border: 2px solid var(--lila);
-      background: var(--bg-card);
-      position: relative;
-      box-shadow: 0 0 18px rgba(200, 160, 255, 0.15);
-    }
-    .decomp-wrap-label {
-      position: absolute;
-      top: -10px;
-      left: 18px;
-      background: var(--bg);
-      padding: 0 12px;
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.22em;
-      color: var(--lila);
-      text-shadow: 0 0 6px rgba(200, 160, 255, 0.5);
-      text-transform: uppercase;
-    }
-    .decomp-diagram {
-      width: 100%;
-      height: auto;
-      display: block;
-    }
-
-    /* Newer sections: engine lanes, a subsection title, links in body text */
-    .quickstart-stages.lanes-grid { grid-template-columns: repeat(3, 1fr); }
-    .quickstart-stages + .plugin-flow-note { margin-top: 24px; }
-    .subsection-title { margin-top: 56px; }
-    .section-intro a, .qs-note a, .plugin-flow-note a, .concept-def a { color: var(--electric); text-underline-offset: 3px; }
-    .decomp-wrap + .plugin-flow-note, .concepts-grid + .decomp-wrap { margin-top: 28px; }
-    @media (max-width: 980px) { .quickstart-stages.lanes-grid { grid-template-columns: 1fr; } }
-
-    /* MANIFESTO pull-quote */
-    .manifesto {
-      padding: 110px 0;
-      text-align: center;
-      border-top: 1px solid rgba(200, 160, 255, 0.2);
-      border-bottom: 1px solid rgba(200, 160, 255, 0.2);
-      background: radial-gradient(ellipse at center, rgba(200, 255, 0, 0.05) 0%, transparent 60%);
-      position: relative;
-    }
-    .manifesto-mark {
-      font-family: var(--pixel);
-      font-size: 10px;
-      letter-spacing: 0.3em;
-      color: var(--kronn);
-      margin-bottom: 44px;
-      display: inline-flex;
-      align-items: center;
-      gap: 16px;
-      text-shadow: 0 0 6px rgba(200, 255, 0, 0.5);
-      text-decoration: none;
-      transition: opacity 0.18s;
-    }
-    .manifesto-mark:hover { opacity: 0.8; }
-    .manifesto-mark::before, .manifesto-mark::after {
-      content: '';
-      width: 36px;
-      height: 1px;
-      background: var(--kronn);
-    }
-    .manifesto-text {
-      font-family: var(--terminal);
-      font-size: clamp(22px, 2.5vw, 30px);
-      line-height: 1.5;
-      color: var(--text);
-      max-width: 780px;
-      margin: 0 auto;
-      letter-spacing: 0.02em;
-    }
-    .manifesto-text em {
-      color: var(--magenta);
-      font-style: italic;
-    }
-    .stop {
-      display: inline-block;
-      font-family: var(--display);
-      font-size: clamp(96px, 14vw, 180px);
-      font-weight: 400;
-      color: var(--kronn);
-      margin: 36px 0 28px;
-      line-height: 1;
-      letter-spacing: -0.04em;
-      text-shadow: 0 0 24px rgba(200, 255, 0, 0.4), 0 0 56px rgba(200, 255, 0, 0.2);
-    }
-    .manifesto-after {
-      font-family: var(--terminal);
-      font-size: clamp(20px, 2.2vw, 26px);
-      color: var(--lila);
-      max-width: 600px;
-      margin: 0 auto;
-      letter-spacing: 0.04em;
-    }
-    .manifesto-after strong {
-      color: var(--kronn);
-      font-weight: 400;
-      text-shadow: 0 0 6px rgba(200, 255, 0, 0.4);
-    }
-
-    /* INVENTORY (Loadout) · 2 cols desktop, 1 col mobile */
-    .inventory-grid {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 18px;
-      margin-top: 24px;
-    }
-    @media (min-width: 760px) {
-      .inventory-grid { grid-template-columns: 1fr 1fr; }
-    }
-    .inventory-col {
-      background: var(--bg-card);
-      border: 1.5px solid var(--lila);
-      padding: 28px 26px 22px;
-      position: relative;
-    }
-    .inv-cat {
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.22em;
-      color: var(--kronn);
-      margin-bottom: 16px;
-      padding-bottom: 12px;
-      border-bottom: 1px dashed rgba(200, 255, 0, 0.3);
-      text-transform: uppercase;
-      text-shadow: 0 0 6px rgba(200, 255, 0, 0.45);
-    }
-    .inv-cat .num { color: var(--lila); margin-right: 8px; }
-    .inv-list { list-style: none; }
-    .inv-list li {
-      font-family: var(--body);
-      font-size: 13.5px;
-      line-height: 1.45;
-      padding: 9px 0;
-      border-bottom: 1px dashed rgba(255, 255, 255, 0.05);
-      display: flex;
-      gap: 10px;
-      align-items: baseline;
-      color: var(--text);
-    }
-    .inv-list li:last-child { border-bottom: 0; }
-    .inv-list li::before {
-      content: '✓';
-      font-family: var(--terminal);
-      font-size: 16px;
-      line-height: 1;
-      color: var(--kronn);
-      text-shadow: 0 0 4px rgba(200, 255, 0, 0.45);
-      flex-shrink: 0;
-      letter-spacing: 0;
-    }
-    .inv-list code {
-      font-size: 0.85em;
-    }
-    .inv-list a {
-      color: var(--kronn);
-      text-decoration: underline;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 3px;
-      text-shadow: 0 0 4px rgba(200, 255, 0, 0.3);
-    }
-    .inv-list a:hover { color: var(--magenta-bright); text-shadow: 0 0 4px rgba(255, 91, 188, 0.3); }
-    .inv-meta {
-      font-family: var(--pixel);
-      font-size: 8px;
-      letter-spacing: 0.2em;
-      color: var(--lila);
-      text-transform: uppercase;
-      opacity: 0.7;
-    }
-
-    /* PLUGIN FLOW callout */
-    .plugin-flow {
-      margin-top: 48px;
-      padding: 40px 32px 32px;
-      border: 2px solid var(--kronn);
-      background: var(--bg-card);
-      position: relative;
-      box-shadow: 0 0 22px rgba(200, 255, 0, 0.18), inset 0 0 28px rgba(200, 255, 0, 0.04);
-    }
-    .plugin-flow-label {
-      position: absolute;
-      top: -10px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: var(--bg);
-      padding: 0 14px;
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.22em;
-      color: var(--kronn);
-      text-shadow: 0 0 6px rgba(200, 255, 0, 0.5);
-      white-space: nowrap;
-    }
-    .plugin-flow-row {
-      display: grid;
-      grid-template-columns: 1fr 50px 0.9fr 50px 1fr;
-      gap: 14px;
-      align-items: stretch;
-      margin-bottom: 28px;
-    }
-    .plugin-step {
-      border: 1.5px solid var(--lila);
-      padding: 22px 16px;
-      background: var(--bg-deep);
-      text-align: center;
-    }
-    .plugin-step.helper {
-      border-color: var(--magenta);
-      border-style: dashed;
-      background: var(--bg-card-hi);
-      box-shadow: 0 0 14px rgba(255, 27, 168, 0.18);
-    }
-    .plugin-step.helper .step-name {
-      color: var(--magenta-bright);
-      text-shadow: 0 0 8px rgba(255, 27, 168, 0.45);
-    }
-    .plugin-step.helper .step-sub {
-      color: var(--magenta-bright);
-    }
-    .plugin-step .step-icon {
-      font-size: 26px;
-      color: var(--magenta);
-      text-shadow: 0 0 10px rgba(255, 27, 168, 0.55);
-      margin-bottom: 8px;
-      line-height: 1;
-      display: inline-block;
-    }
-    .plugin-step.helper .step-icon {
-      animation: lightning-flash 4s infinite;
-      transform-origin: center;
-    }
-    @keyframes lightning-flash {
-      0%, 47%, 53%, 70%, 73%, 100% {
-        opacity: 1;
-        transform: scale(1);
-        filter: brightness(1);
-        text-shadow: 0 0 10px rgba(255, 27, 168, 0.55);
-      }
-      48% {
-        opacity: 0.3;
-        transform: scale(0.92);
-      }
-      50% {
-        opacity: 1;
-        transform: scale(1.2);
-        filter: brightness(2.2);
-        text-shadow: 0 0 20px rgba(255, 27, 168, 0.95),
-                     0 0 40px rgba(255, 91, 188, 0.6),
-                     0 0 60px rgba(200, 255, 0, 0.3);
-      }
-      52% {
-        opacity: 0.45;
-        transform: scale(0.96);
-      }
-      71% {
-        opacity: 1;
-        transform: scale(1.1);
-        filter: brightness(1.7);
-        text-shadow: 0 0 16px rgba(255, 27, 168, 0.8), 0 0 32px rgba(255, 91, 188, 0.45);
-      }
-      72% {
-        opacity: 0.6;
-      }
-    }
-    .plugin-step .step-name {
-      font-family: var(--display);
-      font-size: 22px;
-      text-transform: uppercase;
-      color: var(--lila);
-      text-shadow: 0 0 6px rgba(200, 160, 255, 0.4);
-      letter-spacing: 0.02em;
-    }
-    .plugin-step .step-sub {
-      font-family: var(--terminal);
-      font-size: 16px;
-      color: var(--text-dim);
-      margin-top: 4px;
-      letter-spacing: 0.06em;
-    }
-    .plugin-step .step-examples {
-      font-family: var(--body);
-      font-size: 13px;
-      color: var(--text);
-      margin-top: 12px;
-      padding-top: 12px;
-      border-top: 1px dashed rgba(255, 255, 255, 0.1);
-    }
-    .plugin-step.end {
-      border-color: var(--kronn);
-      box-shadow: 0 0 14px rgba(200, 255, 0, 0.18);
-    }
-    .plugin-step.end .step-name {
-      color: var(--kronn);
-      text-shadow: 0 0 8px rgba(200, 255, 0, 0.5), 0 0 18px rgba(200, 255, 0, 0.25);
-    }
-    .plugin-step.end .step-sub {
-      color: var(--kronn);
-      opacity: 0.8;
-    }
-    .plugin-arrow {
-      font-family: var(--terminal);
-      font-size: 44px;
-      color: var(--kronn);
-      text-shadow: 0 0 10px rgba(200, 255, 0, 0.55);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .plugin-flow-note {
-      font-family: var(--body);
-      font-size: 14.5px;
-      line-height: 1.55;
-      color: var(--text);
-      max-width: 760px;
-      margin: 0 auto;
-      text-align: center;
-    }
-    .plugin-flow-note strong { color: var(--lila); font-weight: 600; }
-    .plugin-flow-note em {
-      color: var(--kronn);
-      font-style: normal;
-      font-weight: 500;
-      text-shadow: 0 0 4px rgba(200, 255, 0, 0.3);
-    }
-    @media (max-width: 900px) {
-      .plugin-flow-row { grid-template-columns: 1fr; gap: 10px; }
-      .plugin-arrow { transform: rotate(90deg); padding: 6px 0; font-size: 30px; }
-    }
-
-    /* COMPOUND FLOW */
-    .compound-grid {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 14px;
-      margin-top: 24px;
-      border-top: 2px solid var(--kronn);
-      padding-top: 36px;
-      position: relative;
-    }
-    .compound-item {
-      position: relative;
-      padding: 26px 16px 22px;
-      background: var(--bg-card);
-      border: 1.5px solid var(--lila);
-      text-align: center;
-    }
-    .compound-item + .compound-item::before {
-      content: '→';
-      position: absolute;
-      left: -14px;
-      top: 50%;
-      transform: translateY(-50%);
-      color: var(--kronn);
-      font-family: var(--terminal);
-      font-size: 22px;
-      text-shadow: 0 0 8px rgba(200, 255, 0, 0.55);
-      z-index: 2;
-      background: var(--bg);
-      padding: 0 3px;
-      line-height: 1;
-    }
-    .compound-num {
-      font-family: var(--pixel);
-      font-size: 11px;
-      color: var(--kronn);
-      letter-spacing: 0.18em;
-      margin-bottom: 14px;
-      text-shadow: 0 0 6px rgba(200, 255, 0, 0.45);
-    }
-    .compound-title {
-      font-family: var(--display);
-      font-size: 17px;
-      text-transform: uppercase;
-      margin-bottom: 10px;
-      color: var(--lila);
-      letter-spacing: 0.02em;
-    }
-    .compound-body {
-      font-family: var(--body);
-      font-size: 12.5px;
-      line-height: 1.5;
-      color: var(--text);
-    }
-
-    /* Quickstart stages */
-    .quickstart-stages {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 18px;
-      margin-top: 24px;
-    }
-    .qs-stage {
-      background: var(--bg-card);
-      border: 1.5px solid var(--lila);
-      padding: 32px 28px 26px;
-      position: relative;
-    }
-    .qs-num {
-      font-family: var(--pixel);
-      font-size: 10px;
-      letter-spacing: 0.22em;
-      color: var(--kronn);
-      margin-bottom: 14px;
-      text-shadow: 0 0 6px rgba(200, 255, 0, 0.4);
-    }
-    .qs-title {
-      font-family: var(--display);
-      font-size: 26px;
-      text-transform: uppercase;
-      color: var(--lila);
-      margin-bottom: 14px;
-      letter-spacing: 0.02em;
-      text-shadow: 0 0 6px rgba(200, 160, 255, 0.4);
-    }
-    .qs-body {
-      font-family: var(--body);
-      font-size: 14.5px;
-      line-height: 1.55;
-      color: var(--text);
-      margin-bottom: 14px;
-    }
-    .qs-body strong { color: var(--magenta); font-weight: 600; }
-    .qs-note {
-      font-family: var(--terminal);
-      font-size: 16px;
-      color: var(--text-dim);
-      margin-top: 4px;
-      padding-top: 12px;
-      border-top: 1px dashed rgba(255, 255, 255, 0.08);
-      line-height: 1.4;
-    }
-    .qs-stage .btn { margin-top: 4px; padding: 12px 20px; font-size: 10px; }
-    .qs-btns { display: flex; gap: 10px; flex-wrap: wrap; }
-    @media (max-width: 760px) {
-      .quickstart-stages { grid-template-columns: 1fr; }
-    }
-
-    /* Concepts glossary */
-    .concepts-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 16px;
-      margin-top: 24px;
-    }
-    .concept-card {
-      background: var(--bg-card);
-      border: 1.5px solid var(--lila);
-      padding: 28px 24px 22px;
-      position: relative;
-    }
-    .concept-card::before {
-      content: 'DEFINITION';
-      position: absolute;
-      top: -10px;
-      left: 18px;
-      background: var(--bg);
-      padding: 0 10px;
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.22em;
-      color: var(--text-dim);
-    }
-    .concept-term {
-      font-family: var(--display);
-      font-size: 22px;
-      text-transform: uppercase;
-      color: var(--magenta-bright);
-      margin-bottom: 14px;
-      letter-spacing: 0.02em;
-      text-shadow: 0 0 6px rgba(255, 91, 188, 0.4);
-    }
-    .concept-def {
-      font-family: var(--body);
-      font-size: 14px;
-      line-height: 1.6;
-      color: var(--text);
-    }
-    .concept-def strong { color: var(--lila); font-weight: 600; }
-    .concept-def em { color: var(--magenta); font-style: italic; font-weight: 500; }
-    @media (max-width: 760px) {
-      .concepts-grid { grid-template-columns: 1fr; }
-    }
-
-    /* Security panels */
-    .security-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 18px;
-      margin-top: 24px;
-    }
-    .sec-panel {
-      background: var(--bg-card);
-      border: 1.5px solid var(--lila);
-      padding: 30px 26px 22px;
-      position: relative;
-    }
-    .sec-panel.warn {
-      border-color: var(--magenta);
-      border-style: dashed;
-    }
-    .sec-panel::before {
-      content: 'SCOPE';
-      position: absolute;
-      top: -10px;
-      left: 18px;
-      background: var(--bg);
-      padding: 0 10px;
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.22em;
-      color: var(--lila);
-    }
-    .sec-panel.warn::before {
-      content: 'HONESTY';
-      color: var(--magenta);
-    }
-    .sec-title {
-      font-family: var(--display);
-      font-size: 22px;
-      text-transform: uppercase;
-      color: var(--lila);
-      margin-bottom: 16px;
-      letter-spacing: 0.02em;
-      text-shadow: 0 0 6px rgba(200, 160, 255, 0.4);
-    }
-    .sec-panel.warn .sec-title {
-      color: var(--magenta-bright);
-      text-shadow: 0 0 6px rgba(255, 91, 188, 0.4);
-    }
-    .sec-list { list-style: none; }
-    .sec-list li {
-      padding: 11px 0;
-      border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
-      font-family: var(--body);
-      font-size: 14px;
-      line-height: 1.5;
-      display: flex;
-      gap: 12px;
-      align-items: baseline;
-      color: var(--text);
-    }
-    .sec-list li:last-child { border-bottom: 0; }
-    .sec-list li::before {
-      font-family: var(--terminal);
-      font-size: 16px;
-      flex-shrink: 0;
-      line-height: 1;
-    }
-    .sec-list.good li::before {
-      content: '✓';
-      color: var(--kronn);
-      text-shadow: 0 0 4px rgba(200, 255, 0, 0.4);
-    }
-    .sec-list.warn li::before {
-      content: '⚠';
-      color: var(--magenta);
-      text-shadow: 0 0 4px rgba(255, 27, 168, 0.4);
-    }
-
-    @media (max-width: 760px) {
-      .security-grid { grid-template-columns: 1fr; }
-    }
-
-    /* ANTI */
-    .anti-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 16px;
-      margin-top: 24px;
-    }
-    .anti-card {
-      border: 2px solid var(--magenta-dim);
-      padding: 24px 22px;
-      background: var(--bg-card);
-      position: relative;
-    }
-    .anti-card::before {
-      content: 'NOT INCLUDED';
-      position: absolute;
-      top: -10px;
-      left: 14px;
-      background: var(--bg);
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.22em;
-      color: var(--silver);
-      padding: 0 8px;
-    }
-    .anti-card .ttl {
-      font-family: var(--display);
-      font-size: 22px;
-      color: var(--magenta-bright);
-      text-transform: uppercase;
-      margin-bottom: 8px;
-      letter-spacing: 0.02em;
-      text-shadow: 0 0 6px rgba(255, 27, 168, 0.4);
-    }
-    .anti-card .ttl .x { color: var(--text-dim); margin-right: 4px; }
-    .anti-card .body { font-size: 14px; line-height: 1.5; color: var(--text); }
-
-    /* Footer */
-    footer {
-      padding: 50px 0 70px;
-      text-align: center;
-      font-family: var(--terminal);
-      font-size: 18px;
-      color: var(--text-dim);
-      border-top: 1px solid rgba(200, 160, 255, 0.2);
-      letter-spacing: 0.08em;
-    }
-    footer .game-over {
-      font-family: var(--display);
-      font-size: clamp(36px, 6vw, 64px);
-      color: var(--magenta);
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      margin-bottom: 16px;
-      text-shadow: 0 0 12px rgba(255, 27, 168, 0.55), 0 0 28px rgba(255, 27, 168, 0.25);
-    }
-    footer a {
-      color: var(--lila);
-      text-decoration: none;
-      border-bottom: 1px solid var(--lila);
-    }
-    footer a:hover { color: var(--magenta); border-color: var(--magenta); }
-    footer .credits {
-      font-family: var(--pixel);
-      font-size: 9px;
-      letter-spacing: 0.18em;
-      color: var(--electric);
-      text-transform: uppercase;
-      margin-top: 24px;
-      display: block;
-    }
-
-    /* A11Y · focus-visible */
-    .btn:focus-visible,
-    a:focus-visible {
-      outline: 2px solid var(--kronn);
-      outline-offset: 3px;
-    }
-
-    /* A11Y · honor motion preferences */
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-        scroll-behavior: auto !important;
-      }
-      .insert-coin, .baseline::after { animation: none !important; }
-    }
-
-    @media (max-width: 980px) {
-      .container { padding: 0 22px; }
-      header { flex-direction: column; align-items: flex-start; gap: 12px; }
-      .leaves { grid-template-columns: repeat(2, 1fr); }
-      .compare-grid { grid-template-columns: 1fr; }
-      .compound-grid { grid-template-columns: 1fr 1fr; }
-      .compound-item + .compound-item::before { display: none; }
-      .anti-grid { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 560px) {
-      .compound-grid { grid-template-columns: 1fr; }
-    }
-
-    /* 0.8.6 phase 4 — Mobile defense pack (≤ 768px). See index.html for
-       the full rationale ; cloned verbatim across locales since the
-       3 pages share the same DOM + grid class set. */
-    @media (max-width: 768px) {
-      .container { padding: 0 16px; }
-      .family-grid,
-      .leaves,
-      .compare-grid,
-      .compound-grid,
-      .quickstart-stages,
-      .concepts-grid,
-      .security-grid,
-      .anti-grid,
-      .inventory-grid,
-      .plugin-flow-row {
-        grid-template-columns: 1fr !important;
-        gap: 12px;
-      }
-      .compound-item,
-      .qs-stage,
-      .concept-def,
-      .sec-panel,
-      .anti-card,
-      .compare-panel,
-      .decomp-wrap,
-      .leaf {
-        min-width: 0;
-        max-width: 100%;
-        box-sizing: border-box;
-      }
-      .compare-panel ul { padding-left: 0; }
-      .plugin-arrow { display: none; }
-      .compound-item + .compound-item::before { display: none; }
-      .slogan { font-size: 38px; }
-      .qs-title { font-size: 22px; }
-      .compound-title { font-size: 15px; }
-      html, body { overflow-x: hidden; max-width: 100%; }
-    }
-  </style>
+  <meta name="description" content="Run multiple AI agents on your computer with Kronn. Automate repeatable steps and compare results on the same inputs.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Your multi-agent software factory · Kronn">
+  <meta property="og:description" content="Run multiple AI agents on your computer with Kronn. Automate repeatable steps and compare results on the same inputs.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/en.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/index-en.jpg">
+  <meta property="og:image:alt" content="Kronn · Three AI agents given the same prompt">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Your multi-agent software factory · Kronn">
+  <meta name="twitter:description" content="Run multiple AI agents on your computer with Kronn. Automate repeatable steps and compare results on the same inputs.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/index-en.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Three AI agents given the same prompt">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/en.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <script defer src="accueil.js"></script>
 </head>
-<body>
-
-<div class="container">
-
-  <header>
-    <span class="left">1UP · KRONN</span>
-    <span class="center"><svg class="brand-mark" viewBox="38 48 436 436" aria-hidden="true" focusable="false">
-        <defs>
-          <linearGradient id="hdr-frame" gradientUnits="userSpaceOnUse" x1="441" y1="60" x2="84" y2="470">
-            <stop offset="0" stop-color="#2ad6f0"/><stop offset="0.45" stop-color="#7b6cf5"/><stop offset="1" stop-color="#cc4df2"/>
-          </linearGradient>
-          <linearGradient id="hdr-top" x1="0.2" y1="0" x2="0.8" y2="1">
-            <stop offset="0" stop-color="#7ceef2"/><stop offset="1" stop-color="#22c4e2"/>
-          </linearGradient>
-          <linearGradient id="hdr-hub" x1="0.2" y1="0" x2="0.8" y2="1">
-            <stop offset="0" stop-color="#c9aef2"/><stop offset="1" stop-color="#4a86e8"/>
-          </linearGradient>
-          <linearGradient id="hdr-peer" x1="0.2" y1="0" x2="0.8" y2="1">
-            <stop offset="0" stop-color="#f4cbee"/><stop offset="1" stop-color="#9b6ef0"/>
-          </linearGradient>
-        </defs>
-        <path d="M256 60 L429 152 V380 L256 470 L84 380 V152 Z" fill="none" stroke="url(#hdr-frame)" stroke-width="25" stroke-linejoin="round"/>
-        <g fill="none" stroke="url(#hdr-frame)" stroke-width="12" stroke-linecap="round">
-          <path d="M148.4 257.6 A 108 108 0 0 1 210.4 169.1"/>
-          <path d="M301.6 169.1 A 108 108 0 0 1 363.6 257.6"/>
-          <path d="M318 355.5 A 108 108 0 0 1 194 355.5"/>
-        </g>
-        <g fill="none" stroke="url(#hdr-frame)" stroke-width="9" stroke-linecap="round">
-          <path d="M256 273 V165"/><path d="M256 273 L157 316"/><path d="M256 273 L356 316"/>
-        </g>
-        <circle cx="256" cy="165" r="33" fill="url(#hdr-top)"/>
-        <circle cx="157" cy="316" r="29" fill="url(#hdr-peer)"/>
-        <circle cx="356" cy="316" r="29" fill="url(#hdr-peer)"/>
-        <circle cx="256" cy="273" r="50" fill="url(#hdr-hub)"/>
-      </svg>KRONN</span>
-    <span class="right lang-switcher"><a href="index.html">FR</a> · <a class="lang-active" href="en.html">EN</a> · <a href="es.html">ES</a></span>
-  </header>
-
-  <main>
-
-  <!-- HERO -->
-  <section class="hero">
-    <div class="insert-coin">▶ INSERT 0 TOKENS TO START ◀</div>
-    <h1 class="slogan">
-      <span class="pk">MANY AGENTS.</span><br>
-      <span class="li">ZERO CHAOS.</span>
-    </h1>
-    <div class="baseline">many agents · zero chaos</div>
-    <p class="sub-pitch">
-      You juggle <strong>multiple AI CLIs</strong> (Claude Code, Codex, Gemini, Ollama) across <strong>multiple projects</strong>. Kronn brings <em>shared memory</em>, <em>orchestration</em>, and <em>continuity</em>. Local-first. <strong>0 tokens on mechanical steps.</strong>
-    </p>
-    <div class="ctas">
-      <a class="btn btn-pink" href="#level-1">▼ How to play</a>
-      <a class="btn btn-electric" href="https://github.com/DocRoms/Kronn" target="_blank" rel="noopener">↓ Install</a>
-    </div>
-    <div class="ea-disclaimer">v0.15.4 · <span class="ea-tag">early access</span> · API and step types may still change before v1.0</div>
-    <div class="release-note" aria-label="What's new in Kronn 0.15.4">
-      <strong>0.15.4</strong>
-      <span>One ticket across repositories, one pull request each · CLI, HTTP and local agents working together · commands and errors under each reply · token usage and available costs by agent</span>
-      <a href="https://github.com/DocRoms/Kronn/blob/main/CHANGELOG.md#0154---2026-12-20" target="_blank" rel="noopener">Release notes →</a>
-    </div>
-  </section>
-
-  <!-- LEVEL 1 · THE BRIDGE -->
-  <section class="section" id="level-1">
-    <a class="level-tag" href="#level-1">LEVEL 1 · THE BRIDGE</a>
-    <h2 class="section-title">One shared <span class="pk">brain</span>.<br>All your agents <span class="li">plugged into it</span>.</h2>
-    <p class="section-intro">
-      Six AI agents that ignore each other. Three diverging MCP configs. Fourteen copy-pasted prompts. <strong>We've all accepted this as normal.</strong> Kronn gives you one shared brain — local, plugged into everything.
-    </p>
-
-    <div class="schema" role="img"
-         aria-label="Kronn system map: Kronn launches its agents by command, agents call Kronn back via MCP. All communication between agents goes through Kronn.">
-      <span class="schema-label">· SYSTEM MAP ·</span>
-
-      <div class="family-grid">
-        <div class="family-card">
-          <div class="family-name">CLI</div>
-          <div class="family-examples">Codex · Claude Code · OpenCode · …</div>
-        </div>
-        <div class="family-card">
-          <div class="family-name">Local</div>
-          <div class="family-examples">Ollama</div>
-        </div>
-        <div class="family-card">
-          <div class="family-name">HTTP</div>
-          <div class="family-examples">LiteLLM · OpenRouter · NVIDIA · …</div>
+<body data-page="index">
+  <a class="skip" href="#contenu">Skip to content</a>
+  <header></header>
+  <main id="contenu">
+    <section class="wrap opening">
+      <div class="pitch">
+        <div class="eyebrow overline"><i data-icon="git"></i> Open source and self-hosted</div>
+        <h1>Your software factory<br><em>on your computer</em></h1>
+        <p class="lead">Run multiple AI agents with Kronn. Build workflows yourself or ask your agents to help.</p>
+        <div class="workflow-default">
+          <strong><i data-icon="branch"></i> Deterministic automation</strong>
+          <p>Kronn follows your rules. You decide when to use AI. <button type="button" data-gallery="decider" data-start="0" aria-haspopup="dialog">See an example <i data-icon="expand"></i></button></p>
         </div>
       </div>
-
-      <!-- Boucle asymétrique : Kronn descend en COMMANDE (spawn process),
-           l'agent remonte en MCP. Deux mécanismes distincts, pas une flèche. -->
-      <div class="schema-loop" aria-hidden="true">
-        <div class="loop-edge loop-cmd">
-          <span class="loop-glyph">▲</span>
-          <span class="loop-tag"><span class="sk-pk">COMMAND</span> · one UI orchestrates all your agents, no more opening 20 terminals.</span>
+      <section class="specimen" aria-roledescription="carousel" aria-label="Kronn in action">
+        <svg width="0" height="0" aria-hidden="true" class="wiring">
+          <defs>
+            <path id="fork" d="M270 0V47M270 48C217 48 124 41 96 114M270 48V114M270 48C323 48 416 41 444 114"/>
+            <path id="wire" d="M270 0V114"/>
+          </defs>
+        </svg>
+        <button type="button" class="rotation" aria-label="Pause the carousel">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path class="pause-icon" d="M3 2h3.5v12H3zm6.5 0H13v12H9.5z"/>
+            <path class="play-icon" d="M4 1.5v13L14 8z"/>
+          </svg>
+        </button>
+        <div class="scene-nav" role="group" aria-label="Choose an example">
+          <span class="time-track" aria-hidden="true"><span></span></span>
+          <button aria-label="Previous example" data-move="-1"><i data-icon="arrow"></i></button>
+          <button aria-controls="scene-jeux" aria-pressed="true">Agents</button>
+          <button aria-controls="scene-workflow" aria-pressed="false">Workflows</button>
+          <button aria-controls="scene-relais" aria-pressed="false">Fallbacks</button>
+          <button aria-controls="scene-prompt" aria-pressed="false">Prompts</button>
+          <button aria-controls="scene-local" aria-pressed="false">Local</button>
+          <button aria-label="Next example" data-move="1"><i data-icon="arrow"></i></button>
         </div>
-        <div class="loop-edge loop-mcp">
-          <span class="loop-glyph">▼</span>
-          <span class="loop-tag"><span class="sk-pk">MCP</span> · an agent drives Kronn (workflow, room, planning, API and Pages) without opening the UI.</span>
+        <figure id="scene-jeux" class="scene" aria-labelledby="title-jeux">
+          <div class="exhibit">
+            <h2 id="title-jeux">One prompt, multiple agents in parallel</h2>
+            <div class="request"><i data-icon="terminal"></i>Build a photorealistic racing game in the Alps.</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" fill="none">
+                <use href="#fork"/>
+                <use href="#fork" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <button type="button" class="results-preview" data-gallery="col" aria-haspopup="dialog" aria-description="Enlarge the screenshots of the three games">
+              <span class="result claude"><b>Claude Code</b><span><img src="media/col/opus4-course.webp" alt="The race built by Opus" width="710" height="920"></span><small>Opus 5.6</small></span>
+              <span class="result codex"><b>Codex</b><span><img src="media/col/astra4-course.webp" alt="The route drawn by Astra" width="710" height="920"></span><small>Astra 6.3</small></span>
+              <span class="result qwen"><b>Ollama</b><span><img src="media/col/qwen4-course.webp" alt="The race created by Qwen 4 locally" width="710" height="920"></span><small>Qwen 4</small></span>
+              <i data-icon="expand"></i>
+            </button>
+          </div>
+          <figcaption>
+            <strong class="benefit"><span>Find the right model for your task.</span></strong>
+            <p>Through Kronn, Opus and Astra asked ComfyUI to generate textures with a local image model. Qwen 4 ran locally in Ollama and drew the scenery in code.</p>
+            <div class="evidence">
+              <a class="play-link" href="media/col/en.html">View all 3 versions</a>
+              <button type="button" class="rule-link" data-gallery="col" aria-haspopup="dialog">Screenshots</button>
+            </div>
+          </figcaption>
+        </figure>
+        <figure id="scene-workflow" class="scene" aria-labelledby="title-workflow" inert>
+          <div class="exhibit">
+            <h2 id="title-workflow">Let an agent build your workflow</h2>
+            <div class="request"><i data-icon="terminal"></i>Automate my code reviews.</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" preserveAspectRatio="none" fill="none">
+                <path id="to-flow" d="M270 0V47C270 96 111 43 111 114"/>
+                <use href="#to-flow" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <div class="workflow-demo" data-path="code">
+              <div class="route-choice" role="group" aria-label="Simulate a change">
+                <button type="button" data-path="code" aria-pressed="true">Code changes</button>
+                <button type="button" data-path="docs" aria-pressed="false">Docs only</button>
+              </div>
+              <button type="button" class="scene-preview pipeline" data-gallery="decider" aria-haspopup="dialog" aria-describedby="workflow-summary">
+                <svg class="connections" viewBox="0 0 540 314" fill="none" aria-hidden="true">
+                  <path id="route" d="M111 40H435V200" pathLength="100"/>
+                  <use href="#route" class="progress"/>
+                  <path class="tips" d="M192 35l5 5-5 5M354 35l5 5-5 5M430 151l5 5 5-5"/>
+                  <g class="code-route">
+                    <path id="review-run" d="M435 200H111" pathLength="100"/>
+                    <use href="#review-run" class="progress"/>
+                    <path class="tips" d="M353 195l-5 5 5 5M191 195l-5 5 5 5"/>
+                    <g class="retry">
+                      <path id="back-to-files" d="M48 200H32Q13 200 13 181V59Q13 40 32 40H40" pathLength="100"/>
+                      <use href="#back-to-files" class="pulse"/>
+                      <path d="M33 33l8 7-8 7"/>
+                    </g>
+                  </g>
+                  <g class="docs-route">
+                    <path id="skip-review" d="M435 200H130" pathLength="100"/>
+                    <use href="#skip-review" class="progress"/>
+                    <path d="M277 194l-6 6 6 6"/>
+                  </g>
+                </svg>
+                <span class="nodes">
+                  <span><small><i data-icon="plug"></i>GitHub API</small><b>Read changes</b></span>
+                  <span><small><i data-icon="terminal"></i>Bash script</small><b>Count lines</b></span>
+                  <span><small><i data-icon="branch"></i>Local AI</small><b>Sort files</b></span>
+                </span>
+                <span class="code-route">
+                  <span class="retry-label"><b>Quota reached</b>Up to 3 retries</span>
+                  <span class="nodes outcomes">
+                    <span><small><i data-icon="code"></i>AI agent</small><b>Review code</b></span>
+                    <span><small><i data-icon="person"></i>You</small><b>Approve review</b></span>
+                    <span><small><i data-icon="git"></i>GitHub API</small><b>Post review</b></span>
+                  </span>
+                </span>
+                <span class="docs-route">
+                  <span class="skip-label"><i data-icon="check"></i>Skip review</span>
+                  <span class="nodes outcomes">
+                    <span><small><i data-icon="git"></i>GitHub API</small><b>Add label</b></span>
+                    <span><small><i data-icon="chat"></i>Webhook</small><b>Notify team</b></span>
+                  </span>
+                </span>
+                <span class="workflow-count"><img src="media/etapes.png" width="966" height="932" alt="Open the 11 steps in Kronn, 2 with AI and 9 deterministic."></span>
+                <i data-icon="expand"></i>
+              </button>
+            </div>
+          </div>
+          <figcaption>
+            <strong class="benefit">
+              <span data-path="code">9 of 11 steps run without AI</span>
+              <span data-path="docs" aria-hidden="true">Only file sorting uses AI.</span>
+            </strong>
+            <p id="workflow-summary" aria-live="polite" aria-atomic="true">
+              <span data-path="code">The review lands on the pull request on GitHub. If the quota blocks the post, Kronn re-runs the review on the latest version of the code.</span>
+              <span data-path="docs" aria-hidden="true">Kronn skips the review, adds a label on GitHub, and notifies the team.</span>
+            </p>
+            <div class="evidence">
+              <button type="button" data-gallery="decider" aria-haspopup="dialog"><i data-icon="branch"></i> See all 11 steps</button>
+              <button type="button" class="rule-link" data-gallery="decider" data-start="3" aria-haspopup="dialog">See the loop</button>
+            </div>
+          </figcaption>
+        </figure>
+        <figure id="scene-relais" class="scene" aria-labelledby="title-relais" inert>
+          <div class="exhibit">
+            <h2 id="title-relais">Set up multiple fallback agents</h2>
+            <div class="request"><i data-icon="terminal"></i>Summarize the changes in this release.</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" fill="none">
+                <use href="#wire"/><use href="#wire" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <button type="button" class="scene-preview relay" data-gallery="quota" data-start="1" aria-haspopup="dialog" aria-description="Expand the two fallbacks configured in Kronn">
+              <span class="handover">
+                <span><b>Haiku</b><span>Quota reached</span></span>
+                <i data-icon="arrow"></i>
+                <span><b>Kimi</b><span>Unavailable</span></span>
+                <i data-icon="arrow"></i>
+                <span><b>Qwen 4</b><span>Ollama · local</span></span>
+              </span>
+              <span class="relay-detail"><img src="media/relais.png" alt="In Eco mode, Kronn tries Kimi via OpenCode, then Qwen 4 via Ollama." width="416" height="143"></span>
+              <i data-icon="expand"></i>
+            </button>
+          </div>
+          <figcaption>
+            <strong class="benefit"><span>Your workflows keep running even if an agent hits its quota.</span></strong>
+            <p>If Haiku hits its quota, Kronn switches to Kimi. If Kimi is unavailable, Qwen 4 takes over locally via Ollama.</p>
+            <div class="evidence">
+              <button type="button" data-gallery="quota" data-start="1" aria-haspopup="dialog"><i data-icon="expand"></i> View fallbacks</button>
+              <a href="reprise.en.html#relais">Set up fallback</a>
+            </div>
+          </figcaption>
+        </figure>
+        <figure id="scene-prompt" class="scene" aria-labelledby="title-prompt" inert>
+          <div class="exhibit">
+            <h2 id="title-prompt">One Quick Prompt, ten models</h2>
+            <div class="request"><i data-icon="terminal"></i>Translate this text into English.</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" fill="none">
+                <g id="spread"><path d="M270 48 Q58 42 58 114"/><path d="M270 48 Q105 42 105 114"/><path d="M270 48 Q152 42 152 114"/><path d="M270 48 Q199 42 199 114"/><path d="M270 48 Q246 42 246 114"/><path d="M270 48 Q293 42 293 114"/><path d="M270 48 Q340 42 340 114"/><path d="M270 48 Q387 42 387 114"/><path d="M270 48 Q434 42 434 114"/><path d="M270 48 Q481 42 481 114"/><path d="M270 0V47"/></g>
+                <use href="#spread" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <button type="button" class="scene-preview panel-ten" data-gallery="prompts" data-start="3" aria-haspopup="dialog" aria-label="Expand the selection of ten demo models">
+              <span class="targets" aria-hidden="true"><b style="--n:0">1</b><b style="--n:1">2</b><b style="--n:2">3</b><b style="--n:3">4</b><b style="--n:4">5</b><b style="--n:5">6</b><b style="--n:6">7</b><b style="--n:7">8</b><b style="--n:8">9</b><b style="--n:9">10</b></span>
+              <span class="scorecard">
+                <span><img src="media/tenZoom.png" alt="For the English translation, the Compare button shows ten models selected." width="490" height="1000"></span>
+              </span>
+              <i data-icon="expand"></i>
+            </button>
+          </div>
+          <figcaption>
+            <strong class="benefit"><span>Compare model responses side by side, using whichever models you choose.</span></strong>
+            <p>All ten models translate the same text. An agent can rank the translations by your criteria.</p>
+            <div class="evidence">
+              <button type="button" data-gallery="prompts" data-start="5" aria-haspopup="dialog"><i data-icon="chart"></i> View a ranking</button>
+              <button type="button" data-film="comparaison" aria-haspopup="dialog"><span aria-hidden="true">▶</span> 3-model demo · 24 s</button>
+            </div>
+          </figcaption>
+        </figure>
+        <figure id="scene-local" class="scene" aria-labelledby="title-local" inert>
+          <div class="exhibit">
+            <h2 id="title-local">A fully local video studio</h2>
+            <div class="request"><i data-icon="terminal"></i>Create an image, then animate it.</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" fill="none">
+                <use href="#wire"/><use href="#wire" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <button type="button" class="scene-preview studio" data-gallery="transmission" aria-haspopup="dialog" aria-label="Open ComfyUI settings in Kronn">
+              <span class="decide"><b>Clef Flash 9B</b>Decision</span>
+              <span class="optional"><b>Qwen 4</b>Ollama · if needed</span>
+              <svg viewBox="0 0 500 270" aria-hidden="true" fill="none">
+                <path d="M250 0V18H132V124Q132 146 160 146H250V178"/>
+                <path stroke-dasharray="6 6" d="M211 72H378V125Q378 146 354 146H250"/>
+              </svg>
+              <span class="render">
+                <span><img src="media/lion.jpg" alt="Sample visual, a lion" width="1280" height="800"></span>
+                <span><b>ComfyUI</b>Image and video</span>
+                <span><img src="media/dragon.jpg" alt="Sample dragon transformation" width="1280" height="800"></span>
+              </span>
+              <i data-icon="expand"></i>
+            </button>
+          </div>
+          <figcaption>
+            <strong class="benefit"><span>Create videos without Wi‑Fi and without paying for tokens.</span></strong>
+            <p>Once the models are installed, the local Clef model can call Qwen 4 via Ollama. ComfyUI creates the image and animates it.</p>
+            <div class="evidence">
+              <button type="button" data-gallery="transmission" aria-haspopup="dialog"><i data-icon="expand"></i> View ComfyUI</button>
+              <a href="connexions.en.html#media">View the steps</a>
+            </div>
+          </figcaption>
+        </figure>
+      </section>
+      <div id="installation"></div>
+    </section>
+    <section class="wrap block showcase" id="demos" aria-labelledby="video-title">
+      <div class="films duo media-first" data-films="veille">
+        <div class="section-copy">
+          <div class="eyebrow" id="video-title">Kronn in action</div>
+          <h2 id="featured-title">Create a bot from a conversation</h2>
+          <p class="film-intro"></p>
+          <a class="text" href="media/brief.en.html" target="_blank" rel="noopener">Explore the dashboard <i data-icon="external"></i></a>
         </div>
       </div>
-
-      <div class="center-blob">
-        <div class="name">KRONN <span class="ac">◆</span></div>
-        <div class="sub">shared brain · local-first</div>
-      </div>
-
-      <div class="arrow-down" aria-hidden="true">▼</div>
-      <p class="schema-caption">The shared brain is everything below — drive it by hand in the web or desktop UI, or let your agents drive it directly.</p>
-
-      <div class="leaves">
-        <div class="leaf">
-          <div class="title">AutoPilot end-to-end</div>
-          <p class="body"><strong>The most advanced flow.</strong> The audit → tickets → PR pipeline: a <strong>preset</strong> pre-wires the bulk (auto-detected tracker, owner/repo), you finish the wiring (plugins, prompts, notify), and it runs on a <strong>cron</strong> or on a <strong>GitHub issue</strong>, with 2 human checkpoints.</p>
+      <h3 class="more-films" id="other-films">Other demos</h3>
+      <div class="shorts" role="group" aria-labelledby="other-films" data-films="presse agent tableau recherche comparaison medias"></div>
+    </section>
+    <section id="daily" aria-labelledby="daily-title">
+      <div class="wrap block showcase duo">
+        <div class="section-copy">
+          <div class="eyebrow">Shadow runs</div>
+          <h2 id="daily-title">Test your agents, prompts, and skills in real conditions</h2>
+          <p>For the same step in your workflow, Kronn can run multiple AI agents in parallel on the same input data. By default, only the main agent's response is passed to the next steps.</p>
+          <p>Try a different model, a new prompt, or a new version of a skill. To pick the variant that works best for you, compare results across multiple runs or let an agent handle the analysis.</p>
+          <a class="text" href="suivi.en.html#analyse">Compare quality, duration, and tokens consumed <i data-icon="arrow"></i></a>
         </div>
-        <div class="leaf">
-          <div class="title">Repo AI audit</div>
-          <p class="body">All the docs (architecture, tech debt, conventions, glossary) in a <span class="sk-pk">token-optimized</span> format, human-readable and AI-optimized (<code>docs/AGENTS.md</code> defines its structure). Drift detection, specialized audits (Security, Docker, RGAA…) and health score.</p>
-        </div>
-        <div class="leaf">
-          <div class="title">Living memory &amp; planning</div>
-          <p class="body">Persistent discussions resumed by any CLI, plus <strong>prioritized tasks shared</strong> across the global backlog, projects and discussion plans. Humans and agents update the same source of truth.</p>
-        </div>
-        <div class="leaf">
-          <div class="title">Measured Quick Prompts</div>
-          <p class="body">Reusable, versioned prompts (tokens · duration · cost), with an AI <span class="sk-li">✨ Improver</span>. Compare them across N CLIs, then reuse them <strong>in a workflow or in batch</strong>.</p>
-        </div>
-        <div class="leaf">
-          <div class="title">De-agentified Workflows</div>
-          <p class="body"><strong>De-agentifying</strong> means swapping mechanical steps for deterministic ones (<code>Exec</code> · <code>Gate</code> · <code>Notify</code> · <code>ApiCall</code>…) at <span class="sk-pk">0 tokens</span>. <strong>15 step types</strong>, including data collection, transformation, Page publishing and <code>SubWorkflow</code>; the agent only steps in when it's truly needed.</p>
-        </div>
-        <div class="leaf">
-          <div class="title">MCP &amp; API plugins</div>
-          <p class="body"><strong>55+ ready plugins</strong>, or <strong>any REST API</strong> via Custom API (an AI assistant builds it from a <code>curl</code> or a doc). The agent calls it <strong>without seeing the keys</strong>, or via a <strong>Quick API</strong> (a saved, replayable API call).</p>
-        </div>
-        <div class="leaf">
-          <div class="title">Isolated execution</div>
-          <p class="body">A workflow can fan out <strong>N agent discussions in parallel</strong>, each in its own dedicated <strong>git worktree</strong>: code modified simultaneously, your working tree intact, zero collision.</p>
-        </div>
-        <div class="leaf">
-          <div class="title">Security &amp; local-first</div>
-          <p class="body">Encrypted vault (AES-256-GCM), the agent <strong>never</strong> sees the credentials. SSRF guards, allowlisted <code>Exec</code>. With <strong>Ollama</strong>: <span class="sk-pk">$0 tokens</span>, your code stays with you.</p>
+        <div class="shadow-demo">
+          <div class="views" role="group" aria-label="Compare versions">
+            <button type="button" aria-pressed="true" aria-controls="real-shot">In Kronn</button>
+            <button type="button" aria-pressed="false" aria-controls="trial">Simulate a review</button>
+          </div>
+          <figure id="real-shot" data-shot="flux"></figure>
+          <div class="window" id="trial" hidden>
+            <div class="bar"><span><i data-icon="branch"></i> Open ticket filter</span><small>Simulation</small></div>
+            <div id="versions" aria-live="polite"></div>
+            <div class="footline"><a href="suivi.en.html#variantes">Set up a shadow run <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Restart the comparison"><i data-icon="refresh"></i></button></div>
+          </div>
         </div>
       </div>
-    </div>
-  </section>
-
-  <!-- WARP ZONE · ANY ENGINE -->
-  <section class="section" id="any-engine">
-    <a class="level-tag" href="#any-engine">WARP ZONE · ANY ENGINE</a>
-    <h2 class="section-title">One workflow.<br><span class="li">Any engine</span> at each step.</h2>
-    <p class="section-intro">
-      Kronn mixes CLI agents, HTTP providers and local models <strong>at each step of one workflow</strong>. Example: create the project's first visual from its design system. ① reads the design tokens and brand guidelines and writes the prompt, ② checks it follows the brand, ③ generates the image with the logo and a palette sample as reference images, ④ turns it into a short teaser. Each step works with <strong>the project's context</strong>, not a raw model call.
-    </p>
-
-    <div class="decomp-wrap">
-      <div class="decomp-wrap-label">▸ Fig. I · three lanes</div>
-      <a href="diagrams/engines-workflow.en.svg" target="_blank" rel="noopener"><img class="decomp-diagram" src="diagrams/engines-workflow.en.svg" width="1200" height="640" loading="lazy" decoding="async"
-           alt="One workflow, three lanes for the same four steps. Cloud: Claude Code writes the prompt, Codex reviews it, LiteLLM or OpenRouter generates the image from the prompt and reference images, OpenRouter makes the video. 100 % local: Ollama with Qwen, a second Ollama model, ComfyUI for the image and the video. Hybrid: Claude Code, Ollama, ComfyUI, then OpenRouter for the video."></a>
-    </div>
-
-    <div class="quickstart-stages lanes-grid">
-      <div class="qs-stage">
-        <div class="qs-num">LANE 01</div>
-        <div class="qs-title">Cloud</div>
-        <p class="qs-body">Paid providers, nothing to install: Claude Code writes, Codex reviews, LiteLLM or OpenRouter renders the image, OpenRouter the video.</p>
-        <p class="qs-note"><a href="https://github.com/DocRoms/Kronn/blob/main/docs/examples/design-system-first-visual.cloud.json" target="_blank" rel="noopener">Import the cloud lane</a></p>
+    </section>
+    <section id="equipe" class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Team sharing</div>
+        <h2>Create once, share with the whole team</h2>
+        <p>Send a single workflow to your colleagues or share a complete tool. In Kronn, you can export a custom interface, called an Artifact, with all the workflows that power it.</p>
+        <p>Léa imports &quot;Le Brief&quot; and gets your dashboard without having to rebuild the monitoring bot. She picks her sources and the send time, on her own or with the help of an authorized agent.</p>
+        <a class="text" href="automatiser.en.html#transfert">See what the export contains <i data-icon="arrow"></i></a>
       </div>
-      <div class="qs-stage">
-        <div class="qs-num">LANE 02</div>
-        <div class="qs-title">100 % local</div>
-        <p class="qs-body">Every model on your machine: Ollama writes and reviews, ComfyUI renders the image and the video*.</p>
-        <p class="qs-note"><a href="https://github.com/DocRoms/Kronn/blob/main/docs/examples/design-system-first-visual.local.json" target="_blank" rel="noopener">Import the local lane</a></p>
+      <div class="handoff" role="group" aria-label="Brief sharing simulation" data-stage="0">
+        <div class="route">
+          <span><img src="favicon.svg" width="22" height="22" alt="">Your Kronn</span>
+          <div class="track" aria-hidden="true"><b>JSON</b></div>
+          <span><img src="favicon.svg" width="22" height="22" alt="">Léa's Kronn</span>
+        </div>
+        <div class="preview-brief">
+          <button type="button" data-gallery="transfert" data-start="1" aria-haspopup="dialog" aria-label="Enlarge the Brief screenshot">
+            <img src="media/brief-initial.png" width="2012" height="1374" loading="lazy" alt="The Brief before sharing, with an article about a repairable laptop">
+            <i data-icon="expand"></i>
+          </button>
+          <div class="import-state" hidden>
+            <strong>Le Brief.json</strong>
+            <span><i data-icon="check"></i> Imported interface</span>
+            <span><i data-icon="check"></i> Imported workflows, inactive</span>
+            <span><i data-icon="plug"></i> Access to configure</span>
+          </div>
+        </div>
+        <div class="handoff-step">
+          <div aria-live="polite" aria-atomic="true">
+            <small>Simulation · 1 of 3</small>
+            <p>You export &quot;The Brief&quot; and its workflows to a JSON file.</p>
+          </div>
+          <button class="btn" type="button"><span>Import to Léa</span><i data-icon="arrow"></i></button>
+        </div>
       </div>
-      <div class="qs-stage">
-        <div class="qs-num">LANE 03</div>
-        <div class="qs-title">Hybrid</div>
-        <p class="qs-body">The logic: a strong CLI agent where reasoning matters; local where it is free and private, so the brand files (logo, palette) never leave the machine; cloud where the hardware is lacking, for the video.</p>
-        <p class="qs-note"><a href="https://github.com/DocRoms/Kronn/blob/main/docs/examples/design-system-first-visual.hybrid.json" target="_blank" rel="noopener">Import the hybrid lane</a></p>
-      </div>
-    </div>
-    <p class="plugin-flow-note">* Local video needs a very powerful machine; it is close to impossible even on a good Mac. <a href="https://github.com/DocRoms/Kronn/blob/main/docs/examples/README.md#design-system-first-visual" target="_blank" rel="noopener">What to configure</a></p>
-  </section>
-
-  <!-- LEVEL 2 · REALITY CHECK -->
-  <section class="section" id="level-2">
-    <a class="level-tag" href="#level-2">LEVEL 2 · REALITY CHECK</a>
-    <h2 class="section-title">Before.<br><span class="li">After.</span></h2>
-    <p class="section-intro">
-      Here is what you do today, and what Kronn does for you.
-    </p>
-
-    <div class="compare-grid">
-      <div class="compare-panel before">
-        <span class="label">Without Kronn</span>
-        <ul>
-          <li>Your prompts copy-pasted across three Notion files and a stale Markdown doc.</li>
-          <li>Switching Claude Code → Codex causes a full context reset.</li>
-          <li>You play messenger between agents, manually copy-pasting every message across 3 windows.</li>
-          <li>Three MCP configs maintained in parallel, divergence guaranteed.</li>
-          <li>A Slack notification goes through an agent, so it burns tokens on every send.</li>
-          <li>Sending an email or pushing a log also goes through an agent (MCP mail, plugin), tokens on every call.</li>
-          <li>You re-explain your architecture on every new discussion.</li>
+    </section>
+    <section id="infrastructure">
+      <div class="wrap block showcase">
+        <div class="eyebrow">Open source under the AGPL-3.0 license <a class="release-note" href="https://github.com/DocRoms/Kronn/releases/tag/v0.15.4" aria-label="What’s new in Kronn 0.15.4">Kronn <strong>0.15.4</strong></a></div>
+        <h2>Your infrastructure, your choices</h2>
+        <p>Host Kronn on your computer or server with Docker. Use Ollama and ComfyUI locally or combine them with remote models. Integrate your own APIs and command-line tools into every workflow.</p>
+        <ul class="brands" aria-label="Examples of compatible tools">
+          <li><img src="media/logos/docker.svg" alt="" width="31" height="31">Docker</li>
+          <li><img src="media/logos/github.svg" alt="" width="31" height="31">GitHub</li>
+          <li><img src="media/logos/gitlab.svg" alt="" width="31" height="31">GitLab</li>
+          <li><img src="media/logos/claude.svg" alt="" width="31" height="31">Claude</li>
+          <li><img src="media/logos/openai.svg" alt="" width="31" height="31">OpenAI</li>
+          <li><img src="media/logos/ollama.svg" alt="" width="31" height="31">Ollama</li>
         </ul>
-      </div>
-      <div class="compare-panel after">
-        <span class="label">With Kronn</span>
-        <ul>
-          <li>Quick Prompts versioned with <code>{{vars}}</code>, metrics per iteration.</li>
-          <li>Same discussion, handed to the next CLI via MCP, zero copy-paste.</li>
-          <li>3 CLIs (Claude, Codex, Gemini…) talk inside <strong>a single Kronn discussion</strong> via <code>disc_join</code>. Zero human messenger.</li>
-          <li>One interface, auto-propagation to all installed CLIs.</li>
-          <li>Step <code>Notify</code> runs agentless: zero tokens.</li>
-          <li>Step <code>ApiCall</code> (Resend, Mailjet, log webhook): zero tokens, calls the API directly, no LLM.</li>
-          <li><code>docs/AGENTS.md</code> generated by audit, auto-read by every agent.</li>
-        </ul>
-      </div>
-    </div>
-
-  </section>
-
-  <!-- SIDE QUEST · THE KRONN WAY -->
-  <section class="section" id="kronn-way">
-    <a class="level-tag" href="#kronn-way">SIDE QUEST · THE KRONN WAY</a>
-    <h2 class="section-title">Engineering,<br><span class="li">not incantation</span>.</h2>
-    <p class="section-intro">
-      <strong>Decompose</strong>: code does what code can do (fetch, transform, run a command) at 0 tokens, and the agent only steps in where judgement is needed, with a small, bounded prompt. <strong>Measure</strong>: skills and Quick Prompts are versioned, and a step shadow shows whether a new version is really better before it goes live. <a href="https://github.com/DocRoms/Kronn/blob/main/docs/guides/the-kronn-way.md" target="_blank" rel="noopener">The Kronn way, in detail</a>.
-    </p>
-
-    <!-- Decomposition diagram : mega-prompt vs Kronn workflow -->
-    <div class="decomp-wrap">
-      <div class="decomp-wrap-label">▸ Fig. II · decomposition</div>
-      <svg viewBox="0 0 1000 460" xmlns="http://www.w3.org/2000/svg"
-           role="img" aria-labelledby="decomp-title decomp-desc"
-           class="decomp-diagram"
-           font-family="'Inter', system-ui, sans-serif">
-        <title id="decomp-title">Mega-prompt vs Kronn workflow · same outcome, far cheaper</title>
-        <desc id="decomp-desc">
-          Two-row diagram. Top row: the usual anti-pattern, a mega-prompt asking an agent to do twelve things at once, thousands of tokens, fragile, debug impossible. Bottom row: the Kronn way, five sequential steps (ApiCall, Agent, Exec, Agent, Notify), three deterministic at zero tokens and two bounded Agent steps. Same outcome, much cheaper.
-        </desc>
-        <style>
-          .d-sub  { font-size: 13px; font-weight: 600; fill: #a08fb8; letter-spacing: 0.08em; text-transform: uppercase; }
-          .d-lbl  { font-size: 14px; font-weight: 600; fill: #f5edf2; }
-          .d-sm   { font-size: 12px; fill: #a08fb8; }
-          .d-cost { font-size: 12px; font-weight: 700; }
-          .d-good { fill: #c8ff00; }
-          .d-bad  { fill: #ff1ba8; }
-          .d-ai   { fill: #c8a0ff; }
-        </style>
-
-        <!-- Anti-pattern row -->
-        <text x="60" y="38" class="d-sub">The usual approach · one mega-prompt</text>
-        <g aria-label="Anti-pattern: one mega-prompt">
-          <rect x="60" y="58" width="360" height="92" rx="8"
-                fill="#ff1ba8" fill-opacity="0.12" stroke="#ff1ba8" stroke-width="1.5"/>
-          <text x="240" y="92" text-anchor="middle" class="d-lbl">"Do the 12 things"</text>
-          <text x="240" y="113" text-anchor="middle" class="d-sm">fetch + analyse + write + test + review + commit + notify…</text>
-          <text x="240" y="135" text-anchor="middle" class="d-cost d-bad">💸 way (too) many tokens · unpredictable</text>
-
-          <path d="M 425 104 L 525 104" stroke="#ff1ba8" stroke-width="1.8" fill="none"/>
-          <polygon points="525,104 515,99 515,109" fill="#ff1ba8"/>
-
-          <rect x="530" y="58" width="180" height="92" rx="8"
-                fill="#ff1ba8" fill-opacity="0.12" stroke="#ff1ba8" stroke-width="1.5"/>
-          <text x="620" y="92" text-anchor="middle" class="d-lbl">AI black box</text>
-          <text x="620" y="113" text-anchor="middle" class="d-sm">12 concerns in 1 call</text>
-          <text x="620" y="135" text-anchor="middle" class="d-cost d-bad">❌ debug = impossible</text>
-
-          <path d="M 715 104 L 815 104" stroke="#ff1ba8" stroke-width="1.8" fill="none"/>
-          <polygon points="815,104 805,99 805,109" fill="#ff1ba8"/>
-          <text x="868" y="100" text-anchor="middle" class="d-lbl">Output</text>
-          <text x="868" y="118" text-anchor="middle" class="d-sm">fingers crossed?</text>
-        </g>
-
-        <line x1="60" y1="200" x2="940" y2="200" stroke="rgba(255,255,255,0.12)" stroke-width="1.5" stroke-dasharray="6 4"/>
-
-        <!-- Kronn way row -->
-        <text x="60" y="232" class="d-sub">The Kronn way · decompose, code where you can, AI where you must</text>
-        <g aria-label="Kronn Workflow: 5 sequential steps">
-          <rect x="60" y="258" width="140" height="88" rx="8"
-                fill="#c8ff00" fill-opacity="0.10" stroke="#c8ff00" stroke-width="1.5"/>
-          <text x="130" y="284" text-anchor="middle" class="d-lbl">ApiCall</text>
-          <text x="130" y="304" text-anchor="middle" class="d-sm">fetch ticket</text>
-          <text x="130" y="327" text-anchor="middle" class="d-cost d-good">0 tokens</text>
-
-          <rect x="218" y="258" width="140" height="88" rx="8"
-                fill="#c8a0ff" fill-opacity="0.12" stroke="#c8a0ff" stroke-width="1.5"/>
-          <text x="288" y="284" text-anchor="middle" class="d-lbl">Agent</text>
-          <text x="288" y="304" text-anchor="middle" class="d-sm">draft impl</text>
-          <text x="288" y="327" text-anchor="middle" class="d-cost d-ai">N tokens</text>
-
-          <rect x="376" y="258" width="140" height="88" rx="8"
-                fill="#c8ff00" fill-opacity="0.10" stroke="#c8ff00" stroke-width="1.5"/>
-          <text x="446" y="284" text-anchor="middle" class="d-lbl">Exec</text>
-          <text x="446" y="304" text-anchor="middle" class="d-sm">cargo test</text>
-          <text x="446" y="327" text-anchor="middle" class="d-cost d-good">0 tokens</text>
-
-          <rect x="534" y="258" width="140" height="88" rx="8"
-                fill="#c8a0ff" fill-opacity="0.12" stroke="#c8a0ff" stroke-width="1.5"/>
-          <text x="604" y="284" text-anchor="middle" class="d-lbl">Agent</text>
-          <text x="604" y="304" text-anchor="middle" class="d-sm">review diff</text>
-          <text x="604" y="327" text-anchor="middle" class="d-cost d-ai">N tokens</text>
-
-          <rect x="692" y="258" width="140" height="88" rx="8"
-                fill="#c8ff00" fill-opacity="0.10" stroke="#c8ff00" stroke-width="1.5"/>
-          <text x="762" y="284" text-anchor="middle" class="d-lbl">Notify</text>
-          <text x="762" y="304" text-anchor="middle" class="d-sm">webhook</text>
-          <text x="762" y="327" text-anchor="middle" class="d-cost d-good">0 tokens</text>
-
-          <path d="M 200 302 L 218 302" stroke="#c8ff00" stroke-width="2" fill="none"/>
-          <polygon points="218,302 210,298 210,306" fill="#c8ff00"/>
-          <path d="M 358 302 L 376 302" stroke="#c8ff00" stroke-width="2" fill="none"/>
-          <polygon points="376,302 368,298 368,306" fill="#c8ff00"/>
-          <path d="M 516 302 L 534 302" stroke="#c8ff00" stroke-width="2" fill="none"/>
-          <polygon points="534,302 526,298 526,306" fill="#c8ff00"/>
-          <path d="M 674 302 L 692 302" stroke="#c8ff00" stroke-width="2" fill="none"/>
-          <polygon points="692,302 684,298 684,306" fill="#c8ff00"/>
-
-          <path d="M 832 302 L 850 302" stroke="#c8ff00" stroke-width="2" fill="none"/>
-          <polygon points="850,302 842,298 842,306" fill="#c8ff00"/>
-          <text x="900" y="288" text-anchor="middle" class="d-lbl">Better</text>
-          <text x="900" y="306" text-anchor="middle" class="d-lbl">outcome</text>
-          <text x="900" y="324" text-anchor="middle" class="d-cost d-good">fewer tokens</text>
-        </g>
-
-        <text x="500" y="395" text-anchor="middle" class="d-sm">
-          5 steps · 3 deterministic (0 tokens) · AI only fires on the 2 reasoning steps
-        </text>
-        <text x="500" y="425" text-anchor="middle" class="d-cost d-good">
-          → fewer hallucinations · faster · predictable cost · debuggable
-        </text>
-      </svg>
-    </div>
-
-    <h3 class="qs-title subsection-title">Test a new version without risk (step shadows)</h3>
-    <p class="section-intro">
-      A step can carry <strong>shadows</strong>: each one re-runs that step beside its main execution, on exactly the same input, with another agent, model, prompt or skill versions (or with none of these, to see how deterministic the step is). Only the main output continues the workflow. A shadow never runs a step marked as acting outside Kronn (posting, sending, writing elsewhere), nor a Gate, and a shadow that fails or overspends never fails the step. The run view compares the main execution and its shadows step by step (what differs, tokens, cost, duration, output diff, and how many distinct outputs an identical shadow gives), and one click promotes the better version. Optionally, a step can also <strong>merge</strong> its main execution with one, several or all of its shadows (off by default): a condense pass dedups their points, verifies each point a shadow raised and keeps the provenance of every point, and the merged result becomes the step's output. A point it cannot verify is never published: the main output then stays the step's output. <a href="https://github.com/DocRoms/Kronn/blob/main/docs/guides/shadow-runs.md" target="_blank" rel="noopener">Shadow runs guide</a>.
-    </p>
-
-    <div class="decomp-wrap">
-      <div class="decomp-wrap-label">▸ Fig. III · step shadows</div>
-      <a href="diagrams/shadow-runs.en.svg" target="_blank" rel="noopener"><img class="decomp-diagram" src="diagrams/shadow-runs.en.svg" width="1200" height="464" loading="lazy" decoding="async"
-           alt="One step receives its input. The main execution, published, is the step as it is. Beside it, an identical shadow and a varied shadow (another agent, model, prompt or skills) re-run only that step on the same input, without side effects. A per-step comparison shows what differs, tokens, cost, duration, an output diff and a determinism summary, and the tested version can be promoted in one click. An optional merge condenses the main execution with the chosen shadows, with verification and provenance, and the merged result becomes the step output."></a>
-    </div>
-  </section>
-
-  <section class="section gallery-section" id="gallery">
-    <h2 class="section-title">The app, <span class="li">for real</span>.</h2>
-    <p class="section-intro">The concept is nice. Here's what it actually looks like.</p>
-    <div class="gallery-grid">
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-projets.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-projets.png" width="1600" height="1000" loading="lazy" alt="Kronn project detail: audit state, agent instructions, dependencies needing updates, and the Docs, Code, Docker and Git tabs" />
-        </a>
-        <figcaption><strong>Your project, on one screen</strong>: point Kronn at a folder of code and you get, on a single screen, what the last audit found (an agent reads the project and documents its state), the health of the documentation, the dependencies waiting on an update, a way into the files and the Git branches, and into Docker if the project uses it.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/KronnDocumentationView.jpg" target="_blank" rel="noopener">
-          <img src="screenshots/KronnDocumentationView.jpg" width="1600" height="1000" loading="lazy" alt="A project's Docs tab: the file tree on the left, rendered markdown on the right, and a “Discuss this file” button" />
-        </a>
-        <figcaption><strong>Your project's docs</strong>: if the repository holds Markdown, yours or what an agent wrote during the audit, you read it here. You can also open a conversation about one file to have it reviewed or filled in.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-planification.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-planification.png" width="1600" height="1000" loading="lazy" alt="Planning: tasks grouped by project with their status, and one task's detail showing its Definition of Done and its links" />
-        </a>
-        <figcaption><strong>Your backlog</strong>: you track your tasks, grouped by project and by state. Each one carries its Definition of Done, meaning the list of criteria an agent will have to meet the day you hand it the work.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn_multi-ai_discussion.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn_multi-ai_discussion.png" width="1600" height="1000" loading="lazy" alt="One question put to three agents in the same discussion: Claude Code, Codex and an OpenRouter model answer in turn, each in its own colour" />
-        </a>
-        <figcaption><strong>Several AIs in the same conversation</strong>: you bring together, in one conversation, command-line agents installed on your machine (Claude Code, Codex…), models running locally and models called over an API, from those you have set up. Then you put their answers to the same question side by side.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-media-room.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-media-room.png" width="1600" height="1000" loading="lazy" alt="A generated video lands in the discussion with its duration, resolution, real cost, and a note that it starts from an image in the room" />
-        </a>
-        <figcaption><strong>Generate an image or a video clip in the conversation</strong>: you ask the agent for it. If you have set up an image or video model with one of your providers, Kronn passes the request on and drops the file into the conversation, with the cost actually charged once the file comes back.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-media-generation.mp4" target="_blank" rel="noopener">
-          <video width="1280" height="800" autoplay muted loop playsinline
-                 preload="metadata" aria-label="you ask the agent for the shot; it writes the prompt, calls the model and hands you the clip in the conversation. Then you cut its last frame and ask for what comes next, and the following shot starts from that frame. Here: kitten into lion, then lion into dragon, five seconds each at 720p for $0.13 a clip.">
-            <source src="screenshots/kronn-media-generation.mp4" type="video/mp4" />
-            <source src="screenshots/kronn-media-generation.webm" type="video/webm" />
-          </video>
-        </a>
-        <span class="gallery-badge" aria-hidden="true">▶ VIDEO</span>
-        <figcaption><strong>Ask, wait, watch</strong>: you ask the agent for the shot; it writes the prompt, calls the model and hands you the clip in the conversation. Then you cut its last frame and ask for what comes next, and the following shot starts from that frame. Here: kitten into lion, then lion into dragon, five seconds each at 720p for $0.13 a clip.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-frame-extraite.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-frame-extraite.png" width="1600" height="1000" loading="lazy" alt="Frame extracted from a video, carrying its provenance and a link back to the clip it came from" />
-        </a>
-        <figcaption><strong>Chain two shots</strong>: once a video clip is in the conversation, you take its last frame from the file gallery and hand it to the next generation as its starting point. The shot continues instead of starting over.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-quick-prompts.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-quick-prompts.png" width="1600" height="1000" loading="lazy" alt="A Quick Prompt's editor: its agent, its required variable, its prompt, and the running count of runs, tokens and time" />
-        </a>
-        <figcaption><strong>Your saved prompts</strong>: you save a prompt with its variables and the agent that runs it, then re-run it with one click. Kronn keeps the tally: how many runs, how many tokens, how much time.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-qp-launch.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-qp-launch.png" width="1600" height="1000" loading="lazy" alt="A Quick Prompt's compare bar: the text to translate is filled in and five agents are ticked as targets" />
-        </a>
-        <figcaption><strong>One prompt, several AIs</strong>: you fill the variables once, tick the models you want to put head to head among those Kronn detected or you configured yourself, and it opens one conversation per model from a single launch.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-comparaison-flux.mp4" target="_blank" rel="noopener">
-          <video width="1280" height="800" autoplay muted loop playsinline
-                 preload="metadata" aria-label="Selecting three discussions from the list, then opening the comparison view and the AI judge's verdict">
-            <source src="screenshots/kronn-comparaison-flux.mp4" type="video/mp4" />
-            <source src="screenshots/kronn-comparaison-flux.webm" type="video/webm" />
-          </video>
-        </a>
-        <span class="gallery-badge" aria-hidden="true">▶ VIDEO</span>
-        <figcaption><strong>Compare after the fact</strong>: you select conversations that already exist and open them side by side. They do not have to come from the same launch.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-comparaison.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-comparaison.png" width="1600" height="1000" loading="lazy" alt="Three agents compared side by side on the same translation: an ISO table per language, each model's opinion, time taken and tokens spent" />
-        </a>
-        <figcaption><strong>The answers side by side</strong>: you read each model in its own column, with the time it took and the tokens it spent. Enough to decide on something other than an impression.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-comparaison-juge.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-comparaison-juge.png" width="1600" height="1000" loading="lazy" alt="Ranking panel: AI score with its confidence, human star rating, a weighting slider, and the verdict's reasoning" />
-        </a>
-        <figcaption><strong>Let a model judge, or judge yourself</strong>: you score the answers by hand. If they all answer the same prompt, you can also have a model score them blind, then set how much each verdict weighs in the ranking.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-automatisations.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-automatisations.png" width="1600" height="1000" loading="lazy" alt="Automation library: workflows, Quick APIs, Quick Prompts and Quick Execs, each with its agent and its actions" />
-        </a>
-        <figcaption><strong>Everything you automate, in one place</strong>: here you find your chains of steps, your API calls, your saved prompts and your saved commands. Each keeps the agent that runs it, the history of its versions and its launch button.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-selecteur-agent.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-selecteur-agent.png" width="1600" height="1000" loading="lazy" alt="Agent picker open: ten agents, each with three tiers and its state — detected, needs configuration, or absent from the catalogue" />
-        </a>
-        <figcaption><strong>Change the model without touching the prompt</strong>: you pick the agent and its tier (Eco, Standard or Advanced: three levels you set per agent, each with a default model if you leave it alone). Kronn tells you which ones it found on the machine and which ones still need configuring.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-analyse-securite.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-analyse-securite.png" width="1600" height="1000" loading="lazy" alt="Security scan of an MCP plugin: a critical signal (invisible characters hiding an instruction), decoded base64 that pipes a download into a shell, and a package not pinned to a version" />
-        </a>
-        <figcaption><strong>What a plugin hides, shown in plain text</strong>: Kronn reads the launch command, the tool list and every version of a skill, and shows what it finds (invisible characters, encoded content, a download piped into a shell). Never a “safe” badge: at best, “no signal found”. Agents get the finding, never the decoded hidden text.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-outils-modifies.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-outils-modifies.png" width="1600" height="1000" loading="lazy" alt="An MCP server's tool list changed since it was pinned: one tool added, a rewritten description asking to call that tool, and changed parameters" />
-        </a>
-        <figcaption><strong>A server that changes later is seen</strong>: the first tool list is pinned by hash. If the server adds a tool or rewrites a description, Kronn says so and shows the before and after, even if the server later changes back.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/workflows.png" target="_blank" rel="noopener">
-          <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="A workflow in detail: the branch map on the left, and on the right its eleven steps: an AI decision before the agent step, and three shadows on that step" />
-        </a>
-        <figcaption><strong>Chain steps together</strong>: an automation mixes shell commands, API calls, steps handed to an AI, checkpoints where a human approves, and notifications. A fast local AI decision can skip a step before any agent is called, and three shadows replay the agent step with another skill, a local model and another agent to compare. Deterministic steps burn no tokens. You pay for a model only on the steps that genuinely need one, and nothing at all if that model runs locally.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/KronnCaptureAutoPilot.png" target="_blank" rel="noopener">
-          <img src="screenshots/KronnCaptureAutoPilot.png" width="1600" height="1000" loading="lazy" alt="The picker open on a workflow's “review” step: ten agents, each with its three tiers, over the branch map" />
-        </a>
-        <figcaption><strong>One model per step</strong>: each step has its own agent and its own tier, from those you have configured. You pay for the expensive model where it changes the outcome, and let the local one handle the rest.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-shadows-quatre-agents.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-shadows-quatre-agents.png" width="1600" height="1000" loading="lazy" alt="Side-by-side comparison of four runs of the same step: agent, model, tokens, cost and duration of each, one of them failed" />
-        </a>
-        <figcaption><strong>Four agents, the same game</strong>: a step can carry shadows, copies of the step that run alongside it with another agent or another model. Kronn lines the runs up side by side with their tokens, cost and duration. Here Claude Code, a local model, Codex and OpenCode write the same brick-breaker; OpenCode failed (its provider's quota) and the table says so instead of hiding it. Each agent must be installed and signed in, and the cost only shows when the agent reports it.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-artifacts-dossier-run.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-artifacts-dossier-run.png" width="1600" height="1000" loading="lazy" alt="Artifacts page: a run's folder with three Artifacts, one per agent, and Codex's game open" />
-        </a>
-        <figcaption><strong>Every run becomes an Artifact</strong>: &quot;Make an Artifact&quot; turns the output of one run into an HTML page Kronn keeps (an Artifact is a live page, opened in Kronn or in a tab). The games of the three agents that answered are filed in one folder of the run, on the Artifacts page.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-mosaique-quatre-jeux.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-mosaique-quatre-jeux.png" width="1600" height="1000" loading="lazy" alt="Mosaic of three brick-breaker games side by side, each labelled with its agent and mid-game" />
-        </a>
-        <figcaption><strong>The games side by side</strong>: &quot;Open in mosaic&quot; shows a run's Artifacts on one page, each labelled with its agent and playable.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-step-agent-swap.mp4" target="_blank" rel="noopener">
-          <video width="1280" height="800" autoplay muted loop playsinline
-                 preload="metadata" aria-label="Switching a workflow step's agent: the picker opens and the step moves from Claude Code to a local Ollama model">
-            <source src="screenshots/kronn-step-agent-swap.mp4" type="video/mp4" />
-            <source src="screenshots/kronn-step-agent-swap.webm" type="video/webm" />
-          </video>
-        </a>
-        <span class="gallery-badge" aria-hidden="true">▶ VIDEO</span>
-        <figcaption><strong>One click, nothing rewritten</strong>: if Ollama is running on your machine with the model you want, you switch a step from Claude Code to that local model. The step's prompt, its inputs and its outputs stay as they were.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-agent-workflow.mp4" target="_blank" rel="noopener">
-          <video width="1280" height="800" autoplay muted loop playsinline
-                 preload="metadata" aria-label="A Claude Code agent creates a multi-step workflow from the discussion, with its API calls and its agent step">
-            <source src="screenshots/kronn-agent-workflow.mp4" type="video/mp4" />
-            <source src="screenshots/kronn-agent-workflow.webm" type="video/webm" />
-          </video>
-        </a>
-        <span class="gallery-badge" aria-hidden="true">▶ VIDEO</span>
-        <figcaption><strong>Have an AI write the automation</strong>: with a command-line agent, in a conversation attached to a project, you describe the chain in plain words. The agent reads the expected shape of the steps itself and leaves you a draft, inactive until you have reviewed it.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-page-vivante.mp4" target="_blank" rel="noopener">
-          <video width="1280" height="800" autoplay muted loop playsinline
-                 preload="metadata" aria-label="A workflow runs: its steps go green one by one, then the published page shows today's weather and headlines">
-            <source src="screenshots/kronn-page-vivante.mp4" type="video/mp4" />
-            <source src="screenshots/kronn-page-vivante.webm" type="video/webm" />
-          </video>
-        </a>
-        <span class="gallery-badge" aria-hidden="true">▶ VIDEO</span>
-        <figcaption><strong>The result on a Kronn page, current by itself</strong>: the automation is split up. It collects through API calls or a fetch, reworks the data, and calls the AI only for the synthesis, where one is genuinely needed. Here that step runs on a local model: 6,092 tokens spent, nothing paid. The other three call no model at all. A last step rewrites the Kronn page you declared, and all you have to do is open it. Put the workflow on a cron schedule and it updates itself.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-live-page.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-live-page.png" width="1600" height="1000" loading="lazy" alt="Artifact: hour-by-hour forecast for Lyon, and the latest from Euronews, Le Monde and The Guardian with each publisher's icon" />
-        </a>
-        <figcaption><strong>A page that keeps itself current</strong>: you write its HTML once and declare the data it expects. Your automations drop that data in on every run, and the page rewrites itself without you coming back to it.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-connexions-media.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-connexions-media.png" width="1600" height="1000" loading="lazy" alt="External API connection settings: each provider has its alias, its Economy / Standard / Advanced tiers, and its image and video generation models" />
-        </a>
-        <figcaption><strong>Plug in a provider over its API</strong>: you declare an OpenAI-compatible API address and its key, map a model to each of the three tiers, and name the ones that will serve images and video. Those are what the agents will call.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/mcps.png" target="_blank" rel="noopener">
-          <img src="screenshots/mcps.png" width="1600" height="1000" loading="lazy" alt="The GitHub plugin in detail: its two interfaces (MCP and deterministic API), the preferred one, its masked credential, and its per-project scope" />
-        </a>
-        <figcaption><strong>Your tools, for the AIs and for the automations</strong>: a plugin gives its tools to agents, through MCP (the standard made for that), and its API calls to automation steps. You enter its credentials once, Kronn keeps them encrypted, and you switch it on project by project.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-agents-cli.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-agents-cli.png" width="1600" height="1000" loading="lazy" alt="Agent settings: seven CLIs detected with their versions, each mapping the Eco, Standard and Advanced tiers to a model" />
-        </a>
-        <figcaption><strong>The agents you already have</strong>: Kronn finds the ones installed on the machine and shows their version and whether they are authenticated. You choose which model answers behind each of the three tiers. An agent that is missing still shows up, marked as such.</figcaption>
-      </figure>
-      <figure class="gallery-card">
-        <a href="screenshots/kronn-base-donnees.png" target="_blank" rel="noopener">
-          <img src="screenshots/kronn-base-donnees.png" width="1600" height="1000" loading="lazy" alt="Database section: weight broken down table by table, with row counts and each table's share" />
-        </a>
-        <figcaption><strong>Know what you are storing</strong>: you measure each table's weight on demand, set how long execution values are kept, and export or re-import the whole database.</figcaption>
-      </figure>
-    </div>
-  </section>
-
-  <!-- MANIFESTO pull-quote -->
-  <section class="manifesto" id="manifesto" aria-label="Kronn statement">
-    <a class="manifesto-mark" href="#manifesto">KRONN STATEMENT</a>
-    <p class="manifesto-text">
-      You still write prompts <em>by feel</em>.<br>
-      You copy-paste your context from one agent to another.<br>
-      You pay the AI to send a Slack webhook.<br>
-      You maintain three MCP configs that diverge the moment you blink.
-    </p>
-    <div class="stop">Stop.</div>
-    <p class="manifesto-after">
-      Kronn <strong>ends this era</strong>.
-    </p>
-  </section>
-
-  <!-- LEVEL 3 · LOADOUT -->
-  <section class="section" id="level-3">
-    <a class="level-tag" href="#level-3">LEVEL 3 · LOADOUT</a>
-    <h2 class="section-title"><span class="li">Everything</span><br>that ships in the box.</h2>
-    <p class="section-intro">
-      No roadmap, no <em>soon™</em>. Everything is <strong>shipped, in the code, verifiable</strong>. Below is the full list of what Kronn gives you today.
-    </p>
-
-    <div class="inventory-grid">
-
-      <div class="inventory-col">
-        <div class="inv-cat"><span class="num">01</span>Memory &amp; context</div>
-        <ul class="inv-list">
-          <li>Discussions persisted locally (SQLite)</li>
-          <li>Global Planning + discussion plans shared with agents</li>
-          <li>Cross-CLI resume: Claude exports, Codex picks up</li>
-          <li><strong>Live multi-CLI</strong>: N agents inside one discussion, across projects</li>
-          <li><strong>Assets</strong> inventory per discussion: images, files &amp; uploads, search + download</li>
-          <li>Message attachments + full-screen image gallery (agent or human)</li>
-          <li><code>docs/AGENTS.md</code> generated by audit</li>
-          <li>User-context injection <code>~/.kronn/user-context/</code></li>
-          <li>Linked repos: multi-repo context</li>
-          <li>Canonical state <code>.kronn.json</code> per project</li>
-          <li>Anti-secret filter on the audit</li>
-        </ul>
-      </div>
-
-      <div class="inventory-col">
-        <div class="inv-cat"><span class="num">02</span>Quick Prompts</div>
-        <ul class="inv-list">
-          <li>Variables <code>{{vars}}</code> + conditional sections</li>
-          <li>Versioning + metrics for tokens · duration · cost</li>
-          <li>Visual diff between versions</li>
-          <li>✨ AI Improver: suggests and deploys in 1 click</li>
-          <li>Compare across N agents in parallel</li>
-          <li>Chains: DnD reorder + <code>{{previous_qp.output}}</code></li>
-          <li>Binding profile · skill · directive</li>
-        </ul>
-      </div>
-
-      <div class="inventory-col">
-        <div class="inv-cat"><span class="num">03</span>Workflows</div>
-        <ul class="inv-list">
-          <li>15 step types, including CollectApiData · TransformData · PublishPageData · TaskBoard</li>
-          <li>Triggers: manual · CRON · tracker · <strong>Watch</strong> (runs only when a source changed)</li>
-          <li>0 tokens on mechanical steps (by definition)</li>
-          <li>Reusable <strong>Quick Execs (CLI)</strong>: tests · lint · PR/CI collection, shell-free, bounded output</li>
-          <li>Artifacts: sandboxed HTML + persisted JSON datasets + history</li>
-          <li><strong>PDF / DOCX</strong> export for Pages: CSS, SVG &amp; canvas rendered faithfully</li>
-          <li>AI Workflow Architect: dry-run + 1 click</li>
-          <li>Batch workflows (fan-out · chaining · git worktree · integrated diff)</li>
-          <li>Loops + state scratchpad + guards</li>
-          <li>Rollback on failure</li>
-          <li>CRON-schedulable: fully automated workflows</li>
-          <li>AutoPilot loop (audit → tickets → workflow)</li>
-          <li>Feasibility-Gated implementation</li>
-          <li>Export / Import per-item</li>
-        </ul>
-      </div>
-
-      <div class="inventory-col">
-        <div class="inv-cat"><span class="num">04</span>Agents · plugins · local</div>
-        <ul class="inv-list">
-          <li>11 agent types: Claude Code · Codex · OpenCode · Gemini · Ollama · LiteLLM · NVIDIA · generic HTTP…</li>
-          <li><code>kronn-internal</code> MCP: the tools an agent uses to drive Kronn</li>
-          <li>Continual Learning beta: evidence + human validation, off by default</li>
-          <li><strong>Eco mode</strong> via <a href="https://github.com/rtk-ai/rtk" target="_blank" rel="noopener">RTK</a>: one-click token-killer proxy on supported agents</li>
-          <li>Ollama 100% local + LiteLLM proxy · UI in EN · FR · ES · 简体中文</li>
-          <li><strong>MCP</strong> plugins: Atlassian · Linear · Notion · …</li>
-          <li><strong>API</strong> plugins: Resend · Mailjet · webhooks</li>
-          <li>Custom API plugin · declare your own endpoints</li>
-          <li><span>Opt-in P2P between your machines (Mac · Windows/WSL · Linux) or with a contact: one shared discussion, each side with its own agents; off by default · <a href="https://github.com/DocRoms/Kronn/blob/main/docs/guides/contacts-and-shared-discussions.md" target="_blank" rel="noopener">contacts and shared discussions guide</a></span></li>
-          <li>Rust core · React/TS UI · packaged with Tauri (Mac · Windows · Linux)</li>
-          <li>AGPL-3.0 · no telemetry · no cookies</li>
-        </ul>
-      </div>
-
-    </div>
-
-    <!-- Plugin Pattern callout · MCP → API lifecycle -->
-    <div class="plugin-flow">
-      <div class="plugin-flow-label">▸ KRONN PATTERN · PLUGINS</div>
-      <div class="plugin-flow-row">
-        <div class="plugin-step start">
-          <div class="step-name">MCP Plugin</div>
-          <div class="step-sub">the agent explores</div>
-          <div class="step-examples">Atlassian · Linear · Notion · Confluence · Stripe …</div>
-        </div>
-        <div class="plugin-arrow">→</div>
-        <div class="plugin-step helper">
-          <div class="step-icon">⚡</div>
-          <div class="step-name">AI Helper</div>
-          <div class="step-sub">switch MCP → API</div>
-          <div class="step-examples">dedicated agent, guided dialogue to generate the API plugin</div>
-        </div>
-        <div class="plugin-arrow">→</div>
-        <div class="plugin-step end">
-          <div class="step-name">API Plugin</div>
-          <div class="step-sub">deterministic · 0 tokens</div>
-          <div class="step-examples">Resend · Mailjet · webhooks · Custom API …</div>
+        <div class="actions">
+          <a class="btn" href="#prompt-docker"><i data-icon="terminal"></i> Install with Docker</a>
+          <a class="text" href="connexions.en.html">Explore integrations <i data-icon="arrow"></i></a>
         </div>
       </div>
-      <p class="plugin-flow-note">
-        You <strong>start</strong> with an MCP plugin, the agent learns how the vendor responds, tests, iterates. Once the sequence stabilizes, a <strong>dedicated AI Helper</strong> walks you through <strong>switching</strong> to an API plugin: the AI leaves the loop, execution becomes <em>deterministic</em> and <em>token-free</em>.
-      </p>
-    </div>
-
-  </section>
-
-  <!-- BONUS LEVEL · POWER-UPS -->
-  <section class="section" id="power-ups">
-    <a class="level-tag" href="#power-ups">BONUS LEVEL · POWER-UPS</a>
-    <h2 class="section-title"><span class="li">Four power-ups</span><br>for serious runs.</h2>
-    <p class="section-intro">
-      What changed since the first levels: agents that deliver code as a team, a vault your own agents cannot open, local media and decision models.
-    </p>
-
-    <div class="concepts-grid">
-
-      <div class="concept-card">
-        <div class="concept-term">Rooms &amp; orchestration</div>
-        <p class="concept-def">A <strong>room</strong> is a discussion that several agents join, across projects if you allow it. The orchestrator splits the work into worker lanes, each in its own git worktree, reviews each delivery against its <strong>Definition of Done</strong>, then integrates the result into <strong>a single PR</strong>. <a href="https://github.com/DocRoms/Kronn/blob/main/docs/guides/task-orchestration.md" target="_blank" rel="noopener">Task orchestration guide</a>.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">Trust levels &amp; sandbox</div>
-        <p class="concept-def"><strong>Standard</strong>, <strong>Trusted</strong> or <strong>Full access</strong>, per instance, workflow or room. What a level approves runs under an OS sandbox (macOS Seatbelt, Linux bubblewrap) that hides Kronn's data directory; raising a level, or reading a secret through the API, needs an authenticator code.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">Local media</div>
-        <p class="concept-def">Agents generate images and video clips in a discussion and chain the clips into one film, through a provider or a local <strong>ComfyUI</strong>, from several source images (up to four with FLUX.2 Klein 4B). A workflow step on a local or HTTP agent (Ollama, LiteLLM…) generates media too.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">Decision models</div>
-        <p class="concept-def">An Ollama <strong>decision model</strong> answers typed questions (yes/no, choice, score) with a probability instead of chatting. Kronn reads each local model's capabilities and only offers what the model can do.</p>
-      </div>
-
-    </div>
-
-    <div class="decomp-wrap">
-      <div class="decomp-wrap-label">▸ Fig. IV · orchestration</div>
-      <a href="diagrams/orchestration-flow.en.svg" target="_blank" rel="noopener"><img class="decomp-diagram" src="diagrams/orchestration-flow.en.svg" width="1200" height="330" loading="lazy" decoding="async"
-           alt="Task orchestration from left to right: a room, its principal, worker lanes each in a git worktree, a review against the Definition of Done that can send the work back to the same worker, integration by Kronn, and one pull request you merge."></a>
-    </div>
-  </section>
-
-  <!-- LEVEL 4 · COMPOUND EFFECTS -->
-  <section class="section" id="level-4">
-    <a class="level-tag" href="#level-4">LEVEL 4 · COMPOUND EFFECTS</a>
-    <h2 class="section-title"><span class="li">Five structural</span><br>mechanisms.</h2>
-    <p class="section-intro">
-      No promised numbers, just the <strong>building blocks</strong> that let regular usage lower cost and raise quality over time. Each one is <em style="color:var(--kronn);font-style:normal;">in the code</em>, reproducible, verifiable.
-    </p>
-
-    <div class="compound-grid">
-      <div class="compound-item">
-        <div class="compound-num">01</div>
-        <div class="compound-title">Audit</div>
-        <p class="compound-body">Full project scan: stack, conventions, <em>tech debt</em>. Generates tier-loaded <code>docs/AGENTS.md</code>. AutoPilot (opt-in) turns debts into Jira tickets via MCP and pre-configures the processing workflow <strong>in 1 click</strong>.</p>
-      </div>
-      <div class="compound-item">
-        <div class="compound-num">02</div>
-        <div class="compound-title">Memory</div>
-        <p class="compound-body">Locally persisted discussions + the <code>disc_*</code> <strong>MCP tools</strong> for <strong>bidirectional</strong> cross-CLI continuation. The next CLI reads AND enriches the thread, not just consults.</p>
-      </div>
-      <div class="compound-item">
-        <div class="compound-num">03</div>
-        <div class="compound-title">User-context</div>
-        <p class="compound-body">Your global preferences (commit style, conventions, anti-patterns) live in <code>~/.kronn/user-context/</code>. All your projects benefit automatically. Each preference added → effect everywhere.</p>
-      </div>
-      <div class="compound-item">
-        <div class="compound-num">04</div>
-        <div class="compound-title">Quick Prompts</div>
-        <p class="compound-body">Reusable prompts with <code>{{vars}}</code>. Versioned and measured (tokens · duration · cost). You iterate, compare, pick the winner.</p>
-      </div>
-      <div class="compound-item">
-        <div class="compound-num">05</div>
-        <div class="compound-title">Workflows</div>
-        <p class="compound-body">Step-based orchestration: <code>Agent</code> step + mechanical steps at <em>0 tokens by definition</em>. Collect several Quick APIs, visually reshape typed JSON and publish it to a sandboxed Artifact. <strong style="color:var(--lila);">CRON-schedulable</strong>.</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- LEVEL 5 · NOT INCLUDED -->
-  <section class="section" id="level-5">
-    <a class="level-tag" href="#level-5">LEVEL 5 · NOT INCLUDED</a>
-    <h2 class="section-title">What Kronn is <span class="pk">not</span>.</h2>
-    <p class="section-intro">Being clear about what we're not is the honest move. Here is what Kronn was not built to be.</p>
-
-    <div class="anti-grid">
-      <div class="anti-card">
-        <div class="ttl"><span class="x">×</span>Not an IDE</div>
-        <p class="body">Keep Cursor, VSCode, Vim, or Aider for CLI pair-prog. Kronn orchestrates above, doesn't replace your editor, <em style="color:var(--kronn);font-style:italic;">though you can do quite a bit from Kronn: git worktree, diff access, direct exec, human gates</em> ;)</p>
-      </div>
-      <div class="anti-card">
-        <div class="ttl"><span class="x">×</span>Not an LLM</div>
-        <p class="body">You bring Anthropic, OpenAI, Google, or Ollama 100% local. Kronn locks you into none.</p>
-      </div>
-      <div class="anti-card">
-        <div class="ttl"><span class="x">×</span>Not a SaaS</div>
-        <p class="body">Local-first desktop app. Your data, prompts and discussions never leave your machine.</p>
-      </div>
-      <div class="anti-card">
-        <div class="ttl"><span class="x">×</span>Not a framework</div>
-        <p class="body">You drive via UI, you don't code. Multi-CLI orchestrated, not LangGraph in Python.</p>
-      </div>
-      <div class="anti-card">
-        <div class="ttl"><span class="x">×</span>Not a no-code integration platform</div>
-        <p class="body">Kronn workflows can be <strong>agentic or fully deterministic</strong>: Slack, email (Resend), CLIs and any API. Kronn simply does not aim to ship hundreds of turnkey no-code connectors; for that catalogue, n8n or Zapier remain more specialized.</p>
-      </div>
-      <div class="anti-card">
-        <div class="ttl"><span class="x">×</span>Not a CI/CD</div>
-        <p class="body">For build, deploy, lint on git, keep GitHub Actions. Kronn orchestrates <strong>local-first</strong> AI agent CLIs, not repo-bound cloud pipelines.</p>
-      </div>
-      <div class="anti-card"><div class="ttl"><span class="x">×</span>Not paid</div><p class="body">Open source under <strong>AGPL-3.0</strong>. Free to build your product locally. The copyleft only kicks in if you <strong>distribute a modified Kronn</strong> to others. No license to buy, no seat.</p></div>
-    </div>
-  </section>
-
-  <!-- LEVEL 6 · QUICKSTART -->
-  <section class="section" id="level-6">
-    <a class="level-tag" href="#level-6">LEVEL 6 · QUICKSTART</a>
-    <h2 class="section-title">5 minutes.<br><span class="li">4 stages.</span></h2>
-    <p class="section-intro">
-      OK, convinced? Here is the local install. At the end you have an audited project, a measured Quick Prompt, and discussions that survive switching between 2 CLIs.
-    </p>
-
-    <div class="quickstart-stages">
-      <div class="qs-stage">
-        <div class="qs-num">STAGE 01</div>
-        <div class="qs-title">Install</div>
-        <p class="qs-body">Two install paths:<br>
-          <strong>Desktop app</strong> · download the binary (Mac, Windows, Linux) from releases.<br>
-          <strong>Self-hosted</strong> · <code>git clone -b &lt;tag&gt;</code> then <code>kronn start</code> (CLI / headless, ideal for teams).<br>
-          Local-first in both cases. Agent metrics stay local (QPs, runs, tokens, cost) · never cloud telemetry.</p>
-        <a class="btn btn-pink" href="https://github.com/DocRoms/Kronn/releases/latest" target="_blank" rel="noopener">↓ Releases</a>
-      </div>
-
-      <div class="qs-stage">
-        <div class="qs-num">STAGE 02</div>
-        <div class="qs-title">Audit</div>
-        <p class="qs-body">Open Kronn, add your project, <strong>launch audit with Briefing</strong> (≈ 2 min of guided Q&amp;A). Kronn then scans your stack, detects conventions, identifies <strong>tech debt</strong> and generates tier-loaded <code>docs/AGENTS.md</code>.</p>
-        <p class="qs-note">Launch: 2 min. Background scan: 20-30 min on an average project, more on a monorepo. AutoPilot ready afterward to turn debts into tickets.</p>
-      </div>
-
-      <div class="qs-stage">
-        <div class="qs-num">STAGE 03</div>
-        <div class="qs-title">Quick Prompt</div>
-        <p class="qs-body"><em>Automation</em> tab, create a Quick Prompt. Drop a <code>{{ticket}}</code> variable in the template. Run it on an agent: Kronn records <strong>tokens, duration, cost</strong>.</p>
-        <p class="qs-note">You can run the same Quick Prompt on N agents in parallel to compare outputs.</p>
-      </div>
-
-      <div class="qs-stage">
-        <div class="qs-num">STAGE 04</div>
-        <div class="qs-title">Workflow from a template</div>
-        <p class="qs-body"><em>Automation → Workflows</em> tab, click <strong>New</strong> and pick a preset (<em>Ticket-to-PR</em>, <em>Feasibility-Autopilot</em>, <em>Feature Planner</em>…). Kronn pre-fills the steps <code>Brief → Architecture → Code → Tests → Review</code> with their human Gates. All you do is approve at each Gate.</p>
-        <p class="qs-note">The Quick Prompts from STAGE 03 work as building blocks inside your custom workflows.</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- LEVEL 7 · CONCEPTS -->
-  <section class="section" id="level-7">
-    <a class="level-tag" href="#level-7">LEVEL 7 · CONCEPTS</a>
-    <h2 class="section-title">The technical <span class="li">vocabulary</span>.</h2>
-    <p class="section-intro">
-      Eleven terms that show up everywhere in Kronn. Quick glossary to decode the rest: what it is, what it does.
-    </p>
-
-    <div class="concepts-grid">
-
-      <div class="concept-card">
-        <div class="concept-term">Quick Prompt</div>
-        <p class="concept-def">Reusable prompt template with variables <code>{{ticket}}</code>, <code>{{context}}</code>. <strong>Versioned</strong>. Metrics recorded per version (tokens, duration, cost). <em>✨ Improver</em> button to iterate with AI.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">QP Chain</div>
-        <p class="concept-def">A sequence of Quick Prompts. Each QP can reference <code>{{previous_qp.output}}</code> to <strong>chain</strong> the previous output. Drag &amp; drop reorderable.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">MCP</div>
-        <p class="concept-def"><em>Model Context Protocol</em> · open standard (by Anthropic) letting AI agents access external tools. Kronn relies on MCP to <strong>bridge the CLIs</strong> and expose its own tools via <code>kronn-internal</code>.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">StepType</div>
-        <p class="concept-def">The 15 workflow step types: 2 AI (<code>Agent</code>, <code>BatchQuickPrompt</code>), 10 <strong>mechanical</strong> zero-token steps (including <code>CollectApiData</code>, <code>TransformData</code>, <code>PublishPageData</code> and <code>TaskBoard</code>), and 3 for composition (<code>SubWorkflow</code>, <code>TriggerWorkflow</code>, <code>DelegateSubtasks</code>).</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">AutoPilot</div>
-        <p class="concept-def">Opt-in loop after audit: Kronn detects <strong>tech debt</strong>, creates Jira tickets via MCP, pre-configures a workflow to handle them. One click, done.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">Feasibility-Gated</div>
-        <p class="concept-def">Implementation pattern for big tickets: Kronn generates a feasibility <em>YAML manifest</em>, then a <strong>human Gate</strong> (you approve or reject), <em>then</em> the agent codes following the manifest. Zero surprise.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">docs/AGENTS.md</div>
-        <p class="concept-def">The canonical doc source for a Kronn project. Generated by the audit. <strong>Tier-loaded</strong> (light always-on, sections on-demand). Auto-read by every CLI that opens the project.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">Plugin</div>
-        <p class="concept-def">4 flavors: <strong>MCP</strong> (vendor exposes a server, e.g. Atlassian), <strong>API</strong> (API-only vendor packaged, e.g. Resend), <strong>Hybrid</strong> (both), <strong>Custom API</strong> (declare your own endpoints).</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">Step shadow</div>
-        <p class="concept-def">A re-run of one step beside its main execution, on the same input, with another agent, model, prompt or skill versions. Gates and steps acting outside Kronn never run one; optionally merged into the step's output: <strong>compare first</strong>, switch after (<a href="#kronn-way">how</a>).</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">Trust level</div>
-        <p class="concept-def"><strong>Standard</strong> (every sensitive action asks), <strong>Trusted</strong> or <strong>Full access</strong>: what your agents may do without asking, per instance, workflow or room. Raising one needs an authenticator code.</p>
-      </div>
-
-      <div class="concept-card">
-        <div class="concept-term">Worker</div>
-        <p class="concept-def">An agent that executes <strong>one task</strong> in its own git worktree and sub-discussion, then delivers to the room's principal for review against the Definition of Done.</p>
-      </div>
-
-    </div>
-  </section>
-
-  <!-- LEVEL 8 · SECURITY & PRIVACY -->
-  <section class="section" id="level-8">
-    <a class="level-tag" href="#level-8">LEVEL 8 · SECURITY &amp; PRIVACY</a>
-    <h2 class="section-title">Your machine.<br><span class="li">Your data.</span></h2>
-    <p class="section-intro">
-      Local-first by default. No telemetry, no cookies, no Kronn server. Here is what is protected, and what we don't have yet: <em>honesty over a shiny compliance badge</em>.
-    </p>
-
-    <div class="security-grid">
-
-      <div class="sec-panel">
-        <div class="sec-title">Local-first</div>
-        <ul class="sec-list good">
-          <li>Local SQLite DB in Kronn's data directory (<code>~/Library/Application Support/com.kronn.kronn</code> on macOS, <code>~/.config/kronn</code> on Linux, <code>%APPDATA%\kronn\kronn\config</code> on Windows)</li>
-          <li>Discussions, QPs, audits, configs: all on your machine</li>
-          <li>No cloud sync, no telemetry, no cookies</li>
-          <li>Your data only leaves if YOU launch a workflow that calls a cloud LLM</li>
-        </ul>
-      </div>
-
-      <div class="sec-panel">
-        <div class="sec-title">Secrets &amp; keys</div>
-        <ul class="sec-list good">
-          <li>Credentials encrypted (AES-256-GCM) in the database; the key comes from <code>KRONN_ENCRYPTION_KEK</code>, else the OS keychain (macOS and Windows), else a <code>0600</code> file in the data directory; an Argon2id recovery passphrase survives the loss of the machine</li>
-          <li>Kronn's data directory hidden from agents by an OS sandbox (macOS, Linux)</li>
-          <li>Anti-secret filter on the audit: <code>.env</code> and vendor prefixes filtered before <code>docs/AGENTS.md</code></li>
-          <li>No Kronn env var pushed to third-party CLIs</li>
-        </ul>
-      </div>
-
-      <div class="sec-panel">
-        <div class="sec-title">Exec &amp; Gate</div>
-        <ul class="sec-list good">
-          <li><code>Exec</code> step restricted to an allowlist (literal argv, no shell)</li>
-          <li>Step <code>Gate</code> human-in-the-loop: the agent waits for your explicit approval</li>
-          <li>Audit log: each run persisted with timestamp, tokens, steps executed</li>
-          <li>Trust levels (Standard · Trusted · Full access): raising one needs an authenticator code</li>
-        </ul>
-      </div>
-
-      <div class="sec-panel warn">
-        <div class="sec-title">What we don't have</div>
-        <ul class="sec-list warn">
-          <li><strong>Not yet v1.0 stable.</strong> Current version v0.15.4, early access. The API, step types and schemas may evolve between versions.</li>
-          <li>No SOC2 or GDPR certification at this time</li>
-          <li>Single-user: P2P sharing (between your machines or with a contact) is opt-in and off by default; across two machines, each one goes through a TLS proxy (tailscale serve, for example); no RBAC or team management</li>
-          <li>If you use Anthropic / OpenAI / Google, your prompts go to them: their responsibility, not ours</li>
-          <li>AGPL-3.0 → auditable code, but no external security audit at this stage</li>
-        </ul>
-      </div>
-
-    </div>
-  </section>
-
+    </section>
   </main>
-
-  <footer>
-    <div class="game-over">· Continue? ·</div>
-    <a href="https://github.com/DocRoms/Kronn" target="_blank" rel="noopener">github.com/DocRoms/Kronn</a>
-    <span class="credits">kronn v0.15.4 · agpl-3.0 · rust × typescript · made by <a href="https://www.docroms.com/" target="_blank" rel="noopener">d.r.</a></span>
-  </footer>
-
-</div>
-
-  <script>
-  // Five looping videos on one page is five decoders running for nothing. Each one
-  // plays while it is on screen and stops when it leaves; `muted` keeps autoplay
-  // allowed, and a browser that defers autoplay still gets a play() on entry.
-  (function () {
-    var videos = Array.prototype.slice.call(document.querySelectorAll('.gallery-card video'));
-    if (!videos.length || !('IntersectionObserver' in window)) return;
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        var v = entry.target;
-        if (entry.isIntersecting) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
-        else if (!v.paused) { v.pause(); }
-      });
-    }, { rootMargin: '150px 0px' });
-    videos.forEach(function (v) { io.observe(v); });
-  })();
-
-  // Native gallery lightbox / carousel — progressive enhancement over the <a> links.
-  (function () {
-    var links = Array.prototype.slice.call(document.querySelectorAll('.gallery-card a'));
-    if (!links.length) return;
-    var L = {
-      fr: { gallery: 'Galerie de captures Kronn', close: 'Fermer', prev: 'Image précédente', next: 'Image suivante', link: 'Copier le lien', copied: 'Lien copié' },
-      en: { gallery: 'Kronn screenshot gallery', close: 'Close', prev: 'Previous image', next: 'Next image', link: 'Copy link', copied: 'Link copied' },
-      es: { gallery: 'Galería de capturas de Kronn', close: 'Cerrar', prev: 'Imagen anterior', next: 'Imagen siguiente', link: 'Copiar el enlace', copied: 'Enlace copiado' }
-    };
-    var t = L[(document.documentElement.lang || 'en').slice(0, 2)] || L.en;
-    var items = links.map(function (a) {
-      var fig = a.closest('.gallery-card');
-      var cap = fig && fig.querySelector('figcaption');
-      var img = a.querySelector('img');
-      var vid = a.querySelector('video');
-      var webm = vid && vid.querySelector('source[type="video/webm"]');
-      return {
-        video: !!vid,
-        // L'identifiant partagé est le nom du fichier, pas son rang : la galerie
-        // a déjà été réordonnée trois fois, un lien en #media=7 aurait suivi.
-        slug: a.getAttribute('href').replace(/^screenshots\//, '').replace(/\.[a-z0-9]+$/i, ''),
-        src: a.getAttribute('href'),
-        webm: webm ? webm.getAttribute('src') : '',
-        caption: cap ? cap.innerHTML : '',
-        alt: (img || vid) ? ((img || vid).getAttribute('alt') || (img || vid).getAttribute('aria-label') || '') : ''
-      };
-    });
-    var overlay = document.createElement('div');
-    overlay.className = 'lb-overlay';
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', t.gallery);
-    overlay.setAttribute('aria-hidden', 'true');
-    overlay.innerHTML =
-      '<button class="lb-close" type="button" aria-label="' + t.close + '">×</button>' +
-      '<div class="lb-stage">' +
-        '<button class="lb-btn lb-prev" type="button" aria-label="' + t.prev + '">‹</button>' +
-        '<img class="lb-img" alt="" />' +
-        '<video class="lb-vid" controls loop muted playsinline preload="metadata" hidden></video>' +
-        '<button class="lb-btn lb-next" type="button" aria-label="' + t.next + '">›</button>' +
-      '</div>' +
-      '<div class="lb-count" aria-live="polite"></div>' +
-      '<button class="lb-link" type="button">' + t.link + '</button>' +
-      '<div class="lb-cap"></div>';
-    document.body.appendChild(overlay);
-    var imgEl = overlay.querySelector('.lb-img');
-    var vidEl = overlay.querySelector('.lb-vid');
-    var capEl = overlay.querySelector('.lb-cap');
-    var countEl = overlay.querySelector('.lb-count');
-    var linkEl = overlay.querySelector('.lb-link');
-    var linkTimer = null;
-    var idx = 0, lastFocus = null;
-    function stopVideo() {
-      vidEl.pause();
-      vidEl.removeAttribute('src');
-      vidEl.innerHTML = '';
-      vidEl.load();
-    }
-    function render() {
-      var it = items[idx];
-      stopVideo();
-      if (it.video) {
-        // Les deux sources, dans l'ordre de la carte : mp4 d'abord, webm en secours.
-        vidEl.innerHTML =
-          '<source src="' + it.src + '" type="video/mp4" />' +
-          (it.webm ? '<source src="' + it.webm + '" type="video/webm" />' : '');
-        vidEl.setAttribute('aria-label', it.alt);
-        vidEl.load();
-        imgEl.hidden = true; imgEl.removeAttribute('src');
-        vidEl.hidden = false;
-        var play = vidEl.play();
-        if (play && play.catch) play.catch(function () {});
-      } else {
-        vidEl.hidden = true;
-        imgEl.hidden = false;
-        imgEl.src = it.src; imgEl.alt = it.alt;
-      }
-      capEl.innerHTML = it.caption;
-      countEl.textContent = (idx + 1) + ' / ' + items.length;
-      // Précharger le voisin n'a de sens que pour une image : une vidéo se
-      // télécharge en continu, et en précharger deux annule le bénéfice.
-      [1, -1].forEach(function (d) {
-        var near = items[(idx + d + items.length) % items.length];
-        if (!near.video) { var p = new Image(); p.src = near.src; }
-      });
-    }
-    function shareUrl(i) {
-      return location.origin + location.pathname + location.search + '#media=' + items[i].slug;
-    }
-    // replaceState plutôt que pushState : sinon parcourir vingt-quatre diapos
-    // laisse vingt-quatre entrées dans l'historique et le bouton Retour ne
-    // ramène plus à la page d'où l'on vient.
-    // A page opened from a file, or set as raw content, has no origin to write
-    // a history entry against, and replaceState throws there. The address is a
-    // convenience; the carousel has to open either way, so the failure is
-    // swallowed rather than allowed to take the dialog down with it.
-    function rewriteAddress(url) {
-      if (!history.replaceState) { return; }
-      try { history.replaceState(null, '', url); } catch (e) { /* no origin */ }
-    }
-    function writeHash(i) { rewriteAddress(shareUrl(i)); }
-    function clearHash() {
-      rewriteAddress(location.pathname + location.search + '#gallery');
-    }
-    function indexFromHash() {
-      var m = /^#media=(.+)$/.exec(location.hash || '');
-      if (!m) { return -1; }
-      var key = decodeURIComponent(m[1]);
-      for (var i = 0; i < items.length; i++) { if (items[i].slug === key) { return i; } }
-      var n = parseInt(key, 10);              // #media=7 marche aussi, par commodité
-      return (n >= 1 && n <= items.length) ? n - 1 : -1;
-    }
-    function openAt(i, keepHash) { idx = i; lastFocus = document.activeElement; render(); overlay.setAttribute('aria-hidden', 'false'); overlay.classList.add('open'); document.body.classList.add('lb-lock'); overlay.querySelector('.lb-close').focus(); if (!keepHash) { writeHash(i); } }
-    function close() { overlay.classList.remove('open'); overlay.setAttribute('aria-hidden', 'true'); document.body.classList.remove('lb-lock'); imgEl.removeAttribute('src'); stopVideo(); clearHash(); if (lastFocus && lastFocus.focus) lastFocus.focus(); }
-    function go(step) { idx = (idx + step + items.length) % items.length; render(); writeHash(idx); }
-    links.forEach(function (a, i) { a.addEventListener('click', function (e) { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); openAt(i); }); });
-    linkEl.addEventListener('click', function () {
-      var url = shareUrl(idx);
-      var done = function () {
-        linkEl.textContent = t.copied;
-        clearTimeout(linkTimer);
-        linkTimer = setTimeout(function () { linkEl.textContent = t.link; }, 1800);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(done, function () { window.prompt(t.link, url); });
-      } else {
-        window.prompt(t.link, url);       // pas de presse-papiers hors contexte sûr
-      }
-    });
-    overlay.querySelector('.lb-close').addEventListener('click', close);
-    overlay.querySelector('.lb-prev').addEventListener('click', function () { go(-1); });
-    overlay.querySelector('.lb-next').addEventListener('click', function () { go(1); });
-    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
-    document.addEventListener('keydown', function (e) {
-      if (!overlay.classList.contains('open')) return;
-      if (e.key === 'Escape') { e.preventDefault(); close(); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
-      else if (e.key === 'Tab') {
-        var buttons = overlay.querySelectorAll('button');
-        var first = buttons[0], last = buttons[buttons.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-      }
-    });
-    function openFromHash(scroll) {
-      var i = indexFromHash();
-      if (i < 0) { return false; }
-      if (scroll) {
-        var card = links[i].closest('.gallery-card');
-        if (card && card.scrollIntoView) { card.scrollIntoView({ block: 'center' }); }
-      }
-      openAt(i, true);
-      return true;
-    }
-    window.addEventListener('hashchange', function () {
-      if (!openFromHash(false) && overlay.classList.contains('open')) { close(); }
-    });
-    openFromHash(true);                     // un lien partagé ouvre sa diapo
-  })();
-  </script>
+  <footer></footer>
 </body>
 </html>

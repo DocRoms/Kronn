@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Travailler avec plusieurs agents · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/agents.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/agents.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/agents.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/agents.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/agents.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/agents.html">
+  <meta name="description" content="Dans Kronn, plusieurs agents partagent la discussion, les fichiers et les décisions du projet. Chacun peut reprendre le travail sans vous demander de résumer les échanges.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Travailler avec plusieurs agents · Kronn">
+  <meta property="og:description" content="Dans Kronn, plusieurs agents partagent la discussion, les fichiers et les décisions du projet. Chacun peut reprendre le travail sans vous demander de résumer les échanges.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/agents.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/agents-fr.jpg">
+  <meta property="og:image:alt" content="Kronn · Discussion entre agents">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Travailler avec plusieurs agents · Kronn">
+  <meta name="twitter:description" content="Dans Kronn, plusieurs agents partagent la discussion, les fichiers et les décisions du projet. Chacun peut reprendre le travail sans vous demander de résumer les échanges.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/agents-fr.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Discussion entre agents">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="agents">
+  <a class="skip" href="#contenu">Aller au contenu</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Agents</div>
+          <h1>Faites travailler vos agents IA <em>ensemble</em></h1>
+          <p class="lead">Dans Kronn, plusieurs agents partagent la discussion, les fichiers et les décisions du projet. Chacun peut reprendre le travail sans vous demander de résumer les échanges.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="recherche" data-label="Revoir une discussion"></button>
+            <a href="#validation" class="text">Suivre les tâches <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="Le ticket nº 17, de la discussion au suivi"></figure>
+      </div>
+    </section>
+    <section id="travail" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Espaces Git isolés</div>
+        <h2>Travaillez sur deux dépôts en parallèle</h2>
+        <p>Codex reproduit le défaut du filtre et vérifie que l’interface envoie le bon statut. Pendant ce temps, Claude Code corrige la requête dans le dépôt de l’API.</p>
+        <p>Si le test échoue encore, renvoyez la correction à Claude. Le travail de Codex reste disponible pour la revue.</p>
+        <a class="text" href="#publier">Préparer la revue des modifications <i data-icon="arrow"></i></a>
+      </div>
+      <div>
+        <figure data-shot="travail"></figure>
+        <details class="try"><summary>Simuler deux modifications en parallèle</summary>
+          <div class="window" id="review">
+            <div class="bar"><span><i data-icon="git"></i> Filtrage des tickets</span><small>Simulation</small></div>
+            <div id="deliveries" aria-live="polite"></div>
+            <div class="footline"><a href="automatiser.html?test=echec#correction">Essayer la correction automatique <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Recommencer la revue"><i data-icon="refresh"></i></button></div>
+          </div>
+        </details>
+      </div>
+    </div></section>
+    <section id="validation" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Planification</div>
+        <h2>Laissez vos agents se passer le relais</h2>
+        <p>Dans le plan de travail partagé, les agents indiquent ce qu’ils ont vérifié et ce qui reste à faire. Ici, le défaut est reproduit. La relecture dépend de la correction du filtre.</p>
+        <p>L’agent chargé d’une tâche, le <em>worker</em>, dispose de sa propre discussion et d’un espace Git isolé. Si vous activez le lancement automatique, Kronn lui confie la prochaine tâche prête.</p>
+        <a class="text" href="#planifier">Déléguer une tâche à un agent <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="plan"></figure>
+    </section>
+    <section id="premier-audit" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Audit du projet</div>
+        <h2>Documentez les exceptions du projet</h2>
+        <p>Un agent analyse le dépôt et signale que le bilan de 9 h paraît même si les résultats des tests manquent.</p>
+        <p>L’équipe a besoin des tickets dès 9 h. Consignez cette raison pendant l’audit. Les agents suivants pourront en tenir compte avant de proposer de bloquer la publication.</p>
+        <a href="#audit" class="text">Voir les documents produits par l’audit <i data-icon="arrow"></i></a>
+      </div>
+      <div>
+        <figure data-shot="audit"></figure>
+        <details class="try"><summary>Simuler une décision après l’audit</summary>
+          <div class="window" id="finding">
+            <div class="bar"><span><i data-icon="search"></i> Audit du rapport de 9 h</span><small>Simulation</small></div>
+            <div id="decision" aria-live="polite"></div>
+            <div class="footline"><a href="automatiser.html?rapport=partiel#tableau">Voir le rapport partiel <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Recommencer la validation de l’audit"><i data-icon="refresh"></i></button></div>
+          </div>
+        </details>
+      </div>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>多智能体协作 · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/agents.zh.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/agents.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/agents.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/agents.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/agents.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/agents.html">
+  <meta name="description" content="在 Kronn 中，多个智能体共享讨论、文件和项目决策。每个智能体都可以直接接手工作，无需您复述之前的交流内容。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="多智能体协作 · Kronn">
+  <meta property="og:description" content="在 Kronn 中，多个智能体共享讨论、文件和项目决策。每个智能体都可以直接接手工作，无需您复述之前的交流内容。">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/agents.zh.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/agents-zh.jpg">
+  <meta property="og:image:alt" content="Kronn · 智能体之间的对话">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="多智能体协作 · Kronn">
+  <meta name="twitter:description" content="在 Kronn 中，多个智能体共享讨论、文件和项目决策。每个智能体都可以直接接手工作，无需您复述之前的交流内容。">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/agents-zh.jpg">
+  <meta name="twitter:image:alt" content="Kronn · 智能体之间的对话">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/zh.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="agents">
+  <a class="skip" href="#contenu">转到主要内容</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">智能体</div>
+          <h1>让 AI 智能体 <em>协同工作</em></h1>
+          <p class="lead">在 Kronn 中，多个智能体共享讨论、文件和项目决策。每个智能体都可以直接接手工作，无需您复述之前的交流内容。</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="recherche" data-label="回顾讨论"></button>
+            <a href="#validation" class="text">跟踪任务 <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="第 17 号工单，从讨论到跟踪"></figure>
+      </div>
+    </section>
+    <section id="travail" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">隔离的 Git 空间</div>
+        <h2>同时处理两个仓库</h2>
+        <p>Codex 复现了过滤器的缺陷，并验证界面是否发送了正确的状态。与此同时，Claude Code 正在 API 仓库中修复请求。</p>
+        <p>如果测试仍然失败，请将修复结果返回给 Claude。Codex 的工作成果仍可用于审查。</p>
+        <a class="text" href="#publier">准备审查变更 <i data-icon="arrow"></i></a>
+      </div>
+      <div>
+        <figure data-shot="travail"></figure>
+        <details class="try"><summary>并行模拟两项变更</summary>
+          <div class="window" id="review">
+            <div class="bar"><span><i data-icon="git"></i> 工单筛选</span><small>模拟</small></div>
+            <div id="deliveries" aria-live="polite"></div>
+            <div class="footline"><a href="automatiser.zh.html?test=echec#correction">试用自动修复 <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="重新开始审查"><i data-icon="refresh"></i></button></div>
+          </div>
+        </details>
+      </div>
+    </div></section>
+    <section id="validation" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">规划</div>
+        <h2>让智能体之间接力协作</h2>
+        <p>在共享工作区中，智能体会标明已验证的内容和待办事项。此处，缺陷已被复现。复审取决于过滤器的修复。</p>
+        <p>承担任务的智能体，即 <em>worker</em>，拥有独立的会话和隔离的 Git 空间。启用自动启动后，Kronn 会将下一个就绪任务分配给它。</p>
+        <a class="text" href="#planifier">将任务委派给智能体 <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="plan"></figure>
+    </section>
+    <section id="premier-audit" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">项目审计</div>
+        <h2>记录项目的例外情况</h2>
+        <p>智能体分析代码仓库后发现，尽管缺少测试结果，9 小时的工时报告仍被提交。</p>
+        <p>团队需要在 9 点前拿到工单。请在审计期间记录这一原因。后续智能体可在建议阻止发布前予以考虑。</p>
+        <a href="#audit" class="text">查看审计生成的文档 <i data-icon="arrow"></i></a>
+      </div>
+      <div>
+        <figure data-shot="audit"></figure>
+        <details class="try"><summary>审计后模拟决策</summary>
+          <div class="window" id="finding">
+            <div class="bar"><span><i data-icon="search"></i> 审计 9 小时的报告</span><small>模拟</small></div>
+            <div id="decision" aria-live="polite"></div>
+            <div class="footline"><a href="automatiser.zh.html?rapport=partiel#tableau">查看部分报告 <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="重新运行审计验证"><i data-icon="refresh"></i></button></div>
+          </div>
+        </details>
+      </div>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>

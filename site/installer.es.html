@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Instalar Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/installer.es.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/installer.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/installer.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/installer.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/installer.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/installer.html">
+  <meta name="description" content="Para una instalación guiada, copia el prompt en una conversación con Codex. Podrá basarse en tus intercambios para identificar las tareas a automatizar.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Instalar Kronn">
+  <meta property="og:description" content="Para una instalación guiada, copia el prompt en una conversación con Codex. Podrá basarse en tus intercambios para identificar las tareas a automatizar.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/installer.es.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/installer-es.jpg">
+  <meta property="og:image:alt" content="Kronn · Agentes de línea de comandos detectados">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Instalar Kronn">
+  <meta name="twitter:description" content="Para una instalación guiada, copia el prompt en una conversación con Codex. Podrá basarse en tus intercambios para identificar las tareas a automatizar.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/installer-es.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Agentes de línea de comandos detectados">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/es.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+</head>
+<body data-page="installer">
+  <a class="skip" href="#contenu">Ir al contenido</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Instalación</div>
+          <h1>Instala Kronn <em>en tu equipo</em></h1>
+          <p class="lead">Para una instalación guiada, copia el prompt en una conversación con Codex. Podrá basarse en tus intercambios para identificar las tareas a automatizar.</p>
+          <div class="actions"><a href="#choisir" class="btn">Elegir mi instalación <i data-icon="arrow"></i></a></div>
+        </div>
+        <div id="installation"></div>
+      </div>
+    </section>
+    <section class="tint" id="choisir"><div class="wrap block showcase duo install">
+      <div class="note"><div class="eyebrow">Aplicación de escritorio</div><h2>En tu ordenador</h2>
+        <p>En macOS, Windows o Linux, la aplicación puede usar los agentes ya instalados y conectados en tu ordenador.</p>
+        <a class="btn" href="https://github.com/DocRoms/Kronn/releases/latest">Descargar Kronn <i data-icon="download"></i></a>
+      </div>
+      <div class="note"><div class="eyebrow">Docker</div><h2>En tu servidor</h2>
+        <p>En Linux o Windows con WSL2, comprueba que las herramientas necesarias sean accesibles desde el contenedor. En Mac, usa la aplicación para acceder a los agentes del host.</p>
+        <a class="btn secondary" href="https://github.com/DocRoms/Kronn/blob/main/docs/install.md">Leer la guía de Docker <i data-icon="external"></i></a>
+      </div>
+    </div></section>
+    <section id="debut" class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Primeros pasos</div>
+        <h2>Comprueba los agentes detectados</h2>
+        <p>En el primer arranque, el asistente detecta los agentes instalados y te guía para configurar las claves API y los permisos.</p>
+        <p>Si falta un agente en la lista, instálalo en el entorno donde se ejecuta Kronn y vuelve a lanzar la detección desde los ajustes.</p>
+        <a class="text" href="connexions.es.html#cli">Ver los agentes compatibles <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="detection"></figure>
+    </section>
+    <section id="premier-workflow" class="tint"><div class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Primer proyecto</div>
+        <h2>Comprueba el repositorio y la rama</h2>
+        <p>Abre tu proyecto en Kronn. Verifica la rama activa y los cambios locales antes de asignar una primera tarea a un agente.</p>
+        <a class="text" href="automatiser.es.html?test=echec#correction">Probar la corrección de un test en simulación <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="projet"></figure>
+    </div></section>
+    <section id="libre" class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Código abierto · AGPL-3.0</div>
+        <h2>Sigue la evolución de Kronn</h2>
+        <p>Consulta los cambios antes de una actualización, localiza el código de una funcionalidad o reporta un problema al equipo en GitHub.</p>
+        <div class="actions">
+          <a class="btn" href="https://github.com/DocRoms/Kronn/blob/main/CHANGELOG.md">Ver las versiones <i data-icon="external"></i></a>
+          <a class="text" href="https://github.com/DocRoms/Kronn/commits/main/">Explorar los commits <i data-icon="external"></i></a>
+        </div>
+      </div>
+      <div class="window">
+        <div class="bar"><span><i data-icon="git"></i> Extractos del registro de versiones</span></div>
+        <ol class="releases">
+          <li><b>0.15.4</b> · 20 de diciembre de 2026<p>Trabajar en varios repositorios para un mismo ticket.</p></li>
+          <li><b>0.15.3</b> · 19 de noviembre de 2026<p>Elegir el modelo de decisión desde la vista general del workflow.</p></li>
+          <li><b>0.15.2</b> · 8 de noviembre de 2026<p>Ajustar el nivel de confianza otorgado a los agentes.</p></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+  <footer></footer>
+</body>
+</html>

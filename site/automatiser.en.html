@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Create and run workflows · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/automatiser.en.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/automatiser.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/automatiser.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/automatiser.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/automatiser.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/automatiser.html">
+  <meta name="description" content="Assemble steps in the editor or ask an agent for a draft. Define what triggers the workflow, which branches to follow, and the stop conditions.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Create and run workflows · Kronn">
+  <meta property="og:description" content="Assemble steps in the editor or ask an agent for a draft. Define what triggers the workflow, which branches to follow, and the stop conditions.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/automatiser.en.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/automatiser-en.jpg">
+  <meta property="og:image:alt" content="Kronn · Code review workflow">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Create and run workflows · Kronn">
+  <meta name="twitter:description" content="Assemble steps in the editor or ask an agent for a draft. Define what triggers the workflow, which branches to follow, and the stop conditions.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/automatiser-en.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Code review workflow">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/en.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="automatiser">
+  <a class="skip" href="#contenu">Skip to content</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Workflows</div>
+          <h1>Automate tasks <em>on your terms</em></h1>
+          <p class="lead">Assemble steps in the editor or ask an agent for a draft. Define what triggers the workflow, which branches to follow, and the stop conditions.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="veille" data-label="Create a monitoring bot"></button>
+            <a href="#correction" class="text">Test a loop <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="Creating and triggering a monitor"></figure>
+      </div>
+    </section>
+    <section id="revue" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Automatic decisions</div>
+        <h2>Adapt the review to changed files</h2>
+        <p>In this review, nine of eleven steps run without AI. At step 5, a local model examines the list of changed files.</p>
+        <p>If only documentation changes, the workflow moves to tagging. If code changes, an agent reviews it at step 6. You approve its assessment before it publishes to GitHub.</p>
+        <a class="text" href="#decider">Set transition conditions <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="parcours"></figure>
+    </div></section>
+    <section id="tableau" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Create with an agent</div>
+        <h2>Specify when your bot should publish</h2>
+        <p>Give the agent an instruction that also covers outages.</p>
+        <blockquote>&quot;Every morning at 9 AM, show the blocked Jira tickets and the tests that failed overnight. If the test server is down, show the tickets anyway.&quot;</blockquote>
+        <p>Test the draft with each source unavailable in turn. Once enabled, this bot prepares the report without calling a model.</p>
+      </div>
+      <div class="window" id="draft"><div class="bar"><span><i data-icon="report"></i> 9 AM report</span><small>Simulation</small></div>
+        <div id="schedule" aria-live="polite"></div>
+        <div class="footline"><a href="connexions.en.html#sources">Set up both sources <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Go back to the draft"><i data-icon="refresh"></i></button></div>
+      </div>
+    </section>
+    <section id="correction" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Correction loops</div>
+        <h2>Distinguish an outage from a code defect</h2>
+        <p>A 503 error retries the ticket read. If the test finds a closed ticket in the open ticket list, a model examines the log to determine the cause.</p>
+        <p>If the code is at fault, Claude fixes the filter and the workflow reruns the test. After two fixes, or if the diagnosis is uncertain, you decide what happens next.</p>
+        <a href="reprise.en.html" class="text">Prepare recovery after an error <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="loop"><div class="bar"><span><i data-icon="branch"></i> Filter test</span><small>Simulation</small></div>
+        <div id="choices" aria-live="polite"></div>
+        <div class="footline"><span id="counter"></span><button class="icon" data-reset aria-label="Rerun the test"><i data-icon="refresh"></i></button></div>
+      </div>
+    </div></section>
+    <section id="tableaux-de-bord" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Custom interfaces</div>
+        <h2>Wire up your dashboard buttons</h2>
+        <p>In &quot;My Todo&quot;, check a task and confirm. This Artifact button launches the workflow that updates its status.</p>
+        <p>An authorized agent can also create a board linked to GitHub. In the simulation, a button assigns you a ticket and launches Codex with its description.</p>
+        <button data-watch="tableau"></button>
+        <a class="text" href="#transfert">Export the board and its workflows <i data-icon="arrow"></i></a>
+      </div>
+      <div>
+        <figure data-shot="tableau"></figure>
+        <details class="try"><summary>Simulate a GitHub ticket assignment</summary>
+          <div class="window" id="board">
+            <div class="bar"><span><i data-icon="git"></i> Contribution board</span><small>Simulation</small></div>
+            <div id="ticket" aria-live="polite"></div>
+            <div class="footline"><a href="#transfert">See what the team receives <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Reset the board"><i data-icon="refresh"></i></button></div>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer></footer>
+</body>
+</html>

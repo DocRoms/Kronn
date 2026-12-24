@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Suivre et comparer les résultats · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/suivi.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/suivi.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/suivi.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/suivi.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/suivi.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/suivi.html">
+  <meta name="description" content="Pour comparer deux modèles, regardez leurs réponses, la durée et les tokens consommés. Pour évaluer un prompt ou un skill, gardez le modèle et les données identiques.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Suivre et comparer les résultats · Kronn">
+  <meta property="og:description" content="Pour comparer deux modèles, regardez leurs réponses, la durée et les tokens consommés. Pour évaluer un prompt ou un skill, gardez le modèle et les données identiques.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/suivi.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/suivi-fr.jpg">
+  <meta property="og:image:alt" content="Kronn · Comparaison des résultats de plusieurs agents">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Suivre et comparer les résultats · Kronn">
+  <meta name="twitter:description" content="Pour comparer deux modèles, regardez leurs réponses, la durée et les tokens consommés. Pour évaluer un prompt ou un skill, gardez le modèle et les données identiques.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/suivi-fr.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Comparaison des résultats de plusieurs agents">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="suivi">
+  <a class="skip" href="#contenu">Aller au contenu</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Observabilité</div>
+          <h1>Mesurez ce que change <em>chaque variante</em></h1>
+          <p class="lead">Pour comparer deux modèles, regardez leurs réponses, la durée et les tokens consommés. Pour évaluer un prompt ou un skill, gardez le modèle et les données identiques.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="comparaison" data-label="Comparer les modèles"></button>
+            <a href="#journal" class="text">Voir les mesures <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="Une traduction évaluée sur trois modèles"></figure>
+      </div>
+    </section>
+    <section id="essai" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Shadow runs</div>
+        <h2>Isolez l’effet d’un changement de skill</h2>
+        <p>Dans l’éditeur, ouvrez la rubrique Shadows de l’étape Agent. Ajoutez une variante et choisissez la nouvelle version du skill personnalisé dans « Versions comparées ».</p>
+        <p>Pour limiter le coût, testez la variante une fois sur dix, par exemple. Vous pouvez aussi fixer un plafond de tokens et une durée maximale.</p>
+        <a class="text" href="#variantes">Vérifier les conditions du test <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="trial">
+        <div class="bar"><span><i data-icon="branch"></i> Revue du filtre</span><small>Simulation</small></div>
+        <div id="versions" aria-live="polite"></div>
+        <div class="footline"><a href="#analyse">Évaluer sur plusieurs essais <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Recommencer la comparaison"><i data-icon="refresh"></i></button></div>
+      </div>
+    </div></section>
+    <section id="analyse" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Historique et versions</div>
+        <h2>Confrontez les avis aux défauts connus</h2>
+        <p>Un nouvel avis peut repérer plus de défauts et aussi multiplier les fausses alertes. Pour faire le tri, demandez à un agent autorisé de relire les journaux.</p>
+        <blockquote>« Compare les dix dernières revues. Pour chaque version, relève les défauts confirmés, les fausses alertes, le temps et les tokens. Recommande une version et explique ton choix. »</blockquote>
+        <a class="text" href="#prompts">Appliquer la version retenue à cette étape <i data-icon="arrow"></i></a>
+      </div>
+      <div class="note">
+        <h3>Une revue de code à plusieurs agents</h3>
+        <p>Dans un autre essai publié par le projet Kronn, les agents ont examiné 16 demandes de fusion. Les pourcentages indiquent la part des 99 défauts connus qu’ils ont repérés.</p>
+        <div class="bars">
+          <div>Un agent, une lecture <b>84 %</b><span style="--value:84%"></span></div>
+          <div>Le même agent, deux lectures <b>85 %</b><span style="--value:85%"></span></div>
+          <div>Deux agents, avis combinés <b>90 %</b><span style="--value:90%"></span></div>
+        </div>
+        <p>Ces chiffres concernent cet échantillon. Le nombre de fausses alertes reste inconnu.</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/guides/shadow-runs.md">Consulter l’essai sur GitHub <i data-icon="external"></i></a>
+      </div>
+    </section>
+    <section id="journal" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Durée, coût et tokens</div>
+        <h2>Comparez le temps et les tokens</h2>
+        <p>Trois agents ont produit un casse-briques jouable. Le quatrième s’est arrêté après trois secondes. Sélectionnez une ligne pour voir ce que recouvre chaque durée.</p>
+        <a class="text" href="#economies">Réduire les tokens échangés <i data-icon="arrow"></i></a>
+        <figure data-shot="comparaison"></figure>
+      </div>
+      <div class="window" id="compare">
+          <div class="bar"><span><i data-icon="chart"></i> Création du jeu</span><small>Mesures réelles</small></div>
+          <div class="records">
+            <button aria-pressed="true">Claude Code<span>9 684 tokens</span><span>1 min 02 s</span></button>
+            <button aria-pressed="false">Ollama<span>8 831 tokens</span><span>6 min 36 s</span></button>
+            <button aria-pressed="false">Codex<span>39 107 tokens</span><span>8 min 30 s</span></button>
+            <button aria-pressed="false">OpenCode<span>Échec</span><span>3 s</span></button>
+          </div>
+          <p class="legend">Les tokens sont les unités de texte traitées par le modèle. Ce décompte exclut les lectures et les écritures du cache.</p>
+          <div id="reading" class="pad" aria-live="polite"></div>
+        </div>
+    </div></section>
+    <section id="logs" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Journal d’exécution</div>
+        <h2>Retrouvez la version réellement exécutée</h2>
+        <p>Le journal conserve la définition du workflow au lancement. Même si vous avez modifié les étapes depuis, vous pouvez reconstituer ce qui s’est passé.</p>
+        <p>Pour « Ma Todo », ouvrez l’exécution liée au clic sur la tâche. Vérifiez le résultat des deux étapes, puis le statut de la tâche dans le plan de travail.</p>
+        <a class="text" href="#historique">Consulter les sorties des étapes <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="mesure"></figure>
+    </section>
+    <section class="tint" id="economies"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Consommation de tokens</div>
+        <h2>Donnez à l’agent juste le contexte utile</h2>
+        <p>Pour reprendre une tâche, l’agent a reçu soit tout l’historique, soit un résumé avec les résultats de la commande et les derniers retours de revue. Les deux approches ont donné les quatre réponses attendues à chaque essai.</p>
+        <p>Une étape peut aussi se passer d’IA. Sur une recherche Jira, l’appel direct à l’API a pris moins de 100 ms, contre plus d’une minute avec un agent.</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/operations/deagent-apicall.md#L474-L477">Lire le cas Jira <i data-icon="external"></i></a>
+      </div>
+      <div class="window">
+        <div class="bar"><span><i data-icon="chart"></i> Reprise de contexte</span></div>
+        <div class="switch" id="providers" role="group" aria-label="Agent testé"><button>Claude Code</button><button>Codex</button></div>
+        <div class="pad" id="bench-readout" aria-live="polite"></div>
+        <p class="legend">Médianes de cinq essais par variante sur un historique simulé de 180 ko. Le volume inclut les tokens en cache et ne permet pas de déduire le montant facturé.</p>
+        <a class="text pad" href="https://github.com/DocRoms/Kronn/blob/main/docs/research/token-economics-ab-2026-08-12.json">Voir les mesures A et D <i data-icon="external"></i></a>
+      </div>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>

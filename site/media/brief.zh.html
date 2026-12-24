@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kronn Brief · 演示</title>
+  <link rel="canonical" href="https://docroms.github.io/Kronn/media/brief.zh.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/media/brief.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/media/brief.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/media/brief.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/media/brief.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/media/brief.html">
+  <meta name="description" content="探索由 Kronn 工作流更新的资讯面板，对比两期内容并查看示例邮件。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Kronn Brief · 演示">
+  <meta property="og:description" content="探索由 Kronn 工作流更新的资讯面板，对比两期内容并查看示例邮件。">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/media/brief.zh.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/brief-zh.jpg">
+  <meta property="og:image:alt" content="Kronn · Le Brief 资讯面板">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Kronn Brief · 演示">
+  <meta name="twitter:description" content="探索由 Kronn 工作流更新的资讯面板，对比两期内容并查看示例邮件。">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/brief-zh.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Le Brief 资讯面板">
+  <link rel="stylesheet" href="../language.css">
+  <script defer src="../i18n.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#141735;background:#f4f4fb;font-family:Inter,Arial,sans-serif}
+main{max-width:1180px;margin:auto;padding:3.6% 4% 2%}
+header,.source,footer,.brand,.status{display:flex;align-items:center}
+header,footer{justify-content:space-between;gap:14px;flex-wrap:wrap}
+.brand{font-size:clamp(35px,5.2vw,60px);font-weight:900;letter-spacing:-.08em;gap:.22em;margin:0}
+.brand b{color:#6847ff}
+.brand svg{width:.99em;height:.99em}
+.kicker,footer{font-size:13px;font-weight:600;color:#555972}
+.kicker{margin:8px 0 0;letter-spacing:.015em}
+.status{color:#00634b;gap:9px;font-weight:bold;background:#d3f9e9;border:1px solid #8cdfc1;border-radius:32px;padding:12px 17px;font-size:clamp(15px,1.8vw,20px);letter-spacing:-.025em}
+.status svg{width:24px}
+.wait{background:#eeebff;border-color:#d4cbff;color:#5143bd}
+section{display:grid;grid-template-columns:1.04fr 1fr;gap:16px;margin:26px 0 18px}
+article{border-radius:20px;overflow:hidden;background:white;box-shadow:0 3px 14px #22155d09;position:relative;padding:18px 22px}
+article:first-child{grid-row:span 3;padding:0 6% 6%;background:#121238;color:white;display:flex;flex-direction:column;justify-content:flex-end}
+.art{margin:0 -7% 3%;width:114%;display:block}
+.source{font-size:16px;font-weight:bold;gap:9px;letter-spacing:-.03em}
+.source svg{width:31px;height:31px}
+time{font-size:14px;margin-left:auto;font-weight:500;opacity:.8}
+h2{font-size:clamp(17px,2.1vw,25px);line-height:1.16;letter-spacing:-.033em;margin:10px 0 0;text-wrap:pretty}
+article:first-child h2{font-size:clamp(25px,3.15vw,36px);line-height:1.06}
+p{line-height:1.36;color:#dcdefb;font-size:16px;margin:12px 0 0}
+footer{padding-top:14px;border-top:1px solid #d5d7e9}
+@media(max-width:730px){main{padding:24px 5%}section{grid-template-columns:1fr;margin-top:18px}.status{padding:8px 12px}.art{max-height:230px}footer{gap:7px}}
+@media(prefers-reduced-motion:no-preference){.status,article{animation:appear .38s both}article:nth-child(2){animation-delay:.06s}article:nth-child(3){animation-delay:.12s}article:nth-child(4){animation-delay:.18s}@keyframes appear{from{opacity:0;transform:translateY(7px)}}}
+nav{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;background:#171537;padding:14px}
+button{color:white;background:#323057;border:1px solid #736fa1;cursor:pointer;font:600 15px/1.3 Arial,sans-serif;border-radius:12px;padding:12px}
+button[aria-pressed=true]{color:#24196c;background:#e8e4ff}
+button:focus-visible{outline:3px solid #76fcd4;outline-offset:2px}
+dialog{max-width:min(760px,94%);width:100%;border:0;border-radius:18px;padding:clamp(16px,4vw,36px);color:inherit}
+dialog::backdrop{background:#121238b0}
+dialog button{float:right;margin-left:12px}
+dialog p{color:#454464}
+dialog h2{margin-bottom:20px}
+dialog h3{margin:0 0 6px}
+dialog div{padding:18px 0;border-top:1px solid #dad8ee}
+dialog div:last-child{padding-bottom:0}
+dialog small{display:block;color:#5440ad;font-weight:bold;margin-bottom:8px}
+dialog p{margin:5px 0 18px}
+</style>
+<nav aria-label="演示概览">
+<button id="old" aria-pressed="false">上一版</button>
+<button id="latest" aria-pressed="true">最新版本</button>
+<button id="read" aria-haspopup="dialog">查看测试邮件</button>
+</nav>
+<main>
+<header>
+<div><h1 class="brand"><svg viewBox="0 0 50 50" aria-hidden="true"><rect width="50" height="50" rx="14" fill="#6244fa"/><path d="M8 32a17 17 0 0 1 34 0" fill="#e1ff76"/><path d="M8 36h34M14 41h22" stroke="white" stroke-width="2.6"/><path d="M25 5v7M8 12l5 5m29-5-5 5" stroke="white" stroke-width="3"/></svg><span>Le Brief<b>.</b></span></h1>
+<p class="kicker">科技动态 / 早间简报</p></div>
+<div role="status" id="notice"></div>
+</header>
+<section aria-label="最新文章"></section>
+<footer><span id="count"></span><span>Kronn 演示 · 虚构媒体与文章</span></footer>
+</main>
+<template id="previous">
+<svg class="art" viewBox="0 0 480 210" aria-hidden="true">
+<defs><linearGradient id="cloud" x2="0" y2="1"><stop stop-color="#57dbc5"/><stop offset="1" stop-color="#121238"/></linearGradient></defs>
+<path fill="url(#cloud)" d="M0 0h480v210H0z"/>
+<circle cx="238" cy="111" r="75" fill="#dfff5d"/>
+<g fill="#121238" transform="translate(165 64) skewY(-6)"><rect width="146" height="93" rx="8"/><path d="M-19 98h184l-6 10H-13z"/></g>
+<path d="M208 86l-13 13 13 13m61-34 13 13-13 13m-22-36-16 51" stroke="#77ffe3" stroke-width="7" fill="none"/></svg>
+</template>
+<template id="cover">
+<svg class="art" viewBox="0 0 480 210" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<radialGradient id="space" cx=".62" cy=".35" r=".73"><stop stop-color="#aa79ff"/><stop offset=".52" stop-color="#4f36cf"/><stop offset="1" stop-color="#121238"/></radialGradient>
+<linearGradient id="sun" x2=".2" y2="1"><stop stop-color="#ffed99"/><stop offset=".55" stop-color="#ff876e"/><stop offset="1" stop-color="#e4439c"/></linearGradient>
+<linearGradient id="earth" x2=".05" y2=".21"><stop stop-color="#bcfbff"/><stop offset=".11" stop-color="#7c83ff"/><stop offset=".37" stop-color="#3d39b8"/><stop offset=".83" stop-color="#121238"/></linearGradient>
+<pattern id="stars" width="93" height="75" patternUnits="userSpaceOnUse"><path d="M12 12h2M56 19h1M39 54h1.7M67 71h1M86 34h1" stroke="#fff" stroke-width="1.5"/></pattern>
+<pattern id="cells" width="14" height="11" patternUnits="userSpaceOnUse"><rect width="14" height="11" stroke="#91afff" fill="#26245f"/></pattern>
+</defs>
+<path fill="url(#space)" d="M0 0h480v210H0z"/><path fill="url(#stars)" opacity=".8" d="M0 0h480v185H0z"/>
+<circle cx="301" cy="111" r="87" fill="url(#sun)"/>
+<g fill="none" stroke="#fff" opacity=".8" transform="rotate(-17 245 115)"><ellipse cx="245" cy="115" rx="216" ry="49"/><ellipse cx="245" cy="115" rx="293" ry="72" opacity=".42"/><circle cx="441" cy="95" r="5" fill="#efff88"/></g>
+<g transform="translate(165 113) rotate(23)"><path d="M-80 0H80" stroke="white" stroke-width="6"/><path d="M-99-22h70v44h-70zm128 0h70v44H29z" fill="url(#cells)" stroke="white" stroke-width="2"/>
+<rect x="-21" y="-25" width="42" height="50" rx="7" fill="#ffb248"/><rect x="-17" y="-25" width="22" height="50" rx="3" fill="#ffde73"/><rect x="-24" y="-19" width="48" height="6" fill="#fff"/><path d="M0-24v-23" stroke="#fff" stroke-width="5"/><path d="M-24-54a24 24 0 0 0 48 0" fill="#fff"/><path d="M0-52v-13" stroke="white" stroke-width="2"/><circle cy="-66" r="4" fill="#eaff8e"/><circle cy="20" r="15" fill="#fff"/><circle cy="20" r="10" fill="#282970"/><circle cx="-3" cy="17" r="3" fill="#a5ffff"/></g>
+<circle cx="359" cy="687" r="541" fill="url(#earth)"/>
+<path d="M46 51h18m-9-9v18m332-33h14m-7-7v14" stroke="#fff" stroke-width="2"/>
+</svg>
+</template>
+<dialog aria-labelledby="subject">
+<button id="close">关闭</button>
+<small>本地测试收件箱</small>
+<h2 id="subject"></h2>
+</dialog>
+<script>
+const marks={
+  Orbite:['#6746f5','<circle cx="18" cy="18" r="7" fill="white"/><ellipse cx="18" cy="18" rx="15" ry="5" transform="rotate(-35 18 18)" stroke="white" fill="none" stroke-width="2"/>'],
+  Signal:['#006858','<path d="M8 15v7m5-12v17m5-21v24m5-20v17m5-12v7" stroke="white" stroke-width="3"/>'],
+  Pixel:['#ff572a','<path d="M8 8h9v9H8zm11 0h9v9h-9zM8 19h9v9H8zm12 3h6v6h-6z" fill="white"/>'],
+  Circuit:['#1c2053','<path d="M26 13a10 10 0 1 0 0 10M22 16a5 5 0 1 0 0 5" stroke="#dfff5d" stroke-width="3.5" fill="none"/>']
+}
+const section=document.querySelector('section'),notice=document.querySelector('#notice')
+function label(el,tag,text){
+  const child=document.createElement(tag)
+  child.textContent=text
+  el.append(child)
+  return child
+}
+function draw(items){
+  section.replaceChildren()
+  document.querySelector('.kicker').textContent=items[0]?.source==='Circuit'?'技术动态 / 每日简报':'科技动态 / 早间简报'
+  items.forEach((item,i)=>{
+    const card=label(section,'article','')
+    if(!i)card.append(document.querySelector(item.source==='Orbite'?'#cover':'#previous').content.cloneNode(true))
+    const row=label(card,'div','')
+    row.className='source'
+    const [color,path]=marks[item.source]||marks.Orbite
+    row.innerHTML='<svg aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="'+color+'"/>'+path+'</svg>'
+    label(row,'span',item.source)
+    label(row,'time',item.pubDate)
+    label(card,'h2',item.title)
+    if(!i)label(card,'p',item.description)
+  })
+  document.querySelector('#count').textContent=items.length+' 标题 ·  '+new Set(items.map(a=>a.source)).size+' 媒体'
+}
+function confirmMail(hour){
+  const pill=document.createElement('span')
+  pill.className=hour?'status':'status wait'
+  pill.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 19H2V5h20v7M2 5l10 8L22 5"/>'+(hour?'<path d="m14 17 3 3 6-7"/>':'')+'</svg>'
+  pill.append(hour?'邮件发送时间 '+hour:'等待发送')
+  notice.replaceChildren(pill)
+}
+const yesterday=[
+  {
+    "source": "Circuit",
+    "title": "一把螺丝刀即可维修的笔记本电脑",
+    "pubDate": "07:54",
+    "description": "一个设计师团队发布了模块化电脑的图纸。"
+  },
+  {
+    "source": "Pixel",
+    "title": "首届自由电影节幕后花絮",
+    "pubDate": "07:42"
+  },
+  {
+    "source": "Orbite",
+    "title": "用于绘制夜空星图的天文望远镜",
+    "pubDate": "07:26"
+  },
+  {
+    "source": "Signal",
+    "title": "提供十种语言的无障碍播客",
+    "pubDate": "07:08"
+  }
+]
+const today=[
+  {
+    "description": "计算在轨道上完成。只有无云的照片被传回地面。",
+    "pubDate": "07:48",
+    "source": "Orbite",
+    "title": "卫星通过内置 AI 筛选图像"
+  },
+  {
+    "description": "新模型无需互联网即可翻译语音。",
+    "pubDate": "07:31",
+    "source": "Signal",
+    "title": "可在手机上运行的翻译模型"
+  },
+  {
+    "description": "档案管理员向电影资料馆开放其工具箱。",
+    "pubDate": "07:16",
+    "source": "Pixel",
+    "title": "用于修复老电影的开源库"
+  },
+  {
+    "description": "一个试点社区回收服务器余热。",
+    "pubDate": "06:55",
+    "source": "Circuit",
+    "title": "计算中心为城市温室供暖"
+  }
+]
+const mail={
+  "time": "23:21",
+  "subject": "简报 · 今日 4 条标题",
+  "to": "equipe@example.invalid",
+  "sender": "Le Brief <veille@example.invalid>",
+  "lines": [
+    [
+      "Orbite   /   07:48",
+      "卫星通过内置 AI 筛选图像",
+      "计算在轨道上完成。只有无云的照片被传回地面。"
+    ],
+    [
+      "Signal   /   07:31",
+      "可在手机上运行的翻译模型",
+      "新模型无需互联网即可翻译语音。"
+    ],
+    [
+      "Pixel   /   07:16",
+      "用于修复老电影的开源库",
+      "档案管理员向电影资料馆开放其工具箱。"
+    ],
+    [
+      "Circuit   /   06:55",
+      "计算中心为城市温室供暖",
+      "一个试点社区回收服务器余热。"
+    ]
+  ]
+}
+const old=document.querySelector('#old'),latest=document.querySelector('#latest')
+const read=document.querySelector('#read'),dialog=document.querySelector('dialog')
+function showEdition(newest){
+  old.setAttribute('aria-pressed',String(!newest))
+  latest.setAttribute('aria-pressed',String(newest))
+  draw(newest?today:yesterday)
+  confirmMail(newest?mail.time:'')
+  read.hidden=!newest
+}
+document.querySelector('#subject').textContent=mail.subject
+label(dialog,'p','发件人 '+mail.sender+' 收件人 '+mail.to+' · '+mail.time)
+for (const [source,title,description] of mail.lines){
+  const entry=label(dialog,'div','')
+  label(entry,'small',source)
+  label(entry,'h3',title)
+  label(entry,'span',description)
+}
+read.onclick=()=>dialog.showModal()
+document.querySelector('#close').onclick=()=>dialog.close()
+old.onclick=()=>showEdition(false)
+latest.onclick=()=>showEdition(true)
+showEdition(true)
+</script>
+</html>

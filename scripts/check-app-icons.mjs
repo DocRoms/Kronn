@@ -247,6 +247,7 @@ for (const [page, pattern] of [
   ['site/index.html', /rel="apple-touch-icon"\s+href="apple-touch-icon\.png"/],
   ['site/en.html', /rel="apple-touch-icon"\s+href="apple-touch-icon\.png"/],
   ['site/es.html', /rel="apple-touch-icon"\s+href="apple-touch-icon\.png"/],
+  ['site/zh.html', /rel="apple-touch-icon"\s+href="apple-touch-icon\.png"/],
 ]) {
   const html = await readFile(`${root}/${page}`, 'utf8');
   if (pattern.test(html)) say(`ok   ${page} references its icon`);

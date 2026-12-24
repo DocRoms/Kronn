@@ -125,6 +125,9 @@ _DROPPED = frozenset({"Cf", "Mn", "Mc"})
 
 _COARSE = re.compile(r"""[\s"'`()\[\]{}<>:,;]+""")
 _WORDS = re.compile(r"[^a-z0-9]+")
+# An embedded image or font: no readable name, and its thousands of `/` make every run of
+# path components take hours. Only the payload is dropped, the text around it is read.
+_EMBEDDED = re.compile(r"(;base64,)[A-Za-z0-9+/]{1024,}={0,2}")
 
 SKIP_NAMES = {"Cargo.lock", "pnpm-lock.yaml", "package-lock.json", "yarn.lock"}
 MAX_BYTES = 2_000_000
@@ -213,7 +216,7 @@ def client_compounds(coarse, client_words):
 def violations(text, digests=DENY_DIGESTS, client_words=CLIENT_WORD_DIGESTS):
     """(line, digest) for each denied token, private network host or client compound of `text`."""
     found = set()
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(_EMBEDDED.sub(r"\1", text).splitlines(), 1):
         # Hosts are read in the case written: it tells `\U0000000a` from `\u000a` + `dc01`.
         for host in private_hosts(line):
             found.add((number, digest(host)))

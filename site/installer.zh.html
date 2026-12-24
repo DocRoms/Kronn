@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>安装 Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/installer.zh.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/installer.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/installer.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/installer.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/installer.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/installer.html">
+  <meta name="description" content="如需引导式安装，请将提示词复制到与 Codex 的对话中。Codex 可以根据您的交流内容识别需要自动化的任务。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="安装 Kronn">
+  <meta property="og:description" content="如需引导式安装，请将提示词复制到与 Codex 的对话中。Codex 可以根据您的交流内容识别需要自动化的任务。">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/installer.zh.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/installer-zh.jpg">
+  <meta property="og:image:alt" content="Kronn · 已检测到的命令行智能体">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="安装 Kronn">
+  <meta name="twitter:description" content="如需引导式安装，请将提示词复制到与 Codex 的对话中。Codex 可以根据您的交流内容识别需要自动化的任务。">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/installer-zh.jpg">
+  <meta name="twitter:image:alt" content="Kronn · 已检测到的命令行智能体">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/zh.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+</head>
+<body data-page="installer">
+  <a class="skip" href="#contenu">转到主要内容</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">安装</div>
+          <h1>在本地 <em>安装 Kronn</em></h1>
+          <p class="lead">如需引导式安装，请将提示词复制到与 Codex 的对话中。Codex 可以根据您的交流内容识别需要自动化的任务。</p>
+          <div class="actions"><a href="#choisir" class="btn">选择我的安装方式 <i data-icon="arrow"></i></a></div>
+        </div>
+        <div id="installation"></div>
+      </div>
+    </section>
+    <section class="tint" id="choisir"><div class="wrap block showcase duo install">
+      <div class="note"><div class="eyebrow">桌面应用</div><h2>在您的电脑上</h2>
+        <p>在 macOS、Windows 或 Linux 上，应用可以使用您电脑上已安装并连接的智能体。</p>
+        <a class="btn" href="https://github.com/DocRoms/Kronn/releases/latest">下载 Kronn <i data-icon="download"></i></a>
+      </div>
+      <div class="note"><div class="eyebrow">Docker</div><h2>在您的服务器上</h2>
+        <p>在 Linux 或 Windows WSL2 上，请确认所需工具可从容器内访问。在 Mac 上，建议使用桌面应用以调用主机上的智能体。</p>
+        <a class="btn secondary" href="https://github.com/DocRoms/Kronn/blob/main/docs/install.md">阅读 Docker 指南 <i data-icon="external"></i></a>
+      </div>
+    </div></section>
+    <section id="debut" class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">快速上手</div>
+        <h2>检查已检测到的智能体</h2>
+        <p>首次启动时，助手会自动检测已安装的智能体，并引导您配置 API 密钥和权限。</p>
+        <p>如果列表中缺少某个智能体，请在 Kronn 运行环境中安装它，然后从设置中重新检测。</p>
+        <a class="text" href="connexions.zh.html#cli">查看兼容的智能体 <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="detection"></figure>
+    </section>
+    <section id="premier-workflow" class="tint"><div class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">创建第一个项目</div>
+        <h2>检查仓库和分支</h2>
+        <p>在 Kronn 中打开您的项目。在将首个任务分配给智能体之前，请先确认当前分支和本地修改。</p>
+        <a class="text" href="automatiser.zh.html?test=echec#correction">试用模拟测试修复 <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="projet"></figure>
+    </div></section>
+    <section id="libre" class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">开源 · AGPL-3.0</div>
+        <h2>关注 Kronn 的开发进展</h2>
+        <p>更新前查看变更，查找某个功能的代码，或在 GitHub 上向团队反馈问题。</p>
+        <div class="actions">
+          <a class="btn" href="https://github.com/DocRoms/Kronn/blob/main/CHANGELOG.md">查看版本 <i data-icon="external"></i></a>
+          <a class="text" href="https://github.com/DocRoms/Kronn/commits/main/">浏览提交记录 <i data-icon="external"></i></a>
+        </div>
+      </div>
+      <div class="window">
+        <div class="bar"><span><i data-icon="git"></i> 更新日志摘录</span></div>
+        <ol class="releases">
+          <li><b>0.15.4</b> · 2026 年 12 月 20 日<p>针对同一工单在多个仓库中协作。</p></li>
+          <li><b>0.15.3</b> · 2026 年 11 月 19 日<p>从工作流概览中选择决策模型。</p></li>
+          <li><b>0.15.2</b> · 2026 年 11 月 8 日<p>调整分配给智能体的信任级别。</p></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+  <footer></footer>
+</body>
+</html>

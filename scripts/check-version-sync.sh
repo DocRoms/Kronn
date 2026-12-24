@@ -120,7 +120,7 @@ if [ -n "$stale_install" ]; then
     fail "docs/install.md still contains stale clone version(s): $stale_install"
 fi
 
-for site in site/index.html site/en.html site/es.html; do
+for site in site/index.html site/en.html site/es.html site/zh.html; do
     if ! grep -Fq "v$VERSION" "$ROOT/$site"; then
         fail "$site does not mention v$VERSION"
     fi

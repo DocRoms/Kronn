@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Reanudación tras un error · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/reprise.es.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/reprise.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/reprise.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/reprise.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/reprise.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/reprise.html">
+  <meta name="description" content="Un agotamiento de cuota puede activar un relevo. Un test fallido requiere un diagnóstico. El registro de Kronn permite distinguir ambos casos.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Reanudación tras un error · Kronn">
+  <meta property="og:description" content="Un agotamiento de cuota puede activar un relevo. Un test fallido requiere un diagnóstico. El registro de Kronn permite distinguir ambos casos.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/reprise.es.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/reprise-es.jpg">
+  <meta property="og:image:alt" content="Kronn · Selección de agentes de respaldo">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Reanudación tras un error · Kronn">
+  <meta name="twitter:description" content="Un agotamiento de cuota puede activar un relevo. Un test fallido requiere un diagnóstico. El registro de Kronn permite distinguir ambos casos.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/reprise-es.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Selección de agentes de respaldo">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/es.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="reprise">
+  <a class="skip" href="#contenu">Ir al contenido</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Recuperación</div>
+          <h1>Retoma el trabajo <em>tras un fallo</em></h1>
+          <p class="lead">Un agotamiento de cuota puede activar un relevo. Un test fallido requiere un diagnóstico. El registro de Kronn permite distinguir ambos casos.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="agent" data-label="Cambiar de modelo"></button>
+            <a href="#relais" class="text">Prever los repliegues <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="Tres ajustes para gestionar las interrupciones"></figure>
+      </div>
+    </section>
+    <section id="relais" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Agentes de repliegue</div>
+        <h2>Configura la cadena de repliegue por modo</h2>
+        <p>Para Haiku, abre la ficha de Claude Code en modo Eco y elige Kimi vía OpenCode como repliegue. En la ficha de OpenCode, elige Qwen 4 vía Ollama para este mismo modo.</p>
+        <p>Al hacer el relevo, el paso conserva su prompt y su presupuesto. El registro indica quién respondió. Comprueba que el sustituto tiene acceso a las herramientas necesarias.</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/operations/agent-fallback-chain.md">Configurar los repliegues <i data-icon="external"></i></a>
+      </div>
+      <figure data-shot="relais"></figure>
+    </div></section>
+    <section id="diagnostic" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Registro de ejecución</div>
+        <h2>Evita crear dos veces el mismo ticket</h2>
+        <p>Una caída puede producirse tras la creación del ticket pero antes de la respuesta de GitHub. Comprueba el repositorio antes de volver a ejecutar este paso.</p>
+        <p>Cuando «Reanudar desde el paso con error» está disponible, Kronn conserva los pasos ya completados y los parámetros del lanzamiento inicial.</p>
+        <a class="text" href="automatiser.es.html#correction">Simular un nuevo intento de lectura <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="replay">
+        <div class="bar"><span><i data-icon="git"></i> Creación en GitHub</span><small>Simulación</small></div>
+        <div id="receipt" aria-live="polite"></div>
+        <div class="footline"><span>Verificación manual</span><button class="icon" data-reset aria-label="Repetir la verificación"><i data-icon="refresh"></i></button></div>
+      </div>
+    </section>
+    <section id="signal" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Antes del lanzamiento</div>
+        <h2>Corrige las reglas sin efecto</h2>
+        <p>Aquí, la regla espera una señal que el comando de control nunca produce. El workflow puede iniciarse, pero esta condición nunca se cumplirá.</p>
+        <p>Para un paso Exec, asigna al comando un código de salida distinto para cada caso. A continuación, usa el campo exit_code en la regla de bifurcación.</p>
+        <a class="text" href="automatiser.es.html#revue">Explorar las ramas de la revisión <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="diagnostic"></figure>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>
