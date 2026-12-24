@@ -955,10 +955,12 @@ impl MirrorSettings {
     pub fn title(&self, shared_id: &str, title: &str, from_pseudo: &str) -> String {
         let title = peer_text(title, MIRROR_TITLE_MAX_CHARS);
         let from_pseudo = peer_text(from_pseudo, MIRROR_TITLE_MAX_CHARS);
-        let titled_for_us = !self.own_pseudo.is_empty()
+        // Cleaned like the title it is compared with.
+        let own = peer_text(&self.own_pseudo, MIRROR_TITLE_MAX_CHARS);
+        let titled_for_us = !own.is_empty()
             && CHAT_TITLE_PREFIXES
                 .iter()
-                .any(|prefix| title == format!("{prefix}{}", self.own_pseudo));
+                .any(|prefix| title == format!("{prefix}{own}"));
         if shared_id.starts_with("chat-") || titled_for_us {
             return chat_title(&self.ui_language, &from_pseudo);
         }
@@ -3761,6 +3763,24 @@ pub fn message_origin(
             |row| row.get::<_, Option<String>>(0),
         )
         .optional()?)
+}
+
+/// KT-2445 — whether a contact may attach a file to this message: only to one it
+/// delivered. Rows older than the recorded origin came from the room's host.
+pub fn peer_may_attach(
+    conn: &Connection,
+    discussion_id: &str,
+    message_id: &str,
+    contact_id: &str,
+) -> Result<bool> {
+    Ok(
+        match message_origin(conn, discussion_id, message_id)?.flatten() {
+            Some(origin) if origin == UNKNOWN_ORIGIN => {
+                shared_host(conn, discussion_id)?.as_deref() == Some(contact_id)
+            }
+            origin => origin.as_deref() == Some(contact_id),
+        },
+    )
 }
 
 /// KT-2369 — the messages of `discussion_id` a contact delivered, with their

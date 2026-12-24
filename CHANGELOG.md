@@ -534,6 +534,9 @@ Release notes for 0.9.3 and earlier are available in the
 - The directive, profile and skill editors explain failed saves in the
   interface language and keep the draft. The 1,024-character limit on skill
   descriptions now counts Unicode characters (KT-2377).
+- In a shared discussion, a contact can attach a file only to a message it
+  delivered. Names and titles from contacts lose invisible characters and
+  padding (KT-2445).
 
 ### Internal
 

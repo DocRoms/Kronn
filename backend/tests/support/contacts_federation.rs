@@ -2091,9 +2091,9 @@ async fn kt2369_an_answer_without_the_hosts_proof_is_refused() {
                 &kronn::db::discussions::MirrorSettings::default(),
             )?;
             conn.execute(
-                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order, tokens_used)
-                 VALUES ('m-c1', ?1, 'User', 'files', datetime('now'), 1, 0)",
-                [&disc],
+                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order, tokens_used, origin_contact_id)
+                 VALUES ('m-c1', ?1, 'User', 'files', datetime('now'), 1, 0, ?2)",
+                [&disc, &host],
             )?;
             Ok(())
         })
