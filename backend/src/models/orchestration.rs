@@ -228,6 +228,19 @@ impl TaskExecutionStatus {
         }
     }
 
+    /// The current attempt was delivered: it waits for its review or passed it.
+    pub fn holds_a_delivery(self) -> bool {
+        matches!(
+            self,
+            Self::AwaitingReview
+                | Self::Approved
+                | Self::Integrating
+                | Self::Validating
+                | Self::Applying
+                | Self::Done
+        )
+    }
+
     /// Canonical terminal set (ADR §3). Exhaustive match on purpose: adding a
     /// variant fails to compile here, so a new status cannot silently escape the
     /// state-machine guards. Only these three are sticky — a late/zombie worker
@@ -1748,6 +1761,9 @@ pub enum TaskExecutionProgressPhase {
     UpstreamWait,
     ToolActivity,
     Delivering,
+    /// KT-2235 — the delivery waits for its review; its worker's process ended
+    /// badly after it.
+    AwaitingReview,
     Completed,
     Failed,
     Unknown,

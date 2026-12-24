@@ -48206,3 +48206,61 @@ async fn a_host_sleep_interrupts_no_worker_and_revives_a_dead_one_once() {
     assert_eq!(notices().await, 1);
 }
 
+/// KT-2235 — a worker process that ends badly after its delivery leaves the
+/// status on the delivery, without a failure to explain.
+#[tokio::test]
+async fn a_worker_failing_after_its_delivery_still_awaits_review() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (task_ref, parent_id, _) = seed(&db, repo.path()).await;
+    let execution = provision_single_task_execution(
+        &db,
+        ProvisionInput {
+            task_reference: task_ref,
+            parent_discussion_id: parent_id,
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("failed-after-delivery".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let (id, dispatch) = (
+        execution.id.clone(),
+        execution.dispatch_job_id.clone().unwrap(),
+    );
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE agent_dispatch_jobs SET status = 'Running' WHERE id = ?1",
+            [&dispatch],
+        )?;
+        crate::db::orchestration::transition_execution(
+            conn,
+            &id,
+            TaskExecutionStatus::AwaitingReview,
+            &backend_actor(),
+            serde_json::json!({}),
+        )?;
+        crate::db::agent_dispatch::mark_failed(conn, &dispatch, "exit=unsuccessful")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let id = execution.id.clone();
+    let detail = db
+        .with_conn(move |conn| execution_detail(conn, &id))
+        .await
+        .unwrap();
+    assert_eq!(
+        detail.progress.phase,
+        crate::models::TaskExecutionProgressPhase::AwaitingReview
+    );
+    assert_eq!(detail.progress.reason, None);
+    let compact = compact_execution_status(&detail, None);
+    assert_eq!(compact.last_error, None);
+    assert_eq!(
+        compact.next_action.and_then(|next| next.tool),
+        Some("task_exec_review")
+    );
+}
+
