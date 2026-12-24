@@ -1199,6 +1199,26 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(onRetryBatch).toHaveBeenCalledWith(runId, 'qp-7', ['b1', 'b2']));
   });
 
+  // KT-2271 — running it again would double a batch still at work.
+  it('offers no retry while the batch is live', async () => {
+    render(
+      <DiscussionSidebar
+        {...baseProps}
+        projects={projects}
+        discussions={batchDiscs}
+        sendingMap={{ b1: true }}
+        batchSummaries={[mkBatchSummary({ run_id: runId, quick_prompt_id: 'qp-7', quick_prompt_name: 'Compare agents' })]}
+        onRetryBatch={vi.fn()}
+        onStopBatch={vi.fn()}
+      />
+    );
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+
+    openBatchMenu();
+    expect(screen.getByRole('menuitem', { name: /disc\.batchStopAction/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /disc\.batchRetryAction/ })).toBeNull();
+  });
+
   // KT-2209 — a batch delete refused while a child's agent runs names this action.
   it('stop-batch button confirms then calls onStopBatch with the run id', async () => {
     const onStopBatch = vi.fn();
