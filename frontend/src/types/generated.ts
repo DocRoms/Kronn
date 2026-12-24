@@ -12563,7 +12563,7 @@ note?: string,
 /**
  * The same note as a code; absent from the reports stored before it.
  */
-note_code?: MergeNote,
+note_code?: MergeNote | null,
 /**
  * The condense pass's own spend: hosted tokens the merge cost.
  */

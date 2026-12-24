@@ -93,6 +93,21 @@ where
     Ok(Some(Option::deserialize(deserializer)?))
 }
 
+// ts-rs understands a Serde module with an explicit wire type. Only the
+// decoder changes how a patch field is interpreted.
+mod optional_field {
+    use serde::{Serialize, Serializer};
+
+    pub use super::deserialize_optional_field as deserialize;
+
+    pub fn serialize<S: Serializer, T: Serialize>(
+        value: &Option<Option<T>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.serialize(serializer)
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -800,3 +815,6 @@ pub struct UploadContextFileResponse {
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "tests.rs"]
 pub mod tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+mod wire_contract_tests;

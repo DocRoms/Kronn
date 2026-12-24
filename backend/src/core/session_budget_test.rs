@@ -19,6 +19,26 @@ fn budget() -> SessionBudget {
 }
 
 #[test]
+fn legacy_age_is_read_but_only_active_hours_are_exported() {
+    let mut legacy = serde_json::to_value(budget()).unwrap();
+    legacy["max_age_hours"] = legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("max_active_hours")
+        .unwrap();
+    let read: SessionBudget = serde_json::from_value(legacy).unwrap();
+    assert_eq!(read, budget());
+    let canonical = serde_json::to_value(read).unwrap();
+    assert_eq!(canonical["max_active_hours"], 10);
+    assert!(canonical.get("max_age_hours").is_none());
+    let ty = SessionBudget::decl(&ts_rs::Config::default());
+    assert!(
+        ty.contains("max_active_hours:") && !ty.contains("max_age_hours"),
+        "{ty}"
+    );
+}
+
+#[test]
 fn a_quiet_session_is_ok() {
     let out = assess(&budget(), Some(10), Some(1.0), Some(2));
     assert_eq!(out.verdict, BudgetVerdict::Ok);

@@ -767,9 +767,10 @@ pub struct UpdateDiscussionRequest {
     /// `tier`, without a model clears the stored model.
     #[serde(
         default,
-        deserialize_with = "super::deserialize_optional_field",
+        with = "super::optional_field",
         skip_serializing_if = "Option::is_none"
     )]
+    #[ts(as = "_")]
     pub model: Option<Option<String>>,
     /// Change the sticky named connection (KT-545). `Some(Some("id"))` = set,
     /// `Some(None)` = clear, absent = no change — same convention as
@@ -777,9 +778,10 @@ pub struct UpdateDiscussionRequest {
     /// present in the same request).
     #[serde(
         default,
-        deserialize_with = "super::deserialize_optional_field",
+        with = "super::optional_field",
         skip_serializing_if = "Option::is_none"
     )]
+    #[ts(as = "_")]
     pub connection_id: Option<Option<String>>,
     /// Change the auto-summary policy. Persists in `discussions.summary_strategy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -804,9 +806,10 @@ pub struct UpdateDiscussionRequest {
     /// Zero keeps values only for the lifetime of the active run.
     #[serde(
         default,
-        deserialize_with = "super::deserialize_optional_field",
+        with = "super::optional_field",
         skip_serializing_if = "Option::is_none"
     )]
+    #[ts(as = "_")]
     pub execution_variable_retention_days: Option<Option<u32>>,
 }
 

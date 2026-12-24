@@ -2,7 +2,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::deserialize_optional_field;
 use super::{AgentType, MessageTargetKind, ModelTier, TaskExecutionStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
@@ -599,9 +598,11 @@ pub struct UpdatePlanningTaskRequest {
     pub status: Option<PlanningTaskStatus>,
     #[serde(default)]
     pub priority: Option<PlanningTaskPriority>,
-    #[serde(default, deserialize_with = "deserialize_optional_field")]
+    #[serde(default, with = "super::optional_field")]
+    #[ts(as = "_")]
     pub parent_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_optional_field")]
+    #[serde(default, with = "super::optional_field")]
+    #[ts(as = "_")]
     pub blocked_reason: Option<Option<String>>,
     #[serde(default)]
     pub rank: Option<i64>,

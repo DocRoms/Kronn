@@ -242,7 +242,7 @@ pub struct CreateSkillRequest {
     #[serde(default)]
     pub allowed_tools: Option<String>,
     /// Absent keeps the skill's project on update, `null` makes it global.
-    #[serde(default, deserialize_with = "super::deserialize_optional_field")]
+    #[serde(default, with = "super::optional_field")]
     #[ts(optional, type = "string | null")]
     pub project_id: Option<Option<String>>,
 }

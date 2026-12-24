@@ -540,6 +540,40 @@ owns the assembled UI contract. Restarting the CI runner's backend process from
 inside a browser spec is intentionally avoided because it couples the test to
 process ownership and creates a flaky global side effect.
 
+## Serde warnings during type generation (KT-2621)
+
+A clean `cargo build --locked` in each of `backend` and `desktop/src-tauri`
+reported the same 18 declarations. Test builds may compile a crate twice.
+Compare the attributes and their owners before counting diagnostics.
+
+Eleven request fields use `optional_field` to distinguish a missing key,
+a key set to null and a value. They are `CreateSkillRequest.project_id`,
+`UpdateDiscussionRequest.{model,connection_id,execution_variable_retention_days}`,
+`UpdateLivePageDatasetRequest.max_age_days`, `UpdatePlanningTaskRequest.{parent_id,blocked_reason}`
+and `UpdateWorkflowRequest.{project_id,concurrency_key,project_scope,retention}`.
+The decoder changes how the server applies the patch. The wire types stay
+the same. `ShadowMergeReport.note_code` can also be missing in old reports.
+The serializer writes null when no code is available, so the generated
+type now accepts both omission and null. An unknown code still leaves the
+English note readable.
+
+[ts-rs 12.0.1](https://docs.rs/crate/ts-rs/12.0.1) still reports the six
+input rules below. Keep the Serde checks in place. Recheck each diagnostic
+when upgrading the derive macro.
+
+| Declaration | Input handled by Serde | TypeScript contract |
+| --- | --- | --- |
+| `ScopeAccess::Plan` | `alias = "write"` | Emit `plan` |
+| `WorkerCommitHooks::Sandboxed` | `alias = "main_checkout"` | Emit `sandboxed` |
+| `SessionBudget.max_active_hours` | `alias = "max_age_hours"` | Emit `max_active_hours` |
+| `DeliveryRefusal::Unknown` | `other` catches future reasons | Emit `unknown` |
+| `LivePageWrite` | `try_from` permits omitted `value` only for `clear` | The normalized write always contains `value`, possibly null |
+| `TaskWorkerScope` | `deny_unknown_fields` rejects extra keys in each mode | The tagged union lists each mode's keys. Structural typing cannot guarantee strict rejection of extra keys. |
+
+Run `make typegen` and inspect the generated diff. The contract tests in
+`backend/src/models/wire_contract_tests.rs`, `backend/src/core/session_budget_test.rs`
+and `backend/src/workflows/shadow_merge.rs` check both JSON and the declarations.
+
 ## Useful focused commands
 
 ```bash

@@ -67,6 +67,7 @@ describe('the merge note in the interface language (KT-2498)', () => {
   it('shows the English note of a report stored before the code, or of a code not worded yet', () => {
     const fr = translator('fr');
     expect(mergeNoteParts({ note: ENGLISH }, fr)).toEqual([ENGLISH]);
+    expect(mergeNoteParts({ note: ENGLISH, note_code: null }, fr)).toEqual([ENGLISH]);
     const newer = { code: 'refused', refusal: { code: 'from_a_newer_server' } } as unknown as MergeNote;
     expect(mergeNoteParts({ note: ENGLISH, note_code: newer }, fr)).toEqual([ENGLISH]);
     expect(mergeNoteParts({}, fr)).toEqual([]);
