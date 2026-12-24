@@ -307,7 +307,12 @@ async fn the_single_root_refuses_credential_files_and_dangling_links() {
         "step".into(),
         false,
     );
-    let audit = KronnToolExecutor::audit_arc_for_step(rooms.state.clone(), rooms.own.clone(), None);
+    let audit = KronnToolExecutor::audit_arc_for_step(
+        rooms.state.clone(),
+        rooms.own.clone(),
+        None,
+        Vec::new(),
+    );
     let mut worker = executor(&rooms);
     worker.worker_room = true;
     for (name, agent) in [("step", &step), ("worker", &worker)] {
@@ -366,7 +371,12 @@ async fn a_step_an_audit_and_a_worker_room_keep_the_single_root() {
         "step".into(),
         false,
     );
-    let audit = KronnToolExecutor::audit_arc_for_step(rooms.state.clone(), rooms.own.clone(), None);
+    let audit = KronnToolExecutor::audit_arc_for_step(
+        rooms.state.clone(),
+        rooms.own.clone(),
+        None,
+        Vec::new(),
+    );
     let mut worker = executor(&rooms);
     worker.worker_room = true;
     for (name, agent) in [("step", &step), ("worker", &worker)] {
@@ -416,7 +426,12 @@ async fn the_single_root_closes_what_a_room_closes() {
             "step".into(),
             false,
         ));
-    let audit = KronnToolExecutor::audit_arc_for_step(rooms.state.clone(), rooms.own.clone(), None);
+    let audit = KronnToolExecutor::audit_arc_for_step(
+        rooms.state.clone(),
+        rooms.own.clone(),
+        None,
+        Vec::new(),
+    );
     let mut worker = executor(&rooms);
     worker.worker_room = true;
     let worker: std::sync::Arc<dyn ToolExecutor> = std::sync::Arc::new(worker);
@@ -1596,4 +1611,93 @@ async fn kt2011_direct_room_scope_does_not_send_the_host_path() {
     let scope = exec(&agent, "room_scope", json!({})).await;
     assert!(scope.ok, "{}", scope.content);
     assert!(scope.content.get("workspace_root").is_none());
+}
+
+/// KT-2457 — an audit reads a repository linked to its project, by absolute path
+/// or by a search in it, and never writes it nor reads its secrets.
+#[cfg(unix)] // checkout identity is a Unix device and inode; native Windows is refused
+#[tokio::test]
+async fn an_audit_reads_a_linked_repository_and_never_writes_it() {
+    let rooms = rooms().await;
+    let linked = crate::agents::read_only_repos::VerifiedCheckout::verify(
+        &AgentType::Ollama,
+        &rooms.own,
+        &rooms.other.to_string_lossy(),
+    )
+    .unwrap();
+    std::fs::create_dir(rooms.other.join("docs")).unwrap();
+    let audit = |linked| {
+        KronnToolExecutor::audit_arc_for_step(
+            rooms.state.clone(),
+            rooms.own.clone(),
+            Some("docs/AGENTS.md"),
+            linked,
+        )
+    };
+    let call = |name: &str, arguments: Value| ToolCall {
+        id: name.into(),
+        name: name.into(),
+        arguments,
+    };
+    let at = |path: &str| rooms.other.join(path).to_string_lossy().into_owned();
+    let closed = audit(Vec::new());
+    let agent = audit(vec![linked]);
+    let read = call("read_file", json!({"path": at("src/lib.rs")}));
+    assert!(!closed.execute(&read).await.ok);
+    assert!(agent.execute(&read).await.ok);
+    let found = agent
+        .execute(&call(
+            "search_text",
+            json!({"path": at(""), "query": "TOKEN"}),
+        ))
+        .await;
+    assert!(
+        !found.content.to_string().contains("secret"),
+        "{}",
+        found.content
+    );
+    assert!(
+        !agent
+            .execute(&call("read_file", json!({"path": at(".env")})))
+            .await
+            .ok
+    );
+    for path in [
+        "src/lib.rs",
+        "docs/guide.md",
+        "docs/AGENTS.md",
+        "docs/.kronn.json",
+    ] {
+        let write = call("write_file", json!({"path": at(path), "content": "x"}));
+        assert!(!agent.execute(&write).await.ok, "{path}");
+    }
+    assert!(!rooms.other.join("docs/guide.md").exists());
+
+    // A project registered inside it since the step started closes it.
+    let nested = rooms.other.join("docs").to_string_lossy().into_owned();
+    crate::api::other_projects_fixture::register_project(
+        &rooms.state,
+        "late",
+        "late",
+        &nested,
+        json!({}),
+    )
+    .await;
+    assert!(!agent.execute(&read).await.ok);
+    rooms
+        .state
+        .db
+        .with_conn(|conn| {
+            conn.execute("DELETE FROM projects WHERE id='late'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(agent.execute(&read).await.ok);
+
+    // Replaced by another directory since the step started: dropped.
+    std::fs::rename(&rooms.other, rooms.own.with_file_name("moved")).unwrap();
+    std::fs::create_dir_all(rooms.other.join("src")).unwrap();
+    std::fs::write(rooms.other.join("src/lib.rs"), "planted").unwrap();
+    assert!(!agent.execute(&read).await.ok);
 }

@@ -19,8 +19,8 @@ Sources:
 
 - The lease is the single gate of every launch. [src: file: backend/src/api/audit/full.rs:410-417#try_acquire_lease]
 - The row is inserted `Running`. [src: file: backend/src/db/audit_runs.rs:17-19#insert_running]
-- The drift baseline is written before the terminal write, and only by a Full run; a baseline failure keeps the run `Interrupted`. [src: file: backend/src/api/audit/full.rs:3441-3447#baseline_ok] [src: file: backend/src/api/audit/full.rs:3748-3753#baseline_ok] [src: file: backend/src/api/audit/full.rs:4505-4511#should_write_full_baseline]
-- `Completed` or `Interrupted`, with the validation discussion, is one transaction. [src: file: backend/src/api/audit/full.rs:4210-4216#write_terminal_state]
+- The drift baseline is written before the terminal write, and only by a Full run; a baseline failure keeps the run `Interrupted`. [src: file: backend/src/api/audit/full.rs:3432-3438#baseline_ok] [src: file: backend/src/api/audit/full.rs:3739-3744#baseline_ok] [src: file: backend/src/api/audit/full.rs:4496-4502#should_write_full_baseline]
+- `Completed` or `Interrupted`, with the validation discussion, is one transaction. [src: file: backend/src/api/audit/full.rs:4201-4207#write_terminal_state]
 - `Interrupted` only moves a `Running` row. [src: file: backend/src/db/audit_runs.rs:893-900#mark_interrupted]
 - The worker marks a cancel before it acknowledges it. [src: file: backend/src/api/audit/full.rs:1426-1478#mark_cancelled_at_step] [src: file: backend/src/db/audit_runs.rs:184-213#mark_cancelled_at_step]
 - At boot, every `Running` row is a zombie and becomes `Interrupted`. [src: file: backend/src/db/audit_runs.rs:1778-1785#reconcile_stale_runs] [src: file: backend/src/db/audit_runs.rs:910-941#reconcile_stale_runs]
@@ -108,7 +108,7 @@ this degrades and continues.
   gate: it demotes where it fails a step for the citations left on its target,
   that is the enforce gate (enforce mode) and the stale-target check of a
   revalidation.
-  [src: file: backend/src/api/audit/full.rs:2676-2678#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1695#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1751#demote_last_attempt]
+  [src: file: backend/src/api/audit/full.rs:2667-2669#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1686#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1742#demote_last_attempt]
 
 ## Recovering from failed steps
 
@@ -117,7 +117,7 @@ this degrades and continues.
 - **Retry one step** (`retry_steps` with `resume_run_id`) replays only the
   named steps. The other failed steps are copied as they ended and are not
   run (`step_skipped`, reason `not_retried`).
-  [src: file: backend/src/api/audit/full.rs:4363-4388#retry_selection] [src: file: backend/src/api/audit/full.rs:1491-1502#not_retried] [src: file: backend/src/db/audit_runs.rs:1099-1126#carry_over_failed_steps]
+  [src: file: backend/src/api/audit/full.rs:4354-4379#retry_selection] [src: file: backend/src/api/audit/full.rs:1491-1502#not_retried] [src: file: backend/src/db/audit_runs.rs:1099-1126#carry_over_failed_steps]
 - **Accept as it stands** is
   `POST /api/projects/{id}/audit-runs/{run_id}/steps/{step}/accept`. It is a
   human action only: the route is not on the bridge list, and the handler
@@ -135,7 +135,7 @@ this degrades and continues.
   `redo_steps` runs it again. The final documentary gate still judges the
   document, so a blocker left in it ends the run `Interrupted` until the
   document is fixed.
-  [src: file: backend/src/api/audit/full.rs:602-605#documentary_recovery]
+  [src: file: backend/src/api/audit/full.rs:596-599#documentary_recovery]
 - **A blocker the documents held before the run never fails it** (KT-1353). A
   fresh Full run records the blocking diagnostics of the committed documents as
   *pre-existing* in the blame ledger (`.kronn/audit/document-blame.json`, step
@@ -148,7 +148,7 @@ this degrades and continues.
   bring it, so the blocker stays pre-existing. Only a step *handed* the blocker
   to fix is charged with it afterwards (`release`), and is then retried and
   redone like any other.
-  [src: file: backend/src/api/audit/document_repair.rs:190-196#seed_preexisting] [src: file: backend/src/api/audit/document_repair.rs:262-265#release] [src: file: backend/src/api/audit/full.rs:3320#split_preexisting]
+  [src: file: backend/src/api/audit/document_repair.rs:190-196#seed_preexisting] [src: file: backend/src/api/audit/document_repair.rs:262-265#release] [src: file: backend/src/api/audit/full.rs:3311#split_preexisting]
 - **The exemption is the run's, not the ledger's** (KT-1353). The ledger stores
   the content hash of each pre-existing blocker's document as the run last left
   it (`seal`, after every step and after the final gate's own write). The
@@ -178,12 +178,12 @@ this degrades and continues.
 - **A run whose failed steps are all accepted no longer blocks a refresh or a
   revalidation** (KT-1312): a resume would only finalize it. Any step still
   failed or never run keeps the refusal.
-  [src: file: backend/src/api/audit/full.rs:4348-4361#resume_has_steps_left] [src: file: backend/src/api/audit/drift.rs:582-602#resume_has_steps_left]
+  [src: file: backend/src/api/audit/full.rs:4339-4352#resume_has_steps_left] [src: file: backend/src/api/audit/drift.rs:582-602#resume_has_steps_left]
 - **Fingerprints follow the steps** (KT-1312): the docs a step rewrote are
   re-fingerprinted as soon as it ends, so a chain of resumed runs leaves no
   rewritten doc with the fingerprints of an earlier audit, whichever run
   finishes the chain.
-  [src: file: backend/src/api/audit/full.rs:3132-3143#record_after_audit]
+  [src: file: backend/src/api/audit/full.rs:3123-3134#record_after_audit]
 - **A doc under a partial banner stays in the plan** (KT-1312): the revalidation
   plan queues its owning step (or lists it as manual when no step owns it)
   and the badge stays raised, even when relevance sees nothing wrong with its
@@ -205,12 +205,12 @@ this degrades and continues.
   runs. While an audit of the project shows progress, such an agent is not
   started: its dispatch goes back to the queue with its attempts intact. A
   run clears its progress before it spawns its own validation agent.
-  [src: file: backend/src/api/audit/full.rs:760-762#stop_validation_agents] [src: file: backend/src/api/discussions/validation.rs:7-22#stop_validation_agents] [src: file: backend/src/core/docs_write.rs:105-132#active_validation_rooms] [src: file: backend/src/api/discussions/runtime.rs:2428-2431#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2428-2431#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2431-2452#progress] [src: file: backend/src/api/audit/full.rs:3866-3869#clear_progress]
+  [src: file: backend/src/api/audit/full.rs:754-756#stop_validation_agents] [src: file: backend/src/api/discussions/validation.rs:7-22#stop_validation_agents] [src: file: backend/src/core/docs_write.rs:105-132#active_validation_rooms] [src: file: backend/src/api/discussions/runtime.rs:2428-2431#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2428-2431#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2431-2452#progress] [src: file: backend/src/api/audit/full.rs:3857-3860#clear_progress]
 - **Cancel.** A cancel waits for the worker to acknowledge it. Without that
   acknowledgement it answers with an error, and the UI keeps the audit shown,
   marked "cancel pending". It deletes only the validation discussion linked to
   the run it cancelled, never one an earlier run left behind.
-  [src: file: backend/src/api/audit/full.rs:4677-4701#delete_run_validation_discussion] [src: file: backend/src/api/audit/full.rs:186-208#wait_for_cancel_ack]
+  [src: file: backend/src/api/audit/full.rs:4668-4692#delete_run_validation_discussion] [src: file: backend/src/api/audit/full.rs:186-208#wait_for_cancel_ack]
 
 ## Launching from the existing state (KT-1169)
 
@@ -222,7 +222,7 @@ this degrades and continues.
   step is accepted. The refusal names the
   run, so a bridge agent knows what to resume. A partial run, which the Full
   launch cannot resume, never refuses a launch.
-  [src: file: backend/src/api/audit/full.rs:543-549#fresh_launch_refusal] [src: file: backend/src/api/audit/full.rs:4331-4361#fresh_launch_refusal] [src: file: backend/src/api/audit/drift.rs:599-606#fresh_launch_refusal]
+  [src: file: backend/src/api/audit/full.rs:543-549#fresh_launch_refusal] [src: file: backend/src/api/audit/full.rs:4322-4352#fresh_launch_refusal] [src: file: backend/src/api/audit/drift.rs:599-606#fresh_launch_refusal]
 - **The existing docs are never injected again.** The template is installed
   only into an empty AI doc folder, decided from its content rather than the
   displayed status; Kronn's own docs only get the template files they lack.
@@ -233,12 +233,12 @@ this degrades and continues.
   re-verification prompt (KT-1132). A documented repository that never had the
   template v2 merge is offered that merge before its first launch from the
   card (KT-1181), and never before a resume.
-  [src: file: backend/src/api/audit/full.rs:879-891#template_installed] [src: file: backend/src/api/audit/full.rs:378-409#sse_refusal] [src: file: backend/src/api/audit/full.rs:1545#reverifies_target]
+  [src: file: backend/src/api/audit/full.rs:879-891#template_installed] [src: file: backend/src/api/audit/full.rs:378-409#sse_refusal] [src: file: backend/src/api/audit/full.rs:1539#reverifies_target]
 - **Unknown is not "nothing to resume".** When the card cannot read whether a
   run is resumable, it says so and offers "Retry". Every launch button stays
   disabled until it knows. A step retried alone never falls back to a whole
   audit when its run is no longer resumable.
-  [src: file: frontend/src/components/ProjectCard.tsx:561-570#resumableUnknown] [src: file: frontend/src/components/ProjectCard.tsx:939-945#retrySteps] [src: file: frontend/src/components/AuditTimeline.tsx:562-564#launchBlocked]
+  [src: file: frontend/src/components/ProjectCard.tsx:562-571#resumableUnknown] [src: file: frontend/src/components/ProjectCard.tsx:940-946#retrySteps] [src: file: frontend/src/components/AuditTimeline.tsx:562-564#launchBlocked]
 
 ## Every error carries its action (KT-1169)
 
@@ -256,7 +256,7 @@ this degrades and continues.
 | Verify-docs dialog | A stale-sections refresh failed. | The stale section stays in the single doc-state block. “Update affected steps” retries the partial run; “Verified, unchanged” settles it without an agent. Both remain unavailable while a resumable run takes priority. |
 | Toasts during a run | A step failed or warned. | Informational: the run ends with that step's "Retry this step" and "Accept as it stands". |
 
-- Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:858-876#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1112-1135#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:489#auditLaunchError]
+- Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:858-876#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1112-1135#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:490#auditLaunchError]
 - Unknown resumable state, unreadable timeline. [src: file: frontend/src/components/AuditTimeline.tsx:891-903#resumableUnknown] [src: file: frontend/src/components/AuditTimeline.tsx:904-914#loadFailed]
 - Refused acceptance. [src: file: frontend/src/components/AuditTimeline.tsx:554-576#setAcceptError] [src: file: frontend/src/components/AuditTimeline.tsx:1011-1014#acceptError]
 - Validation prerequisites and linked actions. [src: file: frontend/src/components/AuditTimeline.tsx:1107-1169#completedLocalRun]
@@ -298,7 +298,7 @@ timeline and a stale document's viewer. It has no lifecycle of its own.
   write to human-validated text applies the correction and marks that text
   “to reconfirm”; it does not silently replace the human decision.
   [src: file: backend/src/api/audit/drift.rs:459-487#briefing_notes]
-  [src: file: backend/src/api/audit/drift.rs:1451-1459#mark_validated_doc_writes]
+  [src: file: backend/src/api/audit/drift.rs:1442-1450#mark_validated_doc_writes]
 - **One explanation, three doors.** The header summary and primary action, the
   timeline's doc-state block and launch entry, and the banner of a stale
   document all open the same dialog: why the sections are stale, each doc
@@ -342,17 +342,17 @@ sections.
   unchanged step re-verified its section. The drift baseline is merged for
   the done steps, whatever the run's status, after the terminal commit. A
   failed step's section stays stale.
-  [src: file: backend/src/api/audit/drift.rs:2119-2127#done_steps] [src: file: backend/src/api/audit/drift.rs:2471-2479#compute_merged_baseline]
+  [src: file: backend/src/api/audit/drift.rs:2119-2127#done_steps] [src: file: backend/src/api/audit/drift.rs:2462-2470#compute_merged_baseline]
 - **Status.** Without a failed step the run is `Completed`. The SSE `done`
   reads `complete` when a step rewrote its target, `no_change` when none did.
   With a failed step it is `Interrupted`.
-  [src: file: backend/src/api/audit/drift.rs:2512-2542#done_status_of]
+  [src: file: backend/src/api/audit/drift.rs:2503-2533#done_status_of]
 - **Validation.** The done steps get a validation discussion scoped to them,
   linked in the terminal transaction, on an `Interrupted` run too: the
   validate gate still refuses that run. A run that rewrote nothing, every
   step unchanged or stopped before its first write, restores the
   `validated_at` it revoked at launch, and then opens no discussion.
-  [src: file: backend/src/api/audit/drift.rs:2157-2164#restore_validation_if_untouched] [src: file: backend/src/api/audit/drift.rs:2207#pending_validation] [src: file: backend/src/api/audit/drift.rs:2541-2556#Interrupted]
+  [src: file: backend/src/api/audit/drift.rs:2148-2155#restore_validation_if_untouched] [src: file: backend/src/api/audit/drift.rs:2198#pending_validation] [src: file: backend/src/api/audit/drift.rs:2541-2556#Interrupted]
 - **Citations.** A section with recorded citations is judged by them. A
   normal refresh re-fingerprints both rewritten and re-verified unchanged
   sections after the terminal commit; failed sections keep their previous
@@ -373,7 +373,7 @@ The compact header exposes only the honest status, its primary next action and
 the doc-state summary. One “Details” disclosure contains secondary metadata and
 actions. Three pre-audit cases override the legacy `TemplateInstalled` label:
 [src: file: frontend/src/components/ProjectCard.tsx:1529-1562#humanDocsDetected]
-[src: file: frontend/src/components/ProjectCard.tsx:1837-1850#project-audit-details]
+[src: file: frontend/src/components/ProjectCard.tsx:1838-1851#project-audit-details]
 
 - a human-owned docs folder asks the user to choose where Kronn writes;
 - a cancelled first run names its cancellation date and offers a relaunch;
@@ -401,7 +401,7 @@ The validation phase never reads "running" while an audit runs. It derives its
 action from the latest local run of any kind and that run's `latest_validation`;
 an older completed Full or Partial run cannot authorize Validate after a newer
 specialized run. Discussion-title guesses never authorize Validate.
-[src: file: frontend/src/components/ProjectCard.tsx:618-624#latest]
+[src: file: frontend/src/components/ProjectCard.tsx:619-625#latest]
 [src: file: frontend/src/components/AuditTimeline.tsx:349-360#latestRun]
 [src: file: frontend/src/components/AuditTimeline.tsx:1160-1222#linkedValidation]
 
@@ -412,7 +412,7 @@ specialized run. Discussion-title guesses never authorize Validate.
 - Validation phase hands over to the run. [src: file: frontend/src/components/AuditTimeline.tsx:1136-1149#runPending]
 - Confirmation before a fresh full audit. [src: file: frontend/src/components/AuditTimeline.tsx:1448-1489#confirmRelaunch]
 - Orphaned lease banner. [src: file: frontend/src/components/AuditTimeline.tsx:781-858#leaseOrphaned]
-- Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:748-749#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:487#cancelPending]
+- Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:748-749#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:488#cancelPending]
 
 ## Validation and document trust (KT-1206)
 

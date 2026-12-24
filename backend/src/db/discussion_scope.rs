@@ -132,6 +132,24 @@ fn full_project_access(conn: &Connection, discussion_id: &str) -> Result<bool> {
     )
 }
 
+/// KT-2457 — whether a room reads `project_id` now: its own project, one it was
+/// granted, or any registered one at Full.
+pub fn room_reads_project(
+    conn: &Connection,
+    discussion_id: &str,
+    project_id: &str,
+) -> Result<bool> {
+    let Some(Some(primary)) = primary_project(conn, discussion_id)? else {
+        return Ok(false);
+    };
+    Ok(primary == project_id
+        || full_project_access(conn, discussion_id)?
+        || room_reach(conn, discussion_id)?
+            .granted
+            .iter()
+            .any(|project| project.id == project_id))
+}
+
 /// A principal may launch in its project, on a saved code grant or at Full
 /// in any registered repository. No synthetic grants survive a downgrade.
 pub fn room_runs_workers_on(

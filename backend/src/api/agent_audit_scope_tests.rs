@@ -199,6 +199,7 @@ async fn an_audit_step_cannot_write_the_document_of_another_step() {
         state.clone(),
         project.path().to_path_buf(),
         Some("docs/AGENTS.md"),
+        Vec::new(),
     );
     let foreign = run(
         step1.as_ref(),
@@ -235,6 +236,7 @@ async fn an_audit_step_cannot_write_the_document_of_another_step() {
         state,
         project.path().to_path_buf(),
         Some("docs/decisions.md"),
+        Vec::new(),
     );
     let review = run(
         consolidation.as_ref(),
@@ -325,6 +327,7 @@ async fn an_audit_step_rewrites_its_own_document_without_a_receipt() {
         state.clone(),
         project.path().to_path_buf(),
         Some("docs/inconsistencies-tech-debt.md"),
+        Vec::new(),
     );
     let own = run(
         step8.as_ref(),
@@ -343,6 +346,7 @@ async fn an_audit_step_rewrites_its_own_document_without_a_receipt() {
         state,
         project.path().to_path_buf(),
         Some("docs/decisions.md"),
+        Vec::new(),
     );
     let other = run(
         consolidation.as_ref(),

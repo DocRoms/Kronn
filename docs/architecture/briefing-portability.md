@@ -4,8 +4,8 @@
 the audit, the briefing editor and the project card. An empty or unreadable
 file does not revive older DB notes. DB notes remain the fallback before the
 file exists, so answers saved before template installation are usable.
-[src: file: backend/src/api/projects/mod.rs:194-207#resolve_briefing_notes]
-[src: file: backend/src/api/projects/mod.rs:197-199#resolve_briefing_notes]
+[src: file: backend/src/api/projects/mod.rs:201-214#resolve_briefing_notes]
+[src: file: backend/src/api/projects/mod.rs:204-206#resolve_briefing_notes]
 [src: file: backend/src/api/audit/briefing.rs:21-39#get_briefing]
 
 Removing a TD-to-tasks or cross-agent option from the file disables it even
@@ -28,7 +28,7 @@ therefore carries its briefing and options without the original database.
 When closed project answers are absent or unreadable, the project-doc hook
 keeps an existing generated `project.md`; a newly installed template still
 gets its default fields filled. The report exposes `kept_without_answers`.
-[src: file: backend/src/api/audit/full.rs:924-929#sync_briefing_file]
+[src: file: backend/src/api/audit/full.rs:918-923#sync_briefing_file]
 [src: file: backend/src/api/audit/full.rs:1041-1053#fill_project_doc_for_audit]
 [src: file: backend/src/api/audit/project_doc.rs:1188-1197#ProjectDocReport]
 [src: file: backend/src/api/audit/project_doc.rs:1251-1269#fill_project_doc_for_audit]
@@ -61,5 +61,5 @@ scripted Full audit that reads the briefing before its first step in both
 [src: file: backend/src/api/audit/briefing_residuals_tests.rs:67-97#briefing_residuals_empty_or_unreadable_file_never_resurrects_db_options]
 [src: file: backend/src/api/audit/briefing_residuals_tests.rs:99-118#briefing_residuals_removing_an_option_in_the_file_overrides_stale_db_notes]
 [src: file: backend/src/api/audit/briefing_residuals_tests.rs:120-169#briefing_residuals_fresh_clone_keeps_the_generated_project_doc_without_answers]
-[src: file: backend/src/api/audit/briefing_cards.rs:1069-1109#briefing_residuals_unattended_launch_requires_explicit_saved_defaults]
+[src: file: backend/src/api/audit/briefing_cards.rs:1074-1114#briefing_residuals_unattended_launch_requires_explicit_saved_defaults]
 [src: file: backend/src/api/audit/relocation_e2e_tests.rs:169-206#briefing_residuals_phase_one_materializes_notes_before_the_first_agent_step]

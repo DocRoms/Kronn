@@ -4148,16 +4148,130 @@ pub fn claude_registered_settings(
     work_dir: &Path,
     registered: &[PathBuf],
 ) -> Result<Option<String>, String> {
+    let closed = claude_closed_paths(work_dir, registered, &[])?;
+    Ok(registered_settings_of(cfg!(windows), &closed))
+}
+
+/// What the file tools of such a launch never read: each registered project it
+/// neither works in nor opens, one holding such a directory around it.
+fn claude_closed_paths(
+    work_dir: &Path,
+    registered: &[PathBuf],
+    linked: &[PathBuf],
+) -> Result<Vec<PathBuf>, String> {
     let work_dir = literal_directory(work_dir)?;
+    let kept: Vec<&Path> = std::iter::once(work_dir.as_path())
+        .chain(linked.iter().map(PathBuf::as_path))
+        .collect();
     let mut closed = Vec::new();
-    for root in hidden_roots(registered, &work_dir, std::iter::empty())? {
-        if work_dir.starts_with(&root) {
-            closed.extend(hidden_around(&root, &[work_dir.as_path()])?);
+    for root in hidden_roots(registered, &work_dir, linked.iter())? {
+        if kept.iter().any(|kept| kept.starts_with(&root)) {
+            closed.extend(hidden_around(&root, &kept)?);
         } else {
             closed.push(root);
         }
     }
-    Ok(registered_settings_of(cfg!(windows), &closed))
+    Ok(closed)
+}
+
+/// KT-2457 — [`claude_registered_settings`] for an audit that reads the `linked`
+/// repositories. A `Read` rule, not `--add-dir`: an added directory takes edits
+/// and file commands (`cp`, `mv`) in `acceptEdits`, and brings its own skills. The
+/// shell is closed: `grep -r` there prints a file the `Read` rules deny.
+pub fn claude_linked_settings(
+    work_dir: &Path,
+    registered: &[PathBuf],
+    linked: &[VerifiedCheckout],
+) -> Result<Option<String>, String> {
+    if linked.is_empty() {
+        return claude_registered_settings(work_dir, registered);
+    }
+    let mut allow = Vec::new();
+    let mut deny = vec!["Bash".to_string(), "PowerShell".to_string()];
+    let mut roots = Vec::new();
+    for checkout in linked {
+        checkout.still_holds()?;
+        let root = claude_rule_text(&checkout.root)?;
+        push_unique_string(&mut allow, format!("Read(/{root}/**)"));
+        for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+            for suffix in ["", "/**"] {
+                push_unique_string(&mut deny, format!("{tool}(/{root}{suffix})"));
+            }
+        }
+        for rule in secret_rules(&["Read"], &root) {
+            push_unique_string(&mut deny, rule);
+        }
+        roots.push(checkout.root.clone());
+    }
+    for path in claude_closed_paths(work_dir, registered, &roots)? {
+        let text = claude_rule_text(&path)?;
+        for suffix in ["", "/**"] {
+            push_unique_string(&mut deny, format!("Read(/{text}{suffix})"));
+        }
+    }
+    Ok(Some(
+        serde_json::json!({ "permissions": { "allow": allow, "deny": deny } }).to_string(),
+    ))
+}
+
+/// KT-2457 — the secrets of the `linked` repositories a Codex audit reads, hidden
+/// one by one where no name pattern holds (`linux`: `bwrap`).
+pub fn codex_linked_hidden(
+    linux: bool,
+    linked: &[VerifiedCheckout],
+) -> Result<Vec<PathBuf>, String> {
+    let mut hidden = Vec::new();
+    for checkout in linked {
+        checkout.still_holds()?;
+        if !linux {
+            continue;
+        }
+        let found = guard_root(linux, &checkout.root, false, &[], GeneratedDirs::Skip);
+        if let Some(cut) = &found.truncated {
+            return Err(walk_cut_refusal(linux, &checkout.root, cut));
+        }
+        hidden.extend(found.hidden);
+        hidden.extend(found.skipped);
+    }
+    Ok(hidden)
+}
+
+/// KT-2457 — why an audit in `work_dir` cannot open this repository linked to its
+/// project; `None` when it can. The launch checks again what can change.
+pub fn linked_refusal(
+    agent: &AgentType,
+    work_dir: &Path,
+    registered: &[PathBuf],
+    checkout: &VerifiedCheckout,
+) -> Option<String> {
+    let root = &checkout.root;
+    if overlaps_protected_dir(root) || is_shared_directory(root) {
+        return Some("it holds, or lies in, a directory Kronn never opens".into());
+    }
+    let real = crate::core::task_worker_sandbox::real_path;
+    if registered.iter().any(|path| {
+        let path = real(path);
+        path != *root && path.starts_with(root)
+    }) {
+        return Some("it holds another project registered in Kronn".into());
+    }
+    let one = std::slice::from_ref(checkout);
+    match agent {
+        AgentType::ClaudeCode => {
+            if let Err(why) = claude_rule_text(root) {
+                return Some(why);
+            }
+            // The cause can name another project: it goes to the log, not to the agent.
+            claude_linked_settings(work_dir, registered, one)
+                .err()
+                .map(|why| {
+                    tracing::warn!("Linked repository not opened: {why}");
+                    "Kronn could not keep the other projects closed beside it".into()
+                })
+        }
+        AgentType::Codex => codex_linked_hidden(cfg!(target_os = "linux"), one).err(),
+        _ => checkout.still_holds().err(),
+    }
 }
 
 /// The settings of [`claude_registered_settings`] for the `closed` paths, as

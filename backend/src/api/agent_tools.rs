@@ -109,6 +109,8 @@ pub struct KronnToolExecutor {
     step_workspace: Option<std::path::PathBuf>,
     /// The audit step's own target file, to refuse writing another step's.
     audit_step_target: Option<String>,
+    /// KT-2457 — the repositories linked to the audited project, read-only.
+    audit_linked: Vec<crate::agents::read_only_repos::VerifiedCheckout>,
     /// The agent and model the runner resolved for this launch, for API
     /// access policies; never re-read from the discussion afterwards.
     launch_identity: std::sync::Mutex<Option<crate::core::api_access::AgentIdentity>>,
@@ -141,6 +143,7 @@ impl KronnToolExecutor {
             audit_workspace: None,
             step_workspace: None,
             audit_step_target: None,
+            audit_linked: Vec::new(),
             launch_identity: Default::default(),
             bridge_token: Default::default(),
             step_media: Default::default(),
@@ -172,6 +175,7 @@ impl KronnToolExecutor {
             audit_workspace: None,
             step_workspace: None,
             audit_step_target: None,
+            audit_linked: Vec::new(),
             launch_identity: Default::default(),
             bridge_token: Default::default(),
             step_media: Default::default(),
@@ -232,6 +236,7 @@ impl KronnToolExecutor {
             audit_workspace: None,
             step_workspace: None,
             audit_step_target: None,
+            audit_linked: Vec::new(),
             launch_identity: Default::default(),
             bridge_token: Default::default(),
             step_media: Default::default(),
@@ -311,6 +316,7 @@ impl KronnToolExecutor {
             audit_workspace: None,
             step_workspace: None,
             audit_step_target: None,
+            audit_linked: Vec::new(),
             launch_identity: Default::default(),
             bridge_token: Default::default(),
             step_media: media_tools::StepMedia {
@@ -374,15 +380,17 @@ impl KronnToolExecutor {
         state: AppState,
         workspace: std::path::PathBuf,
     ) -> std::sync::Arc<dyn ToolExecutor> {
-        Self::audit_arc_for_step(state, workspace, None)
+        Self::audit_arc_for_step(state, workspace, None, Vec::new())
     }
 
     /// An audit executor that knows which step it serves: it refuses writes to
-    /// the target file of another step of the chain.
+    /// the target file of another step of the chain. It reads the `linked`
+    /// repositories of the project and never writes them (KT-2457).
     pub fn audit_arc_for_step(
         state: AppState,
         workspace: std::path::PathBuf,
         step_target: Option<&str>,
+        linked: Vec<crate::agents::read_only_repos::VerifiedCheckout>,
     ) -> std::sync::Arc<dyn ToolExecutor> {
         std::sync::Arc::new(Self {
             state,
@@ -398,6 +406,7 @@ impl KronnToolExecutor {
             audit_workspace: Some(workspace),
             step_workspace: None,
             audit_step_target: step_target.map(str::to_string),
+            audit_linked: linked,
             launch_identity: Default::default(),
             bridge_token: Default::default(),
             step_media: Default::default(),
@@ -3996,10 +4005,14 @@ format!("已拒绝：`{title}` 属于另一个项目（或不属于任何项目�
         // The single root (a step, an audit, a worker room) closes what a room does.
         let roots = match self.http_roots(&root).await {
             Ok(Some(roots)) => roots,
-            Ok(None) => crate::api::agent_workspace_tools::roots::single_root(
-                &root,
-                self.worker_room || self.audit_workspace.is_some(),
-            ),
+            Ok(None) => {
+                let mut roots = crate::api::agent_workspace_tools::roots::single_root(
+                    &root,
+                    self.worker_room || self.audit_workspace.is_some(),
+                );
+                roots.roots.extend(self.linked_roots(&root).await);
+                roots
+            }
             Err(why) => return fail(call, why),
         };
         let scoped = match roots.scope_call(call) {
@@ -4383,6 +4396,30 @@ format!("已拒绝：`{title}` 属于另一个项目（或不属于任何项目�
             }
         }
         outcome
+    }
+
+    /// KT-2457 — the linked repositories this audit still reads, checked at each
+    /// call: one replaced, or holding a project registered since, is dropped.
+    async fn linked_roots(
+        &self,
+        work_dir: &std::path::Path,
+    ) -> Vec<crate::agents::read_only_repos::BrokerRoot> {
+        use crate::agents::read_only_repos::{linked_refusal, BrokerRoot};
+        use crate::agents::runner::RegisteredProjects;
+        if self.audit_linked.is_empty() {
+            return Vec::new();
+        }
+        let RegisteredProjects::Known(registered) = RegisteredProjects::read(&self.state.db).await
+        else {
+            return Vec::new();
+        };
+        self.audit_linked
+            .iter()
+            .filter(|linked| {
+                linked_refusal(&AgentType::Custom, work_dir, &registered, linked).is_none()
+            })
+            .map(|linked| BrokerRoot::new(linked.root().to_path_buf(), false, false))
+            .collect()
     }
 
     /// The roots this HTTP agent's file tools reach in a room turn; `None` for a

@@ -83,14 +83,14 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:6907-6909#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:7388-7407#task_cancel] [src: file: backend/src/agents/runner.rs:7396-7402#shutdown].
+   [src: file: backend/src/agents/runner.rs:6923-6925#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:7406-7425#task_cancel] [src: file: backend/src/agents/runner.rs:7414-7420#shutdown].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
    with it [src: file: backend/src/acp.rs:1273-1277#process_group] [src: file: backend/src/acp.rs:897-910#kill_process_group] [src: file: backend/src/acp.rs:2108-2124#shutdown].
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
-   [src: file: backend/src/agents/runner.rs:7503-7506#lifeline_stdin].
+   [src: file: backend/src/agents/runner.rs:7521-7524#lifeline_stdin].
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
@@ -147,7 +147,7 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17737-17743#total_cost_usd] [src: file: backend/src/agents/runner.rs:7372-7374#usd_micros] [src: file: backend/src/agents/runner.rs:12523-12529#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17755-17761#total_cost_usd] [src: file: backend/src/agents/runner.rs:7390-7392#usd_micros] [src: file: backend/src/agents/runner.rs:12541-12547#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost
@@ -157,7 +157,7 @@ not before.
   a sum over a silent attempt would be a floor shown as the whole. A reported
   zero is recorded as 0. `step_done` carries the same figure as
   `cost_usd_micros` (`null` when unknown)
-  [src: file: backend/src/api/audit/agent_launch.rs:638-665#StepCost].
+  [src: file: backend/src/api/audit/agent_launch.rs:646-673#StepCost].
 - **The run's model.** `audit_runs.model` is the model(s) the runtime reported
   serving, from the launch's provenance capture shared by every step (`a / b`
   when several). With none observed it is the model Settings or the named
@@ -177,7 +177,7 @@ not before.
   count on its run's usage; an ACP agent on the activity sink, which now counts
   the calls where they pass (`AgentActivity.calls`) so a reader polling it misses
   none. `AuditActivityProbe` reads either
-  [src: file: backend/src/api/audit/agent_launch.rs:503-532#AuditActivityProbe].
+  [src: file: backend/src/api/audit/agent_launch.rs:511-540#AuditActivityProbe].
 - **Ticks, not lines.** For an agent without stream-json, both pipelines look at
   the probe on every line and every `ACTIVITY_TICK` (1 s): a moved tool sends
   `tool_call` with `calls`, moved tokens send `step_progress`, and both update the
@@ -207,7 +207,7 @@ The broker auto-approves `fetch`-kind tool calls, so an ACP runtime may well
 reach the web; Kronn has no declaration of which runtimes expose such a tool,
 so it does not claim it. A `[src: deps: …]` citation is checked against the
 injected watch by the enforce gate (`lint_step_file_with_deps`).
-`[src: file: backend/src/api/audit/agent_launch.rs:475-506#version_reach]`
+`[src: file: backend/src/api/audit/agent_launch.rs:483-514#version_reach]`
 
 ## What this does not cover
 

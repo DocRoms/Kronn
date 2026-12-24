@@ -1869,6 +1869,8 @@ const es: TranslationDict = {
   // 0.8.3 — Linked repos / companion projects
   'linkedRepos.title': 'Repos vinculados',
   'linkedRepos.hint': 'Repos compañeros (API, IaC, design…) que los agentes deben conocer para el contexto cross-repo. Inyectados en el system prompt de cada audit / discusión / workflow.',
+  'linkedRepos.auditTitle': 'La auditoría puede leer estos repositorios',
+  'linkedRepos.auditBody': 'Los abre en solo lectura para entender su proyecto, sin sus secretos. Excepción: con Acceso completo, Kronn no limita al agente, que podría escribir en ellos.',
   'linkedRepos.empty': 'Sin repos vinculados — añade uno para dar contexto cross-repo a los agentes.',
   'linkedRepos.addLink': 'Añadir un repo vinculado',
   'linkedRepos.addBtn': 'Añadir',

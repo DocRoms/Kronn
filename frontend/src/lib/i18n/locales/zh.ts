@@ -1864,6 +1864,8 @@ const zh: TranslationDict = {
   "projects.noSkills": "无可用技能 — 在设置中创建",
   "linkedRepos.title": "关联仓库",
   "linkedRepos.hint": "代理需要了解的配套仓库（API、IaC、设计…），用于跨仓库上下文。注入到每个审计/讨论/工作流系统提示中。",
+  'linkedRepos.auditTitle': '审计可以读取这些仓库',
+  'linkedRepos.auditBody': '审计以只读方式打开它们，以便了解您的项目，不读取其中的机密。例外：在完全访问级别，Kronn 不限制代理，代理可能会写入这些仓库。',
   "linkedRepos.empty": "尚未有关联仓库 — 添加一个，以便代理在上下文中看到它。",
   "linkedRepos.addLink": "添加关联仓库",
   "linkedRepos.addBtn": "添加",

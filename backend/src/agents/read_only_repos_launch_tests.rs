@@ -159,7 +159,7 @@ fn a_launch_with_no_access_decision_hides_the_registered_projects() {
                        full: bool,
                        agent: &AgentType,
                        registered: &runner::RegisteredProjects| {
-        runner::claude_undecided_settings(agent, false, access, full, &work, registered)
+        runner::claude_undecided_settings(agent, false, access, full, &work, registered, &[])
             .unwrap()
             .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap())
     };
