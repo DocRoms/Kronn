@@ -264,6 +264,8 @@ export interface PendingAgentReply {
    *  refused start; until 0.13.0 nothing carried it out of the database, so a
    *  sibling that never ran left no trace anywhere a reader could see. */
   lastError?: string | null;
+  /** The place of a task worker waiting for its slot. */
+  queuePosition?: number | null;
 }
 
 type DiscussionWithActiveDispatches = Discussion & {
@@ -283,6 +285,7 @@ export function pendingAgentReplies(
       agent: dispatch.agent_type,
       status: dispatch.status,
       lastError: dispatch.last_error ?? null,
+      queuePosition: dispatch.queue_position ?? null,
     }));
   }
 

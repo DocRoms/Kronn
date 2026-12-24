@@ -23,7 +23,7 @@ itself is stopped.
   authenticator enrolled it asks for the code first; a refusal needs neither
   (KT-2332). Only a message Kronn posted counts, and no agent token can answer
   it, even with a code.
-  [src: file: backend/src/db/orchestration.rs:5637-5692#record_docker_elevation]
+  [src: file: backend/src/db/orchestration.rs:5658-5713#record_docker_elevation]
 - The same environment refusal twice in a row on one candidate (same
   command, same cause) is not run a third time (KT-1485): Kronn posts one card
   to the human, and every other attempt, the principal's resume or a restart,
@@ -32,7 +32,7 @@ itself is stopped.
   pass; « leave the integration on hold » leaves it to the principal. Each
   card is bound to its candidate: an answer to an earlier card, or about an
   earlier delivery, relaunches nothing.
-  [src: file: backend/src/db/orchestration.rs:5401-5444#record_environment_refusal]
+  [src: file: backend/src/db/orchestration.rs:5422-5465#record_environment_refusal]
 - A project's validations reach is a human setting, in the project's settings:
   sandbox only (default), Docker allowed (the sandbox plus the resolved Docker
   socket, nothing else), or full access (no sandbox, behind a warning).

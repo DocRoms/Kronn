@@ -38,12 +38,12 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   the worker, and escalates (`Escalated`, principal solicited) when the budget
   is spent. `[src: file: backend/src/models/orchestration.rs:2330-2336#ReviewVerdict]`
   `[src: file: backend/src/models/orchestration.rs:2373-2396#ReviewDecisionV1]`
-  `[src: file: backend/src/api/orchestration.rs:14117-14124#decide_review]`
-  `[src: file: backend/src/db/orchestration.rs:6389-6398#ReviewCheckpoint]`
-  `[src: file: backend/src/db/orchestration.rs:6426-6438#ReviewCheckpointOutcome]`
+  `[src: file: backend/src/api/orchestration.rs:14119-14126#decide_review]`
+  `[src: file: backend/src/db/orchestration.rs:6410-6419#ReviewCheckpoint]`
+  `[src: file: backend/src/db/orchestration.rs:6447-6459#ReviewCheckpointOutcome]`
 - **Reassignment** is its own operation (`reassign_execution`), and a human
-  decision has `human_review`. `[src: file: backend/src/api/orchestration.rs:23396-23408#reassign_execution]`
-  `[src: file: backend/src/api/orchestration.rs:27959-27968#human_review]`
+  decision has `human_review`. `[src: file: backend/src/api/orchestration.rs:23398-23410#reassign_execution]`
+  `[src: file: backend/src/api/orchestration.rs:27961-27970#human_review]`
 - **Integration saga.** `run_integration` integrates an `Approved` execution
   into `run.target_branch`, through the single worktree where that branch is
   checked out (or by moving the ref when no worktree has it), refusing a dirty
@@ -78,10 +78,10 @@ branch. Checked against the code:
   the discussion, or the room's native agent during its own running turn. The
   review obligation and the escalation are messages posted to the principal of
   that discussion.
-  `[src: file: backend/src/api/orchestration.rs:23914-23927#principal_is_authorized]`
-  `[src: file: backend/src/api/orchestration.rs:24061-24103#room_agent_is_authorized]`
+  `[src: file: backend/src/api/orchestration.rs:23916-23929#principal_is_authorized]`
+  `[src: file: backend/src/api/orchestration.rs:24063-24105#room_agent_is_authorized]`
   `[src: file: backend/src/api/orchestration.rs:12718-12725#deliver_worker_manifest]`
-  `[src: file: backend/src/db/orchestration.rs:6340-6347#EscalationDelivery]`
+  `[src: file: backend/src/db/orchestration.rs:6361-6368#EscalationDelivery]`
 - A workflow run works in its own worktree on branch
   `kronn/<workflow>/<run8>`. `[src: file: backend/src/workflows/workspace.rs:1301-1304#build_branch_name]`
 
@@ -147,7 +147,7 @@ Behaviour:
    500 ms, capped at 170 s).
    `[src: file: backend/src/workflows/delegate_subtasks_step.rs:42-45#IDLE_POLL]`
    `[src: file: backend/src/workflows/delegate_subtasks_step.rs:293-303#idle]`
-   `[src: file: backend/src/api/orchestration.rs:25341-25382#wait_for_execution_status]`
+   `[src: file: backend/src/api/orchestration.rs:25343-25384#wait_for_execution_status]`
 4. On each `AwaitingReview`: start **one fresh reviewer session** with a
    compact context (task title, DoD, delivered diff against `base_sha`, the
    worker's manifest and the validation results), no room history and no MCP
@@ -186,7 +186,7 @@ of its reviewer sessions (`DiscussionMessage.cost_usd`); `TaskExecution` has no
 cost field today. `cost_usd` is set only when every agent reply carries a
 cost; otherwise it is `null` and `cost_unknown_reason` says why (a partial
 sum, or the worker session's own reason when no reply is priced), so a
-missing or partial cost never reads as the whole (KT-1802). `[src: file: backend/src/models/discussions.rs:416-418#cost_usd]`
+missing or partial cost never reads as the whole (KT-1802). `[src: file: backend/src/models/discussions.rs:420-422#cost_usd]`
 
 ## 6. Resume and cleanup
 

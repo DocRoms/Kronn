@@ -186,10 +186,16 @@ pub fn list_active_for_discussion(
             last_error: row.get(5)?,
             connection_id: row.get(6)?,
             progress_phase: row.get(7)?,
+            queue_position: None,
         })
     })?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .context("list active agent dispatches")
+    let mut active = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .context("list active agent dispatches")?;
+    for dispatch in active.iter_mut().filter(|job| job.status == "Pending") {
+        dispatch.queue_position = task_worker_queue_position(conn, &dispatch.id)?;
+    }
+    Ok(active)
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Option<AgentDispatchJob>> {
@@ -3719,6 +3725,14 @@ mod tests {
                 Some("task_worker_limit:2/2".to_string())
             )
         );
+        // KT-1714 — its own room says it too, and the running ones have no place.
+        let place = |job: &str| {
+            let room = get(&connection, job).unwrap().unwrap().discussion_id;
+            let active = list_active_for_discussion(&connection, &room, &AgentType::Codex).unwrap();
+            let shown = active.iter().find(|dispatch| dispatch.id == job).unwrap();
+            shown.queue_position
+        };
+        assert_eq!((place(&first), place(&third)), (None, Some(1)));
         assert_eq!(
             task_worker_queue_position(&connection, &third).unwrap(),
             Some(1)

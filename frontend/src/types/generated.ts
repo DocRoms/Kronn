@@ -87,7 +87,11 @@ connection_id?: string,
  * neighbour looked identical to one that had simply stalled: issue 202
  * clocked 54 s and 2 min 37 of invisible waiting.
  */
-progress_phase?: string, };
+progress_phase?: string,
+/**
+ * KT-1714 — the place of a local task worker still waiting for its slot.
+ */
+queue_position?: number, };
 
 /**
  * What a `WaitingQuota` run is parked on.

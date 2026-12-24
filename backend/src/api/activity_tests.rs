@@ -336,6 +336,32 @@ fn a_task_worker_is_queued_while_provisioning_and_gone_once_a_person_is_needed()
     );
 }
 
+// KT-1714 — a worker waiting for its slot was shown running, then stalled.
+#[test]
+fn a_task_worker_whose_dispatch_waits_is_queued_and_never_stalled() {
+    let conn = db();
+    seed_discussion(&conn, "worker-disc", "worker", Some("p1"));
+    seed_job(&conn, "j-worker", "worker-disc", "Pending", 90, Some(80));
+    seed_execution(&conn, "e1", 20, "Working", Some("worker-disc"));
+    conn.execute(
+        "UPDATE task_executions SET dispatch_job_id = 'j-worker' WHERE id = 'e1'",
+        [],
+    )
+    .unwrap();
+
+    let state = |conn: &Connection| {
+        let overview = overview(conn, &[]);
+        let row = row(&overview, "task_executions:e1");
+        (row.state, row.last_activity_at.is_some(), row.stalled)
+    };
+    assert_eq!(state(&conn), (ActivityState::Queued, false, false));
+
+    conn.execute("UPDATE agent_dispatch_jobs SET status = 'Running'", [])
+        .unwrap();
+    let (running, signalled, _) = state(&conn);
+    assert_eq!((running, signalled), (ActivityState::Running, true));
+}
+
 #[test]
 fn a_task_workers_own_turn_is_not_listed_twice() {
     let conn = db();

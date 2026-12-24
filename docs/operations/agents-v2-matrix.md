@@ -99,7 +99,7 @@ discussion. To assign a task to OpenCode, have its CLI join that discussion
 and select the exact session. Direct native ACP lacks the worker permission
 scope and delivery context, including in Full Access.
 [src: file: backend/src/agents/runner.rs:4570-4588#task_worker_route_policy]
-[src: file: backend/src/db/agent_dispatch.rs:204-218#agent_type_from_db]
+[src: file: backend/src/db/agent_dispatch.rs:210-224#agent_type_from_db]
 [src: file: backend/src/db/orchestration_tests.rs:4641-4674#opencode_worker_launch_reload_and_replay_keep_one_native_execution]
 
 ## Known asymmetries

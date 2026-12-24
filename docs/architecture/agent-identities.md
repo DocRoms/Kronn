@@ -24,7 +24,7 @@ room: `@claude` is the discussion agent in a ClaudeCode-configured room
 and a punctual spawn everywhere else. This is intentional and the
 autocomplete must always show which one is being picked (KT-211).
 [src: file: frontend/src/lib/messageTargets.ts:54-68#isPrincipal]
-[src: file: backend/scripts/disc-introspection-mcp.py:5323-5331#principal]
+[src: file: backend/scripts/disc-introspection-mcp.py:5420-5428#principal]
 
 ## 2. Alias resolution, exactly
 
@@ -41,7 +41,7 @@ autocomplete must always show which one is being picked (KT-211).
   identify a joined CLI — an agent cannot invent a session. A short
   alias resolves to `discussion_agent` when principal, else `agent`.
   Multiple mentions fan out once per identity, in textual order.
-  [src: file: backend/scripts/disc-introspection-mcp.py:5244-5330#_structured_message_targets]
+  [src: file: backend/scripts/disc-introspection-mcp.py:5341-5427#_structured_message_targets]
 - **No presence-based substitution.** A short alias never silently
   reroutes to a joined CLI (and never refuses to spawn) just because a
   same-provider CLI is present: the punctual agent and the CLI are
@@ -54,9 +54,9 @@ autocomplete must always show which one is being picked (KT-211).
   Claude CLI unless Claude is the room's own agent. That CLI gets the
   wake and no punctual agent is spawned; with two candidate CLIs and no
   reply context nothing is guessed.
-  [src: file: backend/src/db/discussions.rs:4840-4866#agent_alias_cli_target]
-  [src: file: backend/src/db/discussions.rs:2334-2377#providers_resolved_to_cli]
-  [src: file: backend/src/api/disc_source.rs:719-771#agent_alias_cli_target]
+  [src: file: backend/src/db/discussions.rs:4841-4867#agent_alias_cli_target]
+  [src: file: backend/src/db/discussions.rs:2335-2378#providers_resolved_to_cli]
+  [src: file: backend/src/api/disc_source.rs:711-763#agent_alias_cli_target]
 
 ## 3. Wake vs awareness (per identity, post-KT-189)
 
@@ -74,8 +74,8 @@ Awareness batches are bounded (20/wake), explicitly flagged
 never end a quiet wait. The bridge itself does not return merely because one
 server poll was quiet.
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES] [src: file: backend/src/api/disc_invite.rs:1229-1236#awareness]
-[src: file: backend/src/api/disc_invite.rs:2257-2276#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7400-7411#_WAIT_MIN_QUIET_POLL_SECS]
-[src: file: docs/architecture/discussion-agent-routing.md:87-99#awareness_offered_upto]
+[src: file: backend/src/api/disc_invite.rs:2275-2294#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7547-7558#_WAIT_MIN_QUIET_POLL_SECS]
+[src: file: docs/architecture/discussion-agent-routing.md:88-100#awareness_offered_upto]
 
 ## 3 bis — Bridge guarantee vs host capability
 
@@ -97,7 +97,7 @@ AUTHOR of the replied message: a CLI-authored message exposes
 precise CLI even among same-provider siblings; replying to a
 native-authored message keeps untargeted routing. An explicit typed
 target or fan-out always wins over the inferred author.
-[src: file: backend/src/api/disc_source.rs:583-610#message_cli_author_target]
+[src: file: backend/src/api/disc_source.rs:575-602#message_cli_author_target]
 
 The native agent follows the same rule (KT-1201): its reply to a
 CLI-authored turn is stored with that CLI as target unless it names
@@ -109,13 +109,13 @@ rows too: an untargeted agent turn replying to this session's message is
 do not poll. A punctual agent is also told it is a one-off, not the
 joined CLI of its provider, whose turns its transcript labels with
 the CLI alias.
-[src: file: backend/src/db/discussions.rs:2440-2443#reply_author]
-[src: file: backend/src/api/disc_invite.rs:2235-2255#addressed_to_session]
-[src: file: backend/src/api/disc_invite.rs:1792-1802#addressed_to_caller]
-[src: file: backend/scripts/disc-introspection-mcp.py:11765-11775#attention_required]
+[src: file: backend/src/db/discussions.rs:2441-2444#reply_author]
+[src: file: backend/src/api/disc_invite.rs:2253-2273#addressed_to_session]
+[src: file: backend/src/api/disc_invite.rs:1797-1807#addressed_to_caller]
+[src: file: backend/scripts/disc-introspection-mcp.py:12008-12018#attention_required]
 [src: file: backend/src/api/discussions/streaming.rs:3149-3197#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs:334-352#transcript_agent_label]
-[src: file: backend/src/api/disc_invite.rs:1826-1834#reply_target]
+[src: file: backend/src/api/disc_invite.rs:1831-1839#reply_target]
 
 ## 5. Reply-coherence guard (KT-211)
 
@@ -132,7 +132,7 @@ the author or alias cannot be verified, with a refusal that never
 fabricates an ordinal. A deliberate fan-out that lists the exact replied
 CLI alongside its native identity passes untouched, and outside a reply
 context the short alias stays free (both identities may be wanted).
-[src: file: backend/scripts/disc-introspection-mcp.py:5420-5503#_reject_short_alias_reply_to_cli_author]
+[src: file: backend/scripts/disc-introspection-mcp.py:5517-5600#_reject_short_alias_reply_to_cli_author]
 
 ## 6. Presence, fallback, reload
 
@@ -141,18 +141,18 @@ context the short alias stays free (both identities may be wanted).
   `next_poll_at`. Eligibility = unexpired lease or next_poll grace. A
   session identified only by its session id (provider unknown) keeps
   full presence via the agent type stored on its row.
-  [src: file: backend/src/api/disc_invite.rs:1429-1442#ACTIVITY_LISTENING_MARGIN_SECS] [src: file: backend/src/api/disc_invite.rs:1499-1501#presence_agent] [src: file: backend/src/db/discussion_sessions.rs:1444-1469#RESPONDER_ELIGIBLE_PREDICATE]
+  [src: file: backend/src/api/disc_invite.rs:1429-1442#ACTIVITY_LISTENING_MARGIN_SECS] [src: file: backend/src/api/disc_invite.rs:1499-1506#presence_agent] [src: file: backend/src/db/discussion_sessions.rs:1452-1477#RESPONDER_ELIGIBLE_PREDICATE]
 - **Untargeted human turn**: in a room with a native agent it always
   belongs to the configured discussion agent, whatever the CLI presence
   (target identity, not presence, decides ownership); the turn reaches the
   joined CLIs as awareness and is marked for their one-shot catch-up.
-  [src: file: backend/src/api/discussions/routing.rs:20-40#route_human_turn] [src: file: backend/src/db/discussions.rs:2539-2550#native_fallback_candidate]
+  [src: file: backend/src/api/discussions/routing.rs:20-40#route_human_turn] [src: file: backend/src/db/discussions.rs:2540-2551#native_fallback_candidate]
 - **Reload**: a bridge reload re-attaches the durable session through
   the 0600 resume credential (`/peer-resume`, no token). A CLI whose
   native identity rotated (fresh session id) needs one `disc_join` with
   a token, which mints its credential — one-shot, by design. Unacked
   awareness survives reloads (server cursors, migrations 105/106).
-  [src: file: backend/scripts/disc-introspection-mcp.py:3596-3605#_BINDING_DIR]
+  [src: file: backend/scripts/disc-introspection-mcp.py:3597-3606#_BINDING_DIR]
   [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
 
 ## 7. Autocomplete presentation (KT-211 contract)

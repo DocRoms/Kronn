@@ -141,7 +141,7 @@ Mention the saved alias, such as `@nvidia` or `@company-proxy`, in the message.
 Kronn resolves named connection mentions before canonicalizing the requested
 agent targets, and carries the exact connection identifier in that target.
 [src: file: backend/src/db/external_api_connections.rs:266-300#target_for_connection]
-[src: file: backend/src/api/discussions/messaging.rs:739-782#resolve_connection_mentions]
+[src: file: backend/src/api/discussions/messaging.rs:748-791#resolve_connection_mentions]
 
 A message sent with no `targets`, as an API client does, also starts the room's own
 agents its text names: `@claude @ollama @nvidia` in a Claude Code room with Ollama
@@ -150,7 +150,7 @@ composer, it starts nothing for an alias in Markdown code, a quotation or a bloc
 one naming an agent outside the room. Naming only the room's own agent, or writing in a
 room whose agent is off, keeps the untargeted path: the principal, or the joined sessions
 (KT-2319).
-[src: file: backend/src/api/discussions/messaging.rs:395-428#named_room_agents]
+[src: file: backend/src/api/discussions/messaging.rs:404-437#named_room_agents]
 
 The new-discussion form merges configured OpenRouter/Other aliases with native
 agent aliases. Each alias exposes its Economy, Default and Reasoning model in
@@ -326,8 +326,8 @@ those tokens ahead of the call.
   tried instead. The catalogue now answers in every discussion, and a
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
-  [src: file: backend/src/api/orchestration.rs:25045-25054#task_worker_catalogue]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6241-6256#call_agent_list]
+  [src: file: backend/src/api/orchestration.rs:25047-25056#task_worker_catalogue]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6388-6403#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
   [src: file: backend/src/api/media.rs:463-492#usable_connections]

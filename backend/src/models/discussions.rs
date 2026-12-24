@@ -81,6 +81,10 @@ pub struct ActiveAgentDispatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub progress_phase: Option<String>,
+    /// KT-1714 — the place of a local task worker still waiting for its slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub queue_position: Option<u32>,
 }
 
 /// Durable snapshot of the text already emitted by an in-flight agent.

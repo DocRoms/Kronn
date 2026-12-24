@@ -320,9 +320,9 @@ clear the old override only when the persisted agent, tier or connection
 actually changes. Each setter updates its field and clears the model in the
 same SQL statement. Resending an unchanged selection preserves its override;
 ordinary title edits and historical message models remain untouched.
-[src: file: backend/src/db/discussions.rs:1380-1388#update_discussion_tier]
-[src: file: backend/src/db/discussions.rs:1428-1459#update_discussion_agent]
-[src: file: backend/src/db/discussions.rs:1474-1489#update_discussion_connection]
+[src: file: backend/src/db/discussions.rs:1381-1389#update_discussion_tier]
+[src: file: backend/src/db/discussions.rs:1429-1460#update_discussion_agent]
+[src: file: backend/src/db/discussions.rs:1475-1490#update_discussion_connection]
 
 An explicit JSON `connection_id: null` is distinct from an absent field.
 Clearing a connection is validated against the effective agent before any
@@ -330,10 +330,10 @@ requested field is written: an explicit clear is refused for Custom.
 Resending the same agent no longer clears an existing connection or invalidates
 the summary cache. A lightweight agent lookup avoids loading the transcript
 merely to compare targets.
-[src: file: backend/src/models/discussions.rs:669-678#connection_id]
+[src: file: backend/src/models/discussions.rs:673-682#connection_id]
 [src: file: backend/src/api/discussions/crud.rs:1146-1176#validate_connection_target]
 [src: file: backend/src/api/discussions/crud.rs:1212-1236#invalidate_summary_cache]
-[src: file: backend/src/db/discussions.rs:1369-1378#get_discussion_agent]
+[src: file: backend/src/db/discussions.rs:1370-1379#get_discussion_agent]
 
 Seven isolated Router/SQLite regressions cover changed and unchanged targets,
 null versus absent, invalid-target refusal and historical answer preservation.

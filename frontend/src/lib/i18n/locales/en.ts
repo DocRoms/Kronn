@@ -2749,6 +2749,7 @@ const en: TranslationDict = {
   'agentWorking.running': '{0} is working',
   'agentWorking.queued': '{0} is queued, waiting for an agent slot',
   'agentWorking.waiting': '{0} is waiting for a free slot (quota or another run)',
+  'agentWorking.silent': 'no activity for {0}',
   'agentWorking.details': 'Details',
   'disc.stopReplyToast': 'Agent response stopped',
   'disc.partialRecoveredToast.one': '{0} discussion restored after restart — interrupted agent responses recovered',

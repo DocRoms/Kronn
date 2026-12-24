@@ -246,7 +246,7 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
 [src: file: backend/src/api/orchestration.rs:7749-7787#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:22533-22544#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs:22535-22546#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -310,7 +310,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    space is free) and posts a system message in the **principal room**.
 
 [src: file: backend/src/api/disk.rs:1337-1405#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:16450-16473#post_disk_pressure_alert]
+[src: file: backend/src/api/orchestration.rs:16452-16475#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.
@@ -344,7 +344,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   [src: file: backend/src/api/disk.rs:198-199#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
-  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:7895-7927#call_disk_usage]
+  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8087-8119#call_disk_usage]
 - **Settings → Disk** — measure on demand (never on page open), totals by kind, the table, **Purge
   orphans**, a per-entry delete behind a confirmation, and the two thresholds.
 

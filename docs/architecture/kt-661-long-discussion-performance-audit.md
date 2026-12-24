@@ -22,10 +22,10 @@ alone does not establish a user-visible duration.
    [src: file: backend/src/api/discussions/crud.rs:92-132#load_detail]
 2. `get_discussion` loads every message for the selected discussion and derives
    both message counters by iterating that returned array.
-   [src: file: backend/src/db/discussions.rs:2996-3006#list_messages]
+   [src: file: backend/src/db/discussions.rs:2997-3007#list_messages]
 3. `list_messages` selects the message content and other message fields for one
    discussion, ordered by `sort_order, timestamp`; it has no `LIMIT` or
-   pagination clause. [src: file: backend/src/db/discussions.rs:2996-3064#list_messages]
+   pagination clause. [src: file: backend/src/db/discussions.rs:2997-3065#list_messages]
    The `(discussion_id, sort_order)` unique index supports the first ordering
    key. [src: file: backend/src/db/sql/082_message_sequence.sql:14-15#idx_messages_discussion_sort_order_unique]
 4. The frontend polls `GET /api/discussions/{id}/poll` on active-discussion
@@ -39,7 +39,7 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:958-959#reconcileLoadedDiscussion]
 5. The detail response also queries all message targets belonging to the
    discussion and groups them in a map.
-   [src: file: backend/src/db/discussions.rs:3548-3592#list_discussion_message_targets]
+   [src: file: backend/src/db/discussions.rs:3549-3593#list_discussion_message_targets]
    This means the refresh payload and
    server-side deserialization can grow with both messages and addressed
    targets, independently of visible transcript rows.
@@ -52,7 +52,7 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:4058-4078#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4230-4289#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4231-4290#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
@@ -61,7 +61,7 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:4058-4131#transcriptElements]
 3. The conversation-order projection maps every message and sorts the resulting
    array; resolving a reply chain can walk up to 16 links for an eligible row.
-   [src: file: frontend/src/lib/messageTargets.ts:319-367#messagesInConversationOrder]
+   [src: file: frontend/src/lib/messageTargets.ts:333-381#messagesInConversationOrder]
    Thus the sort is a
    demonstrated count-dependent operation, while its user-visible cost still
    requires measurement.

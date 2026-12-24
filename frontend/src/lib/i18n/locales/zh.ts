@@ -2736,6 +2736,7 @@ const zh: TranslationDict = {
   "agentWorking.running": "{0} 正在工作",
   "agentWorking.queued": "{0} 已排队，正在等待代理空位",
   "agentWorking.waiting": "{0} 正在等待空位（配额或其他运行）",
+  "agentWorking.silent": "已 {0} 无活动",
   "agentWorking.details": "详情",
   "disc.stopReplyToast": "已停止代理回复",
   "disc.partialRecoveredToast.one": "重启后恢复 {0} 个讨论 — 中断的代理响应已恢复",
