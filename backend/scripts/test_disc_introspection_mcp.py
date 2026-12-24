@@ -15274,3 +15274,46 @@ class WorkflowGuideThroughToolManualTests(unittest.TestCase):
         self.assertIn("full_access_projects", manual)
         self.assertIn("workflow's scope", manual)
         self.assertIn("Projects accessible", manual)
+
+
+class GuidedTourTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load_module()
+        with mock.patch.object(self.mod, "_mark_onboarded"):
+            self.guide = self.mod.call_kronn_intro({})["guide"]
+
+    def test_tour_routes_to_advertised_tools_and_existing_manuals(self):
+        guide = self.guide
+        tools = {item["name"] for item in self.mod.TOOLS}
+        references = set(re.findall(r"`([a-z]+_[a-z_]+)`", guide))
+        self.assertIn("workflow_step_schema", references)
+        self.assertIn("task_exec_prepare", references)
+        self.assertIn("workflow_run_get", references)
+        self.assertIn("qp_batch_run", references)
+        first_steps = {"disc_create", "disc_append", "disc_invite_peer", "workflow_trigger",
+                       "workflow_active_runs", "qa_create_draft"}
+        self.assertFalse(first_steps - references)
+        self.assertFalse(references - tools)
+        self.assertFalse(references - self.mod.DISPATCH.keys())
+        for tool in ("page_create", "media_generate", "workflow-architect"):
+            self.assertIn(tool, self.mod.call_tool_manual({})["available"])
+        self.assertIn("local:comfyui", self.mod.call_tool_manual({"tool": "media_generate"})["manual"])
+
+    def test_tour_explains_local_selection_and_human_decisions(self):
+        guide = self.guide
+        local = guide.split("## Images et vidéos en local", 1)[1].split("##", 1)[0]
+        self.assertRegex(local, r"agent_list.*local:comfyui.*media_generate.*media_job_status")
+        self.assertIn("Dans l’interface, tu ajoutes les shadows", guide)
+        self.assertIn("Par défaut, seul le résultat principal continue", guide)
+        self.assertIn("Une sortie tronquée est un aperçu", guide)
+        self.assertNotIn("~5x", guide)
+
+    def test_tour_and_readmes_follow_the_runtime_step_count(self):
+        count = len(_backend_step_types())
+        guide = self.guide
+        self.assertIn(f"{count} types d’étapes", guide)
+        for name, label in (("README.md", "step types"), ("README.fr.md", "types d’étapes")):
+            with self.subTest(name=name):
+                readme = (_SCRIPT.parents[2] / name).read_text(encoding="utf-8")
+                self.assertIn(f"[{count} {label}](backend/src/api/workflow_step_schema.json)", readme)
+                self.assertIn("`Decide`", readme)
