@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>追踪与对比结果 · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/suivi.zh.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/suivi.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/suivi.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/suivi.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/suivi.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/suivi.html">
+  <meta name="description" content="比较两个模型时，查看它们的回答、耗时和消耗的 token。评估 prompt 或 skill 时，保持模型和数据不变。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="追踪与对比结果 · Kronn">
+  <meta property="og:description" content="比较两个模型时，查看它们的回答、耗时和消耗的 token。评估 prompt 或 skill 时，保持模型和数据不变。">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/suivi.zh.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/suivi-zh.jpg">
+  <meta property="og:image:alt" content="Kronn · 多个智能体的结果对比">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="追踪与对比结果 · Kronn">
+  <meta name="twitter:description" content="比较两个模型时，查看它们的回答、耗时和消耗的 token。评估 prompt 或 skill 时，保持模型和数据不变。">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/suivi-zh.jpg">
+  <meta name="twitter:image:alt" content="Kronn · 多个智能体的结果对比">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/zh.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="suivi">
+  <a class="skip" href="#contenu">转到主要内容</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">可观测性</div>
+          <h1>衡量每个版本 <em>带来的变化</em></h1>
+          <p class="lead">比较两个模型时，查看它们的回答、耗时和消耗的 token。评估 prompt 或 skill 时，保持模型和数据不变。</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="comparaison" data-label="比较模型"></button>
+            <a href="#journal" class="text">查看指标 <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="在三款模型上评估一次翻译"></figure>
+      </div>
+    </section>
+    <section id="essai" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">影子运行</div>
+        <h2>隔离 skill 变更的影响</h2>
+        <p>在编辑器中打开 Agent 步骤的 Shadows 部分。添加一个变体，并在「比较版本」中选择自定义 skill 的新版本。</p>
+        <p>为控制成本，可以每十次测试一次变体。也可以设置 token 上限和最长耗时。</p>
+        <a class="text" href="#variantes">检查测试条件 <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="trial">
+        <div class="bar"><span><i data-icon="branch"></i> 过滤审查</span><small>模拟</small></div>
+        <div id="versions" aria-live="polite"></div>
+        <div class="footline"><a href="#analyse">多次试验评估 <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="重新开始对比"><i data-icon="refresh"></i></button></div>
+      </div>
+    </div></section>
+    <section id="analyse" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">历史记录与版本</div>
+        <h2>将审查意见与已知缺陷对照</h2>
+        <p>新的审查意见可能发现更多缺陷，也可能增加误报。要区分二者，可让有权限的智能体重新查看日志。</p>
+        <blockquote>「比较最近十次审查。对每个版本，列出已确认的缺陷、误报、耗时和 token。推荐一个版本并说明理由。」</blockquote>
+        <a class="text" href="#prompts">将选定版本应用到该步骤 <i data-icon="arrow"></i></a>
+      </div>
+      <div class="note">
+        <h3>多智能体代码审查</h3>
+        <p>在 Kronn 项目发布的另一次试验中，智能体审查了 16 个合并请求。百分比表示它们在 99 个已知缺陷中检测到的比例。</p>
+        <div class="bars">
+          <div>一个智能体，一次阅读 <b>84 %</b><span style="--value:84%"></span></div>
+          <div>同一个智能体，两次阅读 <b>85 %</b><span style="--value:85%"></span></div>
+          <div>两个智能体，意见合并 <b>90 %</b><span style="--value:90%"></span></div>
+        </div>
+        <p>这些数据仅针对该样本。误报数量仍未知。</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/guides/shadow-runs.md">在 GitHub 上查看试验 <i data-icon="external"></i></a>
+      </div>
+    </section>
+    <section id="journal" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">耗时、成本和 token</div>
+        <h2>比较耗时和 token</h2>
+        <p>三个智能体生成了可玩的打砖块游戏。第四个在三秒后停止。选择某一行可查看每个耗时的具体含义。</p>
+        <a class="text" href="#economies">减少 token 交换量 <i data-icon="arrow"></i></a>
+        <figure data-shot="comparaison"></figure>
+      </div>
+      <div class="window" id="compare">
+          <div class="bar"><span><i data-icon="chart"></i> 创建游戏</span><small>实际用量</small></div>
+          <div class="records">
+            <button aria-pressed="true">Claude Code<span>9 684 tokens</span><span>1 分 02 秒</span></button>
+            <button aria-pressed="false">Ollama<span>8 831 tokens</span><span>6 分 36 秒</span></button>
+            <button aria-pressed="false">Codex<span>39 107 tokens</span><span>8 分 30 秒</span></button>
+            <button aria-pressed="false">OpenCode<span>失败</span><span>3 秒</span></button>
+          </div>
+          <p class="legend">Token 是模型处理的文本单位。此计数不包括缓存的读取和写入。</p>
+          <div id="reading" class="pad" aria-live="polite"></div>
+        </div>
+    </div></section>
+    <section id="logs" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">运行日志</div>
+        <h2>查看实际运行的版本</h2>
+        <p>日志会保留启动时的工作流定义。即使您之后修改了步骤，仍可还原当时的执行情况。</p>
+        <p>对于「我的待办」，打开与任务点击关联的执行记录。检查两个步骤的结果，然后查看工作区中的任务状态。</p>
+        <a class="text" href="#historique">查看步骤输出 <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="mesure"></figure>
+    </section>
+    <section class="tint" id="economies"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Token 用量</div>
+        <h2>仅向智能体提供有用的上下文</h2>
+        <p>要恢复任务，智能体会收到完整历史记录，或包含命令结果和最新审查反馈的摘要。两种方法在每次测试中都给出了全部四个预期响应。</p>
+        <p>某些步骤也可以不使用 AI。在 Jira 搜索中，直接调用 API 耗时不到 100 ms，而使用智能体则超过一分钟。</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/operations/deagent-apicall.md#L474-L477">读取 Jira 工单 <i data-icon="external"></i></a>
+      </div>
+      <div class="window">
+        <div class="bar"><span><i data-icon="chart"></i> 上下文恢复</span></div>
+        <div class="switch" id="providers" role="group" aria-label="已测试智能体"><button>Claude Code</button><button>Codex</button></div>
+        <div class="pad" id="bench-readout" aria-live="polite"></div>
+        <p class="legend">五种变体各五次测试的中位数，基于 180 KB 的模拟历史记录。数据量包含缓存 token，不能据此推断实际费用。</p>
+        <a class="text pad" href="https://github.com/DocRoms/Kronn/blob/main/docs/research/token-economics-ab-2026-08-12.json">查看指标 A 和 D <i data-icon="external"></i></a>
+      </div>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>

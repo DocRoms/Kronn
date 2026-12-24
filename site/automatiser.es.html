@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Crear y ejecutar workflows · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/automatiser.es.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/automatiser.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/automatiser.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/automatiser.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/automatiser.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/automatiser.html">
+  <meta name="description" content="Combina los pasos en el editor o pide un borrador a un agente. Define lo que activa el workflow, las ramas a seguir y las condiciones de parada.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Crear y ejecutar workflows · Kronn">
+  <meta property="og:description" content="Combina los pasos en el editor o pide un borrador a un agente. Define lo que activa el workflow, las ramas a seguir y las condiciones de parada.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/automatiser.es.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/automatiser-es.jpg">
+  <meta property="og:image:alt" content="Kronn · Flujo de revisión de código">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Crear y ejecutar workflows · Kronn">
+  <meta name="twitter:description" content="Combina los pasos en el editor o pide un borrador a un agente. Define lo que activa el workflow, las ramas a seguir y las condiciones de parada.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/automatiser-es.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Flujo de revisión de código">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/es.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="automatiser">
+  <a class="skip" href="#contenu">Ir al contenido</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Flujos de trabajo</div>
+          <h1>Automatiza tus tareas <em>con tus reglas</em></h1>
+          <p class="lead">Combina los pasos en el editor o pide un borrador a un agente. Define lo que activa el workflow, las ramas a seguir y las condiciones de parada.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="veille" data-label="Crear un bot de vigilancia"></button>
+            <a href="#correction" class="text">Probar un bucle <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="Creación y activación de una vigilancia"></figure>
+      </div>
+    </section>
+    <section id="revue" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Decisiones automáticas</div>
+        <h2>Adapta la revisión a los archivos modificados</h2>
+        <p>En esta revisión, nueve pasos de once se resuelven sin IA. En el paso 5, un modelo local examina la lista de archivos modificados.</p>
+        <p>Si solo cambia la documentación, el workflow pasa al etiquetado. Si cambia el código, un agente lo revisa en el paso 6. Tú validas su opinión antes de publicarla en GitHub.</p>
+        <a class="text" href="#decider">Definir las condiciones de paso <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="parcours"></figure>
+    </div></section>
+    <section id="tableau" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Creación con un agente</div>
+        <h2>Especifica cuándo debe publicar tu bot</h2>
+        <p>Dale al agente una instrucción que cubra también las incidencias.</p>
+        <blockquote>«Cada mañana a las 9 h, muestra los tickets bloqueados de Jira y los tests que han fallado esta noche. Si el servidor de tests no responde, muestra igualmente los tickets.»</blockquote>
+        <p>Prueba el borrador con cada fuente no disponible por turnos. Una vez activado, este bot prepara el informe sin llamar a un modelo.</p>
+      </div>
+      <div class="window" id="draft"><div class="bar"><span><i data-icon="report"></i> Informe de las 9 h</span><small>Simulación</small></div>
+        <div id="schedule" aria-live="polite"></div>
+        <div class="footline"><a href="connexions.es.html#sources">Configurar las dos fuentes <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Volver al borrador"><i data-icon="refresh"></i></button></div>
+      </div>
+    </section>
+    <section id="correction" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Ciclos de corrección</div>
+        <h2>Distingue una incidencia de un error en el código</h2>
+        <p>Un error 503 relanza la lectura del ticket. Si el test encuentra un ticket cerrado en la lista de tickets abiertos, un modelo examina el registro para determinar la causa.</p>
+        <p>Si el código es el causante, Claude corrige el filtro y luego el workflow relanza el test. Tras dos correcciones o si el diagnóstico es incierto, tú decides los siguientes pasos.</p>
+        <a href="reprise.es.html" class="text">Preparar la reanudación tras un error <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="loop"><div class="bar"><span><i data-icon="branch"></i> Test del filtro</span><small>Simulación</small></div>
+        <div id="choices" aria-live="polite"></div>
+        <div class="footline"><span id="counter"></span><button class="icon" data-reset aria-label="Reiniciar el test"><i data-icon="refresh"></i></button></div>
+      </div>
+    </div></section>
+    <section id="tableaux-de-bord" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Interfaces a medida</div>
+        <h2>Conecta los botones de tu panel de control</h2>
+        <p>En «Mi Todo», marca una tarea y confirma. Este botón del Artifact lanza el workflow que actualiza su estado.</p>
+        <p>Un agente autorizado también puede crear un tablero conectado a GitHub. En la simulación, un botón te asigna un ticket y lanza Codex con su descripción.</p>
+        <button data-watch="tableau"></button>
+        <a class="text" href="#transfert">Exportar el tablero y sus workflows <i data-icon="arrow"></i></a>
+      </div>
+      <div>
+        <figure data-shot="tableau"></figure>
+        <details class="try"><summary>Simular la asignación de un ticket de GitHub</summary>
+          <div class="window" id="board">
+            <div class="bar"><span><i data-icon="git"></i> Panel de contribución</span><small>Simulación</small></div>
+            <div id="ticket" aria-live="polite"></div>
+            <div class="footline"><a href="#transfert">Ver lo que recibe el equipo <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Restablecer el panel"><i data-icon="refresh"></i></button></div>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer></footer>
+</body>
+</html>

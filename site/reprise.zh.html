@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>错误后恢复 · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/reprise.zh.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/reprise.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/reprise.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/reprise.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/reprise.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/reprise.html">
+  <meta name="description" content="配额耗尽可能触发接力。测试失败则需要诊断。Kronn 日志可以区分这两种情况。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="错误后恢复 · Kronn">
+  <meta property="og:description" content="配额耗尽可能触发接力。测试失败则需要诊断。Kronn 日志可以区分这两种情况。">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/reprise.zh.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/reprise-zh.jpg">
+  <meta property="og:image:alt" content="Kronn · 选择备用智能体">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="错误后恢复 · Kronn">
+  <meta name="twitter:description" content="配额耗尽可能触发接力。测试失败则需要诊断。Kronn 日志可以区分这两种情况。">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/reprise-zh.jpg">
+  <meta name="twitter:image:alt" content="Kronn · 选择备用智能体">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/zh.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="reprise">
+  <a class="skip" href="#contenu">转到主要内容</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">故障恢复</div>
+          <h1>发生故障后 <em>继续工作</em></h1>
+          <p class="lead">配额耗尽可能触发接力。测试失败则需要诊断。Kronn 日志可以区分这两种情况。</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="agent" data-label="切换模型"></button>
+            <a href="#relais" class="text">预设回退方案 <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="三项设置管理中断"></figure>
+      </div>
+    </section>
+    <section id="relais" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">回退智能体</div>
+        <h2>按模式配置回退链</h2>
+        <p>对于 Haiku，打开 Claude Code 的 Eco 模式卡片，选择 Kimi 通过 OpenCode 作为回退。在 OpenCode 卡片上，为同一模式选择 Qwen 4 通过 Ollama。</p>
+        <p>切换时，该步骤保留其提示词和预算。日志会显示由谁响应。请确认替代者拥有所需的工具访问权限。</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/operations/agent-fallback-chain.md">配置回退 <i data-icon="external"></i></a>
+      </div>
+      <figure data-shot="relais"></figure>
+    </div></section>
+    <section id="diagnostic" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">运行日志</div>
+        <h2>避免重复创建同一工单</h2>
+        <p>中断可能发生在工单创建之后、GitHub 响应之前。重放此步骤前请先检查仓库。</p>
+        <p>当「从失败步骤恢复」可用时，Kronn 会保留已完成的步骤和初始启动的参数。</p>
+        <a class="text" href="automatiser.zh.html#correction">模拟读取重试 <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="replay">
+        <div class="bar"><span><i data-icon="git"></i> 在 GitHub 上创建</span><small>模拟</small></div>
+        <div id="receipt" aria-live="polite"></div>
+        <div class="footline"><span>手动验证</span><button class="icon" data-reset aria-label="重新验证"><i data-icon="refresh"></i></button></div>
+      </div>
+    </section>
+    <section id="signal" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">启动前</div>
+        <h2>修正无效规则</h2>
+        <p>此处规则等待的信号，控制命令永远不会产生。工作流可以启动，但该条件永远不会满足。</p>
+        <p>对于 Exec 步骤，为命令的每种情况分配不同的退出码。然后在分支规则中使用 exit_code 字段。</p>
+        <a class="text" href="automatiser.zh.html#revue">浏览评审分支 <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="diagnostic"></figure>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>

@@ -35,6 +35,7 @@ setup() {
     printf 'current v1.2.3\n<div aria-label="Nouveautés de Kronn 1.2.3"><strong>1.2.3</strong></div>\n' > "$TEST_TMPDIR/site/index.html"
     printf 'current v1.2.3\n<div aria-label="What is new in Kronn 1.2.3"><strong>1.2.3</strong></div>\n' > "$TEST_TMPDIR/site/en.html"
     printf 'current v1.2.3\n<div aria-label="Novedades de Kronn 1.2.3"><strong>1.2.3</strong></div>\n' > "$TEST_TMPDIR/site/es.html"
+    printf 'current v1.2.3\n<div aria-label="更新日志 Kronn 1.2.3"><strong>1.2.3</strong></div>\n' > "$TEST_TMPDIR/site/zh.html"
 }
 
 teardown() {
@@ -153,4 +154,11 @@ teardown() {
 
     assert_failure
     assert_output --partial "docker-compose.yml must default both kronn-backend and kronn-frontend images"
+}
+
+@test "version check catches a stale release on the Chinese site" {
+    printf 'current v1.2.2\n' > "$TEST_TMPDIR/site/zh.html"
+    run env KRONN_VERSION_ROOT="$TEST_TMPDIR" "$PROJECT_ROOT/scripts/check-version-sync.sh"
+    assert_failure
+    assert_output --partial "site/zh.html does not mention v1.2.3"
 }

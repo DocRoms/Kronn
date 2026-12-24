@@ -57,6 +57,14 @@ class LintPrivateIdentifiers(unittest.TestCase):
             with self.subTest(src=src):
                 self.assertEqual(_mod.violations(src, DENY), [])
 
+    def test_an_embedded_image_is_skipped_but_not_the_text_around_it(self):
+        image = "data:image/webp;base64," + "ab/cd" * 20_000 + "=="
+        self.assertEqual(_mod.violations(f"let a='{image}';\n", DENY), [])
+        for src in (f"let a='{image}', b='{WORD}';\n", f"see {WORD} then {image}\n",
+                    f";base64,{WORD}\n"):
+            with self.subTest(src=src[-40:]):
+                self.assertEqual(_mod.violations(src, DENY), [(1, _mod.digest(WORD))])
+
     def test_reports_the_line_and_the_digest_only(self):
         found = _mod.violations("ok\nok\n" + REFUSED[0], DENY)
         self.assertEqual(found, [(3, _mod.digest(WORD))])

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Reprendre après une erreur · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/reprise.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/reprise.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/reprise.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/reprise.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/reprise.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/reprise.html">
+  <meta name="description" content="Un quota épuisé peut déclencher un relais. Un test en échec demande un diagnostic. Le journal de Kronn permet de distinguer les deux.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Reprendre après une erreur · Kronn">
+  <meta property="og:description" content="Un quota épuisé peut déclencher un relais. Un test en échec demande un diagnostic. Le journal de Kronn permet de distinguer les deux.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/reprise.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/reprise-fr.jpg">
+  <meta property="og:image:alt" content="Kronn · Choix des agents de repli">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Reprendre après une erreur · Kronn">
+  <meta name="twitter:description" content="Un quota épuisé peut déclencher un relais. Un test en échec demande un diagnostic. Le journal de Kronn permet de distinguer les deux.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/reprise-fr.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Choix des agents de repli">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="reprise">
+  <a class="skip" href="#contenu">Aller au contenu</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Reprise</div>
+          <h1>Poursuivez le travail <em>après une panne</em></h1>
+          <p class="lead">Un quota épuisé peut déclencher un relais. Un test en échec demande un diagnostic. Le journal de Kronn permet de distinguer les deux.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="agent" data-label="Changer de modèle"></button>
+            <a href="#relais" class="text">Prévoir les replis <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="Trois réglages pour gérer les interruptions"></figure>
+      </div>
+    </section>
+    <section id="relais" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Agents de repli</div>
+        <h2>Configurez la chaîne de repli par mode</h2>
+        <p>Pour Haiku, ouvrez la fiche de Claude Code en mode Éco et choisissez Kimi via OpenCode comme repli. Sur la fiche d’OpenCode, choisissez Qwen 4 via Ollama pour ce même mode.</p>
+        <p>Lors du relais, l’étape conserve son prompt et son budget. Le journal indique qui a répondu. Vérifiez que le remplaçant a accès aux outils nécessaires.</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/operations/agent-fallback-chain.md">Configurer les replis <i data-icon="external"></i></a>
+      </div>
+      <figure data-shot="relais"></figure>
+    </div></section>
+    <section id="diagnostic" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Journal d’exécution</div>
+        <h2>Évitez de créer deux fois le même ticket</h2>
+        <p>Une coupure peut survenir après la création du ticket mais avant la réponse de GitHub. Vérifiez le dépôt avant de rejouer cette étape.</p>
+        <p>Quand « Reprendre depuis l’étape en échec » est disponible, Kronn conserve les étapes déjà terminées et les paramètres du lancement initial.</p>
+        <a class="text" href="automatiser.html#correction">Simuler une nouvelle tentative de lecture <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="replay">
+        <div class="bar"><span><i data-icon="git"></i> Création sur GitHub</span><small>Simulation</small></div>
+        <div id="receipt" aria-live="polite"></div>
+        <div class="footline"><span>Vérification manuelle</span><button class="icon" data-reset aria-label="Recommencer la vérification"><i data-icon="refresh"></i></button></div>
+      </div>
+    </section>
+    <section id="signal" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Avant le lancement</div>
+        <h2>Corrigez les règles sans effet</h2>
+        <p>Ici, la règle attend un signal que la commande de contrôle ne produit jamais. Le workflow peut démarrer, mais cette condition ne sera jamais remplie.</p>
+        <p>Pour une étape Exec, donnez à la commande un code de sortie distinct pour chaque cas. Utilisez ensuite le champ exit_code dans la règle de branchement.</p>
+        <a class="text" href="automatiser.html#revue">Explorer les branches de la revue <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="diagnostic"></figure>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>

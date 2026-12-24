@@ -142,10 +142,10 @@ Never load everything "just in case".
 - **Quality is mandatory**: `cargo clippy --workspace -- -D warnings` must pass. Frontend: `npx tsc --noEmit` + `pnpm test`. Shell: `make test-shell`. E2E: `pnpm test:e2e` (Playwright; backend must run, Vite auto-spawned). Fixtures, page objects and specs: `frontend/e2e/README.md`.
 - **Release versions are mechanically synchronized**: `make bump V=x.y.z`, then
   `make check-version` before tagging. The guard compares `VERSION`, manifests,
-  lockfiles, the first changelog release, both READMEs and the FR/EN/ES public
+  lockfiles, the first changelog release, both READMEs and the FR/EN/ES/ZH public
   site; CI runs it too.
   `[src: file: Makefile:549-597#bump]`
-  `[src: file: scripts/check-version-sync.sh:1-106]`
+  `[src: file: scripts/check-version-sync.sh:123-141]`
 - **Type generation**: Rust models are the source of truth. TypeScript types are auto-generated via `ts-rs`.
 - If stdout/stderr is missing: ask the user to copy/paste the full output.
 

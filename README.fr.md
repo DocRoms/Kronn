@@ -239,7 +239,7 @@ Texte complet dans [LICENSE](LICENSE). Si ton équipe juridique veut plus de nua
 
 ### Liens
 
-- [Site web](https://docroms.github.io/Kronn/) : le site de présentation de Kronn (FR / EN / ES)
+- Découvrez Kronn en [français](https://docroms.github.io/Kronn/), en [anglais](https://docroms.github.io/Kronn/en.html), en [espagnol](https://docroms.github.io/Kronn/es.html) ou en [chinois simplifié](https://docroms.github.io/Kronn/zh.html).
 - [docs/install.md](docs/install.md) : installation par OS, Docker, WSL2, application desktop Tauri
 - [docs/install-by-agent.md](docs/install-by-agent.md) : l'installation qu'un agent IA peut mener de bout en bout, et comment vérifier que les agents ont les outils Kronn
 - [L'approche Kronn](docs/guides/the-kronn-way.md) : décomposition, batchs, compare-agents, modèles locaux

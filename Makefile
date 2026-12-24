@@ -601,12 +601,8 @@ endif
 	@sed $(SEDI) -E 's|(git clone --branch )[0-9]+\.[0-9]+\.[0-9]+|\1$(V)|g' docs/install.md
 	@# The published images `make start` pulls (KT-1468) are tagged with VERSION.
 	@sed $(SEDI) -E 's|(\$$\{KRONN_IMAGE_TAG:-)[0-9]+\.[0-9]+\.[0-9]+(\})|\1$(V)\2|g' docker-compose.yml
-	@# 0.8.6 — also bump the hardcoded version in the public site (FR/EN/ES).
-	@# Pre-fix `make bump` skipped these and we shipped 0.8.6 with the site
-	@# still claiming v0.8.5 on the early-access disclaimer + credits line.
-	@# Pattern: any "v<semver>" occurrence in site/*.html is the Kronn version
-	@# (no other tokens use that prefix today).
-	@sed $(SEDI) -E 's/v[0-9]+\.[0-9]+\.[0-9]+/v$(V)/g' site/index.html site/en.html site/es.html
+	@# Keep the release link, accessible name and visible badge in sync.
+	@sed $(SEDI) -E '/class="release-note"/s/[0-9]+\.[0-9]+\.[0-9]+/$(V)/g' site/index.html site/en.html site/es.html site/zh.html
 	@# Sync Cargo.lock workspace entries so `cargo check --locked` stays green in CI.
 	@# `cargo update --workspace --offline` only touches local package versions in the
 	@# lock file — no network, no dep bumps. Required after editing a workspace
@@ -621,7 +617,7 @@ endif
 	@echo "  frontend/package.json, desktop/package.json, desktop/src-tauri/tauri.conf.json,"
 	@echo "  README.md, README.fr.md,"
 	@echo "  docs/index.md, docs/install.md, docker-compose.yml (published image tags),"
-	@echo "  site/index.html, site/en.html, site/es.html (v-prefixed mentions only — historical (0.8.x) refs preserved)"
+	@echo "  site/index.html, site/en.html, site/es.html, site/zh.html (release notes)"
 	@echo "  + Cargo.lock (backend, desktop/src-tauri) synced via cargo update --workspace"
 	@$(MAKE) --no-print-directory check-version
 

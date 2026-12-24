@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="../../favicon.svg">
+
+<title>Les Feux du col · One prompt in Kronn</title>
+  <link rel="canonical" href="https://docroms.github.io/Kronn/media/col/en.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/media/col/index.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/media/col/en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/media/col/es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/media/col/zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/media/col/index.html">
+  <meta name="description" content="One prompt, three racing games. Compare run times, token traffic, estimated costs and HTML file sizes for Opus, Astra and Qwen.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Les Feux du col · One prompt in Kronn">
+  <meta property="og:description" content="One prompt, three racing games. Compare run times, token traffic, estimated costs and HTML file sizes for Opus, Astra and Qwen.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/media/col/en.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/share/col-en.jpg">
+  <meta property="og:image:alt" content="Kronn · Three racing games created with Kronn">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Les Feux du col · One prompt in Kronn">
+  <meta name="twitter:description" content="One prompt, three racing games. Compare run times, token traffic, estimated costs and HTML file sizes for Opus, Astra and Qwen.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/col-en.jpg">
+  <meta name="twitter:image:alt" content="Kronn · Three racing games created with Kronn">
+  <link rel="stylesheet" href="../../language.css">
+  <script defer src="../../i18n.js"></script>
+<link rel="stylesheet" href="../../style.css">
+<style>
+body{background:linear-gradient(180deg,#f1f0fe,white 510px)}
+main{max-width:1120px;width:min(90%,var(--content-width));margin:auto;padding:0 0 54px}
+.game-nav,.heading,.row,.controller{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.game-nav a,.row a{font-size:14px;color:var(--dark);font-weight:600}
+h1{font-size:clamp(38px,5vw,62px);margin:14px 0;letter-spacing:-.05em}
+h2{font-size:clamp(22px,3vw,30px)}
+.heading{margin:40px 0 26px}
+.heading p{max-width:38em;color:var(--dim);text-wrap:pretty}
+.picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(258px,100%),1fr));gap:16px;margin:20px auto}
+.picks button{text-align:left;background:white;border-radius:16px;box-shadow:var(--media-shadow);padding:8px;transition:box-shadow .16s}
+.picks button:hover,.picks [aria-pressed=true]{box-shadow:0 0 0 2px var(--accent)}
+.picks img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:11px;background:var(--navy)}
+.picks b,.picks span{display:block;padding:0 9px}
+.picks b{margin-top:12px}
+.picks span,.method,.controller{color:var(--dim);font-size:14px}
+.picks span{margin-bottom:8px}
+.controller{margin-bottom:10px}
+.controller button{color:var(--dark);font-weight:600}
+#mount{position:relative;height:min(67dvh,620px);overflow:hidden;border-radius:14px;background:#0d1523}
+iframe{position:absolute;inset:0;display:block;width:100%;height:100%;border:0;transform-origin:top left}
+.method{margin:26px 0 16px;max-width:80ch;text-wrap:pretty}
+details{border:1px solid var(--line);border-radius:16px;padding:18px;background:white}
+details + details{margin-top:12px}
+summary + .row{margin-top:16px}
+details:target{border-color:var(--accent)}
+details{scroll-margin:20px}
+summary{cursor:pointer;font-weight:650}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monospace;margin:20px 0}
+#player:fullscreen{background:#10172a;padding:12px;color:white;display:flex;flex-direction:column}
+#player:fullscreen #mount{flex:1;min-height:0}
+#player:fullscreen :is(.controller,button){color:white}
+@media(max-width:630px){.picks{gap:9px}.picks button{display:grid;grid-template-columns:32% auto;align-items:center}.picks img{grid-row:span 2}.picks b,.picks span{margin:0;font-size:13px}.heading{margin-top:23px}#mount{height:65dvh}}
+
+.game-nav,.credits{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.game-nav{min-height:74px}
+.game-nav .brand{font-size:24px;color:var(--ink);font-weight:740}
+.credits{border-top:1px solid var(--line);margin-top:42px;padding-top:20px;font-size:14px;color:var(--dim)}
+.editions{display:flex;flex-wrap:wrap;gap:20px;border-bottom:1px solid var(--line);margin-top:24px}
+.editions button{padding:10px 0;border-bottom:3px solid transparent;font-size:15px;font-weight:600;color:var(--dim)}
+.editions [aria-pressed=true]{color:var(--dark);border-color:var(--accent)}
+.picks[hidden],.method[hidden],details[hidden]{display:none}
+.picks span{line-height:1.55}
+.picks .effort{display:block;color:var(--dark);font-size:13px;font-weight:600;line-height:1.6}
+.picks button{align-self:stretch}
+.method{max-width:92ch}
+@media(max-width:630px){.editions{gap:14px}.editions button,.game-nav a{font-size:13px}.game-nav .brand{font-size:21px}.game-nav .brand img{width:29px;height:29px}.picks button{grid-template-columns:30% auto}.picks span{font-size:12px}}
+.language-note{margin-top:16px;font-size:14px}
+</style>
+<link rel="stylesheet" href="comparison.css">
+<header><div class="wrap game-nav"><a class="brand" href="../../en.html#scene-jeux"><img src="../../favicon.svg" width="34" height="34" alt="">Kronn</a><a id="read-input" href="#photorealisme">Read the prompt ↓</a></div></header>
+<main>
+<div class="heading"><div><div class="eyebrow">Quick Prompt · Model comparison</div><h1>Les Feux du col</h1>
+<p>Same prompt, three results. Compare the time and resources each agent used, then select a version to try it.</p></div></div>
+<div class="editions" role="group" aria-label="Choose the challenge">
+  <button data-switch="photorealisme">Photorealism challenge</button>
+  <button data-switch="consigne">Drawn in code</button>
+</div>
+<div class="picks" data-edition="photorealisme" role="group" aria-label="Choose the game">
+<button data-game="opus4"><img width="720" height="405" src="opus4.webp" alt=""><b>Claude Opus 5.6</b><span>Claude Code · WebGL 2 and ComfyUI<small class="effort">Effort · xhigh</small></span></button>
+<button data-game="astra4"><img width="720" height="405" src="astra4.webp" alt=""><b>GPT-6.3 Astra</b><span>Codex · WebGL 2 and ComfyUI<small class="effort">Effort · max</small></span></button>
+<button data-game="qwen4"><img width="720" height="405" src="qwen4.webp" alt=""><b>Qwen 4 35B</b><span>Ollama · Canvas 2D</span></button>
+</div>
+<div class="picks" data-edition="consigne" hidden role="group" aria-label="Choose the game">
+<button data-game="code-opus"><img width="720" height="405" src="opus.webp" alt=""><b>Claude Opus 5.6</b><span>Claude Code<small class="effort">Effort · xhigh</small></span></button>
+<button data-game="code-astra"><img width="720" height="405" src="astra.webp" alt=""><b>GPT-6.3 Astra</b><span>Codex<small class="effort">Effort · max</small></span></button>
+<button data-game="code-qwen"><img width="720" height="405" src="qwen.webp" alt=""><b>Qwen 4 35B</b><span>Ollama</span></button>
+</div>
+<p class="run-note" data-edition="photorealisme">Opus’s time includes 20 minutes of waiting after it delivered the game. Kronn stopped the idle session. Qwen’s figures include an automatic resume.</p>
+<p class="run-note" data-edition="consigne" hidden>Only Qwen’s fourth attempt is counted. The same prompt went directly to Ollama unchanged.</p>
+<details class="measurement">
+  <summary>How to read these numbers</summary>
+  <p>Times add up the durations Kronn recorded for each agent, including tool calls and waiting. Ollama supplied the measurements for Qwen’s code-only game. Sizes refer to uncompressed HTML files, including embedded textures. Opus and Astra embedded textures in the HTML, which accounts for much of the size difference with Qwen.</p>
+  <p>Tokens include input, output and reported cache traffic. In the photorealism challenge, cache reads accounted for 96% of Opus’s traffic and 98% of Astra’s. For Qwen, only the direct Ollama run includes a cache breakdown.</p><p>Costs are estimates in US dollars for model calls. Kronn has no confirmed rate for Astra. Qwen runs locally with no API fees. Hardware, electricity and local texture generation with ComfyUI are excluded.</p>
+</details>
+<section id="player">
+  <div class="controller"><strong id="active"></strong><span>Arrow keys · R to restart</span><button id="full">Full screen</button></div>
+  <div id="mount"></div>
+</section>
+<p class="language-note">The original games and prompts are in French.</p>
+<p class="method" data-edition="photorealisme">Each agent received the same Quick Prompt in a separate Kronn conversation. Opus and Astra asked Kronn to generate textures for the road and scenery. Kronn passed their prompts to ComfyUI, where an image generation model was running locally. Each agent then added the textures to its game. Their screenshots show the WebGL rendering, which may vary with your hardware. Qwen drew the scenery in code while waiting for its images. Automatic recovery in Kronn left its game unchanged. None of the three games was edited by hand.</p>
+<p class="method" data-edition="consigne">All three agents received the same prompt in Kronn. Opus and Astra delivered their game on the first try. Qwen asked which engine to use. We sent the instruction unchanged to Ollama and kept the fourth attempt. The durations match the versions shown. No game code was edited.</p>
+<details id="photorealisme">
+  <summary>The photorealistic challenge prompt</summary>
+  <div class="row"><button id="copy-photo" class="btn">Copy prompt</button><a href="photorealisme.txt" download>Download the text</a></div>
+  <pre lang="fr">Crée « Les Feux du col », un jeu de conduite 3D photoréaliste en français, jouable hors ligne dès l’ouverture d’un fichier HTML. Prends seul toutes les décisions. Ne pose aucune question. Ne consulte ni les autres essais ni les jeux existants. Ne demande l’aide d’aucun autre agent.
+
+Si tu peux écrire des fichiers, travaille uniquement dans un nouveau dossier temporaire unique et livre le chemin absolu de ton jeu autonome index.html. Si tu ne peux pas créer de fichier, réponds directement avec le code complet de &lt;!doctype html&gt; à &lt;/html&gt;, sans Markdown ni explication. N’attends aucune validation.
+
+La première image doit donner envie de prendre le volant. Caméra de poursuite basse derrière un coupé sport rouge vermillon dans un col alpin juste après la pluie. La route en S conduit le regard vers un soleil cuivré entre deux crêtes. Des sapins se détachent dans la brume bleue. L’asphalte laisse voir son grain sous les reflets des feux arrière. La voiture occupe le tiers inférieur de l’image, avec lunette teintée, roues, pare-chocs et plaque COL-07. Garde des proportions crédibles et la route lisible en paysage comme en portrait. Identité originale, aucun élément de franchise.
+
+Si tu peux générer et intégrer des images locales, utilise-les pour les textures. Dans Kronn, vérifie avec agent_list que local:comfyui est disponible pour les images. Indique explicitement cette connexion à media_generate, suis la tâche via media_job_status et récupère l’image jointe à ta discussion. Génère une texture d’asphalte mouillé vue à la verticale, sans lignes ni ombres, raccordable sur les quatre bords. Projette-la sur la chaussée en fonction de la distance parcourue. Crée aussi un panorama alpin au crépuscule sans route ni voiture pour l’arrière-plan. Intègre les images compressées au HTML par script, en URL de données. Garde la voiture, les reflets et les éléments proches en mouvement. Aucun service d’images distant. Si l’outil ou le fichier est inaccessible, dessine directement par code et poursuis sans attendre.
+
+Pour gagner, il faut parcourir 1 km en moins de 60 s et franchir cinq portes lumineuses à 150, 320, 500, 680 et 860 m. Dans le repère de la chaussée, les bords sont à −1 et +1. La voiture démarre au centre. Les portes alternent entre −0,5 et +0,5 en commençant à gauche. Au franchissement, valide la porte si l’écart latéral est inférieur ou égal à 0,32. Passe toujours à la suivante, même en cas d’échec. La courbure ne change pas ce calcul. Accélération progressive jusqu’à 31 m/s, freinage, inertie et ralentissement sur les bas-côtés. Marquages, bornes et glissières défilent à la vitesse de la voiture.
+
+Affiche la scène dès l’ouverture avec « Accélérez pour partir ». Lance le chrono à la première accélération. Flèches, ZQSD, WASD et quatre touches tactiles maintenues. Affiche vitesse, temps restant, score, côté et distance de la prochaine porte. Signale chaque réussite ou échec. À l’arrivée ou à la fin du temps, donne le résultat et sa cause. R ou Rejouer remet tout à zéro.
+
+Choisis le meilleur rendu que tu peux terminer. Vise la 3D WebGL avec éclairage cohérent, relief, ombres de contact et reflets. Si tes moyens sont limités, utilise directement Canvas 2D et un HUD en HTML. Dessine la route par trapèzes du fond vers l’avant. À distance d ≥ 0, pose p = 8/(8+d), y = H × (0,4 + 0,6 × p), demi-largeur = 0,45 × W × p. Base centrée en bas, horizon à 40 % de la hauteur. Dessine les objets dans ce même repère. Utilise des dégradés, des silhouettes et des reflets pour créer de la profondeur.
+
+Un seul fichier HTML, CSS et JS intégrés, sans dépendance externe, stockage, son ni requête réseau pendant la partie. Initialise les dimensions avant le premier dessin. Une seule boucle requestAnimationFrame avec un pas de temps borné. Vérifie le chargement hors ligne, l’affichage mobile, les commandes et le redémarrage. Tout droit doit donner 0/5. En alternant gauche et droite, on doit pouvoir gagner avec 5/5. Corrige toi-même tout défaut détecté avant de livrer. Si tu livres un fichier sur disque, indique aussi les textures réellement générées et utilisées.</pre>
+</details>
+<details id="consigne">
+  <summary>The code-drawn game prompts</summary>
+  <pre lang="fr">Crée « Les Feux du col », mini-jeu de conduite 3D original en français, jouable immédiatement dans un navigateur. Livre uniquement le code HTML complet de &lt;!doctype html&gt; à &lt;/html&gt;, sans balises Markdown ni commentaire hors fichier. Un seul fichier autonome, CSS et JS intégrés, hors ligne, aucune dépendance, aucun chargement externe, aucun stockage, aucun son. Réponds directement sans utiliser d’outils ni lire ou écrire sur le disque.
+
+Direction artistique. Un coupé rétro sportif rouge vermillon vu de dos, caméra de poursuite basse, fonce sur une route alpine au crépuscule après la pluie. Dès la première image, compose une affiche de cinéma en mouvement. La voiture occupe le tiers inférieur central, une large courbe en S guide le regard vers une vallée de brume bleue, un soleil de cuivre et plusieurs crêtes découpées dont les sommets accrochent la lumière. Ciel dégradé et nuages effilés, sapins irréguliers en profondeur, glissières et bornes réfléchissantes, lignes claires sur asphalte sombre et mouillé, faisceaux de phares, feux arrière rouges et reflets étirés sur la chaussée. Évite les aplats vides, le rendu jouet et les gros blocs. Dessine des détails de carrosserie crédibles, lunette teintée, roues, pare-chocs, plaque COL-07. Garde les proportions de la voiture en portrait comme en paysage. Identité originale, aucun élément de franchise existante.
+
+Jeu. Parcourir 1 km et franchir 5 portes lumineuses ambrées avant la nuit, en 60 secondes. Vise une partie de 30 à 50 s. Les portes sont à 150, 320, 500, 680 et 860 m. Utilise des positions relatives à la chaussée, de −1 (bord gauche) à +1 (bord droit). La voiture démarre à 0. Les centres des portes alternent entre −0,5 et +0,5. Au franchissement, seul l’écart latéral entre la voiture et la porte compte, avec une tolérance de 0,32. La courbure est visuelle et ne doit jamais entrer dans ce calcul. Affiche la direction et la distance de la prochaine porte. Accélération progressive jusqu’à 31 m/s environ, inertie au relâchement, frein et ralentissement sur bas-côté. En tournant, la voiture se déplace latéralement. Les marquages et le décor défilent à la vitesse de la voiture. Compte une porte une seule fois, uniquement si on passe entre ses deux balises. Retour lumineux immédiat, compteur des portes réussies. On peut continuer après une porte ratée. Victoire à l’arrivée avec 5/5 dans le temps imparti, sinon bilan clair. R ou bouton Rejouer pour tout réinitialiser.
+
+Au repos, vue spectaculaire déjà rendue, sans menu opaque, avec « Accélérez pour partir ». Départ et chrono au premier appui sur accélérer. Flèches, ZQSD et WASD et boutons tactiles maintenus gauche, droite, accélérateur et frein. HUD discret et lisible en français avec km/h, portes et temps. Compatible 16/9 et mobile portrait.
+
+Choisis la technique la plus ambitieuse que tu maîtrises jusqu’au bout. WebGL natif ou projection 3D sur Canvas 2D, lumière, matières, parallaxe et sensation de vitesse aussi abouties que possible. Garde le décor stable et le jeu fluide.
+
+Raccourci si tes ressources sont limitées. Utilise Canvas 2D, HUD en HTML et script compact. Dessine des trapèzes du fond vers l’avant. À une distance d ≥ 0, prends p = 8/(8+d), y = H × (0,4 + 0,6 × p), demi-largeur = 0,45 × W × p. La route part du bas et se rétrécit vers l’horizon. Garde sa base centrée. Pour chaque objet, ajoute au centre de la route sa position relative multipliée par la demi-largeur. Des dégradés, des silhouettes et des reflets donnent du relief à peu de frais.
+
+Dans tous les cas, initialise les dimensions avant le premier calcul et recalcule-les au redimensionnement. Une seule boucle requestAnimationFrame avec un pas de temps borné. Vérifie mentalement le premier dessin, les contrôles, une victoire, une porte manquée et le redémarrage. Test simple de ton calcul : en alternant gauche et droite on peut gagner, tout droit donne 0/5. Termine impérativement le fichier.</pre>
+  <div class="row"><button id="copy" class="btn">Copy prompt</button><a href="prompt.txt" download>Download the text</a></div>
+</details>
+<div class="credits"><a href="../../en.html#scene-jeux">← Back to Kronn</a><a href="../../en.html#demos">See the demos →</a></div>
+</main>
+<script src="comparison.js"></script>
+<script>
+const $=q=>document.querySelector(q);
+const buttons=[...document.querySelectorAll('[data-game]')];
+// Preserve the original game's fixed-size touch controls on narrow screens.
+function fitGame(){
+  const mount=$('#mount'), frame=mount.querySelector('iframe');
+  if(frame?.getAttribute('src')!=='qwen4.html'||!mount.clientWidth)return;
+  const scale=Math.min(1,mount.clientWidth/512);
+  frame.style.width=frame.style.height=100/scale+'%';
+  frame.style.transform='scale('+scale+')';
+}
+new ResizeObserver(fitGame).observe($('#mount'));
+function choose(button,focus){
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+  const title=button.querySelector('b').textContent;
+  $('#active').textContent=title;
+  const frame=document.createElement('iframe');
+  frame.title='Les Feux du col with '+title;
+  frame.setAttribute('sandbox','allow-scripts');
+  frame.onload=()=>{if(focus && frame.isConnected) frame.focus({preventScroll:true})};
+  frame.src=button.dataset.game.replace('code-','')+'.html';
+  $('#mount').replaceChildren(frame);
+  fitGame();
+  if(focus) $('#player').scrollIntoView({block:'center'});
+}
+buttons.forEach(b=>b.onclick=()=>{
+  history.replaceState(null,'','#'+b.dataset.game);
+  choose(b,true);
+});
+const editions=[...document.querySelectorAll('[data-switch]')];
+function selectEdition(id,game){
+  editions.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.switch===id)));
+  document.querySelectorAll('[data-edition]').forEach(node=>node.hidden=node.dataset.edition!==id);
+  document.querySelectorAll('details[id]').forEach(node=>node.hidden=node.id!==id);
+  $('#read-input').href='#'+id;
+  choose(game||$('.picks:not([hidden]) button'),false);
+}
+function visit(){
+  const target=location.hash.slice(1);
+  const game=buttons.find(b=>b.dataset.game===target||b.dataset.game===target+'4');
+  const edition=game?.parentElement.dataset.edition || (target==='consigne'||target==='photorealisme'?target:'photorealisme');
+  if($('.picks:not([hidden])')?.dataset.edition!==edition||game||!$('iframe')) selectEdition(edition,game);
+  if(target===edition) document.getElementById(edition).open=true;
+}
+editions.forEach(b=>b.onclick=()=>{
+  if (b.getAttribute('aria-pressed')==='true') return;
+  selectEdition(b.dataset.switch);
+  history.replaceState(null,'','#'+$('.picks:not([hidden]) button').dataset.game);
+});
+window.addEventListener('hashchange',visit);
+visit();
+$('#full').hidden=!document.fullscreenEnabled;
+$('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('#player').requestFullscreen();
+document.onfullscreenchange=()=>{$('#full').textContent=document.fullscreenElement?'Collapse':'Full screen';$('iframe').focus({preventScroll:true})};
+$('#read-input').onclick=()=>document.querySelector('details[id]:not([hidden])').open=true;
+for(const panel of document.querySelectorAll('details[id]')){
+  const button=panel.querySelector('button');
+  const prompt=panel.querySelector('pre');
+  button.onclick=async()=>{
+    try{await navigator.clipboard.writeText(prompt.textContent);button.textContent='Prompt copied'}
+    catch{
+      const range=document.createRange();
+      range.selectNodeContents(prompt);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      button.textContent=document.execCommand('copy')?'Prompt copied':'Selected text';
+    }
+  };
+}
+</script>
+</html>

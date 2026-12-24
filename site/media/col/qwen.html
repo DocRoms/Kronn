@@ -1,0 +1,787 @@
+<!doctype html>
+<html lang="fr">
+<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Les Feux du Col</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#0a0a1a;touch-action:none;user-select:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;top:0;left:0;width:100%;pointer-events:none;font-family:'Segoe UI',Arial,sans-serif;z-index:10;padding:8px 12px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.hbox{background:rgba(0,0,0,0.55);border-radius:8px;padding:5px 12px;color:#e8e0d0;font-size:14px;backdrop-filter:blur(2px);border:1px solid rgba(255,200,100,0.15);margin:3px;white-space:nowrap}
+.hbox span{color:#ffc864}
+#msg{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);color:#fff;font-family:'Segoe UI',Arial,sans-serif;text-align:center;pointer-events:none;z-index:20;text-shadow:0 0 30px rgba(255,160,40,0.7),0 2px 8px rgba(0,0,0,0.9)}
+#msg h1{font-size:clamp(28px,6vw,52px);letter-spacing:4px;margin-bottom:8px;font-weight:300}
+#msg p{font-size:clamp(13px,2.5vw,18px);opacity:0.85}
+#msg .sub{font-size:clamp(11px,2vw,14px);opacity:0.6;margin-top:6px}
+#tc{position:fixed;bottom:0;left:0;width:100%;display:flex;justify-content:space-between;padding:10px 15px 18px;z-index:15;pointer-events:none}
+.tb{pointer-events:auto;width:clamp(50px,13vw,72px);height:clamp(50px,13vw,72px);border-radius:50%;background:rgba(255,200,100,0.12);border:2px solid rgba(255,200,100,0.3);color:rgba(255,200,100,0.7);font-size:22px;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+.tb:active,.tb.pressed{background:rgba(255,200,100,0.35);border-color:rgba(255,200,100,0.7)}
+.tg{display:flex;gap:8px;align-items:flex-end}
+#flash{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:5;opacity:0;transition:opacity 0.1s}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+<div class="hbox" id="hSpd">0 <span>km/h</span></div>
+<div class="hbox" id="hTime">⏱ <span>60.0</span>s</div>
+<div class="hbox" id="hGate">🚪 <span>0</span>/5</div>
+<div class="hbox" id="hDir"></div>
+</div>
+<div id="msg"><h1>LES FEUX DU COL</h1><p>Accélérez pour partir</p><p class="sub">Franchissez 5 portes en 60 s · ZQSD / WASD / Flèches</p></div>
+<div id="tc">
+<div class="tg"><div class="tb" id="bL">◀</div><div class="tb" id="bR">▶</div></div>
+<div class="tg"><div class="tb" id="bB">▼</div><div class="tb" id="bA">▲</div></div>
+</div>
+<div id="flash"></div>
+<script>
+(function(){
+const C=document.getElementById('c'),X=C.getContext('2d');
+const hSpd=document.getElementById('hSpd'),hTime=document.getElementById('hTime'),
+hGate=document.getElementById('hGate'),hDir=document.getElementById('hDir'),
+msgEl=document.getElementById('msg'),flashEl=document.getElementById('flash');
+
+let W,H;
+function resize(){W=C.width=window.innerWidth;H=C.height=window.innerHeight;}
+resize();
+window.addEventListener('resize',resize);
+
+// Game state
+const GATE_DISTS=[150,320,500,680,860];
+const GATE_POS=[-0.5,0.5,-0.5,0.5,-0.5];
+const GATE_TOL=0.32;
+const MAX_SPEED=31;
+const ACCEL=8;
+const BRAKE=14;
+const DECEL=2.5;
+const STEER_SPEED=1.8;
+const SHOULDER_FRICTION=6;
+const TOTAL_DIST=1000;
+const TIME_LIMIT=60;
+
+let state='idle'; // idle, playing, win, lose
+let carX=0, speed=0, dist=0, timeLeft=TIME_LIMIT;
+let gatesPassed=0, gatesHit=[false,false,false,false,false];
+let gateMissed=[false,false,false,false,false];
+let keys={left:false,right:false,up:false,down:false};
+let lastTime=0;
+let flashTimer=0;
+let flashColor='';
+let nextGateIdx=0;
+let started=false;
+
+// Touch controls
+function setupTouch(id,key){
+const el=document.getElementById(id);
+el.addEventListener('touchstart',function(e){e.preventDefault();keys[key]=true;el.classList.add('pressed');if(state==='idle')startGame();},{passive:false});
+el.addEventListener('touchend',function(e){e.preventDefault();keys[key]=false;el.classList.remove('pressed');},{passive:false});
+el.addEventListener('touchcancel',function(e){keys[key]=false;el.classList.remove('pressed');});
+}
+setupTouch('bL','left');setupTouch('bR','right');setupTouch('bA','up');setupTouch('bB','down');
+
+// Keyboard
+document.addEventListener('keydown',function(e){
+if(state==='idle'){startGame();}
+if(e.key==='r'||e.key==='R'){resetGame();return;}
+switch(e.key.toLowerCase()){
+case'arrowleft':case'z':case'a':keys.left=true;break;
+case'arrowright':keys.right=true;break;
+case'arrowup':case'w':keys.up=true;break;
+case'arrowdown':case's':keys.down=true;break;
+}
+e.preventDefault();
+});
+document.addEventListener('keyup',function(e){
+switch(e.key.toLowerCase()){
+case'arrowleft':case'z':case'a':keys.left=false;break;
+case'arrowright':keys.right=false;break;
+case'arrowup':case'w':keys.up=false;break;
+case'arrowdown':case's':keys.down=false;break;
+}
+});
+
+function startGame(){
+if(state!=='idle')return;
+state='playing';started=true;
+msgEl.style.display='none';
+}
+
+function resetGame(){
+state='idle';carX=0;speed=0;dist=0;timeLeft=TIME_LIMIT;
+gatesPassed=0;gatesHit=[false,false,false,false,false];
+gateMissed=[false,false,false,false,false];
+nextGateIdx=0;flashTimer=0;
+keys={left:false,right:false,up:false,down:false};
+msgEl.style.display='block';
+msgEl.innerHTML='<h1>LES FEUX DU COL</h1><p>Accélérez pour partir</p><p class="sub">Franchissez 5 portes en 60 s · ZQSD / WASD / Flèches</p>';
+}
+
+function showResult(win){
+state=win?'win':'lose';
+let html='';
+if(win){
+html='<h1 style="color:#ffc864">✦ ARRIVÉ ✦</h1><p>5 portes franchies — Temps : '+(TIME_LIMIT-timeLeft).toFixed(1)+'s</p><p class="sub">Appuyez sur R ou Rejouer</p>';
+}else{
+let reason=timeLeft<=0?'Temps écoulé':'Trop lent';
+html='<h1 style="color:#ff6644">ÉCHEC</h1><p>'+reason+' — Portes : '+gatesPassed+'/5</p><p class="sub">Appuyez sur R ou Rejouer</p>';
+}
+msgEl.innerHTML=html;msgEl.style.display='block';
+}
+
+// Pseudo-3D projection
+function proj(d){
+let p=8/(8+d);
+let y=H*(0.4+0.6*p);
+let hw=0.45*W*p;
+return{p:p,y:y,hw:hw};
+}
+
+function projX(d,lateral){
+let pr=proj(d);
+let cx=W/2;
+return cx+lateral*pr.hw;
+}
+
+// Road curve for visual effect
+function roadCurve(d){
+return Math.sin(d*0.008)*0.3+Math.sin(d*0.003)*0.15;
+}
+
+// Draw sky
+function drawSky(){
+let grd=X.createLinearGradient(0,0,0,H*0.45);
+grd.addColorStop(0,'#0a0e2a');
+grd.addColorStop(0.3,'#1a1540');
+grd.addColorStop(0.5,'#3d2050');
+grd.addColorStop(0.7,'#8b3a2a');
+grd.addColorStop(0.85,'#d4762a');
+grd.addColorStop(1,'#f0a030');
+X.fillStyle=grd;
+X.fillRect(0,0,W,H*0.45);
+
+// Sun
+let sunX=W*0.52,sunY=H*0.32;
+let sg=X.createRadialGradient(sunX,sunY,0,sunX,sunY,H*0.15);
+sg.addColorStop(0,'rgba(255,180,60,0.9)');
+sg.addColorStop(0.3,'rgba(255,120,30,0.4)');
+sg.addColorStop(0.7,'rgba(200,60,20,0.1)');
+sg.addColorStop(1,'rgba(100,20,10,0)');
+X.fillStyle=sg;
+X.fillRect(0,0,W,H*0.5);
+
+// Sun disc
+X.beginPath();
+X.arc(sunX,sunY,H*0.04,0,Math.PI*2);
+let sd=X.createRadialGradient(sunX,sunY,0,sunX,sunY,H*0.04);
+sd.addColorStop(0,'#ffe0a0');
+sd.addColorStop(0.7,'#f0a030');
+sd.addColorStop(1,'#d06020');
+X.fillStyle=sd;
+X.fill();
+
+// Clouds
+drawClouds();
+}
+
+let cloudSeed=[];
+for(let i=0;i<8;i++){cloudSeed.push({x:Math.random(),y:0.05+Math.random()*0.2,w:0.1+Math.random()*0.15,h:0.01+Math.random()*0.02});}
+
+function drawClouds(){
+for(let i=0;i<cloudSeed.length;i++){
+let c=cloudSeed[i];
+let cx=c.x*W,cy=c.y*H,cw=c.w*W,ch=c.h*H;
+X.save();
+X.globalAlpha=0.3;
+let cg=X.createLinearGradient(cx-cw,cy,cx+cw,cy);
+cg.addColorStop(0,'rgba(200,150,100,0)');
+cg.addColorStop(0.3,'rgba(220,170,120,0.6)');
+cg.addColorStop(0.7,'rgba(220,170,120,0.6)');
+cg.addColorStop(1,'rgba(200,150,100,0)');
+X.fillStyle=cg;
+X.beginPath();
+X.ellipse(cx,cy,cw,ch,0,0,Math.PI*2);
+X.fill();
+X.restore();
+}
+}
+
+// Mountains
+let mtPeaks=[];
+for(let i=0;i<12;i++){mtPeaks.push({x:i/12,h:0.05+Math.random()*0.12,w:0.06+Math.random()*0.08});}
+
+function drawMountains(){
+let baseY=H*0.38;
+// Far peaks (darker)
+X.fillStyle='#1a1535';
+X.beginPath();X.moveTo(0,baseY);
+for(let i=0;i<mtPeaks.length;i++){
+let p=mtPeaks[i];
+let px=p.x*W;
+X.lineTo(px,baseY-p.h*H*0.7);
+X.lineTo(px+p.w*W*0.5,baseY-p.h*H*0.3);
+}
+X.lineTo(W,baseY);X.closePath();X.fill();
+
+// Near peaks with light edges
+for(let i=0;i<mtPeaks.length;i++){
+let p=mtPeaks[i];
+let px=p.x*W+p.w*W*0.3;
+let ph=p.h*H;
+let pw=p.w*W*0.8;
+// Peak body
+let mg=X.createLinearGradient(px,baseY-ph,px,baseY);
+mg.addColorStop(0,'#2a2045');
+mg.addColorStop(1,'#151030');
+X.fillStyle=mg;
+X.beginPath();
+X.moveTo(px-pw,baseY);
+X.lineTo(px,baseY-ph);
+X.lineTo(px+pw,baseY);
+X.closePath();X.fill();
+// Light edge on sun side
+X.strokeStyle='rgba(255,180,80,0.3)';
+X.lineWidth=1.5;
+X.beginPath();
+X.moveTo(px-pw,baseY);
+X.lineTo(px,baseY-ph);
+X.stroke();
+}
+
+// Mist/valley
+let mistG=X.createLinearGradient(0,baseY-H*0.02,0,baseY+H*0.08);
+mistG.addColorStop(0,'rgba(60,80,140,0)');
+mistG.addColorStop(0.5,'rgba(60,80,140,0.3)');
+mistG.addColorStop(1,'rgba(40,50,100,0)');
+X.fillStyle=mistG;
+X.fillRect(0,baseY-H*0.02,W,H*0.1);
+}
+
+// Trees
+let trees=[];
+for(let i=0;i<40;i++){
+let side=Math.random()>0.5?1:-1;
+trees.push({d:i*30+Math.random()*20,side:side,offset:1.2+Math.random()*0.8,h:0.6+Math.random()*0.5});
+}
+
+function drawTrees(offset){
+trees.sort(function(a,b){return b.d-a.d;});
+for(let i=0;i<trees.length;i++){
+let t=trees[i];
+let d=((t.d-offset)%1200+1200)%1200;
+if(d>200||d<0)continue;
+let pr=proj(d);
+let tx=W/2+roadCurve(dist+d)*pr.hw*0.5+t.side*t.offset*pr.hw;
+let ty=pr.y;
+let th=t.h*H*pr.p*0.4;
+let tw=th*0.3;
+if(th<2)continue;
+// Tree silhouette
+X.fillStyle='rgba(10,20,15,0.8)';
+X.beginPath();
+X.moveTo(tx,ty);
+X.lineTo(tx-tw*0.5,ty);
+X.lineTo(tx,ty-th);
+X.lineTo(tx+tw*0.5,ty);
+X.closePath();
+X.fill();
+// Second layer
+X.beginPath();
+X.moveTo(tx-tw*0.35,ty-th*0.3);
+X.lineTo(tx,ty-th*1.1);
+X.lineTo(tx+tw*0.35,ty-th*0.3);
+X.closePath();
+X.fill();
+}
+}
+
+// Road
+function drawRoad(offset){
+let segments=60;
+let maxD=200;
+for(let i=segments;i>=0;i--){
+let d1=i*(maxD/segments);
+let d2=(i+1)*(maxD/segments);
+let p1=proj(d1),p2=proj(d2);
+let curve1=roadCurve(dist+d1)*p1.hw*0.5;
+let curve2=roadCurve(dist+d2)*p2.hw*0.5;
+let cx1=W/2+curve1;
+let cx2=W/2+curve2;
+
+// Asphalt
+let darkness=0.15+0.15*(i/segments);
+let wet=0.05*Math.sin(d1*0.5+offset*0.1);
+X.fillStyle='rgb('+Math.floor(30+wet*50)+','+Math.floor(30+wet*40)+','+Math.floor(35+wet*30)+')';
+X.beginPath();
+X.moveTo(cx1-p1.hw,p1.y);
+X.lineTo(cx2-p2.hw,p2.y);
+X.lineTo(cx2+p2.hw,p2.y);
+X.lineTo(cx1+p1.hw,p1.y);
+X.closePath();
+X.fill();
+
+// Center line (dashed)
+let linePhase=((d1+offset)%8)<4;
+if(linePhase){
+X.strokeStyle='rgba(255,255,255,0.6)';
+X.lineWidth=Math.max(1,p1.hw*0.01);
+X.beginPath();
+X.moveTo(cx1,p1.y);
+X.lineTo(cx2,p2.y);
+X.stroke();
+}
+
+// Edge lines
+X.strokeStyle='rgba(255,255,255,0.4)';
+X.lineWidth=Math.max(1,p1.hw*0.008);
+X.beginPath();X.moveTo(cx1-p1.hw*0.95,p1.y);X.lineTo(cx2-p2.hw*0.95,p2.y);X.stroke();
+X.beginPath();X.moveTo(cx1+p1.hw*0.95,p1.y);X.lineTo(cx2+p2.hw*0.95,p2.y);X.stroke();
+
+// Guardrails
+if(i%3===0){
+let gh=p1.hw*0.05;
+// Left
+X.fillStyle='rgba(150,150,160,0.5)';
+X.fillRect(cx1-p1.hw-gh*0.5,p1.y-gh,gh,gh);
+// Right
+X.fillRect(cx1+p1.hw,p1.y-gh,gh,gh);
+}
+
+// Wet reflection
+if(i<30){
+let refAlpha=0.03*(1-i/30);
+X.fillStyle='rgba(100,120,180,'+refAlpha+')';
+X.beginPath();
+X.moveTo(cx1-p1.hw*0.5,p1.y);
+X.lineTo(cx2-p2.hw*0.5,p2.y);
+X.lineTo(cx2+p2.hw*0.5,p2.y);
+X.lineTo(cx1+p1.hw*0.5,p1.y);
+X.closePath();
+X.fill();
+}
+}
+
+// Road markers (bornes réfléchissantes)
+for(let i=0;i<20;i++){
+let d=i*12;
+let dd=((d-offset%12)+1200)%1200;
+if(dd>150)continue;
+let pr=proj(dd);
+let curve=roadCurve(dist+dd)*pr.hw*0.5;
+let cx=W/2+curve;
+let mh=pr.hw*0.04;
+let mw=pr.hw*0.015;
+// Left marker
+X.fillStyle='rgba(255,100,50,0.7)';
+X.fillRect(cx-pr.hw-mw,pr.y-mh*2,mw,mh*2);
+// Right marker
+X.fillRect(cx+pr.hw,pr.y-mh*2,mw,mh*2);
+// Reflector glow
+X.fillStyle='rgba(255,150,50,0.5)';
+X.beginPath();X.arc(cx-pr.hw-mw*0.5,pr.y-mh*1.5,mw*0.8,0,Math.PI*2);X.fill();
+X.beginPath();X.arc(cx+pr.hw+mw*0.5,pr.y-mh*1.5,mw*0.8,0,Math.PI*2);X.fill();
+}
+}
+
+// Gates
+function drawGates(offset){
+for(let i=0;i<5;i++){
+let gd=GATE_DISTS[i];
+let relD=gd-offset;
+if(relD<-10||relD>180)continue;
+if(relD<0)continue;
+let pr=proj(relD);
+let curve=roadCurve(dist+relD)*pr.hw*0.5;
+let cx=W/2+curve;
+let gx=cx+GATE_POS[i]*pr.hw;
+let gw=pr.hw*GATE_TOL*2;
+let gh=pr.hw*0.3;
+
+let passed=gatesHit[i];
+let missed=gateMissed[i];
+let alpha=Math.max(0.2,1-relD/180);
+
+if(passed){
+// Green glow
+X.strokeStyle='rgba(50,255,100,'+alpha*0.8+')';
+X.lineWidth=Math.max(2,gw*0.05);
+X.strokeRect(gx-gw/2,pr.y-gh,gw,gh);
+}else if(missed){
+X.strokeStyle='rgba(255,50,50,'+alpha*0.5+')';
+X.lineWidth=Math.max(2,gw*0.04);
+X.strokeRect(gx-gw/2,pr.y-gh,gw,gh);
+}else{
+// Amber gate
+let pulse=0.7+0.3*Math.sin(Date.now()*0.005);
+X.strokeStyle='rgba(255,180,50,'+alpha*pulse+')';
+X.lineWidth=Math.max(2,gw*0.06);
+X.strokeRect(gx-gw/2,pr.y-gh,gw,gh);
+// Gate glow
+X.fillStyle='rgba(255,160,40,'+alpha*0.1*pulse+')';
+X.fillRect(gx-gw/2,pr.y-gh,gw,gh);
+// Beacon tops
+X.fillStyle='rgba(255,200,80,'+alpha+')';
+X.beginPath();X.arc(gx-gw/2,pr.y-gh,gw*0.04,0,Math.PI*2);X.fill();
+X.beginPath();X.arc(gx+gw/2,pr.y-gh,gw*0.04,0,Math.PI*2);X.fill();
+// Light beams
+let bg=X.createLinearGradient(gx-gw/2,pr.y-gh,gx-gw/2,pr.y);
+bg.addColorStop(0,'rgba(255,180,50,'+alpha*0.3+')');
+bg.addColorStop(1,'rgba(255,180,50,0)');
+X.fillStyle=bg;
+X.fillRect(gx-gw/2-gw*0.02,pr.y-gh,gw*0.04,gh);
+bg=X.createLinearGradient(gx+gw/2,pr.y-gh,gx+gw/2,pr.y);
+bg.addColorStop(0,'rgba(255,180,50,'+alpha*0.3+')');
+bg.addColorStop(1,'rgba(255,180,50,0)');
+X.fillStyle=bg;
+X.fillRect(gx+gw/2-gw*0.02,pr.y-gh,gw*0.04,gh);
+}
+}
+}
+
+// Car
+function drawCar(){
+let cx=W/2+carX*W*0.25;
+let cy=H*0.82;
+let cw=W*0.12;
+let ch=cw*0.55;
+
+X.save();
+X.translate(cx,cy);
+
+// Shadow
+X.fillStyle='rgba(0,0,0,0.4)';
+X.beginPath();
+X.ellipse(0,ch*0.1,cw*0.55,ch*0.15,0,0,Math.PI*2);
+X.fill();
+
+// Car body - main shape
+let bodyG=X.createLinearGradient(-cw/2,-ch,cw/2,-ch);
+bodyG.addColorStop(0,'#8b1a1a');
+bodyG.addColorStop(0.3,'#cc2222');
+bodyG.addColorStop(0.5,'#ee3030');
+bodyG.addColorStop(0.7,'#cc2222');
+bodyG.addColorStop(1,'#8b1a1a');
+X.fillStyle=bodyG;
+
+// Body outline (rear view - coupe shape)
+X.beginPath();
+X.moveTo(-cw*0.45,ch*0.05); // bottom left
+X.lineTo(-cw*0.48,-ch*0.1); // left side lower
+X.lineTo(-cw*0.42,-ch*0.4); // left side mid
+X.lineTo(-cw*0.3,-ch*0.7); // left pillar
+X.lineTo(-cw*0.15,-ch*0.85); // roof left
+X.lineTo(cw*0.15,-ch*0.85); // roof right
+X.lineTo(cw*0.3,-ch*0.7); // right pillar
+X.lineTo(cw*0.42,-ch*0.4); // right side mid
+X.lineTo(cw*0.48,-ch*0.1); // right side lower
+X.lineTo(cw*0.45,ch*0.05); // bottom right
+X.closePath();
+X.fill();
+
+// Rear window (tinted)
+X.fillStyle='rgba(20,20,40,0.85)';
+X.beginPath();
+X.moveTo(-cw*0.25,-ch*0.7);
+X.lineTo(-cw*0.13,-ch*0.82);
+X.lineTo(cw*0.13,-ch*0.82);
+X.lineTo(cw*0.25,-ch*0.7);
+X.closePath();
+X.fill();
+// Window reflection
+X.fillStyle='rgba(100,120,180,0.15)';
+X.beginPath();
+X.moveTo(-cw*0.15,-ch*0.78);
+X.lineTo(cw*0.05,-ch*0.82);
+X.lineTo(cw*0.13,-ch*0.82);
+X.lineTo(-cw*0.05,-ch*0.78);
+X.closePath();
+X.fill();
+
+// Rear bumper
+X.fillStyle='#222';
+X.fillRect(-cw*0.4,ch*0.0,cw*0.8,ch*0.08);
+
+// License plate
+X.fillStyle='#e8e4d8';
+X.fillRect(-cw*0.12,ch*0.01,cw*0.24,ch*0.06);
+X.fillStyle='#111';
+X.font='bold '+Math.max(6,ch*0.04)+'px monospace';
+X.textAlign='center';
+X.fillText('COL-07',0,ch*0.055);
+
+// Tail lights
+let tlSize=cw*0.08;
+// Left tail light
+let tlG=X.createRadialGradient(-cw*0.38,-ch*0.15,0,-cw*0.38,-ch*0.15,tlSize);
+tlG.addColorStop(0,'#ff2200');
+tlG.addColorStop(0.6,'#cc0000');
+tlG.addColorStop(1,'#660000');
+X.fillStyle=tlG;
+X.beginPath();
+X.ellipse(-cw*0.38,-ch*0.15,tlSize,tlSize*0.7,0,0,Math.PI*2);
+X.fill();
+// Right tail light
+tlG=X.createRadialGradient(cw*0.38,-ch*0.15,0,cw*0.38,-ch*0.15,tlSize);
+tlG.addColorStop(0,'#ff2200');
+tlG.addColorStop(0.6,'#cc0000');
+tlG.addColorStop(1,'#660000');
+X.fillStyle=tlG;
+X.beginPath();
+X.ellipse(cw*0.38,-ch*0.15,tlSize,tlSize*0.7,0,0,Math.PI*2);
+X.fill();
+
+// Tail light glow
+X.fillStyle='rgba(255,30,0,0.15)';
+X.beginPath();X.arc(-cw*0.38,-ch*0.15,tlSize*2,0,Math.PI*2);X.fill();
+X.beginPath();X.arc(cw*0.38,-ch*0.15,tlSize*2,0,Math.PI*2);X.fill();
+
+// Wheels (visible from rear)
+X.fillStyle='#111';
+X.fillRect(-cw*0.5,-ch*0.05,cw*0.08,ch*0.12);
+X.fillRect(cw*0.42,-ch*0.05,cw*0.08,ch*0.12);
+// Wheel rims
+X.fillStyle='#333';
+X.fillRect(-cw*0.49,-ch*0.02,cw*0.06,ch*0.06);
+X.fillRect(cw*0.43,-ch*0.02,cw*0.06,ch*0.06);
+
+// Spoiler
+X.fillStyle='#991111';
+X.fillRect(-cw*0.2,-ch*0.87,cw*0.4,ch*0.04);
+
+// Body lines
+X.strokeStyle='rgba(180,30,30,0.5)';
+X.lineWidth=1;
+X.beginPath();X.moveTo(-cw*0.44,-ch*0.25);X.lineTo(cw*0.44,-ch*0.25);X.stroke();
+
+// Exhaust pipes
+X.fillStyle='#333';
+X.beginPath();X.arc(-cw*0.15,ch*0.06,cw*0.025,0,Math.PI*2);X.fill();
+X.beginPath();X.arc(cw*0.15,ch*0.06,cw*0.025,0,Math.PI*2);X.fill();
+
+// Brake light glow when braking
+if(keys.down&&speed>0){
+X.fillStyle='rgba(255,0,0,0.4)';
+X.beginPath();X.arc(-cw*0.38,-ch*0.15,tlSize*3,0,Math.PI*2);X.fill();
+X.beginPath();X.arc(cw*0.38,-ch*0.15,tlSize*3,0,Math.PI*2);X.fill();
+}
+
+X.restore();
+
+// Headlight beams on road ahead
+let beamAlpha=0.08;
+X.save();
+X.globalAlpha=beamAlpha;
+let blx=W/2+carX*W*0.25;
+let bly=cy-ch*0.5;
+X.fillStyle='rgba(255,240,200,0.3)';
+X.beginPath();
+X.moveTo(blx-cw*0.2,bly);
+X.lineTo(W/2-W*0.08,H*0.5);
+X.lineTo(W/2+W*0.08,H*0.5);
+X.moveTo(blx+cw*0.2,bly);
+X.lineTo(W/2-W*0.08,H*0.5);
+X.lineTo(W/2+W*0.08,H*0.5);
+X.closePath();
+X.fill();
+X.restore();
+
+// Wet road reflections of tail lights
+X.save();
+X.globalAlpha=0.2;
+X.fillStyle='#ff2200';
+let refY=cy+ch*0.3;
+X.beginPath();X.ellipse(cx-cw*0.38,refY,cw*0.04,ch*0.15,0,0,Math.PI*2);X.fill();
+X.beginPath();X.ellipse(cx+cw*0.38,refY,cw*0.04,ch*0.15,0,0,Math.PI*2);X.fill();
+X.restore();
+}
+
+// Speed lines effect
+function drawSpeedLines(){
+if(speed<5)return;
+let intensity=speed/MAX_SPEED;
+let count=Math.floor(intensity*15);
+X.save();
+X.globalAlpha=intensity*0.3;
+X.strokeStyle='rgba(200,200,255,0.5)';
+X.lineWidth=1;
+for(let i=0;i<count;i++){
+let lx=Math.random()*W;
+let ly=H*0.4+Math.random()*H*0.5;
+let len=20+Math.random()*40*intensity;
+X.beginPath();
+X.moveTo(lx,ly);
+X.lineTo(lx,ly+len);
+X.stroke();
+}
+X.restore();
+}
+
+// HUD update
+function updateHUD(){
+let kmh=Math.round(speed*3.6);
+hSpd.innerHTML=kmh+' <span>km/h</span>';
+hTime.innerHTML='⏱ <span>'+Math.max(0,timeLeft).toFixed(1)+'</span>s';
+hGate.innerHTML='🚪 <span>'+gatesPassed+'</span>/5';
+
+// Next gate direction
+if(state==='playing'&&nextGateIdx<5){
+let gd=GATE_DISTS[nextGateIdx];
+let rel=gd-dist;
+let gp=GATE_POS[nextGateIdx];
+let arrow=gp<0?'← Gauche':'→ Droite';
+let dirText=arrow+' · '+Math.max(0,Math.round(rel))+'m';
+hDir.innerHTML='🎯 <span>'+dirText+'</span>';
+hDir.style.display='block';
+}else{
+hDir.style.display='none';
+}
+}
+
+// Flash effect
+function triggerFlash(color){
+flashEl.style.background=color;
+flashEl.style.opacity='1';
+flashTimer=0.3;
+}
+
+// Main update
+function update(dt){
+if(state!=='playing')return;
+
+// Time
+timeLeft-=dt;
+if(timeLeft<=0){
+timeLeft=0;
+showResult(false);
+return;
+}
+
+// Acceleration
+if(keys.up){
+speed+=ACCEL*dt;
+if(speed>MAX_SPEED)speed=MAX_SPEED;
+}else{
+speed-=DECEL*dt;
+if(speed<0)speed=0;
+}
+
+// Braking
+if(keys.down){
+speed-=BRAKE*dt;
+if(speed<0)speed=0;
+}
+
+// Steering
+let steerInput=0;
+if(keys.left)steerInput=-1;
+if(keys.right)steerInput=1;
+
+if(steerInput!==0){
+carX+=steerInput*STEER_SPEED*dt*(speed/MAX_SPEED);
+}else{
+// Inertia - slight drift back
+carX*=0.98;
+}
+
+// Shoulder friction
+if(Math.abs(carX)>0.9){
+carX=Math.max(-1,Math.min(1,carX));
+speed-=SHOULDER_FRICTION*dt;
+if(speed<0)speed=0;
+}
+
+// Distance
+dist+=speed*dt;
+
+// Check gates
+for(let i=0;i<5;i++){
+if(gatesHit[i]||gateMissed[i])continue;
+let gd=GATE_DISTS[i];
+if(dist>=gd){
+// Gate passed
+let diff=Math.abs(carX-GATE_POS[i]);
+if(diff<=GATE_TOL){
+gatesHit[i]=true;
+gatesPassed++;
+triggerFlash('rgba(50,255,100,0.3)');
+}else{
+gateMissed[i]=true;
+triggerFlash('rgba(255,50,50,0.2)');
+}
+}
+}
+
+// Update next gate index
+nextGateIdx=0;
+for(let i=0;i<5;i++){
+if(!gatesHit[i]&&!gateMissed[i]){nextGateIdx=i;break;}
+if(i===4)nextGateIdx=5;
+}
+
+// Win/lose check
+if(dist>=TOTAL_DIST){
+if(gatesPassed===5){
+showResult(true);
+}else{
+showResult(false);
+}
+return;
+}
+
+// Flash timer
+if(flashTimer>0){
+flashTimer-=dt;
+if(flashTimer<=0){
+flashEl.style.opacity='0';
+}
+}
+}
+
+// Render
+function render(){
+X.clearRect(0,0,W,H);
+drawSky();
+drawMountains();
+drawTrees(dist);
+drawRoad(dist);
+drawGates(dist);
+drawCar();
+drawSpeedLines();
+
+// Vignette
+let vg=X.createRadialGradient(W/2,H/2,W*0.25,W/2,H/2,W*0.7);
+vg.addColorStop(0,'rgba(0,0,0,0)');
+vg.addColorStop(1,'rgba(0,0,20,0.4)');
+X.fillStyle=vg;
+X.fillRect(0,0,W,H);
+
+updateHUD();
+}
+
+// Game loop
+function loop(time){
+let dt=(time-lastTime)/1000;
+if(dt>0.1)dt=0.1;
+lastTime=time;
+update(dt);
+render();
+requestAnimationFrame(loop);
+}
+
+lastTime=performance.now();
+requestAnimationFrame(loop);
+
+// Click to start on idle
+document.addEventListener('click',function(){
+if(state==='idle')startGame();
+if(state==='win'||state==='lose')resetGame();
+});
+document.addEventListener('keydown',function(e){
+if((state==='win'||state==='lose')&&(e.key==='r'||e.key==='R'))resetGame();
+});
+
+})();
+</script>
+</body>
+</html>
