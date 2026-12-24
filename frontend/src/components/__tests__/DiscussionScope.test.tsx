@@ -89,6 +89,20 @@ beforeEach(() => {
 });
 
 describe('DiscussionAccessChip', () => {
+  it('names the agent an exception holds below the level of the discussion', async () => {
+    const agent = (name: string, level: TrustLevel, exception = true) => ({ agent: name, level, exception });
+    api.scope.mockResolvedValue(scope());
+    trustApi.get.mockResolvedValue({ ...roomLevel('full'), agents: [agent('ClaudeCode', 'standard'), agent('Codex', 'full', false)] });
+    const { unmount } = render(<DiscussionAccessChip discussionId="d1" />);
+    expect((await screen.findByTestId('access-chip-below')).textContent)
+      .toBe(' · access.chip.agentBelow:Claude Code|trust.level.standard');
+    unmount();
+    trustApi.get.mockResolvedValue({ ...roomLevel('full'), agents: [agent('ClaudeCode', 'standard'), agent('Codex', 'trusted')] });
+    render(<DiscussionAccessChip discussionId="d1" />);
+    expect((await screen.findByTestId('access-chip-below')).textContent).toContain('access.chip.agentsBelow');
+    expect(screen.getByTestId('access-chip').title.split('\n')).toHaveLength(2);
+  });
+
   it('shows the level in force for a room on its own project', async () => {
     api.scope.mockResolvedValue(scope());
     trustApi.get.mockResolvedValue(roomLevel('standard'));

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { trust as trustApi, trustAgents, type TrustAgentScope } from '../lib/api';
 import { AGENT_LABELS } from '../lib/constants';
-import { agentOrigin, fullOnly } from '../lib/accessRows';
+import { agentLevelText, agentOrigin, fullOnly } from '../lib/accessRows';
 import { useT } from '../lib/I18nContext';
 import { useLockExpiry } from '../hooks/useLockExpiry';
 import {
@@ -112,8 +112,8 @@ function AgentAccess({
     <li className="access-agent" data-testid={`access-agent-${row.agent}`} data-exception={row.exception}>
       <span className="access-agent-name">{agentName(row.agent)}</span>
       <span className="access-agent-level">
-        <StatusBadge tone={row.migrated ? 'warning' : accessLevelTone(row.level)}>
-          {row.migrated ? t('access.agent.migrated') : levelName(t, row.level)}
+        <StatusBadge tone={accessLevelTone(row.level)}>
+          {agentLevelText(t, row)}
         </StatusBadge>
       </span>
       <span className="access-agent-origin" data-testid={`access-agent-origin-${row.agent}`}>{agentOrigin(t, row)}</span>

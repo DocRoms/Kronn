@@ -12,10 +12,11 @@ import { formatResourceDate } from '../lib/formatResourceDate';
 import { scopeActorName } from '../lib/scopeNote';
 import { AGENT_LABELS } from '../lib/constants';
 import { ACCESS_LEVEL_ANCHOR, settingsSectionPath } from '../lib/routes';
-import { ACCESS_LEVEL_CHANGED, accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
+import { ACCESS_LEVEL_CHANGED, ACCESS_RANK, accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
 import type { ToastFn } from '../hooks/useToast';
 import type {
-  DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest, LeftOutProject, Project, RoomAgentCodeAccess, ScopeAccess,
+  AgentAccessView, DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest, LeftOutProject, Project, RoomAgentCodeAccess, ScopeAccess,
+  TrustScopeView,
 } from '../types/generated';
 import { Button } from './ui/Button';
 import { Notice } from './ui/Notice';
@@ -161,6 +162,12 @@ function asks(t: T, access: ScopeAccess, project: string) {
   return access === 'plan' ? t('access.requests.asks.plan', project) : t('access.requests.asks.read', project);
 }
 
+/** The agents an exception holds below the scope's own level. */
+function agentsBelow(view: TrustScopeView): AgentAccessView[] {
+  const room = ACCESS_RANK[view.effective.level];
+  return (view.agents ?? []).filter(row => row.exception && ACCESS_RANK[row.level] < room);
+}
+
 /** Header chip: the level in force for the room, a wide reach (every project,
  *  the general resources) written out, and the requests waiting. One button,
  *  it opens the room's « Accès » panel. */
@@ -180,10 +187,12 @@ export function DiscussionAccessChip({ discussionId, open = false, onOpen }: { d
   const pending = (scope?.requests ?? []).filter(request => request.status === 'pending').length;
   const wide = (scope?.grants ?? []).some(grant => grant.project_id === null);
   const levelText = t(`trust.level.${level}`);
+  const below = agentsBelow(view).map(row => t('access.chip.agentBelow', AGENT_LABELS[row.agent] ?? row.agent, t(`trust.level.${row.level}`)));
   return (
     <button
       type="button"
       className="access-chip"
+      title={below.length > 0 ? below.join('\n') : undefined}
       data-level={level}
       data-wide={wide}
       aria-expanded={open}
@@ -193,6 +202,11 @@ export function DiscussionAccessChip({ discussionId, open = false, onOpen }: { d
       <StatusBadge tone={wide ? 'danger' : accessLevelTone(level)} icon={<ShieldCheck />}>
         <span className="ui-visually-hidden">{t('access.chip.prefix')}</span>
         <span className="access-chip-text">{wide ? t('access.chip.labelWide', levelText) : levelText}</span>
+        {below.length > 0 && (
+          <span className="access-chip-text" data-testid="access-chip-below">
+            {' · '}{below.length === 1 ? below[0] : tp('access.chip.agentsBelow', below.length)}
+          </span>
+        )}
       </StatusBadge>
       {pending > 0 && (
         <span className="access-chip-pending" data-testid="access-chip-pending">{tp('access.chip.pending', pending)}</span>

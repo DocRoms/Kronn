@@ -40,6 +40,15 @@ export function migrationRowAccess(row: AgentMigrationRow): AgentAccessView {
   };
 }
 
+/** How a row names its level. The old switch set to « full » only lifts the
+ *  confinement, so it never reads as Accès complet; set lower, it confines the
+ *  agent to that level, and says so (KT-2205). */
+export function agentLevelText(t: T, row: Pick<AgentAccessView, 'level' | 'migrated'>): string {
+  const level = t(`trust.level.${row.level}`);
+  if (!row.migrated) return level;
+  return row.level === 'full' ? t('access.agent.migrated') : t('access.agent.migratedLevel', level);
+}
+
 /** The level an agent runs at in this scope: its own row, else the scope's. */
 export function agentLevel(view: View, agent: AgentType): AgentAccessView | null {
   if (!view) return null;
