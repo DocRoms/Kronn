@@ -4,8 +4,8 @@
 //! the wire and no proof can be replayed. A peer that merely answers on its port
 //! is not linked.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default, Clone, Copy)]
 struct Link {
@@ -29,7 +29,18 @@ pub struct PeerLinks {
     proven_outbound: Mutex<HashMap<String, String>>,
     /// KT-2409 — the contacts a message came from that this side could not
     /// check: their next link asks again for what was missed.
-    catch_up_owed: Mutex<HashSet<String>>,
+    catch_up_owed: Mutex<HashMap<String, CatchUpDebt>>,
+}
+
+/// One snapshot of the earliest message this contact needs to replay.
+/// Allocation identity distinguishes even two misses in the same millisecond.
+#[derive(Clone)]
+pub struct CatchUpDebt(Arc<i64>);
+
+impl CatchUpDebt {
+    pub fn since(&self) -> i64 {
+        self.0.saturating_sub(1).max(0)
+    }
 }
 
 /// Which side of the link changed.
@@ -94,27 +105,32 @@ impl PeerLinks {
     }
 
     /// KT-2409 — a message from `contact_id` could not be checked here.
-    pub fn owe_catch_up(&self, contact_id: &str) {
-        self.catch_up_owed
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(contact_id.to_owned());
+    pub fn owe_catch_up(&self, contact_id: &str, timestamp: i64) {
+        let mut owed = self.catch_up_owed.lock().unwrap_or_else(|e| e.into_inner());
+        let earliest = owed
+            .get(contact_id)
+            .map_or(timestamp, |old| timestamp.min(*old.0));
+        owed.insert(contact_id.to_owned(), CatchUpDebt(Arc::new(earliest)));
     }
 
-    /// Whether a catch-up is owed to `contact_id`.
-    pub fn owes_catch_up(&self, contact_id: &str) -> bool {
+    /// Capture before querying the database or writing to either socket.
+    pub fn catch_up_debt(&self, contact_id: &str) -> Option<CatchUpDebt> {
         self.catch_up_owed
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .contains(contact_id)
+            .get(contact_id)
+            .cloned()
     }
 
-    /// Whether a catch-up was owed to `contact_id`; it is not owed any more.
-    pub fn take_catch_up(&self, contact_id: &str) -> bool {
-        self.catch_up_owed
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(contact_id)
+    /// A concurrent miss must survive the completion of an older write.
+    pub fn settle_catch_up(&self, contact_id: &str, written: CatchUpDebt) {
+        let mut owed = self.catch_up_owed.lock().unwrap_or_else(|e| e.into_inner());
+        if owed
+            .get(contact_id)
+            .is_some_and(|current| Arc::ptr_eq(&current.0, &written.0))
+        {
+            owed.remove(contact_id);
+        }
     }
 
     pub fn is_online(&self, contact_id: &str) -> bool {
@@ -416,6 +432,23 @@ fn request_proof_fresh_since(proof: &str, at_ms: i64, accepting_since: i64) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kt2445_a_socket_cannot_clear_a_newer_debt_for_the_same_contact() {
+        let links = PeerLinks::default();
+        links.owe_catch_up("c", 30);
+        let writing = links.catch_up_debt("c").unwrap();
+        links.owe_catch_up("c", 40);
+        links.settle_catch_up("c", writing);
+        let current = links.catch_up_debt("c").unwrap();
+        assert_eq!(current.since(), 29);
+        links.owe_catch_up("c", 20);
+        links.settle_catch_up("c", current);
+        let next = links.catch_up_debt("c").unwrap();
+        assert_eq!(next.since(), 19);
+        links.settle_catch_up("c", next);
+        assert!(links.catch_up_debt("c").is_none());
+    }
 
     #[test]
     fn a_contact_is_online_while_any_authenticated_socket_lives() {

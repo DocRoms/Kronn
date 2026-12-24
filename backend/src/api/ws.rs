@@ -633,13 +633,13 @@ async fn handle_socket(
         // loaded after the welcome and the dialler's catch-up cover it.
         let mut welcomed = false;
         // The contact a catch-up is owed to, once its requests are queued.
-        let mut owed: Option<String> = None;
+        let mut owed: Option<(String, crate::core::peer_links::CatchUpDebt)> = None;
         let mut revoked = false;
         loop {
             if pending.is_empty() {
                 // Every queued request is written: the debt is paid.
-                if let Some(id) = owed.take() {
-                    state.peer_links.take_catch_up(&id);
+                if let Some((id, debt)) = owed.take() {
+                    state.peer_links.settle_catch_up(&id, debt);
                 }
             }
             let msg = tokio::select! {
@@ -721,12 +721,15 @@ async fn handle_socket(
                         );
                         // A message this side could not check is asked for
                         // again, as a dialler's catch-up does.
-                        if state.peer_links.owes_catch_up(&contact_id) {
-                            let requests =
-                                crate::core::ws_client::catch_up_requests(&state, &contact_id);
+                        if let Some(debt) = state.peer_links.catch_up_debt(&contact_id) {
+                            let requests = crate::core::ws_client::catch_up_requests(
+                                &state,
+                                &contact_id,
+                                Some(debt.since()),
+                            );
                             if let Some(requests) = requests.await {
                                 pending.extend(requests);
-                                owed = Some(contact_id.clone());
+                                owed = Some((contact_id.clone(), debt));
                             }
                         }
                     }
@@ -2071,7 +2074,7 @@ async fn ingest_authorized(
                     // the next link asks again for what this side missed.
                     tracing::warn!(room = ?room, message_id = ?id,
                         code = ?sqlite_code(&error), "Could not check a peer message's sender");
-                    state.peer_links.owe_catch_up(&sender);
+                    state.peer_links.owe_catch_up(&sender, *timestamp);
                     return None;
                 }
             };

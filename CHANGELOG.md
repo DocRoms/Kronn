@@ -480,6 +480,8 @@ Release notes for 0.9.3 and earlier are available in the
   `variables.current_task`. Its fields resolve in step templates (KT-2133).
 - Explain missing and partial prices in step comparisons, label local
   Ollama runs and price direct Fable 5.2 replies with detailed usage (KT-1937).
+- Replay recent gaps in shared discussions, keep new misses during a
+  concurrent reconnect and skip unreadable rooms without losing healthy ones (KT-2445).
 
 ### Internal
 

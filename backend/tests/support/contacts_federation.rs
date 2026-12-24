@@ -2608,6 +2608,26 @@ async fn stored_within(state: &AppState, message_id: &str, wait: std::time::Dura
     }
 }
 
+/// KT-2445 — a later message here cannot acknowledge a missed one there.
+#[tokio::test]
+async fn kt2445_catch_up_replays_a_message_before_a_later_one_in_the_same_room() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    shared_room(&alice, "host", "s-gap", &[&bob_id]).await;
+    received_room(&bob, "copy", "s-gap", &alice_id).await;
+    let missed = type_message(&alice, "host", "sent offline").await;
+    let later = type_message(&bob, "copy", "already here").await;
+    assert!(!stored_within(&bob, &missed, SECOND / 10).await);
+
+    let dialler = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    let arrived = stored_within(&bob, &missed, 10 * SECOND).await;
+    dialler.abort();
+    assert!(arrived, "the newer local message hid the older one");
+    assert_eq!(message_content(&bob, &missed).await, "sent offline");
+    assert_eq!(message_content(&bob, &later).await, "already here");
+}
+
 /// Review round 4 (finding 1) — the shares that waited for a contact are
 /// written by the socket's send half, each checked right before it goes out: a
 /// contact that stops reading never holds the receive half, and a share taken
@@ -3785,7 +3805,7 @@ async fn kt2409_an_owed_catch_up_outlives_a_socket_dropped_before_it_is_written(
     // Asked for first, and larger than the sockets' buffers: the rest waits.
     shared_room(&state, "d-0-large", &"s".repeat(15 << 20), &[&member]).await;
     shared_room(&state, "d-room", "s-room", &[&member]).await;
-    state.peer_links.owe_catch_up(&member);
+    state.peer_links.owe_catch_up(&member, 1);
     enable_p2p(&state).await;
     insert_test_contact(&state, TEST_PEER_CODE, "accepted").await;
     let socket = tokio::net::TcpSocket::new_v4().unwrap();

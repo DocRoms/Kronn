@@ -883,14 +883,41 @@ fn list_shared_sync_points_lists_only_shared_discs() {
     let conn = test_db();
     let mut shared = sample_discussion("s1", None);
     shared.shared_id = Some("shared-1".into());
+    shared.shared_with = vec!["peer".into()];
     crate::db::discussions::insert_discussion(&conn, &shared).unwrap();
     // A purely local disc must NOT appear in the sync points.
     crate::db::discussions::insert_discussion(&conn, &sample_discussion("l1", None)).unwrap();
 
-    let pts = crate::db::discussions::list_shared_sync_points(&conn).unwrap();
+    let pts = crate::db::discussions::list_shared_sync_points(&conn, "peer").unwrap();
     assert_eq!(pts.len(), 1, "only the shared disc is a sync point");
     assert_eq!(pts[0].0, "shared-1");
     assert_eq!(pts[0].1, 0, "a disc with no messages reports since = 0");
+    assert!(
+        crate::db::discussions::list_shared_sync_points(&conn, "other")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn kt2445_sync_overlaps_recent_messages_and_ignores_future_clocks() {
+    let conn = test_db();
+    let mut room = sample_discussion("d", None);
+    room.shared_id = Some("s".into());
+    room.shared_with = vec!["peer".into()];
+    crate::db::discussions::insert_discussion(&conn, &room).unwrap();
+    let start = Utc::now() - chrono::Duration::days(1);
+    for i in 0..65 {
+        let mut msg = sample_message(&format!("m{i}"), MessageRole::User);
+        msg.timestamp = start + chrono::Duration::seconds(i);
+        crate::db::discussions::insert_message(&conn, "d", &msg).unwrap();
+    }
+    let cursor = || crate::db::discussions::list_shared_sync_points(&conn, "peer").unwrap()[0].1;
+    assert_eq!(cursor(), start.timestamp_millis() + 999);
+    let mut future = sample_message("future", MessageRole::User);
+    future.timestamp = Utc::now() + chrono::Duration::days(365);
+    crate::db::discussions::insert_message(&conn, "d", &future).unwrap();
+    assert_eq!(cursor(), start.timestamp_millis() + 999);
 }
 
 #[test]
