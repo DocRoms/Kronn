@@ -92,9 +92,12 @@ If the entry is missing:
 - `curl -s $API/projects` — each project carries an `mcp_sync_report` saying
   whether its files were written and, if not, why (for example a folder Kronn
   may not write to in Docker).
-- With Docker, the entry is left out when the bridge script is not found on the
-  host at the path Compose was given: start Kronn again from the repository
-  root.
+- With Docker, check the backend startup log or **Plugins** for a missing
+  bridge script. Start Kronn from the repository root. For custom mounts,
+  make `backend/scripts/disc-introspection-mcp.py` available at the same
+  absolute path on the host and in the backend container, set
+  `KRONN_INTROSPECTION_PUBLIC_PATH` to that path and recreate the backend
+  container. Check the project file again after synchronization.
 - `./kronn doctor` checks the folders Kronn writes to and the host programs the plugins need.
 
 ## 4. Tell the person what is left

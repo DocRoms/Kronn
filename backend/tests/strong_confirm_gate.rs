@@ -3966,6 +3966,86 @@ fn git_in(dir: &std::path::Path, args: &[&str]) {
     assert!(status.success(), "git {args:?}");
 }
 
+/// KT-1981. An unrelated run defers host-wide writes. A new project's
+/// bridge must still be ready before the create operation answers.
+#[tokio::test]
+async fn clone_and_bootstrap_install_the_project_bridge_during_a_run() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "clone_and_bootstrap_install_the_project_bridge_during_a_run",
+    ) {
+        return;
+    }
+    let harness = Harness::new(false).await;
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let script = root.join("disc-introspection-mcp.py");
+    std::fs::write(&script, "# fixture").unwrap();
+    kronn::core::child_env::remove_var("KRONN_INTERNAL_MCP_EXECUTABLE");
+    kronn::core::child_env::set_var("KRONN_INTROSPECTION_PUBLIC_PATH", &script);
+    kronn::core::child_env::set_var("KRONN_REPOS_DIR", root);
+    plugin(&harness, root).await;
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO workflows (id, name, trigger_json, steps_json, created_at, updated_at)
+                 VALUES ('busy', 'Busy', '{\"type\":\"Manual\"}', '[]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+                 INSERT INTO workflow_runs (id, workflow_id, status, started_at)
+                 VALUES ('running', 'busy', 'Running', CURRENT_TIMESTAMP);",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let check = |name: &str| {
+        let file = std::fs::read(root.join(name).join(".mcp.json"))
+            .unwrap_or_else(|e| panic!("{name} has no project configuration: {e}"));
+        let config: Value = serde_json::from_slice(&file).unwrap();
+        let bridge = &config["mcpServers"]["kronn-internal"];
+        assert_eq!(bridge["command"], "python3", "{name}");
+        assert_eq!(bridge["args"][0], json!(script), "{name}");
+    };
+
+    let origin = root.join("origin.git");
+    std::fs::create_dir(&origin).unwrap();
+    git_in(&origin, &["init", "--bare", "-q"]);
+    let clone = json!({"url": origin, "name": "cloned-demo"});
+    let (_, answer) = harness
+        .send(req("POST", "/api/projects/clone", Some(clone)))
+        .await;
+    assert_eq!(answer["success"], true, "{answer}");
+    check("cloned-demo");
+
+    use kronn::api::projects::{bootstrap_as, usable_for_tests};
+    use kronn::models::{AgentType, BootstrapProjectRequest};
+    let strong =
+        kronn::api::strong_confirm::Strong::without_proof("POST", "/api/projects/bootstrap");
+    let agents = [usable_for_tests(AgentType::ClaudeCode)];
+    for (name, ids) in [("plain", vec![]), ("linked", vec!["cfg-kt2342".into()])] {
+        let request = BootstrapProjectRequest {
+            name: name.into(),
+            description: "A demo".into(),
+            agent: AgentType::ClaudeCode,
+            mcp_config_ids: ids,
+            skill_ids: vec![],
+            tier: None,
+        };
+        let (_, axum::Json(answer)) = bootstrap_as(
+            harness.state.clone(),
+            request,
+            name.into(),
+            &agents,
+            &strong,
+        )
+        .await
+        .expect("no confirmation enrolled");
+        assert!(answer.success, "{name}: {:?}", answer.error);
+        check(name);
+    }
+}
+
 /// Every route that registers a project, creates its folder or moves it refuses
 /// a folder inside the data directory or containing it, before writing into it.
 #[tokio::test]

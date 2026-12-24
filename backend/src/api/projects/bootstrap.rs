@@ -453,25 +453,23 @@ async fn bootstrap_in(
     // KT-1751: the project owns its tree from now on.
     crate::core::task_worker_lane_settings::register_project(std::path::Path::new(&project.path));
 
-    // Sync .mcp.json for the new project if MCPs were linked
+    // KT-1981. This folder was just created, so no running agent can be
+    // reading its old configuration. Only the shared host files must wait.
+    super::sync_new_project(&state, &project_id, &project.path).await;
     if !req.mcp_config_ids.is_empty() {
-        let config = state.config.read().await;
-        if let Some(ref secret) = config.encryption_secret {
-            let secret = secret.clone();
-            let pid = project_id.clone();
+        let secret = state.config.read().await.encryption_secret.clone();
+        if let Some(secret) = secret {
             if let Err(e) = state
                 .db
                 .with_conn(move |conn| {
-                    crate::core::mcp_scanner::sync_affected_projects(conn, &[pid], &secret);
+                    crate::core::mcp_scanner::sync_affected_projects(conn, &[], &secret);
                     Ok::<_, anyhow::Error>(())
                 })
                 .await
             {
-                tracing::error!("Failed to sync MCP config for new project: {e}");
+                tracing::error!("Failed to sync host MCP files after project creation: {e}");
             }
         }
-    } else {
-        super::sync_new_project(&state, &project_id, &project.path).await;
     }
 
     // 4. Get language

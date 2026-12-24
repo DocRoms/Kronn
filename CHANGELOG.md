@@ -463,7 +463,9 @@ Release notes for 0.9.3 and earlier are available in the
   run’s worktree even when Git created it under `/host-home`. Kronn checks
   the same directory it runs the command in (KT-2490).
 - Docker startup now explains how to mount the internal MCP script when
-  it is missing, even before the first project is added (KT-1981).
+  it is missing, even before the first project is added. A new project
+  with linked plugins gets its MCP configuration immediately, even while
+  another workflow runs (KT-1981).
 - Vibe can open a session when a plugin name contains spaces. Sync updates
   existing Kronn entries to match Vibe’s names. ACP session errors now list
   the project servers declared at startup (KT-2052).

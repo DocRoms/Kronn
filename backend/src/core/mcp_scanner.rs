@@ -254,6 +254,10 @@ pub fn write_mcp_json(project_path: &str, data: &McpJsonFile) -> Result<(), Stri
     write_mcp_json_to_subpath(project_path, ".mcp.json", data)
 }
 
+const MISSING_BRIDGE_HINT: &str = "Kronn could not add kronn-internal. Mount \
+    backend/scripts/disc-introspection-mcp.py at the same absolute path on the host and in \
+    the backend container. Set KRONN_INTROSPECTION_PUBLIC_PATH to that file and sync again.";
+
 /// Report the same condition that prevents writing the shared entry. Only
 /// Docker needs the public mount. A native bundle uses its own executable.
 pub fn internal_bridge_missing() -> bool {
@@ -3384,10 +3388,7 @@ pub fn sync_project_with_report(conn: &rusqlite::Connection, project_id: &str, s
                     )),
                 )
             } else if internal_bridge_missing() {
-                (
-                    "missing_bridge",
-                    Some("Kronn could not add kronn-internal. Mount backend/scripts/disc-introspection-mcp.py at the same absolute path on the host and in the backend container. Set KRONN_INTROSPECTION_PUBLIC_PATH to that file and sync again.".into()),
-                )
+                ("missing_bridge", Some(MISSING_BRIDGE_HINT.into()))
             } else if before == after {
                 (
                     "unchanged",
@@ -4528,6 +4529,10 @@ fn count_kronn_entries(value: &serde_json::Value) -> usize {
 /// authenticator enrolled, of every launch with no mark), then the CLI files.
 /// Without a key only the catalogue rows move, never a launch.
 pub fn prepare_plugins(conn: &rusqlite::Connection, secret: Option<&str>) {
+    // A fresh Docker install has no project sync receipt yet (KT-1981).
+    if internal_bridge_missing() {
+        tracing::warn!(target: "kronn::plugins", "{MISSING_BRIDGE_HINT}");
+    }
     let registry = crate::core::registry::builtin_registry();
     let enrolled = crate::core::trust_proof::treat_as_enrolled(
         crate::core::config::config_dir().ok().as_deref(),
@@ -7580,6 +7585,37 @@ bearer_token_env_var = "FAKE_TOKEN"
         fn make_writer(&'a self) -> Self::Writer {
             self.clone()
         }
+    }
+
+    /// KT-1981 — a fresh install has no encryption key or project to report a
+    /// failed sync on. The startup log must explain the missing Docker mount.
+    #[test]
+    #[serial]
+    fn plugin_startup_warns_about_a_missing_docker_bridge_before_the_first_project() {
+        let _restore = EnvRestore::capture(&["KRONN_IN_DOCKER", "KRONN_INTROSPECTION_PUBLIC_PATH"]);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = dir.path().join("disc-introspection-mcp.py");
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        crate::core::child_env::set_var("KRONN_IN_DOCKER", "1");
+        crate::core::child_env::set_var("KRONN_INTROSPECTION_PUBLIC_PATH", &bridge);
+        let warnings = || {
+            let sink = LogSink::default();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::WARN)
+                .with_ansi(false)
+                .with_writer(sink.clone())
+                .finish();
+            tracing::subscriber::with_default(subscriber, || prepare_plugins(&conn, None));
+            let bytes = sink.0.lock().unwrap();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let log = warnings();
+        assert!(log.contains("KRONN_INTROSPECTION_PUBLIC_PATH"), "{log}");
+        assert!(log.contains("disc-introspection-mcp.py"), "{log}");
+        assert!(!log.contains(dir.path().to_string_lossy().as_ref()));
+        std::fs::write(&bridge, "").unwrap();
+        assert!(!warnings().contains("KRONN_INTROSPECTION_PUBLIC_PATH"));
     }
 
     /// KT-2343 — the masked-command check is not linked into this crate's
