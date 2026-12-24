@@ -492,6 +492,8 @@ Release notes for 0.9.3 and earlier are available in the
   to the tab, without reloading the open panels more often (KT-2574).
 - The workflow guide lists every supported step type and explains isolated
   Quick Prompt runs. Both task update manuals describe which lists are replaced (KT-2211).
+- Commit audits respect job and step overrides of workflow shell defaults
+  and recognise explicit Bash and sh commands that stop on failure (KT-1393).
 
 ### Internal
 

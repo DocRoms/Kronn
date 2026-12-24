@@ -1420,19 +1420,21 @@ fn ci_proves_enforcement(rel: &str) -> bool {
     rel.starts_with(".github/workflows/")
 }
 
-/// A `shell:` that is the default one of its CI system (`bash`, `sh`): the step
-/// runs with errexit. Any other value is a custom command line (`bash {0}`,
-/// `pwsh`, `python`) whose exit handling is its own.
-fn default_shell(value: &str) -> bool {
+/// Built-in shells and the two literal custom templates known to stop on
+/// failure. Options are case sensitive (`-E` does not turn on errexit).
+fn errexit_shell(value: &str) -> bool {
     matches!(
         unquote_yaml(without_comment(value).trim()).trim(),
-        "bash" | "sh"
+        "bash" | "sh" | "bash -e {0}" | "sh -e {0}"
     )
 }
 
 /// Whether `key: value` makes a failing step NOT fail the run: the step's
 /// failure is masked, so a checker in it enforces nothing.
 fn masks_failure(key: &str, value: &str) -> bool {
+    if key == "shell" {
+        return !errexit_shell(value);
+    }
     let value = unquote_yaml(without_comment(value).trim())
         .trim()
         .to_lowercase();
@@ -1442,7 +1444,6 @@ fn masks_failure(key: &str, value: &str) -> bool {
         // `exit_codes`, an empty value opening one) is doubt.
         "continue-on-error" | "continueOnError" | "allow_failure" => !unmasked,
         "failure" => value == "ignore",
-        "shell" => !default_shell(&value),
         _ => false,
     }
 }
@@ -1605,6 +1606,7 @@ fn yaml_steps_shell(body: &str) -> Vec<(Step, bool)> {
                 keys.pop();
             }
             data = keys.iter().any(|(_, k)| DATA_KEYS.contains(&k.as_str()));
+            let mut scoped_shell = false;
             if name == "shell" {
                 let owner = if !data {
                     mappings.last().map(|m| m.id)
@@ -1619,7 +1621,8 @@ fn yaml_steps_shell(body: &str) -> Vec<(Step, bool)> {
                     None
                 };
                 if let Some(owner) = owner {
-                    shells.insert(owner, default_shell(rest));
+                    shells.insert(owner, errexit_shell(rest));
+                    scoped_shell = true;
                 }
             }
             if name == "runs-on" && !data {
@@ -1627,8 +1630,9 @@ fn yaml_steps_shell(body: &str) -> Vec<(Step, bool)> {
                     runners.insert(m.id, unix_runner(rest));
                 }
             }
-            // `defaults: run: shell: pwsh` changes the shell of every step.
-            if data && masks_failure(name, rest) {
+            // Resolve known defaults per step after reading all overrides.
+            // Other masks under data keys still apply conservatively.
+            if data && !scoped_shell && masks_failure(name, rest) {
                 everything_masked = true;
             }
             keys.push((col, name.to_string()));
