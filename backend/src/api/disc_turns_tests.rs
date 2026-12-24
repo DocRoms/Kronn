@@ -118,6 +118,149 @@ impl Room {
 }
 
 #[tokio::test]
+async fn pending_without_wait_follows_the_exact_joined_session() {
+    use crate::api::disc_invite::list_participants;
+    use std::time::Duration;
+
+    let room = room().await;
+    room.sql("DELETE FROM messages WHERE discussion_id = 'd'")
+        .await;
+    let claude = room.claude;
+    let codex = room.codex;
+    let gaps = || async {
+        list_participants(State(room.state.clone()), Path("d".into()))
+            .await
+            .0
+            .data
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.pending_without_wait == Some(true))
+            .map(|p| p.id)
+            .collect::<Vec<_>>()
+    };
+    let listen = |since: i64, timeout: u64| {
+        wait_for_peer(
+            State(room.state.clone()),
+            Path("d".into()),
+            Query(
+                serde_json::from_value::<WaitForPeerQuery>(serde_json::json!({
+                    "since_sort_order": since, "timeout_secs": timeout,
+                    "exclude_agent_type": "ClaudeCode", "session_id": "claude-1",
+                }))
+                .unwrap(),
+            ),
+        )
+    };
+    // A real background wait is cancelled before a peer writes. The other
+    // session has never opened a wait, so its status remains unknown.
+    let waiting = tokio::spawn(listen(0, 60));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let peers = list_participants(State(room.state.clone()), Path("d".into()))
+                .await
+                .0
+                .data
+                .unwrap();
+            if peers
+                .iter()
+                .any(|p| p.id == claude && p.activity.as_deref() == Some("listening"))
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    waiting.abort();
+    assert!(matches!(waiting.await, Err(error) if error.is_cancelled()));
+    room.state
+        .db
+        .with_conn(move |conn| {
+            post(conn, "please", 4, "Agent", &[claude])?;
+            conn.execute(
+                "INSERT INTO message_cli_authors VALUES ('please', ?1)",
+                [codex],
+            )?;
+            post(conn, "unknown", 5, "Agent", &[codex])
+        })
+        .await
+        .unwrap();
+    assert!(gaps().await.is_empty(), "still in grace");
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    assert_eq!(gaps().await, [claude]);
+    assert_eq!(room.owed(claude).await, ["please"]);
+    assert_eq!(room.owed(codex).await, ["unknown"]);
+    let _peek = listen(5, 0).await;
+    assert_eq!(gaps().await, [claude], "a peek is work, not a new wait");
+    let received = listen(3, 10).await.0.data.unwrap();
+    assert_eq!(
+        received
+            .messages
+            .iter()
+            .filter(|m| m.message_id == "please")
+            .count(),
+        1
+    );
+    assert!(gaps().await.is_empty(), "rearmed");
+    assert!(listen(received.latest_sort_order, 0)
+        .await
+        .0
+        .data
+        .unwrap()
+        .messages
+        .is_empty());
+    tokio::time::advance(Duration::from_secs(31)).await;
+    assert!(gaps().await.is_empty(), "delivered and reading");
+    room.sql("UPDATE discussion_sessions SET activity = NULL WHERE session_id = 'claude-1'")
+        .await;
+    assert!(
+        gaps().await.is_empty(),
+        "recent activity protects a working recipient"
+    );
+    room.state
+        .db
+        .with_conn(move |conn| post(conn, "later", 7, "Agent", &[claude]))
+        .await
+        .unwrap();
+    assert_eq!(
+        gaps().await,
+        [claude],
+        "a different turn has not been delivered"
+    );
+    room.settle("claude-1", "ClaudeCode", &["later"])
+        .await
+        .unwrap();
+    assert!(gaps().await.is_empty());
+    room.sql("UPDATE discussion_sessions SET last_seen = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-601 seconds') WHERE session_id = 'claude-1'").await;
+    assert_eq!(
+        gaps().await,
+        [claude],
+        "delivered but silent for ten minutes"
+    );
+    room.state
+        .db
+        .with_conn(move |conn| {
+            post(conn, "answer", 8, "Agent", &[codex])?;
+            conn.execute(
+                "UPDATE messages SET reply_to_message_id = 'please' WHERE id = 'answer'",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO message_cli_authors VALUES ('answer', ?1)",
+                [claude],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(gaps().await.is_empty(), "reply closes the turn");
+    assert_eq!(room.count("agent_dispatch_jobs").await, 0);
+    assert_eq!(room.count("messages").await, 4);
+}
+
+#[tokio::test]
 async fn turn_debts_settle_for_one_session_without_posting() {
     let room = room().await;
     let (messages, jobs) = (

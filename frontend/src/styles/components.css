@@ -699,6 +699,20 @@ select.input option {
   border-left: 1px solid rgba(var(--kr-error-rgb), 0.35);
 }
 
+.disc-participant-pending {
+  font-weight: 600;
+  color: var(--kr-text-primary);
+}
+
+.disc-participant-wait-hint {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--kr-border);
+  font-size: var(--kr-type-lg);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .disc-participant-write-failed-dot {
   width: 6px;
   height: 6px;

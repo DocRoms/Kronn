@@ -145,6 +145,11 @@ pub struct ParticipantView {
     pub activity: Option<String>,
     pub presence_state: PresenceState,
     pub read_live: bool,
+    /// An addressed turn is open past the observed wait and pacing grace.
+    /// No assertion about whether this CLI is online or busy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pending_without_wait: Option<bool>,
     pub write_state: WriteState,
     pub wake_mode: WakeMode,
     pub next_poll_at: Option<String>,
@@ -775,6 +780,7 @@ pub fn list_participant_views(conn: &Connection, disc_id: &str) -> Result<Vec<Pa
                 activity,
                 presence_state,
                 read_live,
+                pending_without_wait: None,
                 write_state,
                 wake_mode: if workflow_step.is_some() {
                     WakeMode::NativeDispatch
@@ -1038,6 +1044,7 @@ pub fn list_participant_views(conn: &Connection, disc_id: &str) -> Result<Vec<Pa
             activity: None,
             presence_state,
             read_live: false,
+            pending_without_wait: None,
             write_state: WriteState::Unknown,
             wake_mode: WakeMode::NativeDispatch,
             next_poll_at: scheduled_at,
@@ -1142,6 +1149,7 @@ pub fn list_participant_views(conn: &Connection, disc_id: &str) -> Result<Vec<Pa
             activity: None,
             presence_state: PresenceState::Dormant,
             read_live: false,
+            pending_without_wait: None,
             write_state: WriteState::Unknown,
             // Kronn owns this runner and re-drains when a runtime returns.
             wake_mode: WakeMode::NativeDispatch,

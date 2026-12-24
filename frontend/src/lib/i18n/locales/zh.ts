@@ -3008,6 +3008,8 @@ const zh: TranslationDict = {
   "disc.presenceIdle": "待机",
   "disc.presenceAway": "离开",
   "disc.presenceRunning": "回复中",
+  "disc.pendingWithoutWait": "等待回复",
+  "disc.resumeWaitHint": "未检测到正在监听的请求。此 CLI 会话可能仍在工作。请在同一终端运行 disc_wait_for_peer({}) 恢复监听。",
   "disc.presenceListening": "监听",
   "disc.presenceDormant": "休眠 · 下次检查已安排",
   "disc.presenceDormantSeconds": "休眠 · 约 {0} 秒后返回",

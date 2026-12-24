@@ -2,6 +2,7 @@
 //! task, kept apart from the router so lower crates can name it.
 
 mod recent_run_outputs;
+pub mod room_waits;
 use recent_run_outputs::RecentRunOutputs;
 
 use crate::db::Database;
@@ -277,6 +278,7 @@ pub struct AppState {
     /// P2P federation on/off, mirrored from `server.p2p_enabled`.
     pub p2p: Arc<P2pGate>,
     pub db: Arc<Database>,
+    pub room_waits: room_waits::RoomWaits,
     pub agent_semaphore: Arc<Semaphore>,
     pub audit_tracker: Arc<Mutex<AuditTracker>>,
     /// Broadcast channel for WebSocket messages (presence, heartbeat, chat, batch progress).
@@ -378,6 +380,7 @@ impl AppState {
             p2p: Arc::new(P2pGate::new(p2p_enabled)),
             config,
             db,
+            room_waits: Default::default(),
             agent_semaphore: Arc::new(Semaphore::new(max_agents)),
             audit_tracker: Arc::new(Mutex::new(AuditTracker::default())),
             ws_broadcast: ws_broadcast.clone(),

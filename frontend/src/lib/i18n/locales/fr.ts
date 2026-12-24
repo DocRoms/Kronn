@@ -3034,6 +3034,8 @@ const fr: TranslationDict = {
   'disc.presenceIdle': 'en veille',
   'disc.presenceAway': 'absent',
   'disc.presenceRunning': 'répond',
+  'disc.pendingWithoutWait': 'Réponse attendue',
+  'disc.resumeWaitHint': 'Aucune écoute active détectée. La session travaille peut-être encore. Relancez disc_wait_for_peer({}) dans le même terminal.',
   'disc.presenceListening': "à l'écoute",
   'disc.presenceDormant': 'en veille · prochain suivi prévu',
   'disc.presenceDormantSeconds': 'en veille · revient dans ~{0}s',

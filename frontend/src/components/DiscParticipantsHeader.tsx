@@ -78,6 +78,7 @@ interface ParticipantRow {
   activity?: string | null;
   presence_state?: HonestPresenceState | null;
   read_live?: boolean;
+  pending_without_wait?: boolean;
   write_state?: 'ok' | 'failed' | 'unknown';
   wake_mode?: 'native_dispatch' | 'external_poll';
   next_poll_at?: string | null;
@@ -173,6 +174,7 @@ function presenceLabel(
   if (state === 'resume_expected') return t('disc.presenceResumeExpected');
   if (state === 'stalled') return t('disc.presenceStalled');
   if (state === 'quota_exhausted') return t('disc.presenceQuotaExhausted');
+  if (participant.pending_without_wait && participant.activity !== 'reading') return t('disc.pendingWithoutWait');
   if (state === 'listening') {
     return participant.activity === 'reading'
       ? t('disc.activityReading')
@@ -394,13 +396,17 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
           </span>
         ) : undefined}
         entries={[...(mainEntry ? [mainEntry] : []), ...ordered.map(p => {
-          const presence = honestPresenceState(
+          const observed = honestPresenceState(
             p.presence_state,
             p.status,
             p.activity,
             p.last_seen,
             awayAfterMs,
           );
+          // A gap alone does not establish that the CLI is offline. Retain
+          // an activity the server can still observe, including reading.
+          const presence = p.pending_without_wait && observed === 'offline' ? 'dormant' : observed;
+          const pendingLabel = p.pending_without_wait ? t('disc.pendingWithoutWait') : null;
           const freshness = freshnessForPresence(presence);
           const label = presenceLabel(p, presence, t);
           const readLive = p.read_live ?? presence === 'listening';
@@ -415,6 +421,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
               content={[
                 identityLabel,
                 label,
+                p.pending_without_wait ? t('disc.resumeWaitHint') : null,
                 // The id is already in the identity: the provenance alone.
                 joinModel ? t('disc.modelDeclaredAtJoin') : null,
                 p.workflow_step ? `${p.workflow_step.workflow_name} › ${p.workflow_step.step_name}` : null,
@@ -434,7 +441,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
               aria-expanded={selectedParticipantId === p.id}
               aria-haspopup="dialog"
               aria-controls={selectedParticipantId === p.id ? `disc-participant-details-${p.id}` : undefined}
-              aria-label={t('disc.participantDetails', identityLabel)}
+              aria-label={[pendingLabel, t('disc.participantDetails', identityLabel)].filter(Boolean).join(' — ')}
               onClick={open}
             >
               {presence === 'running' ? (
@@ -450,6 +457,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
                   data-presence={presence}
                 />
               )}
+              {pendingLabel && <span className="disc-participant-pending">{pendingLabel}</span>}
               {/* KT-1936 — state, agent icon, name, model (cut past 17
                *  characters), role, at 12 px (owner mockup 2026-11-20). */}
               <AgentIdentity
@@ -567,6 +575,9 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
                 </div>
               )}
             </dl>
+            {selectedParticipant.pending_without_wait && (
+              <p className="disc-participant-wait-hint">{t('disc.resumeWaitHint')}</p>
+            )}
             {selectedParticipant.write_state === 'failed' && (
               <span className="disc-participant-write-failed">{t('disc.writeFailed')}</span>
             )}

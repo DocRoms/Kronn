@@ -3024,6 +3024,8 @@ const en: TranslationDict = {
   'disc.presenceIdle': 'on standby',
   'disc.presenceAway': 'away',
   'disc.presenceRunning': 'replying',
+  'disc.pendingWithoutWait': 'Reply pending',
+  'disc.resumeWaitHint': 'No active wait observed. This session may be working. Run disc_wait_for_peer({}) in the same CLI to resume listening.',
   'disc.presenceListening': 'listening',
   'disc.presenceDormant': 'dormant · next check scheduled',
   'disc.presenceDormantSeconds': 'dormant · back in ~{0}s',

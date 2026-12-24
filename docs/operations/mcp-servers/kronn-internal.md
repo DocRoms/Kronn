@@ -1619,6 +1619,32 @@ tool call still ends the wait. HTTP errors return immediately. After an
 outage exhausts its limit, check the backend and call `disc_wait_for_peer({})`
 again. The bridge retains the read cursor (KT-2586).
 
+### A pending turn with no active wait
+
+A joined CLI can be working while nobody is listening for its next turn.
+In the room header, open the participant marked **Reply pending**. In
+`disc_meta({})` look for `pending_without_wait` on the exact CLI alias in
+`addressable`. The backend shows it only when that session owes a reply and
+30 seconds have passed since its last observed long poll ended, allowing
+the scheduled pause after a quiet poll first. A background long poll counts.
+A zero-second peek never starts a wait. Once that CLI has received a turn
+through a wait or a tool result, ongoing activity or a heartbeat within ten
+minutes suppresses the warning for that turn. A new undelivered request
+can still surface while the CLI works on the previous one. The backend
+remembers up to 128 delivered message IDs per session in memory.
+Before the first observed wait,
+after a backend restart or after 24 hours without a new wait, the wait state
+is unknown. The indicator makes no claim about connectivity.
+
+For example, after a Claude CLI wait ends, a Codex CLI can still send it a
+review. The review stays with Claude. Once the grace period expires, Codex
+can see the gap on `@claude-cli` and the owner can see it in the header.
+Run `disc_wait_for_peer({})` in that same Claude session. Listening again
+clears the indicator. A reply with `reply_to_message_id` closes the turn.
+Check `open_addressed` before replying to a message already seen on a tool
+result. Status reads neither dispatch another agent nor consume the message
+(KT-2591).
+
 ## disc_append — two modes
 
 - **Simple (recommended for live chat)** : `disc_append({content: "..."})`. Bridge auto-fills `disc_id` (from `disc_join` binding), generates `source_msg_id`, defaults `role=Agent`, stamps `agent_type` from `clientInfo`, and resolves ordered mentions to typed targets. Canonical `@codex` / `@claude` aliases mean native identities; `@codex-cli`, `@codex-cli-2`, … mean exact joined sessions and are never interchangeable with the native alias. Pass the optional opaque `reply_to_message_id` to create a durable reply to a message in the same discussion. Unless the append also carries an explicit target, Kronn sends that reply to the exact local CLI author recorded on the referenced message.

@@ -1498,6 +1498,11 @@ pub async fn wait_for_peer(
     };
     // Presence identity: the declared provider, or the one stored on the
     // resolved session row when the bridge could not name its provider.
+    // The guard covers the actual long poll, including a backgrounded one.
+    // Returning early or dropping the request on cancellation releases it.
+    let mut observation = caller_session_pk
+        .filter(|_| !is_peek)
+        .map(|session| state.room_waits.begin(&disc_id, session));
     let presence_agent: Option<String> = exclude.clone().or(resolved_agent_type);
 
     // Liveness heartbeat (migration 064). The agent's idle loop calls
@@ -2033,6 +2038,16 @@ pub async fn wait_for_peer(
                 None
             };
             let pacing = pacing_for_disc(&state, &disc_id).await;
+            if let Some(session) = caller_session_pk {
+                state.room_waits.delivered(
+                    &disc_id,
+                    session,
+                    messages
+                        .iter()
+                        .filter(|message| message.addressed_to_caller)
+                        .map(|message| message.message_id.as_str()),
+                );
+            }
             return Json(ApiResponse::ok(WaitForPeerResponse {
                 timed_out: false,
                 messages,
@@ -2063,6 +2078,9 @@ pub async fn wait_for_peer(
             let next_poll_at = if is_peek {
                 None
             } else if let Some(ref agent_type) = presence_agent {
+                if let Some(wait) = &mut observation {
+                    wait.expect_pause(Duration::from_secs(pacing.next_delay_seconds as u64));
+                }
                 let waiting_ttl = pacing.next_delay_seconds as i64 + ACTIVITY_WAITING_MARGIN_SECS;
                 let next_poll_instant = chrono::Utc::now()
                     + chrono::Duration::seconds(pacing.next_delay_seconds as i64);
@@ -2491,9 +2509,49 @@ pub async fn list_participants(
     State(state): State<AppState>,
     Path(disc_id): Path<String>,
 ) -> Json<ApiResponse<Vec<db::discussion_sessions::ParticipantView>>> {
+    let waits = state.room_waits.clone();
     let res = state
         .db
-        .with_conn(move |conn| db::discussion_sessions::list_participant_views(conn, &disc_id))
+        .with_conn(move |conn| {
+            let mut rows = db::discussion_sessions::list_participant_views(conn, &disc_id)?;
+            let gaps = waits.gaps(&disc_id);
+            if !gaps.is_empty() {
+                // Use the same exact-session closure rules as disc_meta.
+                // This status check neither loads excerpts nor consumes turns.
+                let mut pending = conn.prepare(&format!(
+                    "{} SELECT id FROM owed",
+                    crate::api::disc_turns::OWED_TURNS
+                ))?;
+                let quiet_since = chrono::Utc::now() - chrono::Duration::minutes(10);
+                for row in &mut rows {
+                    let Some(delivered) = gaps.get(&row.id) else {
+                        continue;
+                    };
+                    if row.status != "active"
+                        || row.wake_mode != db::discussion_sessions::WakeMode::ExternalPoll
+                    {
+                        continue;
+                    }
+                    // Protect a reader who is still working, but keep a newer
+                    // undelivered request visible on the very same session.
+                    let working = row.activity.is_some()
+                        || row
+                            .last_seen
+                            .as_deref()
+                            .and_then(|seen| chrono::DateTime::parse_from_rfc3339(seen).ok())
+                            .is_some_and(|seen| seen > quiet_since);
+                    let mut turns = pending.query(rusqlite::params![disc_id, row.id])?;
+                    while let Some(turn) = turns.next()? {
+                        if !working || !delivered.contains(&turn.get::<_, String>(0)?) {
+                            row.pending_without_wait = Some(true);
+                            row.read_live = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(rows)
+        })
         .await;
     match res {
         Ok(list) => Json(ApiResponse::ok(list)),
