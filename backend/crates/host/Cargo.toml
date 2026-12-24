@@ -47,6 +47,7 @@ windows-sys = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 errno = { workspace = true }
+unicode-normalization = { workspace = true }
 
 [dev-dependencies]
 http-body-util = { workspace = true }

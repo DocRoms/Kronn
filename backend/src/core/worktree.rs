@@ -17698,6 +17698,38 @@ mod tests {
         }
     }
 
+    /// KT-2249 — Git can compose the project name in either direction of
+    /// the worktree registration even when the checkout name is ASCII.
+    #[cfg(target_os = "macos")] // needs an APFS volume that opens both Unicode spellings, only on macOS
+    #[test]
+    fn a_decomposed_project_keeps_its_lane_registered_and_removable() {
+        use unicode_normalization::UnicodeNormalization;
+
+        let repo = make_test_repo("cafe\u{301}");
+        let owner = repo.path().canonicalize().unwrap();
+        let composed = PathBuf::from(owner.to_str().unwrap().nfc().collect::<String>());
+        if !same_entry(&owner, &composed) {
+            // A normalization-sensitive volume is covered separately.
+            return;
+        }
+        git(&owner, &["config", "core.precomposeunicode", "true"]);
+        let lane = create_discussion_worktree(&owner, "proj", "ascii", "main").unwrap();
+        let path = PathBuf::from(&lane.path);
+        let admin = crate::core::lane_git::registration_of(&owner, &path)
+            .unwrap()
+            .unwrap();
+        for pointer in [admin.join("gitdir"), path.join(".git")] {
+            let content = fs::read_to_string(&pointer).unwrap();
+            fs::write(pointer, content.nfc().collect::<String>()).unwrap();
+        }
+        let entries = worktree_entries(&owner).unwrap();
+        assert!(entries.iter().any(|e| e.path == path && e.inside_checkout));
+        assert!(crate::core::lane_git::managed_registration(&path).is_ok());
+        remove_owned_worktree(&owner, &path).unwrap();
+        assert!(!path.exists());
+        assert!(!admin.exists());
+    }
+
     /// KT-2100 — a lane name typed decomposed (NFD), as macOS file names often come: the lane
     /// is created under the composed name git gives its registration, and removed whole.
     #[test]

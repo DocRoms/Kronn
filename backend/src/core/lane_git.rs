@@ -454,14 +454,14 @@ fn registrations_naming(
 ) -> Result<Naming, String> {
     let gitdirs = registration_gitdirs(common_dir)?;
     let ignore_case = ignores_case(common_dir)?;
-    let wanted = path_key(&work_dir.join(".git"), ignore_case);
+    let wanted = path_key(owner, &work_dir.join(".git"), ignore_case);
     let mut naming = Naming {
         exact: Vec::new(),
         resolved_only: 0,
     };
     let mut same_for_git: Vec<PathBuf> = Vec::new();
     for (admin, content) in gitdirs {
-        if wanted.is_some() && gitdir_key(&admin, &content, ignore_case) == wanted {
+        if wanted.is_some() && gitdir_key(owner, &admin, &content, ignore_case) == wanted {
             same_for_git.push(admin.clone());
         }
         if gitdir_names(&admin, &content, work_dir) {
@@ -803,23 +803,19 @@ pub fn text_as_data(text: &str) -> String {
 /// duplicates: trailing newlines and carriage returns dropped, a relative one taken from the
 /// registration, `.` and `..` resolved without a look at the disk, folded to lower case when
 /// the repository ignores case (`core.ignorecase`).
-fn gitdir_key(admin: &Path, content: &[u8], ignore_case: bool) -> Option<String> {
+fn gitdir_key(owner: &Path, admin: &Path, content: &[u8], ignore_case: bool) -> Option<String> {
     let text = std::str::from_utf8(content)
         .ok()?
         .trim_end_matches(['\n', '\r']);
     if text.is_empty() {
         return None;
     }
-    if Path::new(text).is_absolute() {
-        path_key(Path::new(text), ignore_case)
-    } else {
-        path_key(&admin.join(text), ignore_case)
-    }
+    path_key(owner, &admin.join(text), ignore_case)
 }
 
-/// `path`, `.` and `..` resolved without a look at the disk, as one string to compare.
-fn path_key(path: &Path, ignore_case: bool) -> Option<String> {
-    let normal = lexically_normal(path);
+/// Resolve dot components lexically. Compare under the known project spelling.
+fn path_key(owner: &Path, path: &Path, ignore_case: bool) -> Option<String> {
+    let normal = owner_spelling(owner, lexically_normal(path));
     let text = normal.to_str()?;
     Some(if ignore_case {
         text.to_ascii_lowercase()
@@ -852,7 +848,13 @@ const MAX_LINKS: usize = 40;
 fn below(owner: &Path, path: &Path) -> Option<PathBuf> {
     #[cfg(not(windows))]
     {
-        path.strip_prefix(owner).ok().map(Path::to_path_buf)
+        path.strip_prefix(owner)
+            .ok()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                let spelled = owner_spelling(owner, path.to_path_buf());
+                spelled.strip_prefix(owner).ok().map(Path::to_path_buf)
+            })
     }
     #[cfg(windows)]
     {
@@ -997,7 +999,11 @@ pub fn make_back_reference_absolute(
         return Err(kept(format!("it does not name {}", path_as_data(checkout))));
     }
     let checkout = without_verbatim_prefix(checkout.to_path_buf());
-    if checkout.canonicalize().map(without_verbatim_prefix).ok() != Some(checkout.clone()) {
+    if !checkout
+        .canonicalize()
+        .map(without_verbatim_prefix)
+        .is_ok_and(|real| same_git_path(&real, &checkout))
+    {
         let through = format!("{} is reached through a link", path_as_data(&checkout));
         return Err(kept(through));
     }
@@ -1050,12 +1056,74 @@ fn gitdir_names(admin: &Path, content: &[u8], work_dir: &Path) -> bool {
             names += 1;
         }
     }
-    ups > 0 && names > 0 && resolved == expected
+    ups > 0 && names > 0 && same_git_path(&resolved, &expected)
+}
+
+/// Keep the usual path comparison (including non-UTF-8 paths) for two
+/// already parsed paths. Only Unicode composition may differ on Unix.
+fn same_git_path(path: &Path, expected: &Path) -> bool {
+    path == expected || same_unicode_spelling(path, expected)
+}
+
+/// Git may precompose a decomposed project directory (KT-2249). A lexical
+/// match alone would merge distinct directories on normalization-sensitive
+/// volumes. Check only a canonical variant of each *known* directory name,
+/// from its trusted parent. Never resolve a supplied pointer or its suffix.
+#[cfg(unix)]
+fn same_unicode_spelling(path: &Path, expected: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    use unicode_normalization::UnicodeNormalization;
+
+    let (Some(text), Some(wanted)) = (path.to_str(), expected.to_str()) else {
+        return false;
+    };
+    if wanted.is_ascii() || !plainly_spelled(expected) || !text.nfc().eq(wanted.nfc()) {
+        return false;
+    }
+    let mut parent = PathBuf::new();
+    for (actual, name) in path.iter().zip(expected.iter()) {
+        if actual != name {
+            let Ok(a) = std::fs::symlink_metadata(parent.join(name)) else {
+                return false;
+            };
+            let Ok(b) = std::fs::symlink_metadata(parent.join(actual)) else {
+                return false;
+            };
+            if !a.is_dir() || !b.is_dir() || (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+                return false;
+            }
+        }
+        parent.push(name);
+    }
+    true
+}
+
+#[cfg(not(unix))]
+fn same_unicode_spelling(_: &Path, _: &Path) -> bool {
+    false
+}
+
+/// Return listed checkouts under the owner's spelling so that containment,
+/// duplicate detection and removal agree. Never clean up malformed paths.
+fn owner_spelling(owner: &Path, path: PathBuf) -> PathBuf {
+    if path.starts_with(owner)
+        || owner.as_os_str().as_encoded_bytes().is_ascii()
+        || !plainly_spelled(&path)
+    {
+        return path;
+    }
+    let mut parts = path.components();
+    let prefix: PathBuf = parts.by_ref().take(owner.components().count()).collect();
+    if same_unicode_spelling(&prefix, owner) {
+        owner.join(parts.as_path())
+    } else {
+        path
+    }
 }
 
 #[cfg(not(windows))]
 fn same_spelling(text: &str, expected: &Path) -> bool {
-    expected.to_str() == Some(text)
+    expected.to_str() == Some(text) || same_unicode_spelling(Path::new(text), expected)
 }
 
 /// Git writes `C:/…` on Windows, where a name's case does not tell two paths apart.
@@ -1084,7 +1152,7 @@ fn gitdir_resolves_to(owner: &Path, admin: &Path, content: &[u8], work_dir: &Pat
         && named
             .parent()
             .and_then(|parent| resolve_inside(owner, parent))
-            .is_some_and(|(real, _)| real == work_dir)
+            .is_some_and(|(real, _)| same_git_path(&real, work_dir))
 }
 
 /// The one registration of `<common>/worktrees` naming `work_dir` as Kronn or git writes it.
@@ -1174,7 +1242,7 @@ pub fn registration_by_id(
     .and_then(|content| {
         let text = String::from_utf8(content).ok()?;
         let text = text.strip_suffix('\n').unwrap_or(&text);
-        let dot_git = registered_path(&admin, text);
+        let dot_git = owner_spelling(&canonical(repo), registered_path(&admin, text));
         let worktree = dot_git.parent()?.to_path_buf();
         (dot_git.file_name()? == ".git" && plainly_spelled(&worktree)).then_some(worktree)
     });
@@ -1188,6 +1256,7 @@ pub struct RegisteredWorktree {
     /// The worktree as its `gitdir` file names it, `/.git` left out: absolute as written, or
     /// relative resolved from the registration (`../` steps then plain names; any other
     /// relative form is joined unresolved, so it is never plainly spelled).
+    /// A Unicode alias of the project root uses the owner's spelling.
     pub path: PathBuf,
     /// The `gitdir` file is UTF-8 with no control character.
     pub readable: bool,
@@ -1308,12 +1377,12 @@ pub fn registered_worktrees(repo: &Path) -> Result<Vec<RegisteredWorktree>, Stri
         // One final newline, as git writes it: anything else belongs to the path.
         let text = lossy.strip_suffix('\n').unwrap_or(&lossy);
         let readable = std::str::from_utf8(&gitdir).is_ok() && !text.chars().any(char::is_control);
-        let dot_git = registered_path(&admin, text);
+        let dot_git = owner_spelling(&owner, registered_path(&admin, text));
         let path = match text.strip_suffix("/.git") {
-            Some(worktree) => registered_path(&admin, worktree),
+            Some(worktree) => owner_spelling(&owner, registered_path(&admin, worktree)),
             None => dot_git.clone(),
         };
-        if let Some(key) = gitdir_key(&admin, &gitdir, flags.ignore_case) {
+        if let Some(key) = gitdir_key(&owner, &admin, &gitdir, flags.ignore_case) {
             if let Some(first) = named.insert(key, admin.clone()) {
                 return Err(same_worktree(&owner, &first, &admin, &path));
             }
@@ -2246,6 +2315,7 @@ pub fn gitfile_module_dir(nested_dir: &Path, enclosing: &Path) -> Result<PathBuf
     // Compared as written, never resolved (KT-2084): a path the `.git` file names outside
     // the enclosing git directory is not looked at.
     let canonical_enclosing = canonical(enclosing);
+    let named = owner_spelling(&canonical_enclosing, named);
     let below: Vec<std::ffi::OsString> = [canonical_enclosing.as_path(), enclosing]
         .iter()
         .find_map(|base| named.strip_prefix(base).ok())
@@ -3890,6 +3960,36 @@ pub fn no_external_diff(subcommand: &str) -> &'static [&'static str] {
             &["--no-ext-diff", "--no-textconv"]
         }
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod unicode_registration_tests {
+    use super::*;
+
+    #[test]
+    fn distinct_directories_with_equivalent_unicode_names_stay_distinct() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = without_verbatim_prefix(dir.path().canonicalize().unwrap());
+        let decomposed = root.join("cafe\u{301}");
+        let composed = root.join("caf\u{e9}");
+        std::fs::create_dir(&decomposed).unwrap();
+        if composed.exists() {
+            // The volume aliases these spellings (e.g. APFS).
+            return;
+        }
+        std::fs::create_dir(&composed).unwrap();
+        let admin = root.join("admin");
+        let absolute = format!("{}/.git\n", composed.display());
+        assert!(!gitdir_names(&admin, absolute.as_bytes(), &decomposed));
+        assert!(!gitdir_names(
+            &admin,
+            "../caf\u{e9}/.git\n".as_bytes(),
+            &decomposed
+        ));
+        assert!(!same_spelling(composed.to_str().unwrap(), &decomposed));
+        assert!(below(&decomposed, &composed).is_none());
+        assert_eq!(owner_spelling(&decomposed, composed.clone()), composed);
     }
 }
 
