@@ -4753,7 +4753,7 @@ def call_room_scope(args):
     access = args.get("access") or "read"
     reason = args.get("reason")
     if not isinstance(project, str) or not project.strip():
-        raise RuntimeError("room_scope: project must be a project name or id")
+        raise RuntimeError("room_scope: project must be a project name, id or absolute checkout path")
     if access == "write":
         access = "plan"  # the name before KT-1491
     if access not in ("read", "plan", "code"):
@@ -11382,7 +11382,9 @@ TOOL_MANUALS["room_scope"] = (
     "`project_id` and a source of `link` or `request` names a project this room no "
     "longer reaches. "
     "When a call is refused as outside the token's project, ask with "
-    "`room_scope({project, access, reason})`. Standard requires human approval. "
+    "`room_scope({project, access, reason})`. Use a project id, unique name or registered "
+    "absolute checkout path. For already_granted, access gives the room level. "
+    "Standard requires human approval for new grants. "
     "Trusted can grant read and plan automatically, but code still requires human approval. "
     "Full can also grant code. Check the reply for `granted_by_trust`. "
     "A pending request already has a decision card in the room. Never ask again with a `kronn-question`. "

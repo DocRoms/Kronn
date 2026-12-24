@@ -40,6 +40,56 @@ async fn room(tier: &'static str, edit: impl FnOnce(&mut AppConfig)) -> AppState
     )
 }
 
+#[tokio::test]
+async fn requesting_an_existing_checkout_by_path_only_files_missing_access() {
+    let state = room("default", |_| {}).await;
+    let ask = |path: &str, access| {
+        file_request(
+            State(state.clone()),
+            None,
+            Path("room".into()),
+            Json(FileScopeRequest {
+                project: path.to_owned(),
+                access,
+                reason: "review".into(),
+            }),
+        )
+    };
+    let (_, Json(primary)) = ask("/tmp/app", ScopeAccess::Read).await;
+    let primary = primary.data.unwrap();
+    assert_eq!(primary.status, "already_granted");
+    assert_eq!(primary.access, Some(ScopeAccess::Code));
+    assert!(primary.request_ref.is_none());
+    state
+        .db
+        .with_conn(|conn| {
+            discussion_scope::grant(
+                conn,
+                "room",
+                Some("infra"),
+                ScopeAccess::Plan,
+                crate::models::discussion_scope::ScopeGrantSource::Link,
+                "human",
+                &[],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, Json(linked)) = ask("/tmp/infra/", ScopeAccess::Read).await;
+    let linked = linked.data.unwrap();
+    assert_eq!(linked.status, "already_granted");
+    assert_eq!(linked.access, Some(ScopeAccess::Plan));
+    assert!(linked.request_ref.is_none());
+    assert!(scope(&state).await.requests.is_empty());
+
+    let (_, Json(upgrade)) = ask("/tmp/infra", ScopeAccess::Code).await;
+    assert_eq!(upgrade.data.unwrap().status, "pending");
+    let pending = scope(&state).await.requests;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].project_id.as_deref(), Some("infra"));
+}
+
 fn tools_off(config: &mut AppConfig) {
     config.agents.ollama.tools_enabled = Some(false);
 }

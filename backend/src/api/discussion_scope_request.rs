@@ -150,11 +150,12 @@ pub async fn file_request(
                     Some(request),
                     "This request already waits for a human. Do not file it again or send a kronn-question.",
                 ),
-                Filed::AlreadyGranted => filed(
-                    "already_granted",
-                    None,
-                    "The room already reaches this project at this level.",
-                ),
+                Filed::AlreadyGranted(access) => FiledScopeRequest {
+                    status: "already_granted",
+                    request_ref: None,
+                    access: Some(access),
+                    next: "The room already reaches this project. The current agent still uses its own file permissions.",
+                },
             };
             (StatusCode::OK, Json(ApiResponse::ok(reply)))
         }
