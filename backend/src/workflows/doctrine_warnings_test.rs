@@ -126,7 +126,7 @@ fn gh_and_curl_toward_a_service_with_a_configured_plugin_are_flagged() {
         .collect();
     assert_eq!(flagged, vec!["files", "inline", "curl"]);
     assert!(found[0].message.contains("GitHub"));
-    assert!(found[0].action.contains("ApiCall"));
+    assert!(found[0].action.contains("une étape API"));
 }
 
 #[test]

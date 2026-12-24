@@ -142,6 +142,9 @@ async function quickExecRefusal(page: Page, command: string, args: string[]) {
   await page.getByRole('button', { name: /Nouvelle action rapide CLI|New CLI quick action/ }).first().click();
   const form = page.locator('section.qe-form');
   await expect(form).toBeVisible();
+  // On a phone the creation menu leaves the list over the form.
+  const close = page.locator('.collection-shell-sidebar .collection-shell-collapse-button').first();
+  if (page.viewportSize()?.width === 400 && await close.isVisible()) await close.click();
   await form.locator('label.qe-form-wide input').first().fill(`r12 ${command}`);
   await form.locator('label', { hasText: /Binaire|Binary/ }).locator('input').fill(command);
   await form.locator('textarea.qe-args').fill(args.join('\n'));
@@ -168,7 +171,7 @@ async function editorRefusal(page: Page, workflowId: string, tab: RegExp, change
 }
 
 const EDITOR_CHANGES: Record<EditorCase, [RegExp, (page: Page) => Promise<void>]> = {
-  'allowlist-nice': [/Config/, async page => {
+  'allowlist-nice': [/Réglages|Config/, async page => {
     await page.getByLabel(/Binaires autorisés pour Exec|Exec allowlist/).fill('date, nice');
   }],
   'exec-timeout': [/Steps|Étapes/, async page => {

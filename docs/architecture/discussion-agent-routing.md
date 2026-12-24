@@ -126,7 +126,7 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/discussions.rs:1665-1685#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1231-1405#recover_after_restart]
 [src: file: backend/src/db/discussions.rs:4035-4037#DispatchInProgress]
-[src: file: backend/src/api/discussions/messaging.rs:1347-1355#DispatchInProgress]
+[src: file: backend/src/api/discussions/messaging.rs:1381-1389#DispatchInProgress]
 [src: file: backend/src/db/discussions.rs:4287-4542#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:332-377#federate_message_revision]

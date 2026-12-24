@@ -118,13 +118,16 @@ async fn a_shadow_on_custom_with_the_litellm_connection_is_refused_naming_litell
         )
         .await,
     );
-    assert!(error.contains("`review`"), "names the step: {error}");
     assert!(
-        error.contains("shadow `argon`"),
+        error.contains("Étape « review »"),
+        "names the step: {error}"
+    );
+    assert!(
+        error.contains("ombre « argon »"),
         "names the shadow: {error}"
     );
     assert!(
-        error.contains("use agent LiteLlm for connection external-api-litellm"),
+        error.contains("Choisissez l’agent LiteLlm pour la connexion external-api-litellm"),
         "{error}"
     );
 }
@@ -142,9 +145,9 @@ async fn every_pair_is_checked_on_create_and_a_matching_one_saves() {
         )
         .await,
     );
-    assert!(error.contains("Step `ask`:"), "{error}");
+    assert!(error.contains("Étape « ask » :"), "{error}");
     assert!(
-        error.contains("use agent Nvidia for connection external-api-nvidia"),
+        error.contains("Choisissez l’agent Nvidia pour la connexion external-api-nvidia"),
         "{error}"
     );
     // The merge's agent.
@@ -156,9 +159,9 @@ async fn every_pair_is_checked_on_create_and_a_matching_one_saves() {
         )
         .await,
     );
-    assert!(error.contains("Step `review`, merge:"), "{error}");
+    assert!(error.contains("Étape « review », fusion :"), "{error}");
     assert!(
-        error.contains("use agent Nvidia for connection external-api-nvidia"),
+        error.contains("Choisissez l’agent Nvidia pour la connexion external-api-nvidia"),
         "{error}"
     );
     // A rollback step, a Custom connection named for a legacy agent.
@@ -170,9 +173,9 @@ async fn every_pair_is_checked_on_create_and_a_matching_one_saves() {
         )
         .await,
     );
-    assert!(error.contains("Step `undo`:"), "{error}");
+    assert!(error.contains("Étape « undo » :"), "{error}");
     assert!(
-        error.contains("use agent Custom for connection conn-or"),
+        error.contains("Choisissez l’agent Custom pour la connexion conn-or"),
         "{error}"
     );
     // A connection that does not exist.
@@ -185,7 +188,7 @@ async fn every_pair_is_checked_on_create_and_a_matching_one_saves() {
         .await,
     );
     assert!(
-        error.contains("connection conn-gone does not exist"),
+        error.contains("connexion conn-gone n’existe pas"),
         "{error}"
     );
 
@@ -231,15 +234,15 @@ async fn an_update_refuses_the_same_pairs_and_saves_a_matching_one() {
         update(serde_json::json!({"steps": [shadowed(on("Custom", LEGACY_LITELLM_ID))]})).await,
     );
     assert!(
-        error.contains("use agent LiteLlm for connection external-api-litellm"),
+        error.contains("Choisissez l’agent LiteLlm pour la connexion external-api-litellm"),
         "{error}"
     );
     let error = refusal(
         update(serde_json::json!({"on_failure": [agent_step("undo", "Custom", Some(LEGACY_NVIDIA_ID))]})).await,
     );
-    assert!(error.contains("Step `undo`:"), "{error}");
+    assert!(error.contains("Étape « undo » :"), "{error}");
     assert!(
-        error.contains("use agent Nvidia for connection external-api-nvidia"),
+        error.contains("Choisissez l’agent Nvidia pour la connexion external-api-nvidia"),
         "{error}"
     );
     let ok =
@@ -279,7 +282,7 @@ async fn the_readiness_of_a_workflow_saved_before_names_the_mismatch() {
     assert!(
         shadow
             .message
-            .contains("use agent LiteLlm for connection external-api-litellm"),
+            .contains("Choisissez l’agent LiteLlm pour la connexion external-api-litellm"),
         "{shadow:?}"
     );
     assert!(
@@ -295,7 +298,7 @@ async fn the_readiness_of_a_workflow_saved_before_names_the_mismatch() {
     assert!(
         rollback
             .message
-            .contains("use agent Nvidia for connection external-api-nvidia"),
+            .contains("Choisissez l’agent Nvidia pour la connexion external-api-nvidia"),
         "{rollback:?}"
     );
     assert!(!rollback.human_only, "{rollback:?}");

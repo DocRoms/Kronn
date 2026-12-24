@@ -673,9 +673,7 @@ pub fn stale_phases(step: &WorkflowStep) -> Vec<StalePhase> {
                 phase: "source",
                 source_alias: Some(source.alias.clone()),
                 refusal: format!(
-                    "Step `{}`: inline source `{}` refused — {refusal}. Nothing was started: edit \
-                     the source to run the program directly (its timeout field replaces \
-                     `timeout`).",
+                    "Étape « {} » : source intégrée `{}` refusée. {refusal}. Rien n’a été lancé. Appelez directement le programme et indiquez le délai dans le champ prévu pour remplacer `timeout`.",
                     step.name, source.alias
                 ),
             });

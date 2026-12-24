@@ -117,16 +117,12 @@ fn unreachable_signals(wf: &Workflow) -> Vec<WorkflowWarning> {
                 vec![step.name.clone()],
                 WorkflowWarningKind::UnreachableSignal,
                 format!(
-                    "Step `{}` branches on {}, which a {} step never emits: the rule never \
-                     fires. It emits {emitted}.",
+                    "Étape « {} » : la règle attend {}, mais une étape {} ne produit que les signaux {emitted}. Elle ne se déclenchera jamais.",
                     step.name,
                     dead.join(", "),
-                    step.step_type.name()
+                    step.step_type.interface_term()
                 ),
-                "Branch on a signal the step emits: `on_result.contains` matches only a \
-                 trailing `[SIGNAL: <value>]` line. A `[SIGNAL: …]` an Exec script prints stays \
-                 inside the step's JSON envelope: exit with a dedicated code instead and branch \
-                 on `exit_<code>`.",
+                "Choisissez un signal émis par l’étape. `on_result.contains` lit uniquement la ligne finale `[SIGNAL: <value>]`. Un signal imprimé par un script Exec reste dans le JSON. Utilisez un code de sortie dédié et testez `exit_<code>`.",
             ))
         })
         .collect()
@@ -255,7 +251,7 @@ fn plugin_bypasses(
                 let host = captured.get(1).map_or("", |m| m.as_str());
                 if let Some(api) = apis.iter().find(|api| api.serves(host)) {
                     if !reached.iter().any(|(name, _)| *name == api.name) {
-                        reached.push((&api.name, "an HTTP call"));
+                        reached.push((&api.name, "un appel HTTP"));
                     }
                 }
             }
@@ -266,15 +262,10 @@ fn plugin_bypasses(
                 vec![step.name.clone()],
                 WorkflowWarningKind::ExecBypassesPlugin,
                 format!(
-                    "Step `{}` reaches {plugin} with {how} in an Exec, but {plugin} has a \
-                     configured API plugin: the plugin's credentials, the API call log and \
-                     the inferred no-change classification are bypassed.",
+                    "Étape « {} » : la commande Exec accède à {plugin} avec {how} sans utiliser le plugin API configuré. Elle ignore ses identifiants, le journal des appels et la détection des appels sans modification.",
                     step.name
                 ),
-                "Use ApiCall, BatchApiCall or CollectApiData (a saved Quick API first: qa_list, \
-                 plugin and config ids from mcp_list). If a need has no native answer (a \
-                 paginated GraphQL query), tell the user and keep one targeted Exec for it. \
-                 Read `authoring_doctrine` in workflow_step_schema.",
+                "Utilisez une étape API, API en lot ou Collecter des données. Recherchez une Quick API avec qa_list et les identifiants du plugin avec mcp_list. Si aucun outil ne convient, prévenez l’utilisateur et conservez une seule étape Exec ciblée. Consultez `authoring_doctrine` dans workflow_step_schema.",
             ));
         }
     }

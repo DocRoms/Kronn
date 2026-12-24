@@ -556,7 +556,11 @@ describe('StepShadowCompare (KT-1459)', () => {
     renderCompare();
     const card = await screen.findByTestId('wf-shadow-exec-review-slow');
     expect(card).toHaveAttribute('data-status', 'timed_out');
-    expect(card.textContent).toContain('time budget');
+    expect(within(card).getByText('durée maximale atteinte')).toBeVisible();
+    const diagnostic = within(card).getByText(/time budget/);
+    expect(diagnostic).not.toBeVisible();
+    fireEvent.click(within(card).getByText('Détail technique'));
+    expect(diagnostic).toBeVisible();
     expect(screen.getByTestId('wf-shadow-vs-main-review-slow')).toHaveAttribute('data-verdict', 'none');
   });
 

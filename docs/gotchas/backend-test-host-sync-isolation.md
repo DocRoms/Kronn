@@ -10,8 +10,8 @@ roots. [src: file: backend/src/api/mcps.rs:2537-2544#sync_pids]
 [src: file: backend/src/api/mcps.rs:3819-3830#secrets_changed]
 [src: file: backend/src/api/mcps.rs:4078-4085#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
-[src: file: backend/src/core/mcp_scanner.rs:3199-3202#registry]
-[src: file: backend/src/core/mcp_scanner.rs:4533-4543#sync_all_projects]
+[src: file: backend/src/core/mcp_scanner.rs:3238-3241#registry]
+[src: file: backend/src/core/mcp_scanner.rs:4572-4582#sync_all_projects]
 
 `backend/tests/api_tests.rs` is a module of the single integration binary
 (`backend/tests/it.rs`), and nextest runs each of its tests in its own process. Its ordinary
@@ -62,10 +62,10 @@ and restore their prior host override. The receipt regression retains its
 Written, Unchanged, and ReadOnly assertions with RAII restoration of every
 override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:49-61]
 [src: file: backend/src/core/mcp_scanner_test.rs:64-113#HOST_ENV]
-[src: file: backend/src/core/mcp_scanner_test.rs:3520-3599#unavailable_command_is_skipped_by_codex_and_copilot_writers]
-[src: file: backend/src/core/mcp_scanner_test.rs:3736-3769#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
-[src: file: backend/src/core/mcp_scanner.rs:6608-6655#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
-[src: file: backend/src/core/mcp_scanner.rs:6657-6739#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
+[src: file: backend/src/core/mcp_scanner_test.rs:3583-3662#unavailable_command_is_skipped_by_codex_and_copilot_writers]
+[src: file: backend/src/core/mcp_scanner_test.rs:3799-3832#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
+[src: file: backend/src/core/mcp_scanner.rs:6647-6694#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
+[src: file: backend/src/core/mcp_scanner.rs:6696-6778#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
 
 Host-discovery and agent-auth unit tests that change `KRONN_HOST_HOME` are
 serial and restore the saved value; they exercise discovery/auth reads rather

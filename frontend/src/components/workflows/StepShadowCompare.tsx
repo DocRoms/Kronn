@@ -90,7 +90,12 @@ function ExecutionHeader({ step, execution, main, differing, label, names, t, te
         <span>{t('wf.shadow.compare.duration')} <b>{execution.duration_ms != null ? formatDurationCompact(execution.duration_ms) : '—'}</b>
           {!isMain && <span className="text-muted">{percent(main.duration_ms, execution.duration_ms)}</span>}</span>
       </p>
-      {execution.stopped && <p className="wf-shadow-cmp-note" role="note">{execution.stopped}</p>}
+      {execution.stopped && (
+        <details className="wf-shadow-cmp-note">
+          <summary>{t('wf.warnings.detail')}</summary>
+          <p>{execution.stopped}</p>
+        </details>
+      )}
       {artifact && <p className="wf-shadow-exec-artifact">{artifact}</p>}
     </li>
   );

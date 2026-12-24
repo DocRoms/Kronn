@@ -166,7 +166,7 @@ or parent-milestone section: a bounded edit has neither.
 `[src: file: backend/src/api/agent_workspace_structure.rs:241-259#validate_delimiters]`
 `[src: file: backend/src/api/agent_workspace_structure.rs:277-319#validate_range_indentation]`
 `[src: file: backend/src/api/agent_workspace_tools.rs:100-120#validate_proposed_source]`
-`[src: file: backend/src/api/agent_workspace_tools.rs:2380-2397#validate_range_indentation]`
+`[src: file: backend/src/api/agent_workspace_tools.rs:2314-2331#validate_range_indentation]`
 `[src: file: backend/src/agents/runner.rs:1401-1415#structural_refusal]`
 `[src: file: backend/src/agents/runner.rs:1417-1434#worker_repair_iteration_limit]`
 `[src: file: backend/src/api/orchestration.rs:15605-15616#worker_scope]`
@@ -303,7 +303,7 @@ call. Its command-builder branch is a non-inference `echo` sentinel,
 like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3942-3947#is_http_chat_agent]
-[src: file: backend/src/agents/runner.rs:11471-11508#start_ollama_http_with_idle]
+[src: file: backend/src/agents/runner.rs:11476-11513#start_ollama_http_with_idle]
 [src: file: backend/src/agents/runner.rs:16190-16203#agent_command_with_task_worker_policy]
 [src: file: backend/src/agents/runner.rs:16529-16534#Ollama]
 
@@ -342,7 +342,7 @@ launch (`crud.rs` stamps `discussions.model` from the QP).
 
 ## "Stable output", NOT bit-exact determinism
 
-`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9764-9824#build_ollama_chat_body] sends
+`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9769-9829#build_ollama_chat_body] sends
 `temperature:0, top_k:1, seed:42` as INTERNAL constants (no per-step knob).
 On Apple Metal the float reduction order isn't guaranteed, so two logits within
 epsilon can flip the argmax (more so under Q4 quant) → output is *greedy-stable*,
@@ -494,8 +494,8 @@ gets depends on who runs the model, not only on the machine:
 
 | Rule | Window | Where |
 |---|---|---|
-| Memory band for 64 GiB, weights and cache cost not known | 65,536 | `ram_derived_ceiling` [src: file: backend/src/agents/runner.rs:8008-8033#ram_derived_ceiling] |
-| Trained window (262,144 in the test fixtures), held to the band | 65,536, origin `machine_ceiling` | `resolve_ctx_cap_within` [src: file: backend/src/agents/runner.rs:8147-8187#resolve_ctx_cap_within] |
+| Memory band for 64 GiB, weights and cache cost not known | 65,536 | `ram_derived_ceiling` [src: file: backend/src/agents/runner.rs:8013-8038#ram_derived_ceiling] |
+| Trained window (262,144 in the test fixtures), held to the band | 65,536, origin `machine_ceiling` | `resolve_ctx_cap_within` [src: file: backend/src/agents/runner.rs:8152-8192#resolve_ctx_cap_within] |
 | Same window, weights and attention shape known (KT-943) | 262,144, the whole window, origin `model_window` | `ceiling_for_model` [src: file: backend/src/agents/ollama_memory.rs:274-319#ceiling_for_model] |
 | Discussion principal (`ToolRunMode::General`) | the ceiling above — 262,144 once the model's shape is known, else 65,536 — requested up front because tools are declared | `worker_effective_ctx_cap` [src: file: backend/src/agents/runner.rs:237-247#worker_effective_ctx_cap] |
 | Task worker (`ToolRunMode::Worker`) on native MLX | 32,768 | `MLX_WORKER_EFFECTIVE_CTX_CAP` [src: file: backend/src/agents/runner.rs:107-114#MLX_WORKER_EFFECTIVE_CTX_CAP] |
@@ -513,7 +513,7 @@ the model has been loaded at two different windows, the cache cost measured on
 the server replaces the computed one in the formula of KT-943 (and, off Apple
 Silicon, the 70 %-of-memory rule: what is left of 70 % of memory after the
 weights, over that cost)
-[src: file: backend/src/agents/runner.rs:8324-8344#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:8346-8362#RAM_SHARE_FOR_MODEL].
+[src: file: backend/src/agents/runner.rs:8329-8349#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:8351-8367#RAM_SHARE_FOR_MODEL].
 
 So the 32K ceiling is a worker's and not a discussion's, and a discussion on this
 Mac is at the ceiling resolved above — the model's whole 262,144 when its
@@ -858,7 +858,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack
    prompt-prefix reuse (ollama/ollama#17829), which is not what a suggestion
    should steer a user to.
-   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8636-8640#mlx_prefix_cache_reused]
+   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8641-8645#mlx_prefix_cache_reused]
 
 When it is, the `-mlx` builds are listed first with an "Optimized for Mac" mark,
 then the portable list. Everywhere else the list is exactly the portable one.
@@ -920,7 +920,7 @@ without `completion`. [src: url: https://docs.ollama.com/capabilities/decision]
   (`decision_connection_unavailable`: gone, not OpenRouter, or its
   `decision_model` changed); the run refuses it the same way. The model is never
   swapped for the configured one.
-  [src: file: backend/src/workflows/readiness.rs:587#decision_connection_unavailable]
+  [src: file: backend/src/workflows/readiness.rs:581#decision_connection_unavailable]
 - **A connection's `decision_model` is wired for OpenRouter only (KT-1697).** The
   owner decided (2026-11-11) to wire connection decision models, not remove them,
   over a contract read from the provider, never assumed. OpenRouter serves its

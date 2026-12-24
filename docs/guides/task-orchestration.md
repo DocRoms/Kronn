@@ -422,7 +422,7 @@ A doc or a cited file with unstaged changes defers the re-anchoring
 (`doc_citations.reanchor_deferred`) rather than sweeping work in progress; the
 next commit re-anchors. A commit that finishes a merge keeps the merge's own
 settlement above.
-[src: file: backend/src/api/agent_workspace_tools.rs:1223-1250#git_commit_payload_reanchoring_docs]
+[src: file: backend/src/api/agent_workspace_tools.rs:1157-1184#git_commit_payload_reanchoring_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:684-696#reanchor_branch_leaving_unplaced]
 
 ### Who a bridge token can be

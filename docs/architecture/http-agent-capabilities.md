@@ -59,7 +59,7 @@ the countdown and the user can stop the run during the wait. An HTTP 402
 qualifies only for `in_flight_budget_exhausted`. Permanent quota failures
 and context overflow stop immediately.
 [src: file: backend/src/agents/runner.rs:11075-11121#is_transient_provider_failure]
-[src: file: backend/src/agents/runner.rs:11457-11461#retry_fits]
+[src: file: backend/src/agents/runner.rs:11462-11466#retry_fits]
 
 ## When a discussion cannot finish
 
@@ -85,7 +85,7 @@ MCP bridge. HTTP agents have none of that: they are a request/response loop, and
 capability they appear to have is a **tool Kronn executes server-side on their behalf**.
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
-any MCP environment is built [src: file: backend/src/agents/runner.rs:11471-11508#start_ollama_http_with_idle], and
+any MCP environment is built [src: file: backend/src/agents/runner.rs:11476-11513#start_ollama_http_with_idle], and
 `--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:16026-16043#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
@@ -96,7 +96,7 @@ that may be hosted by a third party.
 
 ## What they have
 
-The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_workspace_tools.rs:1800-1815#TOOL_NAMES]:
+The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_workspace_tools.rs:1734-1749#TOOL_NAMES]:
 
 | Tool | Purpose |
 |---|---|
@@ -209,7 +209,7 @@ A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
 [src: file: backend/src/api/orchestration.rs:24955-24985#target_aware_task_worker_catalogue_for_discussion]
 [src: file: backend/src/core/agent_fallback.rs:340-343#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:29254-29255#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:29260-29261#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -243,7 +243,7 @@ implementation detail:
   project's main checkout from an isolated discussion's additional roots
   [src: file: backend/src/agents/room_reach.rs:790-856#http_room_access].
 - **Network**: `web_fetch` refuses private and loopback addresses before any request
-  [src: file: backend/src/api/agent_workspace_tools.rs:571-599#check_fetch_url], times out at 20s
+  [src: file: backend/src/api/agent_workspace_tools.rs:505-533#check_fetch_url], times out at 20s
   [src: file: backend/src/api/agent_workspace_tools.rs:46-48#FETCH_TIMEOUT_SECS], and caps the body at 256 KB
   [src: file: backend/src/api/agent_workspace_tools.rs:42-44#MAX_BYTES].
 - **Truncation is always announced.** A bounded read that returns part of a document sets a
@@ -366,7 +366,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:13272-13387#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:13277-13392#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs:117-205#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -390,7 +390,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:11994#apply_http]
+[src: file: backend/src/agents/runner.rs:11999#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -404,7 +404,7 @@ overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:437-490#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
 [src: file: backend/src/workflows/steps.rs:2071-2075#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:15420-15424#validate]
+[src: file: backend/src/agents/runner.rs:15425-15429#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -655,7 +655,7 @@ undergo the existing clamping. This protects a protocol contract;
 it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
-[src: file: backend/src/agents/runner.rs:9400-9417#workflow_step_schema]
+[src: file: backend/src/agents/runner.rs:9405-9422#workflow_step_schema]
 [src: file: backend/src/agents/runner_test_tests_up.rs:2900-2967#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities

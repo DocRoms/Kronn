@@ -250,9 +250,9 @@ fn warning(
         name(edge.to)
     );
     let reason = if edge.from == producer {
-        "returns only error text"
+        "renvoie uniquement un texte d’erreur"
     } else {
-        "is skipped"
+        "est ignorée"
     };
     WorkflowWarning {
         workflow_id: wf.id.clone(),
@@ -260,12 +260,12 @@ fn warning(
         steps: vec![name(producer).clone(), name(reader).clone()],
         kind: WorkflowWarningKind::MissingStepData,
         message: format!(
-            "Step {} reads {path}. On the route {route}, {} {reason}.",
+            "Étape « {} » : lecture de {path}. Sur le parcours {route}, l’étape « {} » {reason}.",
             name(reader),
             name(producer)
         ),
         action:
-            r#"Add ?? "null" to the variable, after any | sh filter, or route around the reader."#
+            r#"Ajoutez ?? "null" après le filtre | sh éventuel ou évitez l’étape de lecture sur ce parcours."#
                 .into(),
     }
 }

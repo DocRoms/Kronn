@@ -67,7 +67,7 @@ pub fn secret_mapping_error(
     for (name, template) in mappings {
         if name.trim().is_empty() {
             return Some(format!(
-                "Step « {} » : a `sub_workflow_variables` entry has an empty variable name.",
+                "Étape « {} » : un nom de variable est vide dans `sub_workflow_variables`.",
                 step.name
             ));
         }
@@ -76,7 +76,7 @@ pub fn secret_mapping_error(
             Err(error) => {
                 let step_name = &step.name;
                 return Some(format!(
-                    "Step « {step_name} » : `sub_workflow_variables.{name}` is not a valid template: {error}"
+                    "Étape « {step_name} » : gabarit invalide dans `sub_workflow_variables.{name}`. {error}"
                 ));
             }
         };
@@ -88,7 +88,7 @@ pub fn secret_mapping_error(
             });
             if secret {
                 return Some(format!(
-                    "Step « {} » : `sub_workflow_variables.{name}` reads `{path}`, a variable resolved from the project environment or the Kronn context. Secrets are not forwarded; declare the variable on the child workflow with its own source.",
+                    "Étape « {} » : `sub_workflow_variables.{name}` lit `{path}` dans l’environnement du projet ou le contexte de Kronn. Les secrets ne sont pas transmis. Déclarez cette variable dans le sous-workflow avec sa propre source.",
                     step.name
                 ));
             }
@@ -116,8 +116,7 @@ pub fn is_foreach(step: &WorkflowStep) -> bool {
 /// readiness check gives the same reason before a run.
 pub fn foreach_pinned_refusal(child_name: &str) -> String {
     format!(
-        "Sub-workflow « {child_name} » is pinned to another project: a foreach child shares \
-         the parent's worktree, so it must run in the parent's project."
+        "Le sous-workflow « {child_name} » est rattaché à un autre projet. Dans une boucle, il partage le worktree du parent et doit utiliser le même projet."
     )
 }
 
@@ -135,7 +134,7 @@ pub fn undeclared_mapping_error(step: &WorkflowStep, child: &Workflow) -> Option
         })
         .map(|name| {
             format!(
-                "Step « {} » : workflow « {} » declares no launch variable `{name}`.",
+                "Étape « {} » : le workflow « {} » ne déclare aucune variable de lancement `{name}`.",
                 step.name, child.name
             )
         })
@@ -153,7 +152,7 @@ pub fn render_child_variables(
                 .map(|value| (name.clone(), value))
                 .map_err(|error| {
                     format!(
-                        "Step « {} » : `sub_workflow_variables.{name}` could not be rendered: {error}",
+                        "Étape « {} » : impossible de calculer `sub_workflow_variables.{name}`. {error}",
                         step.name
                     )
                 })
@@ -834,7 +833,10 @@ pub fn reachable_effect(
             .map(String::from)
     };
     let Some(first) = target(step) else {
-        return Ok(Some(format!("step `{}` names no sub-workflow", step.name)));
+        return Ok(Some(format!(
+            "aucun sous-workflow choisi pour l’étape « {} »",
+            step.name
+        )));
     };
     if !crate::db::workflow_run_pins::has_pin(conn, run_id)? {
         return Ok(Some("the run has no pinned definitions".into()));
@@ -2755,7 +2757,7 @@ mod tests {
             undeclared
                 .result
                 .output
-                .contains("declares no launch variable `ticket_key`"),
+                .contains("ne déclare aucune variable de lancement `ticket_key`"),
             "{}",
             undeclared.result.output
         );
@@ -2769,7 +2771,10 @@ mod tests {
         )
         .await;
         assert!(
-            secret.result.output.contains("Secrets are not forwarded"),
+            secret
+                .result
+                .output
+                .contains("Les secrets ne sont pas transmis"),
             "{}",
             secret.result.output
         );
