@@ -41857,6 +41857,31 @@ async fn the_audit_events_carry_a_worker_stop_as_its_typed_fields() {
         .all(|event| event["worker_stop"].is_null()));
 }
 
+/// `exec_id`'s worker runs as `dispatch`, its agent started long ago.
+async fn run_worker_dispatch(db: &Database, dispatch: &str, child: &str, exec_id: &str) {
+    let (dispatch, child, exec) = (dispatch.to_string(), child.to_string(), exec_id.to_string());
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+             VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
+            rusqlite::params![format!("m-{dispatch}"), child],
+        )?;
+        conn.execute(
+            "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                 trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                 available_at, agent_started_at, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', '2026-11-26T00:00:00Z', \
+                 '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+            rusqlite::params![dispatch, child, format!("m-{dispatch}")],
+        )?;
+        crate::db::orchestration::attach_execution_dispatch(conn, &exec, &dispatch)?;
+        crate::db::discussions::set_awaiting_agent(conn, &child, true)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
 /// KT-2118 — the watchdog requeues a dispatch only once proven dead: not while
 /// a completion observer settles it, nor while its processes may still run.
 #[tokio::test]
@@ -41868,29 +41893,7 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
     let dispatch = ghost_dispatch("watchdog");
     let instance = crate::core::dispatch_reaper::instance_id();
     ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
-    {
-        let (dispatch, child, exec) = (dispatch.clone(), child.clone(), exec_id.clone());
-        db.with_conn(move |conn| {
-            conn.execute(
-                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
-                 VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
-                rusqlite::params![format!("m-{dispatch}"), child],
-            )?;
-            conn.execute(
-                "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
-                     trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
-                     available_at, agent_started_at, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', '2026-11-26T00:00:00Z', \
-                     '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
-                rusqlite::params![dispatch, child, format!("m-{dispatch}")],
-            )?;
-            crate::db::orchestration::attach_execution_dispatch(conn, &exec, &dispatch)?;
-            crate::db::discussions::set_awaiting_agent(conn, &child, true)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    }
+    run_worker_dispatch(&db, &dispatch, &child, &exec_id).await;
     let state = AppState::new_defaults(
         Arc::new(RwLock::new(crate::core::config::default_config())),
         db.clone(),
@@ -48109,3 +48112,97 @@ async fn put_orchestration_test_access(
     assert_eq!(status, axum::http::StatusCode::OK, "{:?}", reply.error);
     assert_eq!(reply.data.unwrap().effective.level, level);
 }
+
+/// KT-2236 — after a sleep longer than the activity delay no worker at work is
+/// interrupted; one that died in it starts again once, and its room is told once.
+#[tokio::test]
+async fn a_host_sleep_interrupts_no_worker_and_revives_a_dead_one_once() {
+    let _lookup = crate::api::orchestration::simulated_worker_lookup::enable();
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (_task, parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("sleep");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
+    run_worker_dispatch(&db, &dispatch, &child, &exec_id).await;
+    let slept = std::time::Duration::from_secs(3 * 3600);
+    // Its last sign came 10 min before the sleep: 10 of its 20 min were left.
+    let exec = exec_id.clone();
+    db.with_conn(move |conn| {
+        let last = chrono::Utc::now() - chrono::Duration::hours(3) - chrono::Duration::minutes(10);
+        conn.execute(
+            "UPDATE task_execution_recovery SET last_activity_at = ?2, activity_deadline_at = ?3 \
+             WHERE task_execution_id = ?1",
+            rusqlite::params![
+                exec,
+                last.to_rfc3339(),
+                (last + chrono::Duration::minutes(20)).to_rfc3339()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let silent = |after: i64| {
+        let (db, exec) = (db.clone(), exec_id.clone());
+        async move {
+            db.with_conn(move |conn| {
+                Ok(crate::db::orchestration::expired_execution_timeouts(
+                    conn,
+                    chrono::Utc::now() + chrono::Duration::minutes(after),
+                )?
+                .iter()
+                .any(|(id, kind)| {
+                    *id == exec && *kind == crate::models::ExecutionTimeoutKind::Activity
+                }))
+            })
+            .await
+            .unwrap()
+        }
+    };
+    assert!(silent(0).await, "the wall clock alone interrupts it");
+    settle_host_sleep(&state, slept).await;
+    assert!(
+        !silent(9).await,
+        "the 10 min left before the sleep still are"
+    );
+    assert!(silent(11).await, "a worker silent after the wake still is");
+
+    // Nothing of it runs any more: started again, once.
+    let mut passes = std::collections::HashMap::new();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+    assert_eq!(
+        dispatch_of(&db, dispatch.clone()).await.status,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    assert!(!state.host_wake.may_revive(&dispatch), "one start per wake");
+    let notices = || {
+        let (db, room) = (db.clone(), parent.clone());
+        async move {
+            db.with_conn(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM messages \
+                     WHERE discussion_id = ?1 AND id LIKE 'orch-host-wake:%'",
+                    [room],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    tell_host_wake(&state).await;
+    assert_eq!(notices().await, 0, "told once the wake has settled");
+    tokio::time::pause();
+    tokio::time::advance(crate::core::host_sleep::WAKE_WINDOW).await;
+    tokio::time::resume();
+    tell_host_wake(&state).await;
+    tell_host_wake(&state).await;
+    assert_eq!(notices().await, 1);
+}
+
