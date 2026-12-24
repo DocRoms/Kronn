@@ -83,6 +83,12 @@ fn every_surface_lists_the_step_types_of_the_code() {
         names.len(),
         step_types_inline()
     )));
+    let field = guide
+        .lines()
+        .find(|line| line.starts_with("| `step_type` |"))
+        .expect("step_type row in the field table");
+    assert!(field.contains(&step_types_inline()), "{field}");
+    assert_eq!(GUIDE_SOURCE.matches(STEP_TYPES_MARKER).count(), 2);
     for name in &names {
         assert!(
             guide

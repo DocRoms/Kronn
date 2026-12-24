@@ -11392,6 +11392,9 @@ TOOL_MANUALS["task_create"] = (
     "human, opens it in write."
 )
 TOOL_MANUALS["task_update"] = (
+    "Below Full access, agents can only read a task without a project. "
+    "Each supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list. "
+    "Omit lists you want to keep. "
     "To change one tag, use `add_tags` and `remove_tags`: they leave every other tag as "
     "it is, so two writers never erase each other's. "
     "`tags` replaces the task's tags, with one exception: a tag of a task board the "
