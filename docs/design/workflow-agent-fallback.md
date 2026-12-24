@@ -280,7 +280,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 
 `DiscussionMessage` already persists the actual `agent_type`, `model_tier`, and
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
-Run Detail renders them. [src: file: backend/src/models/discussions.rs:360-408#DiscussionMessage]
+Run Detail renders them. [src: file: backend/src/models/discussions.rs:367-415#DiscussionMessage]
 [src: file: backend/src/models/workflows.rs:2790-2803#step_agent]
 [src: file: frontend/src/components/workflows/RunDetail.tsx:1335-1342#StepModelBadge]
 

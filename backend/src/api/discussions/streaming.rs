@@ -6910,7 +6910,9 @@ pub(super) async fn make_agent_stream_inner(
                         tier_label.as_deref().unwrap_or("default"),
                         tokens_used,
                         !full_response.trim().is_empty(),
-                        dispatch_job_id.as_deref(),
+                        dispatch_job_id
+                            .as_deref()
+                            .filter(|_| dispatch_group_id.is_none()),
                     )
                 });
                 if interrupted_answer.is_none() && full_response.trim().is_empty() {
@@ -11703,12 +11705,34 @@ mod http_run_progress_tests {
                 }).mount(&server).await;
             let state = discussion_at_proxy(server.uri()).await;
             let db = state.db.clone();
+            db.with_conn(|conn| {
+                use crate::db::agent_dispatch::{claim, enqueue, NewAgentDispatchJob};
+                enqueue(
+                    conn,
+                    NewAgentDispatchJob {
+                        id: "job",
+                        discussion_id: "http-disc",
+                        trigger_message_id: "u1",
+                        trigger_sort_order: 1,
+                        dedupe_key: "message:u1",
+                        agent_override: None,
+                        chain_prompt_ids: &[],
+                        batch_item: None,
+                        group_id: None,
+                        group_concurrency_limit: None,
+                    },
+                )?;
+                assert!(claim(conn, "job")?.is_some());
+                Ok(())
+            })
+            .await
+            .unwrap();
             let response = super::make_agent_stream_inner(
                 state,
                 "http-disc".into(),
                 None,
                 None,
-                None,
+                Some("job".into()),
                 None,
                 None,
             )
@@ -11763,6 +11787,25 @@ mod http_run_progress_tests {
             assert_eq!(card["detail"], "Gateway Timeout at the upstream model");
             assert_eq!(card["tokens_used"], 30);
             assert_eq!(card["attempts"], 3);
+            assert_eq!(card["retry_dispatch_id"], "job");
+            db.with_conn(|conn| {
+                use crate::db::agent_dispatch::{enqueue_retry, mark_error_retried, mark_failed};
+                assert!(mark_failed(conn, "job", "HTTP 504")?);
+                let (retry, duplicate) = enqueue_retry(conn, "http-disc", "job", "manual", "new-job")?;
+                assert!(!duplicate);
+                let (same, duplicate) = enqueue_retry(conn, "http-disc", "job", "manual", "unused")?;
+                assert!(duplicate);
+                assert_eq!(same.id, retry.id);
+                assert_eq!(retry.trigger_message_id, "u1");
+                assert_eq!(retry.agent_override, Some(crate::models::AgentType::LiteLlm));
+                mark_error_retried(conn, "job")?;
+                let linked: String = conn.query_row(
+                    "SELECT content FROM messages WHERE agent_dispatch_job_id='job' AND role='System'",
+                    [], |row| row.get(0),
+                )?;
+                assert!(linked.contains(r#""retried":true"#));
+                Ok(())
+            }).await.unwrap();
             assert_eq!(card["tool_rounds"], 2);
             assert_eq!(rows.iter().map(|(_, _, tokens)| tokens).sum::<i64>(), 30);
             assert_eq!(

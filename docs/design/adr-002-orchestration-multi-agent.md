@@ -444,7 +444,7 @@ All three are versioned (`"version": "1"`) and validated with the existing `Type
 `AgentDecision.gate_status` `[src: file: backend/src/models/agent_decisions.rs:53-77]`.
 
 **Brief v1** (backend → worker, immutable per attempt, frozen into the sub-discussion's
-`pin_first_message` `[src: file: backend/src/models/discussions.rs:287-289#pin_first_message]`):
+`pin_first_message` `[src: file: backend/src/models/discussions.rs:290-292#pin_first_message]`):
 ```json
 { "version":"1", "task_ref":"KT-142", "objective":"<task description>",
   "definition_of_done":[{"dod_id":"…","sentence":"…"}],

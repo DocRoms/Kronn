@@ -53,6 +53,7 @@ import { Message } from './Message';
 import type { MessageActionSet } from './messageKinds';
 import { CodeBlock } from './CodeBlock';
 import { languageOfClass } from '../lib/diff-syntax';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 import { CopyButton } from './ui/CopyButton';
 import { AGENT_LABELS, AGENT_MENTIONS, MODEL_TIER_ICONS, USER_MENTION_TRIGGER, agentColor, agentTextColor } from '../lib/constants';
 import { AgentIdentity } from './ui/AgentIdentity';
@@ -505,6 +506,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     : isPublishCard
       ? localizePublishHeading(visibleContent, t)
       : visibleContent;
+  const [confirmRetryId, setConfirmRetryId] = useState<string | null>(null);
   const retryDispatchId = modelError?.retry_dispatch_id ?? null;
   const errorAgentType = msg.agent_type ?? defaultAgent;
   const agentType = msg.agent_type ?? defaultAgent;
@@ -1416,15 +1418,36 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
         {modelError && msg.agent_type && (
           <div className="disc-auth-error-cta">
             {retryDispatchId && !modelError.retried && onRetryAgentDispatch && (
-              <button
-                className="disc-scan-btn"
-                data-testid="retry-agent-dispatch"
-                style={{ fontSize: 11, padding: '5px 12px' }}
-                onClick={() => onRetryAgentDispatch(retryDispatchId, errorAgentType)}
-              >
-                <RotateCcw size={11} />
-                {t('disc.retryAgent', AGENT_LABELS[msg.agent_type] ?? msg.agent_type)}
-              </button>
+              <>
+                <button
+                  className="disc-scan-btn"
+                  data-testid="retry-agent-dispatch"
+                  style={{ fontSize: 11, padding: '5px 12px' }}
+                  onClick={() => {
+                    if ('tool_rounds' in modelError && Number(modelError.tool_rounds) > 0) {
+                      setConfirmRetryId(retryDispatchId);
+                    } else {
+                      onRetryAgentDispatch(retryDispatchId, errorAgentType);
+                    }
+                  }}
+                >
+                  <RotateCcw size={11} />
+                  {t('disc.retryAgent', AGENT_LABELS[msg.agent_type] ?? msg.agent_type)}
+                </button>
+                {confirmRetryId === retryDispatchId && (
+                  <ConfirmDialog
+                    open
+                    title={t('disc.retryAfterToolsTitle')}
+                    message={t('disc.retryAfterToolsWarning')}
+                    confirmLabel={t('disc.retryAfterToolsConfirm')}
+                    onCancel={() => setConfirmRetryId(null)}
+                    onConfirm={() => {
+                      setConfirmRetryId(null);
+                      onRetryAgentDispatch(retryDispatchId, errorAgentType);
+                    }}
+                  />
+                )}
+              </>
             )}
             {retryDispatchId && modelError.retried && (
               <span className="disc-auth-error-hint">{t('disc.agentRetryQueued')}</span>

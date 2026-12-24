@@ -19,6 +19,8 @@ export interface AgentErrorEvent {
   summary: string;
   detail: string;
   tier: 'economy' | 'default' | 'reasoning';
+  /** A fresh dispatch after a tool round may repeat an external action. */
+  tool_rounds?: number;
   retry_dispatch_id: string | null;
   retried: boolean;
   context?: AgentErrorContext | null;

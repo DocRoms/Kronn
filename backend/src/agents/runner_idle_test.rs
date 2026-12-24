@@ -177,6 +177,10 @@ async fn serve(
 
 /// Request head and body, and the path asked for.
 async fn read_request(read: &mut OwnedReadHalf) -> Option<String> {
+    read_request_body(read).await.map(|(path, _)| path)
+}
+
+async fn read_request_body(read: &mut OwnedReadHalf) -> Option<(String, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 2048];
     let head_end = loop {
@@ -206,7 +210,7 @@ async fn read_request(read: &mut OwnedReadHalf) -> Option<String> {
         }
         buffer.extend_from_slice(&chunk[..read_now]);
     }
-    Some(path)
+    Some((path, buffer[head_end..head_end + length].to_vec()))
 }
 
 /// Resolves when the client closes its end.
@@ -2313,6 +2317,85 @@ async fn http_progress_shows_reasoning_only_chunks_as_activity() {
     assert!(running.child.wait().await.unwrap().success());
     let frame = serde_json::to_string(&progress.snapshot()).unwrap();
     assert!(!frame.contains("secret-plan"), "{frame}");
+}
+
+/// A transport failure *before* any response is different from a
+/// generation that already started and then lost its stream.
+#[tokio::test]
+async fn a_disconnected_post_after_a_tool_resends_only_the_model_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let serving = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for n in 0..3 {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (mut read, mut write) = socket.into_split();
+            let (path, body) = read_request_body(&mut read).await.unwrap();
+            assert_eq!(path, "/v1/chat/completions");
+            requests.push(body);
+            if n == 1 {
+                let stream = read.reunite(write).unwrap();
+                stream.set_zero_linger().unwrap();
+                drop(stream);
+                continue;
+            }
+            let frame = if n == 0 {
+                r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"once","function":{"name":"slow_tool","arguments":"{}"}}]}}]}"#
+            } else {
+                r#"{"choices":[{"index":0,"delta":{"content":"finished"}}]}"#
+            };
+            let content = format!("data: {frame}\n\ndata: [DONE]\n\n");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{content}",content.len());
+            write.write_all(reply.as_bytes()).await.unwrap();
+            write.shutdown().await.unwrap();
+        }
+        requests
+    });
+    let progress = crate::agents::run_progress::RunProgress::new();
+    let gate = Arc::new(Notify::new());
+    gate.notify_one();
+    let mut process = start_ollama_http_with_idle(
+        &AgentType::LiteLlm,
+        "hello",
+        "",
+        "model",
+        None,
+        Some(&base),
+        None,
+        Some(Arc::new(GatedTool { gate })),
+        None,
+        None,
+        true,
+        None,
+        None,
+        None,
+        None,
+        Some(SETTLE),
+        None,
+        None,
+        Some(progress.clone()),
+    )
+    .await
+    .unwrap();
+    let mut answer = String::new();
+    tokio::time::timeout(SETTLE, async {
+        while let Some(chunk) = process.next_line().await {
+            answer.push_str(&chunk);
+        }
+    })
+    .await
+    .expect("a second tool execution would wait for a second permit");
+    assert!(
+        process.child.wait().await.unwrap().success(),
+        "{:?}",
+        process.captured_stderr()
+    );
+    assert_eq!(answer, "finished");
+    let requests = serving.await.unwrap();
+    assert_eq!(requests[1], requests[2]);
+    assert!(String::from_utf8_lossy(&requests[1]).contains("\"role\":\"tool\""));
+    assert_eq!(progress.snapshot().tool_calls, 1);
 }
 
 /// A Kronn tool shows while it runs, by category, with no inactivity bound;

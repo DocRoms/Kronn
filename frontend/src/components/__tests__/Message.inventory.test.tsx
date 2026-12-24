@@ -299,6 +299,24 @@ describe('KT-1902 inventory — system, error, orchestrator and deleted messages
     expect(fns.onRetryAgentDispatch).toHaveBeenCalledWith('dispatch-7', 'LiteLlm');
   });
 
+  it('requires human confirmation to start a new turn after tools ran', () => {
+    const content = '[kronn:agent-error]\n' + JSON.stringify({
+      kind: 'agent_error', status: 504, summary: 'Partial answer', detail: 'Gateway Timeout',
+      tier: 'default', retry_dispatch_id: 'dispatch-12', retried: false, tool_rounds: 2,
+    });
+    const { bubble, fns } = renderMessage(message({ role: 'System', content, agent_type: 'LiteLlm' }));
+    const retry = within(bubble).getByTestId('retry-agent-dispatch');
+    fireEvent.click(retry);
+    expect(screen.getByText('disc.retryAfterToolsWarning')).toBeInTheDocument();
+    expect(fns.onRetryAgentDispatch).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText('disc.retryAfterToolsWarning')).not.toBeInTheDocument();
+    expect(fns.onRetryAgentDispatch).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    fireEvent.click(screen.getByRole('button', { name: 'disc.retryAfterToolsConfirm' }));
+    expect(fns.onRetryAgentDispatch).toHaveBeenCalledExactlyOnceWith('dispatch-12', 'LiteLlm');
+  });
+
   it('a cached summary offers its expand toggle', () => {
     const { bubble, fns } = renderMessage(
       message({ role: 'System', content: 'summary cached (12 messages)', agent_type: null }),
