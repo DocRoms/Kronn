@@ -6988,6 +6988,8 @@ const fr: TranslationDict = {
   'wf.warnings.missing_step_data.fix': 'Ajoutez une valeur de repli comme ?? "null" à la variable ou évitez l’étape qui la lit sur ce parcours.',
   "wf.warnings.shadow_model_unavailable.title": "Le modèle d’un shadow est indisponible",
   "wf.warnings.shadow_model_unavailable.fix": "Choisissez un autre modèle pour ce shadow dans la section « Shadows » de l’étape. D’ici là, chaque run l’ignore.",
+  'wf.warnings.bash_heredoc_substitution.title': 'Bash 3.2 sur macOS peut refuser ce script',
+  'wf.warnings.bash_heredoc_substitution.fix': 'Le bloc heredoc dans $(…) contient un nombre impair d’accents graves. Sortez ce bloc de $(…) ou lancez directement l’interpréteur, par exemple python3 avec -c.',
   'wf.warnings.unreachable_signal.title': 'Une règle attend un signal que son étape n\'émet jamais',
   'wf.warnings.unreachable_signal.fix': 'Branchez-vous sur un signal que l\'étape émet : une règle ne reconnaît qu\'une dernière ligne [SIGNAL: valeur]. Pour une étape Exec, terminez avec un code de sortie dédié et branchez-vous sur exit_<code>.',
   'wf.unsafeSetup': 'setup',

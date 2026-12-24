@@ -6975,6 +6975,8 @@ const es: TranslationDict = {
   'wf.warnings.missing_step_data.fix': 'Añade un valor alternativo como ?? "null" a la variable u omite el paso que la lee en esta ruta.',
   "wf.warnings.shadow_model_unavailable.title": "El modelo de un shadow no está disponible",
   "wf.warnings.shadow_model_unavailable.fix": "Elija otro modelo para este shadow en la sección «Shadows» del paso. Mientras tanto, cada ejecución lo omite.",
+  'wf.warnings.bash_heredoc_substitution.title': 'Bash 3.2 en macOS puede rechazar este script',
+  'wf.warnings.bash_heredoc_substitution.fix': 'El heredoc dentro de $(…) contiene un número impar de acentos graves. Sáquelo de $(…) o ejecute el intérprete directamente, por ejemplo python3 con -c.',
   'wf.warnings.unreachable_signal.title': 'Una regla espera una señal que su paso nunca emite',
   'wf.warnings.unreachable_signal.fix': 'Ramifique según una señal que el paso emite: una regla solo reconoce una última línea [SIGNAL: valor]. En un paso Exec, termine con un código de salida propio y ramifique según exit_<código>.',
   'wf.unsafeSetup': 'setup',

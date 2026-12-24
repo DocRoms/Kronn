@@ -3268,6 +3268,8 @@ pub enum WorkflowWarningKind {
     ForeachParentInOtherProject,
     /// KT-2482 — an `on_result` rule names a signal its step never emits.
     UnreachableSignal,
+    /// KT-2483 — Bash 3.2 can misread a backtick in a nested heredoc.
+    BashHeredocSubstitution,
     /// A route can reach a reader before its input is available.
     MissingStepData,
     /// A shadow runs on a model known unavailable: each run skips it.

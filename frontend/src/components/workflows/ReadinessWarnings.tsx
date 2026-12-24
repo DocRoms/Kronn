@@ -12,6 +12,7 @@ const KNOWN_KINDS: readonly string[] = [
   'exec_bypasses_plugin',
   'foreach_parent_in_other_project',
   'unreachable_signal',
+  'bash_heredoc_substitution',
   'missing_step_data',
   'shadow_model_unavailable',
 ];

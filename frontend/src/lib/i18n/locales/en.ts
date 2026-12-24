@@ -6975,6 +6975,8 @@ const en: TranslationDict = {
   'wf.warnings.missing_step_data.fix': 'Add a fallback such as ?? "null" to the variable or skip the reader on this route.',
   "wf.warnings.shadow_model_unavailable.title": "A shadow's model is unavailable",
   "wf.warnings.shadow_model_unavailable.fix": "Choose another model for this shadow in the step's « Shadows » section. Until then, each run skips it.",
+  'wf.warnings.bash_heredoc_substitution.title': 'Bash 3.2 on macOS may reject this script',
+  'wf.warnings.bash_heredoc_substitution.fix': 'The heredoc inside $(…) contains an odd number of backticks. Move it outside $(…) or run the interpreter directly, for example python3 with -c.',
   'wf.warnings.unreachable_signal.title': 'A rule waits for a signal its step never emits',
   'wf.warnings.unreachable_signal.fix': 'Branch on a signal the step emits: a rule matches only a trailing [SIGNAL: value] line. For an Exec step, exit with a dedicated code and branch on exit_<code>.',
   'wf.unsafeSetup': 'setup',
