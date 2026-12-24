@@ -23,12 +23,12 @@ that applies the resulting filesystem changes.
 [src: file: backend/src/api/audit/briefing.rs:194-237#complete_reviewed_briefing]
 [src: file: backend/src/api/audit/briefing.rs:776-823#save_briefing_answers]
 [src: file: backend/src/api/discussion_questions.rs:14-64#dispute_lease]
-[src: file: backend/src/api/discussion_questions.rs:201-239#answer]
+[src: file: backend/src/api/discussion_questions.rs:258-296#answer]
 
 Linked-repository updates hold the source project's lease and acquire each reverse
 target's lease before syncing its `linked-repos.md`. A busy reverse target keeps
 its existing file; the existing best-effort synchronization logs that refusal.
-[src: file: backend/src/api/projects/crud.rs:1090-1269#set_linked_repos]
+[src: file: backend/src/api/projects/crud.rs:1062-1241#set_linked_repos]
 
 Validation admission checks the lease even when no audit progress exists. A
 claimed validation job is returned to the queue without consuming an attempt.

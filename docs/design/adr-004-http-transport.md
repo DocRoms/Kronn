@@ -127,7 +127,7 @@ integrated. [src: file: backend/src/api/discussions/orchestration.rs:66-132#chec
 participant round: [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection],
 synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1106-1114#checked_launch_connection])
 Workflow Agent steps: the connection resolver
-[src: file: backend/src/workflows/steps.rs:1702-1742#resolve_step_connection],
+[src: file: backend/src/workflows/steps.rs:1697-1737#resolve_step_connection],
 the run-start check
 [src: file: backend/src/workflows/runner.rs:2074-2134#resolve_step_connection],
 the check immediately before dispatch

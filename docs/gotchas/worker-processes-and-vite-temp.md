@@ -14,7 +14,7 @@ meanwhile. Only the ended dispatch's id is matched.
 [src: file: backend/src/core/dispatch_reaper.rs:29-30#DISPATCH_ENV]
 [src: file: backend/src/core/child_env.rs:179-191#DISPATCH_ENV]
 [src: file: backend/src/api/orchestration.rs:1018-1032#stop_worker_dispatch_processes]
-[src: file: backend/src/api/orchestration.rs:1030-1036#stop_worker_dispatch_processes_with]
+[src: file: backend/src/api/orchestration.rs:1030-1036#stop_worker_dispatch_processes_with@use]
 [src: file: backend/src/core/dispatch_reaper.rs:714-770#reap_dispatch]
 
 What is taken, and what is not:
@@ -133,7 +133,7 @@ earlier launch is replaced; packages installed in the main checkout since are
 linked at the next launch. An entry the lane already holds as a real directory
 is left alone and does not stop the entries after it.
 [src: file: backend/src/core/task_worker_env.rs:750-797#link_frontend_deps]
-[src: file: backend/src/core/task_worker_env.rs:759-803#layer_frontend_deps]
+[src: file: backend/src/core/task_worker_env.rs:759-803#layer_frontend_deps@use]
 [src: file: backend/src/core/task_worker_env.rs:831-849#link_entries]
 
 The smoke check also loads the config (`vitest run --passWithNoTests <no

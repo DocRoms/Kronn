@@ -482,6 +482,8 @@ Release notes for 0.9.3 and earlier are available in the
   Ollama runs and price direct Fable 5.2 replies with detailed usage (KT-1937).
 - Replay recent gaps in shared discussions, keep new misses during a
   concurrent reconnect and skip unreadable rooms without losing healthy ones (KT-2445).
+- Documentation checks locate moved definitions even when the previous
+  lines still call them. Mark intentional references with `#symbol@use` (KT-2294).
 
 ### Internal
 

@@ -18,7 +18,7 @@ also clears cached fallback versions.
 [src: file: backend/src/agents/mod.rs:1656-1683#version_from_output]
 [src: file: backend/src/agents/mod.rs:441-448#detect_all_cached]
 [src: file: backend/src/agents/mod.rs:623-631#invalidate_detect_cache]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1390-1407#fallback_command]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1406-1423#fallback_command]
 
 A direct CLI spawn failure can also trigger npx. The launch records the fallback
 command and measured version in runtime provenance and emits a warning log;
@@ -30,7 +30,7 @@ project's run. A missing version remains unknown.
 [src: file: backend/src/agents/runner.rs:6031-6066#record_npx_fallback]
 [src: file: backend/src/agents/provenance.rs:7-19#AgentRuntimeProvenance]
 [src: file: backend/src/agents/provenance.rs:23-34#record_npx_fallback]
-[src: file: backend/src/models/workflows.rs:2638-2678#WorkflowAgentAttempt]
+[src: file: backend/src/models/workflows.rs:2607-2647#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/steps.rs:2188-2209#npx_fallback_command]
 [src: file: backend/src/workflows/template.rs:224-265#set_step_provenance]
 [src: file: backend/src/agents/mod.rs:45-46#RUNTIME_CACHE]

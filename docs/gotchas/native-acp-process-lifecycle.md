@@ -5,7 +5,7 @@ process, and the task draining its stdout. `kill_on_drop` covers the child.
 Nothing covered the task, and a bare `JoinHandle` DETACHES on drop rather than
 cancelling — so `DispatcherOwner` holds it and aborts on drop, which is what
 makes an abandoned transport or a cancelled shutdown stop the drain too.
-[src: file: backend/src/acp.rs:848-911#DispatcherOwner]
+[src: file: backend/src/acp.rs:848-911#DispatcherOwner@use]
 [src: file: backend/src/acp.rs:885-893#AcpProcess]
 
 The owner keeps that handle inside itself across every await. Taking it into a
@@ -27,7 +27,7 @@ kills the process group the child leads, so only a descendant outside that group
 can still hold the inherited pipe, and that one is not Kronn's to terminate.
 [src: file: backend/src/acp.rs:832-874#finish]
 [src: file: backend/src/acp.rs:2107-2141#shutdown]
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs:129-169#discover_with_transport]
 
 The Unix-only regression fixtures observe a real subprocess over a socket the
 TEST owns, and read no PID at all. A python3 stdlib fixture connects, announces
@@ -68,7 +68,7 @@ cleanup never replaces the failure that caused it.
 [src: file: backend/src/agents/runner.rs:7573-7582#acp_start_failure]
 [src: file: backend/src/agents/runner.rs:7573-7584#acp_start_failure]
 [src: file: backend/src/agents/runner.rs:7573-7581#acp_start_failure]
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs:129-169#discover_with_transport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:417-428#ScriptedTransport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:512-552#discovery_shuts_the_transport_down_when_initialize_fails]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:554-580#a_failing_cleanup_never_hides_the_failure_that_caused_it]

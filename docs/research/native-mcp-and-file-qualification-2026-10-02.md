@@ -99,7 +99,7 @@ credential patterns before truncation, and keep observed states. Missing runtime
 metadata remains explicitly unknown. Tool output, MCP result bodies and patches
 are not copied into the trace. Redaction is heuristic, not a proof that arbitrary
 input cannot contain private information.
-[src: file: backend/src/agents/tool_trace.rs:372-412#collect]
+[src: file: backend/src/agents/tool_trace.rs:504-544#collect]
 [src: file: backend/src/agents/tool_trace.rs:94-151#safe_excerpt]
 [src: file: backend/src/agents/tool_trace.rs:247-311#from_codex]
 [src: file: backend/src/agents/tool_trace.rs:1]

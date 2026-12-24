@@ -245,7 +245,7 @@ behaviour is the same as for a joined CLI; see
   [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection]
   [src: file: backend/src/api/discussions/orchestration.rs:679-687#checked_launch_connection]
   [src: file: backend/src/api/discussions/orchestration.rs:1106-1114#checked_launch_connection]
-  [src: file: backend/src/workflows/steps.rs:1702-1742#resolve_step_connection]
+  [src: file: backend/src/workflows/steps.rs:1697-1737#resolve_step_connection]
   [src: file: backend/src/workflows/steps.rs:1857-1914#preflight_workflow_launch]
 - **Mid-thread `@mention` autocomplete doesn't suggest connection aliases.**
   The composer's autocomplete only lists built-in agents; typing a
@@ -334,7 +334,7 @@ without a project. This exception grants no directory listing or writing rights;
 `.kronn/context-files` remains read-only inside a project too. Symlink
 attachments are refused. Unrelated files outside the workspace keep the existing
 refusal. Images are never returned as lossy text by `read_file`.
-[src: file: backend/src/api/agent_tools.rs:3936-3968#read_attached_file]
+[src: file: backend/src/api/agent_tools.rs:3941-3973#read_attached_file]
 [src: file: backend/src/api/agent_workspace_tools.rs:1902-1946#read_attachment_payload]
 
 CLI agents retain the existing attachment prompt: an image's path and an

@@ -229,7 +229,7 @@ impl<'a> DiffMap<'a> {
             .map(|blob| String::from_utf8_lossy(&blob).into_owned())
             .is_some_and(|text| {
                 old.1 <= text.lines().count()
-                    && crate::core::anti_halluc::anchor_miss_in(&text, old, anchor).is_none()
+                    && crate::core::anti_halluc::doc_anchor_miss_in(&text, old, anchor).is_none()
             });
         if !held {
             return Ok(None);

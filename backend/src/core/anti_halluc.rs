@@ -1850,7 +1850,9 @@ fn split_anchor(reference: &str) -> (&str, Option<&str>) {
     };
     let head = head.trim_end();
     let symbol = symbol.trim();
-    if is_anchor_symbol(symbol) && split_path_and_lines(head).1.is_some() {
+    if is_anchor_symbol(symbol.strip_suffix("@use").unwrap_or(symbol))
+        && split_path_and_lines(head).1.is_some()
+    {
         (head, Some(symbol))
     } else {
         (reference, None)
@@ -1898,6 +1900,8 @@ pub struct AnchorMiss {
     /// only, never call sites: the anchor is the source of truth, so a single
     /// one is where the citation belongs, however far it moved.
     pub defined: bool,
+    /// The cited lines name the symbol without including a definition.
+    pub use_only: bool,
 }
 
 /// Sibling lines (a constant and its comment, say) a range may open with
@@ -2005,18 +2009,43 @@ fn prelude_start(text: &[&str], line: usize) -> usize {
 /// sibling lines before them: a range that starts a whole function early
 /// drifts from the function it names.
 pub fn anchor_miss(path: &Path, span: (usize, usize), symbol: &str) -> Option<AnchorMiss> {
+    anchor_miss_in(&anchor_text(path)?, span, symbol)
+}
+
+/// Audited docs require the definition when one exists in the cited file.
+/// Runtime responses still allow a plain symbol to describe a call site.
+pub fn doc_anchor_miss(path: &Path, span: (usize, usize), symbol: &str) -> Option<AnchorMiss> {
+    doc_anchor_miss_in(&anchor_text(path)?, span, symbol)
+}
+
+fn anchor_text(path: &Path) -> Option<String> {
     if crate::acp::secret_files::is_secret_path(path) {
         return None; // never read: the range itself is refused upstream
     }
     if std::fs::metadata(path).ok()?.len() > LINE_COUNT_SIZE_CAP_BYTES {
         return None;
     }
-    let content = std::fs::read_to_string(path).ok()?;
-    anchor_miss_in(&content, span, symbol)
+    std::fs::read_to_string(path).ok()
 }
 
 /// [`anchor_miss`] on the text of a file, such as a past revision's blob.
 pub fn anchor_miss_in(content: &str, span: (usize, usize), symbol: &str) -> Option<AnchorMiss> {
+    check_anchor(content, span, symbol, false)
+}
+
+/// Use the same rule for historical blobs, merged files and current docs.
+pub fn doc_anchor_miss_in(content: &str, span: (usize, usize), symbol: &str) -> Option<AnchorMiss> {
+    check_anchor(content, span, symbol, true)
+}
+
+fn check_anchor(
+    content: &str,
+    span: (usize, usize),
+    anchor: &str,
+    require_definition: bool,
+) -> Option<AnchorMiss> {
+    let usage = anchor.strip_suffix("@use");
+    let symbol = usage.unwrap_or(anchor);
     if content.len() as u64 > LINE_COUNT_SIZE_CAP_BYTES {
         return None;
     }
@@ -2030,6 +2059,20 @@ pub fn anchor_miss_in(content: &str, span: (usize, usize), symbol: &str) -> Opti
         .collect();
     let in_range = |line: &usize| (start..=end).contains(line);
     let is_defined = |line: &usize| defines_symbol(text[line - 1], symbol);
+    // Explicit uses can move between call sites, never onto the definition.
+    if usage.is_some() {
+        let lines: Vec<usize> = holding
+            .into_iter()
+            .filter(|line| !is_defined(line))
+            .collect();
+        return (!lines.iter().any(in_range)).then(|| AnchorMiss {
+            starts: lines.clone(),
+            lines,
+            definition: false,
+            defined: false,
+            use_only: false,
+        });
+    }
     let definitions: Vec<usize> = holding.iter().copied().filter(is_defined).collect();
     let defined_here: Vec<usize> = holding
         .iter()
@@ -2037,7 +2080,8 @@ pub fn anchor_miss_in(content: &str, span: (usize, usize), symbol: &str) -> Opti
         .filter(|l| in_range(l) && is_defined(l))
         .collect();
     if defined_here.is_empty() {
-        if holding.iter().any(in_range) {
+        let use_only = holding.iter().any(in_range);
+        if (!require_definition || definitions.is_empty()) && use_only {
             return None;
         }
         // A symbol the file defines is placed by its definitions: its call
@@ -2062,6 +2106,7 @@ pub fn anchor_miss_in(content: &str, span: (usize, usize), symbol: &str) -> Opti
             starts,
             definition: false,
             defined: !definitions.is_empty(),
+            use_only,
         });
     }
     let opens_range = defined_here.iter().any(|&line| {
@@ -2080,6 +2125,7 @@ pub fn anchor_miss_in(content: &str, span: (usize, usize), symbol: &str) -> Opti
         starts,
         definition: true,
         defined: true,
+        use_only: false,
     })
 }
 
@@ -2116,6 +2162,12 @@ pub fn anchor_miss_detail(span: (usize, usize), symbol: &str, miss: &AnchorMiss)
     }
     let shown: Vec<String> = lines.iter().take(5).map(usize::to_string).collect();
     let noun = if lines.len() == 1 { "line" } else { "lines" };
+    if miss.use_only {
+        return format!(
+            "only a use of `{symbol}` in {range}, defined at {noun} {}. Cite `#{symbol}@use` for a deliberate reference",
+            shown.join(", ")
+        );
+    }
     if !miss.definition {
         let verb = if miss.defined {
             "it is defined at"

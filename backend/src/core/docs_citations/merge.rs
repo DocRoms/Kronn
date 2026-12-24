@@ -18,7 +18,7 @@ use super::{
     check_doc, file_citation_anchored, is_checked_doc, markers_at, placed_span, reanchor_doc,
     DocCitationFailure, ReanchorOutcome,
 };
-use crate::core::anti_halluc::{anchor_miss, anchor_miss_in};
+use crate::core::anti_halluc::{doc_anchor_miss, doc_anchor_miss_in};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -365,7 +365,7 @@ fn holds_at(root: &Path, rev: &str, path: &str, span: (usize, usize), symbol: &s
         span.0 >= 1
             && span.0 <= span.1
             && span.1 <= text.lines().count()
-            && anchor_miss_in(&text, span, symbol).is_none()
+            && doc_anchor_miss_in(&text, span, symbol).is_none()
     })
 }
 
@@ -447,7 +447,7 @@ impl<'a> MergeMapper<'a> {
         let merged = self.root.join(&path);
         for &index in &origins {
             if let Some(mapped) = self.maps[index].span(Path::new(&path), old)? {
-                if anchor_miss(&merged, mapped, &anchor).is_none() {
+                if doc_anchor_miss(&merged, mapped, &anchor).is_none() {
                     return Ok(Some(mapped));
                 }
             }
@@ -475,7 +475,7 @@ impl<'a> MergeMapper<'a> {
                 continue;
             }
             let span = placed_span(old, at, line, moved.total);
-            if anchor_miss(&merged, span, &anchor).is_none() {
+            if doc_anchor_miss(&merged, span, &anchor).is_none() {
                 return Ok(Some(span));
             }
         }

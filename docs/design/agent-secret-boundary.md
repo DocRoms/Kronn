@@ -289,7 +289,7 @@ the user, outside the vault sandbox, with its output returned to the model.
 *What an agent can do through Quick Exec.*
 - Save a line (create, update, import), through a bridge token, the MCP
   bridge's agent marker or the HTTP agent tools, **in its own project**. The
-  line is the agent's whatever its arguments [src: file: backend/src/api/quick_execs.rs:1733-1738#agent_mark];
+  line is the agent's whatever its arguments [src: file: backend/src/api/quick_execs.rs:1715-1720#agent_mark];
   it is saved **inactive**, the room gets the « Activer » card, and the response
   tells the agent to carry on.
 - Run a line a human activated, or one a trust level approved. Under Trusted
@@ -314,7 +314,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   At the spawn itself, a saved Quick Exec line a level approved that finds no
   sandbox is refused, never started unconfined: the sandbox is read once there,
   for the decision and the wrap
-  [src: file: backend/src/workflows/exec_step.rs:225-232#confined_quick_exec_line].
+  [src: file: backend/src/workflows/exec_step.rs:184-191#confined_quick_exec_line].
   A CollectApiData Exec source, saved or inline, is launched the same way
   [src: file: backend/src/workflows/collect_api_data_step.rs:287#execute_quick_exec_line],
   so an inline source a level approved also fails closed at the spawn without a
@@ -655,7 +655,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     `level_confinement`: the vault sandbox with the runtimes' channels closed
     [src: file: backend/src/core/trust_sandbox.rs:1049-1051#level_confinement].
     One function lists them, each as given, lexically normalized and
-    resolved [src: file: backend/src/core/trust_sandbox.rs:448-453#runtime_channels_of]:
+    resolved [src: file: backend/src/core/trust_sandbox.rs:451-456#runtime_channels_of]:
     - `DOCKER_HOST` and `CONTAINER_HOST` when they name a Unix socket
       (`unix:///path` or Podman's `unix:/path`, in any case), and the socket of
       every docker context. An endpoint is kept only when absolute, without a
@@ -752,7 +752,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/core/artifacts_reach.rs:195-199#seatbelt_rules]) now
     also denies an unlink and a clone on each folder above it, as given and as
     resolved, `/` excepted
-    [src: file: backend/src/core/trust_sandbox.rs:243-247#seatbelt_ancestor_rules].
+    [src: file: backend/src/core/trust_sandbox.rs:246-250#seatbelt_ancestor_rules].
     On a real Seatbelt the unlink deny alone refused a `mv` and a
     `RENAME_SWAP` of such a folder in either argument order, and a `mv` that
     spells it in another case on APFS, and still let a chmod, a touch and a
@@ -772,7 +772,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     binds, except those under `/run` and `/tmp`, which it already empties
     (unless a writable root binds the path back), and the one socket a
     validation was given Docker through, bound back after the masks
-    [src: file: backend/src/core/task_worker_sandbox.rs:572-575#lane_runtime_channels].
+    [src: file: backend/src/core/task_worker_sandbox.rs:572-575#lane_runtime_channels@use].
     On macOS the lane already refuses every outbound connection but that
     socket.
   - **Lines stored before the rule.** A saved Quick Exec whose stored command
@@ -786,7 +786,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/quick_execs.rs:94#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
-    [src: file: backend/src/api/agent_tools.rs:5516-5517#stale],
+    [src: file: backend/src/api/agent_tools.rs:5539-5540#stale],
     and readiness reports it as a command to edit, not an approval to give
     [src: file: backend/src/workflows/readiness.rs:22-24#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
@@ -819,7 +819,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
     [src: file: backend/src/api/agent_jobs.rs:517#stale_quick_exec_refusal]
-    [src: file: backend/src/api/agent_tools.rs:5516#stale_quick_exec_refusal].
+    [src: file: backend/src/api/agent_tools.rs:5539#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
     another program than the binary compared [src: file: backend/src/api/workflows.rs:301-306#FORBIDDEN].
@@ -996,7 +996,7 @@ line, and only with a sandbox active.
 *A form save is never an activation.* A human's save goes through one function
 that reads the row once and derives everything from that read: whether the save
 gives an approval (and so asks for the strong proof), the approvals it keeps,
-and the writer [src: file: backend/src/api/quick_execs.rs:861-871#update_from_read].
+and the writer [src: file: backend/src/api/quick_execs.rs:861-871#update_from_read@use].
 The write then lands only if the row is still that read, inside its transaction
 [src: file: backend/src/api/quick_execs.rs:425-428#still_as_read]: an agent's edit,
 an activation or a level's withdrawal between the read and the write refuses the
@@ -1779,7 +1779,7 @@ The assistant conversation guard (`ApiCallSecrets` uplink) keeps the call
 set: a conversation about an API names its path words.
 [src: file: backend/src/workflows/api_call_executor.rs:315-333#diagnostic_secrets]
 [src: file: backend/src/workflows/api_call_executor.rs:335-363#url_path_secrets]
-[src: file: backend/src/workflows/api_call_executor.rs:189-197#url_path_secrets]
+[src: file: backend/src/workflows/api_call_executor.rs:189-197#url_path_secrets@use]
 [src: file: backend/src/workflows/api_call_executor.rs:819-821#diagnostics]
 The request line a summary or an error
 prints (`redact_url_query`) is the URL as sent: only the value of a
@@ -1905,7 +1905,7 @@ public config unmasked too.
 [src: file: backend/src/workflows/api_call_executor.rs:365-453#add_url_parts]
 [src: file: backend/src/workflows/api_call_executor.rs:455-483#is_public_config]
 [src: file: backend/src/workflows/api_call_executor.rs:498-512#has_credential_marker]
-[src: file: backend/src/workflows/api_call_executor.rs:448-484#is_credential_free_url]
+[src: file: backend/src/workflows/api_call_executor.rs:448-484#is_credential_free_url@use]
 [src: file: backend/src/workflows/api_call_executor.rs:552-576#auth_env_keys]
 [src: file: backend/src/api/plugin_portability.rs:769-778#without_public_flags]
 

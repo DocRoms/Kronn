@@ -44,7 +44,7 @@ This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
 [src: file: frontend/src/lib/messageTargets.ts:131-147#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5341-5352#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5348-5359#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -63,7 +63,7 @@ hiding joined peers. The mode switch retires pending native dispatches in the
 same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
 [src: file: backend/src/db/discussions.rs:1222-1241#set_disc_no_agent_within_tx]
-[src: file: backend/src/db/agent_dispatch.rs:1042-1130#claim_with_limits]
+[src: file: backend/src/db/agent_dispatch.rs:1126-1214#claim_with_limits]
 [src: file: backend/src/db/agent_dispatch.rs:1418-1436#mark_agent_started]
 
 Current bridges send their durable session id on every wait (resolved by
@@ -88,7 +88,7 @@ host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1807-1876#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7638-7669#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:13033-13040#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py:13040-13047#_with_wait_preempted@use]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -121,17 +121,17 @@ New and migrated sessions start both cursors at the room's current tip.
 | Successful edit/resend | Replaces the message's target list atomically with the content revision and creates at most one new durable job per absent listed target. |
 | Federation/catch-up | The ordered target list travels with live messages and revision events. A frame from an older peer that carries only `target_agents` is read as plain `agent` targets, and the stored `target_agent` is the first target. |
 [src: file: frontend/src/hooks/useMessageQueue.ts:13-26#QueuedMessage]
-[src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef]
+[src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef@use]
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
-[src: file: backend/src/db/discussions.rs:1665-1685#insert_user_message_with_dispatches]
+[src: file: backend/src/db/discussions.rs:1647-1667#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1231-1405#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:4035-4037#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:4063-4065#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1381-1389#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4287-4542#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4315-4570#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1980-1988#resolved_targets]
-[src: file: backend/src/api/ws.rs:1574#target_agent]
+[src: file: backend/src/api/ws.rs:1577#target_agent]
 
 New-discussion aliases follow the same independent fan-out contract. Creation
 persists the initial typed targets and keeps every native target visible as a
@@ -182,7 +182,7 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5341-5427#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5348-5434#_structured_message_targets]
 [src: file: backend/src/api/disc_source.rs:471-491#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
@@ -271,7 +271,7 @@ Two distinctions the reason must not blur, and does not:
   the untracked path alone changes nothing a room user sees — which is exactly how the
   second producer of the generic string survived the first fix. `strings` on the built
   binary, not a source grep, is what proved a second one existed.
-[src: file: backend/src/api/discussions/streaming.rs:1763-1808#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:2127-2143#finish_tracked_preflight]
+[src: file: backend/src/api/discussions/streaming.rs:1763-1808#AgentExecutionOutcome@use] [src: file: backend/src/api/discussions/streaming.rs:2127-2143#finish_tracked_preflight]
 
 ## Exact model of a discussion (KT-1993)
 

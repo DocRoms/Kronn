@@ -41,7 +41,7 @@ A returning model becomes selectable again. Saving keeps the exact selected ID;
 no replacement is inferred. The shared searchable picker remains responsible
 for keyboard selection. Media capability-unknown behavior and the explicit
 OpenRouter preset are unchanged.
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:386-471#TIERS]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:386-471#TIERS@use]
 [src: file: frontend/src/components/settings/__tests__/ExternalApiSection.test.tsx:159-216]
 
 Regression coverage uses the real Router and isolated SQLite with local mock

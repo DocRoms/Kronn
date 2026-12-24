@@ -245,7 +245,7 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 (`reassign_execution_worker_keeping_origin` and `extend_review_rounds` refuse a terminal one), so there is no
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
-[src: file: backend/src/api/orchestration.rs:7749-7787#cleanup_integrated_execution]
+[src: file: backend/src/api/orchestration.rs:7744-7782#cleanup_integrated_execution]
 [src: file: backend/src/api/orchestration.rs:22535-22546#settle_cancelled_workspace]
 
 ### The sweeper's rules
@@ -269,7 +269,7 @@ managed workspaces that still name their worktree give the lane name Kronn would
 execution that owned it. It is then judged by the rules above (worktree gone, execution terminal, idle). A
 dir no managed workspace names, one that belongs to an unmanaged workspace, or a lane name two executions
 derive in common is attributed to nobody and stays `foreign`.
-[src: file: backend/src/core/worktree.rs:1030-1085#process_lane_target_idle]
+[src: file: backend/src/core/worktree.rs:1018-1073#process_lane_target_idle]
 [src: file: backend/src/core/worktree.rs:976-1012#lane_target_last_write]
 [src: file: backend/src/api/disk.rs:239-250#lane_entry_state]
 
@@ -344,7 +344,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   [src: file: backend/src/api/disk.rs:198-199#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
-  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8087-8119#call_disk_usage]
+  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8094-8126#call_disk_usage]
 - **Settings → Disk** — measure on demand (never on page open), totals by kind, the table, **Purge
   orphans**, a per-entry delete behind a confirmation, and the two thresholds.
 

@@ -52,7 +52,7 @@ the call before anything is sent. A header of the same name given on the call
 itself (`api_headers`) wins, and a header the auth already sends is never
 replaced. Values are attached as sensitive headers.
 [src: file: backend/src/models/mcp.rs:82-86#default_headers]
-[src: file: backend/src/workflows/api_call_executor.rs:638-640#apply_default_headers]
+[src: file: backend/src/workflows/api_call_executor.rs:638-640#apply_default_headers@use]
 [src: file: backend/src/workflows/api_call_executor.rs:1738-1759#apply_default_headers]
 
 Custom API plugins edit them in **Headers sent on every call**, and the 🪄

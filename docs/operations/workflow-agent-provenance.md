@@ -84,7 +84,7 @@ million tokens by 1,000,000. Set any separate cache rates according to the
 On a new run, check that the gateway returns `x-litellm-response-cost`.
 Kronn uses the amount the proxy reports. A model alias alone cannot tell
 Kronn what the proxy charged. Changing rates leaves old runs unchanged.
-[src: file: backend/src/agents/runner.rs:8198-8207#response_cost_header_micros]
+[src: file: backend/src/agents/runner.rs:8221-8230#response_cost_header_micros]
 
 For direct Claude Code runs, the standard and 1M context variants of
 Fable 5.2 use the [published rates](https://platform.claude.com/docs/en/about-claude/pricing)
@@ -115,7 +115,7 @@ current configuration.
 
 [src: file: backend/src/models/workflows.rs:2546-2654#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:2146-2216#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:6180-6198#record_step_completion]
+[src: file: backend/src/workflows/runner.rs:6193-6211#record_step_completion]
 [src: file: backend/src/agents/provenance.rs:36-101#observe_model]
 [src: file: backend/src/agents/runner.rs:6224-6230#claude_observed_model]
 [src: file: backend/src/workflows/template.rs:224-265#set_step_provenance]

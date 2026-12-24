@@ -61,9 +61,9 @@ cancellation reaps the child. Cleanup failures are reported through the same
 redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs:230-304#AdapterTurn]
 [src: file: backend/src/acp/adapter_process.rs:307-326#install]
-[src: file: backend/src/acp/adapter_process.rs:351-361#cancel]
-[src: file: backend/src/agents/runner.rs:7456-7487#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:7461-7486#acp_failure_diagnostic]
+[src: file: backend/src/acp/adapter_process.rs:364-374#cancel]
+[src: file: backend/src/agents/runner.rs:7456-7487#acp_failure_diagnostic@use]
+[src: file: backend/src/agents/runner.rs:7461-7486#acp_failure_diagnostic@use]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
 `--resume` of a deleted one fails the turn ("No conversation found with session
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:15011-15014#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:15029-15032#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:6109]
 [src: file: backend/src/agents/runner.rs:6214]
 [src: file: backend/src/api/discussions/streaming.rs:4942]
@@ -112,7 +112,7 @@ or relax worker isolation. Workers run through WSL instead; the boundary
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:12248-12258#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:12255-12265#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -175,7 +175,7 @@ status).
 [src: file: backend/src/agents/tool_trace.rs:212-245#from_acp]
 [src: file: backend/src/agents/tool_trace.rs:247-311#from_codex]
 [src: file: backend/src/agents/tool_trace.rs:313-502#from_claude_line]
-[src: file: backend/src/agents/tool_trace.rs:372-411#collect]
+[src: file: backend/src/agents/tool_trace.rs:504-543#collect]
 [src: file: backend/src/api/discussions/streaming.rs:993-1041#lift_acp_tool_calls]
 
 Native ACP sessions receive Kronn's bridge even when no project is attached.
@@ -222,7 +222,7 @@ passes with `--session-id` before the turn. A backend restart therefore
 re-seeds the adapter and resumes the same CLI conversation, but a different
 project path never reuses that identifier.
 [src: file: backend/src/db/acp_runtime_sessions.rs:7-13#SessionKey]
-[src: file: backend/src/agents/runner.rs:3185-3201#session_key]
+[src: file: backend/src/agents/runner.rs:3185-3201#session_key@use]
 [src: file: backend/src/agents/runner.rs:3198-3207#persist]
 [src: file: backend/src/acp/codex_adapter.rs:777-792#NativeSessionId]
 
@@ -416,9 +416,9 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   server. [src: file: backend/src/agents/runner.rs:7605-7626#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
-  [src: file: backend/scripts/disc-introspection-mcp.py:6166-6181#_declared_step_tools]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6166-6181#_declared_step_tools]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6160-6169#_declared_step_tools]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6173-6188#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6173-6188#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6167-6176#_declared_step_tools]
 - The direct CLI fallback (`KRONN_ACP_ADAPTER_*=0`) refuses a declared step
   rather than launch it with every tool.
 

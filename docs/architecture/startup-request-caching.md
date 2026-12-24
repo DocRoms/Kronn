@@ -10,7 +10,7 @@ CLIs keep their menu and omit the model, access and concurrency controls.
 [src: file: backend/src/agents/mod.rs:695-708#login_status]
 [src: file: backend/src/agents/login.rs:24-42#login_status]
 [src: file: backend/src/agents/mod.rs:1095-1105#apply_configured_status]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1163#isUsable]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1179#isUsable]
 
 The frontend persists the last server-confirmed setup status and uses it as the initial application state. This lets the dashboard render while `/api/setup/status` refreshes in the background. [src: file: frontend/src/lib/appBoot.ts:23-40#readCachedSetupStatus] [src: file: frontend/src/App.tsx:31-33#readCachedSetupStatus] [src: file: frontend/src/App.tsx:49-55#cacheSetupStatus]
 
@@ -18,6 +18,6 @@ Unsignalled GET requests share only in-flight work by default, so a real-time re
 
 Same-origin Artifact links to an address of the app (a legacy `#discussion-…` or `#page/…` hash included) are resolved to their canonical path and followed in the current tab, without reloading it; the router swaps to the standalone Artifact or lands on the discussion. See `docs/architecture/ui-structure.md` § Routing. [src: file: frontend/src/lib/live-page-sandbox.ts:909-923#internalKronnLinkPath] [src: file: frontend/src/lib/live-page-sandbox.ts:936-944#navigateInternal] [src: file: frontend/src/lib/live-page-navigation.ts:135-142#navigateAppTab]
 
-The Vite development `/api` proxy uses a protocol-matched keep-alive agent. The production nginx gateway already proxies API requests upstream over HTTP/1.1. [src: file: frontend/vite.config.ts:12-14#backendAgent] [src: file: frontend/vite.config.ts:64-66#backendAgent] [src: file: .docker/nginx.conf:173-179#proxy_http_version]
+The Vite development `/api` proxy uses a protocol-matched keep-alive agent. The production nginx gateway already proxies API requests upstream over HTTP/1.1. [src: file: frontend/vite.config.ts:12-14#backendAgent] [src: file: frontend/vite.config.ts:64-66#backendAgent@use] [src: file: .docker/nginx.conf:173-179#proxy_http_version]
 
 Vite caches optimized dependencies in each checkout’s `frontend/.vite`. Worktrees can share `node_modules` without replacing the files used by a running server when it loads a module such as Mermaid. A server on another port than 5173 has its own folder below it, because Vite refuses a second server on the same one. Worker lanes can still supply their own `VITE_CACHE_DIR`. [src: file: frontend/vite.config.ts:18-21#cacheDir]

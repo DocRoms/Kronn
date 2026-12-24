@@ -571,7 +571,7 @@ longer hidden because of the link:
 `target/` and `node_modules` were never followed either.
 [src: file: backend/src/agents/read_only_repos.rs:1027-1047#skipped_whole]
 [src: file: backend/src/agents/read_only_repos.rs:1121-1139#walk_cut_refusal]
-[src: file: backend/src/agents/read_only_repos.rs:1873-1879#codex_room_launch_on]
+[src: file: backend/src/agents/read_only_repos.rs:1879-1885#codex_room_launch_on]
 [src: file: backend/src/core/vault_guard.rs:1171-1226#wrap_launch]
 Reading the rest of the disk is confined to the opened projects in a later version. On Linux `bwrap` closes only names that exist: the scope block lists the closed
 names of the own repository that do not exist yet (`.claude`, `.envrc`, `.vscode`...), which the
@@ -1036,7 +1036,7 @@ every channel, loopback included (see `strong-confirmation-routes.md`):
   [src: file: backend/src/core/strong_confirm.rs:186-197#OWN_PROOF]
 - `POST /api/config/auth-token/regenerate` is also in `DESTRUCTIVE_POSTS`
   (`lib.rs`): a remote peer is refused even while auth is off, like a reset.
-  [src: file: backend/src/lib.rs:1140-1168#DESTRUCTIVE_POSTS]
+  [src: file: backend/src/lib.rs:1123-1151#DESTRUCTIVE_POSTS]
 
 ## Files
 

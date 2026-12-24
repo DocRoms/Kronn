@@ -5,7 +5,7 @@ reconciliation and before validation. It writes
 `.kronn/audit/document-optimization.json`, Kronn's local working state (listed
 in `.git/info/exclude`, never in your `.gitignore`); any blocking diagnostic prevents the
 audit from completing and the validation endpoint re-runs the same gate before
-recording validated state. [src: file: backend/src/api/audit/full.rs:3293-3360#analyze_and_write] [src: file: backend/src/core/document_optimization.rs:240-250#analyze_and_write] [src: file: backend/src/core/audit_state.rs:38-58#state_dir]
+recording validated state. [src: file: backend/src/api/audit/full.rs:3293-3360#analyze_and_write] [src: file: backend/src/core/document_optimization.rs:240-250#analyze_and_write] [src: file: backend/src/core/audit_state.rs:38-58#state_dir@use]
 [src: file: backend/src/api/audit/validate.rs:634-650#blocking_diagnostics]
 
 Defaults are 220 words per root adapter, 800 words for `docs/AGENTS.md`, 1,200
@@ -17,7 +17,7 @@ Relaxing a default requires an `exception` object with non-empty
 safety ceilings still apply: 800 adapter words, 1,200 `docs/AGENTS.md` words,
 2,000 mandatory-path words, four initially routed documents, and a 2,000-word
 large-inventory threshold.
-[src: file: backend/src/core/document_optimization.rs:31-41#DocumentBudgets]
+[src: file: backend/src/core/document_optimization.rs:31-41#DocumentBudgets@use]
 [src: file: backend/src/core/document_optimization.rs:291-328#validate_budgets]
 
 The report includes bytes, words, estimated tokens, routed documents and the

@@ -83,10 +83,10 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:6923-6925#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:7406-7425#task_cancel] [src: file: backend/src/agents/runner.rs:7414-7420#shutdown].
+   [src: file: backend/src/agents/runner.rs:6923-6925#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:7406-7425#task_cancel] [src: file: backend/src/agents/runner.rs:7414-7420#shutdown@use].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
-   with it [src: file: backend/src/acp.rs:1273-1277#process_group] [src: file: backend/src/acp.rs:897-910#kill_process_group] [src: file: backend/src/acp.rs:2108-2124#shutdown].
+   with it [src: file: backend/src/acp.rs:1273-1277#process_group] [src: file: backend/src/acp.rs:897-910#kill_process_group@use] [src: file: backend/src/acp.rs:2108-2124#shutdown].
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
