@@ -672,8 +672,8 @@ pub async fn briefing_status(
 
 /// Called inside the answer transaction of a card whose task reference is a
 /// briefing's. Refuses a card answered outside its discussion or project;
-/// saves the briefing once every card of the latest set is answered, and
-/// returns what must run on disk after the answer is committed.
+/// saves the briefing once every card of the latest set is answered or refused,
+/// and returns what must run on disk after the answer is committed.
 pub fn on_card_answered(
     conn: &rusqlite::Connection,
     discussion_id: &str,
@@ -725,17 +725,22 @@ pub fn on_card_answered(
                 option,
                 text,
             });
-        } else if let Some(answer) = q.answer.as_ref() {
+        } else {
+            use crate::db::discussion_questions::DiscussionQuestionState::*;
+            let answer = match q.state {
+                Answered => q.answer.as_ref(),
+                // Refused, with or without a message: « not provided » (KT-2098).
+                Declined | Cancelled => None,
+                // Still waits for the human, or its author took it back.
+                Pending | Withdrawn | Replaced => return Ok(None),
+            };
             answers.push(CardAnswer {
                 key: field_key(&q.key),
-                option: answer.selected_option_ids.first().map(String::as_str),
-                text: answer.text.as_deref(),
+                option: answer
+                    .and_then(|a| a.selected_option_ids.first())
+                    .map(String::as_str),
+                text: answer.and_then(|a| a.text.as_deref()),
             });
-        } else {
-            // Another card of the set still waits for the human, or was
-            // cancelled (KT-1955): either way it has no answer, so the set is
-            // not saved and what it would resume stays parked.
-            return Ok(None);
         }
     }
     let Some(form) = answers_to_form(&answers, &docs_default) else {
@@ -1197,6 +1202,121 @@ mod tests {
         assert!(saved
             .expect("the latest set is saved")
             .contains("answer to briefing-purpose"));
+    }
+
+    fn refuse(
+        conn: &rusqlite::Connection,
+        question: &crate::db::discussion_questions::DiscussionQuestion,
+        reason: Option<&str>,
+    ) -> anyhow::Result<()> {
+        crate::db::discussion_questions::decline(
+            conn,
+            "d-cards",
+            &question.id,
+            &crate::db::discussion_questions::DeclineDiscussionQuestionRequest {
+                revision: None,
+                reason: reason.map(str::to_string),
+                idempotency_key: format!("k-{}", question.id),
+            },
+            "human",
+            None,
+        )
+        .map(|_| ())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))
+    }
+
+    /// KT-2098 — a refused card is settled: refused last or first, with or
+    /// without a message, it never leaves the audit waiting for its briefing.
+    #[tokio::test]
+    async fn a_refused_card_counts_as_not_provided_and_completes_the_set() {
+        for (first, reason) in [
+            (false, None),
+            (false, Some("ask the team")),
+            (true, None),
+            (true, Some("ask the team")),
+        ] {
+            let fx = fixture().await;
+            let path = fx.root.to_string_lossy().into_owned();
+            let cards = briefing_cards_set("p-cards", "d-cards", "fr", &defaults(), "s1");
+            let (before, saved, dir) = fx
+                .state
+                .db
+                .with_conn(move |conn| {
+                    post_cards(conn, "d-cards", "m-cards", &cards);
+                    let mut questions =
+                        crate::db::discussion_questions::list(conn, "d-cards")?.questions;
+                    let purpose = questions
+                        .iter()
+                        .position(|q| field_key(&q.key) == "briefing-purpose")
+                        .unwrap();
+                    let refused = questions.remove(purpose);
+                    if first {
+                        refuse(conn, &refused, reason)?;
+                    }
+                    let (last, rest) = questions.split_last().unwrap();
+                    for q in rest {
+                        answer(conn, "d-cards", q).map_err(|e| anyhow::anyhow!(e))?;
+                    }
+                    let before = notes(conn);
+                    answer(conn, "d-cards", last).map_err(|e| anyhow::anyhow!(e))?;
+                    if !first {
+                        assert_eq!(notes(conn), None, "one card still waits");
+                        refuse(conn, &refused, reason)?;
+                    }
+                    let dir = crate::db::projects::project_docs_dir(conn, "p-cards")?;
+                    Ok((before, notes(conn), dir))
+                })
+                .await
+                .unwrap();
+            crate::core::docs_location::set_project_override(&path, None);
+            assert_eq!(before, None, "nothing is saved before the last card");
+            let saved = saved.unwrap_or_else(|| panic!("not saved: {first} {reason:?}"));
+            assert!(saved.contains("Not provided"), "{saved}");
+            assert!(!saved.contains("ask the team"), "{saved}");
+            assert_eq!(dir.as_deref(), Some(".ai"));
+        }
+    }
+
+    /// Refusing the folder cards never moves the documentation a human wrote.
+    #[tokio::test]
+    async fn refused_folder_cards_move_nothing() {
+        let fx = fixture().await;
+        let path = fx.root.to_string_lossy().into_owned();
+        std::fs::create_dir_all(fx.root.join(".ai")).unwrap();
+        std::fs::write(fx.root.join(".ai/install.md"), "# Install\n").unwrap();
+        let cards = briefing_cards_set("p-cards", "d-cards", "fr", &human_docs_defaults(), "s1");
+        let states = fx
+            .state
+            .db
+            .with_conn(move |conn| {
+                post_cards(conn, "d-cards", "m-cards", &cards);
+                let folder = |q: &crate::db::discussion_questions::DiscussionQuestion| {
+                    matches!(
+                        field_key(&q.key),
+                        "briefing-docs-dir" | "briefing-existing-docs"
+                    )
+                };
+                let questions = crate::db::discussion_questions::list(conn, "d-cards")?.questions;
+                for q in questions.iter().filter(|q| !folder(q)) {
+                    answer(conn, "d-cards", q).map_err(|e| anyhow::anyhow!(e))?;
+                }
+                for q in questions.iter().filter(|q| folder(q)) {
+                    refuse(conn, q, None)?;
+                }
+                let after = crate::db::discussion_questions::list(conn, "d-cards")?.questions;
+                Ok(after
+                    .iter()
+                    .filter(|q| folder(q))
+                    .map(|q| q.state)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap();
+        crate::core::docs_location::set_project_override(&path, None);
+        use crate::db::discussion_questions::DiscussionQuestionState::Cancelled;
+        assert_eq!(states, vec![Cancelled, Cancelled], "the refusals stand");
+        assert!(fx.root.join(".ai/install.md").is_file());
+        assert!(!fx.root.join(".ai/legacy").exists());
     }
 
     #[tokio::test]
