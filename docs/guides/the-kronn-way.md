@@ -80,7 +80,7 @@ routed to `http://localhost:11434/v1/` instead of the cloud, and the default
 model picked in Settings. For an offline workflow, also check each command,
 API, tool and fallback. Use [local ComfyUI](../architecture/media-generation.md#local-comfyui-kt-1381)
 for images or video. A remote step receives the inputs you pass it.
-[src: file: backend/scripts/disc-introspection-mcp.py:11276-11296]
+[src: file: backend/scripts/disc-introspection-mcp.py:11472-11492]
 
 Already route models through LiteLLM? Declare the endpoint and an optional key,
 test the connection, then map the models your proxy reports to Kronn's Economy,

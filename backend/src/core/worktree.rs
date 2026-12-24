@@ -1376,7 +1376,7 @@ pub fn ensure_build_disk_headroom(path: &Path) -> Result<(), String> {
 /// (`../../.git/...`) resolves to `<repo>/.kronn/.git` and breaks EVERY git command run
 /// inside the worktree. The depth is derived from the actual path so a layout change
 /// cannot silently reintroduce the off-by-one (KT-331).
-fn fix_worktree_paths(repo_path: &Path, worktree_path: &Path) {
+pub fn fix_worktree_paths(repo_path: &Path, worktree_path: &Path) {
     let reads = crate::core::cmd::reads_relative_worktree_links();
     fix_worktree_paths_as(repo_path, worktree_path, reads);
 }

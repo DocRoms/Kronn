@@ -4,7 +4,7 @@ Kronn can send an image or video request to [local ComfyUI](#local-comfyui-kt-13
 or to a configured HTTP connection such as LiteLLM, NVIDIA or OpenRouter.
 The text agent and the media model can run in different places. For a local
 request from an agent, [select the connection explicitly](../operations/mcp-servers/kronn-internal.md#request-an-image-or-video-on-the-local-machine).
-[src: file: backend/scripts/disc-introspection-mcp.py:11276-11296]
+[src: file: backend/scripts/disc-introspection-mcp.py:11472-11492]
 
 ## Modalities, not tiers
 

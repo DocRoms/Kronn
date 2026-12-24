@@ -6,12 +6,12 @@ The MCP create, update, delete, and agent-change handlers invoke
 `sync_affected_projects` or `sync_all_projects`; the former enumerates the
 Codex, Copilot, Claude, and Gemini host adapters. Any router fixture that
 exercises those MCP handlers therefore needs both owned configuration and host
-roots. [src: file: backend/src/api/mcps.rs:2536-2543#sync_pids]
-[src: file: backend/src/api/mcps.rs:3818-3829#secrets_changed]
-[src: file: backend/src/api/mcps.rs:4077-4084#cfg]
+roots. [src: file: backend/src/api/mcps.rs:2537-2544#sync_pids]
+[src: file: backend/src/api/mcps.rs:3819-3830#secrets_changed]
+[src: file: backend/src/api/mcps.rs:4078-4085#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
-[src: file: backend/src/core/mcp_scanner.rs:3192-3195#registry]
-[src: file: backend/src/core/mcp_scanner.rs:4521-4531#sync_all_projects]
+[src: file: backend/src/core/mcp_scanner.rs:3199-3202#registry]
+[src: file: backend/src/core/mcp_scanner.rs:4533-4543#sync_all_projects]
 
 `backend/tests/api_tests.rs` is a module of the single integration binary
 (`backend/tests/it.rs`), and nextest runs each of its tests in its own process. Its ordinary
@@ -64,8 +64,8 @@ override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:49-61]
 [src: file: backend/src/core/mcp_scanner_test.rs:64-113#HOST_ENV]
 [src: file: backend/src/core/mcp_scanner_test.rs:3520-3599#unavailable_command_is_skipped_by_codex_and_copilot_writers]
 [src: file: backend/src/core/mcp_scanner_test.rs:3736-3769#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
-[src: file: backend/src/core/mcp_scanner.rs:6596-6643#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
-[src: file: backend/src/core/mcp_scanner.rs:6645-6704#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
+[src: file: backend/src/core/mcp_scanner.rs:6608-6655#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
+[src: file: backend/src/core/mcp_scanner.rs:6657-6739#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
 
 Host-discovery and agent-auth unit tests that change `KRONN_HOST_HOME` are
 serial and restore the saved value; they exercise discovery/auth reads rather

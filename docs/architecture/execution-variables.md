@@ -23,7 +23,7 @@ caret and returns focus to the editor. The picker receives names only.
 
 [src: file: backend/src/models/quick.rs:308-315#declarations_with_template_environment_variables]
 [src: file: backend/src/api/quick_prompts.rs:1172-1184#declarations_with_template_environment_variables]
-[src: file: backend/src/api/mcps.rs:1201-1222#project_environment_names]
+[src: file: backend/src/api/mcps.rs:1202-1223#project_environment_names]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:46-63#EnvironmentNames]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:265-267#EnvironmentNames]
 

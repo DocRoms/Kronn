@@ -73,7 +73,7 @@ Three Docker services behind nginx gateway:
   content is withheld even when tags are split across chunks or never closed;
   once visible answer content starts, identically named literal tags are
   preserved. The same final sanitizer runs on persisted discussion output.
-  [src: file: backend/src/agents/runner.rs:10333-10443#LeadingThinkingFilter]
+  [src: file: backend/src/agents/runner.rs:10332-10442#LeadingThinkingFilter]
   [src: file: backend/src/api/discussions/streaming.rs:6759-6770#strip_leading_thinking_blocks]
 
 ### Discussions

@@ -425,6 +425,9 @@ Release notes for 0.9.3 and earlier are available in the
 - When Docker cannot share the internal MCP script with the host, project
   registration and the Plugins page now explain which file to mount and
   how to set `KRONN_INTROSPECTION_PUBLIC_PATH` (KT-2581).
+- Exec steps in new Docker workflow runs can use the host path to the
+  run’s worktree even when Git created it under `/host-home`. Kronn checks
+  the same directory it runs the command in (KT-2490).
 
 ### Internal
 

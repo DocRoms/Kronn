@@ -1430,7 +1430,13 @@ impl Workspace {
                 branch.clone(),
             );
             tokio::task::spawn_blocking(move || {
-                crate::core::worktree::confirm_registration_id(&repo, &path, Some(&branch))
+                crate::core::worktree::confirm_registration_id(&repo, &path, Some(&branch))?;
+                // Exec may see the same checkout under the host prefix (KT-2490).
+                // A linked project or a separate git directory keeps Git's own pointers.
+                if repo.join(".git/worktrees").is_dir() {
+                    crate::core::worktree::fix_worktree_paths(&repo, &path);
+                }
+                Ok::<_, String>(())
             })
             .await
             .context("the new worktree's registration could not be checked")?
@@ -2033,6 +2039,69 @@ mod tests {
             .unwrap();
 
         (dir, repo)
+    }
+
+    /// KT-2490 — Docker creates the checkout under /host-home, then Exec sees the same
+    /// files under the host prefix. Moving the repository changes both paths together.
+    #[tokio::test]
+    async fn a_fresh_run_worktree_passes_exec_git_checks_under_the_host_prefix() {
+        let (_dir, repo) = make_test_repo().await;
+        git(&repo, &["config", "worktree.useRelativePaths", "false"]);
+        let ws = Workspace::create_before_hooks(&repo, "portable", "deadbeef", None, None)
+            .await
+            .unwrap();
+        let extension = crate::core::cmd::async_git_cmd()
+            .args(["config", "--local", "--get", "extensions.relativeWorktrees"])
+            .current_dir(&repo)
+            .output()
+            .await
+            .unwrap();
+        assert_eq!(
+            extension.status.code(),
+            Some(1),
+            "keep older Git compatible"
+        );
+
+        let host = tempfile::tempdir().unwrap();
+        let lane = if crate::core::cmd::reads_relative_worktree_links() == Some(true) {
+            let moved = host.path().join("project");
+            std::fs::rename(&repo, &moved).unwrap();
+            moved.join(ws.path.strip_prefix(&repo).unwrap())
+        } else {
+            // Git before 2.48 needs the absolute back-reference at the original location.
+            ws.path
+        };
+        let mut command = crate::core::cmd::async_git_cmd();
+        command
+            .current_dir(&lane)
+            .args(["rev-parse", "--is-inside-work-tree"]);
+        crate::core::lane_git::harden_foreign_command(command.as_std_mut(), &lane).unwrap();
+        assert!(crate::core::lane_git::LaneGit::resolve(&lane)
+            .unwrap()
+            .is_pinned());
+        let output = command.output().await.unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "true");
+    }
+
+    /// A linked project has a .git file. Its run's registration lives in the common
+    /// directory, so pointing back into the project's .git would break the checkout.
+    #[tokio::test]
+    async fn a_run_from_a_linked_project_keeps_its_common_git_directory() {
+        let (_dir, repo) = make_test_repo().await;
+        git(&repo, &["worktree", "add", "--detach", "linked"]);
+        let project = repo.join("linked");
+        let ws = Workspace::create_before_hooks(&project, "linked", "deadbeef", None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            git_text(&ws.path, &["rev-parse", "HEAD"]),
+            git_text(&repo, &["rev-parse", "HEAD"])
+        );
     }
 
     #[tokio::test]
