@@ -13190,13 +13190,15 @@ async fn deliver_authorized_worker_manifest_inner(
     let normalized_manifest_json = stored.to_string();
     let provider_changes = {
         let exec_id = exec.id.clone();
-        db.with_read_conn(move |conn| crate::db::orchestration::provider_changes(conn, &exec_id))
-            .await
-            .unwrap_or_else(|error| {
-                // The delivery itself must not fail on a missing annotation.
-                tracing::warn!("provider changes unreadable for the review card: {error}");
-                Vec::new()
-            })
+        db.with_read_conn(move |conn| {
+            crate::db::orchestration::provider_changes_of_round(conn, &exec_id)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            // The delivery itself must not fail on a missing annotation.
+            tracing::warn!("provider changes unreadable for the review card: {error}");
+            Vec::new()
+        })
     };
     let lang = room_lang(db, &exec.parent_discussion_id).await;
     let mut review_request = build_review_request_message(
