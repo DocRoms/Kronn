@@ -12,6 +12,58 @@ pub struct UnitTestBinary;
 #[cfg(feature = "test-support")]
 inventory::collect!(UnitTestBinary);
 
+/// Keep the resource when the probe succeeds, so a test can use its actual
+/// bind as the probe. Only Seatbelt's EPERM permits skipping (KT-2042).
+#[cfg(all(unix, any(test, feature = "test-support")))]
+#[track_caller]
+pub fn probe<T>(operation: &str, result: std::io::Result<T>) -> Option<T> {
+    match result {
+        Ok(resource) => Some(resource),
+        #[cfg(target_os = "macos")]
+        Err(error) if error.raw_os_error() == Some(libc::EPERM) => {
+            eprintln!("skipped: the validation sandbox refuses {operation} (EPERM)");
+            None
+        }
+        Err(error) => panic!("{operation}: {error}"),
+    }
+}
+
+/// Check the same lookup the power-lease tests need. A sysctl size query
+/// succeeds even when pgrep cannot reach sysmond. Keep a known child alive
+/// until pgrep exits so a missing match is always a failure.
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub fn can_observe_child() -> bool {
+    use std::process::Stdio;
+    let mut child = crate::core::cmd::sync_tool_cmd("/bin/cat")
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start the child for the process table probe");
+    let result = crate::core::cmd::sync_tool_cmd("pgrep")
+        .args(["-x", "-P", &std::process::id().to_string(), "cat"])
+        .env("LC_ALL", "C")
+        .output();
+    // wait closes cat's stdin. Reap it even when pgrep failed to start.
+    assert!(child.wait().unwrap().success());
+    let Some(output) = probe("process table", result) else {
+        return false;
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.code() == Some(3)
+        && (stderr.contains("sysmond service not found")
+            || stderr.contains("Operation not permitted"))
+    {
+        eprintln!("skipped: pgrep cannot read the process table: {stderr}");
+        return false;
+    }
+    let pids = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && pids.lines().any(|pid| pid.parse() == Ok(child.id())),
+        "pgrep missed the known child ({}) {stderr}",
+        output.status
+    );
+    true
+}
+
 /// Writes `content` as an executable at `path` from a child process that
 /// starts nothing: the way a test writes a program it then runs. A descriptor
 /// this process opened for writing is copied into the child of any concurrent
@@ -194,6 +246,16 @@ mod tests {
             assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), time);
         }
         assert_eq!(fs::read_to_string(file).unwrap(), "fixture");
+    }
+
+    #[cfg(unix)] // the socket probe distinguishes POSIX EPERM from EACCES
+    #[test]
+    #[should_panic(expected = "test probe")]
+    fn the_sandbox_probe_does_not_skip_other_permission_errors() {
+        super::probe::<()>(
+            "test probe",
+            Err(std::io::Error::from_raw_os_error(libc::EACCES)),
+        );
     }
 
     /// Only manifests count. A previous branch may have left bindings

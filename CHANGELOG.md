@@ -353,6 +353,8 @@ Release notes for 0.9.3 and earlier are available in the
 - The frontend tests reset shared data between cases. A nightly run
   shuffles the tests and prints the seed so developers can replay the order
   (KT-1521).
+- On macOS, tests that need a local socket or a process lookup now
+  check whether the sandbox allows that operation (KT-2042).
 
 ## [0.15.4] - 2026-12-20
 
