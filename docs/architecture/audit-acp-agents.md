@@ -90,7 +90,7 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
-   [src: file: backend/src/agents/runner.rs:7498-7501#lifeline_stdin].
+   [src: file: backend/src/agents/runner.rs:7503-7506#lifeline_stdin].
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
@@ -147,7 +147,7 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17737-17743#total_cost_usd] [src: file: backend/src/agents/runner.rs:7367-7369#usd_micros] [src: file: backend/src/agents/runner.rs:12518-12524#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17737-17743#total_cost_usd] [src: file: backend/src/agents/runner.rs:7372-7374#usd_micros] [src: file: backend/src/agents/runner.rs:12523-12529#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost

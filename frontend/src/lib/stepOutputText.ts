@@ -57,6 +57,47 @@ export interface OutputTranslator {
   tp: (key: string, count: number, ...args: (string | number)[]) => string;
 }
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** KT-2518 — a display label for a known engine result, never a rewrite of
+ * the output read by templates. Check the recorded kind, not the current step. */
+export function stepDisplaySummary(kind: string | null | undefined, output: string, { t }: OutputTranslator): string | null {
+  if (kind === 'ApiCall' || kind === 'BatchApiCall') {
+    // Only the engine's guard, never a phrase found in an API response.
+    const guard = /^Security: Refusing to call (\S+) — DNS resolution failed: /.exec(output);
+    if (guard) return t('run.guardDns', guard[1]);
+    const address = /^Security: Refusing to call (\S+) — resolves to loopback\/private IP (\S+)$/.exec(output);
+    if (address) return t('run.guardPrivate', address[1], address[2]);
+    const host = /^Security: Refusing to call (\S+): plugin base URL is (\S+)$/.exec(output);
+    if (host) return t('run.guardHost', host[1], host[2]);
+    if (output === 'Security: Target URL has no host component') return t('run.guardNoHost');
+    if (output.startsWith('Security: Target URL cannot be parsed: ')) return t('run.guardInvalid');
+    return null;
+  }
+  if (kind !== 'TaskBoard' && kind !== 'PublishPageData') return null;
+  const envelope = parseEnvelope(output);
+  if (!envelope || envelope.before.trim() || withoutSignals(envelope.after)) return null;
+  const value = envelope.value;
+  if (!record(value) || value.status !== 'OK' || !record(value.data)) return null;
+  if (kind === 'TaskBoard') {
+    const { tag, counts } = value.data;
+    if (typeof tag !== 'string' || !record(counts)) return null;
+    const { todo, in_progress, done } = counts;
+    if (!count(todo) || !count(in_progress) || !count(done)) return null;
+    return t('run.boardSummary', tag, todo, in_progress, done);
+  }
+  const { page_id, data_revision, changed_datasets, unchanged_datasets, points_added } = value.data;
+  if (typeof page_id !== 'string' || !count(data_revision) || !count(points_added)
+    || !Array.isArray(changed_datasets) || !Array.isArray(unchanged_datasets)) return null;
+  return t('run.artifactSummary', page_id, data_revision, changed_datasets.length, unchanged_datasets.length, points_added);
+}
+
 /** The engine's English summary of a JsonData step for `data` (`json_data_step::build_summary`). */
 function jsonDataSummary(data: unknown): string {
   if (Array.isArray(data)) return `JSON data (${data.length} item(s))`;

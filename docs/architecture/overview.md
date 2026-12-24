@@ -73,7 +73,7 @@ Three Docker services behind nginx gateway:
   content is withheld even when tags are split across chunks or never closed;
   once visible answer content starts, identically named literal tags are
   preserved. The same final sanitizer runs on persisted discussion output.
-  [src: file: backend/src/agents/runner.rs:10332-10442#LeadingThinkingFilter]
+  [src: file: backend/src/agents/runner.rs:10337-10447#LeadingThinkingFilter]
   [src: file: backend/src/api/discussions/streaming.rs:6759-6770#strip_leading_thinking_blocks]
 
 ### Discussions
@@ -273,8 +273,8 @@ is still cut, by its own (wider) bound, with a reason naming the tool instead
 of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:45-58#TOOL_TIMEOUT_MULTIPLIER] [src: file: backend/src/agents/idle_watchdog.rs:131-170#begin_tool]
 [src: file: backend/src/agents/idle_watchdog.rs:297-310#tool_stall_reason]
-[src: file: backend/src/agents/runner.rs:7233#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7310-7325#begin_tool]
-[src: file: backend/src/agents/runner_idle_test.rs:2079-2206#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
+[src: file: backend/src/agents/runner.rs:7238#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7310-7325#begin_tool]
+[src: file: backend/src/agents/runner_idle_test.rs:2086-2213#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
 [src: file: backend/src/acp.rs:1794-1808#ToolCallEnded] [src: file: backend/src/acp.rs:619-624#Activity]
 
 **Input validation**: title ≤ 500 chars, content ≤ 100KB, workflow ≤ 20 steps, workflow name ≤ 200 chars.

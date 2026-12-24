@@ -440,6 +440,9 @@ Release notes for 0.9.3 and earlier are available in the
   connection, even if the client supplies no targets (KT-2516).
 - The plugin scan shows its explanation in the interface language. Expand
   Technical details to read the original diagnostic (KT-2340).
+- Workflow validation names steps in French using the terms from the editor.
+  The run view summarizes task boards, Artifact updates and blocked API calls
+  in the interface language and keeps the original output available (KT-2518).
 
 ### Internal
 

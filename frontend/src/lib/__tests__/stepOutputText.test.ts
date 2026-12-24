@@ -1,5 +1,6 @@
+import { t } from '../i18n';
 import { describe, expect, it } from 'vitest';
-import { readableStepOutput, stepOutputPreview } from '../stepOutputText';
+import { readableStepOutput, stepDisplaySummary, stepOutputPreview } from '../stepOutputText';
 
 const envelope = (value: unknown, before = '', after = '') =>
   `${before}---STEP_OUTPUT---\n${JSON.stringify(value)}\n---END_STEP_OUTPUT---${after}`;
@@ -70,5 +71,46 @@ describe('readableStepOutput', () => {
 
   it('keeps a plain output as it is', () => {
     expect(readableStepOutput('**done**')).toBe('**done**');
+  });
+});
+
+describe('stepDisplaySummary', () => {
+  const language = { t: (key: string, ...args: (string | number)[]) => [key, ...args].join('|'), tp: () => '' };
+  it.each([
+    ['fr', 'Tableau', 'publié', 'Appel bloqué'],
+    ['en', 'Board', 'published', 'Request blocked'],
+    ['es', 'Tablero', 'publicado', 'Solicitud bloqueada'],
+    ['zh', '看板', '已发布', '请求被阻止'],
+  ] as const)('presents the same stored outputs in %s', (locale, board, published, blocked) => {
+    const reader = { t: t.bind(null, locale), tp: () => '' };
+    const output = (data: unknown) => envelope({ data, status: 'OK' }, '', '\n[SIGNAL: OK]');
+    const tasks = output({ tag: 'guide', counts: { todo: 3, in_progress: 2, done: 1 } });
+    const page = output({ page_id: 'guide', data_revision: 8, changed_datasets: ['x'], unchanged_datasets: [], points_added: 4 });
+    const guard = 'Security: Refusing to call host.test — DNS resolution failed: no records';
+    const label = stepDisplaySummary('TaskBoard', tasks, reader);
+    expect(label).toContain(board);
+    expect(label).toMatch(/guide.*3.*2.*1/);
+    const artifact = stepDisplaySummary('PublishPageData', page, reader);
+    expect(artifact).toContain(published);
+    expect(artifact).toMatch(/guide.*8.*1.*0.*4/);
+    expect(stepDisplaySummary('ApiCall', guard, reader)).toContain(blocked);
+    expect(stepDisplaySummary('ApiCall', guard, reader)).not.toContain('no records');
+  });
+
+  it('uses the recorded board counts, leaving user text and malformed records alone', () => {
+    const board = (done: unknown) => envelope({ status: 'OK', data: { tag: 'guide', counts: { todo: 2, in_progress: 0, done } } });
+    expect(stepDisplaySummary('TaskBoard', board(1), language)).toBe('run.boardSummary|guide|2|0|1');
+    expect(stepDisplaySummary('TaskBoard', board(-1), language)).toBeNull();
+    expect(stepDisplaySummary('Agent', board(1), language)).toBeNull();
+    expect(stepDisplaySummary('PublishPageData', board(1), language)).toBeNull();
+  });
+
+  it('separates a blocked request from the resolver detail without rewriting arbitrary prose', () => {
+    const error = 'Security: Refusing to call host.test — DNS resolution failed: no records';
+    expect(stepDisplaySummary('ApiCall', error, language)).toBe('run.guardDns|host.test');
+    expect(stepDisplaySummary('ApiCall', 'quoted: ' + error, language)).toBeNull();
+    expect(stepDisplaySummary('Agent', error, language)).toBeNull();
+    expect(stepDisplaySummary('ApiCall', 'Security: Refusing to call host.test — resolves to loopback/private IP ::1', language))
+      .toBe('run.guardPrivate|host.test|::1');
   });
 });

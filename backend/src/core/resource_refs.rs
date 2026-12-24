@@ -208,7 +208,7 @@ pub fn resolve_structured_references(
             };
             if kind != field_kind {
                 errors.push(format!(
-                    "Step « {name} »: `{}` names a {kind}, this field expects a {field_kind}",
+                    "Étape « {name} » : `{}` désigne une ressource de type {kind}. Ce champ attend le type {field_kind}.",
                     value.trim()
                 ));
                 continue;
@@ -221,9 +221,9 @@ pub fn resolve_structured_references(
             match resolve_symbolic_reference(conn, &format!("{kind}:{slug}"), project_id) {
                 Ok(Some(id)) => *value = id,
                 Ok(None) => errors.push(format!(
-                    "Step « {name} »: unknown resource reference `{REF_PREFIX}{kind}:{slug}` (import or create it first)"
+                    "Étape « {name} » : référence inconnue `{REF_PREFIX}{kind}:{slug}`. Importez ou créez cette ressource."
                 )),
-                Err(error) => errors.push(format!("Step « {name} »: {error}")),
+                Err(error) => errors.push(format!("Étape « {name} » : {error}")),
             }
         }
     }
@@ -745,7 +745,7 @@ mod tests {
         ];
         let error = resolve_structured_references(&conn, &mut broken, None, false).unwrap_err();
         assert!(
-            error.contains("« b »") && error.contains("expects a prompt"),
+            error.contains("« b »") && error.contains("attend le type prompt"),
             "{error}"
         );
         assert!(error.contains("ref:prompt:missing"), "{error}");

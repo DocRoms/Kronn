@@ -91,7 +91,7 @@ discussion layer decides `new` and its reason; the runner reports a refused
 resume once the runtime answered it. Runtimes that never resume record nothing.
 [src: file: backend/src/api/discussions/streaming.rs:3359-3491#resume_with_delta_if_possible]
 [src: file: backend/src/api/discussions/streaming.rs:3493-3503#settle_turn_continuity]
-[src: file: backend/src/agents/runner.rs:7512-7524#resume_refused]
+[src: file: backend/src/agents/runner.rs:7517-7529#resume_refused]
 
 ## Deterministic qualification boundaries
 

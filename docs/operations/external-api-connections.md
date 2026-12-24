@@ -141,7 +141,7 @@ Mention the saved alias, such as `@nvidia` or `@company-proxy`, in the message.
 Kronn resolves named connection mentions before canonicalizing the requested
 agent targets, and carries the exact connection identifier in that target.
 [src: file: backend/src/db/external_api_connections.rs:266-300#target_for_connection]
-[src: file: backend/src/api/discussions/messaging.rs:748-791#resolve_connection_mentions]
+[src: file: backend/src/api/discussions/messaging.rs:597-640#resolve_connection_mentions]
 
 A message sent with no `targets`, as an API client does, also starts the room's own
 agents its text names: `@claude @ollama @nvidia` in a Claude Code room with Ollama
@@ -166,7 +166,7 @@ identity source once the detailed discussion is loaded. OpenAI-compatible
 usage markers are also counted for `Custom`, so OpenRouter token totals follow
 the same per-turn aggregation as LiteLLM and NVIDIA.
 [src: file: frontend/src/lib/externalAgentIdentity.ts:81-107#discussionConnectionId]
-[src: file: backend/src/agents/runner.rs:18067-18095#ollama_tokens]
+[src: file: backend/src/agents/runner.rs:18072-18100#ollama_tokens]
 
 Aliases are unique without regard to case. If an alias is already owned by
 another connection, create or update fails instead of silently routing to the

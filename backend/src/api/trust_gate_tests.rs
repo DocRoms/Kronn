@@ -7968,7 +7968,7 @@ async fn a_stale_level_approved_step_loses_its_approval_at_run() {
                     .await;
             let output = step_output(&run, &step.name);
             assert!(
-                output.contains("refused") && output.contains("timeout"),
+                output.contains("refus") && output.contains("timeout"),
                 "{name}: {output}"
             );
             let after = stored_workflow(&state, &stored.id).await;
@@ -8566,7 +8566,7 @@ fn readiness_flags_a_legacy_level_approved_step_a_level_never_approves() {
         assert_eq!(found[0].kind, WorkflowBlockerKind::HumanApproval);
         assert!(found[0].human_only);
         assert!(
-            found[0].message.contains("A human must activate it"),
+            found[0].message.contains("Une personne doit cliquer"),
             "{}",
             found[0].message
         );

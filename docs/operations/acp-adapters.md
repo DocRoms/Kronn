@@ -50,7 +50,7 @@ the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs:6359-6387#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4569-4587#task_worker_route_policy]
 [src: file: backend/src/agents/runner.rs:5699#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:17429-17439#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17434-17444#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:349-488#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -63,7 +63,7 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs:307-326#install]
 [src: file: backend/src/acp/adapter_process.rs:351-361#cancel]
 [src: file: backend/src/agents/runner.rs:7438-7469#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:7438-7463#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:7443-7468#acp_failure_diagnostic]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
 `--resume` of a deleted one fails the turn ("No conversation found with session
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:15006-15009#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:15011-15014#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:6109]
 [src: file: backend/src/agents/runner.rs:6214]
 [src: file: backend/src/api/discussions/streaming.rs:4942]
@@ -92,7 +92,7 @@ The desktop resolves it through Tauri's resource directory and sets
 configured but missing executable fails closed instead of using a developer's
 source checkout. Docker and source development keep the existing script route.
 [src: file: desktop/src-tauri/src/main.rs:1207-1225#KRONN_INTERNAL_MCP_EXECUTABLE]
-[src: file: backend/src/agents/runner.rs:7884-7903#resolve_internal_mcp_command]
+[src: file: backend/src/agents/runner.rs:7889-7908#resolve_internal_mcp_command]
 
 The embedded backend exports its actual loopback port as `KRONN_BACKEND_URL`
 before starting agent dispatch and MCP configuration sync. Generated desktop
@@ -260,7 +260,7 @@ project path never reuses that identifier.
   `KRONN_HOST_MCP_SYNC=1`. Project configuration still syncs.
   [src: file: backend/src/core/mcp_scanner.rs:1092-1117]
   [src: file: backend/src/core/mcp_scanner.rs:1132-1135#in_linked_checkout]
-  [src: file: backend/src/core/mcp_scanner.rs:3141-3169#sync_affected_projects]
+  [src: file: backend/src/core/mcp_scanner.rs:3180-3208#sync_affected_projects]
 - **Codex project tools.** Full Access preapproves the tools of the MCP
   servers admitted by the project broker on each turn, including resumes.
   The sandbox flag alone cannot grant this permission. Workers and steps
@@ -269,7 +269,7 @@ project path never reuses that identifier.
   checks both ownership records, the command, arguments and environment
   before using the host key. Only the permission is passed on the command
   line. Ambiguous names and mismatched credential entries get no such grant.
-  [src: file: backend/src/core/mcp_scanner.rs:7607-7688#synced_codex_project_keys]
+  [src: file: backend/src/core/mcp_scanner.rs:7646-7727#synced_codex_project_keys]
   [src: file: backend/src/acp/codex_adapter.rs:1575-1662#synced_project_tools_use_the_codex_key_without_exposing_credentials]
   [src: file: backend/src/acp/codex_adapter.rs:305-446#codex_project_mcp_override]
   [src: file: backend/src/acp/codex_adapter.rs:592-619]

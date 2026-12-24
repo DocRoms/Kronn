@@ -273,7 +273,7 @@ async fn model_id_guard_workflow_delegate_worker_and_decide_models_are_refused()
         });
         for step in [mapped, defaulted] {
             let error = validate_step_models(&step).expect_err("a worker model is refused");
-            assert!(error.contains("worker `"), "{bad:?}: {error}");
+            assert!(error.contains("agent délégué `"), "{bad:?}: {error}");
             let Json(refused) =
                 create_as(state.clone(), request(vec![step]), WorkflowWriter::Human).await;
             assert_model_refusal(&refused.error.expect("create refuses"), &bad);
@@ -284,7 +284,7 @@ async fn model_id_guard_workflow_delegate_worker_and_decide_models_are_refused()
             ..Default::default()
         });
         let error = validate_step_models(&decide).expect_err("a Decide model is refused");
-        assert!(error.contains("decide"), "{bad:?}: {error}");
+        assert!(error.contains("décision"), "{bad:?}: {error}");
         assert_model_refusal(&error, &bad);
     }
     assert!(stored(&state).await.is_empty(), "create wrote nothing");

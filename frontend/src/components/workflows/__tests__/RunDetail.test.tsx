@@ -122,6 +122,22 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
     expect(screen.getByText(/mcp-github · \/repos\/anthropics\/cookbook\/issues/)).toBeInTheDocument();
   });
 
+  it('keeps publication output intact behind the localized run summary', () => {
+    const data = { page_id: 'guide', data_revision: 3, changed_datasets: ['traffic'], unchanged_datasets: [], points_added: 4 };
+    const output = '---STEP_OUTPUT---\n' + JSON.stringify({ status: 'OK', data, summary: 'Artifact published' }) + '\n---END_STEP_OUTPUT---\n[SIGNAL: OK]';
+    const run = mkRun({ step_results: [mkResult({ output, step_kind: 'PublishPageData' })] });
+    render(<RunDetail run={run} onDelete={() => {}} />);
+    const summary = 'run.artifactSummary:guide,3,1,0,4';
+    expect(screen.getByText(summary)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /main/ }));
+    expect(screen.getByText(summary)).toBeVisible();
+    const raw = screen.getByText(/changed_datasets/);
+    expect(raw).not.toBeVisible();
+    fireEvent.click(screen.getByText('run.originalOutput'));
+    expect(raw).toBeVisible();
+    expect(run.step_results[0].output).toBe(output);
+  });
+
   it('shows the resolved model/tier badge on an Agent step (step_model)', () => {
     const run = mkRun({
       step_results: [mkResult({ step_kind: 'Agent', step_agent: 'ClaudeCode', step_model: 'sonnet · reasoning' })],

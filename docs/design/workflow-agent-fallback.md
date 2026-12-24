@@ -282,7 +282,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
 Run Detail renders them. [src: file: backend/src/models/discussions.rs:367-415#DiscussionMessage]
 [src: file: backend/src/models/workflows.rs:2790-2803#step_agent]
-[src: file: frontend/src/components/workflows/RunDetail.tsx:1335-1342#StepModelBadge]
+[src: file: frontend/src/components/workflows/RunDetail.tsx:1337-1344#StepModelBadge]
 
 Workflow Agent steps also keep a per-attempt trail (`StepResult.agent_provenance`:
 every retry, repair, escalation and review/author turn, with the requested and

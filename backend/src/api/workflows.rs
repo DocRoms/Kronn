@@ -190,14 +190,14 @@ fn validate_on_failure_steps(steps: &[WorkflowStep]) -> Result<(), String> {
     for s in steps {
         if matches!(s.step_type, StepType::Gate) {
             return Err(format!(
-                "Rollback step « {} » : type Gate interdit dans la chaîne on_failure (impossible à reprendre, le run est déjà Failed).",
-                s.name
+                "Étape de reprise « {} » : {} est interdite dans `on_failure` car le run a déjà échoué.",
+                s.name, s.step_type.interface_term()
             ));
         }
         if matches!(s.step_type, StepType::DelegateSubtasks) {
             return Err(format!(
-                "Rollback step « {} » : type DelegateSubtasks interdit dans la chaîne on_failure (une compensation ne lance pas de nouveau travail).",
-                s.name
+                "Étape de reprise « {} » : « {} » est interdit dans `on_failure`. Une compensation ne peut pas lancer de nouveau travail.",
+                s.name, s.step_type.interface_term()
             ));
         }
     }
@@ -495,7 +495,7 @@ fn known_step_directives(steps: &[WorkflowStep], saved: &[WorkflowStep]) -> Resu
             })
             .map_or(&[], |old| &old.directive_ids);
         crate::api::quick_prompts::known_directives(&step.directive_ids, kept)
-            .map_err(|e| format!("Step « {} »: {e}", step.name))
+            .map_err(|e| format!("Étape « {} » : {e}", step.name))
     })
 }
 
@@ -563,7 +563,7 @@ pub fn validate_workflow_models(wf: &Workflow) -> Result<(), String> {
 fn validate_step_models(step: &WorkflowStep) -> Result<(), String> {
     let name = &step.name;
     crate::models::check_agent_settings_model(step.agent_settings.as_ref())
-        .map_err(|error| format!("Step `{name}`: {error}"))?;
+        .map_err(|error| format!("Étape « {name} » : {error}"))?;
     if let Some(delegate) = step.delegate_subtasks.as_ref() {
         let workers = delegate
             .worker_map
@@ -577,12 +577,12 @@ fn validate_step_models(step: &WorkflowStep) -> Result<(), String> {
             );
         for (key, worker) in workers {
             crate::models::setup::check_optional_model(worker.model.as_deref())
-                .map_err(|error| format!("Step `{name}`, worker `{key}`: {error}"))?;
+                .map_err(|error| format!("Étape « {name} », agent délégué `{key}` : {error}"))?;
         }
     }
     if let Some(decide) = step.decide.as_ref() {
         crate::models::setup::check_optional_model(decide.model.as_deref())
-            .map_err(|error| format!("Step `{name}`, decide: {error}"))?;
+            .map_err(|error| format!("Étape « {name} », décision : {error}"))?;
     }
     let shadow_models = step
         .shadows
@@ -595,7 +595,7 @@ fn validate_step_models(step: &WorkflowStep) -> Result<(), String> {
         );
     for (shadow, agent) in shadow_models {
         crate::models::setup::check_optional_model(agent.and_then(|a| a.model.as_deref()))
-            .map_err(|error| format!("Step `{name}`, shadow `{shadow}`: {error}"))?;
+            .map_err(|error| format!("Étape « {name} », ombre « {shadow} » : {error}"))?;
     }
     Ok(())
 }
@@ -961,19 +961,19 @@ fn validate_owner_browser(s: &WorkflowStep, in_docker: bool) -> Result<(), Strin
     }
     if !matches!(s.step_type, StepType::Agent) {
         return Err(format!(
-            "Step « {} »: `agent_settings.owner_browser` applies to Agent steps only",
+            "Étape « {} » : `agent_settings.owner_browser` s’applique uniquement aux étapes Agent",
             s.name
         ));
     }
     if let Some(why) = crate::models::AgentSettings::owner_browser_refusal(&s.agent) {
         return Err(format!(
-            "Step « {} »: `agent_settings.owner_browser` refused: {why}",
+            "Étape « {} » : accès au navigateur du propriétaire refusé (`agent_settings.owner_browser`). {why}",
             s.name
         ));
     }
     if in_docker {
         return Err(format!(
-            "Step « {} »: `agent_settings.owner_browser` is not available under Docker: the browser and its extension are on the host",
+            "Étape « {} » : Sous Docker, le navigateur du propriétaire et son extension restent sur l’hôte. Désactivez `agent_settings.owner_browser`.",
             s.name
         ));
     }
@@ -1002,21 +1002,21 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             )),
             chain,
         )
-        .map_err(|e| format!("Step « {} »: {e}", s.name))?;
+        .map_err(|e| format!("Étape « {} » : {e}", s.name))?;
     }
     crate::core::skill_versions::validate_pins(&s.skill_ids)
-        .map_err(|e| format!("Step « {} »: {e}", s.name))?;
+        .map_err(|e| format!("Étape « {} » : {e}", s.name))?;
     if let Some(max) = s.max_duration_secs {
         use crate::workflows::steps::MAX_STEP_DURATION_SECS;
         if max == 0 || max > MAX_STEP_DURATION_SECS {
             return Err(format!(
-                "Step « {} »: `max_duration_secs` must be between 1 and {MAX_STEP_DURATION_SECS} seconds (got {max}; omit it for no ceiling)",
+                "Étape « {} » : indiquez une durée entre 1 et {MAX_STEP_DURATION_SECS} secondes pour `max_duration_secs` (valeur reçue : {max}). Omettez ce champ pour ne pas fixer de limite.",
                 s.name
             ));
         }
         if !matches!(s.step_type, StepType::Agent | StepType::Exec) {
             return Err(format!(
-                "Step « {} »: `max_duration_secs` only applies to Agent and Exec steps",
+                "Étape « {} » : `max_duration_secs` s’applique uniquement aux étapes Agent et Exec",
                 s.name
             ));
         }
@@ -1024,13 +1024,13 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
     match (s.quick_prompt_version, s.quick_prompt_id.as_deref()) {
         (Some(0), _) => {
             return Err(format!(
-                "Step « {} »: Quick Prompt versions start at 1",
+                "Étape « {} » : les versions de Quick Prompt commencent à 1",
                 s.name
             ))
         }
         (Some(_), None) => {
             return Err(format!(
-                "Step « {} »: `quick_prompt_version` needs a `quick_prompt_id`",
+                "Étape « {} » : renseignez `quick_prompt_id` pour choisir une version avec `quick_prompt_version`",
                 s.name
             ))
         }
@@ -1039,13 +1039,13 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
     if let Some(tools) = s.agent_settings.as_ref().and_then(|a| a.tools.as_ref()) {
         if !matches!(s.step_type, StepType::Agent) {
             return Err(format!(
-                "Step « {} »: `agent_settings.tools` applies to Agent steps only",
+                "Étape « {} » : `agent_settings.tools` s’applique uniquement aux étapes Agent",
                 s.name
             ));
         }
         tools
             .validate(&s.agent)
-            .map_err(|error| format!("Step « {} »: {error}", s.name))?;
+            .map_err(|error| format!("Étape « {} » : {error}", s.name))?;
     }
     validate_owner_browser(s, crate::core::env::is_docker())?;
     if !s.read_only_repos.is_empty() {
@@ -1053,7 +1053,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             || !matches!(s.agent, AgentType::ClaudeCode | AgentType::Codex)
         {
             return Err(format!(
-                "Step « {} »: read_only_repos requires a Claude Code or Codex Agent step",
+                "Étape « {} » : `read_only_repos` nécessite une étape Agent avec Claude Code ou Codex",
                 s.name
             ));
         }
@@ -1061,7 +1061,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             path.trim().is_empty() || !crate::core::scanner::resolve_host_path(path).is_absolute()
         }) {
             return Err(format!(
-                "Step « {} »: read_only_repos requires absolute local repository paths",
+                "Étape « {} » : indiquez les chemins absolus des dépôts locaux dans `read_only_repos`",
                 s.name
             ));
         }
@@ -1756,7 +1756,7 @@ fn validate_exec_steps_under(
         if !s.exec_script_files.is_empty() {
             if !matches!(s.step_type, StepType::Exec) {
                 return Err(format!(
-                    "Step « {} » : `exec_script_files` only applies to Exec steps.",
+                    "Étape « {} » : `exec_script_files` s’applique uniquement aux étapes Exec.",
                     s.name
                 ));
             }
@@ -1801,8 +1801,8 @@ fn validate_exec_steps_under(
                         crate::core::quick_exec_rules::quick_exec_command_refusal(cmd)
                     {
                         return Err(format!(
-                            "CollectApiData step « {} », source « {} »: `{}` cannot be a Quick Exec command ({refusal}); name the CLI binary itself.",
-                            s.name, source.alias, cmd
+                            "Étape {} « {} », source « {} » : `{}` ne peut pas servir de commande Quick Exec ({refusal}). Indiquez directement le nom du programme.",
+                            s.step_type.interface_term(), s.name, source.alias, cmd
                         ));
                     }
                     if !allowlist.iter().any(|allowed| allowed == cmd) {
@@ -6633,7 +6633,7 @@ pub fn remap_workflow_step_dependencies(
             Ok(())
         } else if require_complete_bundle {
             Err(format!(
-                "Step `{step_name}` référence {kind} `{id}`, qui manque au bundle. Ré-exportez le workflow source avec Kronn 0.10.0 ou plus récent."
+                "L’étape « {step_name} » référence {kind} `{id}`, qui manque au bundle. Ré-exportez le workflow source avec Kronn 0.10.0 ou plus récent."
             ))
         } else {
             Ok(())
@@ -8703,10 +8703,10 @@ pub async fn test_batch_step(
                 ctx.set("previous_step.data".to_string(), prev.clone());
             }
             warnings.push(format!(
-                "Votre template utilise `{{{{steps.{name}.data}}}}` mais le step « {name} » \
+                "Votre gabarit utilise `{{{{steps.{name}.data}}}}` mais l’étape « {name} » \
                  n'est pas en mode « Structured ». En production, `.data` ne sera pas disponible — \
-                 seulement `.output`. Pour corriger : cochez « Structured » sur le step « {name} » \
-                 (le step précédent), OU remplacez `.data` par `.output` dans « Liste des items ». \
+                 seulement `.output`. Pour corriger : cochez « Structured » sur l’étape « {name} » \
+                 (l’étape précédente), ou remplacez `.data` par `.output` dans « Liste des items ». \
                  Ce test continue avec un fallback pour vous montrer le résultat.",
                 name = step_name
             ));
@@ -11941,13 +11941,13 @@ mod tests {
         let codex = validate_owner_browser(&browser_step(AgentType::Codex, StepType::Agent), false)
             .unwrap_err();
         assert!(
-            codex.contains("no adapter for the owner's browser"),
+            codex.contains("aucun adaptateur pour le navigateur"),
             "{codex}"
         );
         let exec =
             validate_owner_browser(&browser_step(AgentType::ClaudeCode, StepType::Exec), false)
                 .unwrap_err();
-        assert!(exec.contains("Agent steps only"), "{exec}");
+        assert!(exec.contains("uniquement aux étapes Agent"), "{exec}");
         let off = WorkflowStep {
             agent_settings: None,
             ..browser_step(AgentType::Codex, StepType::Agent)
@@ -12504,7 +12504,7 @@ mod tests {
             "error should name the offending step, got: {}",
             err
         );
-        assert!(err.to_lowercase().contains("gate"));
+        assert!(err.contains("Validation humaine"));
     }
 
     // ─── Phase 5 — Exec allowlist validation ─────────────────────────────
@@ -13126,10 +13126,10 @@ mod tests {
             .map(|b| b.message.clone())
             .unwrap_or_default();
         assert!(
-            said.contains("recovery after a failure stops there"),
+            said.contains("la reprise après échec s’arrête ici"),
             "{said}"
         );
-        assert!(!said.contains("every run"), "{said}");
+        assert!(!said.contains("chaque run"), "{said}");
         assert_eq!(
             crate::workflows::schedule_pause::static_cause(&parent, &lookup),
             Some(crate::workflows::schedule_pause::ConfigCause::SubWorkflowChildDisabled)
@@ -14262,13 +14262,13 @@ mod tests {
             step.max_duration_secs = Some(too_long);
             assert!(validate_step_required_fields(&step)
                 .unwrap_err()
-                .contains("between 1 and 86400"));
+                .contains("entre 1 et 86400"));
         }
         step.max_duration_secs = Some(60);
         step.step_type = StepType::Notify;
         assert!(validate_step_required_fields(&step)
             .unwrap_err()
-            .contains("only applies to Agent and Exec"));
+            .contains("uniquement aux étapes Agent et Exec"));
     }
 
     #[test]
@@ -14366,7 +14366,7 @@ mod tests {
         let error = validate_exec_steps(&[shell], &["bash".into()])
             .expect_err("shell binaries must fail at save time");
         assert!(
-            error.contains("cannot be a Quick Exec command"),
+            error.contains("ne peut pas servir de commande Quick Exec"),
             "got: {error}"
         );
         let error = validate_exec_steps(&[collect], &[]).expect_err("missing allowlist must fail");
@@ -17878,6 +17878,8 @@ mod tests {
         let mut files = vec![
             src.join("api/workflows.rs"),
             src.join("core/inline_code.rs"),
+            src.join("core/resource_refs.rs"),
+            src.join("workflows/readiness/routed_data.rs"),
         ];
         for entry in std::fs::read_dir(src.join("workflows")).unwrap() {
             let path = entry.unwrap().path();
@@ -17895,8 +17897,22 @@ mod tests {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }
+                if [
+                    "Step «",
+                    "Step `",
+                    "Step {} reads",
+                    "Rollback step «",
+                    "This Decide step",
+                ]
+                .iter()
+                .any(|prefix| line.contains(prefix))
+                {
+                    found.push(format!("{}:{}: {}", file.display(), index + 1, line.trim()));
+                }
                 for kind in StepType::names() {
-                    if line.contains(&format!("Step {kind} «")) {
+                    if line.contains(&format!("Step {kind} «"))
+                        || line.contains(&format!("{kind} step «"))
+                    {
                         found.push(format!("{}:{}: {}", file.display(), index + 1, line.trim()));
                     }
                 }
@@ -18020,7 +18036,7 @@ mod tests {
         step.step_type = StepType::ApiCall;
         assert!(validate_step_required_fields(&step)
             .unwrap_err()
-            .contains("Agent steps only"));
+            .contains("uniquement aux étapes Agent"));
 
         let legacy: crate::models::AgentSettings =
             serde_json::from_value(serde_json::json!({"tier": "economy"})).unwrap();
@@ -18582,7 +18598,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            undeclared.contains("declares no launch variable `ticket`"),
+            undeclared.contains("ne déclare aucune variable de lancement `ticket`"),
             "{undeclared}"
         );
         assert!(validate_required_fields_per_type(&[step(" ", serde_json::json!({}))]).is_err());
@@ -18635,6 +18651,6 @@ mod tests {
         workflow.steps[0].exec_script_files[0].path = "scripts/run.cjs".into();
         assert!(validate_exec_definition(&workflow)
             .unwrap_err()
-            .contains("only applies to Exec steps"));
+            .contains("uniquement aux étapes Exec"));
     }
 }

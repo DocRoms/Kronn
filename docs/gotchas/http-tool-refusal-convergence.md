@@ -17,7 +17,7 @@ zero, so convergence never takes the rounds an audit needs to write. Room-visibl
 refusal traces are limited to two per logical tool and round, while aggregate
 refusal counts remain available to the ceiling report and final diagnostic.
 [src: file: backend/src/agents/runner.rs:50-55#MAX_LOOP_REFUSALS_PER_RESPONSE]
-[src: file: backend/src/agents/runner.rs:10204-10234#RefusalTraces]
+[src: file: backend/src/agents/runner.rs:10209-10239#RefusalTraces]
 [src: file: backend/src/agents/runner.rs:12480-12506]
 [src: file: backend/src/agents/runner.rs:12650-12650]
 

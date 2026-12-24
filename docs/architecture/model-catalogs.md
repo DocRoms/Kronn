@@ -61,7 +61,7 @@ is what is installed.
 Workflow readiness reports `model_unavailable` for an Agent step on such a
 model, and the run refuses it before any request. A shadow on one gives the
 `shadow_model_unavailable` warning and is skipped with that reason.
-[src: file: backend/src/workflows/readiness.rs:768-826#model_findings]
+[src: file: backend/src/workflows/readiness.rs:751-806#model_findings]
 
 ## Discovery boundaries
 
@@ -238,7 +238,7 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:16164-16204#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16169-16209#reasoning_effort]
 [src: file: backend/src/agents/runner.rs:16300-16331#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]

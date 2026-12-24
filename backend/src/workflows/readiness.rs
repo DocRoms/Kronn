@@ -26,19 +26,13 @@ pub const STALE_COMMAND_REASON: &str = "stale_command";
 /// never approves (an argument names a program, a runtime client).
 pub const LEVEL_NEVER_APPROVES_REASON: &str = "level_never_approves";
 /// KT-2212 round 14 (N4): the action a human takes on such a step.
-const LEVEL_STEP_APPROVAL_ACTION: &str = "Ask a human to approve the step with « Approuver » on \
-     the workflow page: their approval replaces the trust level's. An agent cannot approve it: \
-     never rewrite the line to dodge the approval.";
+const LEVEL_STEP_APPROVAL_ACTION: &str = "Demandez à une personne de cliquer sur « Approuver » dans la page du workflow. Son accord remplace celui du niveau de confiance. Un agent ne peut pas donner cet accord. Ne modifiez jamais la commande pour contourner cette vérification.";
 const STALE_QUICK_EXEC_ACTION: &str = "Edit the Quick Exec line to run the program directly \
      (for a time limit, use its timeout field instead of `timeout`). No activation runs the \
      line as stored.";
-const STALE_SOURCE_ACTION: &str = "Edit the step's inline source to run the program directly \
-     (for a time limit, use its timeout field instead of `timeout`). No approval runs it as \
-     stored.";
-const STALE_STEP_ACTION: &str = "Edit the Exec step to run the program directly (its \
-     `exec_timeout_secs` replaces `timeout`). No approval runs it as stored.";
-const SCRIPT_APPROVAL_ACTION: &str = "Ask a human to open the step in the workflow editor and \
-     save it, which approves the script's current content. An agent cannot pin a script hash.";
+const STALE_SOURCE_ACTION: &str = "Modifiez la source intégrée de l’étape pour lancer directement le programme. Réglez la durée dans le champ prévu. Même approuvée, la commande actuelle ne peut pas être exécutée.";
+const STALE_STEP_ACTION: &str = "Modifiez l’étape Exec pour lancer directement le programme. Réglez la durée avec `exec_timeout_secs`. Même approuvée, la commande actuelle ne peut pas être exécutée.";
+const SCRIPT_APPROVAL_ACTION: &str = "Demandez à une personne d’ouvrir et d’enregistrer l’étape dans l’éditeur pour approuver le contenu actuel du script. Un agent ne peut pas fixer son empreinte.";
 
 const REPOSITORY_APPROVAL_ACTION: &str = "Ask a human to approve the workflow in the \
      project's repository resources: it was imported from the repository and its current \
@@ -586,14 +580,9 @@ impl Walk<'_, '_> {
                     self.blockers.push(blocked(
                         "decision_connection_unavailable",
                         format!(
-                            "This Decide step uses the decision model `{model}` of connection \
-                             {connection}, which cannot be called: the connection is gone, its \
-                             provider has no documented decision contract (only OpenRouter has \
-                             one), or its decision model is no longer `{model}`. Kronn does not \
-                             run another model in its place."
+                            "Cette étape de décision ne peut pas appeler le modèle {model} via la connexion {connection}. La connexion a disparu, son modèle a changé ou son fournisseur ne prend pas en charge les décisions. Seul OpenRouter les prend en charge. Kronn ne remplace pas ce modèle."
                         ),
-                        "Pick another decision model for this step (workflow_update: decide.model \
-                         and decide.connection_id), or clear them to use the configured one."
+                        "Choisissez un autre modèle de décision pour cette étape (workflow_update, champs decide.model et decide.connection_id) ou videz ces champs pour utiliser le modèle configuré."
                             .into(),
                     ));
                 }
@@ -607,12 +596,10 @@ impl Walk<'_, '_> {
                     self.blockers.push(blocked(
                         "decision_model_not_installed",
                         format!(
-                            "This Decide step uses the decision model `{model}`, which Ollama \
-                             does not list. Kronn does not run another model in its place."
+                            "Le modèle de décision {model} est absent de la liste d’Ollama. Kronn ne le remplace pas."
                         ),
                         format!(
-                            "Pull `{model}` in Ollama, or pick an installed decision model \
-                             for this step, or clear its model to use the configured one."
+                            "Téléchargez {model} dans Ollama, choisissez un modèle installé ou videz le champ pour utiliser le modèle configuré."
                         ),
                     ));
                 }
@@ -634,10 +621,9 @@ impl Walk<'_, '_> {
             phase: None,
             source_alias: None,
             reason: Some("decision_model_missing".into()),
-            message: "This Decide step needs a decision model, and none is configured.".into(),
+            message: "Cette étape de décision nécessite un modèle. Aucun modèle de décision n’est configuré.".into(),
             action:
-                "Ask the user to choose a decision model in Settings › Agents and models › Ollama \
-                     (row « Décision »)."
+                "Demandez à l’utilisateur de choisir un modèle dans Réglages › Agents et modèles › Ollama, ligne « Décision »."
                     .into(),
             human_only: true,
             disabled_sub_workflow: None,
@@ -731,12 +717,9 @@ impl Walk<'_, '_> {
             // Shadows are human-only: an agent cannot change one.
             let human_only = refusal.pair.part.is_some();
             let action = if human_only {
-                "Ask the user to fix the shadow in the workflow editor (the step's \"Shadows\"): \
-                 pick the agent the connection goes with, or another connection. An agent \
-                 cannot change a shadow."
+                "Demandez à l’utilisateur de corriger cette ombre dans l’éditeur de workflow. Il peut choisir l’agent associé à la connexion ou une autre connexion. Un agent ne peut pas modifier une ombre."
             } else {
-                "Pick the agent the connection goes with, or another connection, for this step \
-                 (workflow_update)."
+                "Choisissez l’agent associé à la connexion ou une autre connexion pour cette étape (workflow_update)."
             };
             self.blockers.push(WorkflowBlocker {
                 workflow_id: wf.id.clone(),
@@ -783,12 +766,11 @@ impl Walk<'_, '_> {
                 source_alias: None,
                 reason: Some("model_unavailable".into()),
                 message: format!(
-                    "This step runs on the model `{}` of {}, which is known to be unavailable: {}",
+                    "Le modèle `{}` de {} utilisé par cette étape est indisponible. {}",
                     found.model, found.on, found.why
                 ),
                 action: format!(
-                    "Choose another model than `{}` for this step (workflow_update), or test {} \
-                     again in Settings once it serves this model.",
+                    "Choisissez un autre modèle que {} pour cette étape (workflow_update) ou testez à nouveau {} dans les réglages quand ce modèle sera disponible.",
                     found.model, found.on
                 ),
                 human_only: false,
@@ -811,15 +793,13 @@ impl Walk<'_, '_> {
                 steps: vec![step.name.clone()],
                 kind: WorkflowWarningKind::ShadowModelUnavailable,
                 message: format!(
-                    "The shadow « {} » runs on the model `{}` of {}, which is known to be \
-                     unavailable: {} It is skipped at each run.",
+                    "L’ombre « {} » est ignorée à chaque run car le modèle `{}` de {} est indisponible. {}",
                     shadow.display_label(),
                     found.model,
                     found.on,
                     found.why
                 ),
-                action: "Ask the user to choose another model for this shadow in the workflow \
-                         editor (the step's \"Shadows\"). An agent cannot change a shadow."
+                action: "Demandez à l’utilisateur de choisir un autre modèle pour cette ombre dans l’éditeur de workflow. Un agent ne peut pas modifier une ombre."
                     .into(),
             });
         }
@@ -841,15 +821,13 @@ impl Walk<'_, '_> {
         let (reason, why, action) = match missing {
             MissingWorktree::NotRequested => (
                 FOREACH_NEEDS_WORKTREE_REASON,
-                "this workflow does not run in one",
-                "Set `workspace_config.require_isolation: true` (the editor's « Require \
-                 isolation ») so each run gets its own git worktree (workflow_update).",
+                "ce workflow n’utilise aucun worktree",
+                "Activez l’isolation (`workspace_config.require_isolation: true`) pour créer un worktree Git par run (workflow_update).",
             ),
             MissingWorktree::NoProject => (
                 FOREACH_NEEDS_PROJECT_REASON,
-                "this workflow has no project to make one from",
-                "Attach the workflow to a project (workflow_update): without one, « Require \
-                 isolation » gives it no worktree.",
+                "ce workflow n’a aucun projet pour créer un worktree",
+                "Rattachez le workflow à un projet (`project_id` dans workflow_update) pour que l’isolation crée un worktree.",
             ),
         };
         self.push_once(WorkflowBlocker {
@@ -862,8 +840,7 @@ impl Walk<'_, '_> {
             source_alias: None,
             reason: Some(reason.into()),
             message: format!(
-                "Step « {} » runs a SubWorkflow foreach, which reads its items file in the run's \
-                 git worktree, and {why}: every run fails there.",
+                "Étape « {} » : la boucle du sous-workflow lit son fichier dans le worktree Git du run. Chaque run échoue car {why}.",
                 step.name
             ),
             action: action.into(),
@@ -913,15 +890,12 @@ impl Walk<'_, '_> {
                 steps,
                 kind: WorkflowWarningKind::ForeachParentInOtherProject,
                 message: format!(
-                    "« {} » runs this workflow as a foreach at step {names}; with its saved \
-                     project, that step would be refused: {}",
+                    "« {} » lance ce workflow en boucle à l’étape {names}. Le projet enregistré empêche ce run. {}",
                     parent.name,
                     super::sub_workflow_step::foreach_pinned_refusal(&wf.name)
                 ),
                 action: format!(
-                    "Move « {} » to this workflow's project, set this workflow's \
-                     `project_scope` so it allows the project of « {} », or move this \
-                     workflow back (workflow_update).",
+                    "Rattachez « {} » au projet de ce workflow, autorisez le projet de « {} » dans project_scope ou rétablissez le projet précédent (workflow_update).",
                     parent.name, parent.name
                 ),
             });
@@ -1027,8 +1001,11 @@ impl Walk<'_, '_> {
         if nested && self.path.iter().any(|ancestor| ancestor == target) {
             let cycle = blocker(
                 WorkflowBlockerKind::ChildCycle,
-                format!("Sub-workflow cycle: {} → {target}.", self.path.join(" → ")),
-                "Point the SubWorkflow step at a workflow that does not call this one back.",
+                format!(
+                    "Boucle de sous-workflows ({} → {target}).",
+                    self.path.join(" → ")
+                ),
+                "Choisissez pour cette étape un sous-workflow qui ne rappelle pas celui-ci.",
             );
             self.push_once(cycle);
             return;
@@ -1036,8 +1013,8 @@ impl Walk<'_, '_> {
         let Some(child) = self.lookup(target).cloned() else {
             let missing = blocker(
                 WorkflowBlockerKind::MissingChild,
-                format!("The workflow `{target}` this step calls does not exist."),
-                "Point the step at an existing workflow id (workflow_list).",
+                format!("Le workflow {target} appelé par cette étape n’existe pas."),
+                "Indiquez un identifiant de workflow existant (workflow_list).",
             );
             self.push_once(missing);
             return;
@@ -1046,17 +1023,17 @@ impl Walk<'_, '_> {
         // recovery after a failure when only the rollback runs it.
         if nested && !child.enabled {
             let stops = if on_failure {
-                "the recovery after a failure stops there"
+                "la reprise après échec s’arrête ici"
             } else {
-                "every run stops there"
+                "chaque run s’arrête ici"
             };
             let mut disabled = blocker(
                 WorkflowBlockerKind::MisconfiguredStep,
                 format!(
-                    "Step « {} » runs the sub-workflow « {} », which is disabled: {stops}.",
+                    "Étape « {} » : le sous-workflow « {} » est désactivé, {stops}.",
                     step.name, child.name
                 ),
-                "A human reviews and enables the sub-workflow in Kronn; an agent cannot.",
+                "Demandez à une personne de vérifier et d’activer le sous-workflow dans Kronn. Un agent ne peut pas le faire.",
             );
             disabled.reason = Some(CHILD_DISABLED_REASON.into());
             disabled.human_only = true;
@@ -1075,12 +1052,11 @@ impl Walk<'_, '_> {
             let mut pinned = blocker(
                 WorkflowBlockerKind::MisconfiguredStep,
                 format!(
-                    "{} Step « {} » fails there when it starts.",
+                    "{} L’étape « {} » échoue dès son lancement.",
                     super::sub_workflow_step::foreach_pinned_refusal(&child.name),
                     step.name
                 ),
-                "Move this workflow to the sub-workflow's project, or set the sub-workflow's \
-                 `project_scope` so it allows this workflow's project (workflow_update).",
+                "Rattachez ce workflow au projet du sous-workflow ou autorisez son projet dans le champ `project_scope` du sous-workflow (workflow_update).",
             );
             pinned.reason = Some(FOREACH_CHILD_OTHER_PROJECT_REASON.into());
             self.push_once(pinned);
@@ -1098,12 +1074,10 @@ impl Walk<'_, '_> {
                     let refused = blocker(
                         WorkflowBlockerKind::MisconfiguredStep,
                         format!(
-                            "Step « {} » triggers « {} », but its launch is refused: {refusal}",
+                            "Étape « {} » : lancement de « {} » refusé. {refusal}",
                             step.name, child.name
                         ),
-                        "Give the triggered workflow a project of its own, or let its \
-                             `project_scope` allow the project this workflow runs for \
-                             (workflow_update).",
+                        "Rattachez le workflow déclenché à un projet ou autorisez le projet courant dans son champ `project_scope` (workflow_update).",
                     );
                     self.push_once(refused);
                     return;
@@ -1159,7 +1133,7 @@ fn step_blockers(wf: &Workflow, step: &WorkflowStep, on_failure: bool) -> Vec<Wo
         found.push(base(
             WorkflowBlockerKind::MisconfiguredStep,
             message,
-            "Complete the step's required configuration (workflow_update).".into(),
+            "Renseignez les champs obligatoires de l’étape (workflow_update).".into(),
             false,
         ));
     }
@@ -1238,9 +1212,7 @@ fn step_blockers(wf: &Workflow, step: &WorkflowStep, on_failure: bool) -> Vec<Wo
             let mut held = base(
                 WorkflowBlockerKind::HumanApproval,
                 format!(
-                    "Exec step `{}`: a trust level approved it before the rule, but {reason}. A \
-                     human must activate it: « Approuver » on the workflow page replaces the \
-                     level's approval with the human's (its next run otherwise withdraws it).",
+                    "Étape Exec « {} » : le niveau de confiance l’avait approuvée avant la règle actuelle. Motif du refus : {reason}. Une personne doit cliquer sur « Approuver » dans la page du workflow. Sinon, la prochaine exécution retire l’approbation du niveau.",
                     step.name
                 ),
                 LEVEL_STEP_APPROVAL_ACTION.into(),

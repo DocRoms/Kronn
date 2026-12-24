@@ -2100,7 +2100,7 @@ impl AgentSettings {
     pub fn owner_browser_refusal(agent: &AgentType) -> Option<String> {
         (*agent != AgentType::ClaudeCode).then(|| {
             format!(
-                "{agent:?} has no adapter for the owner's browser: Kronn provides it through Claude in Chrome, which only Claude Code uses"
+                "{agent:?} n’a aucun adaptateur pour le navigateur du propriétaire. Seul Claude Code peut utiliser Claude in Chrome."
             )
         })
     }

@@ -1268,7 +1268,7 @@ mod tests {
         let error = refused.error.unwrap_or_default();
         assert!(error.contains("child workflow `child-one`"), "{error}");
         assert!(
-            error.contains("use agent LiteLlm for connection external-api-litellm"),
+            error.contains("Choisissez l’agent LiteLlm pour la connexion external-api-litellm"),
             "{error}"
         );
         assert_eq!(connection_pair_stored(&state).await, 0, "nothing inserted");
@@ -1290,9 +1290,9 @@ mod tests {
         assert!(!refused.success, "bundle saved");
         let error = refused.error.unwrap_or_default();
         assert!(error.contains("Bundle workflow:"), "{error}");
-        assert!(error.contains("shadow `argon`"), "{error}");
+        assert!(error.contains("ombre « argon »"), "{error}");
         assert!(
-            error.contains("use agent Nvidia for connection external-api-nvidia"),
+            error.contains("Choisissez l’agent Nvidia pour la connexion external-api-nvidia"),
             "{error}"
         );
         assert_eq!(connection_pair_stored(&state).await, 0, "nothing inserted");

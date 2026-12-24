@@ -615,7 +615,7 @@ fn a_decide_step_without_a_decision_model_blocks_the_workflow() {
     assert!(
         blocker
             .action
-            .contains("Settings › Agents and models › Ollama"),
+            .contains("Réglages › Agents et modèles › Ollama"),
         "{}",
         blocker.action
     );
@@ -1303,7 +1303,7 @@ fn a_model_known_unavailable_blocks_its_step_and_warns_for_a_shadow() {
     for part in ["`retired`", "Provider A", "Gone."] {
         assert!(blocked[0].message.contains(part), "{}", blocked[0].message);
     }
-    assert!(blocked[0].action.contains("Choose another model"));
+    assert!(blocked[0].action.contains("Choisissez un autre modèle"));
 
     let only_shadow = workflow("shadow-model", vec![shadowed], vec![]);
     let readiness = assess_in_db(&conn, &only_shadow, &HashMap::new());

@@ -404,7 +404,7 @@ pub async fn apply_versions(
             super::quick_prompt_hydrate::hydrate_step_from_quick_prompt(step, &state.db, run_id)
                 .await
         {
-            anyhow::bail!("Shadow `{}`: {error}", shadow.id);
+            anyhow::bail!("Ombre « {} » : {error}", shadow.id);
         }
         step.skill_ids = Vec::new();
         step.quick_prompt_id = None;
@@ -1816,17 +1816,17 @@ fn validate_step(step: &WorkflowStep) -> Result<(), String> {
     let name = &step.name;
     if !matches!(step.step_type, StepType::Agent) {
         return Err(format!(
-            "Step `{name}`: only an Agent step can carry shadows"
+            "Étape « {name} » : seule une étape Agent peut avoir des ombres"
         ));
     }
     if step.external_effect {
         return Err(format!(
-            "Step `{name}` acts outside Kronn (external_effect): a shadow never runs it, so it cannot carry shadows"
+            "Étape « {name} » : cette étape agit en dehors de Kronn (`external_effect`). Elle ne peut pas avoir d’ombres."
         ));
     }
     if step.shadows.len() > MAX_SHADOWS_PER_STEP {
         return Err(format!(
-            "Step `{name}`: at most {MAX_SHADOWS_PER_STEP} shadows ({} given)",
+            "Étape « {name} » : au maximum {MAX_SHADOWS_PER_STEP} ombres (nombre reçu : {})",
             step.shadows.len()
         ));
     }
@@ -1844,15 +1844,17 @@ fn validate_step(step: &WorkflowStep) -> Result<(), String> {
             && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit());
         if !valid_id {
             return Err(format!(
-                "Step `{name}`: shadow id `{id}` must be 1 to 40 characters of a-z, 0-9, `.`, `_` or `-`, starting with a letter or digit"
+                "Étape « {name} » : l’identifiant d’ombre `{id}` doit comporter de 1 à 40 caractères (a-z, 0-9, `.`, `_` ou `-`) et commencer par une lettre ou un chiffre"
             ));
         }
         if !seen.insert(id.clone()) {
-            return Err(format!("Step `{name}`: shadow id `{id}` is used twice"));
+            return Err(format!(
+                "Étape « {name} » : l’identifiant d’ombre `{id}` est utilisé deux fois"
+            ));
         }
         if shadow.label.chars().count() > 80 || shadow.label.chars().any(char::is_control) {
             return Err(format!(
-                "Step `{name}`: the label of shadow `{id}` must be one line of at most 80 characters"
+                "Étape « {name} » : le libellé de l’ombre « {id} » doit tenir sur une ligne de 80 caractères au maximum"
             ));
         }
         if shadow
@@ -1860,7 +1862,7 @@ fn validate_step(step: &WorkflowStep) -> Result<(), String> {
             .is_some_and(|n| n == 0 || n > MAX_SAMPLE_EVERY)
         {
             return Err(format!(
-                "Step `{name}`: shadow `{id}` samples one run in 1 to {MAX_SAMPLE_EVERY}"
+                "Étape « {name} » : choisissez pour l’ombre « {id} » un intervalle entre 1 et {MAX_SAMPLE_EVERY} runs"
             ));
         }
         let replacements: Vec<String> = shadow
@@ -1870,10 +1872,10 @@ fn validate_step(step: &WorkflowStep) -> Result<(), String> {
             .cloned()
             .collect();
         crate::core::skill_versions::validate_pins(&replacements)
-            .map_err(|e| format!("Step `{name}`, shadow `{id}`: {e}"))?;
+            .map_err(|e| format!("Étape « {name} », ombre « {id} » : {e}"))?;
         if let Some((qp, _)) = shadow.quick_prompt_versions.iter().find(|(_, n)| **n == 0) {
             return Err(format!(
-                "Step `{name}`, shadow `{id}`: Quick Prompt {qp} has no version 0, versions start at 1"
+                "Étape « {name} », ombre « {id} » : le Quick Prompt {qp} n’a pas de version 0. La première version est la version 1."
             ));
         }
         match &shadow.prompt {
@@ -1881,12 +1883,12 @@ fn validate_step(step: &WorkflowStep) -> Result<(), String> {
                 version: Some(0), ..
             }) => {
                 return Err(format!(
-                    "Step `{name}`, shadow `{id}`: a Quick Prompt has no version 0, versions start at 1"
+                    "Étape « {name} », ombre « {id} » : un Quick Prompt n’a pas de version 0. La première version est la version 1."
                 ))
             }
             Some(ShadowPrompt::Inline { template }) if template.trim().is_empty() => {
                 return Err(format!(
-                    "Step `{name}`, shadow `{id}`: the inline prompt is empty"
+                    "Étape « {name} », ombre « {id} » : le prompt est vide"
                 ))
             }
             _ => {}
@@ -1894,7 +1896,7 @@ fn validate_step(step: &WorkflowStep) -> Result<(), String> {
         if let Some(choice) = &shadow.agent {
             if choice.agent == crate::models::AgentType::Custom && choice.connection_id.is_none() {
                 return Err(format!(
-                    "Step `{name}`, shadow `{id}`: a custom agent needs the connection it talks to"
+                    "Étape « {name} », ombre « {id} » : indiquez la connexion de l’agent personnalisé"
                 ));
             }
         }
@@ -1906,7 +1908,7 @@ fn validate_step(step: &WorkflowStep) -> Result<(), String> {
                     .is_some_and(|cost| !cost.is_finite() || cost <= 0.0)
             {
                 return Err(format!(
-                    "Step `{name}`, shadow `{id}`: a budget limit must be above zero"
+                    "Étape « {name} », ombre « {id} » : chaque limite de budget doit être supérieure à zéro"
                 ));
             }
         }
@@ -1920,19 +1922,19 @@ fn validate_merge(step: &WorkflowStep, merge: &crate::models::ShadowMerge) -> Re
     let name = &step.name;
     if merge.enabled && step.shadows.is_empty() {
         return Err(format!(
-            "Step `{name}`: a merge needs at least one shadow to merge with the main execution"
+            "Étape « {name} » : choisissez au moins une ombre à fusionner avec le run principal"
         ));
     }
     let mut seen = std::collections::HashSet::new();
     for id in &merge.shadows {
         if !step.shadows.iter().any(|shadow| &shadow.id == id) {
             return Err(format!(
-                "Step `{name}`: the merge selects shadow `{id}`, which the step does not carry"
+                "Étape « {name} » : l’ombre « {id} » choisie pour la fusion est absente de cette étape"
             ));
         }
         if !seen.insert(id) {
             return Err(format!(
-                "Step `{name}`: the merge selects shadow `{id}` twice"
+                "Étape « {name} » : l’ombre « {id} » est choisie deux fois pour la fusion"
             ));
         }
     }
@@ -1941,14 +1943,14 @@ fn validate_merge(step: &WorkflowStep, merge: &crate::models::ShadowMerge) -> Re
         .is_some_and(|secs| secs == 0 || secs > crate::models::MAX_SHADOW_MERGE_TIMEOUT_SECS)
     {
         return Err(format!(
-            "Step `{name}`: the merge waits 1 to {} seconds for its shadows",
+            "Étape « {name} » : le délai d’attente des ombres avant la fusion doit être compris entre 1 et {} secondes",
             crate::models::MAX_SHADOW_MERGE_TIMEOUT_SECS
         ));
     }
     if let Some(choice) = &merge.agent {
         if choice.agent == crate::models::AgentType::Custom && choice.connection_id.is_none() {
             return Err(format!(
-                "Step `{name}`: the merge's custom agent needs the connection it talks to"
+                "Étape « {name} » : indiquez la connexion de l’agent personnalisé de fusion"
             ));
         }
     }
@@ -2027,15 +2029,21 @@ pub fn promote(
         .iter_mut()
         .chain(workflow.on_failure.iter_mut())
         .find(|step| step_matches(step, &request.step))
-        .ok_or_else(|| anyhow::anyhow!("This workflow has no step `{}`", request.step))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!("Ce workflow ne contient pas d’étape « {} »", request.step)
+        })?;
     let position = match request.shadow.as_deref() {
         Some(wanted) => step
             .shadows
             .iter()
             .position(|shadow| shadow.id == wanted)
-            .ok_or_else(|| anyhow::anyhow!("Step `{}` has no shadow `{wanted}`", step.name))?,
+            .ok_or_else(|| {
+                anyhow::anyhow!("L’étape « {} » n’a pas d’ombre « {wanted} »", step.name)
+            })?,
         None if step.shadows.len() == 1 => 0,
-        None => anyhow::bail!("Name the shadow that tested it: this step has several"),
+        None => {
+            anyhow::bail!("Indiquez quelle ombre a effectué le test. Cette étape en a plusieurs.")
+        }
     };
     match request.kind.as_str() {
         "skill" => {
@@ -2043,7 +2051,7 @@ pub fn promote(
                 .skills
                 .remove(&request.id)
                 .ok_or_else(|| {
-                    anyhow::anyhow!("The shadow does not replace skill {}", request.id)
+                    anyhow::anyhow!("L’ombre ne remplace pas la compétence {}", request.id)
                 })?;
             for id in std::mem::take(&mut step.skill_ids) {
                 let base = crate::core::skill_versions::split_pin(&id)
@@ -2064,7 +2072,7 @@ pub fn promote(
                 .quick_prompt_versions
                 .remove(&request.id)
                 .ok_or_else(|| {
-                    anyhow::anyhow!("The shadow does not choose a version of {}", request.id)
+                    anyhow::anyhow!("L’ombre ne choisit pas de version de {}", request.id)
                 })?;
             crate::db::quick_prompts::get_quick_prompt_version(conn, &request.id, version)?
                 .ok_or_else(|| {

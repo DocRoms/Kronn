@@ -33,17 +33,20 @@ impl PairRefusal {
     pub fn message(&self) -> String {
         let pair = &self.pair;
         let place = match &pair.part {
-            Some(part) => format!("Step `{}`, {part}", pair.step),
-            None => format!("Step `{}`", pair.step),
+            Some(_) => match &pair.shadow_id {
+                Some(id) => format!("Étape « {} », ombre « {id} »", pair.step),
+                None => format!("Étape « {} », fusion", pair.step),
+            },
+            None => format!("Étape « {} »", pair.step),
         };
         let connection = &pair.connection_id;
         match &self.expected {
             Some(expected) => format!(
-                "{place}: connection {connection} goes with agent {expected:?}, not {:?}: use agent {expected:?} for connection {connection}",
+                "{place} : la connexion {connection} est incompatible avec {:?}. Choisissez l’agent {expected:?} pour la connexion {connection}.",
                 pair.agent
             ),
             None => format!(
-                "{place}: connection {connection} does not exist: pick an existing connection"
+                "{place} : la connexion {connection} n’existe pas. Choisissez une connexion disponible."
             ),
         }
     }

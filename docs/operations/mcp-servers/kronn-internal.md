@@ -261,7 +261,7 @@ for the full side-by-side results. The bridge's compact run detail does not
 expose every shadow output.
 [src: file: backend/src/api/workflow_step_schema.json:12-15]
 [src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
-[src: file: backend/src/workflows/shadow.rs:1960-1969#keep_stored_shadows]
+[src: file: backend/src/workflows/shadow.rs:1962-1971#keep_stored_shadows]
 [src: file: backend/src/api/workflows.rs:4195-4212#run_step_shadows]
 [src: file: backend/scripts/disc-introspection-mcp.py:8934-8977#call_workflow_run_get]
 
@@ -1115,7 +1115,7 @@ push option. Project-scoped Workflow Agent steps do not receive it. This keeps a
 local Ollama/LiteLLM/NVIDIA worker capable of producing the clean committed HEAD
 required by `task_exec_deliver` without turning the HTTP tool catalogue into
 arbitrary Git access.
-`[src: file: backend/src/api/agent_workspace_tools.rs:1019-1026#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:1065-1142#git_commit_payload_with_data_dir_lock]`
+`[src: file: backend/src/api/agent_workspace_tools.rs:953-960#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:999-1076#git_commit_payload_with_data_dir_lock]`
 `[src: file: backend/src/api/agent_tools.rs:4032-4130#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1631-1642#DISCUSSION_ONLY]`
 `[src: file: backend/src/db/orchestration.rs:1385-1417#managed_working_execution_for_workspace]`
 
@@ -1306,7 +1306,7 @@ provenance or marks a line human-written. `ready:true` means no
 known refusal, not a guaranteed run: report the real outcome from
 `workflow_run_get`. The bridge forwards the backend's verdict and never
 re-derives it.
-[src: file: backend/src/workflows/readiness.rs:62-87#assess] [src: file: backend/src/workflows/readiness.rs:359-375#collection_failure] [src: file: backend/src/workflows/readiness.rs:937-1053#visit]
+[src: file: backend/src/workflows/readiness.rs:62-87#assess] [src: file: backend/src/workflows/readiness.rs:353-369#collection_failure] [src: file: backend/src/workflows/readiness.rs:911-1030#visit]
 [src: file: backend/scripts/disc-introspection-mcp.py:4546-4564#kronn_readiness] [src: file: backend/scripts/disc-introspection-mcp.py:8045-8052#call_workflow_validate]
 
 ## Workflow trigger agents
@@ -1473,7 +1473,7 @@ other visible timeline message.
 [src: file: backend/src/api/disc_introspection.rs:634-707#disc_note_list]
 [src: file: backend/src/api/disc_invite.rs:130-132#note_count] [src: file: backend/src/api/disc_invite.rs:449-454#note_count]
 [src: file: backend/src/api/disc_source.rs:1817-1904#disc_load_other]
-[src: file: backend/src/api/discussions/messaging.rs:629-706#MessageChannel]
+[src: file: backend/src/api/discussions/messaging.rs:673-750#MessageChannel]
 [src: file: backend/src/db/discussions.rs:1762-1802#insert_note_message]
 
 A workflow Agent step receives its rendered `prompt_template` separately from

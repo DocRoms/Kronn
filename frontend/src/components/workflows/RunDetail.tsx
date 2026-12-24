@@ -18,7 +18,7 @@ import { runPossibleSecrets } from '../../lib/docsPossibleSecrets';
 import { useFormatBytes } from '../../hooks/useFormatBytes';
 import { formatTenthsOfSecond } from '../../lib/secondsFormat';
 import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
-import { readableStepOutput, stepOutputPreview } from '../../lib/stepOutputText';
+import { readableStepOutput, stepDisplaySummary, stepOutputPreview } from '../../lib/stepOutputText';
 import { runGuardStop } from '../../lib/guardStop';
 import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
 import { Notice } from '../ui/Notice';
@@ -1209,6 +1209,8 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
       {run.step_results.length > 0 && run.status !== 'Running' && (
         <div className="mt-4">
           {run.step_results.map((sr, i) => {
+            const displaySummary = sr.output && !sr.output_truncated
+              ? stepDisplaySummary(sr.step_kind, sr.output, { t, tp }) : null;
             const isExpanded = expandedStep === i;
             // 2026-06-10 — on_failure compensation steps are visually fenced
             // off: pre-fix a green rollback right after the failed step read
@@ -1363,7 +1365,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                   <span className="flex-1" />
                   {!isExpanded && sr.output && (
                     <span className="wf-step-output-preview">
-                      {stepOutputPreview(sr.output, undefined, { t, tp })}
+                      {displaySummary ?? stepOutputPreview(sr.output, undefined, { t, tp })}
                     </span>
                   )}
                   <ChevronRight size={10} className={isExpanded ? 'wf-chevron-rotated text-ghost flex-shrink-0' : 'wf-chevron text-ghost flex-shrink-0'} />
@@ -1470,11 +1472,21 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                         <>
                           <StepFallbackHops hops={sr.agent_provenance?.fallbacks ?? []} served={sr.step_model} />
                           {notices.map((notice, at) => <FallbackNoticeLine key={at} notice={notice} />)}
-                          <div className="wf-step-output-code">
-                            {sr.output_truncated
-                              ? sr.output_preview
-                              : readableStepOutput(notices.length > 0 ? rest : sr.output ?? '') || t('wf.noOutput')}
-                          </div>
+                          {displaySummary ? (
+                            <>
+                              <p>{displaySummary}</p>
+                              <details>
+                                <summary>{t('run.originalOutput')}</summary>
+                                <div className="wf-step-output-code">{readableStepOutput(sr.output ?? '')}</div>
+                              </details>
+                            </>
+                          ) : (
+                            <div className="wf-step-output-code">
+                              {sr.output_truncated
+                                ? sr.output_preview
+                                : readableStepOutput(notices.length > 0 ? rest : sr.output ?? '') || t('wf.noOutput')}
+                            </div>
+                          )}
                         </>
                       );
                     })()}

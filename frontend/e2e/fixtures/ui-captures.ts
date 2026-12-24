@@ -63,7 +63,36 @@ const jsonRun = {
   }],
 };
 
+const publication = {
+  ...jsonRun, step_results: [{
+    ...jsonRun.step_results[0], step_name: 'Publier le guide', step_kind: 'PublishPageData',
+    output: '---STEP_OUTPUT---\n' + JSON.stringify({
+      status: 'OK', summary: "Artifact 'guide' published at data revision 3 (1 changed, 0 unchanged, 4 point(s) added)",
+      data: { page_id: 'guide', data_revision: 3, changed_datasets: ['lectures'], unchanged_datasets: [], points_added: 4 },
+    }) + '\n---END_STEP_OUTPUT---\n[SIGNAL: OK]',
+  }],
+};
+
 const scenarios: Record<string, Scenario> = {
+  'artifact-summary': {
+    responses: {
+      '/api/workflows': [{ ...reviewWorkflow, trigger_type: 'Manual', step_count: 1 }],
+      '/api/workflows/review': { ...reviewWorkflow, steps: [{
+        ...reviewWorkflow.steps[0], step_type: { type: 'PublishPageData' }, name: 'Publier le guide',
+        page_publish: { page_id: 'guide', writes: [{ dataset: 'lectures', operation: 'replace', value_from: 'trigger' }] },
+      }] },
+      '/api/workflows/review/runs': [publication],
+      '/api/workflows/review/runs/count': 1,
+      '/api/workflows/review/runs/preview': publication,
+    },
+    ready: async page => {
+      await page.getByText('Succès', { exact: true }).first().click({ timeout: 5000 });
+      await page.locator('.wf-step-result-btn').first().click({ timeout: 5000 });
+      const output = page.locator('.wf-step-result[data-expanded="true"]').first();
+      await output.waitFor({ timeout: 5000 });
+      await output.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    },
+  },
   default: { responses: {} },
   'project-refusal': {
     responses: {
