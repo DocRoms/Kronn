@@ -47,7 +47,15 @@ async fn default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries() {
         std::fs::create_dir(dir.path().join(name)).unwrap();
     }
     let bin = dir.path().join("bin");
-    let project = dir.path().join(deep);
+    let project = dir
+        .path()
+        .join(deep)
+        .join(".kronn/worktrees/task-kt-2121-abc12345");
+    std::fs::create_dir_all(&project).unwrap();
+    let lane =
+        kronn::core::task_worker_env::WorkerLane::for_worktree(&project.canonicalize().unwrap())
+            .unwrap();
+    assert!(!lane.cargo_target_dir.starts_with(&lane.worktree));
     let linked = dir.path().join("linked repo");
     let initialized = kronn::core::cmd::git_cmd()
         .arg("init")
@@ -61,6 +69,8 @@ async fn default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries() {
     env.set("KRONN_HOST_HOME", dir.path().join("host"));
     env.set("KRONN_HOST_BIN", dir.path().join("host-bin"));
     env.set("KRONN_DATA_DIR", dir.path().join("data"));
+    env.set("CARGO_TARGET_DIR", dir.path().join("parent-target"));
+    env.set("CARGO_BUILD_BUILD_DIR", dir.path().join("parent-build"));
     env.set(
         "KRONN_INTROSPECTION_PUBLIC_PATH",
         concat!(
@@ -97,6 +107,7 @@ KRONN_POLICY_ARGV="${CLAUDE_POLICY_ARGV:-$CODEX_POLICY_ARGV}"
 KRONN_POLICY_ENV="${CLAUDE_POLICY_ENV:-$CODEX_POLICY_ENV}"
 printf '%s\n' "$@" > "$KRONN_POLICY_ARGV"
 printf '%s\n' "${KRONN_TASK_WORKER_CONTEXT-unset}" "${KRONN_DISCUSSION_ID-unset}" "${TMPDIR-unset}" "${CLAUDE_CODE_BUBBLEWRAP-unset}" > "$KRONN_POLICY_ENV"
+printf '%s\n' "${CARGO_TARGET_DIR-unset}" "${CARGO_BUILD_BUILD_DIR-unset}" "${KRONN_DATA_DIR-unset}" "${CARGO_NET_OFFLINE-unset}" "${KRONN_PORT-unset}" "${VITE_CACHE_DIR-unset}" >> "$KRONN_POLICY_ENV"
 cat >/dev/null
 case "$0" in
   *claude) printf '%s\n' '{"type":"result","subtype":"success","result":"fixture"}' ;;
@@ -363,6 +374,34 @@ esac
                     check(
                         observed[2].len() <= kronn::core::child_env::AGENT_TMPDIR_MAX_BYTES,
                         "Claude Code's sandbox sockets got no short TMPDIR",
+                    );
+                }
+                let target = lane.cargo_target_dir.to_str().unwrap();
+                let data_dir = lane.data_dir.to_str().unwrap();
+                let adds_target = args.windows(2).any(|p| p == ["--add-dir", target]);
+                check(
+                    adds_target == (worker && agent == AgentType::Codex),
+                    "Codex target grant does not match the worker lane",
+                );
+                if worker {
+                    check(
+                        observed[4] == target && observed[5] == target,
+                        "worker builds outside its target",
+                    );
+                    check(observed[6] == data_dir, "worker lacks private data");
+                    check(observed[7] == "true", "sandboxed Cargo is online");
+                    check(
+                        observed[8] == lane.ports().0.to_string(),
+                        "wrong worker port",
+                    );
+                    check(
+                        observed[9] == lane.data_dir.join("vite-cache").to_string_lossy(),
+                        "wrong Vite cache",
+                    );
+                } else {
+                    check(
+                        observed[4] != target && observed[6] != data_dir,
+                        "ordinary launch inherits a worker lane",
                     );
                 }
                 if worker {

@@ -87,7 +87,7 @@ host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1802-1871#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7491-7522#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:12780-12787#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py:12782-12789#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -124,9 +124,9 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
 [src: file: backend/src/db/discussions.rs:1664-1684#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:4030-4032#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:4034-4036#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1338-1346#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4282-4537#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4286-4541#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1980-1988#resolved_targets]
@@ -286,7 +286,7 @@ the model its tier maps to.
   The choice is `turn_exact_model`, called once per turn.
   [src: file: backend/src/api/discussions/streaming.rs:2251] [src: file: backend/src/api/discussions/streaming.rs:3127]
   The id reaches the CLI as the token after `--model`.
-  [src: file: backend/src/agents/runner.rs:14510]
+  [src: file: backend/src/agents/runner.rs:14543]
 - **Update field, three states** (as `connection_id`): absent keeps the stored model,
   `null` clears it so the tier applies again, a string sets it. The field is applied
   last in the update transaction, so a model sent with an agent change wins over that

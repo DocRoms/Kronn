@@ -35,7 +35,7 @@ claimed validation job is returned to the queue without consuming an attempt.
 After preflight, cancellation-token registration and a second lease check share
 the tracker mutex, so a writer can either reject that admission or cancel its
 registered token. A dispatch already stopped by a writer cannot start afterward.
-[src: file: backend/src/api/discussions/runtime.rs:2381-2606#hold_validation_during_audit]
+[src: file: backend/src/api/discussions/runtime.rs:2426-2651#hold_validation_during_audit]
 [src: file: backend/src/core/docs_write.rs:63-102#validation_cancel_guard]
 
 Human audit validation is deliberately different: it takes the lease first but

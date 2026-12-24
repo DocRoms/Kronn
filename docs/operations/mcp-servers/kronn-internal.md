@@ -619,12 +619,12 @@ close the task.
 Delivery refuses a commit whose `Signed-off-by`, `Co-Authored-By` or similar
 identity trailer names anyone but the repository's git identity; a CLI worker
 commits with `git commit -s` and never writes such a line by hand.
-`[src: file: backend/src/api/orchestration.rs:13527-13568#validate_delivery_identity_trailers]`
+`[src: file: backend/src/api/orchestration.rs:13709-13750#validate_delivery_identity_trailers]`
 It also refuses a rework that hands back unchanged the delivery its review sent
 back: the same HEAD with the same claims (a reworded summary is not a change; a
 test run again or new Definition of Done evidence is). A delivery reassigned
 unreviewed, or sent back by the integration, may be handed back as it was.
-`[src: file: backend/src/api/orchestration.rs:13396-13423#unchanged_delivery_refusal]`
+`[src: file: backend/src/api/orchestration.rs:13577-13605#unchanged_delivery_refusal]`
 The principal is either a CLI session joined to the room or the room's own
 native agent during its turn. For the latter Kronn injects
 `KRONN_ROOM_AGENT_CONTEXT` (room, provider, running dispatch, trigger message)
@@ -713,7 +713,7 @@ after the worker delivered and the review passed. The contract is served by
 and a task header (reference, title, status, DoD items); the description and
 the history stay in `task_get`.
 `[src: file: backend/src/core/quick_exec.rs:56-72#ALLOWED_BINARIES]` `[src: file: backend/src/core/quick_exec.rs:400-447#check_command_line]`
-`[src: file: backend/src/api/orchestration.rs:19667-19677#validations_refusal]`
+`[src: file: backend/src/api/orchestration.rs:19869-19879#validations_refusal]`
 
 To correct the gates of an execution that already exists, the principal calls
 `task_exec_reassign({task_execution_id, validations, reason})` — `validations`
@@ -731,7 +731,7 @@ because that tool is already the principal's amendment of a live execution:
 principal-only, reason-journaled, room and evidence kept. `task_exec_review` would
 have let a self-reviewing worker weaken its own gates and ties the swap to the
 persisted `ReviewDecision v1`; `task_exec_prepare` is documented as mutation-free.
-`[src: file: backend/src/api/orchestration.rs:23488-23499#ExecutionAmendment]`
+`[src: file: backend/src/api/orchestration.rs:23802-23813#ExecutionAmendment]`
 
 **Review-round limit (KT-1345).** `task_exec_prepare` and `task_exec_launch` take an optional
 `max_review_rounds`: an integer from 1 to 1000, or `"unlimited"` (no cap; a worker looping on a review
@@ -744,7 +744,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:26377-26382#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:26705-26710#extend_execution_review_rounds]`
 
 A room that links its pull request in its plan is told by Kronn when the CI ends: do not poll GitHub for it
 ([pull request CI notices](../pull-request-ci-notices.md)).
@@ -756,7 +756,7 @@ without ever waiting on a background command (its shell tool cuts a command at
 the per-command cap of Settings > Workers, 60 min by default, and a worker that
 hands the turn back to wait ends without delivering,
 `worker_completed_without_delivery`).
-`[src: file: backend/src/api/orchestration.rs:17919#can_run_shell]`
+`[src: file: backend/src/api/orchestration.rs:18111#can_run_shell]`
 
 `task_exec_status` returns `next_action.tool = task_exec_resume` for an
 integration hold (an Applying-origin checkpoint, a pending integration recovery
@@ -770,9 +770,9 @@ principal may then call
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
 returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
-[src: file: backend/src/api/orchestration.rs:25156-25314#compact_next_action]
-[src: file: backend/src/api/orchestration.rs:21251-21358#resume_blocked_apply]
-[src: file: backend/src/api/orchestration.rs:25323-25374#task_exec_resume]
+[src: file: backend/src/api/orchestration.rs:25470-25628#compact_next_action]
+[src: file: backend/src/api/orchestration.rs:21497-21604#resume_blocked_apply]
+[src: file: backend/src/api/orchestration.rs:25637-25702#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6361-6439#call_task_exec_status]
 
 `task_exec_resume` (and the human `POST /resume`) does not hold the request for
@@ -781,23 +781,23 @@ The request waits about 3 s for an answer: a refusal comes back as usual,
 otherwise the outcome is `accepted: the resume goes on in the background`.
 Follow the resume with `task_exec_status`. A client timeout (the MCP bridge
 stops at 120 s) no longer drops the saga mid-validation.
-[src: file: backend/src/api/orchestration.rs:21507-21512#resume_execution_answering_within]
+[src: file: backend/src/api/orchestration.rs:21753-21758#resume_execution_answering_within]
 A resume nobody waits for any more journals its outcome. When it fails or
 panics, the parent room gets one line with the error, `task_exec_status` shows
 it as `last_background_resume`, and the sweep's interruption records it as the
 cause (`background_resume_failed`). The error is redacted once, before it is
 journalled, so all four read the same redacted text (a git error can carry a
 remote URL with its token).
-[src: file: backend/src/api/orchestration.rs:2895-2898#report_background_resume]
-[src: file: backend/src/api/orchestration.rs:2792-2794#last_background_resume]
+[src: file: backend/src/api/orchestration.rs:3046-3049#report_background_resume]
+[src: file: backend/src/api/orchestration.rs:2943-2945#last_background_resume]
 Every integration saga registers as the driver of its execution while it runs.
 [src: file: backend/src/core/integration_drivers.rs:39#drive]
 An execution left in `Integrating`, `Validating` or `Applying` with no driver is
 stranded. A 60 s sweep, `task_exec_status` and the resume itself move it to
 `Interrupted` with a recovery decision from Git, so it becomes resumable without
 a restart. `next_action` never calls it « in progress ».
-[src: file: backend/src/api/orchestration.rs:2699-2703#interrupt_undriven_integration]
-[src: file: backend/src/api/orchestration.rs:3006-3009#start_undriven_integration_sweep]
+[src: file: backend/src/api/orchestration.rs:2850-2854#interrupt_undriven_integration]
+[src: file: backend/src/api/orchestration.rs:3157-3160#start_undriven_integration_sweep]
 
 An approved delivery the integration sends back (a red validation, a merge
 conflict) is not left in `ChangesRequested`. In the same checkpoint the worker
@@ -813,7 +813,7 @@ candidate are not run again. The relaunched worker is stood down first, and the
 call is refused once the worker committed or left changes since the send-back,
 or delivered again (that delivery is reviewed instead). Attempts stay monotonic:
 the re-validation does not rewind the attempt the send-back opened.
-[src: file: backend/src/api/orchestration.rs:10055-10275#send_back] [src: file: backend/src/api/orchestration.rs:21385-21487#revalidate_sent_back_execution]
+[src: file: backend/src/api/orchestration.rs:10220-10440#send_back] [src: file: backend/src/api/orchestration.rs:21631-21733#revalidate_sent_back_execution]
 [src: file: backend/src/db/orchestration.rs:7225-7298#reopen_approval_after_rework]
 
 `task_exec_status({view: "compact"})` returns id, task, status, attempt,
@@ -833,7 +833,7 @@ both keep their earlier entries. Only the execution's current dispatch may add
 one, so a replaced worker cannot relabel it. `view: "compact"` carries the
 `session_id` of the latest two. An HTTP worker has no CLI session and lists none.
 [src: file: backend/src/db/orchestration.rs:2968-3042#record_worker_cli_session]
-[src: file: backend/src/api/delivery_publication.rs:308-440#ServedModelRecorder]
+[src: file: backend/src/api/delivery_publication.rs:315-447#ServedModelRecorder]
 
 `task_exec_status({task_execution_id, wait_for, timeout_secs})` blocks until
 the execution is in one of the `wait_for` statuses and adds
@@ -845,7 +845,7 @@ integration refusal, campaign pause, undelivered worker, terminal state)
 address the joined CLI that last launched, reviewed, resumed or reassigned it
 while that session remains in the room, so its `disc_wait_for_peer` wakes on
 them; without such a session they address the room's configured agent.
-`[src: file: backend/src/api/orchestration.rs:25013-25068#EXEC_WAIT_DEFAULT_SECS]`
+`[src: file: backend/src/api/orchestration.rs:25327-25382#EXEC_WAIT_DEFAULT_SECS]`
 `[src: file: backend/src/db/orchestration.rs:8253-8295#pin_principal_cli_session]`
 
 When the worker identity is not already known, call `agent_list()` first and
@@ -922,13 +922,13 @@ A running audit does not defer the reload: it runs detached on the
 backend and the bridge only subscribes to its SSE. Retry the refused mutation once with the same idempotency
 key. If preflight, handoff or reexec fails, the bridge stops automatic attempts and
 reports one precise manual reconnect/recovery action instead.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11373-11382#_require_fresh_bridge]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12214-12271#_bridge_stale_result]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11998-12063#_schedule_bridge_reload]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12066-12185#_perform_scheduled_bridge_reload]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11375-11384#_require_fresh_bridge]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12216-12273#_bridge_stale_result]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12000-12065#_schedule_bridge_reload]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12068-12187#_perform_scheduled_bridge_reload]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:2893-2965#_restore_reload_handoff]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12188-12211#_close_inherited_reload_artifact]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12835-12848#list_changed]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12190-12213#_close_inherited_reload_artifact]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12837-12850#list_changed]`
 `[src: file: backend/scripts/test_disc_introspection_mcp.py:9689-9705#test_reload_is_not_deferred_by_a_detached_full_audit]`
 
 The replacement process restores the room and durable read cursor through the
@@ -937,8 +937,8 @@ identical contents is not stale. `task_exec_status` remains available for
 recovery; every orchestration mutation stays fail-closed until the fresh bridge
 is ready.
 `[src: file: backend/scripts/disc-introspection-mcp.py:4111-4197#_attempt_resume]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11359-11370#_bridge_freshness]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11381-11392#_GUARDED_ORCHESTRATION_TOOLS]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11361-11372#_bridge_freshness]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11383-11394#_GUARDED_ORCHESTRATION_TOOLS]`
 
 The first transition to this fingerprinted bridge cannot be self-protected by a
 process that loaded the preceding schema. After upgrading to 0.11.0, reconnect
@@ -977,8 +977,8 @@ event rows separately persist `actor_session_id` (the CLI session id, or
 of the same provider remain distinguishable in the audit trail.
 `[src: file: backend/scripts/disc-introspection-mcp.py:5870-5885#_task_exec_identity]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5963-5972#_task_exec_principal]`
-`[src: file: backend/src/api/orchestration.rs:23532-23542#principal_cli_is_authorized]`
-`[src: file: backend/src/api/orchestration.rs:23747-23785#room_agent_is_authorized]`
+`[src: file: backend/src/api/orchestration.rs:23846-23856#principal_cli_is_authorized]`
+`[src: file: backend/src/api/orchestration.rs:24061-24099#room_agent_is_authorized]`
 `[src: file: backend/src/api/agent_tools.rs:4662-4698#native_execution_for_caller]`
 `[src: file: backend/src/db/sql/136_planning_actor_session.sql:1-5#actor_session_id]`
 
@@ -1008,16 +1008,16 @@ to the other executions it coordinates while it works on the accepted execution.
 Both identity values are derived by the trusted bridge and absent from the tool's
 input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
-[src: file: backend/src/api/orchestration.rs:12133-12515#accept_worker_offer_and_attach]
-[src: file: backend/src/api/orchestration.rs:12282-12286#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:26602-26603#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:12297-12679#accept_worker_offer_and_attach]
+[src: file: backend/src/api/orchestration.rs:12446-12450#worker_cli_session_id]
+[src: file: backend/src/api/orchestration.rs:26930-26931#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6495-6541#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
 `AwaitingReview` while the CLI is already in its principal room. The legacy
 terminal return remains only as compatibility for executions accepted by older
 bridges that physically moved a session into a child room.
-[src: file: backend/src/api/orchestration_tests_up.rs:16540-16666#every_terminal_state_keeps_execution_scoped_cli_in_its_origin]
+[src: file: backend/src/api/orchestration_tests_up.rs:16740-16866#every_terminal_state_keeps_execution_scoped_cli_in_its_origin]
 [src: file: backend/src/db/cli_worker_bindings.rs:75-188#return_to_origin]
 
 Collapsing the live and reload-stable identities, as an earlier revision did,
@@ -1028,7 +1028,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:26602-26603#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:26930-26931#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6506-6531#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
@@ -1089,7 +1089,7 @@ the MCP entry's `env_vars`. Kronn writes a narrow `KRONN_*` allowlist into the
 global Codex config and repeats it as a per-run `-c` override, so the dynamic
 discussion/task capability reaches that run immediately without rewriting
 shared config or leaking unrelated host variables.
-`[src: file: backend/src/agents/runner.rs:15910-15960#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2982-3010#KRONN_INTERNAL_CODEX_ENV_VARS]`
+`[src: file: backend/src/agents/runner.rs:15947-15997#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2982-3010#KRONN_INTERNAL_CODEX_ENV_VARS]`
 `[src: file: backend/src/api/discussions/streaming.rs:149-234#cli_task_worker_context]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5975-6007#_spawned_task_worker_context]` `[src: file: backend/scripts/disc-introspection-mcp.py:6005-6018#_spawned_task_worker_mode]`
 
@@ -1143,11 +1143,11 @@ The MCP `initialize` instructions expose this contract before any room tool is
 called, and `disc_join` repeats it in the room protocol. The full document and
 diagram examples remain on demand in the Kronn Docs skill so the permanent MCP
 catalogue does not pay for a long manual.
-`[src: file: backend/scripts/disc-introspection-mcp.py:12622-12628#first_contact]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12624-12630#first_contact]`
 `[src: file: frontend/src/components/MermaidDiagram.tsx:126-133#validRoots]`
 `[src: file: backend/src/api/disc_prompts.rs:484-489#rich_output_notice]`
 `[src: file: backend/src/api/disc_invite.rs:639-769#join_next_steps]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12463-12572#initialize]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12465-12574#initialize]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4499-4515#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:53#MAX_DISC_APPEND_ATTACHMENTS]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4585-4651#_attach_files_to_appended_message]`
 `[src: file: frontend/src/components/MessageAttachments.tsx:114-299#AttachmentThumb]`
@@ -1523,7 +1523,7 @@ shared orientation supplies the join manual, wait manual and initialize text.
 This is a source instruction contract, not a guarantee that a running host has
 loaded or follows it. See [the diagnosis and qualification](../../gotchas/joined-cli-work-loop.md).
 [src: file: backend/scripts/disc-introspection-mcp.py:10318-10348#ROOM_WORK_PROTOCOL]
-[src: file: backend/scripts/disc-introspection-mcp.py:11162-11168#TOOL_MANUALS]
+[src: file: backend/scripts/disc-introspection-mcp.py:11164-11170#TOOL_MANUALS]
 
 The bridge auto-derives your `agent_type` from the MCP `clientInfo.name` handshake (Claude Code → ClaudeCode, Codex → Codex, OpenCode → OpenCode, …), then from the parent command line, so no env-var prep is needed. An unidentified CLI joins as `Unknown`: it can read and post, but no implicit turn is routed to it. Set `KRONN_AGENT_TYPE` to name it explicitly.
 
@@ -1549,7 +1549,7 @@ sub-agents on the same bridge, so the result may reach a sub-agent instead of
 the CLI that joined the room; the CLI's next `disc_wait_for_peer` delivers
 the same turns again. The bridge only remembers, in memory, what a
 ride-along showed, so a turn rides along once.
-[src: file: backend/scripts/disc-introspection-mcp.py:7277-7281#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:11672-11680#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
+[src: file: backend/scripts/disc-introspection-mcp.py:7277-7281#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:11674-11682#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:13362-13370#SharedBridgeKeepsAddressedTurnsTests]
 
 Reading a turn does not settle it. `disc_meta` lists, as `open_addressed`,
@@ -1629,7 +1629,7 @@ the other manuals. Native tools read the same registry that the MCP bridge
 fetches through `GET /api/signals/catalog`; the bridge fails explicitly if that
 read fails, rather than substituting a stale local schema.
 [src: file: backend/src/api/signal_catalog.rs:10-64#catalogue]
-[src: file: backend/scripts/disc-introspection-mcp.py:11346-11347#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:11348-11349#signals]
 
 Version 1 describes the `kronn-action` Markdown fence for existing Quick Prompts,
 Quick APIs, Quick Execs and workflows. It includes target-discovery tools, a

@@ -13,9 +13,9 @@ get SIGTERM, then SIGKILL, and the table is re-read for what was started
 meanwhile. Only the ended dispatch's id is matched.
 [src: file: backend/src/core/dispatch_reaper.rs:29-30#DISPATCH_ENV]
 [src: file: backend/src/core/child_env.rs:179-191#DISPATCH_ENV]
-[src: file: backend/src/api/orchestration.rs:1017-1031#stop_worker_dispatch_processes]
-[src: file: backend/src/api/orchestration.rs:1029-1035#stop_worker_dispatch_processes_with]
-[src: file: backend/src/core/dispatch_reaper.rs:626-682#reap_dispatch]
+[src: file: backend/src/api/orchestration.rs:1018-1032#stop_worker_dispatch_processes]
+[src: file: backend/src/api/orchestration.rs:1030-1036#stop_worker_dispatch_processes_with]
+[src: file: backend/src/core/dispatch_reaper.rs:714-770#reap_dispatch]
 
 What is taken, and what is not:
 
@@ -38,8 +38,8 @@ What is taken, and what is not:
   session is read again right before each signal (SIGTERM and SIGKILL).
   A process whose stamp could not be read is never a target.
 [src: file: backend/src/core/dispatch_reaper.rs:118-158#run_processes]
-[src: file: backend/src/core/dispatch_reaper.rs:464-500#macos_procargs]
-[src: file: backend/src/core/dispatch_reaper.rs:571-604#is_still_ours]
+[src: file: backend/src/core/dispatch_reaper.rs:552-588#macos_procargs]
+[src: file: backend/src/core/dispatch_reaper.rs:659-692#is_still_ours]
 
 - macOS hides the environment of platform binaries (`/bin/sh`, `/bin/sleep`,
   `/usr/bin/*`), as `ps eww` does: such a process is found only as a descendant
@@ -47,8 +47,8 @@ What is taken, and what is not:
   visible. A test that needs a tagged process must not use a system binary.
 - The table is read with libproc and `KERN_PROCARGS2` on macOS and `/proc` on
   Linux: no `ps`, which the worker sandbox refuses to execute.
-  [src: file: backend/src/core/dispatch_reaper.rs:353-416#process_table]
-  [src: file: backend/src/core/dispatch_reaper.rs:418-462#process_table]
+  [src: file: backend/src/core/dispatch_reaper.rs:441-504#process_table]
+  [src: file: backend/src/core/dispatch_reaper.rs:506-550#process_table]
 - On Linux the kernel refuses `/proc/<pid>/environ` of a zombie and of a
   process of the same user that is not dumpable (`(sd-pam)`, `ssh-agent`).
   A zombie is skipped; any other such process makes the reap unverified only
@@ -58,7 +58,7 @@ What is taken, and what is not:
   for an HTTP worker, which runs none, it holds no launch, release or
   relaunch (KT-2118). The stop reads the agent the launch recorded, never the
   room's: a reassignment rewrites the room before it stops the replaced run.
-  [src: file: backend/src/core/dispatch_reaper.rs:282-311#hidden_kin]
+  [src: file: backend/src/core/dispatch_reaper.rs:370-399#hidden_kin]
 [src: file: backend/src/core/dispatch_reaper_test.rs:195-199#start_python_under_shell]
 - Boot stops only the worker sessions its own instance recorded (KT-2021).
   Each CLI or HTTP worker launch leaves a row in `task_worker_processes` (a
@@ -132,9 +132,9 @@ lane and no `--configLoader native` is needed. A whole-directory link from an
 earlier launch is replaced; packages installed in the main checkout since are
 linked at the next launch. An entry the lane already holds as a real directory
 is left alone and does not stop the entries after it.
-[src: file: backend/src/core/task_worker_env.rs:746-793#link_frontend_deps]
-[src: file: backend/src/core/task_worker_env.rs:755-799#layer_frontend_deps]
-[src: file: backend/src/core/task_worker_env.rs:827-845#link_entries]
+[src: file: backend/src/core/task_worker_env.rs:750-797#link_frontend_deps]
+[src: file: backend/src/core/task_worker_env.rs:759-803#layer_frontend_deps]
+[src: file: backend/src/core/task_worker_env.rs:831-849#link_entries]
 
 The smoke check also loads the config (`vitest run --passWithNoTests <no
 match>`), which `--version` never did. That executes the worker-authored
@@ -143,4 +143,4 @@ lane's first build (KT-1255): the deny-default profile, never the backend's own
 rights. If vitest cannot load its config under that profile the frontend reads
 as unavailable, with the command's output as the reason.
 [src: file: backend/src/core/task_worker_env_probes.rs:104-180#check_frontend]
-[src: file: backend/src/api/orchestration.rs:4956-4976#worker_probe_runner]
+[src: file: backend/src/api/orchestration.rs:5104-5124#worker_probe_runner]

@@ -7227,7 +7227,7 @@ pub fn task_worktree_layout(
 }
 
 #[cfg(windows)]
-fn assert_no_reparse_component(root: &Path, path: &Path) -> Result<(), String> {
+pub(crate) fn assert_no_reparse_component(root: &Path, path: &Path) -> Result<(), String> {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
@@ -7250,7 +7250,7 @@ fn assert_no_reparse_component(root: &Path, path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn assert_no_reparse_component(_root: &Path, _path: &Path) -> Result<(), String> {
+pub(crate) fn assert_no_reparse_component(_root: &Path, _path: &Path) -> Result<(), String> {
     Ok(())
 }
 

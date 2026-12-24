@@ -54,7 +54,7 @@ autocomplete must always show which one is being picked (KT-211).
   Claude CLI unless Claude is the room's own agent. That CLI gets the
   wake and no punctual agent is spawned; with two candidate CLIs and no
   reply context nothing is guessed.
-  [src: file: backend/src/db/discussions.rs:4836-4862#agent_alias_cli_target]
+  [src: file: backend/src/db/discussions.rs:4840-4866#agent_alias_cli_target]
   [src: file: backend/src/db/discussions.rs:2334-2377#providers_resolved_to_cli]
   [src: file: backend/src/api/disc_source.rs:719-771#agent_alias_cli_target]
 
@@ -112,7 +112,7 @@ the CLI alias.
 [src: file: backend/src/db/discussions.rs:2440-2443#reply_author]
 [src: file: backend/src/api/disc_invite.rs:2235-2255#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1792-1802#addressed_to_caller]
-[src: file: backend/scripts/disc-introspection-mcp.py:11763-11773#attention_required]
+[src: file: backend/scripts/disc-introspection-mcp.py:11765-11775#attention_required]
 [src: file: backend/src/api/discussions/streaming.rs:3149-3197#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs:334-352#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1826-1834#reply_target]

@@ -147,8 +147,8 @@ the same job.
 - **Task workers use the same default adapter route**, retaining the direct
   builder's restrictive worktree/settings/tool policy and a fresh session.
   An explicit false override selects direct compatibility for that agent.
-  [src: file: backend/tests/adapter_worker_policy.rs:187-195#adapted]
-  [src: file: backend/tests/adapter_worker_policy.rs:342-390#worker]
+  [src: file: backend/tests/adapter_worker_policy.rs:198-206#adapted]
+  [src: file: backend/tests/adapter_worker_policy.rs:353-429#worker]
   Native ACP agents (OpenCode, Gemini, Copilot, Kiro, Vibe) cannot be
   launched as task workers: that route carries neither the delivery context
   nor the worker permission scope. `task_worker_route_policy` decides this for
@@ -174,8 +174,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:7496#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:18685-18686#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:7529#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:18796-18797#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2988-3525#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)

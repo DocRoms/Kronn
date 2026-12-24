@@ -187,10 +187,15 @@ fn a_provisioned_lane_exports_data_dir_target_offline_and_cargo_home() {
         env_value(&env, KRONN_DATA_DIR_ENV),
         Some(lane.data_dir.clone().into_os_string())
     );
-    assert_eq!(
-        env_value(&env, CARGO_TARGET_DIR_ENV),
-        Some(lane.cargo_target_dir.clone().into_os_string())
-    );
+    // The warm-up and the probes build where the worker will, not in a build
+    // directory the host set apart.
+    for name in [CARGO_TARGET_DIR_ENV, CARGO_BUILD_BUILD_DIR_ENV] {
+        assert_eq!(
+            env_value(&env, name),
+            Some(lane.cargo_target_dir.clone().into_os_string()),
+            "{name}"
+        );
+    }
     assert_eq!(
         env_value(&env, CARGO_NET_OFFLINE_ENV),
         Some(OsString::from("true"))
@@ -451,11 +456,31 @@ fn without_a_registry_cache_cargo_home_is_left_to_the_host_default() {
     assert!(env_value(&env, CARGO_NET_OFFLINE_ENV).is_some());
 }
 
+#[cfg(unix)] // a POSIX symlink at either level of the sibling target
+#[test]
+fn a_worker_launch_refuses_a_link_before_granting_its_target() {
+    for parent in [false, true] {
+        let fx = fixture();
+        let other = tempfile::tempdir().unwrap();
+        let target = fx.lane().cargo_target_dir;
+        let link = if parent {
+            target.parent().unwrap()
+        } else {
+            &target
+        };
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(other.path(), link).unwrap();
+        assert!(prepare_worker_launch(&fx.worktree).is_err());
+        assert_eq!(std::fs::read_dir(other.path()).unwrap().count(), 0);
+    }
+}
+
 #[test]
 fn the_launch_environment_reaches_the_spawned_command() {
     let fx = fixture();
     let mut command = std::process::Command::new("true");
-    apply_launch_env(&mut command, &fx.worktree);
+    let (lane, provisioned) = prepare_worker_launch(&fx.worktree).unwrap();
+    apply_launch_env(&mut command, &lane, &provisioned);
 
     let envs: std::collections::BTreeMap<_, _> = command
         .get_envs()

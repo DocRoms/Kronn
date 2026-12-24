@@ -3,10 +3,8 @@
 //! A *lane* is one managed task worktree plus the few places outside it that
 //! its toolchain legitimately writes: a private Cargo target directory (outside
 //! `backend/`, which the dev backend's file watcher restarts on) and a private
-//! `CARGO_HOME`. Everything here is runtime-agnostic — Claude's sandbox policy
-//! (`agents::runner::claude_task_worker_settings`) and its launch environment
-//! consume it, and another runtime can reuse the same provisioning and the same
-//! smoke check without a line of Claude-specific code.
+//! `CARGO_HOME`. Claude Code and Codex use this preparation, the same
+//! smoke check and the same environment on direct and adapted launches.
 //!
 //! Nothing here widens the network: dependencies are reused read-only from the
 //! main checkout and from the host's caches, and Cargo is told to stay offline.
@@ -30,6 +28,7 @@ pub use crate::core::process_probe::{
 pub const KRONN_DATA_DIR_ENV: &str = "KRONN_DATA_DIR";
 /// The lane's private Cargo target directory.
 pub const CARGO_TARGET_DIR_ENV: &str = "CARGO_TARGET_DIR";
+pub const CARGO_BUILD_BUILD_DIR_ENV: &str = "CARGO_BUILD_BUILD_DIR";
 /// Cargo never reaches a registry from a worker (supply chain).
 pub const CARGO_NET_OFFLINE_ENV: &str = "CARGO_NET_OFFLINE";
 /// The lane's Cargo home. By default the host's own, which the sandbox only
@@ -464,6 +463,11 @@ impl WorkerLane {
             (KRONN_DATA_DIR_ENV, self.data_dir.clone().into_os_string()),
             (
                 CARGO_TARGET_DIR_ENV,
+                self.cargo_target_dir.clone().into_os_string(),
+            ),
+            // Cargo can put intermediate files in a separate inherited build dir.
+            (
+                CARGO_BUILD_BUILD_DIR_ENV,
                 self.cargo_target_dir.clone().into_os_string(),
             ),
             (CARGO_NET_OFFLINE_ENV, OsString::from("true")),
@@ -1097,47 +1101,82 @@ fn symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Prepare the lane of the worktree a task worker is about to start in.
-pub fn prepare_launch(work_dir: &Path) -> Result<(WorkerLane, Provisioned), String> {
+fn launch_lane(work_dir: &Path) -> Result<WorkerLane, String> {
     let worktree = work_dir.canonicalize().map_err(|error| {
         format!(
             "cannot canonicalize task worktree {}: {error}",
             work_dir.display()
         )
     })?;
-    let lane = WorkerLane::for_worktree(&worktree)?;
+    WorkerLane::for_worktree(&worktree)
+}
+
+/// Prepare the lane of the worktree a task worker is about to start in.
+pub fn prepare_launch(work_dir: &Path) -> Result<(WorkerLane, Provisioned), String> {
+    let lane = launch_lane(work_dir)?;
+    Ok(provision_launch(lane))
+}
+
+fn provision_launch(lane: WorkerLane) -> (WorkerLane, Provisioned) {
     let caches = SharedCaches::discover(lane.main_checkout.as_deref());
     let provisioned = lane.provision(&caches);
+    (lane, provisioned)
+}
+
+/// Before giving a sandbox a write grant, create the target from the main
+/// checkout (including the target/ component) and the data dir from the
+/// worktree. A link in either path must never widen a grant.
+pub fn prepare_worker_launch(work_dir: &Path) -> Result<(WorkerLane, Provisioned), String> {
+    let lane = launch_lane(work_dir)?;
+    let owner = lane.main_checkout.as_ref().unwrap_or(&lane.worktree);
+    let in_place = |path: &Path| match path.canonicalize() {
+        Ok(real) if real == path => Ok(()),
+        _ => Err("task worker lane directory changed during preparation".to_string()),
+    };
+    for (root, path) in [
+        (owner, &lane.cargo_target_dir),
+        (&lane.worktree, &lane.data_dir),
+    ] {
+        crate::core::worktree::assert_no_reparse_component(root, path)?;
+        crate::core::fs_guard::guarded_create_dir_all(root, path)
+            .map_err(|why| format!("cannot prepare task worker lane: {why}"))?;
+        in_place(path)?;
+        probe_writable(&lane, path)
+            .map_err(|why| format!("task worker lane directory is not writable: {why}"))?;
+    }
+    let (lane, provisioned) = provision_launch(lane);
+    // What the grant names is what was checked, once everything is in place.
+    in_place(&lane.cargo_target_dir)?;
+    in_place(&lane.data_dir)?;
     Ok((lane, provisioned))
 }
 
-/// Give a task-worker process its lane environment. Provisioning failures are
-/// logged and never refuse the launch: the capability record says what works.
-pub fn apply_launch_env(command: &mut std::process::Command, work_dir: &Path) {
-    match prepare_launch(work_dir) {
-        Ok((lane, provisioned)) => {
-            for warning in &provisioned.warnings {
-                tracing::warn!(lane = %lane.name, "task worker lane: {warning}");
+/// Apply the exact lane used to construct the sandbox. Never derive a
+/// second path from the worktree once the grant has been made.
+pub fn apply_launch_env(
+    command: &mut std::process::Command,
+    lane: &WorkerLane,
+    provisioned: &Provisioned,
+) {
+    for warning in &provisioned.warnings {
+        tracing::warn!(lane = %lane.name, "task worker lane: {warning}");
+    }
+    let budget_names: Vec<&str> = host_build_budget_env()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    for (name, value) in lane.env(provisioned) {
+        // The lane's budget yields to what the launch already carries
+        // and to the operator's own values.
+        let value = if budget_names.contains(&name) {
+            match budget_value(command, name, value, &crate::core::child_env::parent_var) {
+                Some(value) => value,
+                None => continue,
             }
-            let budget_names: Vec<&str> = host_build_budget_env()
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect();
-            for (name, value) in lane.env(&provisioned) {
-                // The lane's budget yields to what the launch already carries
-                // and to the operator's own values.
-                let value = if budget_names.contains(&name) {
-                    match budget_value(command, name, value, &crate::core::child_env::parent_var) {
-                        Some(value) => value,
-                        None => continue,
-                    }
-                } else {
-                    value
-                };
-                command.env(name, value);
-            }
-        }
-        Err(error) => tracing::warn!("task worker lane not applied: {error}"),
+        } else {
+            value
+        };
+        command.env(name, value);
     }
 }
 
@@ -1335,8 +1374,8 @@ fn probe_writable(lane: &WorkerLane, dir: &Path) -> std::io::Result<()> {
     {
         let _ = lane;
         std::fs::create_dir_all(dir)?;
-        let marker = dir.join(".kronn-write-probe");
-        std::fs::write(&marker, b"")?;
+        let marker = dir.join(format!(".kronn-write-probe-{}", uuid::Uuid::new_v4()));
+        std::fs::File::create_new(&marker)?;
         std::fs::remove_file(&marker)
     }
 }
