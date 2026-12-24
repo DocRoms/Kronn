@@ -1289,7 +1289,7 @@ async fn a_direct_cli_step_records_and_clears_its_process_group(pipeline: Pipeli
     let ran_kill = bin.path().join("kill-ran");
     crate::core::test_mode::write_executable(
         &bin.path().join("kill"),
-        &format!(
+        format!(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n",
             ran_kill.display()
         ),
@@ -1927,11 +1927,7 @@ async fn a_boot_stops_the_tagged_agent_a_dead_backend_left_writing(pipeline: Pip
         canary = canary.display(),
     );
     let claude = bin.path().join("claude");
-    std::fs::write(&claude, script).unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::core::test_mode::write_executable(&claude, script);
     let _environment = ScriptedDirectClaude::install(bin.path());
     let state = new_state();
     add_project(&state, "proj-tag", project.path()).await;

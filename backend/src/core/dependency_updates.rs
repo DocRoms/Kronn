@@ -1836,11 +1836,10 @@ mod tests {
         covers_nested: bool,
         (stdout, stderr, code): (&str, &str, i32),
     ) -> (DependencyManagerUpdate, Vec<String>) {
-        use std::os::unix::fs::PermissionsExt;
         let bin = tempfile::TempDir::new().unwrap();
         let argv = bin.path().join(format!("{program}.argv"));
         let script = bin.path().join(program);
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat <<'JSON'\n{}\nJSON\ncat >&2 <<'ERR'\n{}\nERR\nexit {}\n",
@@ -1849,9 +1848,7 @@ mod tests {
                 stderr,
                 code
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         // Pay the first-exec scan outside the deadline under test.
         std::process::Command::new(&script)
             .stdout(std::process::Stdio::null())

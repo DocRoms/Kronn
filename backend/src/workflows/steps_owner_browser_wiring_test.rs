@@ -309,18 +309,13 @@ async fn a_browser_step_is_started_with_chrome_by_the_real_launch() {
     let bin = tempfile::tempdir().unwrap();
     let log = bin.path().join("argv.log");
     let script = bin.path().join("claude");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &script,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat >/dev/null\nprintf '%s\\n' '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"claude-opus-5-5\",\"mcp_servers\":[{{\"name\":\"claude-in-chrome\",\"status\":\"connected\"}}]}}'\nprintf '%s\\n' '{{\"type\":\"stream_event\",\"event\":{{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"done\"}}}}}}'\nprintf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"usage\":{{\"input_tokens\":1,\"output_tokens\":1}}}}'\n",
             log.display()
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     let _restore = Restore(
         ["PATH", "KRONN_ACP_ADAPTER_CLAUDE", "KRONN_TEMPLATES_DIR"]
             .into_iter()

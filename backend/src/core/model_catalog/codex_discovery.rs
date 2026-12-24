@@ -285,12 +285,7 @@ mod tests {
         // A stub the test controls: the machine's codex is never started (KT-1189).
         let stubs = tempfile::tempdir().unwrap();
         let codex = stubs.path().join("codex");
-        std::fs::write(&codex, "#!/bin/sh\nexit 0\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::core::test_mode::write_executable(&codex, "#!/bin/sh\nexit 0\n");
         let command = discovery_command_for(&codex.to_string_lossy());
         assert_eq!(
             command.as_std().get_current_dir(),

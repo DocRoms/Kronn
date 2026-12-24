@@ -122,7 +122,7 @@ standalone Rust test files; a `#[cfg(test)]` on their parent module does not
 exclude their contents. Propagate fallible fixture setup inside the closure
 and assert its result after awaiting it.
 `[src: file: backend/scripts/ci/lint_with_conn_unwrap.py:162-202#find_violations]`
-`[src: file: .github/workflows/ci-test.yml:546-550#with_conn]`
+`[src: file: .github/workflows/ci-test.yml:551-555#with_conn]`
 
 Supervisor cleanup must also reap live shell jobs whose PID was not yet recorded:
 a termination signal can arrive between the fork and that assignment, leaving
@@ -230,8 +230,8 @@ The archive build compiles the crates of this repository one at a time
 (`RUSTC_WORKSPACE_WRAPPER`, a file lock; dependencies stay parallel), so two
 of them never share a hosted runner's 16 GB, and records the peak memory of
 each compilation.
-[src: file: .github/workflows/ci-test.yml:102-116#cache-backend-hot] [src: file: .github/workflows/ci-test.yml:243-284#mark-backend-cache]
-[src: file: .github/workflows/ci-test.yml:208-243#archive] [src: file: .github/workflows/ci-test.yml:278-329#test-backend-shard] [src: file: .github/workflows/ci-test.yml:370-448#test-backend] [src: file: scripts/ci/backend_ci_slo.mjs:46-62#collapseBackendJobs] [src: file: scripts/ci/rustc_one_at_a_time.sh:19-30#flock]
+[src: file: .github/workflows/ci-test.yml:107-121#cache-backend-hot] [src: file: .github/workflows/ci-test.yml:248-289#mark-backend-cache]
+[src: file: .github/workflows/ci-test.yml:213-248#archive] [src: file: .github/workflows/ci-test.yml:278-329#test-backend-shard] [src: file: .github/workflows/ci-test.yml:370-448#test-backend] [src: file: scripts/ci/backend_ci_slo.mjs:46-62#collapseBackendJobs] [src: file: scripts/ci/rustc_one_at_a_time.sh:19-30#flock]
 
 The clippy, e2e dev-profile, release and portability caches follow the same
 restore-on-pull-request, save-on-main model: Actions scopes a cache created by
@@ -250,8 +250,8 @@ aggregates accept those skips only for a push. A save runs only on
 `success()`: a half-built tree saved under the exact key would be restored
 as a hit, and never replaced, until the next `Cargo.lock` change. The
 backend save keeps its own verified `ready` marker instead.
-[src: file: .github/workflows/ci-test.yml:230-242#archive] [src: file: .github/workflows/ci-test.yml:477-512#cache-clippy] [src: file: .github/workflows/ci-test.yml:815-844#cache-e2e-dev]
-[src: file: .github/workflows/ci-build.yml:248-289#cache-portability] [src: file: .github/workflows/ci-build.yml:336-361#cache-release]
+[src: file: .github/workflows/ci-test.yml:235-247#archive] [src: file: .github/workflows/ci-test.yml:482-517#cache-clippy] [src: file: .github/workflows/ci-test.yml:820-849#cache-e2e-dev]
+[src: file: .github/workflows/ci-build.yml:248-289#cache-portability] [src: file: .github/workflows/ci-build.yml:341-366#cache-release]
 
 The backend performance observer publishes the duration for every eligible run
 and reports a warning rather than failing a green functional run when a hot
@@ -268,9 +268,9 @@ statistics use only successful same-branch pull-request runs whose job records
 a verified restored compiled cache. The v3 key cannot restore the former
 debug layout, so the first run is an explicit warmup.
 [src: file: .cargo/config.toml:1-6] [src: file: scripts/ci/backend_ci_slo.mjs:166-191#main] [src: file: scripts/ci/backend_ci_slo.mjs:100-104#effectiveMeasurementMode] [src: file: scripts/ci/backend_ci_slo.mjs:83-94#comparableSuccessfulHotRuns]
-[src: file: .github/workflows/ci-test.yml:131-160#verify-backend-cache] [src: file: .github/workflows/ci-test.yml:195-206#cold] [src: file: .github/workflows/ci-test.yml:1104-1141#backend-ci-performance]
+[src: file: .github/workflows/ci-test.yml:131-160#verify-backend-cache] [src: file: .github/workflows/ci-test.yml:200-211#cold] [src: file: .github/workflows/ci-test.yml:1109-1155#backend-ci-performance]
 The observer's Node unit test runs in the blocking `test-python` gate.
-[src: file: .github/workflows/ci-test.yml:672-679#SLO]
+[src: file: .github/workflows/ci-test.yml:677-684#SLO]
 
 Each shard fails its artifact step when nextest does not produce the expected
 JUnit report, then uploads it as `backend-junit-N` (N = 1 to 3). nextest writes its
@@ -295,7 +295,7 @@ for seconds, classname, name in sorted(cases, reverse=True)[:10]:
 PY
 ```
 
-[src: file: .github/workflows/ci-test.yml:392-403#junit]
+[src: file: .github/workflows/ci-test.yml:397-408#junit]
 
 Run `CI Tests` manually with `cache_mode=hot` for a warmed compiled-artifact
 measurement or `cache_mode=cold` for a current-run-only cold measurement.
@@ -358,8 +358,8 @@ gate is skipped or fails. A timeout is a functional failure; the SLO observer
 does not retry, sleep, or mask it. An SLO breach is a warning, while missing,
 duplicate, incomplete, or contradictory measurement evidence fails the
 observer instead of publishing a misleading timing.
-[src: file: .github/workflows/ci-test.yml:95#timeout-minutes] [src: file: .github/workflows/ci-test.yml:412#timeout-minutes] [src: file: .github/workflows/ci-test.yml:799#timeout-minutes] [src: file: .github/workflows/ci-build.yml:249-253#timeout-minutes] [src: file: .github/workflows/ci-build.yml:352#timeout-minutes]
-[src: file: .github/workflows/ci-test.yml:1049-1091#ci-quality-gates] [src: file: scripts/ci/backend_ci_slo.mjs:111-135#requireCurrentBackendJob]
+[src: file: .github/workflows/ci-test.yml:100#timeout-minutes] [src: file: .github/workflows/ci-test.yml:417#timeout-minutes] [src: file: .github/workflows/ci-test.yml:804#timeout-minutes] [src: file: .github/workflows/ci-build.yml:254-258#timeout-minutes] [src: file: .github/workflows/ci-build.yml:357#timeout-minutes]
+[src: file: .github/workflows/ci-test.yml:1054-1096#ci-quality-gates] [src: file: scripts/ci/backend_ci_slo.mjs:111-135#requireCurrentBackendJob]
 
 ## Crate size
 

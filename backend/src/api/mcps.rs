@@ -9600,12 +9600,7 @@ mod tests {
         let npx = bin
             .path()
             .join(if cfg!(windows) { "npx.exe" } else { "npx" });
-        std::fs::write(&npx, "").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::core::test_mode::write_executable(&npx, "");
         let missing = missing_runtimes_on(Some(bin.path().as_os_str()));
         assert!(!missing.iter().any(|entry| entry.server_id == npx_only.id));
     }
@@ -12616,19 +12611,16 @@ mod launch_approval_tests {
     fn the_sandbox_launcher_never_comes_from_the_plugin_path() {
         use crate::core::task_worker_sandbox::Mechanism;
         use crate::core::trust_sandbox::LevelConfinement;
-        use std::os::unix::fs::PermissionsExt;
         let fake = tempfile::tempdir().unwrap();
         let marker = fake.path().join("ran-outside-the-sandbox");
         let script = fake.path().join("bwrap");
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &script,
             format!(
                 "#!/bin/sh\necho \"fake bwrap ran: $*\" > '{}'\n",
                 marker.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let env = std::collections::HashMap::from([(
             "PATH".to_string(),
             format!("{}:/bin:/usr/bin", fake.path().display()),

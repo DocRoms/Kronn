@@ -3,7 +3,7 @@
 //! process handle, dead as soon as the launch is cancelled.
 #![cfg(unix)] // writes #!/bin/sh stand-in agents made executable with chmod mode bits through std::os::unix
 
-use std::{ffi::OsString, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
+use std::{ffi::OsString, path::Path, sync::Arc, time::Duration};
 
 use axum::{body::Body, extract::ConnectInfo, http::Request};
 use kronn::agents::runner::{start_agent_with_config, AgentIo, AgentStartConfig};
@@ -68,8 +68,7 @@ async fn a_launch_token_lives_exactly_as_long_as_its_process() {
     }
     let bin = dir.path().join("bin");
     let claude = bin.join("claude");
-    std::fs::write(&claude, FAKE_CLAUDE).unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o700)).unwrap();
+    kronn::core::test_mode::write_executable_with_mode(&claude, FAKE_CLAUDE, 0o700);
     let mut env = Environment(Vec::new());
     env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
     env.set("KRONN_HOST_HOME", dir.path().join("host"));

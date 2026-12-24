@@ -2172,12 +2172,10 @@ mod tests {
         let helper = clone_dir.path().join("bin");
         std::fs::create_dir_all(&helper).unwrap();
         let program = helper.join("git-remote-zz");
-        std::fs::write(&program, format!("#!/bin/sh\n{}\n", run("helper"))).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::core::test_mode::write_executable(
+            &program,
+            format!("#!/bin/sh\n{}\n", run("helper")),
+        );
         let path = format!(
             "{}:{}",
             helper.display(),

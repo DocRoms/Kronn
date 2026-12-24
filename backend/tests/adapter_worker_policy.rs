@@ -1,7 +1,7 @@
 //! KT-652 / KT-806: exercise production dispatch and inspect the actual CLI argv.
 #![cfg(unix)] // writes #!/bin/sh stand-in agents made executable with chmod mode bits through std::os::unix
 
-use std::{collections::HashSet, ffi::OsString, os::unix::fs::PermissionsExt, time::Duration};
+use std::{collections::HashSet, ffi::OsString, time::Duration};
 
 use kronn::agents::runner::{start_agent_with_config, AgentStartConfig, TaskWorkerBridgeContext};
 use kronn::models::AgentType;
@@ -85,7 +85,9 @@ async fn default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries() {
     env.set("KRONN_TASK_WORKER_CONTEXT", "unrelated-parent-context");
     for binary in ["claude", "codex"] {
         let file = bin.join(binary);
-        std::fs::write(&file, r#"#!/bin/sh
+        kronn::core::test_mode::write_executable_with_mode(
+            &file,
+            r#"#!/bin/sh
 if [ "$1" = auth ]; then
   printf '%s\n' '{"loggedIn":true}'
   exit 0
@@ -100,8 +102,9 @@ case "$0" in
   *claude) printf '%s\n' '{"type":"result","subtype":"success","result":"fixture"}' ;;
   *codex) printf '%s\n' '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}' '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}' ;;
 esac
-"#).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+"#,
+            0o700,
+        );
         assert_eq!(
             kronn::agents::find_binary(binary).unwrap().path,
             file.to_string_lossy()

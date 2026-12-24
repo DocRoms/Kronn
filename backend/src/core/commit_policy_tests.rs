@@ -201,16 +201,12 @@ fn a_signed_history_requires_the_sign_off_and_an_unsigned_one_does_not() {
 #[cfg(unix)] // runs a `#!/bin/sh` commit-msg hook
 #[test]
 fn a_commit_msg_hook_checking_the_sign_off_requires_it() {
-    use std::os::unix::fs::PermissionsExt;
-
     let repo = repo();
     let hook = repo.path().join(".git/hooks/commit-msg");
-    fs::write(
+    crate::core::test_mode::write_executable(
         &hook,
         "#!/bin/sh\ngrep -q '^Signed-off-by: ' \"$1\" || exit 1\n",
-    )
-    .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let policy = CommitPolicy::for_repo(repo.path());
     assert!(policy.signoff);
     assert_eq!(policy.signoff_source, SignoffSource::CommitMsgHook);

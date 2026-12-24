@@ -2321,17 +2321,15 @@ async fn surviving_git_hook_blocks_restart_reap_until_it_exits() {
     let release = database_dir.path().join("release-git-hook");
     let hooks = repo.path().join(".git/hooks");
     let hook = hooks.join("pre-commit");
-    std::fs::write(
+    crate::core::test_mode::write_executable_with_mode(
         &hook,
         format!(
             "#!/bin/sh\n: > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.01; done\n",
             hook_started.display(),
             release.display()
         ),
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     std::fs::write(repo.path().join("README.md"), "# changed\n").unwrap();
     assert!(git(repo.path(), &["add", "README.md"]).status.success());
     let mut git_command = crate::core::cmd::git_cmd();
@@ -46842,12 +46840,10 @@ async fn kronn_creates_the_integration_branch_only_where_the_room_runs_workers()
     let marker = repo.join("hook-ran");
     let hook = repo.join(".git/hooks/reference-transaction");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::core::test_mode::write_executable(
+        &hook,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    );
 
     // The launch creates it at the source's commit, checks nothing out, says so
     // in a line that dispatches no agent.

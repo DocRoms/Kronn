@@ -92,11 +92,9 @@ fn a_real_agent_binary_cannot_be_started_from_an_integration_test() {
 #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
 #[tokio::test]
 async fn a_stub_agent_still_starts_from_an_integration_test() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let stub = dir.path().join("claude");
-    std::fs::write(&stub, "#!/bin/sh\necho stub 1.0\n").unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    kronn::core::test_mode::write_executable(&stub, "#!/bin/sh\necho stub 1.0\n");
     let output = kronn::core::cmd::discovery_cmd(&stub, AgentFamily::Claude)
         .output()
         .await

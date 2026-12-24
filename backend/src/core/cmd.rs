@@ -1163,15 +1163,12 @@ pub mod hostile_git {
     /// passes its input through: `(program path, marker path)`.
     #[cfg(unix)]
     pub fn marker_program(dir: &Path) -> (String, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let marker = dir.join(".git/program-ran");
         let program = dir.join(".git/program.sh");
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &program,
             format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         (program.to_str().unwrap().to_string(), marker)
     }
 
@@ -1814,11 +1811,9 @@ mod tests {
     #[tokio::test]
     async fn a_stub_agent_in_the_temporary_directory_starts() {
         use crate::core::child_env::AgentFamily;
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let stub = dir.path().join("claude");
-        std::fs::write(&stub, "#!/bin/sh\necho stub 1.0\n").unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::test_mode::write_executable(&stub, "#!/bin/sh\necho stub 1.0\n");
         let output = discovery_cmd(&stub, AgentFamily::Claude)
             .output()
             .await
@@ -1832,7 +1827,6 @@ mod tests {
     #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
     #[test]
     fn a_git_hook_runs_without_the_backend_environment() {
-        use std::os::unix::fs::PermissionsExt;
         let repo = tempfile::tempdir().unwrap();
         // Also in the real process environment: without the policy, git would
         // inherit it from there. A name nothing else in the suite reads.
@@ -1863,12 +1857,10 @@ mod tests {
         };
         git(&["init", "-q"]);
         let hook = repo.path().join(".git/hooks/pre-commit");
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &hook,
             "#!/bin/sh\nfor v in KRONN_HOOK_SENTINEL_API_KEY KRONN_AUTH_TOKEN KRONN_ENCRYPTION_KEK ANTHROPIC_API_KEY GH_TOKEN; do\n  eval \"val=\\${$v-}\"\n  if [ -n \"$val\" ]; then echo \"$v leaked\" >&2; exit 1; fi\ndone\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         std::fs::write(repo.path().join("f.txt"), "x").unwrap();
         git(&["add", "f.txt"]);
         git(&["commit", "-q", "-m", "fixture"]);

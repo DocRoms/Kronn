@@ -31,14 +31,26 @@ Unix symlink in the source-explorer test therefore blocked that Windows job.
 [src: file: .github/workflows/ci-build.yml:230-285#test-backend-portability]
 [src: url: https://github.com/DocRoms/Kronn/actions/runs/34250607216/job/102143783376]
 
-Only the Unix permissions operation (and the warm-up exec that follows it) is
-platform-conditional; the helper still exists on Windows. The directory-link test uses the platform's actual symlink
-operation and retains every assertion, with setup failure remaining a failure.
-This does not make the POSIX shell fixtures executable on Windows or broaden
-the portability job into a full Windows adapter test run.
-[src: file: backend/src/core/test_mode.rs:22-40#write_executable]
-[src: file: backend/src/acp.rs:245-263#write_fixture_script]
+On Unix the ACP helper runs the script directly. On Windows it warms up
+the fixture through a shell. The directory-link test uses each platform's
+symlink operation and still fails if setup fails.
+[src: file: backend/src/acp.rs:245-278#write_fixture_script]
 [src: file: backend/src/api/ai_docs.rs:2150-2186#a_symlinked_directory_is_refused_however_it_is_named]
+
+## Writing scripts in concurrent tests
+
+Use `core::test_mode::write_executable` for scripts that tests run, including
+rewrites. Use `write_executable_with_mode` to preserve a specific mode such
+as `0o700`. On Unix a child process writes the file. Otherwise, a concurrent
+fork can inherit the test process's open writer and Linux can reject the
+next launch with `ETXTBSY`. On Windows the helper writes a regular file.
+[src: file: backend/src/core/test_mode.rs:67-75#write_executable]
+[src: file: backend/src/core/test_mode.rs:82-103#write_executable_with_mode]
+
+Run `python3 scripts/ci/lint_test_executables.py` to check for direct writes
+and executable permissions on the same path expression in a test function.
+Review aliases and writes split across functions separately.
+[src: file: scripts/ci/lint_test_executables.py:56-94#findings]
 
 ## September 13 bounded evidence
 

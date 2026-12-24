@@ -883,17 +883,14 @@ fn an_existing_debug_directory_is_never_overwritten() {
 #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
 #[test]
 fn a_failed_cp_reflink_leaves_no_partial_tree() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let cp = dir.path().join("cp");
     // The last two arguments are the source and the destination.
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &cp,
         "#!/bin/sh\nfor last; do :; done\nmkdir -p \"$last/deps\"\n\
          echo \"cp: failed to clone: Operation not supported\" >&2\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&cp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let source = dir.path().join("src");
     std::fs::create_dir_all(source.join("deps")).unwrap();
     let destination = dir.path().join("dst");

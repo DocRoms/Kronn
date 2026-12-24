@@ -10440,15 +10440,16 @@ mod tests {
     /// An fsmonitor hook that leaves a mark, in a directory of its own.
     #[cfg(unix)]
     fn fsmonitor_hook(name: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::Builder::new()
             .prefix(&format!("kronn-fsmonitor-{name}"))
             .tempdir()
             .unwrap();
         let ran = dir.path().join("ran");
         let hook = dir.path().join("hook.sh");
-        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::test_mode::write_executable(
+            &hook,
+            format!("#!/bin/sh\ntouch '{}'\n", ran.display()),
+        );
         (dir, hook, ran)
     }
 
@@ -10863,7 +10864,6 @@ mod tests {
     #[test]
     #[serial_test::parallel]
     fn removing_a_discussion_worktree_runs_no_program_it_holds() {
-        use std::os::unix::fs::PermissionsExt;
         let repo = make_test_repo("deleted-disc-relative-filter");
         fs::write(repo.path().join(".gitattributes"), "README.md filter=kt\n").unwrap();
         git(repo.path(), &["add", ".gitattributes"]);
@@ -10874,12 +10874,10 @@ mod tests {
         let (marks, _) = outside_file();
         let ran = marks.path().join("ran");
         let tool = checkout.join("tool.sh");
-        fs::write(
+        crate::core::test_mode::write_executable(
             &tool,
             format!("#!/bin/sh\ntouch '{}'\ncat\n", ran.display()),
-        )
-        .unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         fs::File::options()
             .append(true)
             .open(checkout.join("README.md"))
@@ -14378,8 +14376,6 @@ mod tests {
     #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
     #[test]
     fn the_integration_merge_commit_satisfies_a_dco_enforcing_repository() {
-        use std::os::unix::fs::PermissionsExt;
-
         let repo = make_test_repo("candidate-dco");
         commit_file(repo.path(), "shared.txt", "one", "base");
         let child = child_worktree(repo.path(), "candidate-dco");
@@ -14387,12 +14383,10 @@ mod tests {
 
         // `git merge` runs `commit-msg` for the merge commit it creates.
         let hook = repo.path().join(".git/hooks/commit-msg");
-        fs::write(
+        crate::core::test_mode::write_executable(
             &hook,
             "#!/bin/sh\ngrep -q '^Signed-off-by: ' \"$1\" || { echo 'DCO: missing Signed-off-by' >&2; exit 1; }\n",
-        )
-        .unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        );
 
         let outcome = build_candidate(&child, &parent_tip).unwrap();
         let CandidateOutcome::Built { sha } = outcome else {

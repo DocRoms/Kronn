@@ -474,6 +474,11 @@ jobs:
           python3 scripts/ci/test_lint_windows_skips.py
           python3 scripts/ci/lint_windows_skips.py
 
+      - name: Lint — executable test fixtures are written by a child process
+        run: |
+          python3 scripts/ci/test_lint_test_executables.py
+          python3 scripts/ci/lint_test_executables.py
+
   # ── KT-1629 — Kronn starts on Windows, on every change to the app ───────────
   #
   # #509 / KT-1625 shipped because nothing in CI ever ran Kronn on Windows: the

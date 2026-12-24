@@ -2629,7 +2629,6 @@ mod tests {
     #[cfg(unix)] // writes an executable hook script with chmod mode bits through std::os::unix
     #[test]
     fn a_repository_hook_does_not_run_when_kronn_checks_a_project_out() {
-        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let repo = checkout(temp.path(), "infra");
         let git = |args: &[&str]| {
@@ -2656,12 +2655,10 @@ mod tests {
         // What a room with write access to `.git` would plant.
         let sentinel = temp.path().join("hook-ran");
         let hook = Path::new(&repo).join(".git/hooks/post-checkout");
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &hook,
             format!("#!/bin/sh\ntouch '{}'\n", sentinel.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
 
         let ordinary = temp.path().join("ordinary");
         let output = crate::core::cmd::git_cmd()

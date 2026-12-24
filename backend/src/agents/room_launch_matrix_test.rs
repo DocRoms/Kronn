@@ -327,19 +327,14 @@ async fn claude_room_turn(
     let bin = tempfile::tempdir().unwrap();
     let argv_file = bin.path().join("argv");
     let script = bin.path().join("claude");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &script,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{}",
             argv_file.display(),
             crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     let path = crate::core::child_env::var_os("PATH").unwrap_or_default();
     crate::core::child_env::set_var(
         "PATH",
