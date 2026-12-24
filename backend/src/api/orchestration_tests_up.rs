@@ -13766,6 +13766,16 @@ async fn launch_with_cargo_crate(
     runner: std::sync::Arc<dyn crate::core::task_worker_env::ProbeRunner>,
     key: &str,
 ) -> TaskExecution {
+    launch_shell_worker(db, repo, runner, key, native_worker()).await
+}
+
+async fn launch_shell_worker(
+    db: &Database,
+    repo: &Path,
+    runner: std::sync::Arc<dyn crate::core::task_worker_env::ProbeRunner>,
+    key: &str,
+    worker: MessageTarget,
+) -> TaskExecution {
     add_cargo_crate(repo);
     register_probe_runner(repo, runner);
     let (task_ref, parent_id, _pid) = seed(db, repo).await;
@@ -13776,7 +13786,7 @@ async fn launch_with_cargo_crate(
             ProvisionInput {
                 task_reference: task_ref,
                 parent_discussion_id: parent_id,
-                worker: native_worker(),
+                worker,
                 base_rev: Some("main".into()),
                 idempotency_key: Some(key.into()),
             },
@@ -13785,6 +13795,44 @@ async fn launch_with_cargo_crate(
     .await
     .expect("the launch returned without waiting for the first build")
     .expect("provision")
+}
+
+#[tokio::test]
+async fn a_codex_worker_warms_and_checks_its_lane_before_dispatch() {
+    use crate::models::WarmingStepKind as Step;
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let runner = HeldFirstBuild::succeeding();
+    let _release = ReleaseOnDrop(runner.clone());
+    let launched = launch_shell_worker(
+        &db,
+        repo.path(),
+        runner.clone(),
+        "kt2121",
+        MessageTarget::agent(AgentType::Codex),
+    )
+    .await;
+    assert_eq!(launched.status, TaskExecutionStatus::Provisioning);
+    wait_until("Codex first build", || runner.started() == 1).await;
+    let sub = launched.sub_discussion_id.unwrap();
+    assert_eq!(dispatch_rows(&db, &sub).await, 0);
+    runner.release();
+    wait_for_status(&db, &launched.id, TaskExecutionStatus::Working).await;
+    assert_eq!(dispatch_rows(&db, &sub).await, 1);
+    let id = launched.id;
+    let detail = db
+        .with_conn(move |conn| execution_detail(conn, &id))
+        .await
+        .unwrap();
+    let steps: Vec<_> = detail
+        .progress
+        .warming_steps
+        .iter()
+        .map(|s| s.step)
+        .collect();
+    for step in [Step::LaneProvision, Step::FirstBuild, Step::SmokeCheck] {
+        assert!(steps.contains(&step), "{steps:?}");
+    }
 }
 
 #[tokio::test]
@@ -15367,7 +15415,7 @@ async fn a_warm_up_gone_from_this_process_is_parked_but_one_from_before_the_watc
 }
 
 #[tokio::test]
-async fn a_claude_worker_launch_journals_its_capabilities_and_another_runtime_does_not() {
+async fn a_shell_worker_launch_journals_its_capabilities_for_claude_and_codex() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (exec_id, _worktree) = provisioned_lane_for_smoke_check(repo.path(), &db).await;
@@ -15390,7 +15438,7 @@ async fn a_claude_worker_launch_journals_its_capabilities_and_another_runtime_do
             parent_discussion_id: parent_id,
             worker: MessageTarget::agent(AgentType::Codex),
             base_rev: Some("main".into()),
-            idempotency_key: Some("codex-no-lane".into()),
+            idempotency_key: Some("codex-lane".into()),
         },
     )
     .await
@@ -15400,7 +15448,9 @@ async fn a_claude_worker_launch_journals_its_capabilities_and_another_runtime_do
         .with_conn(move |conn| crate::db::orchestration::latest_toolchain_capabilities(conn, &id))
         .await
         .unwrap();
-    assert_eq!(recorded, None, "only Claude Code's sandbox was widened");
+    let recorded = recorded.expect("Codex also records the tools it can run");
+    assert_eq!(recorded.rust_tests, launched.rust_tests);
+    assert_eq!(recorded.frontend_tests, launched.frontend_tests);
 }
 
 #[tokio::test]

@@ -377,6 +377,10 @@ Release notes for 0.9.3 and earlier are available in the
   is the only obstacle. Kronn checks archived reviews for safe cleanup and
   identifies remaining blockers. Failed workflow commands show the end of
   their scrubbed error output in the run (KT-1520).
+- Codex task workers now build in the directory Kronn prepared for the task.
+  Direct and ACP launches use the same build cache, scratch data and ports.
+  A sandbox that cannot grant the build directory stops the launch and
+  explains why (KT-2121).
 
 ### Internal
 

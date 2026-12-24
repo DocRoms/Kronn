@@ -37,7 +37,7 @@ A deferred lane warm-up kept its execution `Provisioning` for hours with no
   `lane_warm_stalled`, tells the parent room, records
   `FirstBuild::Stalled { step }` (no build "timed out" when the step was a
   seed clone) and dispatches the worker cold
-  [src: file: backend/src/api/orchestration.rs:13889].
+  [src: file: backend/src/api/orchestration.rs:14071].
 - The resilience watchdog runs `park_stalled_warm_ups` every 15 s. It parks a
   warm-up stuck outside that supervisor (past 1.5× its bound: the dependency
   fetch, the smoke check), or one with no claim and no beacon left in this
@@ -52,7 +52,7 @@ A deferred lane warm-up kept its execution `Provisioning` for hours with no
   A resume needs that connection to make the execution `Provisioning` again,
   so it never lands in between; a park that is refused or fails lets go of
   nothing and the next sweep still sees the warm-up
-  [src: file: backend/src/api/orchestration.rs:14356].
+  [src: file: backend/src/api/orchestration.rs:14538].
 - Every launch with a warm-up holds a claim, the inline one (a lane already
   built) as much as the deferred one, so a park or a cancel can always fire
   its token.

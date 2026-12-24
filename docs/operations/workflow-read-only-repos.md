@@ -69,12 +69,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5628-5629#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6509-6512#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5792-5794#launch_policy]
+[src: file: backend/src/agents/runner.rs:5661-5662#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6542-6545#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5825-5827#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
-[src: file: backend/src/agents/runner.rs:17135-17144#sandbox_required]
-[src: file: backend/src/agents/runner.rs:17370-17374#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17172-17181#sandbox_required]
+[src: file: backend/src/agents/runner.rs:17436-17440#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -82,8 +82,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16962-16981#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:17141-17155#is_codex]
+[src: file: backend/src/agents/runner.rs:16999-17018#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:17178-17193#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -417,7 +417,7 @@ async executor.
 [src: file: backend/src/core/run_dirs.rs:110-124#refusal]
 [src: file: backend/src/core/run_dirs.rs:148-174#open_root]
 [src: file: backend/src/core/run_dirs.rs:328-336#open_run_dir]
-[src: file: backend/src/core/rooted_fd.rs:459-525#remove_child]
+[src: file: backend/src/core/rooted_fd.rs:468-534#remove_child]
 [src: file: backend/src/workflows/run_artifacts.rs:364-405#migrate_from]
 [src: file: backend/src/workflows/run_artifacts.rs:209-227#move_into]
 [src: file: backend/src/workflows/run_artifacts.rs:234-266#sweep_root]
@@ -458,8 +458,8 @@ setup output, a `CollectApiData` source and a Quick Exec run keep the
 historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
-[src: file: backend/src/workflows/exec_step.rs:1790-1835#captured_text]
-[src: file: backend/src/workflows/exec_step.rs:1810-1827#truncation_marker]
+[src: file: backend/src/workflows/exec_step.rs:1807-1852#captured_text]
+[src: file: backend/src/workflows/exec_step.rs:1827-1844#truncation_marker]
 
 ### Approved repository scripts (KT-918)
 
@@ -520,9 +520,9 @@ without a conflicting `--sandbox` flag. Every Codex dispatch case also checks
 for exactly one inline `projects` override and rejects dotted trust keys,
 including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
-[src: file: backend/tests/adapter_worker_policy.rs:196-226#trust_overrides]
-[src: file: backend/tests/adapter_worker_policy.rs:229-319#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:13607-13672#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/tests/adapter_worker_policy.rs:207-237#trust_overrides]
+[src: file: backend/tests/adapter_worker_policy.rs:240-330#config_keys]
+[src: file: backend/src/agents/runner_test_tests_up.rs:13638-13703#codex_project_trust_override_preserves_paths_and_host_alias]
 [src: file: backend/src/acp/codex_adapter.rs:301-313#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations

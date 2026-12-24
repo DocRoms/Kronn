@@ -1139,11 +1139,11 @@ tokens. Recheck the selected target with execution preflight before launching,
 preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
-[src: file: backend/src/models/orchestration.rs:1224-1247#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:23082-23283#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:24431-24473#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:24727-24775#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:24777-24847#task_exec_prepare]
+[src: file: backend/src/models/orchestration.rs:1242-1265#TaskWorkerTier]
+[src: file: backend/src/api/orchestration.rs:23396-23597#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:24745-24787#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:25041-25089#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:25091-25161#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1183,7 +1183,7 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:10332-10374#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10860#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10862#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:396-403#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records

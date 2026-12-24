@@ -4878,6 +4878,39 @@ pub fn codex_registered_hiding(
     })
 }
 
+/// Refuses a worker's build directory inside a separately registered project or
+/// an explicit read grant. On Linux a registered main checkout may hide the whole
+/// `target/` that holds it: it stays hidden, siblings created later included, and
+/// `bwrap` mounts this one directory over the mask.
+pub fn allow_worker_target(
+    outside: &crate::core::vault_guard::OutsideRoom,
+    target: &Path,
+) -> Result<(), String> {
+    let real = crate::core::task_worker_sandbox::real_path;
+    let parent = target.parent().ok_or("task worker target needs a parent")?;
+    let conflict = |path: &Path| {
+        let path = real(path);
+        path == parent || path.starts_with(target)
+    };
+    if outside.write_closed.iter().any(|dir| conflict(dir))
+        || outside
+            .shown
+            .iter()
+            .any(|dir| target.starts_with(real(dir)))
+    {
+        return Err("Codex task worker lane overlaps a protected project".into());
+    }
+    if outside
+        .hidden
+        .iter()
+        .map(|dir| real(dir))
+        .any(|dir| dir != parent && target.starts_with(dir))
+    {
+        return Err("Codex task worker lane is hidden by the sandbox".into());
+    }
+    Ok(())
+}
+
 /// Start an agent process with full configuration.
 pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<AgentProcess, String> {
     start_agent_classified(config)
@@ -17153,7 +17186,8 @@ pub fn try_spawn_granted(
 
     // Trust the workspace and its optional host alias in one inline table,
     // including ordinary launches without --strict-config.
-    let is_codex = binary == "codex" || npx_package == Some("@openai/codex");
+    let family = crate::core::child_env::AgentFamily::from_launch(binary, npx_package, env_key);
+    let is_codex = family == crate::core::child_env::AgentFamily::Codex;
     if is_codex {
         if let Some(exec_idx) = cmd_args.iter().position(|a| a == "exec") {
             let host_home = crate::core::child_env::var("KRONN_HOST_HOME").ok();
@@ -17181,6 +17215,35 @@ pub fn try_spawn_granted(
     );
 
     let runs_in_wsl = agent_runs_in_wsl(&cmd_name, resolved_via_wsl);
+    // KT-2121 — direct and ACP launches use the same prepared lane.
+    // The sandbox grant and environment must refer to the very same path.
+    let worker_lane = if task_worker_context.is_none() {
+        None
+    } else if is_codex {
+        if runs_in_wsl || resolved_via_wsl {
+            return Err(StartFailure::refused(
+                "Codex cannot grant the host lane target inside WSL. Run Codex on the host.",
+            ));
+        }
+        Some(
+            crate::core::task_worker_env::prepare_worker_launch(work_dir).map_err(|why| {
+                StartFailure::refused(format!(
+                    "Codex cannot grant its build lane ({why}). Use real, writable directories \
+                     for target/, the lane target and .kronn/data, without links."
+                ))
+            })?,
+        )
+    } else if is_claude_code_launch(binary, npx_package) {
+        // Claude's own sandbox already names its lane. Keep its existing
+        // best-effort preparation, including targets on a separate disk.
+        crate::core::task_worker_env::prepare_launch(work_dir)
+            .map_err(|why| {
+                tracing::warn!("task worker lane not applied: {why}");
+            })
+            .ok()
+    } else {
+        None
+    };
     let (final_cmd, final_args, effective_work_dir) = platform_agent_invocation(
         cmd_name.clone(),
         cmd_args.clone(),
@@ -17213,12 +17276,11 @@ pub fn try_spawn_granted(
             Path::new(&effective_work_dir),
             final_cmd,
             final_args,
+            worker_lane.as_ref().map(|(lane, _)| lane),
         )?
     };
 
-    let route = crate::core::child_env::ChildRoute::Agent(
-        crate::core::child_env::AgentFamily::from_launch(binary, npx_package, env_key),
-    );
+    let route = crate::core::child_env::ChildRoute::Agent(family);
     // KT-1633 — a task worker (and its re-dispatch after a review) and a workflow
     // Agent step build for minutes: they yield to the owner's interactive
     // applications. A room principal or a plain discussion turn is the owner's own work.
@@ -17410,12 +17472,10 @@ pub fn try_spawn_granted(
     // main checkout's frontend dependencies linked read-only. Other runtimes
     // keep their own sandbox's defaults.
     if task_worker_context.is_some() && is_claude_code_launch(binary, npx_package) {
-        crate::core::task_worker_env::apply_launch_env(cmd.as_std_mut(), work_dir);
-        // KT-1718 — Claude Code caps a shell command at 10 minutes unless told
-        // otherwise, and a cold test-profile build outlasts that.
         crate::core::task_worker_env::apply_bash_timeouts(cmd.as_std_mut());
-        // KT-1318 - every launch of a task worker stamps the lane it builds in,
-        // resumes and reworks included, not only the first provisioning.
+    }
+    if let Some((lane, provisioned)) = &worker_lane {
+        crate::core::task_worker_env::apply_launch_env(cmd.as_std_mut(), lane, provisioned);
         if let Some(context) = task_worker_context {
             if let Err(reason) = crate::core::worktree::mark_lane_target_for_worktree(
                 work_dir,
@@ -17541,6 +17601,7 @@ fn confined_invocation(
     work_dir: &Path,
     program: String,
     args: Vec<String>,
+    worker_lane: Option<&crate::core::task_worker_env::WorkerLane>,
 ) -> Result<Invocation, StartFailure> {
     let mut roots = crate::core::vault_guard::LaunchRoots::discover(work_dir, launch.npx)
         // KT-1587 — the run artifacts root, but for the run directory granted.
@@ -17559,6 +17620,30 @@ fn confined_invocation(
         launch.npx_package,
         launch.env_key,
     );
+    if launch.task_worker && family == crate::core::child_env::AgentFamily::Codex {
+        use crate::core::vault_guard::{CodexMode, LaunchSandbox};
+        if launch.codex_room.is_some()
+            || sandbox != LaunchSandbox::Codex(CodexMode::WorkspaceWrite)
+            || !args.iter().any(|arg| arg == "exec")
+        {
+            return Err(StartFailure::refused(
+                "Codex task worker needs exec with a workspace-write sandbox for its lane",
+            ));
+        }
+        if let Some(lane) = worker_lane {
+            if work_dir.canonicalize().ok().as_ref() != Some(&lane.worktree)
+                || lane.cargo_target_dir.canonicalize().ok().as_ref()
+                    != Some(&lane.cargo_target_dir)
+            {
+                return Err(StartFailure::refused(
+                    "Codex task worker lane changed before launch",
+                ));
+            }
+            if !lane.cargo_target_dir.starts_with(&lane.worktree) {
+                roots.worker_target = Some(lane.cargo_target_dir.clone());
+            }
+        }
+    }
     // The launch's trust level, not the kind of its sandbox: a task worker
     // never has the owner's full access, whatever agent it runs.
     let owner_full_access = launch.full_access && !launch.task_worker;
@@ -17574,6 +17659,15 @@ fn confined_invocation(
         launch.codex_registered,
     )
     .map_err(StartFailure::refused)?;
+    // Read from the launch: `outside` is empty when no wrapper confines it, and
+    // `--add-dir` still opens the directory then.
+    if let Some(target) = roots.worker_target.as_deref() {
+        let registered = launch
+            .codex_registered
+            .as_ref()
+            .map_err(|why| StartFailure::refused(why.clone()))?;
+        allow_worker_target(registered, target).map_err(StartFailure::refused)?;
+    }
     (
         roots.registered_hidden,
         roots.write_closed,
@@ -17582,11 +17676,24 @@ fn confined_invocation(
     // KT-2273 — refused where the sandbox text is written: a path that is not
     // UTF-8 would be confined at another path. Every sandbox refusal is settled
     // by the launch's inputs: npx or a later try meets it again.
-    let (program, wrapped_args, outcome) =
+    let (program, mut wrapped_args, outcome) =
         crate::core::vault_guard::wrap_launch(confinement.as_ref(), sandbox, &roots, program, args)
             .map_err(StartFailure::refused)?;
     match outcome {
         crate::core::vault_guard::Confined::Unchanged(why) => {
+            if let Some(target) = roots.worker_target.as_ref() {
+                // With no host wrapper Codex enforces its own workspace-write.
+                // Keep exec options before any resume subcommand.
+                let at = wrapped_args
+                    .iter()
+                    .position(|a| a == "exec")
+                    .ok_or_else(|| StartFailure::refused("Codex lane requires exec"))?
+                    + 1;
+                let path = target.to_str().ok_or_else(|| {
+                    StartFailure::refused("Codex cannot grant a non-UTF-8 lane target")
+                })?;
+                wrapped_args.splice(at..at, ["--add-dir".to_string(), path.to_string()]);
+            }
             tracing::debug!("Kronn vault not sandboxed for this launch: {why}");
         }
         crate::core::vault_guard::Confined::Replaced => {
@@ -17611,7 +17718,7 @@ pub fn spawn_refusal(mut launch: ConfinedLaunch<'_>, work_dir: &Path) -> Option<
         return None;
     }
     let (program, args, at) = platform_agent_invocation(cmd_name, cmd_args, via_wsl, work_dir);
-    confined_invocation(launch, Path::new(&at), program, args)
+    confined_invocation(launch, Path::new(&at), program, args, None)
         .err()
         .filter(|failure| failure.kind == StartFailureKind::Refused)
         .map(|failure| failure.message)

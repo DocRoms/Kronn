@@ -108,6 +108,8 @@ pub fn browser_env_inside(
 pub struct LaunchRoots {
     /// The agent's working directory (the worktree of a task worker).
     pub work_dir: PathBuf,
+    /// The canonical target prepared for a task worker. No Git write grant.
+    pub worker_target: Option<PathBuf>,
     /// Codex's own home (`CODEX_HOME`, else `~/.codex`): its sessions, logs
     /// and refreshed credentials.
     pub codex_home: Option<PathBuf>,
@@ -229,6 +231,7 @@ impl LaunchRoots {
             .or_else(|| home.as_ref().map(|home| home.join(".codex")));
         Self {
             work_dir: work_dir.to_path_buf(),
+            worker_target: None,
             codex_home,
             npm_cache: if npx {
                 home.map(|home| home.join(".npm"))
@@ -403,6 +406,9 @@ fn nested_protected_refusal(
     let mut opened = vec![roots.work_dir.clone()];
     opened.extend(roots.shown_closed.iter().cloned());
     opened.extend(codex_writable_given(mode, roots));
+    if mode == CodexMode::WorkspaceWrite {
+        opened.extend(roots.worker_target.iter().cloned());
+    }
     if let Some(room) = &roots.room {
         closed.extend(room.write_closed.iter().cloned());
         shown.extend(room.shown_closed.iter().cloned());
@@ -419,6 +425,7 @@ fn nested_protected_refusal(
     // Each project the launch writes, as given: a link on its way could be replaced.
     if mode == CodexMode::WorkspaceWrite {
         let mut given = vec![&roots.work_dir];
+        given.extend(roots.worker_target.iter());
         if let Some(room) = &roots.room {
             let projects = room.extra_writable.iter();
             given.extend(projects.filter(|dir| !room.git_outside.contains(dir)));
@@ -641,7 +648,7 @@ pub fn nested_protected_refusal_in(nested: Nested<'_>, root: &Path, language: &s
 /// start an OS sandbox of its own. Pure.
 pub fn launch_sandbox(binary: &str, npx_package: Option<&str>, args: &[String]) -> LaunchSandbox {
     let claude = binary == "claude" || npx_package == Some("@anthropic-ai/claude-code");
-    let codex = binary == "codex" || npx_package == Some("@openai/codex");
+    let codex = AgentFamily::from_launch(binary, npx_package, "") == AgentFamily::Codex;
     if claude && claude_settings_enable_sandbox(args) {
         return LaunchSandbox::Own;
     }
@@ -739,7 +746,15 @@ fn real_paths(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
 /// matches the resolved path, so a link's own name would only let the link be
 /// replaced by a folder there.
 pub fn codex_writable(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
-    real_paths(codex_writable_given(mode, roots))
+    let mut dirs = real_paths(codex_writable_given(mode, roots));
+    if mode == CodexMode::WorkspaceWrite {
+        // Already canonical and checked by the launcher. Following a new
+        // link here could open an unrelated checkout.
+        dirs.extend(roots.worker_target.iter().cloned());
+        dirs.sort();
+        dirs.dedup();
+    }
+    dirs
 }
 
 /// KT-2451 — the writable roots that exist, as they resolve, but under a lane's
@@ -802,6 +817,11 @@ fn writable_inside<'a>(
     })
 }
 
+/// Whether `dir` is the worker's build directory and `hidden` the folder holding it.
+fn masked_around(hidden: &Path, worker_target: Option<&Path>, dir: &Path) -> bool {
+    worker_target == Some(dir) && dir.parent() == Some(hidden)
+}
+
 /// What the room profile hides on top of the protected directories, each path
 /// spelled by `spell`.
 fn codex_hidden(
@@ -818,9 +838,12 @@ fn codex_hidden(
     // C-Y7 — a writable root of the launch (a shared build directory in the
     // registered main checkout) is hidden around, never under a mount.
     for path in extra {
+        // A worker's build directory is mounted again over the mask, which so
+        // covers the siblings created after the launch too.
         let inside: Vec<&Path> = writable
             .iter()
             .filter(|dir| dir.starts_with(&path))
+            .filter(|dir| !masked_around(&path, roots.worker_target.as_deref(), dir))
             .map(PathBuf::as_path)
             .collect();
         if inside.is_empty() {
@@ -1060,6 +1083,24 @@ pub fn codex_bubblewrap_args(
         args.extend([flag.to_string(), text.clone(), text]);
     }
     args.extend(trust_sandbox::bubblewrap_hide_args(&hidden)?);
+    // `bwrap` reads a bind's source on the host, under the mask or not.
+    if let Some(target) = roots.worker_target.as_deref().filter(|target| {
+        writable.iter().any(|dir| dir == target)
+            && hidden
+                .iter()
+                .any(|dir| masked_around(dir, Some(target), target))
+    }) {
+        // This mount comes last: it must never lie over the mask of a path Kronn
+        // keeps from every agent.
+        if real_paths(protected.to_vec())
+            .iter()
+            .any(|kept| kept.starts_with(target) || target.starts_with(kept))
+        {
+            return Err("Codex task worker lane overlaps a path Kronn protects".into());
+        }
+        let text = sandbox_text(target)?.to_string();
+        args.extend(["--bind".to_string(), text.clone(), text]);
+    }
     if let Some(artifacts) = &roots.artifacts {
         args.extend(artifacts.bubblewrap_mounts()?);
     }

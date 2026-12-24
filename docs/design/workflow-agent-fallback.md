@@ -119,7 +119,7 @@ The execution boundary currently exposes strings for start failures and only
 three coarse discussion outcomes (`Finished { success }`, `PreflightFailed`,
 `RuntimeUnavailable`). The richer rate-limit/auth/server detection is a
 presentation helper that scans raw output after execution; it is not a routing
-contract. [src: file: backend/src/agents/runner.rs:4881-4882#start_agent_with_config]
+contract. [src: file: backend/src/agents/runner.rs:4914-4915#start_agent_with_config]
 [src: file: backend/src/api/discussions/streaming.rs:1746-1751#AgentExecutionOutcome]
 [src: file: backend/src/api/discussions/orchestration.rs:1436-1591#detect_agent_error_hint]
 

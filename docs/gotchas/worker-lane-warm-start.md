@@ -249,7 +249,7 @@ the fetch keeps; a proxy URL with credentials in it is passed as set.
   an agent on the main checkout (`.git` is a directory), in a submodule
   (`gitdir: .../.git/modules/<name>`) or in a `--separate-git-dir` clone gets
   none (`only_a_worktrees_gitdir_makes_a_linked_worktree`). It is applied
-  in `try_spawn` [src: file: backend/src/agents/runner.rs:15011] (the direct
+  in `try_spawn` [src: file: backend/src/agents/runner.rs:15044] (the direct
   route, and the adapted ACP route: `acp/claude_adapter.rs` and
   `acp/codex_adapter.rs` call `try_spawn` with `SpawnIo::Adapter`, so the process
   they start is the CLI itself) and in `native_command` (native ACP) [src: file:
@@ -261,7 +261,7 @@ the fetch keeps; a proxy URL with credentials in it is passed as set.
 - A budget variable the launch already carries, or the operator set in the
   backend's own environment, is never overwritten: the operator's value is
   forwarded (the agent's environment is an allow-list, so it would otherwise be
-  lost) [src: file: backend/src/core/task_worker_env.rs:152]. The lane's
+  lost) [src: file: backend/src/core/task_worker_env.rs:151]. The lane's
   private locations (`CARGO_TARGET_DIR`, `CARGO_HOME`, ...) remain
   Claude-task-worker only.
 - A lane target is removed with its clean worktree (integration, `RemoveIfClean`

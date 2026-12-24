@@ -174,10 +174,10 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:11604-11661#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:11626-11722#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:11396-11413#run_one_validation_with]
-[src: file: backend/src/api/orchestration.rs:11868-11930#run_one_validation_checked_with_runner]
+[src: file: backend/src/api/orchestration.rs:11768-11825#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:11790-11886#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:11560-11577#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:12032-12094#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -313,13 +313,30 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/background_priority.rs:293-295#check_launcher_at_boot]
 [src: file: backend/src/core/cmd.rs:359-370#async_cmd_with]
 [src: file: backend/src/core/cmd.rs:395-404#sync_cmd_with]
-[src: file: backend/src/core/task_worker_env.rs:849]
-[src: file: backend/src/core/task_worker_lane_warm.rs:843]
-[src: file: backend/src/agents/runner.rs:16925-16934#agent_launch_priority]
+[src: file: backend/src/core/task_worker_env.rs:853]
+[src: file: backend/src/core/task_worker_lane_warm.rs:917]
+[src: file: backend/src/agents/runner.rs:16962-16971#agent_launch_priority]
 [src: file: backend/src/core/quick_exec.rs:683-707#build_command]
 [src: file: backend/src/workflows/steps.rs:1413]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
 [src: file: backend/src/core/config.rs:610-611]
+
+## Native task workers and their build directories (KT-2121)
+
+Kronn prepares the lane before dispatching Claude Code or Codex. It fetches
+dependencies, runs the first build when needed and checks the tools listed
+in the brief. Direct launches and ACP adapters use the same Cargo target for
+builds and intermediate files, offline dependencies, private package caches,
+scratch data and ports. Joined CLI sessions manage their own environment.
+HTTP workers have no local shell.
+
+A Codex worker can write its worktree and its own `target/wt-<lane>` build
+directory. Git metadata stays read-only. When Kronn supplies the sandbox,
+Seatbelt or Bubblewrap grants that directory. Otherwise Kronn passes the
+directory to `codex exec --add-dir` under `workspace-write`. A linked or
+unwritable target, a conflicting sandbox policy or a launch through WSL
+that cannot map the host directory stops the Codex worker with a reason.
+Claude Code retains its own sandbox policy and can use a linked target.
 
 ## A failed lane warm-up is never silent (KT-1736)
 
@@ -510,13 +527,13 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 `.kronn-warm.json`.
 
 [src: file: backend/src/core/process_probe.rs:451-494#drain_output]
-[src: file: backend/src/core/task_worker_env.rs:74-86#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
-[src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1526-1538#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2690-2702#first_build_args]
+[src: file: backend/src/core/task_worker_env.rs:73-85#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
+[src: file: backend/src/core/task_worker_env.rs:152-172#compiler_temp_env_for]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1701-1713#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:3426-3438#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:664#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:445-499#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:17268-17321#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:17458-17511#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -953,19 +970,19 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 `first_build.outcome`, `duration_ms`, build_jobs, host load) and look for
 `.kronn-warm.json` in the lane target.
 
-[src: file: backend/src/core/task_worker_lane_warm.rs:62-66#DEFAULT_FIRST_BUILD_TIMEOUT]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1526-1538#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1326-1328#warm_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2711-2714#first_build_pending]
+[src: file: backend/src/core/task_worker_lane_warm.rs:64-68#DEFAULT_FIRST_BUILD_TIMEOUT]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1701-1713#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1499-1501#warm_units]
+[src: file: backend/src/core/task_worker_lane_warm.rs:3447-3450#first_build_pending]
 [src: file: backend/src/core/task_worker_root_marks.rs:68-68#root_key]
 [src: file: backend/src/core/task_worker_root_marks.rs:131-131#cached_failure]
 [src: file: backend/src/core/task_worker_seed_align.rs:288-291#align_seed]
-[src: file: backend/src/core/task_worker_seed_align.rs:227-229#recent_failure]
+[src: file: backend/src/core/task_worker_seed_align.rs:226-228#recent_failure]
 [src: file: backend/src/core/task_worker_lane_settings.rs:91-94#resolve]
 [src: file: backend/src/core/project_toolchains.rs:157#select_roots]
 [src: file: backend/src/core/project_toolchains.rs:116#rust_roots]
-[src: file: backend/src/core/task_worker_env.rs:74-86#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
-[src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
+[src: file: backend/src/core/task_worker_env.rs:73-85#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
+[src: file: backend/src/core/task_worker_env.rs:152-172#compiler_temp_env_for]
 
 ## Long builds in a task worker (KT-1718)
 
@@ -1035,12 +1052,12 @@ load, not a performance guarantee.
 
 [src: file: backend/src/models/setup.rs:150-164#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs:379-386#effective_bash_timeouts_ms]
-[src: file: backend/src/core/task_worker_env.rs:1172-1182#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:17412-17414#apply_bash_timeouts]
-[src: file: backend/src/core/worktree.rs:6761-6762#set_bash_timeouts]
+[src: file: backend/src/core/task_worker_env.rs:1211-1221#apply_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:17475-17475#apply_bash_timeouts]
+[src: file: backend/src/core/worktree.rs:6768-6769#set_bash_timeouts]
 [src: file: backend/src/core/process_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
-[src: file: backend/src/api/orchestration.rs:11389-11399]
-[src: file: backend/src/core/task_worker_lane_warm.rs:872]
+[src: file: backend/src/api/orchestration.rs:11553-11563]
+[src: file: backend/src/core/task_worker_lane_warm.rs:949]
 [src: file: frontend/src/components/settings/WorkersSection.tsx:74#WorkersSection]
 
 ## A lane whose validations start no build is not warmed (KT-1980)
@@ -1093,10 +1110,10 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:149#warm_reason]
 [src: file: backend/src/core/task_worker_warm_skip.rs:33#NON_BUILDING_BINARIES]
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
-[src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:16561-16566#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:17471-17474#record_toolchain_smoke_check_on]
+[src: file: backend/src/core/task_worker_lane_warm.rs:3486-3494#warm_worktree]
+[src: file: backend/src/core/task_worker_lane_warm.rs:661-663#skipped_by_validations]
+[src: file: backend/src/api/orchestration.rs:16751-16756#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:17661-17664#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:9919#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
@@ -1472,10 +1489,10 @@ took at least that long and is measured too, so the next refresh gets half again
 more, up to the cap. Both refreshes use this bound: the one after an integration
 and the one a lane at the tip runs in its own slot. A lane's first-build setting
 no longer bounds a seed.
-[src: file: backend/src/core/integration_seed.rs:790-792#build_bound]
-[src: file: backend/src/core/integration_seed.rs:795-800#bound_for]
-[src: file: backend/src/core/integration_seed.rs:804-816#record_measure]
-[src: file: backend/src/core/integration_seed.rs:584#record_measure]
+[src: file: backend/src/core/integration_seed.rs:926-928#build_bound]
+[src: file: backend/src/core/integration_seed.rs:931-936#bound_for]
+[src: file: backend/src/core/integration_seed.rs:940-952#record_measure]
+[src: file: backend/src/core/integration_seed.rs:622#record_measure]
 
 **A lane's wait for a build slot.** A lane may queue for a slot for its seed's
 bound, plus one first-build bound, plus `WARM_STALL_GRACE` (10 min): at worst the
@@ -1500,15 +1517,15 @@ in that slot ends), so the queue never spends it. The warm-up beacon (KT-2226,
 see `docs/gotchas/lane-warm-up-stall.md`) allows the `gate_wait` step and a
 lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
-[src: file: backend/src/core/task_worker_lane_warm.rs:1252-1256#slot_wait]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1232-1241#exceeded]
-[src: file: backend/src/api/orchestration.rs:15717-15730#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:21722#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:25346#LaneWaitExceeded]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2898-2998#refresh_newest]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1425-1429#slot_wait]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1405-1414#exceeded]
+[src: file: backend/src/api/orchestration.rs:15899-15912#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:21970#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:25660#LaneWaitExceeded]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2566-2686#choose_integration_seed]
+[src: file: backend/src/core/task_worker_lane_warm.rs:3634-3738#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
-[src: file: backend/src/api/orchestration.rs:5244#WaitExceeded]
+[src: file: backend/src/api/orchestration.rs:5392#WaitExceeded]
 
 **A seed that fails or times out.** Its slot frees and the lanes queued behind
 it take a slot in turn. A lane at the tip finds the failure recorded for that
@@ -1583,11 +1600,11 @@ result carries the same `build` measure when cargo printed its phases.
 [src: file: backend/src/core/quick_exec.rs:1385-1397#run_build_measure]
 [src: file: backend/src/core/quick_exec.rs:1401-1451#build_measure]
 [src: file: backend/src/models/agent_jobs.rs:81-95#BuildMeasure]
-[src: file: backend/src/api/orchestration.rs:11286-11314#record_validation_result]
+[src: file: backend/src/api/orchestration.rs:11450-11478#record_validation_result]
 [src: file: backend/src/db/orchestration.rs:10198-10221#lane_gate_wait_ms]
-[src: file: backend/src/api/orchestration.rs:20583-20624#execution_build_timing]
-[src: file: backend/src/api/orchestration.rs:25388-25421#build_timing_line]
-[src: file: backend/src/models/orchestration.rs:1707-1724#TaskExecutionBuildTiming]
+[src: file: backend/src/api/orchestration.rs:20785-20826#execution_build_timing]
+[src: file: backend/src/api/orchestration.rs:25716-25749#build_timing_line]
+[src: file: backend/src/models/orchestration.rs:1725-1742#TaskExecutionBuildTiming]
 
 Tests: `kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output`,
 `kt1727_a_run_carries_the_phases_cargo_printed`,
@@ -1627,8 +1644,8 @@ each one is re-judged against the durable state at the moment of deletion.
 
 ### Lane targets (`<repo>/target/wt-<lane>`) — KT-1256
 
-A Claude task worker builds in a lane target outside its worktree, so removing
-the worktree never removed it. Ownership is **not** the `wt-` name: humans and
+A Claude Code or Codex task worker builds in a target outside its worktree. Removing
+the worktree alone leaves it behind. Developers and
 other tooling build in `target/wt-0151-*` too. Kronn writes
 `target/wt-<lane>/.kronn-lane.json` (lane, execution id, worktree) when it
 provisions a lane, and only a lane carrying that marker is ever deleted.

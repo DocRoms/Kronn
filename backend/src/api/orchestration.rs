@@ -4852,21 +4852,13 @@ async fn provision_task_execution_inner(
     // eight lanes would launch one after the other). The execution and its
     // worktree are persisted; the warm-up, smoke check, brief and dispatch
     // continue in a background task, the execution `Provisioning` meanwhile.
-    let validations = if launch.is_claude_worker() {
-        execution_validation_commands(db, &launch.prepared.execution.id).await
-    } else {
-        Vec::new()
-    };
-    if launch.is_claude_worker()
-        && crate::core::task_worker_lane_warm::first_build_pending(
-            &launch.worktree_path,
-            &validations,
-        )
+    if !launch.uses_worker_lane() {
+        return finish_native_provisioning(db, launch).await;
+    }
+    let validations = execution_validation_commands(db, &launch.prepared.execution.id).await;
+    if crate::core::task_worker_lane_warm::first_build_pending(&launch.worktree_path, &validations)
     {
         return defer_native_provisioning(db, launch).await;
-    }
-    if !launch.is_claude_worker() {
-        return finish_native_provisioning(db, launch).await;
     }
     // KT-2226 — an inline warm-up (its lane is already built) holds the claim a
     // deferred one holds: one warm-up per execution in this process, and a
@@ -4910,8 +4902,13 @@ struct NativeLaunch {
 }
 
 impl NativeLaunch {
-    fn is_claude_worker(&self) -> bool {
-        self.prepared.execution.worker_agent_type.as_deref() == Some("ClaudeCode")
+    // Only native workers that run a shell build in this lane. Joined CLI
+    // sessions attach separately and HTTP providers start no local shell.
+    fn uses_worker_lane(&self) -> bool {
+        matches!(
+            self.prepared.execution.worker_agent_type.as_deref(),
+            Some("ClaudeCode" | "Codex")
+        )
     }
 }
 
@@ -5280,12 +5277,13 @@ async fn defer_native_provisioning(
     .map_err(|e| ProvisionError::Internal(e.to_string()))
 }
 
-/// Phase E for a native worker: warm the lane (Claude), smoke-check it, write
+/// Phase E for a native worker: warm the lane for a shell worker, smoke-check it, write
 /// the brief and take the single atomic checkpoint that dispatches the worker.
 async fn finish_native_provisioning(
     db: &Database,
     launch: NativeLaunch,
 ) -> Result<TaskExecution, ProvisionError> {
+    let uses_worker_lane = launch.uses_worker_lane();
     let NativeLaunch {
         prepared,
         target,
@@ -5305,10 +5303,9 @@ async fn finish_native_provisioning(
     let refused_as_given_up =
         || ProvisionError::CheckpointRefused("the lane warm-up was given up on".into());
 
-    // KT-1246 — a Claude task worker builds and tests in its own lane. The lane
-    // is provisioned and smoke-checked here, before the brief is written, so the
-    // brief states what the worker can really run. Other runtimes are unchanged.
-    let toolchain = if prepared.execution.worker_agent_type.as_deref() == Some("ClaudeCode") {
+    // KT-1246, KT-2121 — prefetch and check the same lane that the
+    // sandbox will grant, so the brief reports the worker's actual tools.
+    let toolchain = if uses_worker_lane {
         // KT-1256 — the lane target is stamped with the execution it was made
         // for before anything is built in it: that marker is the only thing
         // that lets a later sweep treat the directory as Kronn's to remove.
@@ -5435,6 +5432,7 @@ async fn finish_native_provisioning(
             &worktree_path,
             worker_probe_runner(&prepared.repo_path, &worktree_path),
             cold.as_ref(),
+            prepared.execution.worker_agent_type.as_deref() == Some("Codex"),
         )
         .await;
         // KT-2226 — journalled unless the launch was given up on meanwhile:
@@ -11428,9 +11426,8 @@ pub async fn run_pending_validations(
             continue;
         }
 
-        // The validation builds in the worker's lane whatever the worker kind
-        // is (a Codex or a joined CLI worker never got the Claude launch's
-        // stamp): the lane it creates here is Kronn's, so it is marked first.
+        // A validation can be the first build in a lane, for instance
+        // for a joined CLI worker. Mark its target before building.
         mark_lane_target_for_worker(exec_id, child).await;
         let result = run_validation_measured(spec, child, reach.clone()).await;
         let id = exec_id.to_string();
@@ -17676,7 +17673,7 @@ pub async fn record_toolchain_smoke_check_on(
     runner: std::sync::Arc<dyn crate::core::task_worker_env::ProbeRunner>,
     cold: Option<&crate::core::task_worker_warm_skip::WarmSkip>,
 ) -> ToolchainCapabilities {
-    let capabilities = toolchain_smoke_check_on(worktree, runner, cold).await;
+    let capabilities = toolchain_smoke_check_on(worktree, runner, cold, false).await;
     let exec_id = exec_id.to_string();
     let record = capabilities.clone();
     if let Err(error) = db
@@ -17701,10 +17698,12 @@ async fn toolchain_smoke_check_on(
     worktree: &std::path::Path,
     runner: std::sync::Arc<dyn crate::core::task_worker_env::ProbeRunner>,
     cold: Option<&crate::core::task_worker_warm_skip::WarmSkip>,
+    codex: bool,
 ) -> ToolchainCapabilities {
     let path = worktree.to_path_buf();
     let mut capabilities = tokio::task::spawn_blocking(move || {
-        let loopback = crate::agents::runner::claude_task_worker_allows_loopback_binding(&path);
+        let loopback =
+            codex || crate::agents::runner::claude_task_worker_allows_loopback_binding(&path);
         crate::core::task_worker_env::check_worktree(&path, loopback, runner.as_ref())
     })
     .await

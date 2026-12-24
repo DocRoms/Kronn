@@ -13181,10 +13181,25 @@ async fn only_a_connected_project_hands_its_agent_a_github_token() {
     );
 }
 
+#[cfg(unix)]
+fn worker_fixture_launch(program: &str) -> (TaskWorkerBridgeContext, Vec<String>, &'static str) {
+    let mut worker = worker_context();
+    if program == "codex" {
+        worker.agent_type = "Codex".into();
+        (
+            worker,
+            vec!["exec".into(), "--sandbox=workspace-write".into()],
+            "OPENAI_API_KEY",
+        )
+    } else {
+        (worker, Vec::new(), "ANTHROPIC_API_KEY")
+    }
+}
+
 /// What a spawned agent named `program` sees of the KT-1246 lane variables
 /// when it runs in `work_dir` as a task worker.
 #[cfg(unix)]
-async fn lane_env_seen_by(program: &str, work_dir: &std::path::Path) -> String {
+async fn lane_env_seen_by(program: &str, work_dir: &std::path::Path) -> Result<String, String> {
     let bin = tempfile::tempdir().unwrap();
     let path = bin.path().join(program);
     crate::core::test_mode::write_executable(
@@ -13192,13 +13207,13 @@ async fn lane_env_seen_by(program: &str, work_dir: &std::path::Path) -> String {
             "#!/bin/sh\nprintf '%s|%s|%s|%s' \"${KRONN_DATA_DIR-unset}\" \
              \"${CARGO_TARGET_DIR-unset}\" \"${CARGO_NET_OFFLINE-unset}\" \"${CARGO_HOME-unset}\"\n",
         );
-    let worker = worker_context();
+    let (worker, args, env_key) = worker_fixture_launch(program);
     let child = try_spawn(
         path.to_str().unwrap(),
         None,
-        &[],
+        &args,
         work_dir,
-        "ANTHROPIC_API_KEY",
+        env_key,
         None,
         SpawnIo::Direct(None),
         None,
@@ -13210,10 +13225,9 @@ async fn lane_env_seen_by(program: &str, work_dir: &std::path::Path) -> String {
         None,
         crate::core::background_priority::Priority::Normal,
         false,
-    )
-    .expect("the stand-in binary starts");
+    )?;
     let output = child.wait_with_output().await.expect("the child exits");
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// A launched Claude task worker finds its lane in its environment, so no
@@ -13222,7 +13236,7 @@ async fn lane_env_seen_by(program: &str, work_dir: &std::path::Path) -> String {
 #[tokio::test]
 async fn a_claude_task_worker_launches_with_its_lane_environment() {
     let (_repo_dir, repo, worktree) = managed_task_worktree();
-    let seen = lane_env_seen_by("claude", &worktree).await;
+    let seen = lane_env_seen_by("claude", &worktree).await.unwrap();
     let fields: Vec<&str> = seen.split('|').collect();
 
     assert_eq!(
@@ -13245,13 +13259,30 @@ async fn a_claude_task_worker_launches_with_its_lane_environment() {
     assert!(worktree.join(".kronn").join("data").is_dir());
 }
 
-/// Only Claude Code's sandbox was widened: another runtime's task worker
-/// keeps the environment it had.
+#[cfg(unix)] // a POSIX symlink and shell stand-ins
+#[tokio::test]
+async fn a_linked_target_refuses_the_codex_worker_grant_and_keeps_claudes_own_policy() {
+    let (_repo_dir, repo, worktree) = managed_task_worktree();
+    let disk = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(disk.path(), repo.join("target")).unwrap();
+    let refusal = lane_env_seen_by("codex", &worktree).await.unwrap_err();
+    assert!(
+        refusal.contains("symlink") && refusal.contains("without links"),
+        "{refusal}"
+    );
+    assert_eq!(std::fs::read_dir(disk.path()).unwrap().count(), 0);
+    let seen = lane_env_seen_by("claude", &worktree).await.unwrap();
+    assert!(seen.contains("wt-kt-1246-test0001"), "{seen}");
+}
+
+/// A binary with no worker sandbox gets no new build directory.
 #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
 #[tokio::test]
 async fn another_runtimes_task_worker_gets_no_lane_environment() {
     let (_repo_dir, repo, worktree) = managed_task_worktree();
-    let seen = lane_env_seen_by("not-claude-agent", &worktree).await;
+    let seen = lane_env_seen_by("not-claude-agent", &worktree)
+        .await
+        .unwrap();
     let fields: Vec<&str> = seen.split('|').collect();
 
     assert_eq!(fields[2], "unset", "{seen}");
@@ -13282,7 +13313,7 @@ async fn budget_env_seen_by(
              \"${RUST_TEST_THREADS-unset}\" \"${NEXTEST_TEST_THREADS-unset}\" \
              \"${VITEST_MAX_WORKERS-unset}\" \"${MAKEFLAGS-unset}\"\n",
     );
-    let worker = worker_context();
+    let (worker, args, env_key) = worker_fixture_launch(program);
     // The backend's environment is the test's own, not the host's: the
     // operator's values are exactly `operator`.
     let mut parent = vec![("PATH", "/usr/bin:/bin")];
@@ -13291,9 +13322,9 @@ async fn budget_env_seen_by(
         try_spawn(
             path.to_str().unwrap(),
             None,
-            &[],
+            if as_task_worker { &args } else { &[] },
             work_dir,
-            "ANTHROPIC_API_KEY",
+            env_key,
             None,
             io,
             None,
@@ -21428,6 +21459,79 @@ fn a_codex_step_outside_a_room_hides_the_registered_projects_on_linux() {
             .any(|pair| pair[0] == "--tmpfs" && pair[1] == b),
         "{args:?}"
     );
+}
+
+// KT-2121 — the target adds one write root to both replacement sandboxes.
+// On Linux a registered parent still hides the other targets.
+#[cfg(unix)] // Seatbelt and Bubblewrap profiles
+#[test]
+fn a_codex_worker_can_write_only_its_own_sibling_target() {
+    use crate::agents::runner::{allow_worker_target, codex_registered_hiding, RegisteredProjects};
+    use crate::core::vault_guard::{
+        codex_bubblewrap_args, codex_seatbelt_profile, codex_writable, CodexMode, LaunchRoots,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let main = temp.path().canonicalize().unwrap();
+    let work = main.join(".kronn/worktrees/task-kt-2121");
+    let target = main.join("target/wt-kt-2121");
+    let sibling = main.join("target/wt-other");
+    for dir in [&work.join(".git"), &target, &sibling] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let registered = RegisteredProjects::Known(vec![main.clone()]);
+    let outside = codex_registered_hiding(true, &work, &[], &registered).unwrap();
+    assert!(outside.hidden.contains(&main.join("target")));
+    allow_worker_target(&outside, &target).unwrap();
+    let mut closed = outside.clone();
+    closed.write_closed.push(target.clone());
+    assert!(allow_worker_target(&closed, &target).is_err());
+    // A project opened to read under a link's name is still that project.
+    let link = temp.path().join("linked");
+    std::os::unix::fs::symlink(&main, &link).unwrap();
+    let mut read = outside.clone();
+    read.shown.push(link);
+    assert!(allow_worker_target(&read, &target).is_err());
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        worker_target: Some(target.clone()),
+        registered_hidden: outside.hidden,
+        write_closed: vec![main.clone()],
+        ..Default::default()
+    };
+    let mode = CodexMode::WorkspaceWrite;
+    assert!(!codex_writable(CodexMode::ReadOnly, &roots).contains(&target));
+    let writes = codex_writable(mode, &roots);
+    assert_eq!(writes.len(), 2);
+    assert!(writes.contains(&target) && writes.contains(&work));
+    let profile = codex_seatbelt_profile(mode, &roots, &[]).unwrap();
+    assert!(profile.contains(target.to_str().unwrap()));
+    assert!(profile.contains(work.join(".git").to_str().unwrap()));
+    let args = codex_bubblewrap_args(mode, &roots, &[]).unwrap();
+    assert!(args
+        .windows(3)
+        .any(|w| w[0] == "--bind" && w[1] == target.to_string_lossy() && w[2] == w[1]));
+    // The folder of every lane stays masked, those created later included; the
+    // last mount over it is the worker's own.
+    let parent = main.join("target");
+    let mask = args
+        .windows(2)
+        .rposition(|w| w[0] == "--tmpfs" && w[1] == parent.to_string_lossy())
+        .expect("the parent is masked");
+    let own = args
+        .windows(3)
+        .rposition(|w| w[0] == "--bind" && w[1] == target.to_string_lossy() && w[2] == w[1])
+        .unwrap();
+    assert!(mask < own, "{args:?}");
+    assert!(!args.iter().any(|arg| *arg == sibling.to_string_lossy()));
+    // Never over a protected path: in the lane, the folder of the lanes, above.
+    let kept = target.join("kept");
+    std::fs::create_dir(&kept).unwrap();
+    for protected in [kept, parent, main.clone()] {
+        assert!(codex_bubblewrap_args(mode, &roots, &[protected]).is_err());
+    }
+    assert!(args
+        .windows(2)
+        .any(|w| w[0] == "--ro-bind" && w[1] == work.join(".git").to_string_lossy()));
 }
 
 // KT-2103 (F8) — a site that could not read the registered projects refuses a

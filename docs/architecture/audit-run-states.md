@@ -205,7 +205,7 @@ this degrades and continues.
   runs. While an audit of the project shows progress, such an agent is not
   started: its dispatch goes back to the queue with its attempts intact. A
   run clears its progress before it spawns its own validation agent.
-  [src: file: backend/src/api/audit/full.rs:760-762#stop_validation_agents] [src: file: backend/src/api/discussions/validation.rs:7-22#stop_validation_agents] [src: file: backend/src/core/docs_write.rs:105-132#active_validation_rooms] [src: file: backend/src/api/discussions/runtime.rs:2383-2386#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2383-2386#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2386-2407#progress] [src: file: backend/src/api/audit/full.rs:3866-3869#clear_progress]
+  [src: file: backend/src/api/audit/full.rs:760-762#stop_validation_agents] [src: file: backend/src/api/discussions/validation.rs:7-22#stop_validation_agents] [src: file: backend/src/core/docs_write.rs:105-132#active_validation_rooms] [src: file: backend/src/api/discussions/runtime.rs:2428-2431#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2428-2431#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2431-2452#progress] [src: file: backend/src/api/audit/full.rs:3866-3869#clear_progress]
 - **Cancel.** A cancel waits for the worker to acknowledge it. Without that
   acknowledgement it answers with an error, and the UI keeps the audit shown,
   marked "cancel pending". It deletes only the validation discussion linked to
@@ -793,7 +793,7 @@ category.
   `kill_on_drop` is the only teardown, which cannot run when the backend is
   killed with SIGKILL. The stamp is the kernel start time (macOS), or the
   boot id plus the start tick (Linux: ticks restart at each boot).
-  [src: file: backend/src/agents/runner.rs:14128] [src: file: backend/src/agents/runner.rs:14138] [src: file: backend/src/core/agent_orphans.rs:84-117#kill_recorded_group] [src: file: backend/src/core/agent_orphans.rs:23-73#start_stamp] [src: file: backend/src/db/mod.rs:288]
+  [src: file: backend/src/agents/runner.rs:14161] [src: file: backend/src/agents/runner.rs:14171] [src: file: backend/src/core/agent_orphans.rs:84-117#kill_recorded_group] [src: file: backend/src/core/agent_orphans.rs:23-73#start_stamp] [src: file: backend/src/db/mod.rs:288]
 - **Source drift on a resume is saved.** `audit_runs.resume_drift` keeps what
   moved between the run a resume continues and the resume. The timeline shows
   it, the validation prompt carries it, and `redo_steps` (with

@@ -23,7 +23,7 @@ response-attested historical fact. Both panels now derive the displayed model
 only from `answer.model` (normalized, the response that actually produced the
 compared answer) or, failing that, the last message in history that recorded
 a concrete `model` — never from `discussion.model`.
-[src: file: frontend/src/types/generated.ts:4953-4958#model]
+[src: file: frontend/src/types/generated.ts:4958-4963#model]
 [src: file: frontend/src/components/BatchComparePanel.tsx:198-205#attestedModel]
 [src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:455-457]
 
