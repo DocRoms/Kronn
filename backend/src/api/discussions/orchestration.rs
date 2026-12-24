@@ -733,11 +733,7 @@ pub async fn orchestrate(
                         summary = run_agent_collect(process, timeout_for_agent(&primary_agent_type)) => summary,
                         () = debate_cancel.token.cancelled() => return,
                     };
-                    if summary.is_empty() {
-                        String::new()
-                    } else {
-                        summary
-                    }
+                    runner::settle_http_answer(&primary_agent_type, summary)
                 }
                 Err(e) => {
                     tracing::warn!(

@@ -6645,6 +6645,16 @@ pub(super) async fn make_agent_stream_inner(
                 // cap), so a multi-MB message can't reach the DB or crash the UI
                 // renderer on open. See `cap_agent_response`.
                 full_response = runner::strip_leading_thinking_blocks(&full_response);
+                if success {
+                    // Kronn's own notice comes before the answer and stays.
+                    let notice = catalog_warning_notice
+                        .as_ref()
+                        .map(|notice| format!("{notice}\n\n"))
+                        .filter(|notice| full_response.starts_with(notice.as_str()))
+                        .unwrap_or_default();
+                    let answer = full_response.split_off(notice.len());
+                    full_response = notice + &runner::settle_http_answer(&agent_type, answer);
+                }
                 full_response = cap_agent_response(full_response, MAX_AGENT_RESPONSE_BYTES);
 
                 // Ordinary @alias references in an answer are informational.
@@ -7952,6 +7962,8 @@ pub(super) async fn run_agent_streaming(
         };
     } else if full_response.is_empty() {
         full_response = "[No response]".to_string();
+    } else if success && stream_json_failure.is_none() {
+        full_response = runner::settle_http_answer(agent_type, full_response);
     }
 
     if !success {
@@ -7994,6 +8006,7 @@ pub(super) async fn run_agent_collect(
     let mut output = String::new();
     let mut text_blocks = runner::TextBlockJoiner::default();
     let is_json = process.output_mode() == runner::OutputMode::StreamJson;
+    let raw_stream = process.raw_token_stream();
     let deadline = tokio::time::Instant::now() + global_timeout;
     loop {
         tokio::select! {
@@ -8013,7 +8026,7 @@ pub(super) async fn run_agent_collect(
                                 _ => {}
                             }
                         } else {
-                            if !output.is_empty() { output.push('\n'); }
+                            if !raw_stream && !output.is_empty() { output.push('\n'); }
                             output.push_str(&l);
                         }
                     }
@@ -9344,6 +9357,13 @@ mod run_agent_collect_tests {
         ]);
         let out = run_agent_collect(proc, TEST_GLOBAL_TIMEOUT).await;
         assert_eq!(out, "```kronn-question\n{}\n```\n\nSuite du tour relancé.");
+    }
+
+    #[tokio::test]
+    async fn the_fragments_of_an_http_agent_are_not_split_by_line_breaks() {
+        let proc = ScriptedProcess::raw_tokens(["Bon", "jour ", "à tous"]);
+        let out = run_agent_collect(proc, TEST_GLOBAL_TIMEOUT).await;
+        assert_eq!(out, "Bonjour à tous");
     }
 
     #[tokio::test]
