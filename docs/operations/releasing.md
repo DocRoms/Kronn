@@ -4,6 +4,23 @@ A release is created by the **Desktop Build** workflow, never by hand: a
 release published by hand has no installer. 0.12.0 to 0.14.1 shipped that way,
 and the update banner led users to empty release pages (KT-970).
 
+## Before pushing a branch
+
+Install the local checks with `make hooks`. After the private identifier
+check, the hook reads the tip of each outgoing ref from Git, including when you
+push a different branch. It checks single-line `[src: file: path:line#symbol]`
+markers and ranges in the current docs when the doc or its target changed.
+An unrelated change opens no source blobs for the citation check.
+
+On failure, switch to the branch named in your push, run
+`make docs-reanchor`, review the reported ranges and commit the fixes.
+The hook never rewrites files. The full Rust check still covers other
+citation forms, definition placement and the release corpus in CI.
+
+On the development Mac, the citation step alone took 0.11 s replaying
+the late edit at `c2bd61855` and 0.43 s for a branch changing 502 paths.
+Timing includes Python and Git startup.
+
 ## Steps
 
 1. `make docs-reanchor`: it re-points every doc citation whose `#symbol`

@@ -2,4 +2,6 @@
 # Refuses a push that would publish a private identifier or an environment host:
 # a pushed branch is public before CI can refuse it (KT-2250). Install: `make hooks`.
 root=$(git rev-parse --show-toplevel) || exit 1
-exec python3 "$root/scripts/ci/lint_private_identifiers.py" --pre-push
+updates=$(cat) || exit 1
+printf '%s\n' "$updates" | python3 "$root/scripts/ci/lint_private_identifiers.py" --pre-push || exit 1
+printf '%s\n' "$updates" | python3 -B "$root/scripts/ci/push_citations.py"
