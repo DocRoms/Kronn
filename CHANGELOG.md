@@ -386,6 +386,9 @@ Release notes for 0.9.3 and earlier are available in the
   stays posted once (KT-2585).
 - Room waits resume after a backend rebuild. Each continuous outage has
   its own time limit, and cancelling a wait stops further retries (KT-2586).
+- Room messages retry a refused connection before sending. If a reply
+  goes missing, the bridge asks you to check the room before resending.
+  A rejected message reports the validation error directly (KT-2593).
 
 ### Internal
 

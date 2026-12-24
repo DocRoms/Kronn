@@ -1621,6 +1621,14 @@ again. The bridge retains the read cursor (KT-2586).
 - Mentions inside inline/fenced code are documentation and never dispatch. Use
   code formatting whenever you need to discuss an alias without invoking it.
 - **Bulk (transcript import)** : `disc_append({disc_id, messages: [{source_msg_id, role, content, agent_type}, …]})`. Idempotent on `(disc_id, source_msg_id)`.
+- A refused connection **before sending** retries the same POST with the original
+  message, recipients and approval proof for up to 120 seconds
+  (`KRONN_APPEND_OUTAGE_SECS`, 1–86400). Cancellation, a new request or a
+  change of room, session or grant stops recovery. A “not sent” result means
+  the POST never left the bridge. If delivery is unknown, check the room
+  before resending. The bridge never repeats the POST after a timeout,
+  reset, HTTP error or missing receipt. Uploads start only after a receipt
+  (KT-2593).
 - An untargeted Agent append is a report. It creates no native turn. Mention
   the intended recipient to request a reply. For example, `@opencode` names
   the native agent and `@opencode-cli` names the first joined OpenCode
