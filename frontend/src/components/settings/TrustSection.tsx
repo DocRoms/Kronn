@@ -20,10 +20,24 @@ const CHANGED = 'kronn:trust-changed';
 
 /** KT-1495 — whether Kronn's vault (data directory) is closed to the agent
  *  processes, whatever the trust level: active, turned off, or unavailable here. */
-function VaultStatus({ sandbox }: { sandbox: TrustOverview['sandbox'] | null }) {
+function VaultStatus({ overview }: { overview: TrustOverview | null }) {
   const { t } = useT();
+  const sandbox = overview?.sandbox;
   if (!sandbox) return null;
   const state = sandbox.protected ? 'active' : sandbox.protect_vault ? 'unavailable' : 'off';
+  if (state === 'unavailable' && !sandbox.available && overview.proof.in_docker) {
+    return (
+      <div className="trust-vault-note" role="status" data-testid="trust-vault-status" data-state={state}>
+        {t('trust.vault.containerUnavailable')}
+        {sandbox.reason && (
+          <details>
+            <summary>{t('scan.technicalDetails')}</summary>
+            {sandbox.reason}
+          </details>
+        )}
+      </div>
+    );
+  }
   return (
     <p className="trust-vault-note" role="status" data-testid="trust-vault-status" data-state={state}>
       {state === 'unavailable' ? t('trust.vault.unavailable', sandbox.reason ?? '') : t(`trust.vault.${state}`)}
@@ -34,8 +48,7 @@ function VaultStatus({ sandbox }: { sandbox: TrustOverview['sandbox'] | null }) 
 export function TrustSection({ toast }: { toast?: ToastFn }) {
   const { t, locale } = useT();
   const [audit, setAudit] = useState<TrustAuditEntry[]>([]);
-  const [sandbox, setSandbox] = useState<TrustOverview['sandbox'] | null>(null);
-  const [enrolled, setEnrolled] = useState<boolean | null>(null);
+  const [overview, setOverview] = useState<TrustOverview | null>(null);
   const { view } = useAccessLevel({ scope: 'instance' });
   const onError = useCallback((message: string) => toast?.(message, 'error'), [toast]);
   const load = useCallback(() => {
@@ -45,11 +58,8 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
       .catch(() => setAudit([]));
     Promise.resolve()
       .then(() => trustApi.overview())
-      .then(overview => {
-        setEnrolled(overview?.proof.enrolled ?? null);
-        setSandbox(overview?.sandbox ?? null);
-      })
-      .catch(() => { setEnrolled(null); setSandbox(null); });
+      .then(setOverview)
+      .catch(() => setOverview(null));
   }, []);
   useEffect(() => {
     load();
@@ -65,8 +75,8 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
           <span className="font-semibold text-lg">{t('trust.section.title')}</span>
         </div>
         <p className="set-meta">{t('trust.section.hint')}</p>
-        <VaultStatus sandbox={sandbox} />
-        {enrolled === false && (
+        <VaultStatus overview={overview} />
+        {overview?.proof.enrolled === false && (
           <>
             <p className="set-meta" data-testid="trust-need-proof">
               {t('access.default.noAuthenticator')}{' '}

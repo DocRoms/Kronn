@@ -48,6 +48,38 @@
 - **Cause**: Agent CLI not installed or not in PATH inside Docker container.
 - **Fix**: Check Docker volume mounts for `~/.claude` and `~/.codex` in `docker-compose.yml`.
 
+### Agent isolation unavailable in Docker or WSL2
+
+Open **Settings → Default access** and expand **Technical details**.
+The `GET /api/trust` response also reports `data.sandbox.available`,
+`data.sandbox.reason` and `data.sandbox.protected`. If protection is
+unavailable, an agent can read Kronn's data directory, including the
+database, encryption key and settings. Avoid granting more access or
+running untrusted work until protection is active.
+
+1. Check the tools as the backend user in the running container.
+
+   ```sh
+   docker compose exec -T --user kronn backend sh -c 'command -v bwrap && bwrap --version && command -v socat && socat -V'
+   ```
+
+   The backend image includes `/usr/bin/bwrap` for isolation and
+   `/usr/bin/socat` for CLI bridge sockets. If either is missing, update
+   the backend image and recreate the container. A binary under
+   `/host-bin` comes from a host mount.
+2. If the launcher reports a namespace permission error, the installed
+   binary could not create the sandbox. Ask the administrator to check
+   the host's Linux user namespaces and the container's
+   [seccomp policy](https://docs.docker.com/engine/security/seccomp/).
+   The error alone does not identify which restriction applied. Keep
+   Docker's protections enabled. Use a host where the sandbox probe
+   succeeds if the current policy prevents isolation.
+3. Check Default access again before starting a new run. With protection
+   enabled, both `available` and `protected` should be true. A CLI bridge
+   socket error is a separate check even when Kronn's probe succeeds.
+
+See [how the access level affects commands](../architecture/trust-levels.md).
+
 ### HTTP 502 Bad Gateway in Docker
 - **Symptom**: Frontend loads but all API calls fail with 502.
 - **Cause**: Backend bound to `127.0.0.1` instead of `0.0.0.0`. In Docker, nginx is in a separate container and cannot reach `127.0.0.1` (loopback).

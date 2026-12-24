@@ -109,7 +109,7 @@ rows too: an untargeted agent turn replying to this session's message is
 do not poll. A punctual agent is also told it is a one-off, not the
 joined CLI of its provider, whose turns its transcript labels with
 the CLI alias.
-[src: file: backend/src/db/discussions.rs:2441-2444#reply_author]
+[src: file: backend/src/db/discussions.rs:2443-2446#reply_author]
 [src: file: backend/src/api/disc_invite.rs:2253-2273#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1797-1807#addressed_to_caller]
 [src: file: backend/scripts/disc-introspection-mcp.py:12051-12061#attention_required]

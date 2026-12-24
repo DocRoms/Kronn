@@ -546,6 +546,9 @@ Release notes for 0.9.3 and earlier are available in the
 - The generated TypeScript type for a shadow merge report now accepts
   a null note code. Generating types also produces fewer Serde warnings
   for fields that distinguish an omitted value from an explicit null (KT-2621).
+- The Docker backend now includes bubblewrap and socat. If the container
+  cannot isolate agents, Default access explains what they can read and
+  how to check the sandbox. Docker’s security settings stay unchanged (KT-2488).
 
 ### Internal
 

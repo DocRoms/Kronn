@@ -38,6 +38,16 @@ volumes() {
     forbid grep -qE "^[[:space:]]+security_opt:" "$COMPOSE"
 }
 
+@test "the runtime image installs and checks its own sandbox and bridge tools" {
+    runtime="$(sed -n '/^FROM debian:/,$p' "$PROJECT_ROOT/backend/Dockerfile")"
+    packages="$(printf '%s\n' "$runtime" | sed -n '/apt-get install -y --no-install-recommends/,/&& rm -rf/p')"
+    for package in bubblewrap socat; do
+        grep -Eq "^[[:space:]]+([^#]*[[:space:]])?$package[[:space:]]" <<< "$packages"
+    done
+    grep -Fq 'bwrap --version' <<< "$runtime"
+    grep -Fq 'socat -V' <<< "$runtime"
+}
+
 @test "the home is mounted read-only only, never writable as a whole" {
     run bash -c "sed -n 's/^[[:space:]]*-[[:space:]]*\(\\\${HOME}:[^[:space:]#]*\).*/\1/p' '$COMPOSE'"
     assert_success

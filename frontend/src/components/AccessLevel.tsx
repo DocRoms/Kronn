@@ -53,9 +53,13 @@ function resetLabel(t: T, scope: AccessTarget['scope']) {
 }
 
 /** The sentence naming the missing vault protection, or null when it holds. */
-function vaultGap(t: T, sandbox: TrustOverview['sandbox'] | undefined) {
+function vaultGap(t: T, { sandbox, proof }: TrustOverview, compact = false) {
   if (!sandbox || sandbox.protected) return null;
-  return sandbox.protect_vault ? t('trust.panel.vaultUnavailable', sandbox.reason ?? '') : t('trust.panel.vaultOff');
+  if (!sandbox.protect_vault) return compact ? t('trust.control.vaultOff') : t('trust.panel.vaultOff');
+  if (proof.in_docker && !sandbox.available) {
+    return compact ? t('trust.control.containerUnavailable') : t('trust.vault.containerUnavailable');
+  }
+  return compact ? t('trust.control.vaultUnavailable') : t('trust.panel.vaultUnavailable', sandbox.reason ?? '');
 }
 
 /** What stays reachable to what a level approves (it is the owner's machine). */
@@ -154,7 +158,7 @@ export function AccessRaiseDialog({
 }) {
   const { t } = useT();
   const { level, agent } = raise;
-  const gap = vaultGap(t, overview.sandbox);
+  const gap = vaultGap(t, overview);
   const enrolled = overview.proof.enrolled;
   const lockedFor = overview.proof.locked_for_secs;
   // The code is what the owner types: its field takes the focus, and takes it
@@ -355,7 +359,7 @@ export function AccessLevelControl({ target, toast, showAgents = true }: {
       )}
       {overview && !overview.sandbox.protected && (
         <Notice tone="warning">
-          {overview.sandbox.protect_vault ? t('trust.control.vaultUnavailable') : t('trust.control.vaultOff')}
+          {vaultGap(t, overview, true)}
         </Notice>
       )}
       {failure && <Notice tone="danger">{failure}</Notice>}

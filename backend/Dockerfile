@@ -98,6 +98,8 @@ RUN printf '%s\n' \
     && apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl gnupg python3 python3-pip python3-venv \
     make gh openssh-client unzip \
+    # Agent sandbox and bridge sockets. The runtime still probes isolation.
+    bubblewrap socat \
     # Loaded by the Node.js binary copied below.
     libatomic1 libstdc++6 \
     # `setpriv` (util-linux) drops root to the host user in entrypoint.sh.
@@ -113,7 +115,9 @@ RUN printf '%s\n' \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' git)" ge 1:2.48 \
     && rm -rf /var/lib/apt/lists/* \
     # Fail the build, not every container start, if the privilege drop is absent.
-    && setpriv --version
+    && setpriv --version \
+    && bwrap --version \
+    && socat -V
 
 # Node.js and npm from the official image, for the agents and the npm MCP
 # servers: Debian's Node 20 is out of support.

@@ -9589,6 +9589,7 @@ const zh: TranslationDict = {
   "trust.panel.reachable.kronnApi": "这台机器上的 Kronn API：代理的 kronn-internal MCP 桥和您的 CLI 快捷操作脚本都经由它。更改信任设置仍需要您的验证器代码，命令没有该代码。",
   "trust.panel.vaultUnavailable": "这台机器上无法使用 Kronn 数据文件夹保护（没有 sandbox-exec 或 bubblewrap）：{0}。级别批准的内容可以读取 Kronn 的数据目录（数据库、加密密钥、配置）。",
   "trust.panel.vaultOff": "Kronn 数据文件夹保护已关闭（配置中 protect_vault_from_agents = false）。级别批准的内容可以读取 Kronn 的数据目录（数据库、加密密钥、配置）。",
+  "trust.control.containerUnavailable": "Docker 中的代理可能读取 Kronn 数据。提高访问权限前，请检查隔离是否生效。",
   "trust.control.vaultUnavailable": "这台机器上无法使用 Kronn 数据文件夹保护（没有 sandbox-exec 或 bubblewrap）。您仍然可以选择级别：确认窗口会说明风险。",
   "trust.control.vaultOff": "Kronn 数据文件夹保护已关闭（config.toml 中 protect_vault_from_agents = false）。您仍然可以选择级别：确认窗口会说明风险。",
   "trust.audit.proof": "确认已接受",
@@ -9694,6 +9695,7 @@ const zh: TranslationDict = {
   "trust.proof.cancelPendingConfirm": "取消进行中的注册？当前显示的验证码将失效。",
   "trust.proof.reset": "应用和备用代码都丢失了？停止 Kronn，删除 {0} 中的 trust-proof.json 和 trust-proof-lock.json，然后用管理员密钥重新登记。",
   "trust.vault.active": "Kronn 的数据目录已对智能体关闭：Kronn 启动的智能体进程无法读取或写入该目录（加密密钥、数据库、配置）。Kronn API 和网络仍可访问。",
+  "trust.vault.containerUnavailable": "Kronn 无法在 Docker 中隔离代理。代理可能读取 Kronn 数据目录中的数据库、加密密钥和设置。请检查是否已安装 bwrap，以及容器是否允许创建 Linux 命名空间。",
   "trust.vault.unavailable": "此机器上无法使用 Kronn 数据目录保护（{0}）。智能体照常运行，可以读取该目录。不会因此拒绝任何操作。",
   "trust.vault.off": "Kronn 数据目录保护已在配置中关闭（protect_vault_from_agents = false）。智能体照常运行，可以读取该目录。",
   // KT-2103 — the one « Accès » setting (room, header, workflows).
