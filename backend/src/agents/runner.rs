@@ -7912,7 +7912,7 @@ pub fn disc_introspection_mcp_command() -> Option<InternalMcpCommand> {
 
 pub fn disc_introspection_mcp_command_for_shared_config() -> Option<InternalMcpCommand> {
     // Container commands must never leak into the host's project configuration.
-    let bundled = (!Path::new("/.dockerenv").exists())
+    let bundled = (!crate::core::env::is_docker())
         .then(|| crate::core::child_env::var_os("KRONN_INTERNAL_MCP_EXECUTABLE"))
         .flatten();
     resolve_internal_mcp_command(bundled, disc_introspection_mcp_path_for_shared_config)
@@ -7943,14 +7943,13 @@ pub fn disc_introspection_mcp_command_for_shared_config() -> Option<InternalMcpC
 /// `kiro-cli` on the host).
 pub fn disc_introspection_mcp_path_for_shared_config() -> Option<String> {
     if let Ok(public) = crate::core::child_env::var("KRONN_INTROSPECTION_PUBLIC_PATH") {
-        if std::path::Path::new(&public).exists() {
+        let path = Path::new(&public);
+        if path.is_file() && (path.is_absolute() || !crate::core::env::is_docker()) {
             return Some(public);
         }
     }
-    // Native (non-Docker) Kronn — `disc_introspection_mcp_path()` already
-    // returns a host-valid path. Detect Docker via the canonical
-    // `/.dockerenv` marker file.
-    if !std::path::Path::new("/.dockerenv").exists() {
+    // A container-only fallback would break the host CLI.
+    if !crate::core::env::is_docker() {
         return disc_introspection_mcp_path();
     }
     None

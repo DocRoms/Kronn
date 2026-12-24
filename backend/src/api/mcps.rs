@@ -185,6 +185,7 @@ pub async fn overview_for(
                 access_policies,
                 security: Vec::new(),
                 name_clashes,
+                internal_bridge_missing: mcp_scanner::internal_bridge_missing(),
                 withheld_descriptions: Vec::new(),
             };
             tx.finish()?;
@@ -4583,6 +4584,7 @@ pub async fn refresh(
                 access_policies,
                 security: Vec::new(),
                 name_clashes,
+                internal_bridge_missing: mcp_scanner::internal_bridge_missing(),
                 withheld_descriptions: Vec::new(),
             };
 

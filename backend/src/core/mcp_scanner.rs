@@ -254,6 +254,13 @@ pub fn write_mcp_json(project_path: &str, data: &McpJsonFile) -> Result<(), Stri
     write_mcp_json_to_subpath(project_path, ".mcp.json", data)
 }
 
+/// Report the same condition that prevents writing the shared entry. Only
+/// Docker needs the public mount. A native bundle uses its own executable.
+pub fn internal_bridge_missing() -> bool {
+    crate::core::env::is_docker()
+        && crate::agents::runner::disc_introspection_mcp_path_for_shared_config().is_none()
+}
+
 /// Inject the `kronn-internal` MCP server entry into an existing
 /// `McpJsonFile`. Idempotent: replaces an existing `kronn-internal`
 /// entry, leaves all other entries untouched. The actual disc id is
@@ -3336,6 +3343,11 @@ pub fn sync_project_with_report(conn: &rusqlite::Connection, project_id: &str, s
                         "Incomplete plugin credentials: {}",
                         incomplete.join(", ")
                     )),
+                )
+            } else if internal_bridge_missing() {
+                (
+                    "missing_bridge",
+                    Some("Kronn could not add kronn-internal. Mount backend/scripts/disc-introspection-mcp.py at the same absolute path on the host and in the backend container. Set KRONN_INTROSPECTION_PUBLIC_PATH to that file and sync again.".into()),
                 )
             } else if before == after {
                 (
@@ -6663,7 +6675,30 @@ Always send emails from contact@example.com
         crate::core::child_env::remove_var("KRONN_EXTRA_REPOS");
         crate::core::child_env::set_var("KRONN_HOST_HOME", &host_home);
 
+        let _bridge_env = EnvRestore::capture(&["KRONN_INTROSPECTION_PUBLIC_PATH"]);
+        let bridge = root.path().join("disc-introspection-mcp.py");
+        crate::core::child_env::set_var("KRONN_INTROSPECTION_PUBLIC_PATH", &bridge);
         let writable_db = project_sync_test_db(&writable_project);
+        for _ in 0..2 {
+            sync_project_with_report(&writable_db, "sync-project", "test-secret");
+            let report = crate::db::projects::get_project(&writable_db, "sync-project")
+                .unwrap()
+                .unwrap()
+                .mcp_sync_report
+                .unwrap();
+            assert_eq!(
+                report.status,
+                crate::models::ProjectMcpSyncStatus::MissingBridge
+            );
+            let detail = report.detail.unwrap();
+            assert!(
+                detail.contains("KRONN_INTROSPECTION_PUBLIC_PATH"),
+                "{detail}"
+            );
+            assert!(detail.contains("disc-introspection-mcp.py"), "{detail}");
+        }
+        // Mounting the bridge clears the warning on the very next sync.
+        std::fs::write(&bridge, "").unwrap();
         sync_project_with_report(&writable_db, "sync-project", "test-secret");
         let first = crate::db::projects::get_project(&writable_db, "sync-project")
             .unwrap()

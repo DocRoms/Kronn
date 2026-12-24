@@ -1060,6 +1060,10 @@ pub struct McpOverview {
     /// configuration and the `tools/list` answer Kronn pinned. Read-only.
     #[serde(default)]
     pub security: Vec<super::McpSecurityStatus>,
+    /// Docker cannot add kronn-internal to project files shared with host CLIs.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub internal_bridge_missing: bool,
     /// KT-2333 — names two plugins share in one file, left out of it.
     #[serde(default)]
     #[ts(as = "Option<Vec<McpNameClash>>", optional)]

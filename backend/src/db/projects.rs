@@ -362,6 +362,7 @@ fn parse_mcp_sync_report(
         "unchanged" => ProjectMcpSyncStatus::Unchanged,
         "read_only" => ProjectMcpSyncStatus::ReadOnly,
         "missing_secrets" => ProjectMcpSyncStatus::MissingSecrets,
+        "missing_bridge" => ProjectMcpSyncStatus::MissingBridge,
         "name_clash" => ProjectMcpSyncStatus::NameClash,
         "failed" => ProjectMcpSyncStatus::Failed,
         _ => return None,

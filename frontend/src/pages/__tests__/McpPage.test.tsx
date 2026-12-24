@@ -169,6 +169,19 @@ describe('McpPage', () => {
     expect(screen.getByRole('dialog', { name: 'Ajouter un plugin' })).toBeInTheDocument();
   });
 
+  it('explains how to restore the missing internal bridge in Docker', async () => {
+    const overview: McpOverview = {
+      servers: [], configs: [], customized_contexts: [], incompatibilities: [],
+      incomplete_configs: [], access_policies: [], security: [], internal_bridge_missing: true,
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    const warning = screen.getByTestId('mcp-missing-bridge');
+    expect(warning).toHaveTextContent('KRONN_INTROSPECTION_PUBLIC_PATH');
+    expect(warning).toHaveTextContent('disc-introspection-mcp.py');
+    expect(warning).toHaveTextContent('kronn-internal');
+  });
+
   it('names each name two plugins share and where it is left out (KT-2333)', async () => {
     const overview: McpOverview = {
       servers: [makeServer('github', 'GitHub')],
@@ -191,6 +204,7 @@ describe('McpPage', () => {
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     await act(async () => {});
     expect(screen.queryByTestId('mcp-name-clash-banner')).toBeNull();
+    expect(screen.queryByTestId('mcp-missing-bridge')).toBeNull();
   });
 
   it('never says « no plugin open » over the overview when plugins exist (KT-2262)', async () => {

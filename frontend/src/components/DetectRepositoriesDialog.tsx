@@ -70,12 +70,15 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
     if (adding || !repos) return;
     setAdding(true);
     let added = 0;
+    let missingBridge = false;
     try {
       for (const repo of repos.filter(candidate => kept.has(candidate.path))) {
-        await projectsApi.create(repo);
+        const project = await projectsApi.create(repo);
+        missingBridge ||= project.mcp_sync_report?.status === 'MissingBridge';
         added += 1;
       }
       toast(tp('projects.detect.added', added), 'success');
+      if (missingBridge) toast(`${t('mcp.missingBridge.title')}. ${t('mcp.missingBridge.hint')}`, 'warning');
       onAdded();
       onClose();
     } catch (e) {

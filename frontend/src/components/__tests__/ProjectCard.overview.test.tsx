@@ -393,13 +393,13 @@ describe('ProjectCard — repository overview', () => {
     expect(screen.getByText('projects.writeAccess.copyExtra')).toBeInTheDocument();
   });
 
-  it('marks a sync that left a shared plugin name out as a warning (KT-2333)', () => {
+  it.each(['NameClash', 'MissingBridge'] as const)('marks a partial sync (%s) as a warning', status => {
     render(
       <ProjectCard
         project={{
           ...PROJECT,
           mcp_sync_report: {
-            status: 'NameClash',
+            status,
             detail: 'Two plugins share each of these names, so neither was written: db',
             synced_at: '2026-01-01T00:00:00Z',
           },
@@ -427,9 +427,10 @@ describe('ProjectCard — repository overview', () => {
     );
     fireEvent.click(screen.getByTestId('project-details-toggle'));
     const panel = screen.getByTestId('detail-panel-project');
-    const chip = within(panel).getByText('projects.mcpSync.NameClash').closest('.project-status-chip');
+    const chip = within(panel).getByText(`projects.mcpSync.${status}`).closest('.project-status-chip');
     expect(chip).toHaveAttribute('data-tone', 'warning');
-    expect(chip).toHaveAttribute('title', expect.stringContaining(': db'));
+    expect(chip).toHaveAttribute('title', status === 'MissingBridge'
+      ? 'mcp.missingBridge.hint' : expect.stringContaining(': db'));
   });
 
   it('offers to restore audit evidence found on another branch (KT-993)', async () => {

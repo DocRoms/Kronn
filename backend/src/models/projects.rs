@@ -1025,6 +1025,8 @@ pub enum ProjectMcpSyncStatus {
     Unchanged,
     ReadOnly,
     MissingSecrets,
+    /// Docker cannot share the internal MCP script with host CLIs.
+    MissingBridge,
     /// Two plugins share a name: that name was left out, the rest written.
     NameClash,
     Failed,
