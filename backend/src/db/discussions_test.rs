@@ -4821,6 +4821,25 @@ mod tests {
             ..settings.clone()
         };
         assert_eq!(english.title("s-1", "聊天 — Bob", "Alice"), "Chat — Alice");
+        // A name typed with wide or repeated blanks is still ours.
+        for own in ["Bob  Atelier", "Bob\u{a0}Atelier"] {
+            let settings = MirrorSettings {
+                own_pseudo: own.into(),
+                ..settings.clone()
+            };
+            assert_eq!(
+                settings.title("s-1", &format!("Chat — {own}"), "Alice"),
+                "Conversation — Alice"
+            );
+        }
+        let blank = MirrorSettings {
+            own_pseudo: "\u{200b}".into(),
+            ..settings.clone()
+        };
+        assert_eq!(
+            blank.title("s-1", "Chat — Bob", "Alice"),
+            "Chat — Bob (partagée par Alice)"
+        );
         assert_eq!(
             settings.title("s-1", "Design", "Alice"),
             "Design (partagée par Alice)"

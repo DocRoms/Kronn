@@ -601,12 +601,14 @@ pub async fn commit_federated_attachment(
             if a.host.membership(conn, &a.shared_id)? != Some(true) {
                 anyhow::bail!("the sender is no longer an accepted member of this discussion");
             }
-            if !crate::db::discussions::message_in_discussion(
+            let crate::api::ws::PeerAuth::ContactId(sender) = &a.host;
+            if !crate::db::discussions::peer_may_attach(
                 conn,
                 &a.discussion_id,
                 &a.message_id,
+                sender,
             )? {
-                anyhow::bail!("the message is not in this discussion");
+                anyhow::bail!("the sender did not deliver this message");
             }
             if crate::db::discussions::context_file_exists(conn, &a.file_id)? {
                 anyhow::bail!("the file is already known");

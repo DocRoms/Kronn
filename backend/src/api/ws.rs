@@ -2359,16 +2359,17 @@ async fn ingest_authorized(
                             Some(false) => return Ok(Some(true)),
                             Some(true) => {}
                         }
-                        // The message must belong to that same discussion.
-                        let in_discussion =
+                        // A message of that same discussion, delivered by this contact.
+                        let PeerAuth::ContactId(sender) = &peer;
+                        let may_attach =
                             match crate::db::discussions::find_discussion_by_shared_id(conn, &sid)? {
                                 Some(did) => {
-                                    crate::db::discussions::message_in_discussion(conn, &did, &mid)?
+                                    crate::db::discussions::peer_may_attach(conn, &did, &mid, sender)?
                                 }
                                 None => false,
                             };
-                        if !in_discussion {
-                            tracing::warn!("F8: FileAttached names message {mid} outside shared discussion {sid}");
+                        if !may_attach {
+                            tracing::warn!("F8: FileAttached names a message of shared discussion {sid} its sender did not deliver");
                             return Ok(Some(true));
                         }
                         crate::db::discussions::context_file_exists(conn, &fid)
@@ -3874,7 +3875,7 @@ mod origin_and_admission_tests {
                         None,
                         vec![],
                         None,
-                        "contact-romu",
+                        "c-a",
                     )?;
                 }
                 let room_a =
@@ -3972,6 +3973,58 @@ mod origin_and_admission_tests {
             .await
             .unwrap();
         assert!(listed.is_empty(), "room B's agents never see it");
+    }
+
+    /// KT-2445 — a member may not pin a file under someone else's message: the
+    /// host would relay it to the whole room.
+    #[tokio::test]
+    async fn a_contact_attaches_files_only_to_the_messages_it_delivered() {
+        let state = state();
+        let code = two_rooms(&state).await;
+        let sender = PeerAuth::ContactId("c-a".into());
+        for (origin, host, allowed) in [
+            (None, None, false),
+            (Some("c-other"), None, false),
+            (Some(crate::db::discussions::UNKNOWN_ORIGIN), None, false),
+            (
+                Some(crate::db::discussions::UNKNOWN_ORIGIN),
+                Some("c-a"),
+                true,
+            ),
+            (Some("c-a"), None, true),
+        ] {
+            state
+                .db
+                .with_conn(move |conn| {
+                    conn.execute(
+                        "UPDATE messages SET origin_contact_id = ?1 WHERE id = 'a-msg'",
+                        [origin],
+                    )?;
+                    conn.execute(
+                        "UPDATE discussions SET shared_host_contact_id = ?1 WHERE shared_id = 'shared-a'",
+                        [host],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let mut bus = state.ws_broadcast.subscribe();
+            let frame = WsMessage::FileAttached {
+                shared_discussion_id: "shared-a".into(),
+                message_id: "a-msg".into(),
+                file_id: "f-pinned".into(),
+                filename: "x.pdf".into(),
+                mime_type: "application/pdf".into(),
+                size: 1,
+                from_invite_code: code.into(),
+                pending: false,
+            };
+            assert_eq!(
+                ingest_relayable_frame(&state, &frame, &sender).await,
+                Ingest::Skip
+            );
+            assert_eq!(bus.try_recv().is_ok(), allowed, "{origin:?} host {host:?}");
+        }
     }
 
     #[tokio::test]
