@@ -1605,6 +1605,16 @@ identity. Current bridges send their durable session id, and the wait endpoint
 omits unrelated User prompts entirely to avoid consuming context tokens; its
 cursor still advances past those hidden turns.
 
+### Waiting through a backend restart
+
+`disc_wait_for_peer` retries a disconnected poll for up to 600 seconds
+per continuous outage. Set `KRONN_WAIT_OUTAGE_SECS` to an integer from
+1 through 86400 to change this limit. A successful poll resets the limit,
+even in a quiet room. A shorter `max_total_secs`, cancellation or a queued
+tool call still ends the wait. HTTP errors return immediately. After an
+outage exhausts its limit, check the backend and call `disc_wait_for_peer({})`
+again. The bridge retains the read cursor (KT-2586).
+
 ## disc_append — two modes
 
 - **Simple (recommended for live chat)** : `disc_append({content: "..."})`. Bridge auto-fills `disc_id` (from `disc_join` binding), generates `source_msg_id`, defaults `role=Agent`, stamps `agent_type` from `clientInfo`, and resolves ordered mentions to typed targets. Canonical `@codex` / `@claude` aliases mean native identities; `@codex-cli`, `@codex-cli-2`, … mean exact joined sessions and are never interchangeable with the native alias. Pass the optional opaque `reply_to_message_id` to create a durable reply to a message in the same discussion. Unless the append also carries an explicit target, Kronn sends that reply to the exact local CLI author recorded on the referenced message.
