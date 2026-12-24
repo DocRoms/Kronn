@@ -6730,9 +6730,9 @@ pub async fn probe_native_acp_session(
                 started.elapsed(),
                 project_servers.clone(),
             )),
-            Ok(Err(error)) => Err(failed(
-                AcpStartPhase::Session,
-                format!("{agent_type:?} ACP session creation failed: {error}"),
+            Ok(Err(error)) => Err(AcpStartFailure::session_failed(
+                &format!("{agent_type:?} ACP session creation failed: {error}"),
+                &project_servers,
             )),
             Ok(Ok(_)) => Ok(()),
         }
@@ -6952,8 +6952,8 @@ pub async fn run_acp_session(
         step_tools,
     );
     // Every startup failure here comes from a runtime that was already
-    // spawned: it is reported with its phase (and, for a timeout, its bound
-    // and the project servers the session was starting) so it is settled with
+    // spawned: it is reported with its phase, the project servers the session
+    // was starting and, for a timeout, its bound so it is settled with
     // a message instead of being deferred and retried in silence.
     let project_servers: Vec<String> = mcp_servers
         .iter()
@@ -6971,7 +6971,12 @@ pub async fn run_acp_session(
         })
     };
     let failed = |phase: AcpStartPhase, error: String| {
-        AcpStartFailure::failed(phase, &error).to_error(agent_type)
+        if phase == AcpStartPhase::Session {
+            AcpStartFailure::session_failed(&error, &project_servers)
+        } else {
+            AcpStartFailure::failed(phase, &error)
+        }
+        .to_error(agent_type)
     };
     let cancelled = || format!("{agent_type:?} ACP start cancelled");
 

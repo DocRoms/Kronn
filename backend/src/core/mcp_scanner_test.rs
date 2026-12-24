@@ -598,6 +598,69 @@ mod tests {
         cleanup(&tmp);
     }
 
+    /// KT-2052 — Vibe merges session/new and the TOML by name before it
+    /// checks uniqueness. Both must already use the same normalized name.
+    #[test]
+    fn vibe_resync_replaces_raw_owned_names_and_leaves_manual_entries_alone() {
+        let tmp = setup_tmp("vibe-normalize");
+        let file = tmp.join(".vibe/config.toml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            r#"
+[[mcp_servers]]
+name = "Chrome DevTools"
+transport = "stdio"
+command = "old"
+[[mcp_servers]]
+name = "My Tools"
+transport = "stdio"
+command = "manual"
+"#,
+        )
+        .unwrap();
+        let entry = |name: &str| VibeMcpEntry {
+            name: name.into(),
+            transport: "stdio".into(),
+            command: Some("fresh".into()),
+            args: None,
+            url: None,
+            env: HashMap::new(),
+        };
+        let mut owned = BTreeSet::from(["Chrome DevTools".to_string()]);
+        for _ in 0..2 {
+            (owned, _) = merge_vibe_config(
+                &tmp.to_string_lossy(),
+                &file,
+                &[
+                    entry("Chrome DevTools"),
+                    entry("My Tools"),
+                    entry(" --A.é/B--"),
+                    entry("one two"),
+                    entry("one_two"),
+                ],
+                &owned,
+            )
+            .unwrap();
+            let config: VibeConfig =
+                toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            assert_eq!(
+                owned,
+                BTreeSet::from(["Chrome_DevTools".into(), "A___B".into()])
+            );
+            assert_eq!(config.mcp_servers.len(), 3);
+            assert!(config.mcp_servers.iter().any(
+                |entry| entry.name == "My Tools" && entry.command.as_deref() == Some("manual")
+            ));
+            assert!(config
+                .mcp_servers
+                .iter()
+                .any(|entry| entry.name == "Chrome_DevTools"
+                    && entry.command.as_deref() == Some("fresh")));
+        }
+        cleanup(&tmp);
+    }
+
     #[test]
     fn vibe_merge_preserves_user_settings_and_collisions() {
         let tmp = setup_tmp("vibe-preserve-user");
