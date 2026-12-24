@@ -947,9 +947,11 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/kronn-repos"
           export KRONN_REPOS_DIR="$RUNNER_TEMP/kronn-repos"
+          node --test e2e/fixtures/backend-url.test.mjs
           pnpm test:e2e
         env:
           CI: "true"
+          KRONN_VITE_BACKEND_URL: http://localhost:3140
 
       - name: Run the publication-authority E2E on its own sandbox backend
         if: github.event_name != 'push'

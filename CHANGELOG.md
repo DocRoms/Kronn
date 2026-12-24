@@ -461,6 +461,8 @@ Release notes for 0.9.3 and earlier are available in the
   goes on. At Full access the agent is not limited by Kronn (KT-2457).
 - Before a push, the repository hook checks the outgoing branches for
   documentation citations displaced by a late edit (KT-2590).
+- Playwright stops before starting the app when no test backend is set.
+  Direct test requests no longer default to the local Kronn instance (KT-2245).
 
 ### Internal
 
