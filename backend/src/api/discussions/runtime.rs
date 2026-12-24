@@ -1707,18 +1707,19 @@ async fn finish_dispatch_turn(
 
     if !execution_succeeded {
         let dispatch_id = job.id.clone();
-        let is_task_worker = state
+        let worker = state
             .db
             .with_conn(move |conn| {
                 Ok(
                     crate::db::orchestration::get_execution_for_dispatch(conn, &dispatch_id)?
-                        .is_some(),
+                        .map(|execution| execution.status.holds_a_delivery()),
                 )
             })
             .await
             // On a read failure, prefer the wording that states the real cause
             // over one that sends the reader to a sub-discussion we can't confirm.
-            .unwrap_or(false);
+            .unwrap_or(None);
+        let is_task_worker = worker.is_some();
         // KT-2107 — a provider refusal no fallback link took over is the
         // provider's, not a failure the worker reported.
         let refusal = is_task_worker
@@ -1729,6 +1730,7 @@ async fn finish_dispatch_turn(
                 trigger,
                 crate::core::agent_fallback::announced_reset(&response, chrono::Utc::now()),
             ),
+            None if worker == Some(true) => DELIVERED_THEN_FAILED.to_string(),
             None => unsuccessful_completion_diagnostic(&response, is_task_worker),
         };
         fail_dispatch_job(state, &job, &diagnostic).await;
@@ -1998,6 +2000,11 @@ fn worker_refusal_diagnostic(
         trigger.code(),
     )
 }
+
+/// KT-2235 — the end of a worker whose delivery is already recorded.
+const DELIVERED_THEN_FAILED: &str =
+    "task-worker process ended unsuccessfully after its delivery: phase=after_delivery; \
+     exit=unsuccessful. The delivery is recorded and awaits its review: nothing to reassign.";
 
 /// Durable `last_error` for a turn that ended unsuccessfully.
 ///
@@ -3610,6 +3617,10 @@ mod chain_render_tests {
     #[test]
     fn a_task_worker_failure_still_names_the_manifest_and_the_reassign_tool() {
         let diagnostic = unsuccessful_completion_diagnostic("worker gave up", true);
+        // KT-2235 — said only of a worker that holds no delivery.
+        assert!(diagnostic.contains("did not submit"));
+        assert!(!super::DELIVERED_THEN_FAILED.contains("did not submit"));
+        assert!(!super::DELIVERED_THEN_FAILED.contains("task_exec_reassign"));
 
         assert!(diagnostic.contains("task-worker"));
         assert!(diagnostic.contains("delivery manifest"));

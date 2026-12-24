@@ -21034,6 +21034,17 @@ fn execution_phase_progress(
             };
             (phase, reason, None)
         }
+        // KT-2235 — how the process ended after its delivery changes nothing to it.
+        DispatchStatus::Failed | DispatchStatus::Cancelled
+            if execution.status.holds_a_delivery() =>
+        {
+            let phase = if execution.status == crate::models::TaskExecutionStatus::AwaitingReview {
+                TaskExecutionProgressPhase::AwaitingReview
+            } else {
+                TaskExecutionProgressPhase::Completed
+            };
+            (phase, None, None)
+        }
         DispatchStatus::Completed => (TaskExecutionProgressPhase::Completed, None, None),
         DispatchStatus::Failed | DispatchStatus::Cancelled => (
             TaskExecutionProgressPhase::Failed,

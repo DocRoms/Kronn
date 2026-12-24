@@ -13635,7 +13635,7 @@ warming_step?: WarmingStepKind,
  */
 warming_step_since?: string, };
 
-export type TaskExecutionProgressPhase = "warming" | "queued" | "launching" | "upstream_wait" | "tool_activity" | "delivering" | "completed" | "failed" | "unknown";
+export type TaskExecutionProgressPhase = "warming" | "queued" | "launching" | "upstream_wait" | "tool_activity" | "delivering" | "awaiting_review" | "completed" | "failed" | "unknown";
 
 /**
  * Recovery projection kept separately from the business state machine.
