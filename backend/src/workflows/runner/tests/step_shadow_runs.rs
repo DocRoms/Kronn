@@ -845,6 +845,70 @@ async fn a_stalled_shadow_is_stopped_by_its_time_budget_and_never_delays_the_mai
     assert!(run.finished_at.unwrap() >= shadow_ended);
 }
 
+/// Runs one shadow whose agent is a real process running `script`.
+#[cfg(unix)]
+async fn shadow_on_process(project: &str, script: &str, budget: Option<u64>) -> StepShadowRow {
+    let mut command = tokio::process::Command::new("sh");
+    command.args(["-c", script]);
+    let process =
+        crate::acp::AcpJsonRpcTransport::spawn(crate::acp::AcpAgent::OpenCode, command, false)
+            .await
+            .unwrap();
+    let mut fx = fixture(project, scripted("quick")).await;
+    fx.routes
+        .push(crate::agents::runner::test_acp_routes::route_agent(
+            &fx.work_dir,
+            &AgentType::Codex,
+            std::sync::Arc::new(process),
+        ));
+    let mut local = shadow_of("local");
+    local.agent = on(AgentType::Codex, "m");
+    local.budget = budget.map(|secs| ShadowBudget {
+        max_duration_secs: Some(secs),
+        ..Default::default()
+    });
+    let wf = fx.workflow(vec![local]);
+    let run = fx.run(&wf, project).await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let rows = fx.rows(project).await;
+    rows.into_iter()
+        .find(|row| row.shadow_id == "local")
+        .unwrap()
+}
+
+/// KT-2197 — an agent process that dies at once: the shadow fails with what the
+/// process wrote, not with its broken pipe.
+#[cfg(unix)] // runs a POSIX shell script
+#[tokio::test]
+async fn a_shadow_whose_agent_process_dies_fails_with_its_error() {
+    let script = "echo 'fatal: no such model here' >&2; exit 3";
+    let row = shadow_on_process("proj-shadow-dies", script, None).await;
+    assert_eq!(row.status, ShadowStatus::Failed, "{row:?}");
+    assert!(row.output.contains("no such model here"), "{row:?}");
+    assert!(row.duration_ms.is_some() && row.finished_at.is_some());
+}
+
+/// KT-2197 — an agent process that never says a word: stopped at the shadow's
+/// budget, with the reason, and no process left.
+#[cfg(unix)] // runs a POSIX shell script and probes its pid with signal 0
+#[tokio::test]
+async fn a_shadow_whose_agent_process_hangs_ends_at_its_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    let script = format!("echo $$ > '{}'; exec sleep 600", pid_file.display());
+    let row = shadow_on_process("proj-shadow-hangs", &script, Some(3)).await;
+    assert_eq!(row.status, ShadowStatus::TimedOut, "{row:?}");
+    assert!(row.stopped.as_deref().unwrap().contains("time budget"));
+    assert!(row.duration_ms.unwrap() >= 3000);
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    let pid: i32 = pid.trim().parse().unwrap();
+    until("the hung agent is gone", || {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid, 0) != 0 }
+    })
+    .await;
+}
+
 /// Waits, for a step's budget at most, until `condition` holds.
 async fn until(what: &str, condition: impl Fn() -> bool) {
     tokio::time::timeout(STEP_BUDGET, async {

@@ -163,6 +163,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Agents: when OpenCode, Vibe, Copilot or another ACP agent stops on its own, the
+  error shown is the one it wrote, no longer « Broken pipe » (KT-2197).
 - Workflows: the file tools of a step run by an HTTP agent (LiteLLM, OpenRouter,
   Ollama, Custom) work in the run's worktree when it has one, no longer in the
   project's main checkout (KT-2527).
