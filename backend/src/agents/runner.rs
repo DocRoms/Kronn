@@ -2003,11 +2003,11 @@ pub struct AgentProcess {
     /// even when the transport has no stderr token marker.
     pub usage: Arc<Mutex<AgentUsage>>,
     pub stderr_task: Option<tokio::task::JoinHandle<()>>,
+    pub http_failure: Arc<std::sync::OnceLock<HttpTurnFailure>>,
     /// HTTP agents run their provider/tool loop in a Tokio task rather than in
     /// `child`. Killing the lifeline process alone therefore does not stop the
     /// real work. Present only for HTTP agents; cancellation drops an in-flight
     /// request/tool future and prevents every later call in the same batch.
-    pub http_failure: Arc<std::sync::OnceLock<HttpTurnFailure>>,
     pub http_cancel: Option<tokio_util::sync::CancellationToken>,
     /// On Unix, the process group ID of the spawned agent, used to terminate
     /// the entire process tree on cancellation. None on Windows.

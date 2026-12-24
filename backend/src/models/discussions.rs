@@ -120,6 +120,9 @@ pub struct DiscussionPoll {
 pub struct DiscussionDetail {
     #[serde(flatten)]
     pub discussion: Discussion,
+    /// Pending and Running jobs, plus terminal Failed jobs for the latest
+    /// trigger so a refused participant can explain its absence. Poll for
+    /// Pending or Running status, not for an empty list.
     pub active_agent_dispatches: Vec<ActiveAgentDispatch>,
     /// Workflow Agent steps currently attached to this room. They have no
     /// native discussion dispatch, so this separate projection keeps their

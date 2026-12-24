@@ -321,6 +321,8 @@ Release notes for 0.9.3 and earlier are available in the
 - If an HTTP agent stops after using tools, the discussion keeps its
   partial answer and shows the provider error and token count. Near a
   known context limit, the agent answers with what it has (KT-2207).
+- If an HTTP turn fails after using tools, the room asks before
+  restarting the turn and warns that actions could run twice (KT-1855).
 
 ### Internal
 
