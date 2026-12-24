@@ -275,7 +275,7 @@ of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:297-310#tool_stall_reason]
 [src: file: backend/src/agents/runner.rs:7233#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7310-7325#begin_tool]
 [src: file: backend/src/agents/runner_idle_test.rs:2079-2206#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
-[src: file: backend/src/acp.rs:1767-1781#ToolCallEnded] [src: file: backend/src/acp.rs:619-624#Activity]
+[src: file: backend/src/acp.rs:1794-1808#ToolCallEnded] [src: file: backend/src/acp.rs:619-624#Activity]
 
 **Input validation**: title ≤ 500 chars, content ≤ 100KB, workflow ≤ 20 steps, workflow name ≤ 200 chars.
 
@@ -631,11 +631,11 @@ pass (a frequent schedule adds no fire during the repeated hour).
   [src: file: backend/src/workflows/quota_wait.rs:306-340#park]
   [src: file: backend/src/workflows/quota_wait.rs:183-223#wake_due_runs]
   [src: file: backend/src/workflows/quota_wait.rs:197-240#wake_one]
-  [src: file: backend/src/workflows/runner.rs:5966-6016#check_resume_preconditions]
+  [src: file: backend/src/workflows/runner.rs:5968-6018#check_resume_preconditions]
   [src: file: backend/src/workflows/runner.rs:442-487#WorkflowTimeoutClock]
   [src: file: backend/src/workflows/runner.rs:491-507#checkpoint]
   [src: file: backend/src/workflows/quota_wait.rs:233-276#reschedule_after_deadline]
-  [src: file: backend/src/workflows/runner.rs:4034-4059#plan_wait]
+  [src: file: backend/src/workflows/runner.rs:4035-4060#plan_wait]
 - **A quota-paused run is visible, re-checked and movable (KT-1657).**
   `WaitingQuota` counts toward a workflow's concurrency limit, so a paused run
   can refuse a launch: the refusal names the blocking runs (workflow, state,
@@ -755,7 +755,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
 
   Isolation itself stays the workflow's decision: inheriting a recipe never
   turns a read-only fan-out into an isolated run.
-  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6850-6862#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
+  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6852-6864#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
 
 **MCP injection:**
 - `read_all_mcp_contexts()` reads `.mcp.json` and per-project MCP context files (`docs/operations/mcp-servers/*.md`).
@@ -1083,8 +1083,8 @@ approval check, so a Gate approval or an interrupted resume — which reload the
 definition from the database — keep it, and the step provenance names the agent
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
-`[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:232-289#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1703-1723#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8283-8285#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8282-8341#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8053#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/workflows/step_agents.rs:91-155#validate]` `[src: file: backend/src/workflows/step_agents.rs:253-310#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1703-1723#apply_from_run]`
+`[src: file: backend/src/api/workflows.rs:8268-8270#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8267-8326#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8038#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:
@@ -1104,5 +1104,5 @@ resumed run, a key removed while a Gate waits, shadows and the shadow-merge
 condenser, `on_failure` steps, fallback links (a link the rule refuses is
 skipped like one that cannot launch). The refusal names the step and, for a
 child, the sub-workflow it lives in.
-`[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1987#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
+`[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1987#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:190-200#step_can_launch]`
 `[src: file: backend/src/workflows/steps.rs:1818-1833#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1839-1851#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:323-353#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:963-969#select_refusing]`

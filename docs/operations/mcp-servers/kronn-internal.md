@@ -607,7 +607,7 @@ Planning catalogue natively and executes it through the same HTTP handlers,
 with the discussion scope and actor provenance supplied server-side. Vibe's
 programmatic runner deliberately disables MCP; its supported Planning write
 path is the human-gated `kronn-plan-action` fence.
-`[src: file: backend/src/api/agent_tools.rs:635-642#tool_catalogue]`
+`[src: file: backend/src/api/agent_tools.rs:645-652#tool_catalogue]`
 `[src: file: backend/scripts/vibe-runner.py:2-6#run_programmatic]`
 
 ## Task execution lifecycle
@@ -665,7 +665,7 @@ of a bridge's: it leaves with the step (finished, failed, cancelled or dropped)
 and `revoke_all_after_restart` revokes it at boot. The room shows the step
 working (KT-883) and what it posts is authored by the step's agent, with the
 workflow-step provenance of any step message; it is never exposed as a CLI N.
-`[src: file: backend/src/workflows/step_room.rs:574-607#join_http_step]`
+`[src: file: backend/src/workflows/step_room.rs:582-615#join_http_step]`
 `[src: file: backend/src/workflows/step_room.rs:285-287#joined_by_orchestrator]`
 
 Only for such a step, the native workflow catalogue gains three tools, bound to
@@ -691,7 +691,7 @@ already a member, so there is no `disc_join` or `disc_wait_for_peer`.
 `[src: file: backend/src/api/agent_room_tools.rs:19-65#declarations]`
 `[src: file: backend/src/api/agent_room_tools.rs:74-99#execute_step_room_tool]`
 `[src: file: backend/src/api/agent_room_tools.rs:244-257#foreign_room_refusal]`
-`[src: file: backend/src/api/agent_tools.rs:1809-1811#catalogue]`
+`[src: file: backend/src/api/agent_tools.rs:1819-1821#catalogue]`
 The optional `validations` passed to `task_exec_launch` are principal-owned and
 persisted on the implicit single-task run. They use the same `ValidationSpec`
 contract as campaign runs and cannot be supplied or changed by the delivery
@@ -991,7 +991,7 @@ of the same provider remain distinguishable in the audit trail.
 `[src: file: backend/scripts/disc-introspection-mcp.py:6110-6119#_task_exec_principal]`
 `[src: file: backend/src/api/orchestration.rs:23848-23858#principal_cli_is_authorized]`
 `[src: file: backend/src/api/orchestration.rs:24063-24101#room_agent_is_authorized]`
-`[src: file: backend/src/api/agent_tools.rs:4662-4698#native_execution_for_caller]`
+`[src: file: backend/src/api/agent_tools.rs:4676-4712#native_execution_for_caller]`
 `[src: file: backend/src/db/sql/136_planning_actor_session.sql:1-5#actor_session_id]`
 
 For a native HTTP worker, the execution id is also server-derived. The executor
@@ -1001,7 +1001,7 @@ worker schema contains no execution-id field; if a client nevertheless injects
 one, it has no influence. The regression test uses two real concurrent
 executions and forges B's valid id in worker A's call to prove that A remains
 the only target.
-`[src: file: backend/src/api/agent_tools.rs:4700-4722#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4714-4736#native_worker_execution_for_trusted_dispatch]`
 `[src: file: backend/src/api_tests_tests_up.rs:7994-8133#worker_delivery_ignores_a_forged_valid_execution_id_and_uses_its_dispatch]`
 
 Accepting a CLI worker control offer (`task_exec_accept_worker_offer`) crosses
@@ -1116,7 +1116,7 @@ local Ollama/LiteLLM/NVIDIA worker capable of producing the clean committed HEAD
 required by `task_exec_deliver` without turning the HTTP tool catalogue into
 arbitrary Git access.
 `[src: file: backend/src/api/agent_workspace_tools.rs:1019-1026#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:1065-1142#git_commit_payload_with_data_dir_lock]`
-`[src: file: backend/src/api/agent_tools.rs:4018-4116#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1621-1632#DISCUSSION_ONLY]`
+`[src: file: backend/src/api/agent_tools.rs:4032-4130#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1631-1642#DISCUSSION_ONLY]`
 `[src: file: backend/src/db/orchestration.rs:1385-1417#managed_working_execution_for_workspace]`
 
 ## Rich discussion output
@@ -1320,7 +1320,7 @@ agent that is not installed and enabled, and tools or a budget the agent cannot
 apply. A bridge token passes the field through; the workflow it names is still
 scope-checked. Details: `tool_manual({tool: "workflow_trigger"})`.
 [src: file: backend/scripts/disc-introspection-mcp.py:9611-9614#step_agents]
-[src: file: backend/src/workflows/step_agents.rs:58-181#validate]
+[src: file: backend/src/workflows/step_agents.rs:91-202#validate]
 
 ## Transport size contract
 

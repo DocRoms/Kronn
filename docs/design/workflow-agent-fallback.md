@@ -191,7 +191,7 @@ the fallback router should reuse the same principle. Agent and Batch Quick
 Prompt steps are currently outside that uncertain-effect journal, so they need
 an equivalent durable attempt intent before automatic fallback can be
 restart-safe. [src: file: backend/src/workflows/runner.rs:565-587#uncertain_side_effect_type]
-[src: file: backend/src/workflows/runner.rs:5838-5847#retry_uncertain_effect]
+[src: file: backend/src/workflows/runner.rs:5840-5849#retry_uncertain_effect]
 
 Additional workflow invariants:
 
@@ -232,8 +232,8 @@ This matters today because HTTP agents have a different execution path: since
 project/run-scoped catalogue without Planning mutations, and no per-model
 capability gate checks that the model can call tools. A local Ollama
 model therefore cannot safely replace every CLI step merely because the model
-is pulled. [src: file: backend/src/api/agent_tools.rs:237-258#workflow_arc]
-[src: file: backend/src/api/agent_tools.rs:249-260#workflow_room_arc]
+is pulled. [src: file: backend/src/api/agent_tools.rs:243-265#workflow_arc]
+[src: file: backend/src/api/agent_tools.rs:255-267#workflow_room_arc]
 [src: file: docs/tech-debt/TD-20260808-http-agents-no-tool-calling.md:51-53#capability]
 
 No-capability declaration should mean “unknown/ineligible”, not “probably
@@ -255,7 +255,7 @@ The current spawn audit found these distinct Kronn-owned paths:
 | Debate final synthesis | Starts the primary synthesis agent. [src: file: backend/src/api/discussions/orchestration.rs:987-1152#synthesis_external_http] |
 | Automatic discussion summary | None any more: removed in 0.13.0, a summary only exists on demand. [src: file: backend/src/models/discussions.rs:573-597#SummaryStrategy] |
 | Explicit discussion summary | User-triggered summary path. [src: file: backend/src/api/disc_introspection.rs:782-981#generate_summary_on_demand] |
-| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:648-950#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2794-3035#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4739-4839#execute_step_until] |
+| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:648-950#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2794-3035#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4740-4841#execute_step_until] |
 | Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:292-345#audit_tier] [src: file: backend/src/api/audit/full.rs:1934-1948#start] |
 | Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:496-519#audit_tier] [src: file: backend/src/api/audit/drift.rs:1214-1224#start] |
 
@@ -292,7 +292,7 @@ fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
 [src: file: backend/src/models/workflows.rs:2546-2625#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:2146-2192#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:6231-6253#selected_attempt]
+[src: file: backend/src/workflows/runner.rs:6233-6255#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:
 
@@ -418,7 +418,7 @@ Which scope a refusal writes:
 
 | Surface | Refusal | Row written |
 |---|---|---|
-| Workflow Agent step | model-scoped | `(agent, the step's resolved model)` [src: file: backend/src/workflows/agent_fallback_step.rs:377] |
+| Workflow Agent step | model-scoped | `(agent, the step's resolved model)` [src: file: backend/src/workflows/agent_fallback_step.rs:362] |
 | Workflow Agent step | account-wide | `(agent, '')` |
 | Room turn | model-scoped | `(agent, the turn's resolved model)` [src: file: backend/src/api/discussions/agent_fallback.rs:209] |
 | Room turn | account-wide, or a task worker's refusal | `(agent, '')` |
@@ -437,7 +437,7 @@ Reads, before anything leaves the configured agent:
 - Before a step or a room turn (KT-2506) leaves its agent, the provider is
   asked once on that model, at most once per `(agent, model)` per re-check
   interval, by one probe both share (`probe_cooled_agent`)
-  [src: file: backend/src/workflows/agent_fallback_step.rs:250]. The probe runs
+  [src: file: backend/src/workflows/agent_fallback_step.rs:235]. The probe runs
   at the access level of the run or of the room. An answer clears the
   agent-wide row and the row of that model, and the step or turn runs as
   configured. Another model's row stays.

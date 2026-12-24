@@ -615,7 +615,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     a read never returns, so the human's approval replaces the level's mark
     and a later revoke leaves it alone, as `/activate` does for a Quick Exec;
     a save that echoes or omits the mark keeps it the level's
-    [src: file: backend/src/api/workflows.rs:3032#human_replaces]. Since round
+    [src: file: backend/src/api/workflows.rs:3030#human_replaces]. Since round
     17 every human approval of a step asks for the strong proof `/activate`
     asks, as any human approval of a Quick Exec does (KT-1496), whoever wrote
     its lines, since a token-less caller on this machine counts as a human: a
@@ -623,11 +623,11 @@ the user, outside the vault sandbox, with its output returned to the model.
     list (same name, same lines). The tick of a waiting step, a re-approve
     after a revoke, a rename or copy, a move to the other list, a changed line
     and the replacement of a level's mark (round 15) all give one
-    [src: file: backend/src/api/workflows.rs:4797-4806#approval_needs_proof]. It
+    [src: file: backend/src/api/workflows.rs:4795-4804#approval_needs_proof]. It
     holds through `PUT /api/workflows/{id}`, the step PATCH, `POST
     /api/workflows` and the wizard's `POST /api/workflows/bundle/human` alike
     (all conditional routes)
-    [src: file: backend/src/api/workflows.rs:3304-3306#creates_an_approval]; an
+    [src: file: backend/src/api/workflows.rs:3302-3304#creates_an_approval]; an
     echo save of an approved step, a revoke and an edit without the tick ask
     nothing. A deleted step added back, or an imported one (an import drops
     every approval it carries), is its saver's: its lines are a human's, as
@@ -635,7 +635,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     with run values waits for an approval that asks for the proof. A rename
     or a move to the other list leaves the agent's lines the agent's: an unchanged line is matched by its
     identity in any stored step of either list, not only by the step's name
-    [src: file: backend/src/api/workflows.rs:4815-4817#agent_line_in]. A save is
+    [src: file: backend/src/api/workflows.rs:4813-4815#agent_line_in]. A save is
     refused without the proof from any in-process caller too (an in-process
     create is one of Kronn's own templates, which carry no approval); at the
     write, the approvals are checked against the workflow as stored then, after
@@ -644,10 +644,10 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:5528#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:5526#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
-    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4826-4829#as_proof_refusal].
+    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4824-4827#as_proof_refusal].
     A runtime client no list knows is a residual, as an unlisted launcher is.
   - **Runtime channels** (KT-2295, owner decision of 8 December 2026). A
     client refused by name leaves the daemon itself reachable, so everything a
@@ -786,7 +786,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/quick_execs.rs:94#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
-    [src: file: backend/src/api/agent_tools.rs:5463-5464#stale],
+    [src: file: backend/src/api/agent_tools.rs:5477-5478#stale],
     and readiness reports it as a command to edit, not an approval to give
     [src: file: backend/src/workflows/readiness.rs:22-24#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
@@ -814,12 +814,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers
     « Approuver » for a line the run refuses all the same
-    [src: file: backend/src/api/workflows.rs:2710-2715#unsafe_steps_of]; a
+    [src: file: backend/src/api/workflows.rs:2708-2713#unsafe_steps_of]; a
     background job refuses a stale saved line first, and the list of lines an
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
     [src: file: backend/src/api/agent_jobs.rs:517#stale_quick_exec_refusal]
-    [src: file: backend/src/api/agent_tools.rs:5463#stale_quick_exec_refusal].
+    [src: file: backend/src/api/agent_tools.rs:5477#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
     another program than the binary compared [src: file: backend/src/api/workflows.rs:301-306#FORBIDDEN].
@@ -847,9 +847,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     skips a step whose command, setup command or inline CollectApiData source
     runs a binary blocked in the workflow's project: the step waits for a human
     [src: file: backend/src/db/quick_execs.rs:203#step_commands]
-    [src: file: backend/src/api/workflows.rs:3201#step_block]. The level never
+    [src: file: backend/src/api/workflows.rs:3199#step_block]. The level never
     approves a step of a workflow with no project, as it never approves a
-    global line [src: file: backend/src/api/workflows.rs:3190#is_none_or].
+    global line [src: file: backend/src/api/workflows.rs:3188#is_none_or].
     Recording a block also takes back the level's approval of such steps in
     the project's workflows [src: file: backend/src/db/quick_execs.rs:289#list_workflows],
     and the run checks the block again for a step or an inline source only a
@@ -966,7 +966,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     can add the agent's mark, never remove it, so a human's export and import
     of an agent's line keeps it the agent's (the Quick Exec import too)
     [src: file: backend/src/api/quick_execs.rs:1724-1728#imported_mark]
-    [src: file: backend/src/api/workflows.rs:5297-5312]
+    [src: file: backend/src/api/workflows.rs:5295-5310]
     [src: file: backend/src/api/artifact_portability/import.rs:1170-1180];
   - post the « Activer » card of each Quick Exec an agent imported in its room,
     as for a line the agent saves itself
@@ -984,7 +984,7 @@ for an activation (see "A form save is never an activation" below). Activation
 stays where it is: the « Activer »
 card in the room, the « En attente d'activation » panel of the workflow page, and
 Automatisations → Quick Execs, whose form offers the activation of a static
-agent line too [src: file: backend/src/api/workflows.rs:1850]. For any line an
+agent line too [src: file: backend/src/api/workflows.rs:1848]. For any line an
 agent wrote, a run value in it or not, the wording asks the human to read the
 code and accept to run it (not « reçoit des valeurs du run »): a dummy `{{x}}`
 beside the code changes nothing. The code is shown in full, and the batch

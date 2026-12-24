@@ -88,7 +88,7 @@ touches an execution that exists.
 channels now refuse an argument the tool does not declare, naming it and listing the accepted ones:
 the Python bridge checks against its own `inputSchema` and the native tool layer against its catalogue.
 `[src: file: backend/scripts/disc-introspection-mcp.py:6341#_refuse_unknown_arguments]`
-`[src: file: backend/src/api/agent_tools.rs:1492-1494#unknown_argument_refusal]`
+`[src: file: backend/src/api/agent_tools.rs:1502-1504#unknown_argument_refusal]`
 Note that `task_exec_prepare` does not declare `idempotency_key`: it belongs to the launch. It takes `base_rev`,
 to check the branch the launch will name.
 

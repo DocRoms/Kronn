@@ -39,7 +39,7 @@ Unchanged from KT-1518. `classify_trigger` answers `rate_limit`, `quota_exhauste
 | Surface | Where | What happens |
 |---|---|---|
 | Discussion turn | `intercept_failed_turn` [src: file: backend/src/api/discussions/agent_fallback.rs:275] | The same dispatch is re-queued on the fallback and pinned to it (`dispatch_fallback_pins`: origin agent, target agent, model, tier, hops); the refused reply is replaced by one System line. |
-| Workflow Agent step | `continue_after` [src: file: backend/src/workflows/agent_fallback_step.rs:179] | The step is rerun on a copy carrying the fallback agent (tier, budget and prompt kept); the line leads the step's output, and the step's provenance names the agent that really answered. |
+| Workflow Agent step | `continue_after` [src: file: backend/src/workflows/agent_fallback_step.rs:164] | The step is rerun on a copy carrying the fallback agent (tier, budget and prompt kept); the line leads the step's output, and the step's provenance names the agent that really answered. |
 | Task worker | `worker_after_quota` [src: file: backend/src/api/discussions/agent_fallback.rs:340] | The execution is reassigned to the fallback in its own room and worktree, through the KT-1564 reassignment; the agent it started on is kept in `execution_fallback_origins`, its rows being the ones walked; the parent room gets the line. A campaign's own `quota_fallback` opt-in is asked first for a quota refusal. The rules specific to a task worker are in « Task workers » below. |
 
 The text modes are the ones a turn, a step and a worker run in. The decision, image and video rows are stored, validated, chained and shown like the others; the runtime hook of those step types is not part of this change.
@@ -74,7 +74,7 @@ While it lasts, a NEW room turn or workflow Agent step starts on the fallback. [
 
 ## The quota-back decision points
 
-When the KT-1657 re-check finds the provider still refusing, the fallback is the alternative to waiting: a quota-paused workflow run has its refused step switched to the next usable link (the same gesture as the owner's « switch agent »), and a task execution escalated on an unannounced quota (KT-1664) is reassigned to it. When the provider answers instead, `resume_quota_escalation_after_probe` resumes the original worker as before. [src: file: backend/src/workflows/agent_fallback_step.rs:274] The run's « switch agent » control offers the configured fallback first (the standard row of the agent) and preselects it.
+When the KT-1657 re-check finds the provider still refusing, the fallback is the alternative to waiting: a quota-paused workflow run has its refused step switched to the next usable link (the same gesture as the owner's « switch agent »), and a task execution escalated on an unannounced quota (KT-1664) is reassigned to it. When the provider answers instead, `resume_quota_escalation_after_probe` resumes the original worker as before. [src: file: backend/src/workflows/agent_fallback_step.rs:259] The run's « switch agent » control offers the configured fallback first (the standard row of the agent) and preselects it.
 
 ## A fallback mid-turn is never cancelled; a waiting one is announced (KT-1758)
 

@@ -59,9 +59,9 @@ process wait. Cancellation during startup remains effective when the child is
 registered; abandoning the prompt releases its owned process group. Explicit
 cancellation reaps the child. Cleanup failures are reported through the same
 redacted runner diagnostic as prompt failures, never as a clean success.
-[src: file: backend/src/acp/adapter_process.rs:217-291#AdapterTurn]
-[src: file: backend/src/acp/adapter_process.rs:294-313#install]
-[src: file: backend/src/acp/adapter_process.rs:338-348#cancel]
+[src: file: backend/src/acp/adapter_process.rs:230-304#AdapterTurn]
+[src: file: backend/src/acp/adapter_process.rs:307-326#install]
+[src: file: backend/src/acp/adapter_process.rs:351-361#cancel]
 [src: file: backend/src/agents/runner.rs:7438-7469#acp_failure_diagnostic]
 [src: file: backend/src/agents/runner.rs:7438-7463#acp_failure_diagnostic]
 
@@ -130,7 +130,7 @@ to the displayed reply. Thought, tool-content and unknown labelled updates do
 not become answer text; tool and usage events still follow their own paths.
 Older runtimes with unlabelled content retain their compatibility path.
 An echo without an agent message therefore supplies no answer text.
-[src: file: backend/src/acp.rs:1738-1745#is_answer]
+[src: file: backend/src/acp.rs:1765-1772#is_answer]
 [ACP session updates](https://agentclientprotocol.com/protocol/v1/prompt-turn#session-updates)
 
 Native tool banners retain the reported tool name, a bounded redacted input
@@ -186,7 +186,7 @@ subject to that filter. A permission request for a runtime-registered Kronn
 tool may read or write with `full_access=false`, but must still identify the
 bound protocol session and an authorized server/tool. Missing or ambiguous
 identity remains refused; registration does not grant filesystem access.
-[src: file: backend/src/acp.rs:1814-1853#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1841-1880#native_session_mcp_servers]
 [src: file: backend/src/acp/permission_broker.rs:630-638#trusted_internal_call]
 
 An untargeted `disc_append` from a native agent, a workflow step or a
