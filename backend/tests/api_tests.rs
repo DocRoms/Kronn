@@ -6476,6 +6476,38 @@ fn isolate_config_dir() {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 #[tokio::test]
+async fn planning_patch_distinguishes_an_omitted_field_from_an_explicit_null() {
+    use serde_json::json;
+    let app = test_app();
+    let route = "/api/planning/tasks";
+    let (_, parent) = post_json(app.clone(), route, json!({"title":"Parent"})).await;
+    let (_, child) = post_json(app.clone(), route, json!({"title":"Child"})).await;
+    let parent_id = parent["data"]["id"].as_str().unwrap();
+    let uri = format!("{route}/{}", child["data"]["id"].as_str().unwrap());
+    let (_, set) = patch_json(
+        app.clone(),
+        &uri,
+        json!({"parent_id":parent_id,"blocked_reason":"Waiting"}),
+    )
+    .await;
+    assert_eq!(set["success"], true, "{set}");
+    let (_, kept) = patch_json(app.clone(), &uri, json!({"title":"Edited"})).await;
+    assert_eq!(kept["data"]["parent_id"], parent_id);
+    assert_eq!(kept["data"]["blocked_reason"], "Waiting");
+    let (_, cleared) = patch_json(
+        app.clone(),
+        &uri,
+        json!({"parent_id":null,"blocked_reason":null}),
+    )
+    .await;
+    assert_eq!(cleared["success"], true, "{cleared}");
+    let (_, saved) = get_json(app, &uri).await;
+    assert_eq!(saved["success"], true);
+    assert!(saved["data"]["parent_id"].is_null());
+    assert!(saved["data"]["blocked_reason"].is_null());
+}
+
+#[tokio::test]
 async fn planning_task_create_list_and_get_round_trip() {
     let app = test_app();
     let (_, created) = post_json(

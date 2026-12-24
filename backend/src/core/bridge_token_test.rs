@@ -1294,8 +1294,8 @@ fn every_session_keyed_request_is_reviewed() {
         ("ReviewRequest", "joined session's room + ids"),
         ("PlanningActor", "planning writes: forced to an agent actor"),
         (
-            "UpdateDodItemBody",
-            "session's room visible; worker grant never proves a live check",
+            "PlanningWrite",
+            "task and DoD writes: live_check_principal verifies the execution and grant in the write transaction",
         ),
         ("WsAuthQuery", "the WebSocket refuses a bridge token"),
         (

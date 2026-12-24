@@ -2677,11 +2677,15 @@ impl ToolExecutor for KronnToolExecutor {
                     }
                 };
                 let edits_dod = call.arguments.get("definition_of_done").is_some();
+                let mut request = request;
+                // This executor never presents a joined CLI session.
+                request.actor.token_declared = true;
                 let report_for = task_id.clone();
-                let Json(res) = crate::api::planning::update_task(
+                let Json(res) = crate::api::planning::update_task_as(
                     State(self.state.clone()),
+                    None,
                     Path(task_id),
-                    Json(request),
+                    Json(self.planning_write(request)),
                 )
                 .await;
                 let mut outcome = unwrap_api_compact_task(call, res.success, res.data, res.error);
@@ -2713,13 +2717,14 @@ impl ToolExecutor for KronnToolExecutor {
                 };
                 let request = UpdatePlanningDodItemRequest {
                     completed,
-                    actor: self.actor(),
+                    actor: PlanningActor { token_declared: true, ..self.actor() },
                     evidence: required_string(call, "evidence"),
                 };
-                let Json(res) = crate::api::planning::update_dod_item(
+                let Json(res) = crate::api::planning::update_dod_item_as(
                     State(self.state.clone()),
+                    None,
                     Path((task_id, dod_id)),
-                    Json(request),
+                    Json(self.planning_write(request)),
                 )
                 .await;
                 unwrap_api_compact_task(call, res.success, res.data, res.error)
@@ -4638,6 +4643,24 @@ format!("已拒绝：`{title}` 属于另一个项目（或不属于任何项目�
             .filter(|id| !id.trim().is_empty())
             .map(str::to_string)
             .or_else(|| required_string(call, "discussion_id"))
+    }
+
+    /// Only the runner can name a native principal. Never use tool arguments
+    /// or the discussion a workflow step happens to be hosted in.
+    fn planning_write<T>(&self, request: T) -> crate::api::planning::PlanningWrite<T> {
+        let room = (|| {
+            if self.worker_room || self.workflow_run_id.is_some() || self.audit_workspace.is_some()
+            {
+                return None;
+            }
+            Some(json!({
+                "discussion_id": self.disc_id.as_ref()?,
+                "agent_type": crate::db::orchestration::agent_type_to_db(self.actor_type.as_ref()?),
+                "dispatch_job_id": self.source_dispatch_job_id.as_ref()?,
+                "source_message_id": self.source_message_id.as_ref()?,
+            }))
+        })();
+        crate::api::planning::PlanningWrite::new(request, room)
     }
 
     fn actor(&self) -> PlanningActor {

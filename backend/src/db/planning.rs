@@ -566,12 +566,14 @@ fn replace_tags(conn: &Connection, task_id: &str, tags: &[String]) -> Result<()>
 /// live check without being the principal: it says nothing about which proof
 /// was missing.
 const LIVE_CHECK_REFUSAL: &str = "A post-integration DoD check cannot be set, removed or \
-     ticked except by a human or the principal of the task's execution";
+     ticked except by a human or the principal of the task's execution. Retry from the \
+     principal's active turn in the parent discussion or ask a human to review the check. \
+     If the latest execution failed or was cancelled, only a human can review it.";
 
 /// KT-1254 — a live check is the principal's call, never its worker's: a human
 /// may always act, an agent only as the CLI session of the parent room of this
-/// task's execution (not the worker's own session). An HTTP agent has no joined
-/// CLI session and is refused. `after_integration` widens "live execution" to
+/// task's execution, or a principal proven by the execution tools.
+/// `after_integration` widens "live execution" to
 /// the latest one, because the check is ticked once the execution is `Done`.
 fn ensure_live_check_principal(
     conn: &Connection,
@@ -605,7 +607,10 @@ fn ensure_live_check_principal(
     let execution =
         (crate::core::uplink::required::<TaskExecutionLookup>()?.0)(conn, task_id, execution)?
             .ok_or_else(refused)?;
-    if session.disc_id != execution.parent_discussion_id
+    if matches!(
+        execution.status,
+        TaskExecutionStatus::Cancelled | TaskExecutionStatus::Failed
+    ) || session.disc_id != execution.parent_discussion_id
         || execution.worker_cli_session_id == Some(session.id)
     {
         return Err(refused());
@@ -650,7 +655,27 @@ fn replace_dod(
     items: &[CreatePlanningDodItem],
     actor: &PlanningActor,
     import_evidence: Option<&[Option<String>]>,
+    latest_principal: bool,
 ) -> Result<Vec<(String, String)>> {
+    // The API proves the latest execution's principal in this transaction.
+    // Only an active principal can change the contract. Once integrated the
+    // principal can still withdraw evidence, as with a single-item write.
+    let authorize = |after_integration: bool| -> Result<()> {
+        if !latest_principal {
+            return ensure_live_check_principal(conn, Some(task_id), actor, after_integration);
+        }
+        if !after_integration
+            && (crate::core::uplink::required::<TaskExecutionLookup>()?.0)(
+                conn,
+                task_id,
+                ExecutionOf::LatestForTask,
+            )?
+            .is_none_or(|execution| execution.status.is_terminal())
+        {
+            bail!(LIVE_CHECK_REFUSAL);
+        }
+        Ok(())
+    };
     let existing_ids = load_string_list(
         conn,
         "SELECT id FROM planning_task_dod_items
@@ -684,7 +709,7 @@ fn replace_dod(
             let stored_mode = PlanningDodVerification::from_db(&stored_mode);
             let mode = item.verification.unwrap_or(stored_mode);
             if mode != stored_mode {
-                ensure_live_check_principal(conn, Some(task_id), actor, false)?;
+                authorize(false)?;
             }
             let unticked_live_check = stored_mode == PlanningDodVerification::PostIntegration
                 && mode == PlanningDodVerification::PostIntegration
@@ -693,7 +718,7 @@ fn replace_dod(
             if unticked_live_check {
                 // Same gate as `update_dod_item`: dropping a proof is the
                 // principal's call, and the proof goes with it.
-                ensure_live_check_principal(conn, Some(task_id), actor, true)?;
+                authorize(true)?;
             }
             // The evidence follows the tick (KT-1262): kept while the item stays
             // ticked in the same mode, dropped by an untick or a mode change so
@@ -745,7 +770,7 @@ fn replace_dod(
             if mode == PlanningDodVerification::PostIntegration {
                 match import_evidence {
                     None => {
-                        ensure_live_check_principal(conn, Some(task_id), actor, false)?;
+                        authorize(false)?;
                         if item.completed {
                             bail!("A post-integration DoD item cannot be ticked without evidence");
                         }
@@ -798,7 +823,7 @@ fn replace_dod(
         if PlanningDodVerification::from_db(&removed_mode)
             == PlanningDodVerification::PostIntegration
         {
-            ensure_live_check_principal(conn, Some(task_id), actor, false)?;
+            authorize(false)?;
         }
         conn.execute(
             "DELETE FROM planning_task_dod_items WHERE id = ?1 AND task_id = ?2",
@@ -1589,6 +1614,7 @@ fn create_task_inner(
         &request.definition_of_done,
         &request.actor,
         import_evidence,
+        false,
     )?;
     replace_links(&transaction, &id, &request.links)?;
     insert_event(
@@ -1994,6 +2020,16 @@ pub fn update_task(
     task_reference: &str,
     request: &UpdatePlanningTaskRequest,
 ) -> Result<PlanningTaskDetail> {
+    update_task_as(conn, task_reference, request, false)
+}
+
+/// Like `update_dod_item_as`, proof belongs to the enclosing transaction.
+pub fn update_task_as(
+    conn: &Connection,
+    task_reference: &str,
+    request: &UpdatePlanningTaskRequest,
+    latest_principal: bool,
+) -> Result<PlanningTaskDetail> {
     let task_id = resolve_task_id(conn, task_reference)?;
     let task_id = task_id.as_str();
     validate_actor(&request.actor)?;
@@ -2148,7 +2184,14 @@ pub fn update_task(
     }
     let mut removed_dod = Vec::new();
     if let Some(items) = request.definition_of_done.as_ref() {
-        removed_dod = replace_dod(&transaction, task_id, items, &request.actor, None)?;
+        removed_dod = replace_dod(
+            &transaction,
+            task_id,
+            items,
+            &request.actor,
+            None,
+            latest_principal,
+        )?;
         // KT-1402 — an execution that still owes a delivery adopts the edited
         // DoD in this very transaction, so its worker is never refused for it.
         (crate::core::uplink::required::<crate::core::uplink::TaskDodAdoption>()?.0)(

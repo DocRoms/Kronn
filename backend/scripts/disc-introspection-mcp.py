@@ -5120,6 +5120,13 @@ def call_task_update(args):
     ):
         if key in args:
             body[key] = args[key]
+    if "definition_of_done" in body:
+        # An empty replacement can remove a live check. Ordinary edits still
+        # work when this launch has no identity to prove.
+        try:
+            body.update(_task_exec_principal("task_update"))
+        except RuntimeError:
+            pass
     encoded = urllib.parse.quote(task_id, safe="")
     return _task_ack(_unwrap(_http("PATCH", f"/api/planning/tasks/{encoded}", body)))
 
