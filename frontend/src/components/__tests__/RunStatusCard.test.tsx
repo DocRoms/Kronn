@@ -328,6 +328,28 @@ describe('RunStatusCard', () => {
     expect(screen.queryByTestId('run-status-card-exec-diagnostics')).not.toBeInTheDocument();
   });
 
+  it('uses the newer parent status off screen without fetching or accepting a late stale read', async () => {
+    const renderCard = (run: SharedRun) => <RunStatusCard runId={run.id} model={sharedRunStatusCardModel(run)} />;
+    const first = sharedRun({ status: 'queued' });
+    const read = sharedRun({ status: 'running', updated_at: '2026-08-31T10:00:02Z' });
+    const latest = sharedRun({ status: 'success', updated_at: '2026-08-31T12:00:03+02:00' });
+    vi.mocked(runsApi.get).mockResolvedValue(read);
+    const { rerender } = render(renderCard(first));
+    const card = screen.getByTestId('run-status-card');
+    const observer = MockIntersectionObserver.instances[0];
+    act(() => { observer.setIntersecting(true); });
+    await waitFor(() => expect(card).toHaveAttribute('data-status', 'running'));
+    act(() => { observer.setIntersecting(false); });
+    rerender(renderCard({ ...first, updated_at: '2026-08-31T12:00:01+02:00' }));
+    expect(card).toHaveAttribute('data-status', 'running');
+    rerender(renderCard(latest));
+    expect(card).toHaveAttribute('data-status', 'success');
+    expect(runsApi.get).toHaveBeenCalledTimes(1);
+    await act(async () => { observer.setIntersecting(true); });
+    expect(runsApi.get).toHaveBeenCalledTimes(2);
+    expect(card).toHaveAttribute('data-status', 'success');
+  });
+
   it('rehydrates from server state via runId, with no freshness note once the run is over', async () => {
     vi.mocked(runsApi.get).mockResolvedValue(sharedRun({ id: 'run-2', kind: 'quick_exec', status: 'success', finished_at: '2026-08-31T10:00:05Z', duration_ms: 5000 }));
 

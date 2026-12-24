@@ -120,7 +120,11 @@ export function RunStatusCard({ model: initialModel, runId, workflowStepCount, c
   // (rare/legacy) fall back to always-visible.
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
   const [hydrated, setHydrated] = useState<RunStatusCardModel | null>(null);
-  const model = hydrated ?? initialModel;
+  // The parent can keep receiving updates while an off-screen card is suspended.
+  // Keep the direct read on a tie, including its connection freshness.
+  const parentIsNewer = initialModel?.updatedAt && hydrated?.updatedAt
+    && Date.parse(initialModel.updatedAt) > Date.parse(hydrated.updatedAt);
+  const model = hydrated && hydrated.id === runId && !parentIsNewer ? hydrated : initialModel;
   const [now, setNow] = useState(() => Date.now());
   const active = model ? isActive(model.status) : false;
 
