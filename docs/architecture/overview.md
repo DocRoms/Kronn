@@ -397,7 +397,11 @@ Unified automation system: `Trigger → Steps`. Kronn and OpenAI Symphony overla
   a run. A change is identified by the baseline it departs from and the state
   it reaches; each served project's admission is recorded in
   `workflow_watch_occurrences` in the transaction that inserts its run, and
-  the baseline advances only once every served project has its run. A change
+  the baseline advances only once every served project has its run. When a
+  validator identifies the change, that transaction also records the keys
+  for weaker signals available in the same response. A missing ETag during
+  deferral can then match the Last-Modified date or the body fingerprint,
+  while a new ETag still identifies a new change (KT-1142). A change
   detected again (restart before the acknowledgment, a project still refused)
   therefore runs once per project, never twice. The source is identified
   after its Quick API fills it, so a human edit of that Quick API starts a
