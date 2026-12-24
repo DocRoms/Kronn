@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Track and compare results · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/suivi.en.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/suivi.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/suivi.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/suivi.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/suivi.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/suivi.html">
+  <meta name="description" content="To compare two models, look at their responses, duration, and tokens consumed. To evaluate a prompt or a skill, keep the model and data identical.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Track and compare results · Kronn">
+  <meta property="og:description" content="To compare two models, look at their responses, duration, and tokens consumed. To evaluate a prompt or a skill, keep the model and data identical.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/suivi.en.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta property="og:image:alt" content="A pull request review workflow in Kronn with deterministic steps, an agent, human approval and a notification.">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Track and compare results · Kronn">
+  <meta name="twitter:description" content="To compare two models, look at their responses, duration, and tokens consumed. To evaluate a prompt or a skill, keep the model and data identical.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta name="twitter:image:alt" content="A pull request review workflow in Kronn with deterministic steps, an agent, human approval and a notification.">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/en.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="suivi">
+  <a class="skip" href="#contenu">Skip to content</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Observability</div>
+          <h1>Measure the impact of <em>each change</em></h1>
+          <p class="lead">To compare two models, look at their responses, duration, and tokens consumed. To evaluate a prompt or a skill, keep the model and data identical.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="comparaison" data-label="Compare models"></button>
+            <a href="#journal" class="text">View metrics <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="A translation evaluated across three models"></figure>
+      </div>
+    </section>
+    <section id="essai" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Shadow runs</div>
+        <h2>Isolate the effect of a skill change</h2>
+        <p>In the editor, open the Shadows section of the Agent step. Add a variant and select the new version of the custom skill under &quot;Compared versions&quot;.</p>
+        <p>To limit cost, test the variant once out of ten, for example. You can also set a token cap and a maximum duration.</p>
+        <a class="text" href="#variantes">Check test conditions <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="trial">
+        <div class="bar"><span><i data-icon="branch"></i> Filter review</span><small>Simulation</small></div>
+        <div id="versions" aria-live="polite"></div>
+        <div class="footline"><a href="#analyse">Evaluate across multiple runs <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="Restart the comparison"><i data-icon="refresh"></i></button></div>
+      </div>
+    </div></section>
+    <section id="analyse" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">History and versions</div>
+        <h2>Cross-check reviews against known defects</h2>
+        <p>A new review may catch more defects and also multiply false positives. To sort them out, ask an authorized agent to re-read the logs.</p>
+        <blockquote>&quot;Compare the last ten reviews. For each version, list confirmed defects, false positives, time, and tokens. Recommend a version and explain your choice.&quot;</blockquote>
+        <a class="text" href="#prompts">Apply the selected version to this step <i data-icon="arrow"></i></a>
+      </div>
+      <div class="note">
+        <h3>A multi-agent code review</h3>
+        <p>In another trial published by the Kronn project, agents reviewed 16 merge requests. The percentages show the share of the 99 known defects they caught.</p>
+        <div class="bars">
+          <div>One agent, one pass <b>84 %</b><span style="--value:84%"></span></div>
+          <div>The same agent, two passes <b>85 %</b><span style="--value:85%"></span></div>
+          <div>Two agents, combined verdicts <b>90 %</b><span style="--value:90%"></span></div>
+        </div>
+        <p>These figures apply to this sample. The number of false positives remains unknown.</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/guides/shadow-runs.md">View the trial on GitHub <i data-icon="external"></i></a>
+      </div>
+    </section>
+    <section id="journal" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Duration, cost, and tokens</div>
+        <h2>Compare time and tokens</h2>
+        <p>Three agents produced a playable Breakout game. The fourth stopped after three seconds. Select a row to see what each duration covers.</p>
+        <a class="text" href="#economies">Reduce tokens exchanged <i data-icon="arrow"></i></a>
+        <figure data-shot="comparaison"></figure>
+      </div>
+      <div class="window" id="compare">
+          <div class="bar"><span><i data-icon="chart"></i> Game creation</span><small>Real measurements</small></div>
+          <div class="records">
+            <button aria-pressed="true">Claude Code<span>9,684 tokens</span><span>1 min 02 s</span></button>
+            <button aria-pressed="false">Ollama<span>8,831 tokens</span><span>6 min 36 s</span></button>
+            <button aria-pressed="false">Codex<span>39,107 tokens</span><span>8 min 30 s</span></button>
+            <button aria-pressed="false">OpenCode<span>Failed</span><span>3 s</span></button>
+          </div>
+          <p class="legend">Tokens are the text units processed by the model. This count excludes cache reads and writes.</p>
+          <div id="reading" class="pad" aria-live="polite"></div>
+        </div>
+    </div></section>
+    <section id="logs" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Run log</div>
+        <h2>Find the version that actually ran</h2>
+        <p>The log preserves the workflow definition at launch. Even if you've changed steps since, you can reconstruct what happened.</p>
+        <p>For &quot;My Todo,&quot; open the run linked to the task click. Check the results of both steps, then the task status in the workspace.</p>
+        <a class="text" href="#historique">View step outputs <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="mesure"></figure>
+    </section>
+    <section class="tint" id="economies"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Token usage</div>
+        <h2>Give the agent only the context it needs</h2>
+        <p>To resume a task, the agent received either the full history or a summary with command results and the latest review feedback. Both approaches produced the four expected responses on every trial.</p>
+        <p>A step can also run without AI. For a Jira search, the direct API call took under 100 ms, compared to over a minute with an agent.</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/operations/deagent-apicall.md#L474-L477">Read the Jira case <i data-icon="external"></i></a>
+      </div>
+      <div class="window">
+        <div class="bar"><span><i data-icon="chart"></i> Context resumption</span></div>
+        <div class="switch" id="providers" role="group" aria-label="Agent tested"><button>Claude Code</button><button>Codex</button></div>
+        <div class="pad" id="bench-readout" aria-live="polite"></div>
+        <p class="legend">Medians of five trials per variant on a simulated 180 KB history. The volume includes cached tokens and does not reflect the billed amount.</p>
+        <a class="text pad" href="https://github.com/DocRoms/Kronn/blob/main/docs/research/token-economics-ab-2026-08-12.json">View measurements A and D <i data-icon="external"></i></a>
+      </div>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>

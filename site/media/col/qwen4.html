@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="fr">
+<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Les Feux du col · V4</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#0a0a12;font-family:'Segoe UI',system-ui,sans-serif;touch-action:none}
+#gameCanvas{display:block;width:100%;height:100%}
+#hud{position:fixed;top:0;left:0;width:100%;padding:12px 16px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:10;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.8)}
+#hud>div{background:rgba(0,0,0,.45);border-radius:8px;padding:8px 14px;backdrop-filter:blur(4px)}
+.hud-label{font-size:11px;opacity:.7;text-transform:uppercase;letter-spacing:.5px}
+.hud-value{font-size:22px;font-weight:700;margin-top:2px}
+#centerMsg{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;color:#fff;z-index:20;pointer-events:none}
+#centerMsg h1{font-size:clamp(28px,6vw,52px);font-weight:800;text-shadow:0 2px 12px rgba(0,0,0,.9);margin-bottom:8px}
+#centerMsg p{font-size:clamp(14px,3vw,20px);opacity:.85}
+#touchControls{position:fixed;bottom:20px;left:0;width:100%;display:flex;justify-content:space-between;padding:0 20px;z-index:15;pointer-events:none}
+.touchBtn{width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.15);border:2px solid rgba(255,255,255,.3);display:flex;align-items:center;justify-content:center;font-size:24px;color:#fff;pointer-events:auto;user-select:none;-webkit-user-select:none;backdrop-filter:blur(4px)}
+.touchBtn:active,.touchBtn.pressed{background:rgba(255,255,255,.35);border-color:rgba(255,255,255,.6)}
+#touchLeft,#touchRight{display:flex;gap:12px}
+#touchAccel,#touchBrake{display:flex;gap:12px}
+#resultScreen{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:30;flex-direction:column;color:#fff}
+#resultScreen h1{font-size:clamp(32px,7vw,56px);margin-bottom:12px}
+#resultScreen p{font-size:clamp(16px,3.5vw,22px);opacity:.8;margin-bottom:24px}
+#resultScreen button{padding:14px 36px;font-size:18px;font-weight:700;border:none;border-radius:10px;background:#e63946;color:#fff;cursor:pointer;pointer-events:auto}
+#resultScreen button:hover{background:#c1121f}
+#gateFeedback{position:fixed;top:35%;left:50%;transform:translateX(-50%);font-size:clamp(20px,4vw,32px);font-weight:800;z-index:25;pointer-events:none;opacity:0;transition:opacity .3s}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="hud">
+<div><div class="hud-label">Vitesse</div><div class="hud-value" id="hudSpeed">0 km/h</div></div>
+<div><div class="hud-label">Temps restant</div><div class="hud-value" id="hudTime">60.0 s</div></div>
+<div><div class="hud-label">Score</div><div class="hud-value" id="hudScore">0 / 5</div></div>
+<div><div class="hud-label">Prochaine porte</div><div class="hud-value" id="hudGate">—</div></div>
+</div>
+<div id="centerMsg"><h1>Les Feux du col</h1><p>Accélérez pour partir</p></div>
+<div id="gateFeedback"></div>
+<div id="touchControls">
+<div id="touchLeft"><div class="touchBtn" id="btnLeft">◀</div><div class="touchBtn" id="btnRight">▶</div></div>
+<div id="touchAccel"><div class="touchBtn" id="btnBrake">▼</div><div class="touchBtn" id="btnAccel">▲</div></div>
+</div>
+<div id="resultScreen">
+<h1 id="resultTitle"></h1>
+<p id="resultCause"></p>
+<button id="btnReplay">Rejouer</button>
+</div>
+<script>
+(function(){
+"use strict";
+
+// === CONSTANTS ===
+const TOTAL_DISTANCE = 1000;
+const TIME_LIMIT = 60;
+const MAX_SPEED = 31; // m/s
+const ACCEL = 8;
+const BRAKE_DECEL = 14;
+const FRICTION = 2;
+const SHOULDER_FRICTION = 6;
+const STEER_SPEED = 1.8;
+const GATE_POSITIONS = [150, 320, 500, 680, 860];
+const GATE_SIDES = [-0.5, 0.5, -0.5, 0.5, -0.5]; // left, right, left, right, left
+const GATE_TOLERANCE = 0.32;
+const ROAD_HALF_WIDTH = 1.0; // -1 to +1 in road coords
+
+// === STATE ===
+let canvas, ctx;
+let W, H;
+let gameState = 'waiting'; // waiting, running, finished
+let distance = 0;
+let speed = 0;
+let lateralPos = 0; // -1 to +1
+let timeRemaining = TIME_LIMIT;
+let score = 0;
+let gatesPassed = [];
+let lastTimestamp = 0;
+let keys = {};
+let touchState = {left:false, right:false, accel:false, brake:false};
+let feedbackTimer = 0;
+let feedbackText = '';
+let feedbackColor = '';
+
+// === INIT ===
+function init(){
+  canvas = document.getElementById('gameCanvas');
+  ctx = canvas.getContext('2d');
+  resize();
+  window.addEventListener('resize', resize);
+
+  // Keyboard
+  document.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if(e.key==='r'||e.key==='R') resetGame(); });
+  document.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+  // Touch
+  setupTouch('btnLeft','left');
+  setupTouch('btnRight','right');
+  setupTouch('btnAccel','accel');
+  setupTouch('btnBrake','brake');
+
+  document.getElementById('btnReplay').addEventListener('click', resetGame);
+
+  lastTimestamp = performance.now();
+  requestAnimationFrame(gameLoop);
+}
+
+function resize(){
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+
+function setupTouch(id, key){
+  const el = document.getElementById(id);
+  const start = e => { e.preventDefault(); touchState[key]=true; el.classList.add('pressed'); };
+  const end = e => { e.preventDefault(); touchState[key]=false; el.classList.remove('pressed'); };
+  el.addEventListener('touchstart', start, {passive:false});
+  el.addEventListener('touchend', end, {passive:false});
+  el.addEventListener('touchcancel', end, {passive:false});
+  el.addEventListener('mousedown', start);
+  el.addEventListener('mouseup', end);
+  el.addEventListener('mouseleave', end);
+}
+
+// === GAME LOGIC ===
+function resetGame(){
+  gameState = 'waiting';
+  distance = 0;
+  speed = 0;
+  lateralPos = 0;
+  timeRemaining = TIME_LIMIT;
+  score = 0;
+  gatesPassed = [];
+  feedbackTimer = 0;
+  document.getElementById('resultScreen').style.display = 'none';
+  document.getElementById('centerMsg').style.display = 'block';
+  document.getElementById('centerMsg').querySelector('p').textContent = 'Accélérez pour partir';
+}
+
+function getSteerInput(){
+  let s = 0;
+  if(keys['z']||keys['arrowleft']||keys['a']||touchState.left) s -= 1;
+  if(keys['q']||keys['arrowright']||keys['d']||touchState.right) s += 1;
+  return s;
+}
+
+function getAccelInput(){
+  return keys['w']||keys['arrowup']||touchState.accel;
+}
+
+function getBrakeInput(){
+  return keys['s']||keys['arrowdown']||touchState.brake;
+}
+
+function update(dt){
+  if(gameState === 'waiting'){
+    if(getAccelInput()){
+      gameState = 'running';
+      document.getElementById('centerMsg').style.display = 'none';
+    }
+    return;
+  }
+
+  if(gameState === 'finished') return;
+
+  // Time
+  timeRemaining -= dt;
+  if(timeRemaining <= 0){
+    timeRemaining = 0;
+    endGame('Temps écoulé');
+    return;
+  }
+
+  // Steering
+  const steer = getSteerInput();
+  lateralPos += steer * STEER_SPEED * dt;
+  lateralPos = Math.max(-ROAD_HALF_WIDTH, Math.min(ROAD_HALF_WIDTH, lateralPos));
+
+  // Acceleration / braking
+  const onShoulder = Math.abs(lateralPos) > 0.85;
+  const currentFriction = onShoulder ? SHOULDER_FRICTION : FRICTION;
+
+  if(getAccelInput()){
+    speed += ACCEL * dt;
+  } else if(getBrakeInput()){
+    speed -= BRAKE_DECEL * dt;
+  } else {
+    speed -= currentFriction * dt;
+  }
+
+  speed = Math.max(0, Math.min(MAX_SPEED, speed));
+
+  // Distance
+  distance += speed * dt;
+
+  // Check gates
+  for(let i = 0; i < GATE_POSITIONS.length; i++){
+    if(gatesPassed.includes(i)) continue;
+    if(distance >= GATE_POSITIONS[i]){
+      gatesPassed.push(i);
+      const gateLateral = GATE_SIDES[i];
+      const deviation = Math.abs(lateralPos - gateLateral);
+      if(deviation <= GATE_TOLERANCE){
+        score++;
+        showFeedback('✓ Porte ' + (i+1) + ' réussie !', '#4ade80');
+      } else {
+        showFeedback('✗ Porte ' + (i+1) + ' manquée', '#f87171');
+      }
+    }
+  }
+
+  // Win condition
+  if(distance >= TOTAL_DISTANCE){
+    endGame('Arrivée au col !');
+    return;
+  }
+
+  // Feedback timer
+  if(feedbackTimer > 0){
+    feedbackTimer -= dt;
+    if(feedbackTimer <= 0){
+      document.getElementById('gateFeedback').style.opacity = '0';
+    }
+  }
+}
+
+function showFeedback(text, color){
+  feedbackText = text;
+  feedbackColor = color;
+  feedbackTimer = 2.0;
+  const el = document.getElementById('gateFeedback');
+  el.textContent = text;
+  el.style.color = color;
+  el.style.opacity = '1';
+}
+
+function endGame(cause){
+  gameState = 'finished';
+  const el = document.getElementById('resultScreen');
+  const title = document.getElementById('resultTitle');
+  const causeEl = document.getElementById('resultCause');
+
+  if(score === 5 && distance >= TOTAL_DISTANCE){
+    title.textContent = '🏆 Victoire !';
+    title.style.color = '#4ade80';
+  } else {
+    title.textContent = 'Partie terminée';
+    title.style.color = '#f87171';
+  }
+
+  causeEl.textContent = cause + ' — Score : ' + score + '/5 — Distance : ' + Math.round(distance) + ' m';
+  el.style.display = 'flex';
+}
+
+// === RENDERING ===
+function projectPoint(d){
+  // d >= 0, returns {p, y, halfWidth}
+  const p = 8 / (8 + d);
+  const y = H * (0.4 + 0.6 * p);
+  const halfWidth = 0.45 * W * p;
+  return {p, y, halfWidth};
+}
+
+function drawSky(){
+  // Gradient sky - copper sunset
+  const grad = ctx.createLinearGradient(0, 0, 0, H * 0.4);
+  grad.addColorStop(0, '#1a1a2e');
+  grad.addColorStop(0.3, '#4a3f6b');
+  grad.addColorStop(0.6, '#c47a3a');
+  grad.addColorStop(0.85, '#e8945a');
+  grad.addColorStop(1, '#f4a460');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H * 0.4);
+
+  // Sun
+  const sunX = W * 0.5;
+  const sunY = H * 0.28;
+  const sunGrad = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, H * 0.15);
+  sunGrad.addColorStop(0, 'rgba(255,200,100,0.9)');
+  sunGrad.addColorStop(0.3, 'rgba(255,150,50,0.4)');
+  sunGrad.addColorStop(1, 'rgba(255,100,0,0)');
+  ctx.fillStyle = sunGrad;
+  ctx.fillRect(0, 0, W, H * 0.4);
+}
+
+function drawMountains(){
+  // Mountain silhouettes
+  ctx.fillStyle = '#2d2d44';
+  ctx.beginPath();
+  ctx.moveTo(0, H * 0.4);
+  ctx.lineTo(W * 0.1, H * 0.25);
+  ctx.lineTo(W * 0.2, H * 0.32);
+  ctx.lineTo(W * 0.35, H * 0.18);
+  ctx.lineTo(W * 0.5, H * 0.28);
+  ctx.lineTo(W * 0.65, H * 0.15);
+  ctx.lineTo(W * 0.8, H * 0.25);
+  ctx.lineTo(W * 0.9, H * 0.2);
+  ctx.lineTo(W, H * 0.3);
+  ctx.lineTo(W, H * 0.4);
+  ctx.closePath();
+  ctx.fill();
+
+  // Closer mountains
+  ctx.fillStyle = '#1e1e30';
+  ctx.beginPath();
+  ctx.moveTo(0, H * 0.4);
+  ctx.lineTo(W * 0.15, H * 0.3);
+  ctx.lineTo(W * 0.3, H * 0.35);
+  ctx.lineTo(W * 0.45, H * 0.25);
+  ctx.lineTo(W * 0.6, H * 0.33);
+  ctx.lineTo(W * 0.75, H * 0.22);
+  ctx.lineTo(W * 0.9, H * 0.3);
+  ctx.lineTo(W, H * 0.35);
+  ctx.lineTo(W, H * 0.4);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawTrees(){
+  // Pine trees in blue mist
+  const treeBaseY = H * 0.4;
+  ctx.fillStyle = 'rgba(30,50,60,0.6)';
+  for(let i = 0; i < 20; i++){
+    const x = (i / 20) * W + Math.sin(i * 3.7) * 30;
+    const h = 20 + Math.sin(i * 2.3) * 10;
+    ctx.beginPath();
+    ctx.moveTo(x, treeBaseY);
+    ctx.lineTo(x - 8, treeBaseY);
+    ctx.lineTo(x, treeBaseY - h);
+    ctx.lineTo(x + 8, treeBaseY);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawRoad(){
+  const segments = 80;
+  const maxD = 120;
+
+  for(let i = segments; i >= 0; i--){
+    const d = (i / segments) * maxD;
+    const proj = projectPoint(d);
+    const nextD = ((i-1) / segments) * maxD;
+    const nextProj = projectPoint(nextD);
+
+    if(i === segments) continue;
+
+    // Road surface with wet asphalt effect
+    const roadLeft = W/2 - proj.halfWidth;
+    const roadRight = W/2 + proj.halfWidth;
+    const nextRoadLeft = W/2 - nextProj.halfWidth;
+    const nextRoadRight = W/2 + nextProj.halfWidth;
+
+    // Asphalt color varies with distance (wet reflection)
+    const darkness = 0.15 + 0.1 * (1 - proj.p);
+    const r = Math.floor(40 * darkness);
+    const g = Math.floor(42 * darkness);
+    const b = Math.floor(48 * darkness);
+
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.beginPath();
+    ctx.moveTo(roadLeft, proj.y);
+    ctx.lineTo(roadRight, proj.y);
+    ctx.lineTo(nextRoadRight, nextProj.y);
+    ctx.lineTo(nextRoadLeft, nextProj.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Wet reflection highlight
+    if(i % 4 === 0){
+      const reflAlpha = 0.03 * proj.p;
+      ctx.fillStyle = `rgba(180,200,220,${reflAlpha})`;
+      ctx.beginPath();
+      ctx.moveTo(roadLeft, proj.y);
+      ctx.lineTo(roadRight, proj.y);
+      ctx.lineTo(nextRoadRight, nextProj.y);
+      ctx.lineTo(nextRoadLeft, nextProj.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Center line (dashed)
+    if(i % 6 < 3){
+      const lineW = 2 * proj.p;
+      ctx.fillStyle = `rgba(255,255,255,${0.4 * proj.p})`;
+      ctx.fillRect(W/2 - lineW/2, nextProj.y, lineW, proj.y - nextProj.y);
+    }
+
+    // Edge lines
+    const edgeW = 3 * proj.p;
+    ctx.fillStyle = `rgba(255,255,255,${0.5 * proj.p})`;
+    ctx.fillRect(roadLeft, nextProj.y, edgeW, proj.y - nextProj.y);
+    ctx.fillRect(roadRight - edgeW, nextProj.y, edgeW, proj.y - nextProj.y);
+  }
+}
+
+function drawGates(){
+  for(let i = 0; i < GATE_POSITIONS.length; i++){
+    const gateD = GATE_POSITIONS[i] - distance;
+    if(gateD < 0 || gateD > 100) continue;
+
+    const proj = projectPoint(gateD);
+    const gateX = W/2 + GATE_SIDES[i] * proj.halfWidth;
+    const gateWidth = 0.3 * proj.halfWidth;
+    const gateHeight = 40 * proj.p;
+
+    // Gate posts
+    ctx.fillStyle = gatesPassed.includes(i) ?
+      (Math.abs(lateralPos - GATE_SIDES[i]) <= GATE_TOLERANCE ? '#4ade80' : '#f87171') :
+      `rgba(100,200,255,${0.7 * proj.p})`;
+
+    // Left post
+    ctx.fillRect(gateX - gateWidth/2, proj.y - gateHeight, 4 * proj.p, gateHeight);
+    // Right post
+    ctx.fillRect(gateX + gateWidth/2 - 4 * proj.p, proj.y - gateHeight, 4 * proj.p, gateHeight);
+    // Top bar
+    ctx.fillRect(gateX - gateWidth/2, proj.y - gateHeight, gateWidth, 3 * proj.p);
+
+    // Glow effect
+    if(!gatesPassed.includes(i)){
+      const glowGrad = ctx.createRadialGradient(gateX, proj.y - gateHeight/2, 0, gateX, proj.y - gateHeight/2, gateWidth);
+      glowGrad.addColorStop(0, `rgba(100,200,255,${0.3 * proj.p})`);
+      glowGrad.addColorStop(1, 'rgba(100,200,255,0)');
+      ctx.fillStyle = glowGrad;
+      ctx.fillRect(gateX - gateWidth, proj.y - gateHeight, gateWidth * 2, gateHeight);
+    }
+  }
+}
+
+function drawCar(){
+  const carW = W * 0.12;
+  const carH = carW * 0.5;
+  const carX = W/2 + lateralPos * W * 0.3;
+  const carY = H * 0.85;
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath();
+  ctx.ellipse(carX, carY + carH * 0.1, carW * 0.5, carH * 0.15, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Car body (vermillion red coupe)
+  const bodyGrad = ctx.createLinearGradient(carX - carW/2, carY - carH, carX + carW/2, carY);
+  bodyGrad.addColorStop(0, '#8b1a1a');
+  bodyGrad.addColorStop(0.3, '#dc2626');
+  bodyGrad.addColorStop(0.7, '#ef4444');
+  bodyGrad.addColorStop(1, '#991b1b');
+  ctx.fillStyle = bodyGrad;
+
+  // Main body
+  ctx.beginPath();
+  ctx.moveTo(carX - carW * 0.45, carY);
+  ctx.lineTo(carX - carW * 0.4, carY - carH * 0.6);
+  ctx.lineTo(carX - carW * 0.2, carY - carH);
+  ctx.lineTo(carX + carW * 0.2, carY - carH);
+  ctx.lineTo(carX + carW * 0.4, carY - carH * 0.6);
+  ctx.lineTo(carX + carW * 0.45, carY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Windshield (tinted)
+  ctx.fillStyle = 'rgba(20,20,40,0.8)';
+  ctx.beginPath();
+  ctx.moveTo(carX - carW * 0.18, carY - carH * 0.95);
+  ctx.lineTo(carX - carW * 0.12, carY - carH * 0.5);
+  ctx.lineTo(carX + carW * 0.12, carY - carH * 0.5);
+  ctx.lineTo(carX + carW * 0.18, carY - carH * 0.95);
+  ctx.closePath();
+  ctx.fill();
+
+  // Rear window
+  ctx.fillStyle = 'rgba(20,20,40,0.7)';
+  ctx.beginPath();
+  ctx.moveTo(carX - carW * 0.15, carY - carH * 0.45);
+  ctx.lineTo(carX - carW * 0.1, carY - carH * 0.15);
+  ctx.lineTo(carX + carW * 0.1, carY - carH * 0.15);
+  ctx.lineTo(carX + carW * 0.15, carY - carH * 0.45);
+  ctx.closePath();
+  ctx.fill();
+
+  // Wheels
+  ctx.fillStyle = '#1a1a1a';
+  ctx.beginPath();
+  ctx.ellipse(carX - carW * 0.35, carY - carH * 0.05, carW * 0.08, carH * 0.12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(carX + carW * 0.35, carY - carH * 0.05, carW * 0.08, carH * 0.12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tail lights (glowing red)
+  const tailGlow = ctx.createRadialGradient(carX - carW * 0.35, carY - carH * 0.3, 0, carX - carW * 0.35, carY - carH * 0.3, carW * 0.1);
+  tailGlow.addColorStop(0, 'rgba(255,50,50,0.9)');
+  tailGlow.addColorStop(1, 'rgba(255,0,0,0)');
+  ctx.fillStyle = tailGlow;
+  ctx.fillRect(carX - carW * 0.45, carY - carH * 0.4, carW * 0.2, carH * 0.2);
+
+  const tailGlow2 = ctx.createRadialGradient(carX + carW * 0.35, carY - carH * 0.3, 0, carX + carW * 0.35, carY - carH * 0.3, carW * 0.1);
+  tailGlow2.addColorStop(0, 'rgba(255,50,50,0.9)');
+  tailGlow2.addColorStop(1, 'rgba(255,0,0,0)');
+  ctx.fillStyle = tailGlow2;
+  ctx.fillRect(carX + carW * 0.25, carY - carH * 0.4, carW * 0.2, carH * 0.2);
+
+  // License plate COL-07
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(carX - carW * 0.12, carY - carH * 0.12, carW * 0.24, carH * 0.1);
+  ctx.fillStyle = '#000';
+  ctx.font = `${carH * 0.08}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.fillText('COL-07', carX, carY - carH * 0.04);
+
+  // Bumper
+  ctx.fillStyle = '#333';
+  ctx.fillRect(carX - carW * 0.42, carY - carH * 0.02, carW * 0.84, carH * 0.06);
+}
+
+function drawHUD(){
+  document.getElementById('hudSpeed').textContent = Math.round(speed * 3.6) + ' km/h';
+  document.getElementById('hudTime').textContent = timeRemaining.toFixed(1) + ' s';
+  document.getElementById('hudScore').textContent = score + ' / 5';
+
+  // Next gate info
+  let nextGate = -1;
+  for(let i = 0; i < GATE_POSITIONS.length; i++){
+    if(!gatesPassed.includes(i)){
+      nextGate = i;
+      break;
+    }
+  }
+
+  const gateEl = document.getElementById('hudGate');
+  if(nextGate >= 0){
+    const gateDist = GATE_POSITIONS[nextGate] - distance;
+    const side = GATE_SIDES[nextGate] < 0 ? 'Gauche' : 'Droite';
+    gateEl.textContent = side + ' · ' + Math.max(0, Math.round(gateDist)) + ' m';
+  } else {
+    gateEl.textContent = '—';
+  }
+}
+
+function render(){
+  ctx.clearRect(0, 0, W, H);
+
+  drawSky();
+  drawMountains();
+  drawTrees();
+  drawRoad();
+  drawGates();
+  drawCar();
+  drawHUD();
+}
+
+// === GAME LOOP ===
+function gameLoop(timestamp){
+  const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05); // Cap at 50ms
+  lastTimestamp = timestamp;
+
+  update(dt);
+  render();
+
+  requestAnimationFrame(gameLoop);
+}
+
+// === START ===
+if(document.readyState === 'loading'){
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
+
+})();
+</script>
+</body>
+</html>

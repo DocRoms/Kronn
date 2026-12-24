@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>创建和运行工作流 · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/automatiser.zh.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/automatiser.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/automatiser.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/automatiser.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/automatiser.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/automatiser.html">
+  <meta name="description" content="在编辑器中组装步骤，或让智能体生成草稿。定义触发工作流的条件、要遵循的分支以及终止条件。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="创建和运行工作流 · Kronn">
+  <meta property="og:description" content="在编辑器中组装步骤，或让智能体生成草稿。定义触发工作流的条件、要遵循的分支以及终止条件。">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/automatiser.zh.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta property="og:image:alt" content="Kronn 中的合并请求审查工作流，包含确定性步骤、智能体、人工审批和通知。">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="创建和运行工作流 · Kronn">
+  <meta name="twitter:description" content="在编辑器中组装步骤，或让智能体生成草稿。定义触发工作流的条件、要遵循的分支以及终止条件。">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta name="twitter:image:alt" content="Kronn 中的合并请求审查工作流，包含确定性步骤、智能体、人工审批和通知。">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/zh.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="automatiser">
+  <a class="skip" href="#contenu">转到主要内容</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">工作流</div>
+          <h1>按你的规则 <em>自动执行任务</em></h1>
+          <p class="lead">在编辑器中组装步骤，或让智能体生成草稿。定义触发工作流的条件、要遵循的分支以及终止条件。</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="veille" data-label="创建监控机器人"></button>
+            <a href="#correction" class="text">测试循环 <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="创建并触发监控"></figure>
+      </div>
+    </section>
+    <section id="revue" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">自动决策</div>
+        <h2>根据修改的文件调整审查</h2>
+        <p>在此审查中，11 个步骤中有 9 个无需 AI。在第 5 步，本地模型检查修改文件列表。</p>
+        <p>如果仅文档发生变更，工作流跳转至标签步骤。如果代码发生变更，智能体在第 6 步进行审查。您确认其意见后再发布到 GitHub。</p>
+        <a class="text" href="#decider">定义流转条件 <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="parcours"></figure>
+    </div></section>
+    <section id="tableau" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">通过智能体创建</div>
+        <h2>明确您的机器人何时发布</h2>
+        <p>给智能体一条同时涵盖故障处理的指令。</p>
+        <blockquote>「每天早上 9 点，显示 Jira 中阻塞的工单以及昨晚失败的测试。如果测试服务器无响应，仍然显示工单。」</blockquote>
+        <p>逐一模拟每个数据源不可用，测试草稿。启用后，该机器人无需调用模型即可生成报告。</p>
+      </div>
+      <div class="window" id="draft"><div class="bar"><span><i data-icon="report"></i> 9 点报告</span><small>模拟</small></div>
+        <div id="schedule" aria-live="polite"></div>
+        <div class="footline"><a href="connexions.zh.html#sources">配置两个数据源 <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="返回草稿"><i data-icon="refresh"></i></button></div>
+      </div>
+    </section>
+    <section id="correction" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">修正循环</div>
+        <h2>区分故障与代码缺陷</h2>
+        <p>503 错误会触发重新读取工单。如果测试在开放工单列表中发现已关闭的工单，则由模型检查日志以确定原因。</p>
+        <p>如果问题出在代码，Claude 修正过滤器，然后工作流重新运行测试。经过两次修正后或诊断不确定时，由你决定后续操作。</p>
+        <a href="reprise.zh.html" class="text">准备错误恢复 <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="loop"><div class="bar"><span><i data-icon="branch"></i> 测试过滤器</span><small>模拟</small></div>
+        <div id="choices" aria-live="polite"></div>
+        <div class="footline"><span id="counter"></span><button class="icon" data-reset aria-label="重新运行测试"><i data-icon="refresh"></i></button></div>
+      </div>
+    </div></section>
+    <section id="tableaux-de-bord" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">自定义界面</div>
+        <h2>连接仪表板上的按钮</h2>
+        <p>在「我的待办」中勾选任务并确认。此 Artifact 按钮会启动更新其状态的工作流。</p>
+        <p>获授权的智能体还可以创建关联 GitHub 的看板。在模拟中，点击按钮可将工单分配给你并启动 Codex 处理其描述。</p>
+        <button data-watch="tableau"></button>
+        <a class="text" href="#transfert">导出看板及其工作流 <i data-icon="arrow"></i></a>
+      </div>
+      <div>
+        <figure data-shot="tableau"></figure>
+        <details class="try"><summary>模拟分配 GitHub 工单</summary>
+          <div class="window" id="board">
+            <div class="bar"><span><i data-icon="git"></i> 贡献看板</span><small>模拟</small></div>
+            <div id="ticket" aria-live="polite"></div>
+            <div class="footline"><a href="#transfert">查看团队收到的内容 <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="重置看板"><i data-icon="refresh"></i></button></div>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer></footer>
+</body>
+</html>

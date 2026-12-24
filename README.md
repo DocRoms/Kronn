@@ -1,7 +1,7 @@
 <p align="center"><img src="site/screenshots/workflows.png" alt="Kronn Automation page showing a multi-step pull-request review workflow with deterministic, agent, gate, and notification steps." /></p>
 
 <p align="center">
-  <a href="https://docroms.github.io/Kronn/"><img src="https://img.shields.io/badge/%F0%9F%8C%90%20Website-8b5cf6?style=flat" alt="Website" /></a>
+  <a href="https://docroms.github.io/Kronn/en.html"><img src="https://img.shields.io/badge/%F0%9F%8C%90%20Website-8b5cf6?style=flat" alt="Website" /></a>
   &nbsp;
   <a href="README.fr.md"><img src="https://img.shields.io/badge/Lire%20en%20fran%C3%A7ais-lightgrey?style=flat" alt="Lire en français" /></a>
 </p>
@@ -239,7 +239,7 @@ Full text in [LICENSE](LICENSE). If your legal team wants more nuance, dual-lice
 
 ### Links
 
-- [Website](https://docroms.github.io/Kronn/): the Kronn pitch site (FR / EN / ES)
+- Explore Kronn in [English](https://docroms.github.io/Kronn/en.html), [French](https://docroms.github.io/Kronn/), [Spanish](https://docroms.github.io/Kronn/es.html) or [Simplified Chinese](https://docroms.github.io/Kronn/zh.html).
 - [docs/install.md](docs/install.md): install per OS, Docker, WSL2, Tauri desktop
 - [docs/install-by-agent.md](docs/install-by-agent.md): the install an AI agent can run end to end, and how to check that agents have Kronn's tools
 - [The Kronn way](docs/guides/the-kronn-way.md): decomposition, batches, compare-agents, local models

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Resume after an error · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/reprise.en.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/reprise.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/reprise.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/reprise.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/reprise.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/reprise.html">
+  <meta name="description" content="An exhausted quota can trigger a failover. A failed test requires diagnosis. The Kronn log tells the two apart.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Resume after an error · Kronn">
+  <meta property="og:description" content="An exhausted quota can trigger a failover. A failed test requires diagnosis. The Kronn log tells the two apart.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/reprise.en.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta property="og:image:alt" content="A pull request review workflow in Kronn with deterministic steps, an agent, human approval and a notification.">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Resume after an error · Kronn">
+  <meta name="twitter:description" content="An exhausted quota can trigger a failover. A failed test requires diagnosis. The Kronn log tells the two apart.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta name="twitter:image:alt" content="A pull request review workflow in Kronn with deterministic steps, an agent, human approval and a notification.">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/en.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="reprise">
+  <a class="skip" href="#contenu">Skip to content</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Recovery</div>
+          <h1>Pick up where you left off <em>after a failure</em></h1>
+          <p class="lead">An exhausted quota can trigger a failover. A failed test requires diagnosis. The Kronn log tells the two apart.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="agent" data-label="Switch model"></button>
+            <a href="#relais" class="text">Plan fallbacks <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="Three settings to handle interruptions"></figure>
+      </div>
+    </section>
+    <section id="relais" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Fallback agents</div>
+        <h2>Configure the fallback chain by mode</h2>
+        <p>For Haiku, open the Claude Code card in Eco mode and choose Kimi via OpenCode as the fallback. On the OpenCode card, choose Qwen 4 via Ollama for this same mode.</p>
+        <p>When the relay happens, the step keeps its prompt and its budget. The log shows who responded. Check that the replacement has access to the required tools.</p>
+        <a class="text" href="https://github.com/DocRoms/Kronn/blob/main/docs/operations/agent-fallback-chain.md">Configure fallbacks <i data-icon="external"></i></a>
+      </div>
+      <figure data-shot="relais"></figure>
+    </div></section>
+    <section id="diagnostic" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Run log</div>
+        <h2>Avoid creating the same ticket twice</h2>
+        <p>An interruption can occur after the ticket is created but before GitHub responds. Check the repository before rerunning this step.</p>
+        <p>When &quot;Resume from the failed step&quot; is available, Kronn keeps the steps already completed and the settings from the initial run.</p>
+        <a class="text" href="automatiser.en.html#correction">Simulate a read retry <i data-icon="arrow"></i></a>
+      </div>
+      <div class="window" id="replay">
+        <div class="bar"><span><i data-icon="git"></i> Creation on GitHub</span><small>Simulation</small></div>
+        <div id="receipt" aria-live="polite"></div>
+        <div class="footline"><span>Manual verification</span><button class="icon" data-reset aria-label="Restart verification"><i data-icon="refresh"></i></button></div>
+      </div>
+    </section>
+    <section id="signal" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Before the run</div>
+        <h2>Fix rules with no effect</h2>
+        <p>Here, the rule waits for a signal that the control command never produces. The workflow can start, but this condition will never be met.</p>
+        <p>For an Exec step, give the command a distinct exit code for each case. Then use the exit_code field in the branching rule.</p>
+        <a class="text" href="automatiser.en.html#revue">Explore the review branches <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="diagnostic"></figure>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>

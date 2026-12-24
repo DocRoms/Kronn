@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Kronn · 你的多智能体软件工厂</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/zh.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/">
+  <meta name="description" content="用 Kronn 协调多个 AI 智能体。你可以自己搭建工作流，也可以让智能体帮忙。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Kronn · 你的多智能体软件工厂">
+  <meta property="og:description" content="用 Kronn 协调多个 AI 智能体。你可以自己搭建工作流，也可以让智能体帮忙。">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/zh.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta property="og:image:alt" content="Kronn 中的合并请求审查工作流，包含确定性步骤、智能体、人工审批和通知。">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Kronn · 你的多智能体软件工厂">
+  <meta name="twitter:description" content="用 Kronn 协调多个 AI 智能体。你可以自己搭建工作流，也可以让智能体帮忙。">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta name="twitter:image:alt" content="Kronn 中的合并请求审查工作流，包含确定性步骤、智能体、人工审批和通知。">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/zh.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <script defer src="accueil.js"></script>
+</head>
+<body data-page="index">
+  <a class="skip" href="#contenu">转到主要内容</a>
+  <header></header>
+  <main id="contenu">
+    <section class="wrap opening">
+      <div class="pitch">
+        <div class="eyebrow overline"><i data-icon="git"></i> 开源且可自托管</div>
+        <h1>你的软件工厂<br><em>就在你的电脑上</em></h1>
+        <p class="lead">用 Kronn 协调多个 AI 智能体。你可以自己搭建工作流，也可以让智能体帮忙。</p>
+        <div class="workflow-default">
+          <strong><i data-icon="branch"></i> 确定性自动化</strong>
+          <p>Kronn 按照你设定的规则运行。何时调用 AI，由你决定。 <button type="button" data-gallery="decider" data-start="0" aria-haspopup="dialog">查看示例 <i data-icon="expand"></i></button></p>
+        </div>
+      </div>
+      <section class="specimen" aria-roledescription="轮播" aria-label="Kronn 实际运行">
+        <svg width="0" height="0" aria-hidden="true" class="wiring">
+          <defs>
+            <path id="fork" d="M270 0V47M270 48C217 48 124 41 96 114M270 48V114M270 48C323 48 416 41 444 114"/>
+            <path id="wire" d="M270 0V114"/>
+          </defs>
+        </svg>
+        <button type="button" class="rotation" aria-label="暂停轮播">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path class="pause-icon" d="M3 2h3.5v12H3zm6.5 0H13v12H9.5z"/>
+            <path class="play-icon" d="M4 1.5v13L14 8z"/>
+          </svg>
+        </button>
+        <div class="scene-nav" role="group" aria-label="选择示例">
+          <span class="time-track" aria-hidden="true"><span></span></span>
+          <button aria-label="上一个示例" data-move="-1"><i data-icon="arrow"></i></button>
+          <button aria-controls="scene-jeux" aria-pressed="true">智能体</button>
+          <button aria-controls="scene-workflow" aria-pressed="false">工作流</button>
+          <button aria-controls="scene-relais" aria-pressed="false">备用智能体</button>
+          <button aria-controls="scene-prompt" aria-pressed="false">提示词</button>
+          <button aria-controls="scene-local" aria-pressed="false">本地</button>
+          <button aria-label="下一个示例" data-move="1"><i data-icon="arrow"></i></button>
+        </div>
+        <figure id="scene-jeux" class="scene" aria-labelledby="title-jeux">
+          <div class="exhibit">
+            <h2 id="title-jeux">一条提示词，多个智能体并行执行</h2>
+            <div class="request"><i data-icon="terminal"></i>制作一款写实的阿尔卑斯山赛车游戏。</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" fill="none">
+                <use href="#fork"/>
+                <use href="#fork" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <button type="button" class="results-preview" data-gallery="col" aria-haspopup="dialog" aria-description="放大三个游戏画面">
+              <span class="result claude"><b>Claude Code</b><span><img src="media/col/opus4-course.webp" alt="Opus 完成的竞速" width="710" height="920"></span><small>Opus 5.6</small></span>
+              <span class="result codex"><b>Codex</b><span><img src="media/col/astra4-course.webp" alt="Astra 绘制的路线" width="710" height="920"></span><small>Astra 6.3</small></span>
+              <span class="result qwen"><b>Ollama</b><span><img src="media/col/qwen4-course.webp" alt="Qwen 4 在本地创建的竞速" width="710" height="920"></span><small>Qwen 4</small></span>
+              <i data-icon="expand"></i>
+            </button>
+          </div>
+          <figcaption>
+            <strong class="benefit"><span>找到适合你任务的模型。</span></strong>
+            <p>试玩三个版本。Opus 和 Astra 用 ComfyUI 生成纹理，Qwen 4 在本地用代码绘制场景。</p>
+            <div class="evidence">
+              <a class="play-link" href="media/col/zh.html">试玩<span>三个版本</span></a>
+              <button type="button" class="rule-link" data-gallery="col" aria-haspopup="dialog">查看截图</button>
+            </div>
+          </figcaption>
+        </figure>
+        <figure id="scene-workflow" class="scene" aria-labelledby="title-workflow" inert>
+          <div class="exhibit">
+            <h2 id="title-workflow">让智能体为你创建工作流</h2>
+            <div class="request"><i data-icon="terminal"></i>自动化我的代码审查。</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" preserveAspectRatio="none" fill="none">
+                <path id="to-flow" d="M270 0V47C270 96 111 43 111 114"/>
+                <use href="#to-flow" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <div class="workflow-demo" data-path="code">
+              <div class="route-choice" role="group" aria-label="模拟变更">
+                <button type="button" data-path="code" aria-pressed="true">代码变更</button>
+                <button type="button" data-path="docs" aria-pressed="false">仅文档</button>
+              </div>
+              <button type="button" class="scene-preview pipeline" data-gallery="decider" aria-haspopup="dialog" aria-describedby="workflow-summary">
+                <svg class="connections" viewBox="0 0 540 314" fill="none" aria-hidden="true">
+                  <path id="route" d="M111 40H435V200" pathLength="100"/>
+                  <use href="#route" class="progress"/>
+                  <path class="tips" d="M192 35l5 5-5 5M354 35l5 5-5 5M430 151l5 5 5-5"/>
+                  <g class="code-route">
+                    <path id="review-run" d="M435 200H111" pathLength="100"/>
+                    <use href="#review-run" class="progress"/>
+                    <path class="tips" d="M353 195l-5 5 5 5M191 195l-5 5 5 5"/>
+                    <g class="retry">
+                      <path id="back-to-files" d="M48 200H32Q13 200 13 181V59Q13 40 32 40H40" pathLength="100"/>
+                      <use href="#back-to-files" class="pulse"/>
+                      <path d="M33 33l8 7-8 7"/>
+                    </g>
+                  </g>
+                  <g class="docs-route">
+                    <path id="skip-review" d="M435 200H130" pathLength="100"/>
+                    <use href="#skip-review" class="progress"/>
+                    <path d="M277 194l-6 6 6 6"/>
+                  </g>
+                </svg>
+                <span class="nodes">
+                  <span><small><i data-icon="plug"></i>GitHub API</small><b>读取变更</b></span>
+                  <span><small><i data-icon="terminal"></i>Bash 脚本</small><b>统计行数</b></span>
+                  <span><small><i data-icon="branch"></i>本地 AI</small><b>分类文件</b></span>
+                </span>
+                <span class="code-route">
+                  <span class="retry-label"><b>配额用尽</b>最多重试 3 次</span>
+                  <span class="nodes outcomes">
+                    <span><small><i data-icon="code"></i>AI 智能体</small><b>审查代码</b></span>
+                    <span><small><i data-icon="person"></i>你</small><b>确认意见</b></span>
+                    <span><small><i data-icon="git"></i>GitHub API</small><b>发布意见</b></span>
+                  </span>
+                </span>
+                <span class="docs-route">
+                  <span class="skip-label"><i data-icon="check"></i>跳过审查</span>
+                  <span class="nodes outcomes">
+                    <span><small><i data-icon="git"></i>GitHub API</small><b>添加标签</b></span>
+                    <span><small><i data-icon="chat"></i>Webhook</small><b>通知团队</b></span>
+                  </span>
+                </span>
+                <span class="workflow-count"><img src="media/etapes.png" width="966" height="932" alt="在 Kronn 中打开 11 个步骤，其中 2 个使用 AI，9 个为确定性步骤。"></span>
+                <i data-icon="expand"></i>
+              </button>
+            </div>
+          </div>
+          <figcaption>
+            <strong class="benefit">
+              <span data-path="code">11 步中有 9 步无需 AI</span>
+              <span data-path="docs" aria-hidden="true">仅文件分类使用 AI。</span>
+            </strong>
+            <p id="workflow-summary" aria-live="polite" aria-atomic="true">
+              <span data-path="code">意见发布到 GitHub 的 Pull Request。如果配额阻止发送，Kronn 会对最新代码版本重新审查。</span>
+              <span data-path="docs" aria-hidden="true">Kronn 跳过审查，在 GitHub 上添加标签并通知团队。</span>
+            </p>
+            <div class="evidence">
+              <button type="button" data-gallery="decider" aria-haspopup="dialog"><i data-icon="branch"></i> 查看全部 11 步</button>
+              <button type="button" class="rule-link" data-gallery="decider" data-start="3" aria-haspopup="dialog">查看循环</button>
+            </div>
+          </figcaption>
+        </figure>
+        <figure id="scene-relais" class="scene" aria-labelledby="title-relais" inert>
+          <div class="exhibit">
+            <h2 id="title-relais">设置多个备用智能体</h2>
+            <div class="request"><i data-icon="terminal"></i>总结此版本的变更。</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" fill="none">
+                <use href="#wire"/><use href="#wire" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <button type="button" class="scene-preview relay" data-gallery="quota" data-start="1" aria-haspopup="dialog" aria-description="展开 Kronn 中配置的两个备用方案">
+              <span class="handover">
+                <span><b>Haiku</b><span>配额用尽</span></span>
+                <i data-icon="arrow"></i>
+                <span><b>Kimi</b><span>不可用</span></span>
+                <i data-icon="arrow"></i>
+                <span><b>Qwen 4</b><span>Ollama · 本地</span></span>
+              </span>
+              <span class="relay-detail"><img src="media/relais.png" alt="在 Eco 模式下，Kronn 先通过 OpenCode 尝试 Kimi，再通过 Ollama 尝试 Qwen 4。" width="416" height="143"></span>
+              <i data-icon="expand"></i>
+            </button>
+          </div>
+          <figcaption>
+            <strong class="benefit"><span>即使某个智能体配额用尽，您的工作流仍会继续运行。</span></strong>
+            <p>如果 Haiku 配额用尽，Kronn 切换到 Kimi。如果 Kimi 不可用，Qwen 4 通过 Ollama 在本地接管。</p>
+            <div class="evidence">
+              <button type="button" data-gallery="quota" data-start="1" aria-haspopup="dialog"><i data-icon="expand"></i> 查看备用方案</button>
+              <a href="reprise.zh.html#relais">配置备用切换</a>
+            </div>
+          </figcaption>
+        </figure>
+        <figure id="scene-prompt" class="scene" aria-labelledby="title-prompt" inert>
+          <div class="exhibit">
+            <h2 id="title-prompt">一个 Quick Prompt，十个模型</h2>
+            <div class="request"><i data-icon="terminal"></i>将这段文字翻译成英文。</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" fill="none">
+                <g id="spread"><path d="M270 48 Q58 42 58 114"/><path d="M270 48 Q105 42 105 114"/><path d="M270 48 Q152 42 152 114"/><path d="M270 48 Q199 42 199 114"/><path d="M270 48 Q246 42 246 114"/><path d="M270 48 Q293 42 293 114"/><path d="M270 48 Q340 42 340 114"/><path d="M270 48 Q387 42 387 114"/><path d="M270 48 Q434 42 434 114"/><path d="M270 48 Q481 42 481 114"/><path d="M270 0V47"/></g>
+                <use href="#spread" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <button type="button" class="scene-preview panel-ten" data-gallery="prompts" data-start="3" aria-haspopup="dialog" aria-label="展开十个演示模型的选择">
+              <span class="targets" aria-hidden="true"><b style="--n:0">1</b><b style="--n:1">2</b><b style="--n:2">3</b><b style="--n:3">4</b><b style="--n:4">5</b><b style="--n:5">6</b><b style="--n:6">7</b><b style="--n:7">8</b><b style="--n:8">9</b><b style="--n:9">10</b></span>
+              <span class="scorecard">
+                <span><img src="media/tenZoom.png" alt="对于英文翻译，「对比」按钮显示已选中十个模型。" width="490" height="1000"></span>
+              </span>
+              <i data-icon="expand"></i>
+            </button>
+          </div>
+          <figcaption>
+            <strong class="benefit"><span>并排对比您所选模型的回答。</span></strong>
+            <p>十个模型翻译同一段文字。智能体可按您的标准对译文进行排名。</p>
+            <div class="evidence">
+              <button type="button" data-gallery="prompts" data-start="5" aria-haspopup="dialog"><i data-icon="chart"></i> 查看排名</button>
+              <button type="button" data-film="comparaison" aria-haspopup="dialog"><span aria-hidden="true">▶</span> 演示 3 · 24 秒</button>
+            </div>
+          </figcaption>
+        </figure>
+        <figure id="scene-local" class="scene" aria-labelledby="title-local" inert>
+          <div class="exhibit">
+            <h2 id="title-local">完全在本地运行的视频工作室</h2>
+            <div class="request"><i data-icon="terminal"></i>创建图像，然后为其添加动画。</div>
+            <div class="routing" aria-hidden="true">
+              <svg viewBox="0 0 540 114" fill="none">
+                <use href="#wire"/><use href="#wire" class="signals"/>
+              </svg>
+              <img src="favicon.svg" alt="" width="62" height="62">
+            </div>
+            <button type="button" class="scene-preview studio" data-gallery="transmission" aria-haspopup="dialog" aria-label="在 Kronn 中打开 ComfyUI 设置">
+              <span class="decide"><b>Clef Flash 9B</b>决策</span>
+              <span class="optional"><b>Qwen 4</b>Ollama · 按需调用</span>
+              <svg viewBox="0 0 500 270" aria-hidden="true" fill="none">
+                <path d="M250 0V18H132V124Q132 146 160 146H250V178"/>
+                <path stroke-dasharray="6 6" d="M211 72H378V125Q378 146 354 146H250"/>
+              </svg>
+              <span class="render">
+                <span><img src="media/lion.jpg" alt="视觉示例，一头狮子" width="1280" height="800"></span>
+                <span><b>ComfyUI</b>图像与视频</span>
+                <span><img src="media/dragon.jpg" alt="变为龙的示例" width="1280" height="800"></span>
+              </span>
+              <i data-icon="expand"></i>
+            </button>
+          </div>
+          <figcaption>
+            <strong class="benefit"><span>无需 Wi-Fi，无需付费购买 token，即可创建视频。</span></strong>
+            <p>模型安装完成后，本地模型 Clef 可通过 Ollama 调用 Qwen 4。ComfyUI 负责生成图像并制作动画。</p>
+            <div class="evidence">
+              <button type="button" data-gallery="transmission" aria-haspopup="dialog"><i data-icon="expand"></i> 查看 ComfyUI</button>
+              <a href="connexions.zh.html#media">查看步骤</a>
+            </div>
+          </figcaption>
+        </figure>
+      </section>
+      <div id="installation"></div>
+    </section>
+    <section class="wrap block showcase" id="demos" aria-labelledby="video-title">
+      <div class="films duo media-first" data-films="veille">
+        <div class="section-copy">
+          <div class="eyebrow" id="video-title">视频演示</div>
+          <h2 id="featured-title">从对话创建智能体</h2>
+          <p class="film-intro"></p>
+          <a class="text" href="media/brief.zh.html" target="_blank" rel="noopener">打开仪表盘 <i data-icon="external"></i></a>
+        </div>
+      </div>
+      <h3 class="more-films" id="other-films">更多演示</h3>
+      <div class="shorts" role="group" aria-labelledby="other-films" data-films="presse agent tableau recherche comparaison medias"></div>
+    </section>
+    <section id="daily" aria-labelledby="daily-title">
+      <div class="wrap block showcase duo">
+        <div class="section-copy">
+          <div class="eyebrow">影子运行</div>
+          <h2 id="daily-title">在真实条件下测试智能体、提示词和 skills</h2>
+          <p>对于工作流中的同一步骤，Kronn 可以并行启动多个 AI 智能体处理相同的输入数据。默认情况下，仅主智能体的响应会传递到后续步骤。</p>
+          <p>尝试其他模型、新提示词或 skill 的新版本。通过对比多次运行结果选出最合适的变体，或将分析交给智能体。</p>
+          <a class="text" href="suivi.zh.html#analyse">对比质量、耗时和 token 消耗 <i data-icon="arrow"></i></a>
+        </div>
+        <div class="shadow-demo">
+          <div class="views" role="group" aria-label="对比版本">
+            <button type="button" aria-pressed="true" aria-controls="real-shot">在 Kronn 中</button>
+            <button type="button" aria-pressed="false" aria-controls="trial">模拟评审</button>
+          </div>
+          <figure id="real-shot" data-shot="flux"></figure>
+          <div class="window" id="trial" hidden>
+            <div class="bar"><span><i data-icon="branch"></i> 未关闭工单筛选</span><small>模拟</small></div>
+            <div id="versions" aria-live="polite"></div>
+            <div class="footline"><a href="suivi.zh.html#variantes">配置 shadow 运行 <i data-icon="arrow"></i></a><button class="icon" data-reset aria-label="重新开始对比"><i data-icon="refresh"></i></button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="equipe" class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">团队共享</div>
+        <h2>创建一次，与全团队共享</h2>
+        <p>单独发送工作流给同事，或共享完整工具。在 Kronn 中，你可以导出名为 Artifact 的自定义界面，其中包含驱动该界面的所有工作流。</p>
+        <p>Léa 导入「Le Brief」，无需重新创建监控智能体即可使用你的仪表盘。她自行选择来源和发送时间，也可以借助已授权的智能体完成。</p>
+        <a class="text" href="automatiser.zh.html#transfert">查看导出内容 <i data-icon="arrow"></i></a>
+      </div>
+      <div class="handoff" role="group" aria-label="Brief 共享模拟" data-stage="0">
+        <div class="route">
+          <span><img src="favicon.svg" width="22" height="22" alt="">你的 Kronn</span>
+          <div class="track" aria-hidden="true"><b>JSON</b></div>
+          <span><img src="favicon.svg" width="22" height="22" alt="">Léa 的 Kronn</span>
+        </div>
+        <div class="preview-brief">
+          <button type="button" data-gallery="transfert" data-start="1" aria-haspopup="dialog" aria-label="放大 Brief 截图">
+            <img src="media/brief-initial.png" width="2012" height="1374" loading="lazy" alt="共享前的 Brief，其中有一篇关于可维修笔记本电脑的文章">
+            <i data-icon="expand"></i>
+          </button>
+          <div class="import-state" hidden>
+            <strong>Le Brief.json</strong>
+            <span><i data-icon="check"></i> 已导入的界面</span>
+            <span><i data-icon="check"></i> 已导入的工作流，未激活</span>
+            <span><i data-icon="plug"></i> 访问配置</span>
+          </div>
+        </div>
+        <div class="handoff-step">
+          <div aria-live="polite" aria-atomic="true">
+            <small>模拟 · 第 1 步，共 3 步</small>
+            <p>您正在将「Le Brief」及其工作流导出为 JSON 文件。</p>
+          </div>
+          <button class="btn" type="button"><span>导入到 Léa</span><i data-icon="arrow"></i></button>
+        </div>
+      </div>
+    </section>
+    <section id="infrastructure">
+      <div class="wrap block showcase">
+        <div class="eyebrow">基于 AGPL-3.0 许可的开源项目 <a class="release-note" href="https://github.com/DocRoms/Kronn/releases/tag/v0.15.4" aria-label="更新日志 Kronn 0.15.4">Kronn <strong>0.15.4</strong></a></div>
+        <h2>您的基础设施，您的选择</h2>
+        <p>使用 Docker 在本地计算机或服务器上部署 Kronn。在本地使用 Ollama 和 ComfyUI，或将它们与远程模型结合使用。在每个工作流中集成您自己的 API 和命令行工具。</p>
+        <ul class="brands" aria-label="兼容工具示例">
+          <li><img src="media/logos/docker.svg" alt="" width="31" height="31">Docker</li>
+          <li><img src="media/logos/github.svg" alt="" width="31" height="31">GitHub</li>
+          <li><img src="media/logos/gitlab.svg" alt="" width="31" height="31">GitLab</li>
+          <li><img src="media/logos/claude.svg" alt="" width="31" height="31">Claude</li>
+          <li><img src="media/logos/openai.svg" alt="" width="31" height="31">OpenAI</li>
+          <li><img src="media/logos/ollama.svg" alt="" width="31" height="31">Ollama</li>
+        </ul>
+        <div class="actions">
+          <a class="btn" href="#prompt-docker"><i data-icon="terminal"></i> 用 Docker 安装</a>
+          <a class="text" href="connexions.zh.html">探索集成 <i data-icon="arrow"></i></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer></footer>
+</body>
+</html>

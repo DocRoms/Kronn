@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Conecta tus herramientas y tus modelos · Kronn</title>
+  <link rel="stylesheet" href="language.css">
+  <link rel="icon" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="canonical" href="https://docroms.github.io/Kronn/connexions.es.html">
+  <link rel="alternate" hreflang="fr" href="https://docroms.github.io/Kronn/connexions.html">
+  <link rel="alternate" hreflang="en" href="https://docroms.github.io/Kronn/connexions.en.html">
+  <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/connexions.es.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/connexions.zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/connexions.html">
+  <meta name="description" content="Conecta tus API REST, tus comandos y tus modelos a Kronn. Para cada conexión, elige las herramientas accesibles para los agentes y los datos a transmitir.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kronn">
+  <meta property="og:title" content="Conecta tus herramientas y tus modelos · Kronn">
+  <meta property="og:description" content="Conecta tus API REST, tus comandos y tus modelos a Kronn. Para cada conexión, elige las herramientas accesibles para los agentes y los datos a transmitir.">
+  <meta property="og:url" content="https://docroms.github.io/Kronn/connexions.es.html">
+  <meta property="og:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta property="og:image:alt" content="Un flujo de revisión de código en Kronn con pasos deterministas, un agente, aprobación humana y una notificación.">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Conecta tus herramientas y tus modelos · Kronn">
+  <meta name="twitter:description" content="Conecta tus API REST, tus comandos y tus modelos a Kronn. Para cada conexión, elige las herramientas accesibles para los agentes y los datos a transmitir.">
+  <meta name="twitter:image" content="https://docroms.github.io/Kronn/og-image.png">
+  <meta name="twitter:image:alt" content="Un flujo de revisión de código en Kronn con pasos deterministas, un agente, aprobación humana y una notificación.">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="locales/es.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="catalogue.js"></script>
+  <link rel="stylesheet" href="galerie.css">
+  <script defer src="app.js"></script>
+  <script defer src="dessins.js"></script>
+  <script defer src="galerie.js"></script>
+  <script defer src="films.js"></script>
+  <link rel="stylesheet" href="scenes.css">
+  <script defer src="scenes.js"></script>
+</head>
+<body data-page="connexions">
+  <a class="skip" href="#contenu">Ir al contenido</a>
+  <header></header>
+  <main id="contenu">
+    <section class="pagehead">
+      <div class="wrap duo">
+        <div class="section-copy">
+          <div class="eyebrow">Conexiones</div>
+          <h1>Conecta tus herramientas <em>a tus agentes</em></h1>
+          <p class="lead">Conecta tus API REST, tus comandos y tus modelos a Kronn. Para cada conexión, elige las herramientas accesibles para los agentes y los datos a transmitir.</p>
+          <div class="actions">
+            <button type="button" class="btn" data-watch="presse" data-label="Sintetizar con Ollama"></button>
+            <a href="#media" class="text">Comparar las opciones <i data-icon="arrow"></i></a>
+          </div>
+        </div>
+        <figure class="walkthrough" aria-label="Ejemplos de conexiones en Kronn"></figure>
+      </div>
+    </section>
+    <section id="sources" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">API y línea de comandos</div>
+        <h2>Cruza los datos de tus herramientas</h2>
+        <p>El paso «Recopilar datos» lanza en paralelo una consulta guardada (Quick API) y un comando local (Quick Exec). Agrupa sus resultados en JSON.</p>
+        <p>Haz que Jira sea obligatorio y el comando opcional. Un fallo del comando da un resultado parcial. Si Jira falla, la publicación se bloquea.</p>
+        <a class="text" href="automatiser.es.html?rapport=partiel#draft">Simular un fallo del servidor de pruebas <i data-icon="arrow"></i></a>
+      </div>
+      <div class="source-flow">
+        <div class="bar"><span><i data-icon="report"></i> Resumen del proyecto a las 9 h</span><small>Ejemplo</small></div>
+        <ul>
+          <li><i data-icon="plug"></i><div><strong>Consultar Jira</strong><p>Quick API · Tickets bloqueantes</p></div></li>
+          <li><i data-icon="terminal"></i><div><strong>Leer los resultados de las pruebas</strong><p>Quick Exec · Resultados de la noche</p></div></li>
+        </ul>
+        <dl class="collection-results">
+          <div><dt>OK</dt><dd>Resumen completo</dd></div>
+          <div><dt>PARCIAL</dt><dd>Solo tickets</dd></div>
+          <div><dt>ERROR</dt><dd>Publicación bloqueada</dd></div>
+        </dl>
+      </div>
+    </div></section>
+    <section id="media" class="wrap block showcase duo">
+      <div class="section-copy">
+        <div class="eyebrow">Producción de vídeo</div>
+        <h2>Elige dónde producir tus medios</h2>
+        <p>En modo híbrido, la imagen creada en tu equipo se envía al servicio de vídeo. Cambia entre configuraciones para seguir su trayectoria.</p>
+        <figure data-shot="video"></figure>
+        <button data-watch="medias"></button>
+      </div>
+      <div class="window">
+        <div class="bar"><span><i data-icon="image"></i> Producción del clip</span></div>
+        <div class="switch" id="modes">
+          <button aria-pressed="true">En local</button><button aria-pressed="false">Híbrido</button><button aria-pressed="false">En línea</button>
+        </div>
+        <div class="pad" id="recipe" aria-live="polite"></div>
+      </div>
+    </section>
+    <section id="droits" class="tint"><div class="wrap block showcase duo media-first">
+      <div class="section-copy">
+        <div class="eyebrow">Acceso y permisos</div>
+        <h2>Separa el acceso a las herramientas y el permiso de publicar</h2>
+        <p>Para un agente de revisión, autoriza la lectura del repositorio y reserva la publicación a un paso independiente. Kronn puede autenticar la llamada a la API sin colocar la clave en el prompt.</p>
+        <p>Si cada publicación exige tu aprobación, desactiva la aprobación automática de este paso. Comprueba también que el agente no disponga de otra herramienta para publicar.</p>
+        <a href="#mcp" class="text">Dar acceso a las herramientas vía MCP <i data-icon="arrow"></i></a>
+      </div>
+      <figure data-shot="controle"></figure>
+    </div></section>
+  </main>
+  <footer></footer>
+</body>
+</html>
