@@ -4554,7 +4554,35 @@ def _unwrap(envelope):
     return data
 
 
-def _reject_unknown_args(tool_name, args, hint=None):
+# KT-2008: only keys the handler already consumes. Preserve legacy selectors,
+# retry identity and dedicated refusals without advertising them as new options.
+_HANDLED_ARGUMENTS = {
+    "disc_search": {"query"},
+    "media_generate": {"idempotency_key"},
+    "workflow_resume_run": {"retry_uncertain_effect"},
+    "disk_usage": {"purge_orphans"},
+    "disc_workspace_history_lease": {"source_agent", "source_session_id"},
+    **{name: {"id"} for name in (
+        "workflow_runs", "workflow_run_get", "workflow_cancel_run", "workflow_get",
+        "workflow_validate", "workflow_clone", "workflow_update", "workflow_update_step",
+        "workflow_set_enabled", "page_get", "page_update_html", "page_add_dataset",
+        "page_delete_dataset", "qp_update", "qp_get", "qp_delete", "skill_get",
+        "skill_update", "skill_delete", "profile_get", "profile_update", "profile_delete",
+        "directive_get", "directive_update", "directive_delete",
+    )},
+}
+
+_ARGUMENT_HINTS = {
+    "disc_append": "The discussion id goes in `disc_id`.",
+    "disc_load_other": "The discussion id goes in `disc_id`.",
+    "disc_meta": "disc_meta reads only the current discussion. For another one call disc_load_other({disc_id}).",
+    "disc_list": "To read one discussion by id call disc_load_other({disc_id}).",
+    "task_list": "Search tasks with `search`.",
+    "workflow_trigger": "Manual-launch variables go in `variables`.",
+}
+
+
+def _reject_unknown_args(tool_name, args, *, catalogue=None):
     """Fail on an argument the tool's own inputSchema does not declare.
 
     A silently-dropped typo (e.g. `vars` where the schema says `variables`)
@@ -4562,16 +4590,26 @@ def _reject_unknown_args(tool_name, args, hint=None):
     caller sees an unrelated "required" error instead of its own mistake.
     """
     if not isinstance(args, dict):
-        return
-    schema = next((t["inputSchema"] for t in TOOLS if t["name"] == tool_name), None)
-    allowed = set((schema or {}).get("properties") or {})
-    unknown = sorted(set(args) - allowed)
+        raise RuntimeError(f"{tool_name}: expected an object of arguments")
+    tools = TOOLS if catalogue is None else catalogue
+    schema = next((t["inputSchema"] for t in tools if t["name"] == tool_name), None)
+    if schema is None:
+        raise RuntimeError(f"{tool_name}: tool unavailable in this session")
+    allowed = set(schema.get("properties") or {})
+    handled = _HANDLED_ARGUMENTS.get(tool_name, set())
+    alias = "id" if "id" in handled else "query" if "query" in handled else None
+    if alias and args.get(alias) is not None:
+        primary = tool_name.split("_", 1)[0] + "_id" if alias == "id" else "q"
+        if args.get(primary) is not None and args[primary] != args[alias]:
+            raise RuntimeError(f"{tool_name}: conflicting arguments {primary} and {alias}")
+    unknown = sorted(set(args) - allowed - handled)
     if not unknown:
         return
-    message = (
-        f"{tool_name}: unknown argument(s) {', '.join(unknown)}; "
-        f"expected one of: {', '.join(sorted(allowed))}."
-    )
+    expected = f"expected one of: {', '.join(sorted(allowed))}" if allowed else "this tool takes no arguments"
+    message = f"{tool_name}: unknown argument(s) {', '.join(unknown)}; {expected}."
+    hint = _ARGUMENT_HINTS.get(tool_name)
+    if tool_name in {"task_exec_prepare", "task_exec_launch", "task_exec_reassign"}:
+        hint = _TASK_EXEC_MANUAL_HINT
     if hint:
         message += f" {hint}"
     raise RuntimeError(message)
@@ -4798,11 +4836,7 @@ def call_disc_meta(args):
     """
     # An id passed here was silently ignored, so the agent read this room's
     # metadata believing it was another discussion's.
-    _reject_unknown_args(
-        "disc_meta", args,
-        hint="disc_meta reads only the current discussion; for another one call "
-        "disc_load_other({disc_id}).",
-    )
+    _reject_unknown_args("disc_meta", args)
     disc_id = _disc_id()
     # KT-2563 — naming this session adds `open_addressed`: the turns addressed
     # to it that no message of its own has closed with `reply_to_message_id`.
@@ -5834,6 +5868,7 @@ def call_disc_append(args):
             if _proof:
                 append_body["publication_proof"] = _proof
     appended = _post_room_message(append_body, _binding)
+    appended["disc_id"] = disc_id
 
     if attachment_paths:
         message_id = appended.get("last_message_id") if isinstance(appended, dict) else None
@@ -6347,18 +6382,6 @@ def _validate_task_exec_worker(worker, tool_name):
         )
 
 
-def _refuse_unknown_arguments(args, tool_name):
-    """An argument the tool does not declare is refused, never dropped: a
-    silently ignored `target_ref` once launched a worker from `main`."""
-    declared = next(t for t in TOOLS if t["name"] == tool_name)["inputSchema"]["properties"]
-    unknown = sorted(key for key in args if key not in declared)
-    if unknown:
-        raise RuntimeError(
-            f"{tool_name}: unknown argument(s) {', '.join(unknown)}; it declares "
-            f"{', '.join(sorted(declared))}. {_TASK_EXEC_MANUAL_HINT}"
-        )
-
-
 def _task_exec_request(path, body):
     """Keep compact schemas fail-closed while making shape errors self-repairing."""
     try:
@@ -6424,7 +6447,7 @@ def _forward_review_rounds(args, body):
 
 def call_task_exec_prepare(args):
     _require_fresh_bridge("task_exec_prepare")
-    _refuse_unknown_arguments(args, "task_exec_prepare")
+    _reject_unknown_args("task_exec_prepare", args)
     task_reference = (args.get("task_reference") or "").strip()
     worker = args.get("worker")
     if not task_reference or not isinstance(worker, dict):
@@ -6451,7 +6474,7 @@ def call_task_exec_prepare(args):
 
 def call_task_exec_launch(args):
     _require_fresh_bridge("task_exec_launch")
-    _refuse_unknown_arguments(args, "task_exec_launch")
+    _reject_unknown_args("task_exec_launch", args)
     task_reference = (args.get("task_reference") or "").strip()
     worker = args.get("worker")
     if not task_reference or not isinstance(worker, dict):
@@ -6612,7 +6635,7 @@ def call_task_exec_reassign(args):
     without relaunching. `[]` is a real request (drop every gate), so absence is
     tested with `is None`, never by truthiness."""
     _require_fresh_bridge("task_exec_reassign")
-    _refuse_unknown_arguments(args, "task_exec_reassign")
+    _reject_unknown_args("task_exec_reassign", args)
     execution_id = (args.get("task_execution_id") or "").strip()
     worker = args.get("worker")
     validations = args.get("validations")
@@ -7089,10 +7112,7 @@ def call_disc_list(args):
     default (the rooms worth joining cross-instance); shared_only=false for all.
     No search keyword needed — complements disc_search (keyword) and
     disc_load_other (read one by id)."""
-    _reject_unknown_args(
-        "disc_list", args,
-        hint="To read one discussion by id call disc_load_other({disc_id}).",
-    )
+    _reject_unknown_args("disc_list", args)
     shared_only = args.get("shared_only", True)
     try:
         limit = int(args.get("limit") or 30)
@@ -7999,9 +8019,7 @@ def _wait_budget_hint(started, polls):
 
 
 def call_disc_load_other(args):
-    _reject_unknown_args(
-        "disc_load_other", args, hint="The discussion id goes in `disc_id`."
-    )
+    _reject_unknown_args("disc_load_other", args)
     disc_id = args.get("disc_id")
     if not disc_id:
         raise RuntimeError("disc_load_other: missing required 'disc_id'")
@@ -9607,9 +9625,7 @@ def call_workflow_trigger(args):
     # An undeclared key (e.g. `vars`) must not be dropped silently: without
     # this, the backend answers "Variable X is required" instead of naming
     # the caller's actual mistake.
-    _reject_unknown_args(
-        "workflow_trigger", args, hint="Manual-launch variables go in `variables`."
-    )
+    _reject_unknown_args("workflow_trigger", args)
     body = {"workflow_id": workflow_id}
     variables = args.get("variables")
     if isinstance(variables, dict):
@@ -12951,7 +12967,9 @@ def _handle(req):
     if method == "tools/call":
         params = req.get("params") or {}
         name = params.get("name") or ""
-        args = params.get("arguments") or {}
+        args = params.get("arguments")
+        if args is None:
+            args = {}
         if _spawned_task_worker_mode() and name not in {
             "task_exec_status", "task_exec_commit", "task_exec_deliver",
         }:
@@ -12998,6 +13016,10 @@ def _handle(req):
         this_call_sequence = None
         was_cancelled = False
         try:
+            # KT-2008: reject typos against the advertised surface before any
+            # cursor acknowledgement, room join or handler side effect. Only
+            # the top level is closed. Nested variables can have arbitrary keys.
+            _reject_unknown_args(name, args, catalogue=_visible_tools())
             global _CURRENT_RPC_SEQUENCE, _RPC_SEQUENCE
             previous_rpc_sequence = _CURRENT_RPC_SEQUENCE
             _RPC_SEQUENCE += 1

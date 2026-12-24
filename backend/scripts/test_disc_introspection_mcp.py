@@ -28,6 +28,7 @@ Stdlib `unittest` + `unittest.mock` only — zero extra dev deps,
 matches the script's own "no third-party packages" discipline.
 """
 
+import ast
 import contextlib
 import hashlib
 import io
@@ -234,6 +235,161 @@ class WorkflowReadinessTests(unittest.TestCase):
         self.assertIn("authorization to run", manual)
         self.assertIn("configuration diagnosis", manual)
         self.assertNotIn("schedules only", manual)
+
+
+class BridgeArgumentTests(unittest.TestCase):
+    """KT-2008: refuse a typo before even joining a workflow room."""
+
+    def setUp(self):
+        self.mod = _load_module()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        def patch(name, value=None):
+            return stack.enter_context(mock.patch.object(self.mod, name, return_value=value))
+
+        self.worker = patch("_spawned_task_worker_mode", False)
+        patch("_declared_step_tools")
+        patch("_require_fresh_bridge")
+        patch("_stale_notice")
+        patch("_room_peek_for_tool_result")
+        self.join = patch("_ensure_workflow_step_membership")
+        self.ack = patch("_ack_pending_read_cursors")
+        self.http = patch("_http")
+        patch("_agent_type_for_session", "Codex")
+
+    def call(self, name, args):
+        result = self.mod._handle({
+            "jsonrpc": "2.0", "id": 73, "method": "tools/call",
+            "params": {"name": name, "arguments": args},
+        })
+        return result["result"]
+
+    def test_entire_visible_catalogue_rejects_unknown_keys_before_dispatch(self):
+        for worker in [False, True]:
+            self.worker.return_value = worker
+            for tool in self.mod._visible_tools():
+                name = tool["name"]
+                with self.subTest(worker=worker, name=name):
+                    handler = mock.Mock(return_value={})
+                    with mock.patch.dict(self.mod.DISPATCH, {name: handler}):
+                        result = self.call(name, {"_undeclared": True})
+                    self.assertTrue(result.get("isError"), result)
+                    self.assertIn("unknown argument(s) _undeclared", result["content"][0]["text"])
+                    handler.assert_not_called()
+        self.join.assert_not_called()
+        self.ack.assert_not_called()
+        self.http.assert_not_called()
+
+    def test_discussion_typo_never_posts_and_hints_are_preserved(self):
+        for name, args, hint in [
+            ("disc_wait_for_peer", {"expects_reply": False}, "timeout_secs"),
+            ("task_list", {"query": "needle"}, "search"),
+            ("disc_meta", {"id": "elsewhere"}, "disc_load_other({disc_id})"),
+            ("workflow_trigger", {"vars": {}}, "Manual-launch variables"),
+            ("task_exec_launch", {"target_ref": "x"}, "tool_manual"),
+        ]:
+            with self.subTest(name=name):
+                # Never actually enter a wait or talk to any server on failure.
+                with mock.patch.dict(self.mod.DISPATCH, {name: mock.Mock(return_value={})}):
+                    result = self.call(name, args)
+                self.assertTrue(result.get("isError"), result)
+                self.assertIn(hint, result["content"][0]["text"])
+        with mock.patch.object(self.mod, "_post_room_message") as post:
+            result = self.call("disc_append", {
+                "discussion_id": "elsewhere", "content": "hello", "wait_for_reply": False,
+            })
+            self.assertTrue(result.get("isError"), result)
+            self.assertIn("unknown argument(s) discussion_id", result["content"][0]["text"])
+            self.assertIn("disc_id", result["content"][0]["text"])
+            post.assert_not_called()
+        self.join.assert_not_called()
+        self.http.assert_not_called()
+
+    def test_free_keys_below_a_declared_argument_reach_the_handler(self):
+        args = {"workflow_id": "w", "variables": {"query": "free", "other": 5}}
+        handler = mock.Mock(return_value={})
+        with mock.patch.dict(self.mod.DISPATCH, {"workflow_trigger": handler}):
+            self.assertFalse(self.call("workflow_trigger", args).get("isError"))
+        handler.assert_called_once_with(args)
+
+    def test_explicit_aliases_and_dedicated_refusals_still_work(self):
+        for name, args in [
+            ("bridge_info", None),
+            ("disc_search", {"query": "text"}),
+            ("media_generate", {"idempotency_key": "existing-job"}),
+            ("workflow_get", {"id": "w"}),
+            ("disk_usage", {"purge_orphans": True}),
+            ("disc_workspace_history_lease", {"source_agent": "Codex"}),
+        ]:
+            with self.subTest(name=name):
+                handler = mock.Mock(return_value={})
+                with mock.patch.dict(self.mod.DISPATCH, {name: handler}):
+                    self.assertFalse(self.call(name, args).get("isError"))
+                handler.assert_called_once_with(args or {})
+        refusal = self.call("workflow_resume_run", {"run_id": "r", "retry_uncertain_effect": True})
+        self.assertIn("run_resume_human_confirmation_required", refusal["content"][0]["text"])
+        conflict = self.call("workflow_cancel_run", {"id": "one", "workflow_id": "two", "run_id": "r"})
+        self.assertIn("conflict", conflict["content"][0]["text"])
+        self.http.assert_not_called()
+
+    def test_null_is_not_a_conflicting_alias(self):
+        for args in ({"page_id": None, "id": "page-123"}, {"page_id": "page-123", "id": None}):
+            with self.subTest(args=args):
+                self.mod._reject_unknown_args("page_get", args)
+                self.assertEqual(self.mod._page_selector(args, "page_get"), "page-123")
+
+    def test_no_argument_tool_explains_the_empty_schema(self):
+        with self.assertRaisesRegex(RuntimeError, "takes no argument"):
+            self.mod._reject_unknown_args("bridge_info", {"oops": True})
+
+    def test_literal_handler_arguments_match_the_catalogue_or_explicit_compatibility_keys(self):
+        # Follow the top-level dict into helpers (e.g. _workspace_identity).
+        # Nested objects and dynamically constructed keys are outside this check.
+        tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+        functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+
+        def keys(fn, param, seen):
+            def same(node):
+                return isinstance(node, ast.Name) and node.id == param
+
+            if (fn.name, param) in seen:
+                return
+            seen.add((fn.name, param))
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Call):
+                    func = node.func
+                    if (isinstance(func, ast.Attribute) and same(func.value)
+                            and func.attr in {"get", "pop"} and node.args
+                            and isinstance(node.args[0], ast.Constant)):
+                        yield node.args[0].value
+                    if isinstance(func, ast.Name) and func.id in functions:
+                        helper = functions[func.id]
+                        for arg, target in zip(node.args, helper.args.args):
+                            if same(arg):
+                                yield from keys(helper, target.arg, seen)
+                elif isinstance(node, ast.Subscript) and same(node.value) and isinstance(node.slice, ast.Constant):
+                    yield node.slice.value
+                elif (isinstance(node, ast.Compare) and isinstance(node.left, ast.Constant)
+                      and any(same(other) for other in node.comparators)):
+                    yield node.left.value
+
+        for tool in self.mod.TOOLS:
+            name = tool["name"]
+            handler = functions[self.mod.DISPATCH[name].__name__]
+            actual = set(keys(handler, handler.args.args[0].arg, set()))
+            schema = tool["inputSchema"].get("properties", {})
+            self.assertEqual(actual - schema.keys(), self.mod._HANDLED_ARGUMENTS.get(name, set()), name)
+
+    def test_receipt_names_the_room_that_received_the_append(self):
+        for supplied in [{}, {"disc_id": "chosen"}]:
+            with mock.patch.object(self.mod, "_disc_id", return_value="bound"), \
+                 mock.patch.object(self.mod, "_post_room_message", return_value={"appended": 1}) as post:
+                receipt = self.call("disc_append", {
+                    **supplied, "messages": [{"source_msg_id": "s", "role": "User", "content": "ok"}],
+                })
+                expected = supplied.get("disc_id", "bound")
+                self.assertEqual(post.call_args.args[0]["disc_id"], expected)
+                self.assertEqual(json.loads(receipt["content"][0]["text"])["disc_id"], expected)
 
 
 class DeclaredStepToolsTests(unittest.TestCase):
@@ -2709,6 +2865,25 @@ class TaskExecDeliverTests(unittest.TestCase):
         self.assertNotIn("task_execution_id", initialized["result"]["instructions"])
         self.assertIn("opaque DoD ids", initialized["result"]["instructions"])
 
+    def test_spawned_worker_selectors_are_refused_before_any_request(self):
+        encoded = json.dumps(self._spawned_context())
+        with mock.patch.dict(os.environ, {self.mod._TASK_WORKER_CONTEXT_ENV: encoded}), \
+             mock.patch.object(self.mod, "_http") as http:
+            for name, args in [
+                ("task_exec_status", {"task_execution_id": "forged"}),
+                ("task_exec_commit", {
+                    "files": ["src/lib.rs"], "message": "fix: bounded change",
+                    "task_execution_id": "forged-exec", "workspace_id": "forged-workspace",
+                }),
+            ]:
+                response = self.mod._handle({
+                    "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                    "params": {"name": name, "arguments": args},
+                })
+                self.assertTrue(response["result"]["isError"])
+                self.assertIn("task_execution_id", response["result"]["content"][0]["text"])
+            http.assert_not_called()
+
     def test_spawned_worker_status_uses_runner_context(self):
         encoded = json.dumps(self._spawned_context())
         http = mock.MagicMock(return_value={
@@ -2726,7 +2901,7 @@ class TaskExecDeliverTests(unittest.TestCase):
                 "method": "tools/call",
                 "params": {
                     "name": "task_exec_status",
-                    "arguments": {"task_execution_id": "forged"},
+                    "arguments": {},
                 },
             })
 
@@ -2808,10 +2983,6 @@ class TaskExecDeliverTests(unittest.TestCase):
                     "arguments": {
                         "files": ["src/lib.rs"],
                         "message": "fix: bounded change",
-                        # Out-of-schema selectors are ignored even if a client
-                        # bypasses MCP schema validation.
-                        "task_execution_id": "forged-exec",
-                        "workspace_id": "forged-workspace",
                     },
                 },
             })
@@ -11669,15 +11840,15 @@ class ResumeBindingTests(unittest.TestCase):
         with mock.patch.dict(
             self.mod.DISPATCH,
             {
-                "test_stage": stage_batch,
-                "test_noop": lambda _args: {"ok": True},
+                "kronn_intro": stage_batch,
+                "bridge_info": lambda _args: {"ok": True},
             },
         ):
             self.mod._handle({
                 "jsonrpc": "2.0",
                 "id": "reused-id",
                 "method": "tools/call",
-                "params": {"name": "test_stage", "arguments": {}},
+                "params": {"name": "kronn_intro", "arguments": {}},
             })
             self.assertEqual(self.mod._read_cursor("d-ack"), 30)
             self.assertEqual(
@@ -11689,7 +11860,7 @@ class ResumeBindingTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": "reused-id",
                 "method": "tools/call",
-                "params": {"name": "test_noop", "arguments": {}},
+                "params": {"name": "bridge_info", "arguments": {}},
             })
 
         self.assertEqual(self.mod._read_cursor("d-ack"), 31)
@@ -11710,11 +11881,11 @@ class ResumeBindingTests(unittest.TestCase):
             "rpc_sequence": 60,
         }
 
-        with mock.patch.dict(self.mod.DISPATCH, {"test_noop": lambda _args: {"ok": True}}):
+        with mock.patch.dict(self.mod.DISPATCH, {"bridge_info": lambda _args: {"ok": True}}):
             self.mod._handle({
                 "jsonrpc": "2.0",
                 "method": "tools/call",
-                "params": {"name": "test_noop", "arguments": {}},
+                "params": {"name": "bridge_info", "arguments": {}},
             })
 
         self.assertEqual(self.mod._read_cursor("d-ack-none"), 51)
