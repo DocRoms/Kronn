@@ -1834,7 +1834,7 @@ pub(super) fn persist_agent_start_error(
 /// status is followed by a colon whenever the call was not retried — parsing
 /// `404:` as a number failed, and every real provider error then read as "no
 /// status", skipping the model diagnostics below (KT-941).
-fn agent_http_status(error: &str) -> Option<u16> {
+pub(super) fn agent_http_status(error: &str) -> Option<u16> {
     error
         .split_once(" error ")
         .and_then(|(_, suffix)| suffix.split_whitespace().next())
@@ -1950,7 +1950,7 @@ fn agent_start_error_content(
         });
     let is_model_error = unreachable_lite_llm_model.is_some()
         || (status.is_some_and(|code| matches!(code, 400 | 404 | 422)) && model.is_some());
-    if !is_model_error && !matches!(agent_type, AgentType::LiteLlm | AgentType::Ollama) {
+    if !is_model_error && !crate::agents::runner::is_http_chat_agent(agent_type) {
         return None;
     }
     let missing_ollama_model = (*agent_type == AgentType::Ollama
@@ -1982,16 +1982,16 @@ fn agent_start_error_content(
     } else if let Some(status) = status {
         match language {
             "fr" => format!(
-                "{backend} a échoué avec le code HTTP {status}. Vérifiez l'accès, le VPN ou le service, puis relancez uniquement cet agent."
+                "{backend} a répondu avec le code HTTP {status}. Consultez le détail du fournisseur avant de réessayer."
             ),
             "es" => format!(
-                "{backend} falló con el código HTTP {status}. Comprueba el acceso, la VPN o el servicio y vuelve a ejecutar solo este agente."
+                "{backend} respondió con el código HTTP {status}. Consulta el detalle del proveedor antes de volver a intentarlo."
             ),
             "zh" => format!(
-                "{backend} 请求失败（HTTP {status}）。请检查访问权限、VPN 或服务，然后仅重试此智能体。"
+                "{backend} 返回 HTTP {status}。请先查看服务提供商的错误详情，再决定是否重试。"
             ),
             _ => format!(
-                "{backend} failed with HTTP {status}. Check access, the VPN or service, then retry only this agent."
+                "{backend} returned HTTP {status}. Check the provider details before retrying."
             ),
         }
     } else if error.contains(crate::agents::runner::UNANSWERED_REQUEST) {

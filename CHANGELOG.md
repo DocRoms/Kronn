@@ -315,6 +315,9 @@ Release notes for 0.9.3 and earlier are available in the
   login) and no fallback is set, Kronn no longer calls it again at every message.
   One card says until when the agent is paused, with Retry and a change of agent
   (KT-2056).
+- When an HTTP provider is temporarily busy after a tool call, Kronn
+  sends the same request again without repeating the tool. The room shows
+  how long it will wait and lets you stop the run (KT-2199).
 
 ### Internal
 

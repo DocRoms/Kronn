@@ -1166,6 +1166,10 @@ pub struct AgentRunProgress {
     pub silent_ms: u32,
     /// The silence after which Kronn stops the agent, when one applies now.
     pub idle_limit_ms: Option<u32>,
+    /// Time from the start of this run to the next provider attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_retry_at_ms: Option<u32>,
     pub stopped: Option<AgentRunStop>,
 }
 

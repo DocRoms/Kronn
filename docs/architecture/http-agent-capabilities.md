@@ -43,6 +43,24 @@ does not, do not commit it at all rather than leave it off "just in case".
 A mechanism whose trigger never fired is **not evaluated**, not harmful: say so
 rather than filing it with what was measured and rejected.
 
+## Provider retries during a tool loop
+
+Kronn sends the same model request again when the provider is temporarily
+unavailable. The request already contains the results of the tools. The
+sender cannot call a tool or restart the step. The same rule applies when
+Kronn asks for the final answer without tools.
+[src: file: backend/src/agents/runner.rs:10930-11084#send_http_agent_request]
+[src: file: backend/src/agents/runner_test_tests_up.rs:7433-7477#retry_after_tool_keeps_the_request_bytes_and_does_not_repeat_the_write]
+
+There are at most three attempts. Without a valid `Retry-After` the waits
+are two and five seconds. A requested wait over 120 seconds or one that
+would use up the 180-second retry budget ends the request. The room shows
+the countdown and the user can stop the run during the wait. An HTTP 402
+qualifies only for `in_flight_budget_exhausted`. Permanent quota failures
+and context overflow stop immediately.
+[src: file: backend/src/agents/runner.rs:10704-10749#is_transient_provider_failure]
+[src: file: backend/src/agents/runner.rs:11086-11091#retry_fits]
+
 ## Why a boundary exists at all
 
 CLI agents run as a local process with the user's own login, a filesystem, a shell, and an
@@ -50,8 +68,8 @@ MCP bridge. HTTP agents have none of that: they are a request/response loop, and
 capability they appear to have is a **tool Kronn executes server-side on their behalf**.
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
-any MCP environment is built [src: file: backend/src/agents/runner.rs:11068-11101#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15587-15604#insert_claude_mcp_config].
+any MCP environment is built [src: file: backend/src/agents/runner.rs:11179-11212#start_ollama_http_with_idle], and
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15604-15621#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -331,7 +349,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:12834-12942#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:12872-12980#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs:117-205#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -355,7 +373,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:11569#apply_http]
+[src: file: backend/src/agents/runner.rs:11605#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -369,7 +387,7 @@ overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:437-490#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
 [src: file: backend/src/workflows/steps.rs:2064-2068#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:14985-14989#validate]
+[src: file: backend/src/agents/runner.rs:15002-15006#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests

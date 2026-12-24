@@ -6497,6 +6497,7 @@ fn structured_output_detection_requires_an_explicit_error_message() {
             attempts: 1,
             connected: true,
             earlier: String::new(),
+            retry_after: None,
         };
         assert_eq!(rejects_structured_output(&failure), expected, "{detail}");
     }
@@ -7370,40 +7371,224 @@ async fn transient_status_stops_at_the_provider_attempt_cap() {
     );
 }
 
+struct MutatingTool {
+    writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+#[async_trait::async_trait]
+impl crate::agents::tools::ToolExecutor for MutatingTool {
+    fn catalogue(&self) -> Vec<serde_json::Value> {
+        vec![serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "write_file",
+                "description": "Mutates a file.",
+                "parameters": { "type": "object", "properties": {}, "required": [] },
+            },
+        })]
+    }
+
+    async fn execute(
+        &self,
+        call: &crate::agents::tools::ToolCall,
+    ) -> crate::agents::tools::ToolOutcome {
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        crate::agents::tools::ToolOutcome {
+            call: call.clone(),
+            content: serde_json::json!({"written": true}),
+            ok: true,
+        }
+    }
+}
+
+const ONE_WRITE: &str = r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"write-1","function":{"name":"write_file","arguments":"{}"}}]}}]}"#;
+
+async fn provider_after_a_write(
+    replies: Vec<wiremock::ResponseTemplate>,
+    cancel: &tokio_util::sync::CancellationToken,
+    progress: crate::agents::run_progress::RunProgress,
+) -> (
+    wiremock::MockServer,
+    AgentProcess,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use wiremock::{
+        matchers::{method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+    let server = MockServer::start().await;
+    let index = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = index.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                ResponseTemplate::new(200).set_body_string(sse(&[ONE_WRITE]))
+            } else {
+                replies
+                    .get(n - 1)
+                    .cloned()
+                    .unwrap_or_else(|| ResponseTemplate::new(400))
+            }
+        })
+        .mount(&server)
+        .await;
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let process = start_ollama_http_with_idle(
+        &AgentType::LiteLlm,
+        "write once",
+        "",
+        "test-model",
+        None,
+        Some(&server.uri()),
+        None,
+        Some(Arc::new(MutatingTool {
+            writes: writes.clone(),
+        })),
+        None,
+        None,
+        true,
+        Some(cancel),
+        None,
+        None,
+        None,
+        Some(std::time::Duration::from_secs(5)),
+        None,
+        None,
+        Some(progress),
+    )
+    .await
+    .unwrap();
+    (server, process, writes)
+}
+
 #[tokio::test]
-async fn provider_failure_after_a_mutating_tool_is_not_retried() {
+async fn retry_after_tool_keeps_the_request_bytes_and_does_not_repeat_the_write() {
+    use wiremock::ResponseTemplate as Reply;
+    let busy = Reply::new(402)
+        .insert_header("Retry-After", "0")
+        .set_body_json(
+            serde_json::json!({"error":{"metadata":{"reason":"in_flight_budget_exhausted"}}}),
+        );
+    let answer = Reply::new(200).set_body_string(sse(&[
+        r#"{"choices":[{"index":0,"delta":{"content":"finished"}}]}"#,
+    ]));
+    let (server, mut process, writes) = provider_after_a_write(
+        vec![
+            busy,
+            Reply::new(504),
+            Reply::new(200).set_body_string(sse(&[])),
+            Reply::new(429),
+            answer,
+        ],
+        &Default::default(),
+        Default::default(),
+    )
+    .await;
+    let mut output = String::new();
+    while let Some(line) = process.next_line().await {
+        output.push_str(&line);
+    }
+    let trace = process.captured_stderr();
+    assert!(process.child.wait().await.unwrap().success(), "{trace:?}");
+    assert!(output.contains("finished"), "{output:?}");
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 6, "{trace:?}");
+    assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(requests[1].body, requests[2].body);
+    assert_eq!(requests[1].body, requests[3].body);
+    assert_eq!(requests[4].body, requests[5].body);
+    let after: serde_json::Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert!(after["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["role"] == "tool" && m["tool_call_id"] == "write-1"));
+    let final_body: serde_json::Value = serde_json::from_slice(&requests[4].body).unwrap();
+    assert!(final_body.get("tools").is_none());
+    assert!(crate::agents::http_diagnostics::failure_summary(&trace).is_none());
+}
+
+#[tokio::test]
+async fn retry_after_tool_obeys_provider_wait_and_can_be_cancelled() {
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let progress = crate::agents::run_progress::RunProgress::new();
+    let (server, mut process, writes) = provider_after_a_write(
+        vec![wiremock::ResponseTemplate::new(429).insert_header("Retry-After", "120")],
+        &cancel,
+        progress.clone(),
+    )
+    .await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while progress.snapshot().provider_retry_at_ms.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a two minute provider wait must be visible");
+    let waiting = progress.snapshot();
+    assert!(waiting.provider_retry_at_ms.unwrap() >= 120_000);
+    assert_eq!(waiting.idle_limit_ms, None);
+    cancel.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while process.next_line().await.is_some() {}
+        assert!(!process.child.wait().await.unwrap().success());
+    })
+    .await
+    .expect("cancellation must interrupt the wait");
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn retry_after_tool_never_shortens_a_provider_delay_over_the_limit() {
+    let (server, mut process, _) = provider_after_a_write(
+        vec![wiremock::ResponseTemplate::new(503).insert_header("Retry-After", "121")],
+        &Default::default(),
+        Default::default(),
+    )
+    .await;
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while process.next_line().await.is_some() {}
+    })
+    .await
+    .unwrap();
+    assert!(!process.child.wait().await.unwrap().success());
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    assert!(process
+        .captured_stderr()
+        .join("\n")
+        .contains("Retry-After: 121 s"));
+}
+
+#[test]
+fn retry_after_tool_never_overrides_an_explicit_refusal() {
+    for code in [400, 401, 402, 403, 404, 413, 501] {
+        assert!(!is_transient_provider_failure(
+            Some(reqwest::StatusCode::from_u16(code).unwrap()),
+            "try again later"
+        ));
+    }
+    for detail in [
+        "out of credits",
+        "in_flight_budget_exhausted_but_disabled",
+        "credit balance too low",
+    ] {
+        assert!(!is_transient_provider_failure(
+            Some(reqwest::StatusCode::PAYMENT_REQUIRED),
+            detail
+        ));
+    }
+    assert!(!is_transient_provider_failure(
+        Some(reqwest::StatusCode::BAD_GATEWAY),
+        "context_length_exceeded"
+    ));
+}
+
+#[tokio::test]
+async fn permanent_quota_failure_after_a_mutating_tool_is_not_retried() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    struct MutatingTool {
-        writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    }
-    #[async_trait::async_trait]
-    impl crate::agents::tools::ToolExecutor for MutatingTool {
-        fn catalogue(&self) -> Vec<serde_json::Value> {
-            vec![serde_json::json!({
-                "type": "function",
-                "function": {
-                    "name": "write_file",
-                    "description": "Mutates a file.",
-                    "parameters": { "type": "object", "properties": {}, "required": [] },
-                },
-            })]
-        }
-
-        async fn execute(
-            &self,
-            call: &crate::agents::tools::ToolCall,
-        ) -> crate::agents::tools::ToolOutcome {
-            self.writes
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            crate::agents::tools::ToolOutcome {
-                call: call.clone(),
-                content: serde_json::json!({"written": true}),
-                ok: true,
-            }
-        }
-    }
 
     let server = MockServer::start().await;
     Mock::given(method("POST"))

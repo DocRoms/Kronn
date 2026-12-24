@@ -186,11 +186,16 @@ async fn full_resume_repairs_coverage_with_bounded_feedback_and_preserves_prior_
             expected_attempts,
             "scenario {scenario}: {stream}"
         );
-        assert_eq!(
-            requests.lock().unwrap().len(),
-            expected_attempts * 2,
-            "never replay a failed provider request"
-        );
+        {
+            let requests = requests.lock().unwrap();
+            // A 429 is asked again inside its attempt, with the same body (KT-2199).
+            let expected_requests = [4, 6, 4][scenario];
+            assert_eq!(requests.len(), expected_requests, "scenario {scenario}");
+            if scenario == 2 {
+                assert_eq!(requests[1], requests[2]);
+                assert_eq!(requests[2], requests[3]);
+            }
+        }
         assert_eq!(
             sse_events(&stream, "step_retry").len(),
             expected_attempts - 1

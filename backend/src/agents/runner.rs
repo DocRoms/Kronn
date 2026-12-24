@@ -10557,11 +10557,28 @@ pub async fn forward_chat_line(
     true
 }
 
-// One provider request may be replayed only while it is still a pure model
-// invocation. Once a tool has executed, the caller forces the budget to one:
-// even a read-looking tool can hide a remote side effect, so fail closed until
-// the tool contract carries an explicit idempotency guarantee.
+// Retry a single immutable model request. The caller has already appended
+// the tools' results. Never rewind the loop that produced them.
 pub const HTTP_PROVIDER_MAX_ATTEMPTS: usize = 3;
+const MAX_PROVIDER_DELAY: Duration = Duration::from_secs(120);
+const PROVIDER_RETRY_BUDGET: Duration = Duration::from_secs(180);
+
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let when = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    Some(
+        when.signed_duration_since(chrono::Utc::now())
+            .to_std()
+            .unwrap_or_default(),
+    )
+}
 
 #[derive(Debug)]
 pub struct HttpProviderFailure {
@@ -10574,6 +10591,7 @@ pub struct HttpProviderFailure {
     /// KT-2564 — the transport and HTTP failures of the attempts before a final
     /// status, numbered; empty when the last attempt was the first.
     pub earlier: String,
+    pub retry_after: Option<Duration>,
 }
 
 /// KT-2462 — the words of a transport failure after the server took the
@@ -10763,23 +10781,33 @@ fn is_permanent_provider_failure(detail: &str) -> bool {
 pub fn is_transient_provider_failure(status: Option<reqwest::StatusCode>, detail: &str) -> bool {
     // 501 declares an unimplemented capability; repeating the same body cannot
     // recover it. This differs from capacity/availability failures (503/504).
-    if status == Some(reqwest::StatusCode::NOT_IMPLEMENTED) || is_permanent_provider_failure(detail)
+    if is_permanent_provider_failure(detail) {
+        return false;
+    }
+    let detail = detail.to_ascii_lowercase();
+    if [
+        "context_length_exceeded",
+        "maximum context length",
+        "context window exceeded",
+        "context length exceeded",
+        "no user query found",
+        "context overflow",
+    ]
+    .iter()
+    .any(|needle| detail.contains(needle))
     {
         return false;
     }
-    if status.is_some_and(|status| {
-        status.is_server_error()
-            || matches!(
-                status,
-                reqwest::StatusCode::REQUEST_TIMEOUT
-                    | reqwest::StatusCode::TOO_EARLY
-                    | reqwest::StatusCode::TOO_MANY_REQUESTS
-            )
-    }) {
-        return true;
+    if let Some(status) = status {
+        return match status.as_u16() {
+            402 => detail
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|token| token == "in_flight_budget_exhausted"),
+            501 => false,
+            408 | 425 | 429 | 500..=599 => true,
+            _ => false,
+        };
     }
-
-    let detail = detail.to_ascii_lowercase();
     [
         // Exact NVIDIA NIM capacity signal observed in production. Bare
         // `ResourceExhausted` is deliberately absent: providers also use it
@@ -11005,46 +11033,57 @@ async fn send_http_agent_request(
     let first_token_within = silence.within(body);
     let mut attempt = first_attempt;
     let mut attempt_failures = Vec::new();
+    let mut retry_deadline: Option<tokio::time::Instant> = None;
     loop {
-        // Each attempt has its own first-token bound: the bubble shows it.
+        // The extra budget starts after the first failure. Never let a retry
+        // extend the provider's original first-token watchdog.
+        let remaining = retry_deadline
+            .map(|until| until.saturating_duration_since(tokio::time::Instant::now()));
+        let bound = match (first_token_within, remaining) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         if let Some(progress) = progress {
-            progress.request_sent(first_token_within);
+            progress.request_sent(bound);
         }
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let mut request = client.post(url).json(body);
         if let Some(key) = auth_key {
             request = request.bearer_auth(key);
         }
-        let sent = match first_token_within {
+        let sent = match bound {
             Some(limit) => match tokio::time::timeout(limit, request.send()).await {
                 Ok(sent) => sent,
-                // No retry: the wait already cost the whole delay, and a retry
-                // would only buy another one for the same dead connection. The
-                // dropped future closes it, which is what frees the model.
                 Err(_) => {
                     super::http_diagnostics::record_failure(stderr, None);
-                    if let Some(progress) = progress {
-                        progress.stop(crate::models::AgentRunStop::Idle);
-                    }
-                    return Err(HttpProviderFailure {
-                        status: None,
-                        detail: idle_watchdog::stall_reason(
+                    let detail = if remaining == Some(limit) {
+                        format!("{backend} exhausted the {} s provider retry budget waiting for a response", PROVIDER_RETRY_BUDGET.as_secs())
+                    } else {
+                        if let Some(progress) = progress {
+                            progress.stop(crate::models::AgentRunStop::Idle);
+                        }
+                        idle_watchdog::stall_reason(
                             backend,
                             limit,
                             "without ever sending a first token",
-                        ),
+                        )
+                    };
+                    return Err(HttpProviderFailure {
+                        status: None,
+                        detail,
                         attempts: attempt,
                         connected: true,
-                        earlier: String::new(),
+                        earlier: describe_attempts(&attempt_failures, true),
+                        retry_after: None,
                     });
                 }
             },
             None => request.send().await,
         };
-        match sent {
+        let retry = retry_allowed && attempt < max_attempts;
+        let (label, delay) = match sent {
             Ok(response) if response.status().is_success() => {
                 super::http_diagnostics::clear_failure(stderr);
-                // Reading the body starts a new bound: the bubble shows it from now.
                 if let Some(progress) = progress {
                     progress.restart_deadline(first_token_within);
                 }
@@ -11052,86 +11091,79 @@ async fn send_http_agent_request(
             }
             Ok(response) => {
                 let status = response.status();
-                let detail = read_error_body(response, silence.delay).await;
-                if retry_allowed
-                    && attempt < max_attempts
-                    && is_transient_provider_failure(Some(status), &detail)
-                {
-                    // KT-2462 — kept so a later refusal is not reported as a
-                    // server that never answered.
-                    attempt_failures.push(TransportAttempt {
-                        number: attempt,
-                        cause: TransportCause::Answered(status),
-                        waited: started.elapsed(),
-                        chain: String::new(),
-                    });
-                    let delay = provider_retry_delay(attempt);
-                    push_provider_retry_trace(
-                        stderr,
-                        format!(
-                            "{backend} attempt {attempt}/{max_attempts} failed ({}); retrying attempt {}/{} in {} ms",
-                            provider_failure_label(Some(status), &detail),
-                            attempt + 1,
-                            max_attempts,
-                            delay.as_millis()
-                        ),
-                    );
-                    if let Some(progress) = progress {
-                        progress.backoff();
-                    }
-                    tokio::time::sleep(delay).await;
-                    attempt += 1;
-                    continue;
-                }
-                super::http_diagnostics::record_failure(stderr, Some(status));
-                return Err(HttpProviderFailure {
-                    status: Some(status),
-                    detail,
-                    attempts: attempt,
-                    connected: true,
-                    earlier: describe_attempts(&attempt_failures, true),
+                let requested = retry_after(response.headers());
+                let idle = retry_deadline.map_or(silence.delay, |until| {
+                    silence
+                        .delay
+                        .min(until.saturating_duration_since(tokio::time::Instant::now()))
                 });
+                let detail = read_error_body(response, idle).await;
+                let delay = requested.unwrap_or_else(|| provider_retry_delay(attempt));
+                if !retry
+                    || !is_transient_provider_failure(Some(status), &detail)
+                    || !retry_fits(&mut retry_deadline, delay)
+                {
+                    super::http_diagnostics::record_failure(stderr, Some(status));
+                    return Err(HttpProviderFailure {
+                        status: Some(status),
+                        detail,
+                        attempts: attempt,
+                        connected: true,
+                        earlier: describe_attempts(&attempt_failures, true),
+                        retry_after: requested,
+                    });
+                }
+                attempt_failures.push(TransportAttempt {
+                    number: attempt,
+                    cause: TransportCause::Answered(status),
+                    waited: started.elapsed(),
+                    chain: String::new(),
+                });
+                (provider_failure_label(Some(status), &detail), delay)
             }
             Err(error) => {
                 let failed = TransportAttempt::new(attempt, error, started.elapsed());
-                let retry = retry_allowed && attempt < max_attempts && failed.retryable();
+                let delay = provider_retry_delay(attempt);
+                let retry = retry && failed.retryable() && retry_fits(&mut retry_deadline, delay);
                 let label = format!(
                     "{} after {}",
                     failed.cause.says(),
                     spoken_wait(failed.waited)
                 );
                 attempt_failures.push(failed);
-                if retry {
-                    let delay = provider_retry_delay(attempt);
-                    push_provider_retry_trace(
-                        stderr,
-                        format!(
-                            "{backend} attempt {attempt}/{max_attempts} failed ({label}); retrying attempt {}/{} in {} ms",
-                            attempt + 1,
-                            max_attempts,
-                            delay.as_millis()
-                        ),
-                    );
-                    if let Some(progress) = progress {
-                        progress.backoff();
-                    }
-                    tokio::time::sleep(delay).await;
-                    attempt += 1;
-                    continue;
+                if !retry {
+                    super::http_diagnostics::record_failure(stderr, None);
+                    return Err(HttpProviderFailure {
+                        status: None,
+                        detail: transport_failure_detail(&attempt_failures),
+                        attempts: attempt,
+                        connected: attempt_failures
+                            .iter()
+                            .any(|failed| failed.cause.connected()),
+                        earlier: String::new(),
+                        retry_after: None,
+                    });
                 }
-                super::http_diagnostics::record_failure(stderr, None);
-                return Err(HttpProviderFailure {
-                    status: None,
-                    detail: transport_failure_detail(&attempt_failures),
-                    attempts: attempt,
-                    connected: attempt_failures
-                        .iter()
-                        .any(|failed| failed.cause.connected()),
-                    earlier: String::new(),
-                });
+                (label, delay)
             }
+        };
+        push_provider_retry_trace(
+            stderr,
+            format!("{backend} attempt {attempt}/{max_attempts} failed ({label}); retrying attempt {}/{} in {} ms",
+                attempt + 1, max_attempts, delay.as_millis()),
+        );
+        if let Some(progress) = progress {
+            progress.backoff(delay);
         }
+        tokio::time::sleep(delay).await;
+        attempt += 1;
     }
+}
+
+fn retry_fits(deadline: &mut Option<tokio::time::Instant>, delay: Duration) -> bool {
+    let now = tokio::time::Instant::now();
+    let until = deadline.get_or_insert(now + PROVIDER_RETRY_BUDGET);
+    delay <= MAX_PROVIDER_DELAY && delay < until.saturating_duration_since(now)
 }
 
 fn format_provider_failure(
@@ -11154,7 +11186,11 @@ fn format_provider_failure(
                 format!(" Earlier attempts: {}.", failure.earlier)
             };
             format!(
-                "{backend} error {status}{attempts}:{suffix}{earlier} Provider response: {}",
+                "{backend} error {status}{attempts}:{suffix}{earlier}{} Provider response: {}",
+                failure
+                    .retry_after
+                    .map(|delay| format!(" Retry-After: {} s.", delay.as_secs()))
+                    .unwrap_or_default(),
                 failure.detail
             )
         }
@@ -11847,9 +11883,9 @@ pub async fn start_ollama_http_with_idle(
         let mut provider_attempt = initial_provider_attempt;
         let mut request_started_at = initial_request_started_at;
         let mut http_turn_index = 0u32;
-        // Be deliberately stricter than the minimum invariant: after ANY tool
-        // execution, not only a known write tool, a model request is no longer
-        // replayable. Tool catalogues do not yet expose idempotency metadata.
+        // After any tool, do not regenerate a broken response stream just
+        // because no text was visible. Resending an unanswered POST with
+        // the completed results already attached is a separate decision.
         let mut external_effect_observed = false;
         let mut turn: usize = 0;
 
@@ -12268,7 +12304,7 @@ pub async fn start_ollama_http_with_idle(
                 );
                 replay_hold.discard();
                 if let Some(progress) = run_progress.as_ref() {
-                    progress.backoff();
+                    progress.backoff(delay);
                 }
                 tokio::select! {
                     biased;
@@ -12293,9 +12329,9 @@ pub async fn start_ollama_http_with_idle(
                         backend,
                         provider_attempt + 1,
                         HTTP_PROVIDER_MAX_ATTEMPTS,
-                        // The replayed request may itself hit a transient HTTP
-                        // failure; once a tool has run, that one is not replayed.
-                        !external_effect_observed,
+                        // Only the remaining attempts on this same request.
+                        // The stream regeneration guard above still applies.
+                        true,
                         &stderr_clone,
                     idle_limit,
                     run_progress.as_ref(),
@@ -12886,24 +12922,27 @@ pub async fn start_ollama_http_with_idle(
                             auth_key.as_deref(),
                             backend,
                             1,
-                            1,
-                            false,
+                            HTTP_PROVIDER_MAX_ATTEMPTS,
+                            true,
                             &stderr_clone,
                     idle_limit,
                     run_progress.as_ref(),
                         ) => result,
                     };
                     response = match final_answer {
-                        Ok((response, _)) => response,
+                        Ok((response, attempt)) => {
+                            provider_attempt = attempt;
+                            response
+                        }
                         Err(failure) => {
+                            let msg = format_provider_failure(
+                                backend,
+                                &base,
+                                &failure,
+                                " On the final-answer turn.",
+                            );
                             if let Ok(mut se) = stderr_clone.lock() {
-                                se.push(format!(
-                                    "{backend} refused the final-answer turn: {}. Automatic retry was skipped because a tool had already executed",
-                                    match failure.status {
-                                        Some(status) => format!("HTTP {status}"),
-                                        None => failure.detail,
-                                    }
-                                ));
+                                se.push(msg);
                             }
                             break false;
                         }
@@ -13502,7 +13541,7 @@ pub async fn start_ollama_http_with_idle(
                     None => {
                         // Set before awaiting the tool: a timeout or panic may
                         // happen after the external system accepted the call.
-                        // From this point onward no provider retry is safe.
+                        // Never rewind the loop across this point.
                         external_effect_observed = true;
                         if let Some(progress) = run_progress.as_ref() {
                             // Its category only, before it runs; no inactivity
@@ -14540,46 +14579,24 @@ pub async fn start_ollama_http_with_idle(
                     auth_key.as_deref(),
                     backend,
                     1,
-                    1,
-                    false,
+                    HTTP_PROVIDER_MAX_ATTEMPTS,
+                    true,
                     &stderr_clone,
                     idle_limit,
                     run_progress.as_ref(),
                 ) => result,
             };
             response = match next_turn {
-                Ok((response, _)) => {
-                    provider_attempt = 1;
+                Ok((response, attempt)) => {
+                    provider_attempt = attempt;
                     response
                 }
-                Err(failure) if failure.status.is_some() => {
-                    let status = failure.status.expect("guarded above");
-                    let provider_body = failure.detail;
-                    // `no user query found in messages` is not a tool-calling
-                    // problem: Ollama dropped the whole history, user turn
-                    // included, to fit a window too small for the tool results.
-                    let msg = if provider_body.contains("no user query found") {
-                        format!(
-                            "{backend} error {status} on tool round-trip {turn}: the prompt outgrew the context window, so the provider truncated the history until the user turn itself was gone. Reduce what the tools return, or raise KRONN_OLLAMA_NUM_CTX_CAP. Provider response: {}",
-                            provider_body.trim()
-                        )
-                    } else {
-                        format!(
-                            "{backend} error {status} on tool round-trip {turn}. Automatic retry was skipped because a tool had already executed. Provider response: {}",
-                            provider_body.trim()
-                        )
-                    };
-                    tracing::warn!(target: "kronn::agent::tools", "{}", msg);
-                    if let Ok(mut se) = stderr_clone.lock() {
-                        se.push(msg);
-                    }
-                    break false;
-                }
                 Err(failure) => {
-                    let msg = format!(
-                        "{backend} unreachable on tool round-trip {turn}: {}. Automatic retry was skipped because a tool had already executed",
-                        failure.detail
-                    );
+                    let mut location = format!(" On tool round-trip {turn}.");
+                    if failure.detail.contains("no user query found") {
+                        location.push_str(" The prompt outgrew the context window. Reduce what the tools return or raise KRONN_OLLAMA_NUM_CTX_CAP.");
+                    }
+                    let msg = format_provider_failure(backend, &base, &failure, &location);
                     tracing::warn!(target: "kronn::agent::tools", "{}", msg);
                     if let Ok(mut se) = stderr_clone.lock() {
                         se.push(msg);

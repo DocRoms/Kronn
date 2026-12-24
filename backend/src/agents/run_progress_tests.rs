@@ -562,6 +562,10 @@ fn a_request_after_output_waits_for_the_next_answer() {
         timeline(&next),
         vec![AgentRunPhase::Preparing, AgentRunPhase::WaitingModel]
     );
-    progress.backoff();
+    progress.backoff(Duration::from_secs(120));
+    let waiting = progress.snapshot();
+    assert!(waiting.provider_retry_at_ms.unwrap() >= 120_000);
     assert_eq!(progress.snapshot().idle_limit_ms, None);
+    progress.request_sent(Some(Duration::from_secs(30)));
+    assert_eq!(progress.snapshot().provider_retry_at_ms, None);
 }

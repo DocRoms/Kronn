@@ -2364,7 +2364,7 @@ async fn http_progress_shows_a_tool_while_it_runs_then_the_wait_for_the_next_ans
     assert_eq!(progress.snapshot().phase, AgentRunPhase::Responding);
 }
 
-/// A transient failure: the backoff runs with no countdown, then the retry
+/// A transient failure: the backoff runs with no idle countdown, then the retry
 /// has its own fresh deadline.
 #[tokio::test]
 #[serial]
@@ -2406,6 +2406,28 @@ async fn http_progress_gives_each_attempt_its_own_deadline() {
     let mut running = start.await.unwrap().expect("the retry starts the run");
     drain(&mut running).await;
     assert!(running.child.wait().await.unwrap().success());
+}
+
+#[test]
+fn retry_after_accepts_http_dates_and_cannot_reset_the_retry_budget() {
+    let mut headers = reqwest::header::HeaderMap::new();
+    let when = chrono::Utc::now() + chrono::Duration::seconds(70);
+    headers.insert(
+        reqwest::header::RETRY_AFTER,
+        when.format("%a, %d %b %Y %H:%M:%S GMT")
+            .to_string()
+            .parse()
+            .unwrap(),
+    );
+    let delay = retry_after(&headers).unwrap();
+    assert!((60..=70).contains(&delay.as_secs()));
+    headers.insert(reqwest::header::RETRY_AFTER, "invalid".parse().unwrap());
+    assert_eq!(retry_after(&headers), None);
+    let mut deadline = Some(tokio::time::Instant::now() + Duration::from_secs(60));
+    let original = deadline;
+    assert!(!retry_fits(&mut deadline, Duration::from_secs(120)));
+    assert_eq!(deadline, original);
+    assert!(retry_fits(&mut deadline, Duration::from_secs(2)));
 }
 
 /// A model that goes silent mid-answer, or never answers, is stopped for
