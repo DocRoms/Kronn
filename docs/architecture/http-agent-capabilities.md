@@ -198,7 +198,7 @@ including projects added later and those with a saved read or planning grant.
 Returning to Standard or Trusted restores the saved permissions on the next
 check. A worker still runs in the checkout assigned to its task.
 [src: file: backend/src/db/discussion_scope.rs:137#room_runs_workers_on]
-[src: file: backend/src/db/discussion_scope.rs:407#scope_for_caller]
+[src: file: backend/src/db/discussion_scope.rs:426#scope_for_caller]
 [src: file: backend/src/api/agent_tools_http_roots_tests.rs:262#full_access_temporarily_supersedes_a_read_grant]
 
 For a task in another repository, pass its `project_id` to `agent_list`.
@@ -207,9 +207,9 @@ that project. Omit the id for the room's own repository. Copy an available
 `worker` into `task_exec_prepare`, including the exact session id for a CLI.
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
-[src: file: backend/src/api/orchestration.rs:24953-24983#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:24955-24985#target_aware_task_worker_catalogue_for_discussion]
 [src: file: backend/src/core/agent_fallback.rs:340-343#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:29252-29253#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:29254-29255#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -308,9 +308,9 @@ attempt history. The execution waits in `ChangesRequested` and the parent
 discussion receives a request to select a worker with Git access through
 `task_exec_reassign`. The hold survives restarts. Choosing another HTTP worker
 is refused for this attempt. A failed validation can still return to the same worker.
-[src: file: backend/src/db/orchestration.rs:11903-11905#awaiting_git_worker]
+[src: file: backend/src/db/orchestration.rs:11924-11926#awaiting_git_worker]
 [src: file: backend/src/api/orchestration.rs:10237-10389#send_merge_conflict]
-[src: file: backend/src/db/orchestration.rs:6962-7067#commit_integration_rework]
+[src: file: backend/src/db/orchestration.rs:6983-7088#commit_integration_rework]
 
 The general HTTP agent can check `git_status` up to 24 times by default, enough to check
 each repository before and after the 12 possible commits. Workers and audits retain the
@@ -644,7 +644,7 @@ contract and can request one step type or shared section. This avoids paying
 the full schema on every turn while keeping both interfaces on the same source.
 The examples are deserialized as real `WorkflowStep` values in regression tests.
 [src: file: backend/src/api/workflow_step_schema.json:1-457#fields_by_type]
-[src: file: backend/scripts/disc-introspection-mcp.py:9895-9897#call_workflow_step_schema]
+[src: file: backend/scripts/disc-introspection-mcp.py:10087-10089#call_workflow_step_schema]
 [src: file: backend/src/api/agent_workflow_tests.rs:146-170#workflow_schema_sections_preserve_the_canonical_contract]
 
 Ollama tool-result clamping preserves this authoring contract as complete JSON

@@ -533,6 +533,7 @@ pub fn get_in_flight_agent_response(
                     last_error: row.get(12)?,
                     connection_id: row.get::<_, Option<String>>(13)?.or(row.get(6)?),
                     progress_phase: row.get(14)?,
+                    queue_position: None,
                 })
             } else {
                 None

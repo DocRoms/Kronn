@@ -405,7 +405,7 @@ impl ActivitySource for TaskWorkerSource {
     fn collect(&self, ctx: &ActivityContext<'_>) -> Result<Vec<ActivityRow>> {
         let mut stmt = ctx.conn.prepare(
             "SELECT e.id, e.task_id, t.task_number, t.title, e.status, e.created_at,
-                    j.last_progress_at, p.name
+                    j.last_progress_at, p.name, j.status
                FROM task_executions e
                JOIN planning_tasks t ON t.id = e.task_id
                JOIN orchestration_runs r ON r.id = e.orchestration_run_id
@@ -425,15 +425,20 @@ impl ActivitySource for TaskWorkerSource {
                     row.get::<_, String>(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows
             .into_iter()
             .map(
-                |(id, task_id, number, title, status, created, progress, project)| {
+                |(id, task_id, number, title, status, created, progress, project, dispatch)| {
+                    // KT-1714 — `Working` with a dispatch still `Pending` waits for a
+                    // worker slot: nothing runs yet, so nothing can be silent.
+                    let waiting = status == "Working" && dispatch.as_deref() == Some("Pending");
                     let state = match status.as_str() {
                         "Pending" | "Provisioning" => ActivityState::Queued,
+                        _ if waiting => ActivityState::Queued,
                         _ => ActivityState::Running,
                     };
                     let mut row = running_row(
@@ -453,7 +458,7 @@ impl ActivitySource for TaskWorkerSource {
                     row.project_name = project;
                     // Only the dispatcher's own progress stamp: a worker with
                     // none reports no continuous signal, which is not a stall.
-                    row.last_activity_at = parse_stored(progress);
+                    row.last_activity_at = parse_stored(progress).filter(|_| !waiting);
                     row
                 },
             )

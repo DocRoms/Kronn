@@ -8,7 +8,7 @@ way to set the limit, so every principal-driven lane was capped at the SQL defau
 
 A task execution gets `max_review_rounds` rounds of `request_changes`. `N` allows `N` re-offers and
 escalates on the `N+1`-th (`new_rounds > max_review_rounds`).
-`[src: file: backend/src/db/orchestration.rs:6303-6399#commit_review_checkpoint]`
+`[src: file: backend/src/db/orchestration.rs:6324-6420#commit_review_checkpoint]`
 
 - **Integer:** 1 to 1000. `0` is refused at every boundary.
   `[src: file: backend/src/models/setup.rs:972-993#parse_review_rounds_arg]`
@@ -87,7 +87,7 @@ touches an execution that exists.
 `target_ref` used to be ignored by `task_exec_launch`, which silently launched from `main`. Both principal
 channels now refuse an argument the tool does not declare, naming it and listing the accepted ones:
 the Python bridge checks against its own `inputSchema` and the native tool layer against its catalogue.
-`[src: file: backend/scripts/disc-introspection-mcp.py:6194#_refuse_unknown_arguments]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:6341#_refuse_unknown_arguments]`
 `[src: file: backend/src/api/agent_tools.rs:1492-1494#unknown_argument_refusal]`
 Note that `task_exec_prepare` does not declare `idempotency_key`: it belongs to the launch. It takes `base_rev`,
 to check the branch the launch will name.
@@ -113,14 +113,14 @@ The browser's « Extend rounds » button on the execution card calls
   A token that owns both rooms (a principal that adopted the child room) is refused as well; that principal
   extends from a token owning only the parent room, or from the UI.
 - The limit changes on that execution only, and the change is journaled (`review_rounds_extended`: actor,
-  reason, previous and new limit). `[src: file: backend/src/db/orchestration.rs:9970-9975#extend_review_rounds]`
+  reason, previous and new limit). `[src: file: backend/src/db/orchestration.rs:9991-9996#extend_review_rounds]`
 - At the cap but still `AwaitingReview`, extending is all it takes: the next `request_changes` is
   accepted instead of escalating.
 - An execution **the limit itself escalated** is also re-offered: the stored findings (the exhausted
   `request_changes` never delivered them) are posted to its worker's room, then it takes the ordinary
   reassignment to the *same* worker, unless the campaign's token budget is spent (see above). Only the
   LATEST entry into `Escalated` counts: a watchdog or quota stall after an older budget escalation is
-  extended but not re-offered. `[src: file: backend/src/api/orchestration.rs:26705-26710#extend_execution_review_rounds]`
+  extended but not re-offered. `[src: file: backend/src/api/orchestration.rs:26707-26712#extend_execution_review_rounds]`
 - Refused once the execution is Done, Failed or Cancelled, when it already has no cap, and without a reason.
 
 The escalation message posted to the principal names this option.

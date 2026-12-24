@@ -171,6 +171,9 @@ Release notes for 0.9.3 and earlier are available in the
   Retrying a message after changing the agent asks the new agent (KT-2399).
 - Task workers: a review request names only the provider fallbacks of the
   round being delivered, not those of earlier rounds (KT-1754).
+- Task workers: a worker waiting for a slot shows its place in the queue in its
+  own discussion, and the activity panel says it is queued instead of running.
+  A reply silent for two minutes or more says since when (KT-1714).
 - Task workers: a worker whose computer went to sleep is no longer interrupted
   for silence when it wakes: its clock moves by the time slept, and a worker
   process lost to the sleep is started again once, with a notice (KT-2236).

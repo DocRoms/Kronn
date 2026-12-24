@@ -2759,6 +2759,7 @@ const fr: TranslationDict = {
   'agentWorking.running': '{0} travaille',
   'agentWorking.queued': "{0} est en file, en attente d'un créneau d'agent",
   'agentWorking.waiting': '{0} attend un créneau libre (quota ou autre run)',
+  'agentWorking.silent': 'aucune activité depuis {0}',
   'agentWorking.details': 'Détails',
   'disc.stopReplyToast': 'Réponse agent arrêtée',
   'disc.partialRecoveredToast.one': '{0} discussion restaurée après redémarrage — réponses d\'agents interrompues récupérées',

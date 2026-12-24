@@ -85,7 +85,7 @@ way:
   message (an explicit `Agent`-kind target from New Discussion) but lost the
   connection on every ordinary follow-up reply. Both resolution points now
   read the discussion's sticky `connection_id` instead.
-  [src: file: backend/src/api/discussions/messaging.rs:259-268#DiscussionAgent]
+  [src: file: backend/src/api/discussions/messaging.rs:259-277#DiscussionAgent]
   (`canonical_targets`'s `DiscussionAgent` branch)
   [src: file: backend/src/api/discussions/messaging.rs:78-91]
   (`native_dispatch_agents_for_targets`'s empty-target fallback)
@@ -105,7 +105,7 @@ the new `OrchestrationParticipant` type (replacing the bare
 `connection_id`, validated the same way and dispatched through the same
 `enqueue_with_connection`/`external_http_runtime` construction discussion
 dispatch already used. [src: file: backend/src/models/compare.rs:128-156]
-[src: file: backend/src/models/discussions.rs:1065-1080#OrchestrationParticipant] (`OrchestrationParticipant`)
+[src: file: backend/src/models/discussions.rs:1069-1084#OrchestrationParticipant] (`OrchestrationParticipant`)
 
 ## Consequences
 

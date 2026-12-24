@@ -54,6 +54,15 @@ describe('AgentWorking', () => {
     expect(screen.queryByTestId('agent-working-details-toggle')).toBeNull();
   });
 
+  it('says since when a running agent shows no activity, and stops once it moves', () => {
+    const { rerender } = render(<AgentWorking state="running" agentLabel="Codex" run={run({ silent_ms: 110_000 })} />);
+    expect(screen.queryByTestId('agent-working-silent')).toBeNull();
+    act(() => { vi.advanceTimersByTime(15_000); });
+    expect(screen.getByTestId('agent-working-silent')).toHaveTextContent('agentWorking.silent 2 min');
+    rerender(<AgentWorking state="running" agentLabel="Codex" run={run({ silent_ms: 0 })} />);
+    expect(screen.queryByTestId('agent-working-silent')).toBeNull();
+  });
+
   it('queued and waiting: their own icon and words, no spinner', () => {
     const { rerender } = render(<AgentWorking state="queued" agentLabel="Ollama" />);
     expect(screen.getByRole('status')).toHaveTextContent('agentWorking.queued Ollama');

@@ -6,7 +6,7 @@ The domain schema, compact HTTP/MCP contract, discussion panel, global backlog,
 human-gated proposal cards and delta-only prompt notifications are implemented.
 `[src: file: backend/src/db/sql/081_planning_tasks.sql:1-99#planning_tasks]`
 `[src: file: backend/src/api/planning.rs:425-633#get_discussion_plan]` `[src: file: backend/src/api/planning.rs:680-727#decide_proposal_item]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:326-650#plan_get]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:327-651#plan_get]`
 `[src: file: frontend/src/pages/PlanningPage.tsx:152-178#withDiscussion]`
 `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:786-998#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:4546-4577#planning_change_count]`
 

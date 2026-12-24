@@ -112,7 +112,7 @@ or relax worker isolation. Workers run through WSL instead; the boundary
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:12000-12010#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:12244-12254#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -192,7 +192,7 @@ identity remains refused; registration does not grant filesystem access.
 An untargeted `disc_append` from a native agent, a workflow step or a
 joined CLI records the message without starting a native reply. Mention an
 agent to hand off. A CLI alias addresses only that session.
-[src: file: backend/src/api/disc_source.rs:785-822#route_joined_peer_turn]
+[src: file: backend/src/api/disc_source.rs:777-814#route_joined_peer_turn]
 
 Claude's SDK model catalogue is discovered independently of these execution
 toggles. It uses an initialization-only, no-prompt CLI process, not the ACP
@@ -335,7 +335,7 @@ project path never reuses that identifier.
   just those two variables, and only from an owner-only regular file. The file
   stays as long as the session's transport, because Vibe restarts the bridge
   for each tool call, and is deleted when the transport is dropped.
-  [src: file: backend/src/acp/bridge_env.rs:19-32#PLAIN] [src: file: backend/src/acp/bridge_env.rs:39-83#SecretEnvFile] [src: file: backend/src/acp/bridge_env.rs:94-130#for_launch] [src: file: backend/scripts/disc-introspection-mcp.py:82-118#_load_bridge_secret_env]
+  [src: file: backend/src/acp/bridge_env.rs:19-32#PLAIN] [src: file: backend/src/acp/bridge_env.rs:39-83#SecretEnvFile] [src: file: backend/src/acp/bridge_env.rs:94-130#for_launch] [src: file: backend/scripts/disc-introspection-mcp.py:83-119#_load_bridge_secret_env]
 - **Vibe's tool identity (KT-1158):** Vibe's `session/request_permission`
   carries only `toolCallId`: no kind, server or arguments. The `tool_call`
   update it sends first names the tool it resolved in `_meta.tool_name`
@@ -416,9 +416,9 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   server. [src: file: backend/src/agents/runner.rs:7587-7608#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
-  [src: file: backend/scripts/disc-introspection-mcp.py:6019-6034#_declared_step_tools]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6019-6034#_declared_step_tools]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6013-6022#_declared_step_tools]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6166-6181#_declared_step_tools]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6166-6181#_declared_step_tools]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6160-6169#_declared_step_tools]
 - The direct CLI fallback (`KRONN_ACP_ADAPTER_*=0`) refuses a declared step
   rather than launch it with every tool.
 

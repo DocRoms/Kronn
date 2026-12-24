@@ -4184,6 +4184,7 @@ export function DiscussionsPage({
                     triggerMessageId={reply.triggerMessageId}
                     status={reply.status}
                     lastError={reply.lastError}
+                    queuePosition={reply.queuePosition}
                     role={reply.agent === activeDiscussion.agent ? 'main' : 'oneOff'}
                     model={reply.agent === activeDiscussion.agent ? activeAgentModel : ONE_OFF_REPLY_MODEL}
                   />

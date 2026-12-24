@@ -376,7 +376,9 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
         ? <ShieldAlert size={12} className="text-warning" aria-hidden="true" />
         : row.state === 'paused'
         ? <Clock size={12} className="text-warning" aria-hidden="true" />
-        : <Loader2 size={12} className={row.state === 'running' ? 'spin text-accent' : 'text-accent'} aria-hidden="true" />}
+        : row.state === 'queued'
+          ? <Clock size={12} className="text-muted" aria-hidden="true" />
+          : <Loader2 size={12} className={row.state === 'running' ? 'spin text-accent' : 'text-accent'} aria-hidden="true" />}
       <span className="activity-row-text">
         <span className="activity-row-name">{row.title}</span>
         <span className="activity-row-meta">

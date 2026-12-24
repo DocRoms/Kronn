@@ -27,6 +27,7 @@ export function PendingAgentReplyMessage({
   triggerMessageId,
   status,
   lastError,
+  queuePosition,
   role,
   model,
 }: {
@@ -39,6 +40,7 @@ export function PendingAgentReplyMessage({
   triggerMessageId: string;
   status: string;
   lastError?: string | null;
+  queuePosition?: number | null;
 }) {
   const { t } = useT();
   const run = useLiveRun(discussionId, { id: replyId, agent, triggerMessageId }, replyIds);
@@ -84,6 +86,7 @@ export function PendingAgentReplyMessage({
         agentLabel={agentLabel}
         model={model}
         run={run}
+        hint={queuePosition != null && !run ? t('orch.exec.queuedPosition', queuePosition) : undefined}
       />
     </Message>
   );

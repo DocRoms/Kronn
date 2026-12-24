@@ -533,7 +533,7 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_lane_warm.rs:3426-3438#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:664#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:445-499#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:17458-17511#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:17460-17513#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -1112,9 +1112,9 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3486-3494#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:661-663#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:16751-16756#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:17661-17664#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:9919#refusal_for]
+[src: file: backend/src/api/orchestration.rs:16753-16758#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:17663-17666#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:9940#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1519,9 +1519,9 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1425-1429#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1405-1414#exceeded]
-[src: file: backend/src/api/orchestration.rs:15899-15912#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:21970#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:25660#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:15901-15914#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:21972#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:25662#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2566-2686#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3634-3738#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
@@ -1601,9 +1601,9 @@ result carries the same `build` measure when cargo printed its phases.
 [src: file: backend/src/core/quick_exec.rs:1401-1451#build_measure]
 [src: file: backend/src/models/agent_jobs.rs:81-95#BuildMeasure]
 [src: file: backend/src/api/orchestration.rs:11450-11478#record_validation_result]
-[src: file: backend/src/db/orchestration.rs:10198-10221#lane_gate_wait_ms]
-[src: file: backend/src/api/orchestration.rs:20785-20826#execution_build_timing]
-[src: file: backend/src/api/orchestration.rs:25716-25749#build_timing_line]
+[src: file: backend/src/db/orchestration.rs:10219-10242#lane_gate_wait_ms]
+[src: file: backend/src/api/orchestration.rs:20787-20828#execution_build_timing]
+[src: file: backend/src/api/orchestration.rs:25718-25751#build_timing_line]
 [src: file: backend/src/models/orchestration.rs:1725-1742#TaskExecutionBuildTiming]
 
 Tests: `kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output`,

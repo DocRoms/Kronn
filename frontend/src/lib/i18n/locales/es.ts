@@ -2749,6 +2749,7 @@ const es: TranslationDict = {
   'agentWorking.running': '{0} está trabajando',
   'agentWorking.queued': '{0} está en cola, esperando un turno de agente',
   'agentWorking.waiting': '{0} espera un turno libre (cuota u otra ejecución)',
+  'agentWorking.silent': 'sin actividad desde hace {0}',
   'agentWorking.details': 'Detalles',
   'disc.stopReplyToast': 'Respuesta del agente detenida',
   'disc.partialRecoveredToast.one': '{0} discusión restaurada tras reinicio — respuestas de agente interrumpidas recuperadas',

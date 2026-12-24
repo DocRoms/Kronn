@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Hourglass, Pause } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
-import { formatDuration, runElapsedMs, type LiveRun } from '../lib/agentRunProgress';
+import { formatDuration, runElapsedMs, silentMs, type LiveRun } from '../lib/agentRunProgress';
 import { useSecondTicker } from '../hooks/useSecondTicker';
 import { LoadingState } from './ui/LoadingState';
 import { agentModelText, type AgentIdentityModel } from './ui/agentIdentityKinds';
@@ -32,6 +32,9 @@ export interface AgentWorkingProps {
   logs?: ReactNode;
 }
 
+/** Below it, an agent that thinks or builds is not worth a remark. */
+export const SILENCE_SHOWN_AFTER_MS = 2 * 60_000;
+
 /** KT-1906 — the one block that says an agent is working on a reply, whatever
  *  the bubble: what it does, for how long, and its phases folded under Details. */
 export function AgentWorking({
@@ -57,6 +60,7 @@ export function AgentWorking({
   const phase = state === 'running' && run ? t(`runProgress.phase.${run.progress.phase}`, agentLabel) : null;
   const sentence = label
     ?? (phase ? `${agentLabel} · ${phase}` : t(`agentWorking.${state}`, agentLabel));
+  const silent = state === 'running' && run && !stopped ? silentMs(run, now) : 0;
   const modelText = model?.kind === 'id' ? agentModelText(model, t) : null;
 
   return (
@@ -76,6 +80,11 @@ export function AgentWorking({
         {elapsedMs !== null && (
           <span className="agent-working-meta agent-working-time" data-testid="agent-working-elapsed">
             {formatDuration(elapsedMs)}
+          </span>
+        )}
+        {silent >= SILENCE_SHOWN_AFTER_MS && (
+          <span className="agent-working-meta" data-testid="agent-working-silent">
+            {t('agentWorking.silent', formatDuration(silent))}
           </span>
         )}
         {hint && <span className="agent-working-meta agent-working-hint">{hint}</span>}

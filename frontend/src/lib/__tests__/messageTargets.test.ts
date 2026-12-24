@@ -231,6 +231,7 @@ describe('typed composer targets', () => {
       {
         id: 'job-refused', triggerMessageId: 'u-1', agent: 'ClaudeCode', status: 'Failed',
         lastError: 'the selected external API connection no longer matches this agent target',
+        queuePosition: null,
       },
     ]);
   });
@@ -249,8 +250,8 @@ describe('typed composer targets', () => {
     }> };
 
     expect(pendingAgentReplies(discussion)).toEqual([
-      { id: 'job-old', triggerMessageId: 'u-old', agent: 'Ollama', status: 'Running', lastError: null },
-      { id: 'job-new', triggerMessageId: 'u-new', agent: 'Ollama', status: 'Pending', lastError: null },
+      { id: 'job-old', triggerMessageId: 'u-old', agent: 'Ollama', status: 'Running', lastError: null, queuePosition: null },
+      { id: 'job-new', triggerMessageId: 'u-new', agent: 'Ollama', status: 'Pending', lastError: null, queuePosition: null },
     ]);
   });
 
