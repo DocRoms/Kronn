@@ -5708,6 +5708,8 @@ fn the_evidence_an_integration_stored_follows_the_tick_of_a_worker_item() {
                 rank: None,
                 project_ids: None,
                 tags: None,
+                add_tags: None,
+                remove_tags: None,
                 definition_of_done: Some(vec![crate::models::CreatePlanningDodItem {
                     id: Some("dod-e".into()),
                     sentence: "E holds".into(),
@@ -7790,6 +7792,8 @@ fn set_task_dod(
         rank: None,
         project_ids: None,
         tags: None,
+        add_tags: None,
+        remove_tags: None,
         definition_of_done: Some(items),
         links: None,
         actor: crate::models::PlanningActor::default(),

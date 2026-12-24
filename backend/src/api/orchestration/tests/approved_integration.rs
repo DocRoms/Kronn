@@ -85,6 +85,8 @@ async fn set_task_status(db: &Database, task_ref: &str, status: PlanningTaskStat
                 rank: None,
                 project_ids: None,
                 tags: None,
+                add_tags: None,
+                remove_tags: None,
                 definition_of_done: None,
                 links: None,
                 actor: test_actor(),

@@ -14814,7 +14814,20 @@ export type UpdatePlanningDodItemRequest = { completed: boolean,
  */
 evidence?: string | null, actor?: PlanningActor, };
 
-export type UpdatePlanningTaskRequest = { title?: string | null, description?: string | null, status?: PlanningTaskStatus | null, priority?: PlanningTaskPriority | null, parent_id?: string | null | null, blocked_reason?: string | null | null, rank?: number | null, project_ids?: Array<string> | null, tags?: Array<string> | null, definition_of_done?: Array<CreatePlanningDodItem> | null, links?: Array<CreatePlanningTaskLink> | null,
+export type UpdatePlanningTaskRequest = { title?: string | null, description?: string | null, status?: PlanningTaskStatus | null, priority?: PlanningTaskPriority | null, parent_id?: string | null | null, blocked_reason?: string | null | null, rank?: number | null, project_ids?: Array<string> | null,
+/**
+ * Replaces every tag of the task.
+ */
+tags?: Array<string> | null,
+/**
+ * Adds these tags and leaves the others as they are now (KT-799), so two
+ * writers never erase each other's. Not with `tags`.
+ */
+add_tags?: Array<string>,
+/**
+ * Removes these tags only. Not with `tags`.
+ */
+remove_tags?: Array<string>, definition_of_done?: Array<CreatePlanningDodItem> | null, links?: Array<CreatePlanningTaskLink> | null,
 /**
  * Pin/unpin as favourite; omit to leave untouched.
  */

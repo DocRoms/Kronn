@@ -200,6 +200,10 @@ taught this contract in the same prompt/instruction layer that advertises the
 discussion-history tools `disc_meta`, `disc_get_message` and `disc_summarize`:
 the delayed history notice also lists the Planning reads and says how to write (a direct `task_create`, or a `kronn-plan-action` proposal). `[src: file: backend/src/api/disc_prompts.rs:584-614#introspection_notice]`
 
+`task_update(add_tags, remove_tags)` changes only the tags it names, on what the
+writing transaction reads: two writers never erase each other's tag (KT-799).
+Prefer it to `tags`.
+
 `task_update(tags)` replaces a task's tags, with one exception (KT-2210): when
 the writer is not a human, the tag of each task board the open task is a card
 of (the board's stored order lists it) stays, because a board row leaves that
