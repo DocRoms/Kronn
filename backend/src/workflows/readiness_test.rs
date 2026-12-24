@@ -240,6 +240,36 @@ fn fixable_blockers_are_not_human_only_and_carry_an_action() {
     assert_eq!(readiness.human_approval_count, 1);
 }
 
+// KT-2652: on Windows the run opened, then failed at this step.
+#[test]
+fn a_scripted_step_is_flagged_where_no_run_folder_can_hold_its_copy() {
+    let scripted = WorkflowStep {
+        name: "script".into(),
+        step_type: StepType::Exec,
+        exec_command: Some("python3".into()),
+        exec_args: vec!["tool.py".into()],
+        exec_script_files: vec![ExecScriptFile {
+            path: "tool.py".into(),
+            sha256: "a".repeat(64),
+        }],
+        ..Default::default()
+    };
+    let plain = WorkflowStep {
+        exec_script_files: vec![],
+        ..scripted.clone()
+    };
+    assert!(scripts_without_run_folder(&scripted, false));
+    assert!(!scripts_without_run_folder(&scripted, true));
+    assert!(!scripts_without_run_folder(&plain, false));
+
+    let readiness = assess(&workflow("w", vec![scripted], vec![]), &HashMap::new());
+    let flagged = readiness.blockers.iter().any(|b| {
+        b.reason.as_deref() == Some(SCRIPTS_NEED_RUN_FOLDER_REASON)
+            && b.step.as_deref() == Some("script")
+    });
+    assert_eq!(flagged, cfg!(windows), "{:?}", readiness.blockers);
+}
+
 #[test]
 fn missing_children_and_cycles_stay_explicit() {
     let a = workflow(

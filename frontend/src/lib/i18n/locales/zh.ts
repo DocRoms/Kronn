@@ -10013,6 +10013,8 @@ const zh: TranslationDict = {
   "refusal.concurrencyLimitHeldBy": "进行中的运行：{0}。",
   "wf.blockerReason.sub_workflow_foreach_needs_project": "foreach 需要项目",
   "wf.blockerReason.sub_workflow_child_disabled": "子工作流已禁用",
+  "wf.blockerReason.scripts_need_run_folder": "Windows 上无法运行脚本",
+  "wf.scriptsNeedRunFolder.explain": "Kronn 目前无法在 Windows 上运行仓库中已批准的脚本：运行到此步骤时会失败。请在 macOS、Linux、WSL2 或 Docker 上的 Kronn 中运行此工作流。",
   "wf.blockerReason.sub_workflow_foreach_child_other_project": "foreach 子工作流属于其他项目",
   "wf.foreachWorktree.explainNoProject": "此步骤为运行工作树中某个文件的每一项启动一个子工作流。此工作流没有项目，因此没有工作树：每次运行都会失败。请将此工作流关联到一个项目。",
   "wf.childDisabled.explain": "此步骤启动一个已禁用的子工作流：每次运行都会在此停止。请重新启用该子工作流，或删除此步骤。",
