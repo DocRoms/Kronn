@@ -253,6 +253,9 @@ fn caffeinate_dies_with_its_lease_holder(end: End) {
     if crate::own_process::delegated(module_path!(), name) {
         return;
     }
+    if !kronn::core::test_mode::can_observe_child() {
+        return;
+    }
     let scratch = tempfile::tempdir().unwrap();
     let mut owned = spawn_helper("1", scratch.path());
     let helper_pid = owned.helper.as_ref().unwrap().id();

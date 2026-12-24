@@ -798,7 +798,12 @@ mod tests {
         use std::os::unix::fs::FileTypeExt;
         let (root, _) = dirs();
         let socket = root.path().join("s.sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let Some(_listener) = crate::core::test_mode::probe(
+            "Unix-socket bind",
+            std::os::unix::net::UnixListener::bind(&socket),
+        ) else {
+            return;
+        };
         let fifo = std::ffi::CString::new(root.path().join("pipe").as_os_str().as_encoded_bytes())
             .unwrap();
         // SAFETY: valid path; test-only.

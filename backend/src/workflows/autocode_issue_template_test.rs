@@ -487,11 +487,26 @@ fn report_the_loopback_probe_for_the_seatbelt_test() {
         None => println!("loopback-probe=allowed"),
         Some(refusal) => println!("loopback-probe=refused: {refusal}"),
     }
+    #[cfg(target_os = "macos")]
+    {
+        use crate::core::test_mode::{can_observe_child, probe};
+        let dir = tempfile::tempdir().unwrap();
+        let socket = std::os::unix::net::UnixListener::bind(dir.path().join("s"));
+        if probe("Unix-socket bind", socket).is_some() {
+            println!("Unix-socket bind allowed");
+        }
+        if can_observe_child() {
+            println!("process table allowed");
+        } else {
+            println!("process table refused");
+        }
+    }
 }
 
 /// KT-2036: under the validation Seatbelt profile (built by the same helper
 /// the validations use) the probe reports the loopback connect refused, and
-/// under a profile that allows everything it reports it allowed.
+/// under a profile that allows everything it reports it allowed. Exercise
+/// the socket and process table probes under the same profiles (KT-2042).
 #[cfg(target_os = "macos")] // runs /usr/bin/sandbox-exec, which only macOS has
 #[test]
 fn under_the_validation_seatbelt_profile_the_probe_reports_a_refused_loopback_connect() {
@@ -517,7 +532,11 @@ fn under_the_validation_seatbelt_profile_the_probe_reports_a_refused_loopback_co
             // This process is itself sandboxed: no profile can be applied.
             return None;
         }
-        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+        assert!(output.status.success(), "probe failed: {stderr}");
+        Some(format!(
+            "{}\n{stderr}",
+            String::from_utf8_lossy(&output.stdout)
+        ))
     };
 
     let Some(open) = probe_under("(version 1)(allow default)") else {
@@ -525,11 +544,20 @@ fn under_the_validation_seatbelt_profile_the_probe_reports_a_refused_loopback_co
         return crate::core::cmd::skip_without_real_sandbox(missing);
     };
     assert!(open.contains("loopback-probe=allowed"), "{open}");
+    assert!(open.contains("Unix-socket bind allowed"), "{open}");
+    if crate::core::test_mode::can_observe_child() {
+        assert!(open.contains("process table allowed"), "{open}");
+    }
 
     let profile =
         crate::core::task_worker_sandbox::seatbelt_profile(std::slice::from_ref(&scratch_dir))
             .unwrap();
     let confined = probe_under(&profile).expect("the open profile applied, so does this one");
+    assert!(
+        confined.contains("skipped: the validation sandbox refuses Unix-socket bind (EPERM)"),
+        "{confined}"
+    );
+    assert!(confined.contains("process table refused"), "{confined}");
     assert!(
         confined.contains("loopback-probe=refused"),
         "{confined}\n{profile}"

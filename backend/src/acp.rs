@@ -4751,15 +4751,18 @@ done"#]);
 
     #[cfg(unix)]
     impl FixtureLink {
-        fn new() -> Self {
+        fn bind() -> Option<Self> {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("acp-fixture.sock");
-            let listener = tokio::net::UnixListener::bind(&path).unwrap();
-            Self {
+            let listener = crate::core::test_mode::probe(
+                "Unix-socket bind",
+                tokio::net::UnixListener::bind(&path),
+            )?;
+            Some(Self {
                 _dir: dir,
                 path,
                 listener,
-            }
+            })
         }
 
         /// python3 is already a project dependency (`core::mcp_scanner`,
@@ -4833,7 +4836,9 @@ while True:
     #[cfg(unix)] // relies on POSIX process groups and signals
     #[tokio::test]
     async fn a_rejected_negotiation_dropped_terminates_the_owned_fixture() {
-        let link = FixtureLink::new();
+        let Some(link) = FixtureLink::bind() else {
+            return;
+        };
         let command = link.command(Some(
             r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2}}"#,
         ));
@@ -4865,7 +4870,9 @@ while True:
     #[cfg(unix)] // relies on POSIX process groups and signals
     #[tokio::test]
     async fn shutdown_is_idempotent_and_reaps_the_owned_fixture() {
-        let link = FixtureLink::new();
+        let Some(link) = FixtureLink::bind() else {
+            return;
+        };
         let transport = AcpJsonRpcTransport::spawn(AcpAgent::OpenCode, link.command(None), false)
             .await
             .unwrap();
