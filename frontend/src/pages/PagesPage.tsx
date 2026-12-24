@@ -75,6 +75,7 @@ import {
   usePublishPageDataWhenChanged,
 } from '../hooks/useLivePageActions';
 import { useLivePageDataPush } from '../hooks/useLivePageDataPush';
+import { usePollWhileVisible } from '../hooks/usePollWhileVisible';
 import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
@@ -94,7 +95,8 @@ import './PagesPage.css';
 
 type ArtifactPanelTab = 'sync' | 'details';
 
-const REFRESH_MS = 30_000;
+const LIBRARY_REFRESH_MS = 10_000;
+const DETAIL_REFRESH_MS = 30_000;
 const PAGE_NAVIGATION_STORAGE_KEY = 'kronn:pageNavigation';
 const PAGE_COLLAPSED_STORAGE_KEY = 'kronn:pageCollapsedSections';
 
@@ -439,7 +441,13 @@ export function PagesPage({
     setComparisonRevisionId(null);
   }, [detailReads, pageLoads, reloadPageActions, showDetail]);
 
+  const activeRefresh = useRef<symbol | null>(null);
+  const lastDetailRead = useRef(0);
   const refresh = useCallback(async (selectedOverride?: string | null, incremental = false) => {
+    // A user action supersedes a poll. A poll never supersedes a pending read.
+    if (incremental && activeRefresh.current !== null) return;
+    const request = Symbol();
+    activeRefresh.current = request;
     const selectedAtStart = selectedIdRef.current;
     try {
       const [list, folders] = await Promise.all([
@@ -447,6 +455,7 @@ export function PagesPage({
         // The folders only group what the list holds: a failed read shows no folder, never no library.
         Promise.resolve().then(() => pagesApi.runFolders()).then(found => found ?? [], () => []),
       ]);
+      if (activeRefresh.current !== request) return;
       setPages(list);
       setRunFolders(folders);
       const requestedId = requestedPageIdRef.current;
@@ -463,7 +472,12 @@ export function PagesPage({
         ?? null;
       choosePage(target);
       if (target) {
-        await loadDetail(target, incremental);
+        // The list is cheap. Keep the open frame and its panels on their
+        // existing fallback cadence unless selection changed.
+        if (!incremental || target !== detailRef.current?.id || Date.now() - lastDetailRead.current >= DETAIL_REFRESH_MS) {
+          lastDetailRead.current = Date.now();
+          await loadDetail(target, incremental);
+        }
       } else {
         // A phone whose Page is gone shows the list, not an empty pane; a list the person closed stays closed.
         if (isMobileRef.current && selectedAtStart !== null) setSidebarOpen(true);
@@ -482,11 +496,14 @@ export function PagesPage({
         requestedPageIdRef.current = null;
         selectionConsumedRef.current?.();
       }
-      setError(null);
+      if (activeRefresh.current === request) setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (activeRefresh.current === request) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setLoading(false);
+      if (activeRefresh.current === request) {
+        activeRefresh.current = null;
+        setLoading(false);
+      }
     }
   }, [choosePage, closeEditors, detailReads, loadDetail, pageLoads, putDetail, reloadPageActions, setSidebarOpen]);
 
@@ -511,11 +528,9 @@ export function PagesPage({
     selectionConsumedRef.current = onInitialSelectionConsumed;
     if (requested && requested !== selectedId) void refreshRef.current();
   }, [selectedPageId, initialSelectedPageId, onInitialSelectionConsumed, selectedId]);
-  useEffect(() => {
-    if (editingHtml) return undefined;
-    const timer = window.setInterval(() => { void refreshRef.current(undefined, true); }, REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [editingHtml]);
+  usePollWhileVisible(() => {
+    if (!editingHtml) void refreshRef.current(undefined, true);
+  }, LIBRARY_REFRESH_MS);
 
   // A publish reaches the open Page at once; HTML edits in progress are kept.
   useLivePageDataPush(selectedId, () => {

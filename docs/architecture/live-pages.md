@@ -1157,6 +1157,11 @@ longer offered, and its old id refuses a launch.
 [src: file: backend/src/db/live_page_actions.rs:943-986#prefill_values]
 [src: file: backend/src/db/live_page_actions.rs:617-631#list_for_live_page]
 
+The visible Artifacts list checks for new and renamed pages every 10 seconds
+and on return to the tab. It waits during HTML edits or an outstanding refresh.
+The open page and its panels keep their separate 30-second fallback (KT-2574).
+[src: file: frontend/src/pages/PagesPage.tsx:531-533#usePollWhileVisible]
+
 The periodic refresh of an Artifact (every 30 s, in the Artifacts view and in its own
 tab) keeps an open card, and what was typed in it, while the Artifact still offers
 its action; switching Artifact closes it. When new data makes the Artifact redraw its
