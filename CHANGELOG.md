@@ -434,6 +434,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Vibe can open a session when a plugin name contains spaces. Sync updates
   existing Kronn entries to match Vibe’s names. ACP session errors now list
   the project servers declared at startup (KT-2052).
+- When Codex cannot protect all paths in a discussion, it names the projects to
+  open for reading or remove in the saved interface language (KT-2579).
 
 ### Internal
 
