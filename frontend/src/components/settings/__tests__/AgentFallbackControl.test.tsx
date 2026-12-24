@@ -241,11 +241,30 @@ describe('the fallback rows of an agent card', () => {
       mode: 'standard',
       links: [{ agent: 'Ollama', model: 'qwen3', mode: 'standard', transport: 'local', gaps: ['no_mcp_tools', 'capped_context'] }],
     });
-    const cooldown: Cooldown = { agent: 'ClaudeCode', until: '2026-11-10T14:00:00Z', reason: 'quota_exhausted' };
-    await mountControl({ chains: [chain], cooldown });
+    const cooldown: Cooldown = { agent: 'ClaudeCode', model: '', until: '2026-11-10T14:00:00Z', reason: 'quota_exhausted' };
+    await mountControl({ chains: [chain], cooldowns: [cooldown] });
     const pill = screen.getByTestId(`${ROW('standard')}-link-0`);
     expect(pill.querySelector('.fbp-gap')?.getAttribute('title')).toContain('pas d’outils MCP, fenêtre de contexte réduite');
-    expect(screen.getByTestId('agent-fallback-cooldown-ClaudeCode').textContent).toContain('quota exhausted');
+    expect(screen.getByTestId('agent-fallback-cooldown-ClaudeCode')).toHaveTextContent('quota épuisé');
+  });
+
+  it('distinguishes model and agent cooldowns and clears only the selected entry', async () => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(14, 35, 0, 0);
+    const agent: Cooldown = { agent: 'ClaudeCode', model: '', until: tomorrow.toISOString(), reason: 'quota_exhausted' };
+    const model = { ...agent, model: 'Fable', reason: 'rate_limit' };
+    const other = { ...model, model: 'Opus' };
+    const onClearCooldown = vi.fn().mockResolvedValue(undefined);
+    await mountControl({ cooldowns: [agent, model, other], onClearCooldown });
+    const row = screen.getByText('Fable').closest('.set-agent-fallback-cooldown') as HTMLElement;
+    expect(row).toHaveTextContent('limite de débit atteinte');
+    expect(row).toHaveTextContent('14:35');
+    expect(row).toHaveTextContent(tomorrow.toLocaleDateString('fr', { day: 'numeric', month: 'short' }));
+    expect(screen.getByText('Opus')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(within(row).getByRole('button', { name: /Fable/ })); });
+    expect(onClearCooldown).toHaveBeenCalledTimes(1);
+    expect(onClearCooldown).toHaveBeenCalledWith(model);
   });
 });
 

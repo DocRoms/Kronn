@@ -1633,6 +1633,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::setup::get_agent_fallback).post(api::setup::set_agent_fallback),
         )
         .route(
+            "/api/config/agent-fallback/clear-cooldown",
+            post(api::setup::clear_agent_cooldown),
+        )
+        .route(
             "/api/config/connection-fallback",
             axum::routing::post(api::setup::set_connection_fallback),
         )

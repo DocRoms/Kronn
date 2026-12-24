@@ -34,6 +34,8 @@ const {
   setAgentMentionColorMock,
   setAgentConcurrencyMock,
   setAgentFallbackMock,
+  getAgentFallbackMock,
+  clearAgentCooldownMock,
   setAgentToolsMock,
   usageGetMock,
   getModelTiersMock,
@@ -53,6 +55,8 @@ const {
   setAgentMentionColorMock: vi.fn(),
   setAgentConcurrencyMock: vi.fn(),
   setAgentFallbackMock: vi.fn(),
+  getAgentFallbackMock: vi.fn(),
+  clearAgentCooldownMock: vi.fn(),
   setAgentToolsMock: vi.fn(),
   usageGetMock: vi.fn(),
   getModelTiersMock: vi.fn(),
@@ -71,6 +75,8 @@ vi.mock('../../../lib/api', () => buildApiMock({
     setAgentMentionColor: setAgentMentionColorMock as never,
     setAgentConcurrency: setAgentConcurrencyMock as never,
     setAgentFallback: setAgentFallbackMock as never,
+    getAgentFallback: getAgentFallbackMock as never,
+    clearAgentCooldown: clearAgentCooldownMock as never,
     setAgentTools: setAgentToolsMock as never,
     getModelTiers: getModelTiersMock as never,
   },
@@ -202,6 +208,8 @@ beforeEach(() => {
   quotaStatesMock.mockResolvedValue([]);
   rearmQuotaMock.mockReset();
   rearmQuotaMock.mockResolvedValue(true);
+  getAgentFallbackMock.mockReset().mockResolvedValue({ chains: [], cooldowns: [] });
+  clearAgentCooldownMock.mockReset().mockResolvedValue(true);
   catalogListMock.mockReset().mockResolvedValue({ targets: [{
     runtime_target_id: 'agent:claude-code', agent_type: 'ClaudeCode',
     live_refresh_ok: true, stale: false,
@@ -310,6 +318,29 @@ describe('AgentsSection — model-error deep link', () => {
 });
 
 describe('AgentsSection — provider quota re-arm', () => {
+  it('confirms one model, submits once and refreshes the other cooldowns without rearming the provider', async () => {
+    const row = { agent: 'ClaudeCode', model: 'Fable', until: '2031-02-01T10:00:00Z', reason: 'rate_limit' };
+    const other = { ...row, model: 'Opus' };
+    getAgentFallbackMock.mockResolvedValue({ chains: [], cooldowns: [row, other] });
+    renderSection({ agents: [makeAgent({ name: 'Claude Code', agent_type: 'ClaudeCode', installed: true, enabled: true })] });
+    openAgentConfig('ClaudeCode');
+    const button = await screen.findByRole('button', { name: /agents.clearCooldown.*Fable/ });
+    fireEvent.click(button);
+    await dismissConfirm();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(clearAgentCooldownMock).not.toHaveBeenCalled();
+    getAgentFallbackMock.mockResolvedValue({ chains: [], cooldowns: [other] });
+    const retry = await screen.findByRole('button', { name: /agents.clearCooldown.*Fable/ });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await acceptConfirm('agents.clearCooldown');
+    await waitFor(() => expect(screen.queryByTestId('agent-fallback-cooldown-ClaudeCode-Fable')).toBeNull());
+    expect(clearAgentCooldownMock).toHaveBeenCalledTimes(1);
+    expect(clearAgentCooldownMock).toHaveBeenCalledWith(row);
+    expect(screen.getByTestId('agent-fallback-cooldown-ClaudeCode-Opus')).toBeTruthy();
+    expect(rearmQuotaMock).not.toHaveBeenCalled();
+  });
+
   const blockedCodex = () => makeAgent({
     name: 'Codex', agent_type: 'Codex', installed: true, enabled: true,
   });

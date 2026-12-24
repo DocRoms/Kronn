@@ -3399,9 +3399,13 @@ created_at: string,
 has_blob: boolean, };
 
 /**
- * An agent left alone until `until`: new turns go straight to its fallback.
+ * New turns within this scope go to the fallback until `until`.
  */
-export type Cooldown = { agent: AgentType, until: string,
+export type Cooldown = { agent: AgentType,
+/**
+ * An empty model means every model of this agent.
+ */
+model: string, until: string,
 /**
  * A [`Trigger::code`].
  */

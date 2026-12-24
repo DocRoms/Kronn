@@ -467,6 +467,8 @@ Release notes for 0.9.3 and earlier are available in the
   own refresh, even while the card is off screen (KT-2376).
 - Worker capabilities explain the macOS validation limit on local connections.
   Failed Vitest runs through npm and pnpm show the error before the file counts (KT-1985).
+- Agent cards show why a model is on cooldown and when it will return.
+  Operators can clear one pause without affecting other models or a renewed pause (KT-2128).
 
 ### Internal
 

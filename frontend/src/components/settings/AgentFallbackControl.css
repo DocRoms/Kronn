@@ -74,8 +74,19 @@
 
 .set-agent-fallback-cooldown {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
-  gap: var(--kr-sp-1);
+  gap: var(--kr-sp-2);
+  padding: var(--kr-sp-2) 0;
+  border-top: 1px solid var(--kr-border-light);
+  font-size: var(--kr-fs-sm);
+}
+
+.set-agent-fallback-cooldown > span {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* The override of a discussion or a step: the row, and what it does with the default. */
