@@ -442,7 +442,7 @@ pub async fn orchestrate(
     // up-front message.
     {
         let missing = unavailable_local_participants_with(&participants, || async {
-            crate::agents::detect_all_cached(false).await
+            crate::agents::detect_configured(&state.config).await
         })
         .await;
         if !missing.is_empty() {

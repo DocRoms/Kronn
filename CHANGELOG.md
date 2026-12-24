@@ -163,6 +163,10 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Agents: a LiteLLM proxy set in Settings can be mentioned, chosen and added
+  to a debate without `litellm` installed on the machine, and shows as soon as
+  it is saved. A debate also refuses an agent switched off in Settings
+  (KT-2478).
 - Planning: `add_tags` and `remove_tags` change only the tags they name, so two
   writers of one task no longer erase each other's (KT-799).
 - Discussions: a batch still at work no longer offers « Run again », and its live

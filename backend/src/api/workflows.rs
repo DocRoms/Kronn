@@ -8304,7 +8304,7 @@ pub async fn admit_step_agents(
         return Ok(resolved);
     }
     let agents_config = state.config.read().await.agents.clone();
-    let usable: Vec<AgentType> = crate::agents::detect_all_cached(false)
+    let usable: Vec<AgentType> = crate::agents::detect_configured(&state.config)
         .await
         .into_iter()
         .filter(|detection| {
