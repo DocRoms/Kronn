@@ -10878,6 +10878,63 @@ class ResumeBindingTests(unittest.TestCase):
             self.assertIsNone(self.mod._attempt_resume())
         http.assert_not_called()
 
+    def _rpc(self, name, **args):
+        return self.mod._handle({
+            "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+            "params": {"name": name, "arguments": args},
+        })["result"]
+
+    def test_stale_append_then_disc_meta_reloads_after_exactly_one_write(self):
+        m = self.mod
+        m._BRIDGE_SCRIPT_SHA256_AT_LOAD = "old"
+        m._CURRENT_DISC_ID = "d-room"
+        m._write_binding("d-room", "kr-resume-old", agent_type="Codex", last_read_sort_order=6)
+        m._set_read_cursor("d-room", 6)
+        receipt = {"last_message_id": "m7", "last_sort_order": 7}
+        with mock.patch.object(m, "_http", return_value=self._envelope(receipt)) as http, \
+             mock.patch.object(m, "_room_peek_for_tool_result", return_value=None), \
+             mock.patch.object(m, "_declared_step_tools", return_value={"disc_meta", "disc_append"}), \
+             mock.patch.object(m, "_schedule_bridge_reload", return_value={"status": "scheduled"}) as schedule, \
+             mock.patch.object(m.sys, "frozen", False, create=True), mock.patch.object(m.os, "name", "posix"):
+            result = self._rpc("disc_append", content="one", wait_for_reply=False)
+            self.assertEqual(json.loads(result["content"][0]["text"]), receipt)
+            notice = json.loads(result["content"][1]["text"])["bridge_stale"]
+            self.assertIn("disc_meta({})", notice["action"])
+            schedule.assert_not_called()
+            self.assertEqual(http.call_count, 1)
+            self.assertEqual(http.call_args.args[:2], ("POST", "/api/disc/append"))
+            # A subsequent read acknowledges a previously delivered batch.
+            m._stage_read_cursor("d-room", 8)
+            with mock.patch.dict(m.DISPATCH, {"disc_meta": lambda _: {"id": "d-room"}}):
+                meta = self._rpc("disc_meta")
+            schedule.assert_called_once_with()
+            self.assertEqual(json.loads(meta["content"][-1]["text"])["bridge_stale"]["reload"], "scheduled")
+            self.assertEqual(http.call_count, 1)
+        new = _load_module()
+        new._BINDING_DIR = m._BINDING_DIR
+        new._BINDING_PATH_CACHE.update(m._BINDING_PATH_CACHE)
+        with mock.patch.object(new, "_http", side_effect=self._resume_responder("d-room")):
+            self.assertEqual(new._attempt_resume(), "d-room")
+        self.assertEqual(new._read_cursor("d-room"), 8)
+
+    def test_stale_wait_settlement_error_and_unavailable_reload_keep_original_result(self):
+        m = self.mod
+        m._BRIDGE_SCRIPT_SHA256_AT_LOAD = "old"
+        tools = {"disc_wait_for_peer": lambda _: [], "disc_meta": lambda _: {"settled": 1},
+                 "test_error": mock.Mock(side_effect=RuntimeError("test"))}
+        with mock.patch.dict(m.DISPATCH, tools), mock.patch.object(m, "_schedule_bridge_reload") as schedule:
+            for name, args in [("disc_wait_for_peer", {}), ("disc_meta", {"settle": ["m1"]}),
+                               ("test_error", {})]:
+                result = self._rpc(name, **args)
+                self.assertIn("bridge_stale", json.loads(result["content"][-1]["text"]))
+                self.assertEqual(bool(result.get("isError")), name == "test_error")
+            with mock.patch.object(m.sys, "frozen", True, create=True):
+                result = self._rpc("bridge_info")
+            action = json.loads(result["content"][-1]["text"])["bridge_stale"]["action"]
+            self.assertIn("disconnect kronn-internal", action)
+            self.assertIn("reconnect", action)
+            schedule.assert_not_called()
+
     def test_reload_with_new_bridge_id_resumes_same_room(self):
         # Replaces the obsolete PR118 "adhoc id survives reload" test. A
         # reconnect legitimately gives a NEW bridge session id; the resume

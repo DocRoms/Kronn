@@ -11421,6 +11421,57 @@ def _server_capabilities():
     }
 
 
+_RECONNECT_BRIDGE = (
+    "In your CLI's MCP settings, disconnect kronn-internal and reconnect it once. "
+    "Check bridge_info({}) for stale=false, then disc_find_by_session({}) to "
+    "recover the room. Do not repeat a completed write."
+)
+
+
+def _stale_notice(name, args, *, success):
+    """Report drift independently of the tool receipt. Only a short read
+    can request exec after the response, never a write, settlement or wait."""
+    if not _bridge_freshness()["stale"]:
+        return None
+    status = _BRIDGE_RELOAD_STATE["status"]
+    if status == "failed" or getattr(sys, "frozen", False) or os.name == "nt":
+        return {"reload": "unavailable", "action": _RECONNECT_BRIDGE}
+    if success and (name == "bridge_info" or (name == "disc_meta" and not args)):
+        # Incoming calls acknowledge the preceding wait before this point.
+        # Do not lose a live CLI binding if it failed to reach durable storage.
+        disc = _CURRENT_DISC_ID
+        if disc and disc != os.environ.get("KRONN_DISCUSSION_ID"):
+            binding = _read_binding() or {}
+            cursor = _read_cursor(disc)
+            if (binding.get("disc_id") != disc or not binding.get("resume_token")
+                    or (cursor is not None and binding.get("last_read_sort_order") != cursor)):
+                return {"reload": "unavailable", "action": _RECONNECT_BRIDGE}
+        status = _schedule_bridge_reload()["status"]
+    if status == "scheduled":
+        action = "Reload scheduled after this receipt. Do not repeat a completed write."
+    elif status == "failed":
+        action = _RECONNECT_BRIDGE
+    else:
+        action = ("Call disc_meta({}) or bridge_info({}) to reload kronn-internal. "
+                  "Do not repeat a completed write.")
+    return {"reload": status, "action": action}
+
+
+def _with_stale_notice(response, name, args):
+    result = response["result"]
+    try:
+        notice = _stale_notice(name, args, success=not result.get("isError"))
+    except Exception:
+        # A failed freshness probe cannot turn a successful write into a retry.
+        notice = {"reload": "unavailable", "action": _RECONNECT_BRIDGE}
+    if notice:
+        result["content"].append({
+            "type": "text",
+            "text": json.dumps({"bridge_stale": notice}, ensure_ascii=False),
+        })
+    return response
+
+
 def call_bridge_info(_args):
     freshness = _bridge_freshness()
     mtime_now = freshness["mtime_now"]
@@ -11435,10 +11486,8 @@ def call_bridge_info(_args):
         "stale": freshness["stale"],
         "reload": dict(_BRIDGE_RELOAD_STATE),
         "hint": (
-            "stale=true: the on-disk bridge differs from this process. The next "
-            "guarded mutation schedules one transparent reload; retry it once with "
-            "the same idempotency key. If reload.status is failed, reconnect the "
-            "Kronn MCP manually once."
+            "When stale, bridge_info({}) or disc_meta({}) schedules a reload "
+            "after its receipt. If unavailable, reconnect kronn-internal once."
         ),
     }
 
@@ -12786,14 +12835,14 @@ def _handle(req):
                     data["kronn_room"] = room
             if joined_room and isinstance(data, dict):
                 data["kronn_room_joined"] = joined_room
-            return _with_wait_preempted({
+            return _with_stale_notice(_with_wait_preempted({
                 "jsonrpc": "2.0",
                 "id": rid,
                 "result": {"content": [{
                     "type": "text",
                     "text": _render_tool_result(name, data),
                 }]},
-            }, preempted)
+            }, preempted), name, args)
         except BridgeStaleError as e:
             if was_cancelled and suppress_response_on_cancel:
                 return None
@@ -12805,14 +12854,14 @@ def _handle(req):
                 return None
             # Surface a structured error so the agent can either retry
             # with different args or fall back to asking the user.
-            return _with_wait_preempted({
+            return _with_stale_notice(_with_wait_preempted({
                 "jsonrpc": "2.0",
                 "id": rid,
                 "result": {
                     "isError": True,
                     "content": [{"type": "text", "text": f"kronn-internal error: {e}"}],
                 },
-            }, preempted)
+            }, preempted), name, args)
     # Unknown method
     if rid is not None:
         return {
