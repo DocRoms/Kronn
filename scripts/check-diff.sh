@@ -24,4 +24,7 @@ git diff --check || status=1
 if [[ $status -ne 0 ]]; then
     echo "check-diff: whitespace errors or conflict markers since ${base}" >&2
 fi
+if ! python3 "$(dirname "$0")/ci/check_ts_exports.py" "$base"; then
+    echo "check-diff: export check skipped. Run make typegen if exported Rust types changed." >&2
+fi
 exit "$status"
