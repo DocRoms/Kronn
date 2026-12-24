@@ -18772,6 +18772,47 @@ async fn an_explicit_move_to_another_provider_is_recorded_as_a_provider_change()
             reason: "ClaudeCode is out of quota".into(),
         }]
     );
+
+    // KT-1754 — the delivery of the round it ran in names it, the next ones do not.
+    let id = initial.id.clone();
+    let (this_round, next_round, later_round, history) = db
+        .with_conn(move |conn| {
+            use crate::db::orchestration::{provider_changes, provider_changes_of_round};
+            let this_round = provider_changes_of_round(conn, &id)?;
+            conn.execute(
+                "INSERT INTO task_execution_events (id, task_execution_id, action, from_status, \
+                     to_status, actor_kind, created_at) \
+                 VALUES ('ev-reviewed', ?1, 'status_changed', 'AwaitingReview', \
+                     'ChangesRequested', 'agent', '2026-01-01T00:00:00Z')",
+                [&id],
+            )?;
+            let next_round = provider_changes_of_round(conn, &id)?;
+            // Same instant as the review: only the order of the journal tells them apart.
+            conn.execute(
+                "INSERT INTO task_execution_events (id, task_execution_id, action, actor_kind, \
+                     changes_json, created_at) \
+                 VALUES ('ev-moved', ?1, 'worker_reassigned', 'agent', \
+                     '{\"from_provider\":\"Codex\",\"provider\":\"Vibe\",\"reason\":\"r\"}', \
+                     '2026-01-01T00:00:00Z')",
+                [&id],
+            )?;
+            Ok((
+                this_round,
+                next_round,
+                provider_changes_of_round(conn, &id)?,
+                provider_changes(conn, &id)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(this_round, changes);
+    assert!(next_round.is_empty(), "{next_round:?}");
+    let moved: Vec<_> = later_round
+        .iter()
+        .map(|change| change.to.as_str())
+        .collect();
+    assert_eq!(moved, ["Vibe"]);
+    assert_eq!(history.len(), 2, "the final report keeps the whole history");
 }
 
 /// KT-1564 — real Claude Code executions at a non-default tier with an

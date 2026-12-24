@@ -4104,14 +4104,35 @@ pub struct ProviderChange {
     pub reason: String,
 }
 
+/// Every provider change of the execution, oldest first.
 pub fn provider_changes(conn: &Connection, exec_id: &str) -> Result<Vec<ProviderChange>> {
+    provider_changes_after(conn, exec_id, 0)
+}
+
+/// KT-1754 — those of the round being delivered: since a delivery last left its review.
+pub fn provider_changes_of_round(conn: &Connection, exec_id: &str) -> Result<Vec<ProviderChange>> {
+    let reviewed: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(rowid), 0) FROM task_execution_events \
+         WHERE task_execution_id = ?1 AND from_status = 'AwaitingReview' \
+           AND to_status = 'ChangesRequested'",
+        [exec_id],
+        |row| row.get(0),
+    )?;
+    provider_changes_after(conn, exec_id, reviewed)
+}
+
+fn provider_changes_after(
+    conn: &Connection,
+    exec_id: &str,
+    after: i64,
+) -> Result<Vec<ProviderChange>> {
     let mut stmt = conn.prepare(
         "SELECT changes_json FROM task_execution_events \
-         WHERE task_execution_id = ?1 AND action = 'worker_reassigned' \
+         WHERE task_execution_id = ?1 AND action = 'worker_reassigned' AND rowid > ?2 \
          ORDER BY created_at ASC, rowid ASC",
     )?;
     let rows = stmt
-        .query_map([exec_id], |row| row.get::<_, String>(0))?
+        .query_map(params![exec_id, after], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
