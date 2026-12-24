@@ -344,12 +344,23 @@ impl std::fmt::Display for MergeNote {
 }
 
 /// A code this build cannot read leaves the report readable, with its English note.
-fn lenient_note_code<'de, D>(deserializer: D) -> Result<Option<MergeNote>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+mod lenient_note_code {
+    use super::MergeNote;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<MergeNote>, D::Error> {
+        let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+        Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+    }
+
+    pub fn serialize<S: Serializer>(
+        value: &Option<MergeNote>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.serialize(serializer)
+    }
 }
 
 /// The merge of one step, as the run view shows it.
@@ -378,8 +389,8 @@ pub struct ShadowMergeReport {
     #[ts(optional)]
     pub note: Option<String>,
     /// The same note as a code; absent from the reports stored before it.
-    #[serde(default, deserialize_with = "lenient_note_code")]
-    #[ts(optional)]
+    #[serde(default, with = "lenient_note_code")]
+    #[ts(optional = nullable, as = "_")]
     pub note_code: Option<MergeNote>,
     /// The condense pass's own spend: hosted tokens the merge cost.
     #[serde(default)]
@@ -2011,6 +2022,16 @@ mod tests {
         );
         let read: ShadowMergeReport = serde_json::from_value(stored).unwrap();
         assert_eq!(read.note_code, report.note_code);
+    }
+
+    #[test]
+    fn a_missing_note_code_is_serialized_as_null_and_typed_as_nullable() {
+        use ts_rs::TS;
+
+        let report = serde_json::to_value(ShadowMergeReport::default()).unwrap();
+        assert_eq!(report.get("note_code"), Some(&serde_json::Value::Null));
+        let ty = ShadowMergeReport::decl(&ts_rs::Config::default());
+        assert!(ty.contains("note_code?: MergeNote | null"), "{ty}");
     }
 
     #[test]

@@ -383,7 +383,7 @@ pub struct UpdateLivePageDatasetRequest {
     #[serde(default)]
     #[ts(optional)]
     pub max_points: Option<u32>,
-    #[serde(default, deserialize_with = "super::deserialize_optional_field")]
+    #[serde(default, with = "super::optional_field")]
     #[ts(optional, type = "number | null")]
     pub max_age_days: Option<Option<u32>>,
 }

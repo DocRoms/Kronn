@@ -543,6 +543,9 @@ Release notes for 0.9.3 and earlier are available in the
 - The workflow wizard explains limits and validation errors in the
   interface language while keeping technical details available. Names can
   contain up to 200 Unicode characters (KT-2377).
+- The generated TypeScript type for a shadow merge report now accepts
+  a null note code. Generating types also produces fewer Serde warnings
+  for fields that distinguish an omitted value from an explicit null (KT-2621).
 
 ### Internal
 

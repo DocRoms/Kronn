@@ -3011,7 +3011,8 @@ pub struct CreateWorkflowRequest {
 #[ts(export)]
 pub struct UpdateWorkflowRequest {
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "super::deserialize_optional_field")]
+    #[serde(default, with = "super::optional_field")]
+    #[ts(as = "_")]
     pub project_id: Option<Option<String>>,
     pub trigger: Option<WorkflowTrigger>,
     pub steps: Option<Vec<WorkflowStep>>,
@@ -3020,7 +3021,8 @@ pub struct UpdateWorkflowRequest {
     pub workspace_config: Option<WorkspaceConfig>,
     pub concurrency_limit: Option<u32>,
     /// `null` clears the key; omitted keeps it.
-    #[serde(default, deserialize_with = "super::deserialize_optional_field")]
+    #[serde(default, with = "super::optional_field")]
+    #[ts(as = "_")]
     pub concurrency_key: Option<Option<String>>,
     pub guards: Option<WorkflowGuards>,
     /// Replace the artifact map entirely when present. To clear all
@@ -3046,12 +3048,12 @@ pub struct UpdateWorkflowRequest {
     #[serde(default)]
     pub pinned: Option<bool>,
     /// `null` makes the workflow single-project again; omitted keeps it.
-    #[serde(default, deserialize_with = "super::deserialize_optional_field")]
-    #[ts(optional)]
+    #[serde(default, with = "super::optional_field")]
+    #[ts(optional, as = "_")]
     pub project_scope: Option<Option<WorkflowProjectScope>>,
     /// `null` returns to the global retention; omitted keeps it.
-    #[serde(default, deserialize_with = "super::deserialize_optional_field")]
-    #[ts(optional)]
+    #[serde(default, with = "super::optional_field")]
+    #[ts(optional, as = "_")]
     pub retention: Option<Option<WorkflowRetention>>,
     /// Replaces every named ref when present; omitted keeps them.
     #[serde(default)]
