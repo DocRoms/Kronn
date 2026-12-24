@@ -205,9 +205,93 @@ Full contract: [`../../architecture/important-messages.md`](../../architecture/i
 and [`../../architecture/important-message-publication-authority.md`](../../architecture/important-message-publication-authority.md).
 `[src: file: backend/src/db/discussion_important.rs:260-316#publish]` `[src: file: backend/src/db/discussion_important.rs:489-569#publisher_for_grant]`
 
+## Choose a tool by goal
+
+Start with the tools advertised in **this session**. A workflow step can have
+a narrower catalogue and a spawned worker has its own tools. Native HTTP
+agents use [a separate surface](../native-page-tools.md). Calling
+`kronn_intro` returns the guided tour and marks onboarding complete for that client.
+`tool_manual({})` lists the extended guides. Tools absent from that index can
+still be available. Read their descriptions and schemas.
+[src: file: backend/scripts/disc-introspection-mcp.py:6025-6040#_visible_tools]
+[src: file: backend/scripts/disc-introspection-mcp.py:10235-10244#call_kronn_intro]
+[src: file: backend/scripts/disc-introspection-mcp.py:11330-11361#call_tool_manual]
+
+| Goal | Start here | What to check |
+| --- | --- | --- |
+| Understand an unfamiliar repository | `audit_prepare` → `audit_launch` → `audit_status` | Read the prerequisites before launching. The human reviews findings and explains intentional choices. [Audit guide](../../guides/ai-audit.md) |
+| Resume a colleague’s work | `disc_search` → `disc_load_other` → `plan_get` → `task_get` | Check the scope, blockers and acceptance criteria. Use `task_changes` for subsequent updates. |
+| Delegate a ready task | `task_exec_prepare` → `task_exec_launch` → `task_exec_status` | Check the proposed worker, workspace and review policy. For an existing execution, follow its status before launching another. [Task orchestration](../../guides/task-orchestration.md) |
+| Build an automation | `workflow_list` → `workflow_get` → `workflow_step_schema` → `workflow_create_draft` → `workflow_validate` | Reuse existing resources. A readiness check does not enable, approve or run a draft. See [workflow readiness](#workflow-readiness). |
+| Share one dashboard across workflows | `page_list` → `page_get` → `page_create` or `page_update_html` | Check the target project and existing datasets. Use a distinct dataset per publisher. Review the [export bundle](../../architecture/live-pages.md#portable-json-bundles) before sharing it. |
+| Compare the same Quick Prompt across agents | `qp_get` → one `qp_run` per selected agent → `disc_load_other` | Hold the template version and variables constant. The UI offers parallel Compare. `qp_batch_run` fans out variable sets, without an agent override per item. |
+| Investigate a slow or failed run | `workflow_runs` → `workflow_run_get` → `workflow_run_discussions` | Inspect duration, recorded agent attempts and token counts when present. An `output_truncated` preview is incomplete. Check effects and eligibility before `workflow_resume_run`. |
+
+[src: file: backend/scripts/disc-introspection-mcp.py:10178-10196#call_audit_prepare]
+[src: file: backend/scripts/disc-introspection-mcp.py:4846-4867#call_plan_get]
+[src: file: backend/scripts/disc-introspection-mcp.py:6269-6316#call_task_exec_prepare]
+[src: file: backend/scripts/disc-introspection-mcp.py:7856-7865#call_workflow_validate]
+[src: file: backend/scripts/disc-introspection-mcp.py:8085-8114#call_page_create]
+[src: file: backend/scripts/disc-introspection-mcp.py:2551-2606]
+[src: file: backend/scripts/disc-introspection-mcp.py:8742-8785#call_workflow_run_get]
+[src: file: backend/scripts/disc-introspection-mcp.py:8797-8825#call_workflow_resume_run]
+
+### From a request to a working dashboard
+
+For a morning digest, check `qa_list` and `qe_list` for existing sources.
+Resolve the Artifact and its dataset first. A scheduled workflow can fetch
+the sources with `CollectApiData`, shape their JSON with `TransformData` and
+publish with `PublishPageData`. These steps require no language model.
+Add an Agent step only if a task such as summarizing articles calls for one.
+Use `tool_manual({tool: "page_create"})` for interactive row actions and
+`tool_manual({tool: "workflow-architect"})` for the step guide.
+[src: file: backend/src/api/workflow_step_schema.json:37-151]
+[src: file: backend/scripts/disc-introspection-mcp.py:7976-8020#call_qa_list]
+[src: file: backend/scripts/disc-introspection-mcp.py:11330-11361#call_tool_manual]
+
+### Test a change without switching the live step
+
+Read the candidate and pinned versions with `skill_get`, `qp_get` and
+`workflow_get`. Consult `tool_manual({tool: "workflow-architect", section: "Versions and shadow runs"})`.
+Only an Agent step without a declared external effect can run shadows.
+The human configures, promotes and merges variants in the UI. An agent save
+preserves the stored shadow settings. By default only the main result continues.
+Compare several runs and use the [shadow comparison view](../../guides/shadow-runs.md#read-the-comparison)
+for the full side-by-side results. The bridge's compact run detail does not
+expose every shadow output.
+[src: file: backend/src/api/workflow_step_schema.json:12-15]
+[src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
+[src: file: backend/src/workflows/shadow.rs:1896-1905#keep_stored_shadows]
+[src: file: backend/src/api/workflows.rs:4197-4214#run_step_shadows]
+[src: file: backend/scripts/disc-introspection-mcp.py:8742-8785#call_workflow_run_get]
+
+### Distinguish quota fallback from a failed test
+
+A workflow Agent step can use its configured fallback chain when the
+provider cannot serve it. A failed test needs a workflow rule, such as a
+bounded return to the implementation step. For a planning worker,
+`task_exec_launch` has a separate opt-in list, `quota_fallback_agents`.
+Without it the execution waits for the provider's announced reset.
+[src: file: backend/src/workflows/agent_fallback_step_tests.rs:1-2]
+[src: file: backend/scripts/disc-introspection-mcp.py:10555-10560]
+
+### Request an image or video on the local machine
+
+For example, to generate road textures for a game, use `agent_list` to
+check the requested modality and reference support on `local:comfyui`.
+If available, explicitly pass that `connection_id` to `media_generate`
+and follow the job with `media_job_status`. The operator chooses the
+model in [ComfyUI settings](../../architecture/media-generation.md#local-comfyui-kt-1381).
+If the local connection is missing, report that requirement. A remote
+provider can receive inputs and charge for generation. Check the other
+workflow steps too before describing the entire workflow as offline.
+[src: file: backend/scripts/disc-introspection-mcp.py:9281-9289#call_media_generate]
+[src: file: backend/scripts/disc-introspection-mcp.py:11276-11296]
+[src: file: backend/scripts/disc-introspection-mcp.py:9382-9388#call_media_job_status]
+
 ## What it does
 
-Bidirectional gateway between a CLI agent (Claude Code, Codex, Gemini, Kiro, Vibe in host-launched mode, …) and the Kronn backend. Three tool families :
+Bidirectional gateway between a CLI agent (Claude Code, Codex, Gemini, Kiro, Vibe in host-launched mode, …) and the Kronn backend. The following sections group the tools by use.
 
 1. **Discussion introspection** (0.8.3+) — `disc_meta`, `disc_get_message`, `disc_note_list`, `disc_summarize`. Cheap reads of the current Kronn discussion.
 2. **Cross-agent memory** (0.8.4) — `disc_create`, `disc_append`, `disc_update`, `disc_link`, `disc_transfer_session`, `disc_unlink`, `disc_find_by_session`, `disc_search`, `disc_load_other`. Push transcripts in / out of Kronn so the same thread can be picked up by a different agent later.

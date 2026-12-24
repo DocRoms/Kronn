@@ -190,7 +190,7 @@ The bounds that make that acceptable are not in the tool, they are around it:
   agent cannot direct a generation — or its cost — at a room it is not in.
 - A job is claimed once (`media_jobs` reuses the `agent_resume_jobs` claim), so a retried
   tool call does not buy the asset twice
-  [src: file: docs/architecture/media-generation.md:80-81#agent_resume_jobs].
+  [src: file: docs/architecture/media-generation.md:82-83#agent_resume_jobs].
 - An agent only learns a modality exists when a connection has a model configured for it —
   the worker catalogue lists modalities one per configured model and stays silent otherwise.
   An agent is never told it can produce a video that the request would then refuse.

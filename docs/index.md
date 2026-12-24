@@ -6,6 +6,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 
 - **[AGENTS.md](AGENTS.md)** — Tiered context loader read by Claude Code, Codex, Gemini, Vibe, Copilot, Kiro and any agent that follows the `AGENTS.md` convention. Start here if you're an LLM.
 - **This file (`index.md`)** — Plain landing page for humans browsing the folder. Extend it with whatever helps onboarding.
+- [Choose a Kronn tool by goal](operations/mcp-servers/kronn-internal.md#choose-a-tool-by-goal) for practical examples, project scope and actions that require a human.
 - **[Release planning](releases/README.md#choosing-a-version)** — How to choose a minor or patch version and when to number a milestone.
 
 ## Current release: 0.15.4

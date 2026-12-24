@@ -216,8 +216,8 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # `retry_uncertain_effect`: 47 B less (83_666).
 # KT-2571: `disc_append` takes `expects_reply` and `disc_meta` takes `settle`,
 # paid for by three descriptions of legacy arguments and empty `required` lists:
-# ceiling lowered by 26 B (83_666 -> 83_640).
-CATALOGUE_MAX_BYTES = 83_640
+# 26 B less (83_640). #1370: a shorter `kronn_intro` text, 114 B less (83_526).
+CATALOGUE_MAX_BYTES = 83_526
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is

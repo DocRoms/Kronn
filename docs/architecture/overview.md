@@ -415,7 +415,12 @@ that day, and a local time the autumn change repeats fires once, at its first
 pass (a frequent schedule adds no fire during the repeated hour).
 
 **Steps:**
-- Sequential execution, each step runs an agent with optional per-step MCPs (resolved and synced before execution).
+- The runner dispatches each step by type. A command, an API request or a JSON
+  transformation can run without a model. A `Decide` step asks a decision model
+  typed questions. An `Agent` step can use the tools allowed for its session.
+  See [the step schema](../../backend/src/api/workflow_step_schema.json).
+  [src: file: backend/src/models/workflows.rs:1702-1719]
+  [src: file: backend/src/api/workflow_step_schema.json:405-423]
 - LiteLLM and Ollama Agent steps also receive a bounded Kronn-native catalogue:
   configured API/Quick API discovery and execution, plus read-only Planning for
   project workflows and the five Artifact tools ([Native Artifact tools](../operations/native-page-tools.md)).
@@ -425,7 +430,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   paths of linked Git checkouts it may read but never write, enforced by the
   CLI's own sandbox and permission rules
   ([Workflow Agent read-only repositories](../operations/workflow-read-only-repos.md)).
-- Steps can use `mode: debate` for multi-agent discussion at any point.
+- Agent steps can use `mode: debate` for a multi-agent discussion.
 - Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2580#set_launch_variables]`
 - Deterministic Artifact pipelines can fan out over saved Quick APIs and
   shell-free, allowlisted CLI collectors with `CollectApiData`, reshape typed JSON with a bounded JSONPath recipe in
@@ -1032,11 +1037,9 @@ WorkflowRunner (per run)
   → run workspace hooks: after_create
   → run workspace hooks: before_run
   → for each step:
-    → resolve per-step MCPs → sync to disk
-    → render prompt template (Liquid: issue context, previous_step.output, steps.<name>.output)
-    → if mode=normal: call agent runner (with optional AgentSettings override)
-    → if mode=debate: call multi-agent orchestration
-    → monitor stall timeout (kill if no output for N seconds)
+    → resolve the step's inputs from the current context
+    → dispatch by step_type (command, API, decision, Agent, Gate, data, child workflow…)
+    → for Agent steps: resolve tools and prompt, run the agent or debate, monitor progress
     → on failure: retry with exponential backoff (if configured)
     → evaluate on_result conditions (stop/skip/goto)
     → record StepResult (output, tokens, duration)

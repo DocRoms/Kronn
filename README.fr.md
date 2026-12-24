@@ -19,13 +19,13 @@
   <a href="https://github.com/DocRoms/Kronn/issues?q=is%3Aopen+label%3A%22good+first+issue%22"><img src="https://img.shields.io/github/issues/DocRoms/Kronn/good%20first%20issue?label=premi%C3%A8res%20issues&color=7057ff" alt="Premières issues ouvertes (good first issue)" /></a>
 </p>
 
-**Kronn est une plateforme d’ingénierie agentique auto-hébergée. Les workflows déterministes automatisent les tâches répétitives. Tu décides quand faire appel aux agents IA.**
+**Kronn réunit tes agents IA, tes scripts et tes API sur ton ordinateur ou ton serveur.** Automatise les tâches répétitives avec des règles déterministes. Tu choisis quand faire intervenir un modèle.
 
-Pilote tes agents de code (Claude Code, Codex, Gemini CLI, OpenCode…), tes modèles locaux avec Ollama et tes fournisseurs HTTP comme LiteLLM, NVIDIA et OpenRouter depuis un seul tableau de bord, avec des MCP partagés, des secrets chiffrés, des discussions multi-agents et des workflows répétables.
+Par exemple, demande à un agent de préparer un workflow qui récupère un ticket par étiquette, le confie à un agent de développement, lance les tests et fait relire le code par un autre agent. En cas d’échec, prévois jusqu’à trois corrections avant de reprendre la main. Suis chaque ticket dans un tableau de bord que ton équipe peut réutiliser.
 
-- **Un onglet au lieu de cinq terminaux :** tous les agents partagent les mêmes MCP *(Model Context Protocol, le standard ouvert qui relie les agents aux outils et aux données)*, les mêmes secrets et le même contexte projet.
-- **Du code là où le code suffit :** les workflows exécutent les étapes mécaniques sans token et donnent à chaque agent un petit prompt borné. Voir [l'approche Kronn](docs/guides/the-kronn-way.md).
-- **Ta machine, tes règles :** les agents tournent dans un bac à sable de l'OS qui leur cache le coffre de Kronn, au niveau de confiance que tu choisis ; avec Ollama, rien ne quitte ton ordinateur.
+- **Passe le relais sans réexpliquer le projet.** La discussion conserve les fichiers, les décisions et le plan de travail. Donne à chaque agent accès aux projets et aux outils dont il a besoin.
+- **Réserve l’IA aux étapes qui le justifient.** Une commande lance les tests. Une règle vérifie le code de sortie. Un agent peut analyser un échec. [Choisir les étapes](docs/guides/the-kronn-way.md).
+- **Mesure l’effet d’un changement.** Compare plusieurs versions d’un prompt, d’un skill ou d’un modèle sur les mêmes entrées au fil des exécutions. Examine les réponses, la durée et les tokens déclarés avec les [shadow runs](docs/guides/shadow-runs.md).
 
 > **Statut : 0.15.4 (version actuelle).** Fonctionnel mais pré-1.0. Les versions mineures peuvent introduire des breaking changes ; les patch versions sont safe.
 > **Licence : AGPL-3.0.** Utiliser Kronn localement pour développer *ton propre* produit ne déclenche pas le copyleft ; il ne s'applique que si tu redistribues une version modifiée à d'autres. Voir [Notes sur la licence](#notes-sur-la-licence-agpl-30).
@@ -46,10 +46,10 @@ Pilote tes agents de code (Claude Code, Codex, Gemini CLI, OpenCode…), tes mod
 
 ## Un workflow, n'importe quel moteur
 
-Kronn mélange n'importe quel moteur à chaque étape d'un workflow : agents CLI, fournisseurs HTTP et modèles locaux.
-Un exemple, créer le premier visuel du projet à partir de son design system : ① lit les design tokens et la charte du dépôt et écrit le prompt, ② vérifie que le prompt respecte la marque, ③ génère l'image avec les éléments de marque (logo, échantillon de palette) en images de référence, et ④ en fait un court teaser. Les étapes travaillent avec le contexte du projet, pas avec des appels bruts à un modèle.
-Le cloud et le 100 % local sont les deux extrêmes : des fournisseurs payants sans rien à installer, ou chaque modèle sur ta machine (Ollama pour le texte, ComfyUI pour les médias).
-Le couloir hybride montre la logique : un agent CLI solide là où le raisonnement compte ; du local là où c'est gratuit et privé, pour que les fichiers de marque (logo, palette) ne quittent jamais la machine ; le cloud là où le matériel manque, pour la vidéo.
+Choisis le moteur de chaque étape parmi tes agents CLI comme Claude Code ou Codex, tes modèles locaux avec Ollama et tes fournisseurs HTTP comme LiteLLM ou OpenRouter.
+Pour créer un premier visuel, un agent lit la charte du dépôt et rédige un prompt. Un second en vérifie la cohérence. Kronn transmet le prompt et les références au modèle d’image configuré. Un modèle vidéo peut ensuite animer le résultat.
+Pour tout exécuter en local, utilise Ollama pour le texte et configure les modèles d’image et de vidéo dans [ComfyUI](docs/architecture/media-generation.md#local-comfyui-kt-1381). Un agent connecté peut demander à Kronn de générer une texture via `local:comfyui`, la retrouver dans la discussion et l’intégrer au projet.
+Dans un workflow hybride, vérifie les fichiers reçus par chaque étape. Un service vidéo distant reçoit l’image que tu lui envoies, même si tu l’as générée en local.
 
 <p align="center"><img src="docs/screenshots/engines-workflow.fr.svg" alt="Un workflow, trois couloirs pour les mêmes quatre étapes. Cloud : Claude Code écrit le prompt, Codex le relit, LiteLLM ou OpenRouter génère l'image à partir du prompt et d'images de référence, OpenRouter fait la vidéo. 100 % local : Ollama avec Qwen, un second modèle Ollama, ComfyUI pour l'image et la vidéo. Hybride : Claude Code, Ollama, ComfyUI, puis OpenRouter pour la vidéo" /></p>
 
@@ -75,7 +75,7 @@ Importe un couloir : [cloud](docs/examples/design-system-first-visual.cloud.json
 
 ### Tous les agents au même endroit
 
-Onze types d'agents derrière un seul sélecteur : sept agents CLI, Ollama, LiteLLM, NVIDIA et tout endpoint compatible OpenAI, chacun avec ses niveaux Éco / Standard / Avancé et les mêmes MCP.
+Choisis un agent CLI pris en charge, un modèle Ollama ou un service HTTP compatible. Les agents CLI peuvent utiliser le [MCP kronn-internal](docs/operations/mcp-servers/kronn-internal.md#choose-a-tool-by-goal). Les agents HTTP disposent d’outils natifs distincts. Les outils accessibles dépendent de la session, du projet et des autorisations.
 Les **modèles de décision** d'Ollama répondent à des questions typées avec une probabilité. Voir [les modèles locaux Ollama](docs/operations/ollama-local-models.md#decision-models-kt-1366) et [le transport HTTP](docs/operations/http-transport.md).
 
 <p align="center"><img src="site/screenshots/kronn-agents-cli.png" alt="Config › Agents : les agents CLI (Claude Code, Codex, OpenCode, Vibe, Gemini CLI, Kiro, GitHub Copilot) avec leurs versions et leurs niveaux Éco / Standard / Avancé, et la section Ollama locale" /></p>
@@ -91,21 +91,21 @@ L'orchestrateur découpe le travail en couloirs de workers, chacun dans son prop
 
 ### Workflows
 
-Quinze types de step, des steps agent aux steps `ApiCall`, `Exec` et `Gate` à zéro token, lancés à la main, par cron, par un tracker ou par un **Watch** sur une source.
-Les skills et les Quick Prompts sont versionnés et peuvent être épinglés sur un step. Voir [le moteur de workflow](docs/architecture/overview.md#workflow-engine).
+Construis ton workflow ou demande à un agent de le préparer. Parmi les [16 types d’étapes](backend/src/api/workflow_step_schema.json), `ApiCall` interroge une API, `Exec` lance une commande, `Decide` consulte un modèle de décision, `Agent` confie le travail à un agent et `Gate` attend ton accord. Lance le workflow à la main, à heure fixe, depuis un ticket ou dès qu’une source surveillée change.
+Tu peux figer la version d’un skill ou d’un Quick Prompt sur une étape. Si le fournisseur épuise son quota, un agent de repli compatible peut prendre le relais selon ta configuration. Pour un test en échec, définis une règle de correction ou de reprise. [Moteur de workflow](docs/architecture/overview.md#workflow-engine)
 
 <p align="center"><img src="docs/screenshots/kronn-workflow-wizard.png" alt="Éditeur de workflow sur l'onglet Steps : un step Agent typé avec son sélecteur de modèle par step et un lien vers un Quick Prompt réutilisable" /></p>
 
 ### Planification et mémoire
 
 Un seul backlog de **Planification** classe les tâches par bande de priorité et relie chacune, avec ses blocages et sa **Definition of Done**, à plusieurs projets et discussions.
-Les agents lisent par MCP seulement la tâche ou le delta dont ils ont besoin. Voir [planification et plans de discussion](docs/design/planning-and-discussion-plans.md).
+Un agent qui arrive en cours de route peut lire les derniers changements, vérifier les dépendances et retrouver la prochaine tâche prête. Tu peux confier son exécution à un worker. [Plans de discussion](docs/design/planning-and-discussion-plans.md)
 
 <p align="center"><img src="site/screenshots/kronn-planification.png" alt="Page Planification : tâches classées par bande de priorité, avec leurs projets, leurs discussions et leur Definition of Done" /></p>
 
 ### Docs IA du dépôt
 
-Un audit écrit une arborescence `docs/` que chaque agent lit comme contexte projet ; la revalidation ne réaudite que ce qui a dérivé.
+Commence par un audit du projet. Vérifie les constats et explique les choix volontaires. Les agents peuvent ensuite consulter la documentation produite dans `docs/`. La revalidation cible les changements.
 L'audit complet est chaîné : 9 étapes de docs, puis chaque passe ciblée (sécurité, performance, accessibilité, qualité du code…), 16 étapes en un seul lancement.
 La garde anti-hallucination signale les fichiers et lignes inventés. Voir [le guide d'audit](docs/guides/ai-audit.md) et [la garde anti-hallucination](docs/conventions/anti-hallucination-guard.md).
 
@@ -113,7 +113,7 @@ La garde anti-hallucination signale les fichiers et lignes inventés. Voir [le g
 
 ### Artifacts et médias
 
-Un **Artifact** est un rapport HTML isolé et versionné, alimenté par les jeux de données des workflows, dont les boutons de ligne lancent un Quick Prompt, un appel d'API ou un workflow.
+Un **Artifact** est une interface HTML versionnée. Un workflow peut y actualiser les tickets et un autre les résultats des tests. Chaque ligne peut proposer un bouton pour lancer une action enregistrée. [Partage le tableau de bord et ses dépendances](docs/architecture/live-pages.md#portable-json-bundles) pour que tes collègues puissent configurer leurs propres connexions.
 Une image ou un clip peut partir de plusieurs images sources, ComfyUI compris (FLUX.2 Klein 4B en prend jusqu'à quatre), et une étape de workflow sur un agent local ou HTTP (Ollama, LiteLLM…) génère elle-même ses médias. Les clips générés s'enchaînent en un seul film dans la discussion. Voir [les Artifacts](docs/architecture/live-pages.md) et [la génération de médias](docs/architecture/media-generation.md).
 
 <p align="center"><img src="site/screenshots/kronn-media-room.png" alt="Une discussion où un agent a généré un court clip vidéo d'un tableau de bord d'erreurs, avec son coût et l'image source" /></p>
@@ -123,12 +123,12 @@ Une image ou un clip peut partir de plusieurs images sources, ComfyUI compris (F
 Découper : le code fait ce que le code sait faire (récupérer, transformer, lancer une commande) sans dépenser de token, et un agent n'intervient que là où il faut du jugement, avec un prompt court et borné.
 Mesurer : les skills et les Quick Prompts sont versionnés, et un shadow d'étape montre si une nouvelle version est vraiment meilleure avant sa mise en service. Voir [l'approche Kronn](docs/guides/the-kronn-way.md).
 
-### Tester une nouvelle version sans risque (shadows d'étape)
+### Comparer les versions sur des données réelles (shadows d’étape)
 
-Une étape peut porter des shadows : chacun rejoue cette étape à côté de son exécution principale, sur exactement la même entrée, avec un autre agent, modèle, prompt ou d'autres versions de skills (ou rien de tout cela, pour voir à quel point l'étape est déterministe).
-Seule la sortie principale continue le workflow. Un shadow ne lance jamais une étape marquée comme agissant hors de Kronn (publier, envoyer, écrire ailleurs), ni un Gate, et un shadow qui échoue ou dépasse son budget ne fait jamais échouer l'étape.
-La vue du run compare l'exécution principale et ses shadows étape par étape (ce qui diffère, tokens, coût, durée, diff des sorties, et combien de sorties distinctes donne un shadow identique), et un clic promeut la meilleure version.
-En option, une étape peut aussi fusionner son exécution principale avec un, plusieurs ou tous ses shadows (désactivé par défaut) : une passe de condensation dédoublonne leurs points, vérifie chaque point levé par un shadow et garde la provenance de chacun, et le résultat fusionné devient la sortie de l'étape. Un point qu'elle ne peut pas vérifier n'est jamais publié : la sortie principale reste alors la sortie de l'étape. Voir [le guide des shadows](docs/guides/shadow-runs.md) (en anglais).
+Sur une étape `Agent` compatible, ajoute une ou plusieurs variantes pour tester en parallèle un autre agent, modèle, prompt ou skill sur les mêmes données. Observe les résultats sur plusieurs exécutions.
+Par défaut, seul le résultat principal poursuit le workflow. Les étapes de validation humaine et celles signalées comme ayant des effets externes sont exclues. Vérifie ce réglage avant de tester une étape qui publie ou envoie des données.
+Dans la vue d’exécution, compare les réponses, les durées, les tokens et les coûts disponibles. Un agent peut analyser l’historique et préparer une variante. C’est toi qui configures les shadows dans l’interface et qui choisis la version à retenir.
+Tu peux aussi activer la fusion pour combiner le résultat principal et les variantes choisies. [Fonctionnement des shadow runs](docs/guides/shadow-runs.md)
 
 <p align="center"><img src="docs/screenshots/shadow-runs.fr.svg" alt="Une étape reçoit son entrée. L'exécution principale, publiée, est l'étape telle quelle. À côté, un shadow identique et un shadow variante (autre agent, modèle, prompt ou skills) rejouent uniquement cette étape sur la même entrée, sans effet de bord. Une comparaison par étape montre ce qui diffère, les tokens, le coût, la durée, un diff des sorties et une synthèse de déterminisme, et la version testée se promeut en un clic. Une fusion optionnelle condense l'exécution principale avec les shadows choisis, avec vérification et provenance, et le résultat fusionné devient la sortie de l'étape" /></p>
 
@@ -168,7 +168,7 @@ Docker sur macOS ne peut ni lancer tes agents hôtes ni lire le Trousseau : sur 
 - **Bac à sable de l'OS.** Les processus d'agents natifs et tout ce qu'un niveau approuve tournent sous `sandbox-exec` (macOS) ou bubblewrap (Linux), qui cache le dossier de données de Kronn : base, clés, configuration, sauvegardes. Le réseau et tes autres fichiers restent comme dans ton terminal. Sans bac à sable (Windows, pas de bubblewrap), Réglages › Sécurité indique que la protection est indisponible. Voir [la protection du coffre](docs/architecture/agent-vault-protection.md).
 - **Confirmation forte.** Une fois une application d'authentification enregistrée (TOTP, plus dix codes de secours), relever un niveau de confiance et les routes qui révèlent un secret ou détruisent des données demandent son code, quel que soit le canal, loopback compris. Voir [les routes à confirmation forte](docs/architecture/strong-confirmation-routes.md).
 - **Le coffre.** Les identifiants sont chiffrés (AES-256-GCM) dans la base ; `config.toml` ne contient aucun secret. La clé vient d'une échelle : la variable d'environnement `KRONN_ENCRYPTION_KEK`, puis le trousseau de l'OS (builds de release macOS et Windows ; Linux n'en a pas), puis un fichier sidecar `encryption_key` (`0600`) dans le dossier de données. Une phrase de récupération (Argon2id) enveloppe la clé dans `recovery.key`, qui survit ainsi à la perte de la machine. Voir [la gestion des clés](docs/operations/key-management.md).
-- **Reste local.** Les prompts ne partent que vers le fournisseur *que tu as choisi* (personne, avec Ollama). Kronn ne contacte jamais de serveur tiers.
+- **Exécution locale.** Un modèle Ollama local traite sa requête sur ta machine. Vérifie aussi les outils, les API, les agents de repli et les connexions média avant de compter sur un fonctionnement hors ligne.
 - **Frontière conteneur/hôte.** En mode Docker, ton `$HOME` est monté en lecture seule, les chemins d'identifiants trouvés (`~/.ssh`, `~/.aws`, …) sont masqués et aucun socket Docker n'est monté par défaut. Voir [docs/install.md](docs/install.md).
 - **Durcissement.** Garde-fous SSRF sur les plugins API (RFC 1918, IPv6 ULA, détection du DNS rebinding). Les steps `Exec` passent par une allowlist, sans `sh -c`, avec des argv littéraux uniquement. Auth et TLS : [docs/operations/auth-and-tls.md](docs/operations/auth-and-tls.md).
 - **Bus factor.** Un seul mainteneur principal aujourd'hui, AGPL-3.0, toute la doc de conception et de contribution sous [docs/](docs/AGENTS.md). Les forks sont bienvenus ; on peut remplacer n'importe quel backend d'agent sans toucher au moteur.
@@ -196,9 +196,9 @@ Un serveur MCP ou un skill, c'est du texte et des réglages de démarrage écrit
 | **Tâche, plan, DoD** | Une tâche classée, partagée entre projets et discussions, avec sous-tâches, blocages et Definition of Done. |
 | **Worker** | Un agent qui exécute une tâche dans son propre worktree et sa sous-discussion, relu par le principal de la room. |
 | **Quick Prompt / Quick API / Quick Exec** | Modèle de prompt réutilisable avec `{{variables}}` ; appel d'API enregistré ; collecteur CLI borné, sans shell. |
-| **Workflow** | Un pipeline multi-étapes (15 types de step) lancé à la main, par cron, par un tracker ou par un Watch. |
-| **Shadow d'étape** | Un rejeu sans effet de bord d'une étape à côté de son exécution principale, sur la même entrée, avec un autre agent, modèle, prompt ou d'autres versions de skills (ou rien, pour mesurer le déterminisme) ; fusionnable en option dans la sortie de l'étape. |
-| **Artifact** | Un rapport HTML isolé et versionné, adossé à des jeux de données JSON. |
+| **Workflow** | Des étapes reliées par des règles, avec des appels de modèles, des reprises limitées et des validations si nécessaire. |
+| **Shadow d’étape** | Variante d’une étape compatible exécutée en parallèle sur les mêmes données. |
+| **Artifact** | Une interface HTML versionnée reliée à des jeux de données et à des actions enregistrées. |
 | **Profil / Skill / Directive** | Qui est l'agent, ce qu'il sait, comment il parle : 18 profils et 30 skills intégrés, plus les tiens. |
 | **Plugin** | Intégration MCP, API, hybride ou Custom API avec secrets chiffrés : plus de 55 intégrés (GitHub, GitLab, Jira, Slack, Stripe…), n'importe quelle API REST via Custom API. |
 | **Niveau de confiance** | Standard, Confiance ou Accès complet : ce que les agents peuvent faire sans demander, par instance, workflow ou room. |
