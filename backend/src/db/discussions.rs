@@ -3152,33 +3152,57 @@ pub fn count_notes(conn: &Connection, discussion_id: &str) -> Result<u32> {
     .map_err(Into::into)
 }
 
-/// For each SHARED discussion, the pair `(shared_id, latest_message_ts_millis)`.
-/// `latest_message_ts_millis` is 0 when the disc has no messages yet. Used on
-/// peer (re)connect to ask "send me everything newer than this" per shared disc
-/// (the F4 catch-up). Timestamps are stored as RFC3339 strings, lexically
-/// sortable, so `MAX(timestamp)` yields the newest; we parse it to millis.
-pub fn list_shared_sync_points(conn: &Connection) -> Result<Vec<(String, i64)>> {
-    let mut stmt = conn.prepare(
-        "SELECT d.shared_id, MAX(m.timestamp)
-           FROM discussions d
-           LEFT JOIN messages m ON m.discussion_id = d.id
-          WHERE d.shared_id IS NOT NULL
-          GROUP BY d.id, d.shared_id",
+/// KT-2445 — a timestamp is not an acknowledgement. Overlap the last
+/// 64 main messages on reconnect and deduplicate by message id on receipt.
+/// Short histories start from zero. A future clock cannot advance the cursor.
+pub fn list_shared_sync_points(conn: &Connection, contact_id: &str) -> Result<Vec<(String, i64)>> {
+    const OVERLAP: i64 = 64;
+    let mut rooms = conn.prepare(
+        "SELECT id, shared_id, shared_with_json FROM discussions WHERE shared_id IS NOT NULL",
     )?;
-    let rows = stmt.query_map([], |row| {
-        let shared_id: String = row.get(0)?;
-        let max_ts: Option<String> = row.get(1)?;
-        Ok((shared_id, max_ts))
-    })?;
+    let mut recent = conn.prepare(
+        "SELECT timestamp FROM messages
+         WHERE discussion_id = ?1 AND channel = 'main'
+           AND julianday(timestamp) <= julianday('now')
+         ORDER BY sort_order DESC LIMIT ?2",
+    )?;
+    let mut rows = rooms.query([])?;
     let mut out = Vec::new();
-    // A row that cannot be read fails the list: a catch-up never skips one.
-    for r in rows {
-        let r = r?;
-        let since =
-            r.1.map(parse_dt)
-                .map(|dt| dt.timestamp_millis())
-                .unwrap_or(0);
-        out.push((r.0, since));
+    // Stepping either statement can fail (e.g. busy). Only decoding a single
+    // legacy row is recoverable. Never request a room with unreadable members.
+    while let Some(row) = rows.next()? {
+        let (Ok(id), Ok(shared_id), Ok(json)) = (
+            row.get::<_, String>(0),
+            row.get::<_, String>(1),
+            row.get::<_, String>(2),
+        ) else {
+            tracing::warn!(contact = %contact_id, "Skipping unreadable shared discussion during catch-up");
+            continue;
+        };
+        if !includes_member(&json, contact_id) {
+            continue;
+        }
+        let mut times = recent.query(params![id, OVERLAP])?;
+        let mut earliest = i64::MAX;
+        let mut count = 0;
+        while let Some(time) = times.next()? {
+            let Some(dt) = time
+                .get::<_, String>(0)
+                .ok()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+            else {
+                continue;
+            };
+            earliest = earliest.min(dt.timestamp_millis());
+            count += 1;
+        }
+        // The peer uses a strict "after" comparison, down to milliseconds.
+        let since = if count == OVERLAP {
+            earliest.saturating_sub(1).max(0)
+        } else {
+            0
+        };
+        out.push((shared_id, since));
     }
     Ok(out)
 }
@@ -3689,6 +3713,11 @@ pub fn find_discussion_by_shared_id(conn: &Connection, shared_id: &str) -> Resul
     Ok(id)
 }
 
+fn includes_member(json: &str, contact_id: &str) -> bool {
+    let members: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+    members.iter().any(|member| member == contact_id)
+}
+
 /// Whether `contact_id` belongs to the shared discussion `shared_id`: listed
 /// in its `shared_with` (on the host: the contacts it was shared with; on a
 /// mirror: the host it came from).
@@ -3696,8 +3725,7 @@ pub fn shared_member(conn: &Connection, shared_id: &str, contact_id: &str) -> Re
     let mut stmt = conn.prepare("SELECT shared_with_json FROM discussions WHERE shared_id = ?1")?;
     let rows = stmt.query_map(params![shared_id], |row| row.get::<_, String>(0))?;
     for json in rows {
-        let members: Vec<String> = serde_json::from_str(&json?).unwrap_or_default();
-        if members.iter().any(|member| member == contact_id) {
+        if includes_member(&json?, contact_id) {
             return Ok(true);
         }
     }

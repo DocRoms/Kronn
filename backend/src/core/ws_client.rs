@@ -523,23 +523,25 @@ where
         .is_ok()
 }
 
-/// One F4 catch-up request per shared discussion `contact_id` belongs to, for
-/// the messages newer than the newest one held here. None on a DB error.
-pub async fn catch_up_requests(state: &AppState, contact_id: &str) -> Option<Vec<WsMessage>> {
+/// One request per shared discussion this contact belongs to. A known
+/// missed frame takes precedence even if it predates the replay window.
+pub async fn catch_up_requests(
+    state: &AppState,
+    contact_id: &str,
+    owed_since: Option<i64>,
+) -> Option<Vec<WsMessage>> {
     let member_id = contact_id.to_owned();
     state
         .db
         .with_conn(move |conn| {
             let mut requests = Vec::new();
-            for (shared_discussion_id, since_timestamp) in
-                crate::db::discussions::list_shared_sync_points(conn)?
+            for (shared_discussion_id, since) in
+                crate::db::discussions::list_shared_sync_points(conn, &member_id)?
             {
-                if crate::db::discussions::shared_member(conn, &shared_discussion_id, &member_id)? {
-                    requests.push(WsMessage::DiscSyncRequest {
-                        shared_discussion_id,
-                        since_timestamp,
-                    });
-                }
+                requests.push(WsMessage::DiscSyncRequest {
+                    shared_discussion_id,
+                    since_timestamp: owed_since.map_or(since, |owed| since.min(owed)),
+                });
             }
             Ok(requests)
         })
@@ -564,15 +566,22 @@ async fn request_catch_up<S>(
 where
     S: futures::Sink<tungstenite::Message> + Unpin,
 {
-    let requests = catch_up_requests(state, contact_id).await;
+    let debt = state.peer_links.catch_up_debt(contact_id);
+    let requests = catch_up_requests(state, contact_id, debt.as_ref().map(|d| d.since())).await;
     for request in requests.iter().flatten() {
+        // A room may have been withdrawn while earlier requests drained.
+        match peer.may_receive(state, request).await {
+            None => return false,
+            Some(false) => continue,
+            Some(true) => {}
+        }
         if !send_if_authorized(ws_sender, state, peer, request).await {
             return false;
         }
     }
     // KT-2409 — written: what a failed check owed this contact is paid.
-    if requests.is_some() {
-        state.peer_links.take_catch_up(contact_id);
+    if let (Some(_), Some(debt)) = (requests, debt) {
+        state.peer_links.settle_catch_up(contact_id, debt);
     }
     // KT-2401 — what was shared with this contact while it was offline.
     for invite in crate::api::federation::pending_share_invites(state, contact_id).await {
@@ -1094,7 +1103,7 @@ mod tests {
             })
             .await
             .unwrap();
-        state.peer_links.owe_catch_up(&id);
+        state.peer_links.owe_catch_up(&id, 1);
         let mut sent: Vec<tungstenite::Message> = Vec::new();
         for unreadable in [
             "CREATE TEMP VIEW discussions AS SELECT * FROM main.discussions
@@ -1109,17 +1118,47 @@ mod tests {
             sql("DROP VIEW temp.discussions;").await.unwrap();
             assert!(sent.is_empty(), "{sent:?}");
             assert!(
-                state.peer_links.take_catch_up(&id),
+                state.peer_links.catch_up_debt(&id).is_some(),
                 "paid by nothing written"
             );
-            state.peer_links.owe_catch_up(&id);
         }
+        // KT-2445 — a legacy row whose id or membership cannot decode
+        // must neither expose that room nor prevent the healthy request.
+        sql("CREATE TEMP VIEW discussions AS
+             SELECT id, shared_id, shared_with_json FROM main.discussions
+             UNION ALL SELECT 'bad-id', CAST(x'ff' AS TEXT), '[]'
+             UNION ALL SELECT 'bad-members', 's-bad', CAST(x'ff' AS TEXT);")
+        .await
+        .unwrap();
         assert!(request_catch_up(&mut sent, &state, &peer, &id).await);
+        sql("DROP VIEW temp.discussions;").await.unwrap();
         assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].to_string().contains("s-room"));
         assert!(
-            !state.peer_links.take_catch_up(&id),
+            state.peer_links.catch_up_debt(&id).is_none(),
             "still owed once written"
         );
+
+        // A known miss can be older than the ordinary reconnect window.
+        sql(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 80)
+             INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order, channel)
+             SELECT 'm' || i, 'd-room', 'User', 'held', '2020-01-01T00:00:00Z', i, 'main' FROM n;",
+        )
+        .await
+        .unwrap();
+        state.peer_links.owe_catch_up(&id, 123);
+        sent.clear();
+        assert!(request_catch_up(&mut sent, &state, &peer, &id).await);
+        assert_eq!(sent.len(), 1);
+        let frame: WsMessage = serde_json::from_str(sent[0].to_text().unwrap()).unwrap();
+        assert!(matches!(
+            frame,
+            WsMessage::DiscSyncRequest {
+                since_timestamp: 122,
+                ..
+            }
+        ));
     }
 
     /// Accept one WS connection and report when its stream ends.
