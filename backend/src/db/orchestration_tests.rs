@@ -6706,7 +6706,18 @@ fn requested_changes_publish_a_steering_card_beside_the_findings() {
 /// escalate again, so no human was ever asked a second time.
 #[test]
 fn a_campaign_execution_can_be_parked_on_a_human_more_than_once() {
+    for language in ["fr", "en", "es", "zh"] {
+        park_a_campaign_twice(language);
+    }
+}
+
+fn park_a_campaign_twice(language: &str) {
     let conn = setup();
+    conn.execute(
+        "UPDATE discussions SET language = ?2 WHERE id = ?1",
+        [DISC, language],
+    )
+    .unwrap();
     seed_plan_task(&conn, "t-gate-twice", 1311, 0, "active");
     let run = campaign(&conn, 1, 1);
     let selection = run.default_worker.clone().unwrap();
@@ -6776,6 +6787,21 @@ fn a_campaign_execution_can_be_parked_on_a_human_more_than_once() {
         "each gate and each release is its own steering event"
     );
 
+    // KT-2277 — four leading spaces make Markdown show a paragraph as code.
+    for card in &cards.items {
+        let content: String = conn
+            .query_row(
+                "SELECT content FROM messages WHERE id = ?1",
+                [&card.message_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            content.lines().all(|line| !line.starts_with("    ")),
+            "{content}"
+        );
+    }
+
     // Distinct messages, distinct dedup keys. A shared id is the bug itself.
     let messages: std::collections::HashSet<&str> = cards
         .items
@@ -6792,10 +6818,13 @@ fn a_campaign_execution_can_be_parked_on_a_human_more_than_once() {
 
     // The second gate still owes a human something; the second release does not.
     assert!(cards.items[2].action_required.required);
-    assert_eq!(
-        cards.items[2].action_required.owner.as_deref(),
-        Some("Humain")
-    );
+    let human = match language {
+        "fr" => "Humain",
+        "en" => "Human",
+        "es" => "Persona",
+        _ => "人工",
+    };
+    assert_eq!(cards.items[2].action_required.owner.as_deref(), Some(human));
     assert!(!cards.items[3].action_required.required);
 }
 
