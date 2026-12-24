@@ -4922,6 +4922,23 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
         # condition that matters without scanning the list.
         self.assertEqual(meta["ambiguous_aliases"], ["ClaudeCode"])
 
+    def test_only_the_exact_peer_with_an_open_turn_and_no_wait_gets_guidance(self):
+        participants = [
+            {"agent_type": "Codex", "cli_ordinal": 1, "activity": "reading"},
+            {"agent_type": "Codex", "cli_ordinal": 2, "pending_without_wait": True},
+            {"agent_type": "ClaudeCode", "cli_ordinal": 1, "read_live": False},
+        ]
+        with mock.patch.object(self.mod, "_http", side_effect=[
+            {"success": True, "data": {"agent": "Codex"}},
+            {"success": True, "data": participants},
+        ]) as calls:
+            meta = self.mod.call_disc_meta({})
+        gaps = [p for p in meta["addressable"] if p.get("pending_without_wait")]
+        self.assertEqual([p["mention"] for p in gaps], ["@codex-cli-2"])
+        self.assertIn("disc_wait_for_peer({})", gaps[0]["note"])
+        self.assertNotIn("offline", gaps[0]["note"])
+        self.assertEqual([call.args[0] for call in calls.call_args_list], ["GET", "GET"])
+
     def test_disc_meta_stays_useful_when_participants_cannot_be_read(self):
         # Advisory field: metadata is what the caller came for. Never fail the
         # call a reader depends on for something that only enriches it.
@@ -13654,6 +13671,7 @@ class SharedBridgeKeepsAddressedTurnsTests(unittest.TestCase):
         carried, _ = self._sub_agent_calls("task_get", "task_get")
         self.assertEqual(self.mod._read_cursor(self.DISC), 10)
         self.assertIn("not a read", carried["kronn_room"]["hint"])
+        self.assertIn("disc_wait_for_peer({})", carried["kronn_room"]["hint"])
 
         # An append's receipt counts peer turns from the read cursor: the
         # principal is told the review is still unread.

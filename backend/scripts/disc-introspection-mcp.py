@@ -4851,12 +4851,20 @@ def call_disc_meta(args):
             continue
         alias = _ALIAS_BY_AGENT_TYPE.get(agent_type, str(agent_type).lower())
         suffix = "" if int(ordinal) == 1 else f"-{int(ordinal)}"
-        addressable.append({
+        entry = {
             "mention": f"@{alias}-cli{suffix}",
             "kind": "cli",
             "agent_type": agent_type,
             "note": "a joined CLI session; the bare @alias would reach the native agent instead",
-        })
+        }
+        if participant.get("pending_without_wait") is True:
+            entry["pending_without_wait"] = True
+            entry["note"] = (
+                "A turn awaits this session. No active wait observed. It may be working. "
+                "Ask the operator to resume disc_wait_for_peer({}) in that CLI. "
+                "Do not repost or redirect the turn."
+            )
+        addressable.append(entry)
     meta["addressable"] = addressable
     # Named so it can be checked without scanning the list: this is the exact
     # condition under which a bare alias is refused.
@@ -12032,7 +12040,8 @@ def _room_peek_for_tool_result(tool_name):
             "YOU and arrived while you were working; they rode along on this result because "
             "you did not ask for them. Read them BEFORE continuing — a peer routinely "
             "announces a scope you are about to duplicate. Answer with disc_append. This copy "
-            "is not a read: your next disc_wait_for_peer delivers them again. A sub-agent "
+            "is not a read: call disc_wait_for_peer({}) to resume listening and collect the "
+            "originals. Check disc_meta({}) for open turns before replying twice. A sub-agent "
             "leaves them to the CLI that joined the room."
         )
     else:

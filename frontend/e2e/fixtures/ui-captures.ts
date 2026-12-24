@@ -19,8 +19,39 @@ interface Scenario {
   ready?: (page: Page) => Promise<void>;
 }
 
+const reviewRoom = {
+  id: 'review', title: 'Relecture du guide', agent: 'Codex', language: 'fr', project_id: null,
+  participants: [], message_count: 1, non_system_message_count: 1,
+  messages: [{
+    id: 'check', role: 'User', channel: 'main', content: '@claude-cli Peux-tu relire la section sur les exemples ?',
+    agent_type: null, timestamp: stamp, tokens_used: 0, auth_mode: null,
+  }],
+  message_targets: { check: [{ kind: 'cli', agent_type: 'ClaudeCode', cli_session_id: 2 }] },
+  no_agent: true, archived: false, pinned: false, workspace_mode: 'Direct', tier: 'default',
+  pin_first_message: false, summary_strategy: 'Auto', introspection_call_count: 0,
+  created_at: stamp, updated_at: stamp, active_agent_dispatches: [], active_workflow_steps: [], default_targets: [],
+};
+
 const scenarios: Record<string, Scenario> = {
   default: { responses: {} },
+  'pending-cli-reply': {
+    responses: {
+      '/api/discussions': [reviewRoom],
+      '/api/discussions/review': reviewRoom,
+      '/api/discussions/review/poll': { revision: 'v1', detail: reviewRoom },
+      '/api/discussions/review/context-files': [],
+      '/api/discussions/running': [],
+      '/api/discussions/review/participants': [{
+        id: 2, agent_type: 'ClaudeCode', session_id: 'reviewer', role: 'agent', status: 'active',
+        wake_mode: 'external_poll', read_live: false, presence_state: 'dormant',
+        pending_without_wait: true, last_seen: stamp, cli_ordinal: 1,
+      }],
+    },
+    ready: async page => {
+      await page.locator('.disc-participant-chip').first().click({ timeout: 5000 });
+      await page.locator('.disc-participant-details').waitFor({ state: 'visible', timeout: 5000 });
+    },
+  },
   'dense-project': {
     responses: {
       '/api/projects': [denseProject],

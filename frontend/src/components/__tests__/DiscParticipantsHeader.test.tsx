@@ -40,6 +40,38 @@ const participantStatus = () =>
 
 describe('DiscParticipantsHeader — 0.8.6 phase 2', () => {
   /// KT-581 / KT-1898 — the chip strip shares the agent line, which scrolls on a
+  it('shows a pending reply on the exact CLI until it resumes listening', async () => {
+    const peer = {
+      id: 8, agent_type: 'Codex', session_id: 'codex-b', role: 'agent', status: 'active',
+      presence_state: 'offline', wake_mode: 'external_poll',
+    };
+    const fetch = discussionsApi.participants as ReturnType<typeof vi.fn>;
+    fetch.mockResolvedValue([
+      { ...peer, id: 7, session_id: 'codex-a' },
+      { ...peer, pending_without_wait: true },
+    ]);
+    const view = render(<DiscParticipantsHeader discId="d" t={t} />);
+    const badge = await screen.findByText('disc.pendingWithoutWait');
+    expect(badge.closest('button')).toBe(document.querySelectorAll('.disc-participant-chip')[1]);
+    await openParticipant(1);
+    expect(participantStatus()).toBe('disc.pendingWithoutWait');
+    expect(screen.getByText('disc.resumeWaitHint')).toBeTruthy();
+    expect(screen.queryByText('disc.presenceOffline')).toBeNull();
+
+    fetch.mockResolvedValue([{
+      ...peer, presence_state: 'listening', activity: 'reading', pending_without_wait: true,
+    }]);
+    await act(async () => { view.rerender(<DiscParticipantsHeader discId="d" t={t} refreshKey={2} />); });
+    expect(participantStatus()).toBe('disc.activityReading');
+    expect(screen.getByText('disc.pendingWithoutWait')).toBeTruthy();
+    expect(document.querySelector('.disc-participant-chip')?.getAttribute('data-presence')).toBe('listening');
+
+    fetch.mockResolvedValue([{ ...peer, presence_state: 'listening' }]);
+    await act(async () => { view.rerender(<DiscParticipantsHeader discId="d" t={t} refreshKey={1} />); });
+    expect(screen.queryByText('disc.resumeWaitHint')).toBeNull();
+    expect(screen.queryByText('disc.pendingWithoutWait')).toBeNull();
+  });
+
   /// wide screen (the header layout itself is DetailHeader's).
   it('keeps the chip strip scrollable', () => {
     const participantCss = readFileSync('src/styles/components.css', 'utf8');

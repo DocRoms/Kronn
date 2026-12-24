@@ -393,6 +393,9 @@ Release notes for 0.9.3 and earlier are available in the
   locate them in the submitted text without quoting private content (KT-2589).
 - Rooms recognize registered checkout paths and report existing access
   without opening an unnecessary approval card (KT-2459).
+- Room participants and CLI senders can see when a reply is pending
+  without an active wait, with instructions for resuming the same session.
+  A recent reader can keep working without a warning (KT-2591).
 
 ### Internal
 

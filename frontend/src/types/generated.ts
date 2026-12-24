@@ -8760,7 +8760,12 @@ accept_unverified_agents?: boolean, };
  * the legacy session fields so the UI keeps working during the transition,
  * plus the server-derived state the UI switches to.
  */
-export type ParticipantView = { id: number, disc_id: string, agent_type: string, session_id: string | null, role: string, status: string, joined_at: string, left_at: string | null, last_seen: string | null, activity: string | null, presence_state: PresenceState, read_live: boolean, write_state: WriteState, wake_mode: WakeMode, next_poll_at: string | null, last_write_at: string | null,
+export type ParticipantView = { id: number, disc_id: string, agent_type: string, session_id: string | null, role: string, status: string, joined_at: string, left_at: string | null, last_seen: string | null, activity: string | null, presence_state: PresenceState, read_live: boolean,
+/**
+ * An addressed turn is open past the observed wait and pacing grace.
+ * No assertion about whether this CLI is online or busy.
+ */
+pending_without_wait?: boolean, write_state: WriteState, wake_mode: WakeMode, next_poll_at: string | null, last_write_at: string | null,
 /**
  * What durable command/wake/failure the native chip represents.
  */
