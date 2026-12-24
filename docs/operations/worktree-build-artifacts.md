@@ -603,8 +603,9 @@ stamp was written.
   writes the stamp and clones. Its bound is half the first-build bound. The next
   lane of the project with the same lock reuses it;
 - **the owner's builds are never disturbed.** Before building, Kronn waits (bounded,
-  2 min) for Cargo's lock on `debug/` (`.cargo-lock`); if a build of the owner's
-  still holds it, nothing is built, the record says
+  2 min) for Cargo's locks on `debug/` (`.cargo-lock`, and `.cargo-build-lock`
+  and `.cargo-artifact-lock` where Cargo 1.98 writes them); if a build of the owner's
+  still holds one, nothing is built, the record says
   `aligned: false (a build holds the seed's Cargo lock …)` and the lane falls back to
   what it did before: a seed a build is writing is not cloned either (KT-1691), so
   the lane starts from the target it has. A failed or timed-out seed build is
@@ -958,7 +959,7 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 [src: file: backend/src/core/task_worker_lane_warm.rs:2711-2714#first_build_pending]
 [src: file: backend/src/core/task_worker_root_marks.rs:68-68#root_key]
 [src: file: backend/src/core/task_worker_root_marks.rs:131-131#cached_failure]
-[src: file: backend/src/core/task_worker_seed_align.rs:284-287#align_seed]
+[src: file: backend/src/core/task_worker_seed_align.rs:288-291#align_seed]
 [src: file: backend/src/core/task_worker_seed_align.rs:227-229#recent_failure]
 [src: file: backend/src/core/task_worker_lane_settings.rs:91-94#resolve]
 [src: file: backend/src/core/project_toolchains.rs:157#select_roots]
@@ -1212,10 +1213,192 @@ it; the seed was the owner's live target, at another commit and another path.
    a unit that reads one rebuilds rather than trusting the seed, which never
    had it. A file too large to scan, or a build script's own dep-info naming
    the seed checkout, drops its unit too.
+5. **Build outputs name the target they live in** (KT-2244,
+   `core/integration_seed_relocate.rs`). Cargo relocates a build script's
+   `output` lines by itself (from the directory its `root-output` names), not
+   what the script generates: utoipa-swagger-ui's `embed.rs` holds
+   `include_bytes!("<OUT_DIR>/dist/…")` by absolute path. A seed built in
+   `build-<pid>-<time>-<n>/target`, or bootstrapped from the main checkout's
+   target, kept naming that directory; once it was pruned or cleaned, the next
+   compile of such a unit failed with `couldn't read …` (clippy passed, its
+   check units differ), in the seed and in every lane cloned from it.
+
+   `relocate(debug, to, durability)` rewrites any absolute
+   `<X>/debug/build/<unit>/…` whose `<unit>` this `debug/` holds and whose
+   `<X>` is not `to`: the main checkout's target, a seed's, a build directory
+   gone or linked back by hand, with no list of origins. In a dep-info it also
+   rewrites `<X>/debug/<entry>` for an entry this `debug/` holds. It reads only
+   what Cargo or rustc reads again: the dep-info (`*.d` of `debug/`, `deps/`,
+   `examples/` and of the build script units), each build script's `output`
+   (`root-output` is left to Cargo), and the `OUT_DIR` files a dep-info names
+   (`embed.rs`, included assets). The rest of an `OUT_DIR` is never opened: a
+   C build's `.s`, `.i` and `.o` (291 MB of `-save-temps` listings on the
+   delivery seed) keep their blocks. A selected file holding a NUL (an
+   included image) is not text and is left. A file up to 32 MiB is read whole
+   and rewritten; a larger one is scanned in 1 MiB chunks and, when it names
+   another target, its unit's fingerprint is removed so its build script runs
+   again. So is a unit whose file cannot be rewritten, or that names a unit
+   directory of another target that this `debug/` lacks: whether that
+   directory exists is never looked up on the host (a path read from a lane
+   is its worker's, and an `lstat` of it would tell the worker what the host
+   holds behind its sandbox, or hang on a network mount). A unit whose
+   fingerprint is already gone is left. Each rewritten file is staged in
+   `debug/.kronn-relocating/` (made by each pass, never adopted: one already
+   there fails the pass; a crash's leftover is removed by the next pass within
+   its bounds) and renamed over the original, only while that name is still
+   the file read, with its permissions (never a setuid, setgid or sticky bit)
+   and times kept, so no unit turns stale. Only an in-place repair is synced,
+   never a copy a crash throws away. Cargo's fingerprints and incremental data
+   are never rewritten.
+
+   **Rooted.** Every operation goes through directory fds
+   (`core::rooted_fd::Dir`), from the `debug/` down, never by path: each
+   directory is opened `O_NOFOLLOW | O_DIRECTORY` and entered only when it is
+   on the `debug/`'s own file system (no mount point is crossed), a file is
+   opened `O_NOFOLLOW`, a rewritten file is created in the staging directory
+   and moved in by `renameat`, and a fingerprint (`.fingerprint/<unit>`, or
+   `build/<pkg>/<hash>/fingerprint`) is removed by an `unlinkat` walk that
+   follows no link and crosses no mount point. A link is never read, written
+   or removed through: the walk leaves it as it is (a `split-debuginfo=packed`
+   lane holds `.dSYM` links), and a fingerprint reached through one is not
+   removed nor counted. A process that swaps `debug/`, `deps/` or an `out/`
+   for a link while it runs changes nothing outside the `debug/`. Only regular
+   files are read: a link, a FIFO or a socket at a file's name is skipped.
+
+   **Bounded** (`integration_seed_relocate::Limits`: 300 s, 500,000 entries,
+   4 GiB read, 1 GiB written, 64 MiB of named `OUT_DIR` paths), spent through
+   one `Budget` that every pass of a check shares (a lane's survey, its retry,
+   its relocation and a removal: one deadline, one set of counts). Every
+   entry listed, opened or removed and every directory entered on the way to
+   a named file is charged, and the clock is read at each step, as is what
+   stops the check from outside (a cancel, a give-up). A pass past a bound
+   stops and fails (`over_budget`), keeping what it did and reporting it. A
+   path a dep-info names deeper than 64 levels (`rooted_fd::MAX_DEPTH`) fails
+   it, and so does a file whose length changed between its `fstat` and its
+   read (a writer that ignores Cargo's locks): what was read is never written
+   back. A tree (a staging leftover, a fingerprint, a lane's `debug/`) is
+   removed in batches of at most 1,024 names, each batch charged before any
+   of it goes (`rooted_fd::Dir::remove_child_bounded`): past the bound the rest
+   stays, for the next pass. A file of more than 65,536 `/debug/`, or whose
+   paths take more than 64 bytes looked at per byte to find, or that would
+   grow past 32 MiB once rewritten, is never rewritten: its unit's
+   fingerprint is removed. A dep-info outside a unit fails the pass instead
+   when it cannot be vouched for: too dense, too large once rewritten, or
+   larger than 32 MiB and naming another target. A large file is scanned in
+   chunks only up to 512 MiB and stops at its first foreign path. The
+   samples are capped at 12. A file with several names (a hard link) is read
+   once: each of its other names counts as that one did, in a survey as in a
+   relocation, which rewrites each name.
+
+   A dep-info escapes a
+   space (`\ `); elsewhere a path may hold one. The destination is recognised
+   as it is written, by suffix, before any parsing, so a project path holding
+   `(`, `[`, `,`, `=` or a quote (`/Users/u/Code/app (2)`) is never taken for
+   another target. Another target's path starts after a line break, a tab or
+   a NUL, or after a quote, `=` or `:` right before its first `/` (a `=`
+   ending a word that is itself an absolute path does not cut: `/u/a=/b` is
+   one path; a `:` always does, so a path list keeps its first element:
+   `PATH=/usr/lib:<target>/…`);
+   outside a dep-info it may also start after a space, `,`, `;`, `(`, `[`,
+   `{`, `<`, `|` or `>` (the last such `/` wins), so the text before it stays
+   (`SDK=/opt/sdk,<target>/…`, a Markdown link `[s](<OUT_DIR>/s.json)`), and
+   never after `)`. Only Unix paths are matched, and only Unix has the fds: no
+   seed is built on Windows, where nothing is found nor changed. A file that
+   can never be rewritten (`EACCES`, `ELOOP`) drops its unit; a full disk or
+   an IO error (`ENOSPC`, `EIO`) fails the pass instead, so no unit is dropped
+   for good on its account. In Cargo's v1 layout a unit is one directory
+   (`build/<pkg>-<hash>`): an `OUT_DIR` file of it drops `.fingerprint/<pkg>-<hash>`,
+   never a `fingerprint/` the build script made in its `out/`.
+
+   It runs at every move: the checked copy before it becomes the kept target,
+   the kept target once moved into the next build directory, the bootstrap
+   from the main checkout's target, and a lane's clone (of the integration seed
+   or of the main checkout's target) in its private staging. An IO error while
+   the checked copy is relocated fails the refresh without recording a failure,
+   so the next refresh builds again. `seed.json` records `relocation`
+   (version 1). A seed kept before that is relocated once in place, under the
+   exclusive lock, by its next refresh at the same tip or by
+   `integration_seed::repair_all`. That pass runs at the start of every
+   `refresh_newest`, before the refresh, over the project's live seeds: it
+   sweeps their `build-*` entries (a `build-…/target -> ../target` link made by
+   hand included) and a staging leftover, and drops a seed it cannot relocate
+   until its next refresh.
+
+   A lane target that already has a `debug/` (cloned before the fix, or from a
+   seed whose build directory a refresh pruned since, the link made by hand
+   removed with it) is checked by `task_worker_lane_warm::relocate_present`
+   at its warm-up, before the worker starts. Only there: a lane seeded since
+   the fix is relocated in its private staging, so it names only its own
+   target and nothing a later refresh removes; a round of a task worker runs
+   no check. The one case this leaves is a lane cloned before the fix that is
+   in a review round when the first refresh after the deployment removes the
+   hand-made link its outputs name: every build of such a unit in that lane
+   fails until the lane's next warm-up repairs it, or until its worker runs
+   `cargo clean -p <package>` for that unit.
+
+   It is rooted too. A lane outside the managed layout (no main checkout: its
+   target is `<worktree>/.kronn/target`, inside the worker's write root) is
+   never checked. Otherwise the lane target is opened from its parent without
+   following a link (`WorkerLane::open_in_write_root`), its `debug/` relative
+   to that fd with `O_NOFOLLOW` and on the same file system (a link, a file
+   or a mount point there: not checked), and every Cargo lock relative to the
+   `debug/`'s fd (`seed_prune::CargoLocks::try_exclusive_in`: `.cargo-lock`,
+   `.cargo-build-lock` and `.cargo-artifact-lock`, each created when missing;
+   a check build such as clippy may hold only `.cargo-build-lock`), all
+   exclusively and without waiting: while a build holds one, the lane is not
+   checked. A lock file with another name (a hard link to a seed's or the
+   owner's lock, which Kronn would then hold) is refused: the lane is not
+   checked. The seed prune and the seed-align wait take the same set. A cancel
+   or a give-up before the check means no survey; one during it stops the
+   walk at its next step. It surveys the `debug/` read only, and once more
+   only after an error that may pass (`EINTR`, `EAGAIN`, a file a build
+   removed meanwhile; never `EACCES` nor `ELOOP`); outputs that cannot be read
+   are kept, never removed. When they name another target, the `debug/` is
+   relocated **in place**, under those locks, each file replaced by one rename
+   and synced: no copy, no swap, so a Cargo that waited on a lock wakes on the
+   very `debug/` it locked, relocated. A relocation a crash stopped leaves
+   files that each are whole, and the next warm-up finishes it. A relocation
+   stopped on a full disk (`ENOSPC`, `EDQUOT`), past a bound, or by a cancel
+   or a give-up is `left_as_is`, relocated as far as it got: the files it
+   rewrote and the units it dropped stay so and are what the record counts,
+   and the next warm-up checks the rest. Only a `debug/` proven to name
+   another target is removed, when its relocation fails otherwise, never once
+   the warm-up is cancelled or given up on (KT-2226: the worker may be
+   building in it), and only while the lane's `debug` is still the directory
+   surveyed: it is moved aside whole by one `renameat` in the lane target
+   (`debug.kronn-dropped-<pid>-<n>`, same file system; Cargo's lock files
+   leave with it, so a build that starts makes a new `debug/`, never one half
+   deleted), then removed within the check's budget by an `unlinkat` walk that
+   follows no link and crosses no mount point. What a bound or an error
+   leaves of it, the next warm-up removes, within its own bounds. When it
+   cannot be moved aside, its warm marker is removed, so a first build runs;
+   when that fails too, the lane is left as it is and the note says both
+   errors. A lane whose `debug/` was removed is seeded again in the same
+   warm-up, like a lane without one. A seed's private staging
+   (`<lane>~<pid>-<n>`) is swept when its process is dead, its pid unreadable
+   or 0, or it is older than 24 hours (a pid is reused); a warm-up given up on
+   stages nothing more, and says so rather than « no main checkout ».
 
 The record `lane_warm_start` carries `warm_plan`, `integration_seed` (used or
-not, why, the refresh it ran) and `seed_portability` (units dropped, sources
-aligned); a seed of kind `integration_seed`.
+not, why, the refresh it ran), `seed_portability` (units dropped, sources
+aligned) and `relocation`: the files rewritten to name the lane's target, the
+first 12 earlier targets they named, the units that build again (count and the
+first 12, lossily as text), its time and, when the lane was not checked, left
+as it was or removed, why (`reason`, a code, and `note`, in English with the
+error), with `relocation_status`: `relocated`, `nothing_to_do`, `not_checked`
+(a build held the lane, it could not be read, it is outside the managed
+layout, the warm-up was given up on), `left_as_is` (checked and found naming
+another target, but cancelled, given up on, a full disk or a bound: as it was,
+or relocated as far as a pass stopped part-way got, which its counts say),
+`removed` (its `debug/` went) or `invalidated` (its `debug/` stayed, its warm
+marker went). The warm-up's steps show it as `output_relocation`, right after
+`seed_clone`, whose time no longer includes it. The card words each status
+and reason in the four locales, the separator and brackets in the locale's
+own string (full-width in zh, no ASCII space before them), with the backend's
+`note` only as the tooltip: the files relocated and the units to rebuild, «
+nothing to relocate » (the row and its time stay), or what happened and why;
+a lane not checked, left, removed or invalidated is never shown as relocated.
+A record written before the status was kept is read from its counts and note.
 
 **Safety.** The seed lives under neither of a worker's write roots (its
 worktree and its own lane target), so no worker writes it; it is built from the
@@ -1234,7 +1417,11 @@ sandbox, refuses a `debug/`, `.fingerprint/`, `deps/` or `build/` that is a
 link and removes only unit directories of the clone itself. A clone that cannot
 be checked for foreign units is removed, never kept. A seed removed while a locker waited is not taken by that locker
 (the lock taken must still be the seed's file). Tested in
-`integration_seed_test.rs`, `task_worker_seed_portable_test.rs` (a real Cargo
+`integration_seed_test.rs` (with real Cargo, KT-2244: a build script naming
+its `OUT_DIR`, the seed pruned and moved away, the lane compiles again; a seed
+bootstrapped from the owner's target, that target's `debug/` removed, a lane
+compiles the dependency again without rerunning its build script),
+`integration_seed_relocate_test.rs`, `task_worker_seed_portable_test.rs` (a real Cargo
 workspace: a changed library source, a changed `build.rs` and a changed
 `rerun-if-changed` input rebuild in the clone) and
 `task_worker_lane_warm_test.rs`.

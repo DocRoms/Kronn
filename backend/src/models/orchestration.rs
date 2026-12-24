@@ -1832,6 +1832,9 @@ pub enum WarmingStepKind {
     LaneProvision,
     /// Cloning the warm `target/debug` into the lane target.
     SeedClone,
+    /// KT-2244 — making the lane target's build outputs name the lane target
+    /// where they named another one (the seed's, a build directory gone since).
+    OutputRelocation,
     /// Copying the project's gitignored assets into the worktree (KT-1438).
     LaneSeeds,
     /// Waiting for a slot of the host's first-build gate.
@@ -1847,6 +1850,80 @@ pub enum WarmingStepKind {
 pub struct TaskExecutionWarmingStep {
     pub step: WarmingStepKind,
     pub duration_ms: u64,
+    /// KT-2244 — what an `output_relocation` step did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relocation: Option<WarmingRelocation>,
+}
+
+/// KT-2244 — the build outputs a warm-up rewrote to name the lane target, and
+/// the units it made build again instead.
+#[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]
+#[ts(export)]
+pub struct WarmingRelocation {
+    /// With `relocated` or `nothing_to_do`, the files rewritten; with
+    /// `left_as_is` after a relocation stopped part-way, the files it rewrote
+    /// before it stopped; otherwise the files the check found naming another
+    /// target.
+    pub files: u64,
+    pub dropped_units: u64,
+    pub status: WarmingRelocationStatus,
+    /// Why the lane was not checked, left as it was, removed or invalidated:
+    /// the card words it in the reader's language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<WarmingRelocationReason>,
+    /// The same, in English, from the backend: a detail for the logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
+}
+
+/// KT-2244 — what the check of a lane target's build outputs came to.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum WarmingRelocationStatus {
+    /// Outputs naming another target were rewritten to name the lane's.
+    Relocated,
+    /// The outputs named only the lane target.
+    NothingToDo,
+    /// The outputs were not checked (a build held the lane, it could not be
+    /// read, it is outside the managed layout, the warm-up was given up on).
+    NotChecked,
+    /// Checked, and found naming another target, but not relocated, or not
+    /// all of it (the warm-up was cancelled or given up on, the disk was full,
+    /// a bound was reached): the lane is as it was, or relocated as far as a
+    /// relocation stopped part-way got (the counts and the note say which).
+    LeftAsIs,
+    /// The outputs named another target and could not be relocated: the lane's
+    /// `debug/` was removed.
+    Removed,
+    /// As `removed`, but the `debug/` could not be removed: its warm marker
+    /// was, so the lane's first build runs again.
+    Invalidated,
+}
+
+/// KT-2244 — why a lane's build outputs were not checked or not relocated.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum WarmingRelocationReason {
+    /// A build held one of the lane's Cargo locks.
+    BuildRunning,
+    /// Its outputs or its locks could not be read.
+    Unreadable,
+    /// The lane target is inside its worktree, a link, or on another file
+    /// system: nothing is done there.
+    OutsideLayout,
+    /// The warm-up was given up on (KT-2226): the lane is the worker's.
+    GivenUp,
+    Cancelled,
+    OutOfSpace,
+    /// The check ran past its time, entries or bytes.
+    OverBudget,
+    /// The relocation failed otherwise.
+    RelocationFailed,
 }
 
 /// Compact sidebar edge. The canonical relation already lives on

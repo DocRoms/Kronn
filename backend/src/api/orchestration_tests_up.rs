@@ -13396,6 +13396,153 @@ async fn a_failing_smoke_check_is_recorded_with_its_reasons_and_the_latest_wins(
     assert_eq!(findings, 3, "every attempt is journalled");
 }
 
+/// KT-2244 — the warm-up's relocation is its own step of the execution's
+/// warming breakdown, with what it did beside its time; the seed clone keeps
+/// the rest of the seed time.
+#[tokio::test]
+async fn a_warm_start_that_relocated_its_outputs_shows_the_relocation_among_the_warming_steps() {
+    use crate::core::task_worker_lane_warm::SeedOutcome;
+    use crate::models::WarmingStepKind as Step;
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (exec_id, _worktree) = provisioned_lane_for_smoke_check(repo.path(), &db).await;
+    let id = exec_id.clone();
+    let mut record = db
+        .with_conn(move |conn| crate::db::orchestration::latest_lane_warm_start(conn, &id))
+        .await
+        .unwrap()
+        .expect("the launch saga journals the warm start");
+    record.seed = SeedOutcome::AlreadyPresent;
+    record.seed_ms = Some(30);
+    record.relocation = Some(crate::core::task_worker_lane_warm::RelocationReport {
+        files: 449,
+        dropped: 1,
+        duration_ms: 12,
+        ..Default::default()
+    });
+    let id = exec_id.clone();
+    db.with_conn(move |conn| {
+        crate::db::orchestration::record_lane_warm_start(conn, &id, &record, &backend_actor())
+    })
+    .await
+    .unwrap();
+
+    let id = exec_id.clone();
+    let detail = db
+        .with_conn(move |conn| execution_detail(conn, &id))
+        .await
+        .unwrap();
+
+    let steps = &detail.progress.warming_steps;
+    let clone = steps.iter().find(|step| step.step == Step::SeedClone);
+    assert_eq!(clone.map(|step| step.duration_ms), Some(18), "{steps:?}");
+    assert!(clone.and_then(|step| step.relocation.as_ref()).is_none());
+    let relocation = steps
+        .iter()
+        .find(|step| step.step == Step::OutputRelocation)
+        .unwrap_or_else(|| panic!("no relocation step: {steps:?}"));
+    assert_eq!(relocation.duration_ms, 12);
+    // A record written before the status was kept: relocated, from its counts.
+    assert_eq!(
+        relocation.relocation,
+        Some(crate::models::WarmingRelocation {
+            files: 449,
+            dropped_units: 1,
+            status: crate::models::WarmingRelocationStatus::Relocated,
+            reason: None,
+            note: None,
+        })
+    );
+    // In run order: right after the clone.
+    let order: Vec<_> = steps.iter().map(|step| step.step).collect();
+    let at = |kind| order.iter().position(|step| *step == kind);
+    assert_eq!(
+        at(Step::OutputRelocation),
+        at(Step::SeedClone).map(|at| at + 1)
+    );
+}
+
+/// KT-2244 — the card is told what a warm-up's check came to and why: a lane
+/// not checked, left as it was, removed or invalidated is never shown as
+/// relocated, and its reason travels for the card to word.
+#[tokio::test]
+async fn the_relocation_row_carries_what_the_check_came_to_and_why() {
+    use crate::core::task_worker_lane_warm::RelocationReport;
+    use crate::models::{
+        WarmingRelocationReason as Reason, WarmingRelocationStatus as Status,
+        WarmingStepKind as Step,
+    };
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (exec_id, _worktree) = provisioned_lane_for_smoke_check(repo.path(), &db).await;
+    let row = |detail: &crate::models::TaskExecutionDetail| {
+        detail
+            .progress
+            .warming_steps
+            .iter()
+            .find(|step| step.step == Step::OutputRelocation)
+            .and_then(|step| step.relocation.clone())
+    };
+    for (status, reason, note) in [
+        (
+            Status::NotChecked,
+            Reason::BuildRunning,
+            "a build holds the lane target",
+        ),
+        (Status::LeftAsIs, Reason::OutOfSpace, "the disk is full"),
+        (
+            Status::Removed,
+            Reason::RelocationFailed,
+            "the lane target's debug/ names another target",
+        ),
+        (
+            Status::Invalidated,
+            Reason::RelocationFailed,
+            "its warm marker is removed",
+        ),
+    ] {
+        let id = exec_id.clone();
+        let mut record = db
+            .with_conn(move |conn| crate::db::orchestration::latest_lane_warm_start(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        record.seed_ms = Some(30);
+        record.relocation = Some(RelocationReport {
+            files: 449,
+            duration_ms: 12,
+            reason: Some(reason),
+            note: Some(note.into()),
+            ..Default::default()
+        });
+        record.relocation_status = Some(status);
+        let id = exec_id.clone();
+        db.with_conn(move |conn| {
+            crate::db::orchestration::record_lane_warm_start(conn, &id, &record, &backend_actor())
+        })
+        .await
+        .unwrap();
+        let id = exec_id.clone();
+        let detail = db
+            .with_conn(move |conn| execution_detail(conn, &id))
+            .await
+            .unwrap();
+        let relocation = row(&detail).unwrap_or_else(|| panic!("no relocation row"));
+        assert_eq!(relocation.status, status);
+        assert_eq!(relocation.reason, Some(reason));
+        assert_eq!(relocation.note.as_deref(), Some(note));
+        assert_eq!(relocation.files, 449);
+        // One row, timed within the warm-up.
+        let rows = detail
+            .progress
+            .warming_steps
+            .iter()
+            .filter(|step| step.step == Step::OutputRelocation)
+            .count();
+        assert_eq!(rows, 1);
+    }
+}
+
 #[tokio::test]
 async fn the_warm_start_seed_and_first_build_duration_are_recorded_on_the_execution() {
     use crate::core::task_worker_lane_warm::FirstBuild;
@@ -13981,6 +14128,8 @@ fn warm_record(
         warm_plan: None,
         integration_seed: None,
         seed_portability: None,
+        relocation: None,
+        relocation_status: None,
     }
 }
 

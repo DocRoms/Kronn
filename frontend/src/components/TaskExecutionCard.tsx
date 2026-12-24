@@ -1,5 +1,12 @@
 import { useT } from '../lib/I18nContext';
-import type { TaskExecutionDetail, TaskExecutionUsage, WarmingStepKind } from '../types/generated';
+import type {
+  TaskExecutionDetail,
+  TaskExecutionUsage,
+  WarmingRelocation,
+  WarmingRelocationReason,
+  WarmingRelocationStatus,
+  WarmingStepKind,
+} from '../types/generated';
 import { allowedActions } from '../lib/orch-actions';
 import { isUnlimitedRounds, roundsLimitLabel } from '../lib/reviewRounds';
 import { parseTaskWorkerQueue } from '../lib/taskWorkers';
@@ -20,9 +27,23 @@ const WARMING_STEP_LABELS: Record<WarmingStepKind, string> = {
   lane_seeds: 'orch.exec.warming.lane_seeds',
   lane_provision: 'orch.exec.warming.lane_provision',
   seed_clone: 'orch.exec.warming.seed_clone',
+  output_relocation: 'orch.exec.warming.output_relocation',
   gate_wait: 'orch.exec.warming.gate_wait',
   first_build: 'orch.exec.warming.first_build',
   smoke_check: 'orch.exec.warming.smoke_check',
+};
+
+/** KT-2244 — the i18n key wording why a lane's outputs were not relocated. */
+const RELOCATION_REASONS: Record<WarmingRelocationReason | 'unknown', string> = {
+  build_running: 'orch.exec.warming.relocationReason.build_running',
+  unreadable: 'orch.exec.warming.relocationReason.unreadable',
+  outside_layout: 'orch.exec.warming.relocationReason.outside_layout',
+  given_up: 'orch.exec.warming.relocationReason.given_up',
+  cancelled: 'orch.exec.warming.relocationReason.cancelled',
+  out_of_space: 'orch.exec.warming.relocationReason.out_of_space',
+  over_budget: 'orch.exec.warming.relocationReason.over_budget',
+  relocation_failed: 'orch.exec.warming.relocationReason.relocation_failed',
+  unknown: 'orch.exec.warming.relocationReason.unknown',
 };
 
 interface Props {
@@ -62,6 +83,25 @@ export function TaskExecutionCard({
   const warmingSteps = detail.progress?.warming_steps ?? [];
   const warmingTotal = detail.progress?.warming_total_ms ?? null;
   const warmingMeasured = warmingSteps.reduce((sum, step) => sum + step.duration_ms, 0);
+  // KT-2244 — what a warm-up's check of the lane's build outputs came to,
+  // worded per status, with why in the reader's language (the backend's
+  // English note stays a tooltip). Punctuation is the locale's own.
+  const relocationDetail = (relocation: WarmingRelocation): string => {
+    const reason = t(RELOCATION_REASONS[relocation.reason ?? 'unknown']);
+    const byStatus: Record<WarmingRelocationStatus, () => string> = {
+      relocated: () => t(
+        'orch.exec.warming.relocation.join',
+        tp('orch.exec.warming.relocatedFiles', relocation.files),
+        tp('orch.exec.warming.droppedUnits', relocation.dropped_units),
+      ),
+      nothing_to_do: () => t('orch.exec.warming.nothingRelocated'),
+      not_checked: () => t('orch.exec.warming.relocationNotChecked', reason),
+      left_as_is: () => t('orch.exec.warming.relocationLeftAsIs', reason),
+      removed: () => t('orch.exec.warming.relocationRemoved', reason),
+      invalidated: () => t('orch.exec.warming.relocationInvalidated', reason),
+    };
+    return byStatus[relocation.status]();
+  };
   const split = usage.in_app_breakdown;
   const splitCoversAll = split !== null && split.messages >= usage.in_app_messages;
   // KT-1632 — a launch held by the cap on local task workers says why and where
@@ -202,6 +242,19 @@ export function TaskExecutionCard({
             {warmingSteps.map(step => (
               <li key={step.step} data-testid={`orch-exec-warming-${step.step}`}>
                 {t(WARMING_STEP_LABELS[step.step])}: {formatWarmingStepDuration(step.duration_ms)}
+                {/* KT-2244 — what the check of the lane's build outputs came
+                    to. A check that found nothing keeps its row: its time is
+                    warm-up time, and the steps must still add up. The
+                    locale's string carries the space before its bracket. */}
+                {step.relocation && (
+                  <span
+                    data-testid={`orch-exec-warming-${step.step}-detail`}
+                    data-status={step.relocation.status}
+                    title={step.relocation.note ?? undefined}
+                  >
+                    {t('orch.exec.warming.relocation.detail', relocationDetail(step.relocation))}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

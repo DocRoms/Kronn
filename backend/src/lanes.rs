@@ -27,6 +27,7 @@ pub mod api {
 pub mod core {
     pub use kronn_agents::core::*;
     pub mod integration_seed;
+    pub mod integration_seed_relocate;
     pub mod task_worker_dep_fetch;
     pub mod task_worker_lane_seeds;
     pub mod task_worker_lane_warm;

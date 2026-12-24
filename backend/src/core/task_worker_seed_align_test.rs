@@ -1,5 +1,6 @@
 use super::*;
 use crate::core::task_worker_env::ProbeOutcome;
+use fs2::FileExt;
 use std::sync::Mutex;
 
 struct Build {

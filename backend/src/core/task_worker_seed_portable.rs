@@ -68,13 +68,21 @@ fn names_root(bytes: &[u8], root: &[u8], ignored: &[Vec<u8>]) -> bool {
     false
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
+/// Where `needle` first starts in `haystack` (`None` for an empty needle).
+pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let (&first, _) = needle.split_first()?;
+    let mut at = 0;
+    while at + needle.len() <= haystack.len() {
+        let skip = haystack[at..=haystack.len() - needle.len()]
+            .iter()
+            .position(|byte| *byte == first)?;
+        let start = at + skip;
+        if &haystack[start..start + needle.len()] == needle {
+            return Some(start);
+        }
+        at = start + 1;
     }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+    None
 }
 
 fn with_separator(path: &Path) -> Vec<u8> {
@@ -85,12 +93,30 @@ fn with_separator(path: &Path) -> Vec<u8> {
     bytes
 }
 
-/// The path as given and as resolved (`/tmp` and `/private/tmp`): either may be written.
-fn forms(path: &Path) -> Vec<Vec<u8>> {
+/// `path` with its longest existing ancestor resolved (`/var` → `/private/var`):
+/// a directory that is gone, or not made yet, has the resolved form it is
+/// written with.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(mut real) = at.canonicalize() {
+            real.extend(rest.iter().rev());
+            return Some(real);
+        }
+        rest.push(at.file_name()?);
+        at = at.parent()?;
+    }
+}
+
+/// The path as given and as resolved (`/tmp` and `/private/tmp`), each ending
+/// with a separator: either may be written.
+pub(crate) fn forms(path: &Path) -> Vec<Vec<u8>> {
     let mut forms = vec![with_separator(path)];
-    if let Ok(real) = path.canonicalize() {
-        if real != path {
-            forms.push(with_separator(&real));
+    if let Some(real) = resolved(path) {
+        let real = with_separator(&real);
+        if !forms.contains(&real) {
+            forms.push(real);
         }
     }
     forms
@@ -129,7 +155,7 @@ fn is_dir_entry(entry: &std::fs::DirEntry) -> io::Result<bool> {
 
 /// Opened without following a link nor waiting on a FIFO or a device.
 #[cfg(unix)]
-fn open_scanned(path: &Path) -> io::Result<std::fs::File> {
+pub(crate) fn open_scanned(path: &Path) -> io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
@@ -139,7 +165,7 @@ fn open_scanned(path: &Path) -> io::Result<std::fs::File> {
 
 /// The `symlink_metadata` check before it refused a link or a special file.
 #[cfg(not(unix))]
-fn open_scanned(path: &Path) -> io::Result<std::fs::File> {
+pub(crate) fn open_scanned(path: &Path) -> io::Result<std::fs::File> {
     std::fs::File::open(path)
 }
 
@@ -183,7 +209,7 @@ fn entries_name_root(
     Ok(names)
 }
 
-fn is_dep_info(path: &Path) -> bool {
+pub(crate) fn is_dep_info(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "d")
 }
 

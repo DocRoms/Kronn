@@ -179,3 +179,16 @@ fn a_step_with_a_longer_bound_of_its_own_stalls_only_past_it() {
     enter(&id, generation, WarmingStepKind::SmokeCheck);
     assert_eq!(current(&id).unwrap().stall_after, Duration::from_secs(60));
 }
+
+/// KT-2244 (round 5, G) — a thread whose launch was parked (its generation
+/// retired, its lease never revoked) is given up on too, as the doc says.
+#[test]
+fn a_thread_of_a_parked_launch_knows_it_was_given_up_on() {
+    let id = unique("beacon-parked-thread");
+    let guard = open(&id, WarmingStepKind::SeedClone, Duration::from_secs(60));
+    let lease = Lease::new(&id, guard.generation());
+    let _bound = bind_thread(&lease);
+    assert!(!thread_given_up());
+    assert!(retire(&id, guard.generation()));
+    assert!(thread_given_up());
+}

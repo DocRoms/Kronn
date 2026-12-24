@@ -94,6 +94,8 @@ fn gate_waited(queued_ms: u64) -> crate::core::task_worker_lane_warm::WarmStartR
         warm_plan: None,
         integration_seed: None,
         seed_portability: None,
+        relocation: None,
+        relocation_status: None,
     }
 }
 

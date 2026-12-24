@@ -13703,7 +13703,11 @@ export type TaskExecutionValidationBuild = { validation_run_id: string, command:
  */
 export type TaskExecutionValidationRun = { id: string, task_execution_id: string, candidate_merge_sha: string | null, command: string, exit_code: number | null, duration_ms: number | null, output: string | null, quick_exec_id: string | null, created_at: string, };
 
-export type TaskExecutionWarmingStep = { step: WarmingStepKind, duration_ms: number, };
+export type TaskExecutionWarmingStep = { step: WarmingStepKind, duration_ms: number,
+/**
+ * KT-2244 — what an `output_relocation` step did.
+ */
+relocation?: WarmingRelocation, };
 
 /**
  * A durable CLI worker control offer (KT-328). Links a TaskExecution + attempt to
@@ -15176,9 +15180,41 @@ withheld_by_routing: number, };
 export type WakeMode = "native_dispatch" | "external_poll";
 
 /**
+ * KT-2244 — the build outputs a warm-up rewrote to name the lane target, and
+ * the units it made build again instead.
+ */
+export type WarmingRelocation = {
+/**
+ * With `relocated` or `nothing_to_do`, the files rewritten; with
+ * `left_as_is` after a relocation stopped part-way, the files it rewrote
+ * before it stopped; otherwise the files the check found naming another
+ * target.
+ */
+files: number, dropped_units: number, status: WarmingRelocationStatus,
+/**
+ * Why the lane was not checked, left as it was, removed or invalidated:
+ * the card words it in the reader's language.
+ */
+reason?: WarmingRelocationReason,
+/**
+ * The same, in English, from the backend: a detail for the logs.
+ */
+note?: string, };
+
+/**
+ * KT-2244 — why a lane's build outputs were not checked or not relocated.
+ */
+export type WarmingRelocationReason = "build_running" | "unreadable" | "outside_layout" | "given_up" | "cancelled" | "out_of_space" | "over_budget" | "relocation_failed";
+
+/**
+ * KT-2244 — what the check of a lane target's build outputs came to.
+ */
+export type WarmingRelocationStatus = "relocated" | "nothing_to_do" | "not_checked" | "left_as_is" | "removed" | "invalidated";
+
+/**
  * A sub-step of the warming phase (KT-1637), in the order they run.
  */
-export type WarmingStepKind = "worktree_creation" | "dependency_fetch" | "lane_provision" | "seed_clone" | "lane_seeds" | "gate_wait" | "first_build" | "smoke_check";
+export type WarmingStepKind = "worktree_creation" | "dependency_fetch" | "lane_provision" | "seed_clone" | "output_relocation" | "lane_seeds" | "gate_wait" | "first_build" | "smoke_check";
 
 /**
  * How a `Watch` poll decides the source changed. Every mode sends the
