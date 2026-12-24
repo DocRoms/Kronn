@@ -8179,49 +8179,49 @@ fn finished_checkout_executions(
     Ok(ids)
 }
 
-/// The directory names of the finished executions' worktrees still on disk for
-/// `project_id`: what a human can review and remove (database only, no Git).
-fn finished_checkout_names(conn: &rusqlite::Connection, project_id: &str) -> Result<Vec<String>> {
-    let mut names = Vec::new();
+/// Git may spell the same parent differently (e.g. /private/var on macOS).
+/// Keep the final name intact even if a stale registration is now a link.
+/// Used only to label the diagnostic, never to authorize removal.
+fn catalogue_path(path: std::path::PathBuf) -> std::path::PathBuf {
+    match (
+        path.parent().and_then(|p| p.canonicalize().ok()),
+        path.file_name(),
+    ) {
+        (Some(parent), Some(name)) => parent.join(name),
+        _ => path,
+    }
+}
+
+/// Compare full paths internally. Two checkouts named "review" may have
+/// different owners. The refusal exposes only the final name (KT-1676).
+fn finished_checkout_paths(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+) -> Result<Vec<std::path::PathBuf>> {
+    let mut paths = Vec::new();
     for exec_id in finished_checkout_executions(conn, project_id)? {
         let path = crate::db::discussion_workspaces::get_managed_for_execution(conn, &exec_id)?
             .and_then(|workspace| workspace.canonical_path);
-        if let Some(name) = path.as_deref().and_then(|path| {
-            scanner::resolve_host_path(path)
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-        }) {
-            names.push(name);
+        if let Some(path) = path {
+            paths.push(catalogue_path(scanner::resolve_host_path(&path)));
         }
     }
-    names.sort();
-    names.dedup();
-    Ok(names)
+    Ok(paths)
 }
 
-/// The worktrees that keep `project`'s catalogue over its cap after the reclaim,
-/// each as `name (reason)` (KT-1676): the finished tasks' checkouts Kronn kept,
-/// the checkouts of tasks still running, those a CLI session attached, and the
-/// ones Kronn never created. Directory names only, never a path. `git worktree
-/// list` is read-only; where it fails the finished ones are still named from
-/// the database.
+/// Include finished checkouts from the database even if Git cannot list them.
 fn catalogue_blockers(
     conn: &rusqlite::Connection,
     project: &crate::models::Project,
 ) -> Vec<String> {
-    let dir_of = |path: &str| {
-        std::path::Path::new(path)
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-    };
     let mut blockers = std::collections::BTreeMap::new();
-    for name in finished_checkout_names(conn, &project.id).unwrap_or_default() {
+    for path in finished_checkout_paths(conn, &project.id).unwrap_or_default() {
         blockers.insert(
-            name,
+            path,
             "finished task, not clean: uncommitted changes, another branch or unreadable",
         );
     }
-    let known: std::collections::HashMap<String, bool> = conn
+    let known: std::collections::HashMap<std::path::PathBuf, bool> = conn
         .prepare(
             "SELECT canonical_path, ownership = 'managed' FROM discussion_workspaces
               WHERE project_id = ?1 AND canonical_path IS NOT NULL",
@@ -8235,23 +8235,33 @@ fn catalogue_blockers(
         })
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(path, managed)| dir_of(&path).map(|name| (name, managed)))
+        .map(|(path, managed)| (catalogue_path(scanner::resolve_host_path(&path)), managed))
         .collect();
-    for path in crate::agents::runner::claude_task_worker_catalogue_worktrees(project) {
-        let Some(name) = dir_of(&path.to_string_lossy()) else {
-            continue;
+    let mut positions = std::collections::HashMap::new();
+    for (index, path) in crate::agents::runner::claude_task_worker_catalogue_worktrees(project)
+        .into_iter()
+        .enumerate()
+    {
+        let path = catalogue_path(path);
+        let reason = match known.get(&path) {
+            Some(true) => "task still running",
+            Some(false) => "attached by a CLI session, not managed by Kronn",
+            None => "not created by Kronn",
         };
-        blockers
-            .entry(name.clone())
-            .or_insert(match known.get(&name) {
-                Some(true) => "task still running",
-                Some(false) => "attached by a CLI session, not managed by Kronn",
-                None => "not created by Kronn",
-            });
+        positions.insert(path.clone(), index + 1);
+        blockers.entry(path).or_insert(reason);
     }
     blockers
         .into_iter()
-        .map(|(name, reason)| format!("{name} ({reason})"))
+        .filter_map(|(path, reason)| {
+            let name = path.file_name()?.to_string_lossy();
+            let name = crate::core::lane_git::text_as_data(&name);
+            let position = positions
+                .get(&path)
+                .map(|n| format!(" [#{n}]"))
+                .unwrap_or_default();
+            Some(format!("{name} ({reason}){position}"))
+        })
         .collect()
 }
 
@@ -8359,6 +8369,7 @@ pub async fn reclaim_over_catalogue_cap(
     if receipt.within_caps() {
         return;
     }
+    let reviews = crate::api::disc_git::sweep_archived_reviews(db, Some(&project.id)).await;
     // KT-1676 — a worktree removed outside Kronn still counts until it is pruned.
     if let Err(error) = reconcile_missing_managed_checkouts(db).await {
         tracing::warn!(project = %project.id, "managed checkout reconcile failed: {error}");
@@ -8374,6 +8385,7 @@ pub async fn reclaim_over_catalogue_cap(
         project = %project.id,
         released = reclaim.released,
         kept = reclaim.kept.len(),
+        reviews,
         "worktree catalogue over its cap: reclaimed finished worktrees before refusing"
     );
 }
@@ -19728,9 +19740,19 @@ fn worker_project_refusal(
     project: &crate::models::Project,
 ) -> Option<crate::models::CampaignTaskReason> {
     if worker.kind == MessageTargetKind::Agent && worker.agent_type == AgentType::ClaudeCode {
-        return crate::agents::runner::claude_task_worker_catalogue_preflight(project)
-            .err()
-            .map(|detail| preparation_reason("claude_sandbox_catalogue_unsafe", detail));
+        // A manual launch can try the cleanup that a read-only catalogue
+        // cannot. Never offer that retry for an unreadable repository.
+        return match crate::agents::runner::claude_task_worker_catalogue_measure(project) {
+            Ok(Some(receipt)) => receipt
+                .validate()
+                .err()
+                .map(|detail| preparation_reason("claude_sandbox_catalogue_unsafe", detail)),
+            Ok(None) => None,
+            Err(detail) => Some(preparation_reason(
+                "claude_sandbox_catalogue_unreadable",
+                detail,
+            )),
+        };
     }
     None
 }

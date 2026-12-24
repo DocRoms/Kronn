@@ -403,6 +403,47 @@ async fn the_sweep_reclaims_archived_reviews_only() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
+async fn a_full_catalogue_reclaims_only_this_projects_clean_archived_reviews() {
+    use crate::agents::runner::ClaudeSandboxCatalogueReceipt;
+    use crate::api::orchestration::reclaim_over_catalogue_cap;
+
+    let (repo, first, _) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let (_, open) = review_of(&state, &first).await;
+    let (done, clean) = review_of(&state, &first).await;
+    let (edited, dirty) = review_of(&state, &first).await;
+    std::fs::write(std::path::Path::new(&dirty).join("a.txt"), "keep").unwrap();
+    let mut project = state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE discussions SET archived = 1 WHERE id IN (?1, ?2)",
+                [&done.id, &edited.id],
+            )?;
+            crate::db::projects::get_project(conn, "p-review")?
+                .ok_or_else(|| anyhow::anyhow!("no project p-review"))
+        })
+        .await
+        .unwrap();
+    let over = |_: &Project| {
+        Ok(Some(ClaudeSandboxCatalogueReceipt {
+            common_dir_count: 1,
+            worktree_count: 65,
+            worktree_bytes: 0,
+        }))
+    };
+    project.id = "unrelated".to_owned();
+    reclaim_over_catalogue_cap(&state.db, &project, over).await;
+    assert!(exists(&clean));
+    project.id = "p-review".to_owned();
+    reclaim_over_catalogue_cap(&state.db, &project, over).await;
+    assert!(!exists(&clean));
+    assert!(exists(&dirty));
+    assert!(exists(&open));
+}
+
+#[tokio::test]
 async fn archiving_a_non_review_discussion_leaves_its_worktree_alone() {
     let (repo, first, _) = owner_checkout();
     let state = state_with_project(repo.path()).await;

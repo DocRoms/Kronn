@@ -30476,7 +30476,14 @@ async fn a_refusal_names_what_blocks_and_how_to_free_it() {
     let project = project_of_execution(&db, &dirty_exec).await;
     let (running_exec, _) = another_attached_worker(&db, &project.id, 2).await;
     let running_path = managed_worktree_path(&db, &running_exec).await;
-    let foreign = repo.path().join("../kt1676-foreign-worktree");
+    let other = tempfile::tempdir().unwrap();
+    let foreign = other.path().join("kt1676-foreign-worktree");
+    let homonym = other.path().join(dir_name(&running_path));
+    let detached = git(
+        repo.path(),
+        &["worktree", "add", "--detach", homonym.to_str().unwrap()],
+    );
+    assert!(detached.status.success(), "{detached:?}");
     let added = git(
         repo.path(),
         &[
@@ -30521,6 +30528,16 @@ async fn a_refusal_names_what_blocks_and_how_to_free_it() {
         "{error}"
     );
     assert!(error.contains("git worktree remove <name>"), "{error}");
+    assert!(error.contains("git worktree list"), "{error}");
+    assert!(
+        error.contains(&format!(
+            "{} (not created by Kronn) [#",
+            dir_name(&running_path)
+        )),
+        "{error}"
+    );
+    assert!(homonym.exists() && foreign.exists());
+    assert!(!error.contains(other.path().to_str().unwrap()), "{error}");
     assert!(error.contains("close their task"), "{error}");
     assert!(!error.contains(repo.path().to_str().unwrap()), "{error}");
     let _ = git(

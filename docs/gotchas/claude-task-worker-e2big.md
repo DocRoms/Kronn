@@ -10,9 +10,14 @@ that sandboxed Bash can spawn. The upstream defect remains open.
 On macOS, Kronn resolves the target project's local repository and linked local
 repositories, deduplicates their Git common directories, and conservatively
 measures the worktrees registered by Git before provisioning a punctual Claude
-worker. A catalogue over either bound is refused with the stable
-`claude_sandbox_catalogue_unsafe` reason, counts and byte totals only, plus a
-`task_exec_reassign` recovery instruction. A linked local repository whose
+worker. When the catalogue exceeds either bound, the launch checks for
+clean, unused checkouts of finished tasks and archived reviews in that project.
+If the catalogue still exceeds a bound, the refusal gives
+`claude_sandbox_catalogue_unsafe`, counts, byte totals and recovery steps.
+Use `git worktree list` locally to match the numbered directory names to
+full paths. The refusal omits absolute paths. The launch dialog lets you
+retry when this cap is the only obstacle. Listing workers never removes a
+checkout. A linked local repository whose
 path does not exist is skipped with a warning: it has no worktree catalogue for
 the sandbox to enumerate. Any other unreadable Git root still fails closed with
 `claude_sandbox_catalogue_unreadable`, naming the project or linked repository

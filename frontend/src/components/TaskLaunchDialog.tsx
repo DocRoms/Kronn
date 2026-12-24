@@ -99,7 +99,7 @@ function TaskLaunchDialogContent({
     ? room.model?.trim() ?? '' : '';
   const chosenModel = model.trim() || roomModel;
   const [defaultMissing, setDefaultMissing] = useState(false);
-  const found = useTaskWorkers(discussionId, projectId, campaign?.run.allowed_agents, agent, session, chosenModel);
+  const found = useTaskWorkers(discussionId, projectId, campaign?.run.allowed_agents, agent, session, chosenModel, 'launch');
   const needsModel = found.needsModel || (session === null && !model.trim() && defaultMissing);
   const workers = needsModel ? { ...found, needsModel, target: undefined } : found;
   const [profileId, setProfileId] = useState(selected?.profile_id ?? '');

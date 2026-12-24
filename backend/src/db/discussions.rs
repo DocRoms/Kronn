@@ -2714,14 +2714,18 @@ pub use crate::models::discussions::REVIEW_WORKSPACE_MODE;
 
 /// Ids of the archived review discussions (KT-1645) that still point at a
 /// worktree: the ones whose checkout is due for release.
-pub fn archived_review_ids_with_workspace(conn: &Connection) -> Result<Vec<String>> {
+pub fn archived_review_ids_with_workspace(
+    conn: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<String>> {
     let mut statement = conn.prepare(
         "SELECT id FROM discussions
           WHERE archived = 1 AND workspace_mode = ?1 AND workspace_path IS NOT NULL
+            AND (?2 IS NULL OR project_id = ?2)
           ORDER BY updated_at",
     )?;
     let ids = statement
-        .query_map(params![REVIEW_WORKSPACE_MODE], |row| {
+        .query_map(params![REVIEW_WORKSPACE_MODE, project_id], |row| {
             row.get::<_, String>(0)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

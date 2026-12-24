@@ -1483,6 +1483,13 @@ async fn execute_exec_step_under(
         "status": if success { "OK" } else { "ERROR" },
         "summary": summary.clone(),
     });
+    // The run shows the summary above the structured envelope. Use the
+    // already scrubbed stream, and keep the JSON and signals unchanged.
+    if !success && !stderr.trim().is_empty() {
+        summary.push_str("\n[stderr]\n");
+        summary.push_str(&failure_stderr(&stderr));
+    }
+
     // Trailing `[SIGNAL: ...]` lines so users can branch their workflow
     // via `on_result.contains` without parsing JSON. Pattern mirrors what
     // Agent steps emit in their own output. We emit two granularities:
@@ -1549,6 +1556,16 @@ async fn execute_exec_step_under(
         },
         condition_action,
     }
+}
+
+/// Keep a UTF-8 tail of the scrubbed stream outside the structured envelope.
+fn failure_stderr(stderr: &str) -> String {
+    const LIMIT: usize = 4096;
+    let text = stderr.trim_end();
+    let start = text.ceil_char_boundary(text.len().saturating_sub(LIMIT));
+    text[start..]
+        .replace("---STEP_OUTPUT---", "[STEP_OUTPUT]")
+        .replace("---END_STEP_OUTPUT---", "[END_STEP_OUTPUT]")
 }
 
 /// What a cut Exec had written, scrubbed and bounded like a finished one's.
@@ -2578,6 +2595,41 @@ mod tests {
         let outcome = execute_exec_step(&step, &["false".to_string()], "/tmp", &ctx).await;
         assert_eq!(outcome.result.status, RunStatus::Failed);
         assert!(outcome.result.output.contains("exit 1"));
+    }
+
+    #[cfg(unix)] // invokes POSIX ls
+    #[tokio::test]
+    async fn a_failed_command_carries_its_stderr_above_the_step_envelope() {
+        let dir = tempfile::tempdir().unwrap();
+        let step = exec_step("loud", Some("ls"), vec!["missing-kt-1520"], None);
+        let ctx = TemplateContext::new();
+        let outcome = execute_exec_step(
+            &step,
+            &["ls".to_string()],
+            dir.path().to_str().unwrap(),
+            &ctx,
+        )
+        .await;
+        assert_eq!(outcome.result.status, RunStatus::Failed);
+        let (summary, rest) = outcome
+            .result
+            .output
+            .split_once("---STEP_OUTPUT---")
+            .unwrap();
+        assert!(summary.contains("[stderr]\n"), "{summary}");
+        assert!(summary.contains("missing-kt-1520"), "{summary}");
+        assert!(rest.contains("missing-kt-1520"));
+        assert!(rest.contains("[SIGNAL: ERROR]"));
+    }
+
+    #[test]
+    fn failure_stderr_preserves_utf8_and_cannot_start_a_second_envelope() {
+        let text = format!("{}x", "é".repeat(2050));
+        assert_eq!(failure_stderr(&text), format!("{}x", "é".repeat(2047)));
+        assert_eq!(
+            failure_stderr("---STEP_OUTPUT---\n---END_STEP_OUTPUT---\n"),
+            "[STEP_OUTPUT]\n[END_STEP_OUTPUT]"
+        );
     }
 
     fn captured(text: &str, dropped: u64) -> Captured {
