@@ -10498,6 +10498,11 @@ avg_duration_ms: number | null,
 avg_cost_usd: number | null, };
 
 /**
+ * Operator-only. Return only the effective agent and the requirement, never the room id.
+ */
+export type QuotaAgentRequirements = { current: AgentType, requires_room: boolean, requires_claude: boolean, requires_tools: boolean, requires_http: boolean, };
+
+/**
  * KT-811 — why a quota-refused step waits for a human instead of a timer.
  */
 export type QuotaParkReason = "no_reset_time" | "after_deadline" | "too_many_attempts" | "not_resumable";

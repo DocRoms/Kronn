@@ -2790,7 +2790,7 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         // KT-1657 — human-only: switch the agent of a quota-paused step.
         .route(
             "/api/workflow-runs/{run_id}/quota-agent",
-            post(api::workflows::switch_quota_agent),
+            get(api::workflows::quota_agent_requirements).post(api::workflows::switch_quota_agent),
         )
         // ── Quick Prompts ──
         .route(

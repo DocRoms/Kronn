@@ -958,7 +958,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
       {quotaWait && (
         <QuotaAgentSwitch
           runId={run.id}
-          current={run.step_results[run.step_results.length - 1]?.step_agent}
+          key={JSON.stringify([run.id, quotaWait.id, run.step_results.length])}
         />
       )}
 

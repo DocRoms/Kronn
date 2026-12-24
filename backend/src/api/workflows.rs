@@ -1080,9 +1080,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 s.name
             ));
         }
-        if !matches!(s.agent, AgentType::ClaudeCode | AgentType::Codex)
-            && !crate::agents::runner::is_http_chat_agent(&s.agent)
-        {
+        if !crate::workflows::step_room::can_carry_room(&s.agent) {
             return Err(format!(
                 "Étape {} « {} » : `room_id` demande Claude Code, Codex ou un agent HTTP (LiteLLM, Ollama, connexion custom), seuls agents que Kronn peut faire entrer dans une room.",
                 StepType::Agent.interface_term(),
@@ -10025,15 +10023,46 @@ pub async fn switch_quota_agent(
     }
 }
 
-pub async fn switch_quota_agent_inner(
+/// Operator-only. Return only the effective agent and the requirement, never the room id.
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct QuotaAgentRequirements {
+    pub current: AgentType,
+    pub requires_room: bool,
+    pub requires_claude: bool,
+    pub requires_tools: bool,
+    pub requires_http: bool,
+}
+
+pub async fn quota_agent_requirements(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+) -> Json<ApiResponse<QuotaAgentRequirements>> {
+    match quota_agent_leaf(&state, run_id).await {
+        Ok(leaf) => {
+            let settings = leaf.step.agent_settings.as_ref();
+            let tools = settings.and_then(|s| s.tools.as_ref());
+            Json(ApiResponse::ok(QuotaAgentRequirements {
+                requires_room: crate::workflows::step_room::requires_room(&leaf.step),
+                requires_claude: crate::models::AgentSettings::wants_owner_browser(settings)
+                    || tools.is_some_and(|tools| !tools.cli.is_empty()),
+                requires_tools: tools.is_some(),
+                requires_http: settings.is_some_and(|s| s.max_tokens.is_some()),
+                current: leaf.step.agent,
+            }))
+        }
+        Err(message) => Json(ApiResponse::err_coded(ApiErrorCode::Validation, message)),
+    }
+}
+
+// Read the pinned revision and follow mirrored waits for both the picker and the switch.
+async fn quota_agent_leaf(
     state: &AppState,
     run_id: String,
-    choice: StepAgentOverride,
-) -> Result<SwitchQuotaAgentResponse, String> {
-    use crate::workflows::step_agents;
+) -> Result<crate::workflows::quota_wait::WaitingLeaf, String> {
     let run = state
         .db
-        .with_conn(move |conn| crate::db::workflows::get_run(conn, &run_id))
+        .with_read_conn(move |conn| crate::db::workflows::get_run(conn, &run_id))
         .await
         .map_err(|error| format!("DB error: {error}"))?
         .ok_or_else(|| "Run not found".to_string())?;
@@ -10043,11 +10072,20 @@ pub async fn switch_quota_agent_inner(
             run.id, run.status
         ));
     }
-    let leaf = state
+    state
         .db
-        .with_conn(move |conn| crate::workflows::quota_wait::waiting_leaf(conn, run))
+        .with_read_conn(move |conn| crate::workflows::quota_wait::waiting_leaf(conn, run))
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+pub async fn switch_quota_agent_inner(
+    state: &AppState,
+    run_id: String,
+    choice: StepAgentOverride,
+) -> Result<SwitchQuotaAgentResponse, String> {
+    use crate::workflows::step_agents;
+    let leaf = quota_agent_leaf(state, run_id).await?;
     let key = step_agents::step_key(&leaf.step);
     let requested: StepAgents = std::iter::once((key.clone(), choice.clone())).collect();
     let resolved = admit_step_agents(state, &leaf.workflow, &requested).await?;

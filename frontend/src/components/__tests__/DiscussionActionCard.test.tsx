@@ -550,7 +550,7 @@ describe('DiscussionActionCard — step agents', () => {
     catalog.getWorkflow.mockResolvedValue({
       id: 'wf-1',
       steps: [
-        { id: draftId, name: 'draft', step_type: { type: 'Agent' }, agent: 'ClaudeCode', agent_settings: { model: 'opus', reasoning_effort: 'high', max_tokens: 4000 } },
+        { id: draftId, name: 'draft', step_type: { type: 'Agent' }, agent: 'ClaudeCode', agent_settings: { model: 'opus', reasoning_effort: 'high' } },
         { id: 'gate', name: 'review', step_type: { type: 'Gate' }, agent: 'ClaudeCode' },
         { id: shipId, name: 'ship', step_type: { type: 'Agent' }, agent: 'Codex' },
       ],

@@ -94,24 +94,7 @@ fn model_of(step: &WorkflowStep) -> Option<&str> {
 /// same for a step that drives the owner's browser: only Claude Code has the
 /// adapter, so a link on another agent would fail the step as "no adapter".
 fn apply(step: &WorkflowStep, link: &crate::models::AgentFallback) -> Result<WorkflowStep, String> {
-    if crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref()) {
-        if let Some(why) = crate::models::AgentSettings::owner_browser_refusal(&link.agent) {
-            return Err(format!(
-                "step `{}` drives the owner's browser, which {} cannot ({why})",
-                step.name,
-                fallback::display_name(&link.agent)
-            ));
-        }
-    }
-    if let Some(tools) = step.agent_settings.as_ref().and_then(|s| s.tools.as_ref()) {
-        tools.validate(&link.agent).map_err(|error| {
-            format!(
-                "step `{}` declares tools {} cannot use ({error})",
-                step.name,
-                fallback::display_name(&link.agent)
-            )
-        })?;
-    }
+    super::step_agents::check_requirements(step, &link.agent, None)?;
     let mut next = step.clone();
     super::step_agents::apply_to_step(
         &mut next,
@@ -132,7 +115,9 @@ fn link_refusal(
     agent: &AgentType,
     tokens: &crate::models::TokensConfig,
 ) -> Option<String> {
-    super::steps::provider_key_refusal(&step.name, agent, tokens)
+    super::step_agents::check_requirements(step, agent, None)
+        .err()
+        .or_else(|| super::steps::provider_key_refusal(&step.name, agent, tokens))
 }
 
 fn tier_of(step: &WorkflowStep) -> crate::models::ModelTier {

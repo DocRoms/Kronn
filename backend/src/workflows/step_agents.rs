@@ -55,8 +55,41 @@ fn planned(step: &WorkflowStep) -> StepAgentOverride {
     }
 }
 
+/// Requirements retained when an operator or a fallback changes the agent.
+pub fn check_requirements(
+    step: &WorkflowStep,
+    agent: &AgentType,
+    effort: Option<&str>,
+) -> Result<(), String> {
+    if super::step_room::requires_room(step) && !super::step_room::can_carry_room(agent) {
+        return Err(format!(
+            "{agent:?} cannot carry the room required by `room_id` on step `{}`; use Claude Code, Codex or an HTTP agent",
+            step.name
+        ));
+    }
+    if AgentSettings::wants_owner_browser(step.agent_settings.as_ref()) {
+        if let Some(why) = AgentSettings::owner_browser_refusal(agent) {
+            return Err(format!(
+                "step `{}` requires `agent_settings.owner_browser` ({why})",
+                step.name
+            ));
+        }
+    }
+    if let Some(tools) = step.agent_settings.as_ref().and_then(|s| s.tools.as_ref()) {
+        tools.validate(agent).map_err(|error| {
+            format!(
+                "step `{}` declares tools {agent:?} cannot use ({error}); keep {:?} or change the step's tools in the workflow",
+                step.name, step.agent
+            )
+        })?;
+    }
+    let max_tokens = step.agent_settings.as_ref().and_then(|s| s.max_tokens);
+    crate::agents::generation_settings::validate(agent, effort, max_tokens)
+        .map_err(|error| format!("step `{}`: {error}", step.name))
+}
+
 /// Checks a launcher's `step_agents` against the workflow: every key names an
-/// Agent step, at most once, and the step's declared tools suit the agent.
+/// Agent step, at most once, and the agent supports its room and tools.
 pub fn validate(workflow: &Workflow, requested: &StepAgents) -> Result<ResolvedStepAgents, String> {
     let mut resolved = ResolvedStepAgents::new();
     let mut keys: Vec<&String> = requested.keys().collect();
@@ -109,27 +142,15 @@ pub fn validate(workflow: &Workflow, requested: &StepAgents) -> Result<ResolvedS
                 step.name
             ));
         }
-        if agent_changes {
-            if let Some(tools) = step.agent_settings.as_ref().and_then(|s| s.tools.as_ref()) {
-                tools.validate(&normalized.agent).map_err(|error| {
-                    format!(
-                        "`step_agents.{key}`: step `{}` declares tools {:?} cannot use ({error}); keep {:?} or change the step's tools in the workflow",
-                        step.name, normalized.agent, step.agent
-                    )
-                })?;
-            }
-        }
+        check_requirements(
+            step,
+            &normalized.agent,
+            normalized.reasoning_effort.as_deref(),
+        )
+        .map_err(|error| format!("`step_agents.{key}`: {error}"))?;
         if normalized == planned(step) {
             continue;
         }
-        // The step's budget stays, so it must still be one this agent can apply.
-        let max_tokens = step.agent_settings.as_ref().and_then(|s| s.max_tokens);
-        crate::agents::generation_settings::validate(
-            &normalized.agent,
-            normalized.reasoning_effort.as_deref(),
-            max_tokens,
-        )
-        .map_err(|error| format!("`step_agents.{key}` (step `{}`): {error}", step.name))?;
         if resolved.insert(canonical, normalized).is_some() {
             return Err(format!(
                 "`step_agents`: step `{}` is named twice (by id and by name)",
@@ -378,6 +399,46 @@ mod tests {
             .iter()
             .map(|(key, value)| (key.to_string(), value.clone()))
             .collect()
+    }
+
+    #[test]
+    fn launch_choices_keep_the_browser_adapter() {
+        let mut step = agent_step("draft", AgentType::ClaudeCode);
+        step.agent_settings = Some(AgentSettings {
+            owner_browser: Some(true),
+            ..Default::default()
+        });
+        let error = validate(
+            &workflow(vec![step]),
+            &request(&[("draft", choice(AgentType::Codex, None, None))]),
+        )
+        .unwrap_err();
+        assert!(error.contains("owner_browser"), "{error}");
+    }
+
+    #[test]
+    fn launch_choices_must_be_able_to_carry_the_steps_room() {
+        let mut step = agent_step("draft", AgentType::ClaudeCode);
+        let pick = |agent| request(&[("draft", choice(agent, None, None))]);
+        assert!(validate(&workflow(vec![step.clone()]), &pick(AgentType::OpenCode)).is_ok());
+        step.room_id = Some("{{ room }}".into());
+        let wf = workflow(vec![step]);
+        for agent in [AgentType::OpenCode, AgentType::Vibe] {
+            let error = validate(&wf, &pick(agent)).unwrap_err();
+            assert!(
+                error.contains("room_id") && error.contains("draft"),
+                "{error}"
+            );
+        }
+        for agent in [
+            AgentType::ClaudeCode,
+            AgentType::Codex,
+            AgentType::LiteLlm,
+            AgentType::Ollama,
+            AgentType::Nvidia,
+        ] {
+            validate(&wf, &pick(agent)).unwrap();
+        }
     }
 
     #[test]

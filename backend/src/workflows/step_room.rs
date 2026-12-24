@@ -287,6 +287,18 @@ fn joined_by_orchestrator(agent: &AgentType) -> bool {
     crate::agents::runner::is_http_chat_agent(agent)
 }
 
+/// Direct and ACP bridges carry the capability. HTTP agents join through
+/// the orchestrator. Saving, choosing and running a step share this rule.
+pub fn can_carry_room(agent: &AgentType) -> bool {
+    matches!(agent, AgentType::ClaudeCode | AgentType::Codex) || joined_by_orchestrator(agent)
+}
+
+pub fn requires_room(step: &WorkflowStep) -> bool {
+    step.room_id
+        .as_deref()
+        .is_some_and(|room| !room.trim().is_empty())
+}
+
 /// One running step's capability. Dropping it (step end, cancellation) ends
 /// the step's room membership.
 pub struct StepRoomActivation {
@@ -433,11 +445,7 @@ pub async fn activate(
     else {
         return Ok(None);
     };
-    // Their bridges receive the capability (direct CLI and ACP adapter); an
-    // HTTP agent is joined by the orchestrator itself (KT-1244).
-    if !matches!(step.agent, AgentType::ClaudeCode | AgentType::Codex)
-        && !joined_by_orchestrator(&step.agent)
-    {
+    if !can_carry_room(&step.agent) {
         return Err(format!(
             "room_id: a {:?} step has no Kronn bridge to carry the room capability; use Claude Code, Codex or an HTTP agent (LiteLLM, Ollama, a custom connection)",
             step.agent

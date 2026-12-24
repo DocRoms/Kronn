@@ -251,6 +251,7 @@ import type {
   ResumeInterruptedRequest,
   ActiveRunSummary,
   StepAgentOverride,
+  QuotaAgentRequirements,
   SwitchQuotaAgentResponse,
   ImportWorkflowRequest,
   ConnectionImportNote,
@@ -3310,6 +3311,8 @@ export const workflows = {
   /** KT-1657 — every unfinished run; a run paused on a provider quota
    *  carries `quota.wake_at`. */
   activeRuns: () => api<ActiveRunSummary[]>('GET', '/workflows/active-runs'),
+  quotaAgentRequirements: (runId: string) =>
+    api<QuotaAgentRequirements>('GET', `/workflow-runs/${runId}/quota-agent`),
   /** KT-1657 — move the refused step of a quota-paused run to another
    *  installed agent (the run keeps waiting; resume it or let the provider
    *  re-check wake it). */
