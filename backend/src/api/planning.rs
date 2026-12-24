@@ -16,7 +16,30 @@ use crate::models::{
 use crate::AppState;
 
 fn planning_error<T: serde::Serialize>(error: anyhow::Error) -> Json<ApiResponse<T>> {
+    use crate::db::planning::{InvalidDod, MAX_DOD_CHARS, MAX_DOD_ITEMS};
     let message = error.to_string();
+    if let Some(invalid) = error.downcast_ref::<InvalidDod>() {
+        let (field, item, length, limit) = match *invalid {
+            InvalidDod::TooMany(count) => (
+                "definition_of_done",
+                MAX_DOD_ITEMS + 1,
+                count,
+                MAX_DOD_ITEMS,
+            ),
+            InvalidDod::Sentence { item, length } => ("sentence", item, length, MAX_DOD_CHARS),
+        };
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::Validation, message).with_error_params(
+                [
+                    ("field".into(), field.into()),
+                    ("item".into(), item.to_string()),
+                    ("length".into(), length.to_string()),
+                    ("limit".into(), limit.to_string()),
+                ]
+                .into(),
+            ),
+        );
+    }
     let code = if message.contains("not found") || message.contains("Unknown project") {
         ApiErrorCode::NotFound
     } else if message.contains("idempotency key was reused") {

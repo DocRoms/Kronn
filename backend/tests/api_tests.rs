@@ -6507,6 +6507,84 @@ async fn planning_patch_distinguishes_an_omitted_field_from_an_explicit_null() {
     assert!(saved["data"]["blocked_reason"].is_null());
 }
 
+/// KT-2603 — both writes reject the entire list, even if earlier items are valid.
+#[tokio::test]
+async fn planning_dod_limits_identify_the_item_and_leave_the_write_untouched() {
+    use serde_json::json;
+    let app = test_app();
+    let route = "/api/planning/tasks";
+    let sentence = "é漢😀a".repeat(125);
+    let list = |count: usize| {
+        (1..=count)
+            .map(|i| json!({"sentence":format!("Check {i}")}))
+            .collect::<Vec<_>>()
+    };
+    let mut valid = list(200);
+    valid[1]["sentence"] = json!(sentence);
+    let (_, created) = post_json(
+        app.clone(),
+        route,
+        json!({"title":"Original","definition_of_done":valid}),
+    )
+    .await;
+    let saved = &created["data"]["definition_of_done"];
+    assert_eq!(saved.as_array().unwrap().len(), 200);
+    assert_eq!(saved[1]["sentence"], sentence);
+    let path = format!("{route}/{}", created["data"]["id"].as_str().unwrap());
+    for (items, first_invalid, length, limit) in [
+        (
+            json!([{"sentence":"Change"}, {"sentence":format!("{sentence}x")}]),
+            "2",
+            "501",
+            "500",
+        ),
+        (
+            json!([{"sentence":"Change"}, {"sentence":"  \t"}]),
+            "2",
+            "3",
+            "500",
+        ),
+        (json!([{"sentence":""}]), "1", "0", "500"),
+        (json!(list(201)), "201", "201", "200"),
+    ] {
+        let body = json!({"title":"Not saved", "definition_of_done":items});
+        for (status, response) in [
+            post_json(app.clone(), route, body.clone()).await,
+            patch_json(app.clone(), &path, body).await,
+        ] {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(response["success"], false);
+            assert_eq!(response["error_code"], "validation");
+            let params = &response["error_params"];
+            assert_eq!(params["item"], first_invalid, "{response}");
+            assert_eq!(params["length"], length);
+            assert_eq!(params["limit"], limit);
+            let message = response["error"].as_str().unwrap();
+            assert!(
+                message.contains(&format!("item {first_invalid}")),
+                "{message}"
+            );
+            assert!(
+                message.contains(length) && message.contains(limit),
+                "{message}"
+            );
+            assert!(!response.to_string().contains("é漢"));
+        }
+        let (_, kept) = get_json(app.clone(), &path).await;
+        assert_eq!(kept["data"]["title"], "Original");
+        assert_eq!(&kept["data"]["definition_of_done"], saved);
+    }
+    let (_, listed) = get_json(app.clone(), route).await;
+    assert_eq!(listed["data"]["items"].as_array().unwrap().len(), 1);
+    valid[1]["sentence"] = json!("😀".repeat(500));
+    let (_, retried) = patch_json(app.clone(), &path, json!({"definition_of_done":valid})).await;
+    assert_eq!(retried["success"], true, "{retried}");
+    let (_, read) = get_json(app, &path).await;
+    let items = &read["data"]["definition_of_done"];
+    assert_eq!(items.as_array().unwrap().len(), 200);
+    assert_eq!(items[1]["sentence"], valid[1]["sentence"]);
+}
+
 #[tokio::test]
 async fn planning_task_create_list_and_get_round_trip() {
     let app = test_app();

@@ -142,15 +142,47 @@ fn normalized_create_discussion_id(request: &CreatePlanningTaskRequest) -> Resul
     }
 }
 
-fn validate_dod(items: &[CreatePlanningDodItem]) -> Result<()> {
-    if items.len() > 200 {
-        bail!("A task cannot contain more than 200 Definition of Done items");
+pub const MAX_DOD_ITEMS: usize = 200;
+pub const MAX_DOD_CHARS: usize = 500;
+
+/// Keep the submitted text out of error responses, including the agent log.
+#[derive(Debug)]
+pub enum InvalidDod {
+    TooMany(usize),
+    Sentence { item: usize, length: usize },
+}
+
+impl std::fmt::Display for InvalidDod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Task not saved. Definition of Done item ")?;
+        match self {
+            Self::TooMany(count) => write!(
+                f,
+                "{} exceeds the list limit of {MAX_DOD_ITEMS} ({count} submitted).",
+                MAX_DOD_ITEMS + 1
+            ),
+            Self::Sentence { item, length } => write!(
+                f,
+                "{item} must be nonblank and at most {MAX_DOD_CHARS} characters (length {length})."
+            ),
+        }
     }
-    if items
-        .iter()
-        .any(|item| item.sentence.trim().is_empty() || item.sentence.chars().count() > 500)
-    {
-        bail!("Definition of Done items must be 1-500 characters");
+}
+
+impl std::error::Error for InvalidDod {}
+
+fn validate_dod(items: &[CreatePlanningDodItem]) -> Result<()> {
+    if items.len() > MAX_DOD_ITEMS {
+        bail!(InvalidDod::TooMany(items.len()));
+    }
+    for (index, item) in items.iter().enumerate() {
+        let length = item.sentence.chars().count();
+        if length > MAX_DOD_CHARS || item.sentence.trim().is_empty() {
+            bail!(InvalidDod::Sentence {
+                item: index + 1,
+                length
+            });
+        }
     }
     Ok(())
 }
@@ -3940,6 +3972,29 @@ mod tests {
         .unwrap();
         assert_eq!(tagged.items.len(), 1);
         assert_eq!(tagged.items[0].id, first.summary.id);
+    }
+
+    #[test]
+    fn planning_dod_rejection_names_the_first_invalid_item_without_its_text() {
+        let mut task = request("Check");
+        task.definition_of_done = ["OK", "private".repeat(72).as_str(), ""]
+            .into_iter()
+            .map(|sentence| CreatePlanningDodItem {
+                id: None,
+                sentence: sentence.to_owned(),
+                completed: false,
+                verification: None,
+            })
+            .collect();
+        let error = validate_dod(&task.definition_of_done).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<InvalidDod>(),
+            Some(InvalidDod::Sentence {
+                item: 2,
+                length: 504
+            })
+        ));
+        assert!(!error.to_string().contains("private"));
     }
 
     #[test]
