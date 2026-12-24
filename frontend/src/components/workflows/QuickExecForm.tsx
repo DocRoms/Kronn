@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
-import { invalidQuickName } from './quickName';
-import { QuickSaveError } from './QuickSaveError';
+import { invalidQuickName, MAX_NAME } from './quickName';
+import { SaveError } from '../SaveError';
 import { trust as trustApi } from '../../lib/api';
 import { UnmodelledApproval } from './UnmodelledApproval';
 import { ApiRequestError } from '../../lib/apiRequestError';
@@ -347,9 +347,9 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
         ))}
       </div>
 
-      <QuickSaveError invalid={!!name && invalidName} failure={failure}>
+      <SaveError message={name && invalidName ? t('refusal.quickNameInvalid', MAX_NAME) : undefined} failure={failure}>
         {reloaded && <p data-testid="qe-reloaded">{t('qe.reloaded')}</p>}
-      </QuickSaveError>
+      </SaveError>
 
       <div className="qp-form-actions">
         <button className="wf-create-btn" type="button" disabled={invalidName || !command.trim() || saving} onClick={() => void save()}>

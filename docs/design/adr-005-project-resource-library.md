@@ -35,7 +35,7 @@ What the code does today:
   (`custom-<slug>`). Updating one rewrites the same file in place and
   atomically, so renaming keeps its id and a run that resolves it later still
   finds it
-  [src: file: backend/src/api/skills.rs:133-201#update]
+  [src: file: backend/src/api/skills.rs:151-219#update]
   [src: file: backend/src/core/skills.rs:908-969#update_custom_skill]
   [src: file: backend/src/core/directives.rs:345-380#update_custom_directive]
   [src: file: backend/src/core/profiles.rs:521-547#update_custom_profile].
@@ -306,7 +306,7 @@ so run pins (KT-1096) and references treat it like any custom skill. It is
 offered only in its project, listed on its AI & automation tab as a project
 skill without being a default of its discussions, and refused by name when an
 agent launch of another project names it.
-`[src: file: backend/src/core/skills.rs:202#KRONN_PROJECT_KEY]`
+`[src: file: backend/src/core/skills.rs:203#KRONN_PROJECT_KEY]`
 `[src: file: backend/src/core/skills.rs:660-683#refuse_foreign_project_skills]`
 A workflow Agent step also loads the project's repository skills: the run pin
 reads each one as committed on the default branch and pins it, so neither the

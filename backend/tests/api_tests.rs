@@ -13611,6 +13611,78 @@ async fn profiles_list_returns_builtins() {
 }
 
 #[tokio::test]
+async fn instruction_saves_distinguish_missing_and_builtin_items() {
+    let app = test_app();
+    for (kind, body) in [
+        (
+            "directives",
+            serde_json::json!({"name":"Test","description":"Be terse","icon":"📋","category":"Output","content":"Write","conflicts":[]}),
+        ),
+        (
+            "profiles",
+            serde_json::json!({"name":"Test","role":"Test","avatar":"🤖","color":"#ff0000","category":"Technical","persona_prompt":"You review changes."}),
+        ),
+        ("skills", instruction_save_skill()),
+    ] {
+        for (id, code) in [
+            ("custom-absent-kt2377", "instruction_missing"),
+            ("custom-", "instruction_missing"),
+            ("builtin", "instruction_builtin"),
+        ] {
+            let (status, refused) =
+                put_json_root(app.clone(), &format!("/api/{kind}/{id}"), body.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{kind}: {refused}");
+            assert_eq!(refused["error_code"], code, "{kind}: {refused}");
+            assert!(refused["error"].as_str().is_some_and(|s| !s.is_empty()));
+        }
+    }
+}
+
+fn instruction_save_skill() -> Value {
+    serde_json::json!({"name":"KT2377 save","description":"A test","icon":"🔧","category":"Domain","content":"Be excellent."})
+}
+
+#[tokio::test]
+async fn instruction_saves_report_skill_fields_and_project() {
+    let app = test_app();
+    for (field, value, code) in [
+        ("name", "", "instruction_skill_name_required"),
+        ("name", "!!!", "instruction_skill_name_invalid"),
+        (
+            "project_id",
+            "missing-kt2377",
+            "instruction_project_missing",
+        ),
+    ] {
+        let mut body = instruction_save_skill();
+        body[field] = value.into();
+        let (_, refused) = post_json(app.clone(), "/api/skills", body).await;
+        assert_eq!(refused["error_code"], code, "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn instruction_saves_count_description_characters_on_create_and_edit() {
+    let app = test_app();
+    let mut body = instruction_save_skill();
+    body["description"] = "界".repeat(1024).into();
+    let (_, created) = post_json(app.clone(), "/api/skills", body.clone()).await;
+    assert_eq!(created["success"], true, "{created}");
+    let path = format!("/api/skills/{}", created["data"]["id"].as_str().unwrap());
+    body["description"] = "界".repeat(1025).into();
+    let (_, create) = post_json(app.clone(), "/api/skills", body.clone()).await;
+    let (_, edit) = put_json_root(app.clone(), &path, body).await;
+    delete_json(app, &path).await;
+    for refused in [create, edit] {
+        assert_eq!(
+            refused["error_code"],
+            "instruction_skill_description_too_long"
+        );
+        assert_eq!(refused["error_params"]["max"], "1024");
+    }
+}
+
+#[tokio::test]
 async fn profiles_create_and_get() {
     let state = test_state();
 

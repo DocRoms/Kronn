@@ -30,11 +30,15 @@ pub async fn create(
     ) {
         Ok(id) => match directives::get_directive(&id) {
             Some(directive) => Json(ApiResponse::ok(directive)),
-            None => Json(ApiResponse::err(
+            None => Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionReloadFailed,
                 "Directive created but could not be loaded",
             )),
         },
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionSaveFailed,
+            e,
+        )),
     }
 }
 
@@ -46,7 +50,10 @@ pub async fn update(
     Json(req): Json<CreateDirectiveRequest>,
 ) -> Json<ApiResponse<Directive>> {
     if !id.starts_with("custom-") {
-        return Json(ApiResponse::err("Cannot modify builtin directives"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionBuiltin,
+            "Cannot modify builtin directives",
+        ));
     }
 
     match directives::update_custom_directive(
@@ -60,11 +67,12 @@ pub async fn update(
     ) {
         Ok(updated_id) => match directives::get_directive(&updated_id) {
             Some(directive) => Json(ApiResponse::ok(directive)),
-            None => Json(ApiResponse::err(
+            None => Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionReloadFailed,
                 "Directive updated but could not be loaded",
             )),
         },
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(e.response()),
     }
 }
 

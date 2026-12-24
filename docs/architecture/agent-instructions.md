@@ -30,9 +30,9 @@ tools are unchanged.
   that project for that arrival only, while the reader stays on the three
   tabs; the saved filter of the other Automation tabs is left as it was.
 
-[src: file: frontend/src/components/AgentInstructionSheets.tsx:50#InstructionTabs]
-[src: file: frontend/src/components/AgentInstructionSheets.tsx:160-161#ProfileSheet]
-[src: file: frontend/src/components/AgentInstructionSheets.tsx:268-269#DirectiveSheet]
+[src: file: frontend/src/components/AgentInstructionSheets.tsx:51#InstructionTabs]
+[src: file: frontend/src/components/AgentInstructionSheets.tsx:161-162#ProfileSheet]
+[src: file: frontend/src/components/AgentInstructionSheets.tsx:269-270#DirectiveSheet]
 [src: file: frontend/src/lib/agentInstructions.ts:20-20#instructionsPath]
 [src: file: frontend/src/lib/agentInstructions.ts:33-33#INSTRUCTION_FAVORITES_STORAGE_KEYS]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:2221#toggleSkillAttached]

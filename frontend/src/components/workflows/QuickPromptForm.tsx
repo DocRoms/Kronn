@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useId } from 'react';
 import { useT } from '../../lib/I18nContext';
 import { isStrongDeclined } from '../../lib/strongConfirm';
-import { invalidQuickName } from './quickName';
-import { QuickSaveError } from './QuickSaveError';
+import { invalidQuickName, MAX_NAME } from './quickName';
+import { SaveError } from '../SaveError';
 import { MarkdownEditor, type MarkdownEditorControls } from '../MarkdownComposerTools';
 import { config as configApi, mcps as mcpsApi } from '../../lib/api';
 import { AgentSwitchPicker } from '../AgentSwitchPicker';
@@ -380,7 +380,7 @@ export function QuickPromptForm({
         </div>
       )}
 
-      <QuickSaveError invalid={!!name && invalidName} failure={failure} />
+      <SaveError message={name && invalidName ? t('refusal.quickNameInvalid', MAX_NAME) : undefined} failure={failure} />
       {(!name || !template.trim()) && (
         <p className="text-xs text-ghost mb-2">
           {t('qp.saveBlockedHint')} :{' '}

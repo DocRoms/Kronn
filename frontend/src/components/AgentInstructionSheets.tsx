@@ -7,6 +7,7 @@ import { ExternalLink, FileText as FileTextIcon, Pencil, Save, Sparkles, Star, U
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
+import { SaveError } from './SaveError';
 import {
   INSTRUCTION_KINDS,
   isInstructionKind,
@@ -327,7 +328,7 @@ interface FormShellProps {
   saving: boolean;
   canSave: boolean;
   saveLabel: string;
-  error: string | null;
+  error: { cause: unknown } | null;
   onSave: () => void;
   onCancel: () => void;
   testId: string;
@@ -348,7 +349,7 @@ function FormShell({ title, hint, saving, canSave, saveLabel, error, onSave, onC
         </button>
       </div>
       <div className="qe-form-grid">{children}</div>
-      {error && <div className="wf-apicall-error mb-2" role="alert">{error}</div>}
+      <SaveError failure={error} />
       <div className="qp-form-actions">
         <button className="wf-create-btn" type="button" onClick={onSave} disabled={!canSave || saving}>
           <Save size={13} /> {saveLabel}
@@ -408,7 +409,7 @@ export function ProfileForm({ editProfile, installedAgents = [], agentStates, on
   const [persona, setPersona] = useState(editProfile?.persona_prompt ?? '');
   const [defaultEngine, setDefaultEngine] = useState(editProfile?.default_engine ?? '');
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ cause: unknown } | null>(null);
   const canSave = builtin ? true : Boolean(name.trim() && persona.trim());
   // The saved value keeps its spelling; one naming an agent this machine
   // cannot run stays shown, with why.
@@ -436,7 +437,7 @@ export function ProfileForm({ editProfile, installedAgents = [], agentStates, on
         });
       }
     } catch (failure) {
-      setError(userError(failure));
+      setError({ cause: failure });
     } finally {
       setSaving(false);
     }
@@ -529,7 +530,7 @@ export function DirectiveForm({ editDirective, onSave, onCancel }: DirectiveForm
   const [conflicts, setConflicts] = useState((editDirective?.conflicts ?? []).join(', '));
   const [content, setContent] = useState(editDirective?.content ?? '');
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ cause: unknown } | null>(null);
   const canSave = Boolean(name.trim() && content.trim());
 
   const save = useAsyncGuard(async () => {
@@ -547,7 +548,7 @@ export function DirectiveForm({ editDirective, onSave, onCancel }: DirectiveForm
         conflicts: parsed.length > 0 ? parsed : undefined,
       });
     } catch (failure) {
-      setError(userError(failure));
+      setError({ cause: failure });
     } finally {
       setSaving(false);
     }

@@ -331,7 +331,7 @@ those tokens ahead of the call.
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
   [src: file: backend/src/api/orchestration.rs:25051-25060#task_worker_catalogue]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6418-6433#call_agent_list]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6425-6440#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
   [src: file: backend/src/api/media.rs:463-492#usable_connections]

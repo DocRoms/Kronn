@@ -32,7 +32,7 @@ contacts.rs 21
 context_audit.rs 19
 default_contents.rs 2
 desktop_port.rs 5
-directives.rs 6
+directives.rs 1
 disc_git.rs 61
 disc_introspection.rs 12
 disc_invite.rs 34
@@ -68,7 +68,7 @@ nvidia.rs 3
 ollama.rs 6
 orchestration.rs 3
 plugin_portability.rs 2
-profiles.rs 10
+profiles.rs 3
 projects/agent_files.rs 3
 projects/anti_hallu_inject.rs 9
 projects/clone.rs 15
@@ -93,7 +93,7 @@ rtk_state.rs 2
 security_scan.rs 4
 setup.rs 99
 shared_runs.rs 9
-skills.rs 18
+skills.rs 6
 stats.rs 2
 themes.rs 3
 ui_preferences.rs 3

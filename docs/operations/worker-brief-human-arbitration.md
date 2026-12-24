@@ -37,6 +37,6 @@ shows `disc_append` accepting an explicit `disc_id` (defaulting to the
 runtime-bound one) while `disc_question_list` always resolves `_disc_id()` and
 ignores any id argument.
 [src: file: backend/scripts/disc-introspection-mcp.py:233-235#disc_question_list]
-[src: file: backend/scripts/disc-introspection-mcp.py:692-694#disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:5740-5808#call_disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:4803-4813#call_disc_question_list]
+[src: file: backend/scripts/disc-introspection-mcp.py:699-701#disc_append]
+[src: file: backend/scripts/disc-introspection-mcp.py:5747-5815#call_disc_append]
+[src: file: backend/scripts/disc-introspection-mcp.py:4810-4820#call_disc_question_list]

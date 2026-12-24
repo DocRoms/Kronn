@@ -39,6 +39,7 @@ pub mod core {
     pub use kronn_runtime::core::run_eta;
     pub use kronn_runtime::core::versions;
     pub mod directives;
+    pub mod instruction_save;
     pub mod native_files;
     pub mod profiles;
     pub mod repository_resources;

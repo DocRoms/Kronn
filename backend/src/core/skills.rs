@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use super::instruction_save::InstructionSaveError;
 use crate::models::{Skill, SkillCategory};
 
 // ─── Builtin skills (embedded at compile time) ──────────────────────────────
@@ -684,12 +685,12 @@ pub fn refuse_foreign_project_skills(
 
 /// Validate a skill's editable fields per agentskills.io spec. Shared by
 /// create and update so both paths reject the same inputs.
-fn validate_skill_fields(name: &str, description: &str) -> Result<(), String> {
+fn validate_skill_fields(name: &str, description: &str) -> Result<(), InstructionSaveError> {
     if name.is_empty() {
-        return Err("Skill name is required".into());
+        return Err(InstructionSaveError::NameRequired);
     }
-    if description.len() > 1024 {
-        return Err("Description must be at most 1024 characters".into());
+    if description.chars().count() > super::instruction_save::MAX_DESCRIPTION_CHARS {
+        return Err(InstructionSaveError::DescriptionTooLong);
     }
     Ok(())
 }
@@ -803,10 +804,10 @@ fn metadata_block(variables: Option<&str>, project_id: Option<&str>) -> String {
 /// already uses. Two names that produce the same slug (e.g. "Rust!" and
 /// "rust?") get distinct files instead of one silently overwriting the
 /// other.
-fn unique_skill_slug(dir: &std::path::Path, name: &str) -> Result<String, String> {
+fn unique_skill_slug(dir: &std::path::Path, name: &str) -> Result<String, InstructionSaveError> {
     let base = super::native_files::slug(name);
     if base.is_empty() {
-        return Err("Skill name must contain at least one alphanumeric character".into());
+        return Err(InstructionSaveError::NameInvalid);
     }
     let mut candidate = base.clone();
     let mut suffix = 2;
@@ -828,7 +829,7 @@ pub fn save_custom_skill(
     license: Option<&str>,
     allowed_tools: Option<&str>,
     project_id: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, InstructionSaveError> {
     validate_skill_fields(name, description)?;
 
     let dir = custom_skills_dir().ok_or("Cannot determine config directory")?;
@@ -921,23 +922,32 @@ pub fn update_custom_skill(
     license: Option<&str>,
     allowed_tools: Option<&str>,
     project_id: Option<Option<&str>>,
-) -> Result<String, String> {
+) -> Result<String, InstructionSaveError> {
     validate_skill_fields(name, description)?;
 
     let slug = id
         .strip_prefix("custom-")
         .ok_or("Cannot modify builtin skills")?;
     if !super::native_files::is_valid_slug(slug) {
-        return Err(format!("Invalid skill id '{}'", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Invalid skill id '{}'",
+            id
+        )));
     }
     let dir = custom_skills_dir().ok_or("Cannot determine config directory")?;
     crate::core::config::refuse_real_data_dir_in_tests()?;
     let path = dir.join(format!("{}.md", slug));
     if path.parent() != Some(dir.as_path()) {
-        return Err(format!("Invalid skill id '{}'", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Invalid skill id '{}'",
+            id
+        )));
     }
     if !path.exists() {
-        return Err(format!("Skill '{}' not found", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Skill '{}' not found",
+            id
+        )));
     }
 
     let raw =
