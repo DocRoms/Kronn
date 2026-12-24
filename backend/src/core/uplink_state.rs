@@ -24,7 +24,7 @@ pub struct EscalatedFallback(
 inventory::collect!(EscalatedFallback);
 
 /// The Kronn tools of a workflow Agent step:
-/// (state, project, run, step name, room member).
+/// (state, project, run, step name, room member, the directory the step runs in).
 pub struct WorkflowRoomTools(
     pub  fn(
         AppState,
@@ -32,6 +32,7 @@ pub struct WorkflowRoomTools(
         String,
         String,
         Option<StepRoomMember>,
+        Option<std::path::PathBuf>,
     ) -> Arc<dyn ToolExecutor>,
 );
 inventory::collect!(WorkflowRoomTools);

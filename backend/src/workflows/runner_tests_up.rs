@@ -4300,6 +4300,64 @@ async fn a_successful_run_keeps_a_worktree_holding_uncommitted_work() {
     assert!(persisted_workspace(&state, "run-end-dirty").await.is_some());
 }
 
+/// KT-2527 — the file tools of an HTTP step wrote in the project's main checkout,
+/// out of the worktree its run publishes.
+#[tokio::test]
+#[serial_test::parallel]
+async fn an_http_step_of_an_isolated_run_writes_in_its_worktree() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let (state, tokens, mut agents) = test_state_and_configs();
+    let (repo, mut workflow) = isolated_repo_fixture(&state, "proj-http-write").await;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(|request: &wiremock::Request| {
+            let answered = String::from_utf8_lossy(&request.body).contains(r#""role":"tool""#);
+            let delta = if answered {
+                serde_json::json!({ "content": "written" })
+            } else {
+                serde_json::json!({ "tool_calls": [{ "index": 0, "id": "w1", "function": {
+                    "name": "write_file",
+                    "arguments": r#"{"path":"note.md","content":"from the step\n"}"#,
+                }}]})
+            };
+            let chunk = serde_json::json!({ "choices": [{ "index": 0, "delta": delta }] });
+            ResponseTemplate::new(200).set_body_string(format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+        })
+        .mount(&server)
+        .await;
+    agents.lite_llm.base_url = Some(server.uri());
+    agents.model_tiers.lite_llm.default = Some("test-model".into());
+    let mut write = fake_step("write");
+    write.agent = AgentType::LiteLlm;
+    write.prompt_template = "Write note.md".into();
+    workflow.steps = vec![write];
+    let mut run = pending_run("run-http-write", &workflow.id);
+    run.project_id = workflow.project_id.clone();
+    insert_wf_and_run(&state, &workflow, &run).await;
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        &tokens,
+        &agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("run");
+
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    assert!(!repo.path().join("note.md").exists(), "main checkout");
+    let worktree = std::path::PathBuf::from(run.workspace_path.expect("isolated"));
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("note.md")).expect("in the worktree"),
+        "from the step\n"
+    );
+}
+
 async fn persisted_workspace(state: &crate::AppState, run_id: &str) -> Option<String> {
     let run_id = run_id.to_string();
     state

@@ -163,6 +163,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflows: the file tools of a step run by an HTTP agent (LiteLLM, OpenRouter,
+  Ollama, Custom) work in the run's worktree when it has one, no longer in the
+  project's main checkout (KT-2527).
 - Discussions: a discussion where a CLI session worked can be deleted even
   when messages of another discussion address that session; those messages
   keep the trace of their addressee (KT-2086).
