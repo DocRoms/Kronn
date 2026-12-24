@@ -567,6 +567,50 @@ fn message_id_conflict() -> Sse<SseStream> {
         .data(detail.to_string())])
 }
 
+/// Resolve connection aliases for both sends and edits before checking the
+/// resulting targets. Only a new text-only send infers additional room agents.
+async fn resolve_mentions(
+    state: &AppState,
+    did: String,
+    content: String,
+    requested_targets: &mut Vec<MessageTarget>,
+    infer_room_agents: bool,
+) -> anyhow::Result<()> {
+    let (named_targets, connection_targets) = state
+        .db
+        .with_conn(move |conn| {
+            let connections = crate::db::external_api_connections::list(conn)?;
+            let mut named = Vec::new();
+            if infer_room_agents {
+                if let Some(discussion) = crate::db::discussions::get_discussion(conn, &did)? {
+                    let no_agent = crate::db::discussions::disc_is_no_agent(conn, &did)?;
+                    named = named_room_agents(
+                        &content,
+                        &discussion.agent,
+                        &discussion.participants,
+                        no_agent,
+                    );
+                }
+            }
+            Ok((
+                named,
+                crate::db::external_api_connections::resolve_connection_mentions(
+                    &content,
+                    &connections,
+                ),
+            ))
+        })
+        .await?;
+    if infer_room_agents {
+        *requested_targets = named_targets;
+    }
+    crate::db::external_api_connections::merge_connection_mention_targets(
+        requested_targets,
+        connection_targets,
+    );
+    Ok(())
+}
+
 /// POST /api/discussions/:id/messages
 pub async fn send_message(
     State(state): State<AppState>,
@@ -761,49 +805,20 @@ pub async fn send_message(
         req.target_agent.clone(),
     );
     let text_only = requested_targets.is_empty() && !req.target_all;
-    let content = req.content.clone();
-    let did = id.clone();
-    let (named_targets, connection_targets) = match state
-        .db
-        .with_conn(move |conn| {
-            let connections = crate::db::external_api_connections::list(conn)?;
-            let mut named = Vec::new();
-            if text_only {
-                if let Some(discussion) = crate::db::discussions::get_discussion(conn, &did)? {
-                    let no_agent = crate::db::discussions::disc_is_no_agent(conn, &did)?;
-                    named = named_room_agents(
-                        &content,
-                        &discussion.agent,
-                        &discussion.participants,
-                        no_agent,
-                    );
-                }
-            }
-            Ok((
-                named,
-                crate::db::external_api_connections::resolve_connection_mentions(
-                    &content,
-                    &connections,
-                ),
-            ))
-        })
-        .await
-    {
-        Ok(resolved) => resolved,
-        Err(error) => {
-            return sse_events(vec![Event::default().event("error").data(
-                serde_json::json!({ "error": format!("Failed to resolve connection aliases: {error}") })
-                    .to_string(),
-            )]);
-        }
-    };
-    if text_only {
-        requested_targets = named_targets;
-    }
-    crate::db::external_api_connections::merge_connection_mention_targets(
+    if let Err(error) = resolve_mentions(
+        &state,
+        id.clone(),
+        req.content.clone(),
         &mut requested_targets,
-        connection_targets,
-    );
+        text_only,
+    )
+    .await
+    {
+        return sse_events(vec![Event::default().event("error").data(
+            serde_json::json!({ "error": format!("Failed to resolve connection aliases: {error}") })
+                .to_string(),
+        )]);
+    }
     let targets = match canonical_targets(&state, &id, requested_targets, req.target_all).await {
         Ok(targets) => targets,
         Err(error) => {
@@ -1247,6 +1262,25 @@ pub async fn revise_message(
         request.target_agents.clone(),
         request.target_agent.clone(),
     );
+    if let Err(error) = resolve_mentions(
+        &state,
+        id.clone(),
+        request.content.clone(),
+        &mut requested_targets,
+        false,
+    )
+    .await
+    {
+        tracing::error!("Revise connection alias lookup failed for {id}: {error}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::Internal,
+                "Failed to revise message",
+            )),
+        )
+            .into_response();
+    }
     let mut dropped_targets = 0;
     if request.drop_departed_targets {
         match drop_departed_targets(&state, &id, requested_targets).await {
@@ -3515,6 +3549,50 @@ mod tests {
             .await
             .unwrap();
         (session_id, revision)
+    }
+
+    #[tokio::test]
+    async fn a_text_only_revision_dispatches_once_to_the_named_connection() {
+        let disc = "d-revise-connection";
+        let state = ollama_room_with_two_connections(disc).await;
+        let message_id = "u-revise-connection";
+        let (_, expected_revision) = seed_peer_turn_with_reply(&state, disc, message_id).await;
+        // Only inspect the queued route. No service is needed to answer the turn.
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE external_api_connections SET endpoint = 'http://127.0.0.1:1'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let request = ReviseMessageRequest {
+            message_id: message_id.into(),
+            content: "@openrouter check this too @openrouter".into(),
+            expected_revision,
+            idempotency_key: Uuid::new_v4().to_string(),
+            targets: vec![],
+            target_all: false,
+            target_agent: None,
+            target_agents: vec![],
+            drop_departed_targets: false,
+        };
+        for _ in 0..2 {
+            let response = revise_message(
+                State(state.clone()),
+                Path(disc.into()),
+                Json(request.clone()),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let jobs = queued_dispatches(&state).await;
+        assert_eq!(jobs.len(), 1, "{jobs:?}");
+        assert_eq!(jobs[0].0, message_id);
+        assert_eq!(jobs[0].2.as_deref(), Some("conn-router"));
     }
 
     async fn count_rows(state: &AppState, table: &'static str, disc: &'static str) -> i64 {
