@@ -1992,6 +1992,7 @@ async fn a_shadow_left_running_by_a_restart_is_marked_interrupted() {
         tokens_used: None,
         duration_ms: None,
         cost_usd: None,
+        cost_unknown_reason: None,
         model: None,
         stopped: None,
         started_at: chrono::Utc::now().to_rfc3339(),

@@ -437,6 +437,7 @@ mod tests {
             tokens_used: Some(1_000),
             duration_ms: Some(2_000),
             cost_usd: None,
+            cost_unknown_reason: None,
             model: Some("a-model".into()),
             stopped: None,
             started_at: "2026-11-11T10:00:00Z".into(),

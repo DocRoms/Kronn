@@ -12475,6 +12475,10 @@ export type ShadowExecution = {
  */
 shadow_id?: string, label: string, status: ShadowStatus, identity: ExecutionIdentity, output: string, tokens_used?: number, duration_ms?: number, cost_usd?: number,
 /**
+ * Why the total is absent or only a lower bound (KT-1937).
+ */
+cost_unknown_reason?: string,
+/**
  * The model the execution resolved, when it ran.
  */
 model?: string,

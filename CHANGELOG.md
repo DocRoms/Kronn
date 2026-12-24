@@ -478,6 +478,8 @@ Release notes for 0.9.3 and earlier are available in the
   can act when a check still needs evidence (KT-1961).
 - A manual workflow launch can supply a single foreach item as JSON in
   `variables.current_task`. Its fields resolve in step templates (KT-2133).
+- Explain missing and partial prices in step comparisons, label local
+  Ollama runs and price direct Fable 5.2 replies with detailed usage (KT-1937).
 
 ### Internal
 

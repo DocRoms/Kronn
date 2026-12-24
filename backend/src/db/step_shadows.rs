@@ -24,6 +24,7 @@ pub struct StepShadowRow {
     pub tokens_used: Option<u64>,
     pub duration_ms: Option<u64>,
     pub cost_usd: Option<f64>,
+    pub cost_unknown_reason: Option<String>,
     pub model: Option<String>,
     pub stopped: Option<String>,
     pub started_at: String,
@@ -50,14 +51,15 @@ pub fn insert(conn: &Connection, row: &StepShadowRow) -> Result<()> {
     conn.execute(
         "INSERT INTO step_shadow_runs
             (id, run_id, result_index, step_name, shadow_id, label, status, identity_json,
-             output, tokens_used, duration_ms, cost_usd, model, stopped, started_at, finished_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             output, tokens_used, duration_ms, cost_usd, model, stopped, started_at, finished_at,
+             cost_unknown_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(run_id, result_index, shadow_id) DO UPDATE SET
             step_name = excluded.step_name, label = excluded.label, status = excluded.status,
             identity_json = excluded.identity_json, output = excluded.output,
             tokens_used = excluded.tokens_used, duration_ms = excluded.duration_ms,
             cost_usd = excluded.cost_usd, model = excluded.model, stopped = excluded.stopped,
-            finished_at = excluded.finished_at",
+            finished_at = excluded.finished_at, cost_unknown_reason = excluded.cost_unknown_reason",
         params![
             uuid::Uuid::new_v4().to_string(),
             row.run_id,
@@ -75,6 +77,7 @@ pub fn insert(conn: &Connection, row: &StepShadowRow) -> Result<()> {
             row.stopped,
             row.started_at,
             row.finished_at,
+            row.cost_unknown_reason,
         ],
     )?;
     Ok(())
@@ -85,7 +88,7 @@ pub fn finish(conn: &Connection, row: &StepShadowRow) -> Result<()> {
     conn.execute(
         "UPDATE step_shadow_runs
             SET status = ?4, identity_json = ?5, output = ?6, tokens_used = ?7, duration_ms = ?8,
-                cost_usd = ?9, model = ?10, stopped = ?11, finished_at = ?12
+                cost_usd = ?9, model = ?10, stopped = ?11, finished_at = ?12, cost_unknown_reason = ?13
           WHERE run_id = ?1 AND result_index = ?2 AND shadow_id = ?3",
         params![
             row.run_id,
@@ -100,6 +103,7 @@ pub fn finish(conn: &Connection, row: &StepShadowRow) -> Result<()> {
             row.model,
             row.stopped,
             row.finished_at,
+            row.cost_unknown_reason,
         ],
     )?;
     // The run's total of its shadows, recounted whole: never an increment a
@@ -122,7 +126,7 @@ pub fn finish(conn: &Connection, row: &StepShadowRow) -> Result<()> {
 pub fn list_for_run(conn: &Connection, run_id: &str) -> Result<Vec<StepShadowRow>> {
     let mut stmt = conn.prepare(
         "SELECT run_id, result_index, step_name, shadow_id, label, status, identity_json, output,
-                tokens_used, duration_ms, cost_usd, model, stopped, started_at, finished_at
+                tokens_used, duration_ms, cost_usd, model, stopped, started_at, finished_at, cost_unknown_reason
            FROM step_shadow_runs WHERE run_id = ?1
           ORDER BY result_index, (shadow_id <> ''), started_at, rowid",
     )?;
@@ -141,6 +145,7 @@ pub fn list_for_run(conn: &Connection, run_id: &str) -> Result<Vec<StepShadowRow
                 tokens_used: row.get::<_, Option<i64>>(8)?.map(|n| n.max(0) as u64),
                 duration_ms: row.get::<_, Option<i64>>(9)?.map(|n| n.max(0) as u64),
                 cost_usd: row.get(10)?,
+                cost_unknown_reason: row.get(15)?,
                 model: row.get(11)?,
                 stopped: row.get(12)?,
                 started_at: row.get(13)?,
@@ -303,6 +308,7 @@ mod tests {
             tokens_used: tokens,
             duration_ms: None,
             cost_usd: None,
+            cost_unknown_reason: None,
             model: None,
             stopped: None,
             started_at: "2026-11-19T00:00:00Z".into(),
@@ -341,7 +347,23 @@ mod tests {
         // The main row repeats the step's own spend: it is never a shadow's.
         finish(&conn, &shadow(MAIN, Some(100))).unwrap();
         assert_eq!(total(&conn), (100, 0));
-        finish(&conn, &shadow("a", Some(40))).unwrap();
+        let mut a = shadow("a", Some(40));
+        a.cost_unknown_reason = Some("no confirmed rate for the serving model".into());
+        finish(&conn, &a).unwrap();
+        let rows = list_for_run(&conn, "run-1").unwrap();
+        assert_eq!(
+            rows.iter()
+                .find(|r| r.shadow_id == "a")
+                .unwrap()
+                .cost_unknown_reason,
+            a.cost_unknown_reason
+        );
+        assert!(rows
+            .iter()
+            .find(|r| r.shadow_id == "b")
+            .unwrap()
+            .cost_unknown_reason
+            .is_none());
         finish(&conn, &shadow("b", Some(7))).unwrap();
         assert_eq!(total(&conn), (100, 47));
         // Finishing a row again recounts, it does not add.

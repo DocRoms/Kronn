@@ -998,6 +998,7 @@ async fn keep_main_row(state: &AppState, run_id: &str, index: usize, outcome: &S
     row.output = outcome.result.output.clone();
     row.tokens_used = Some(tokens);
     row.cost_usd = cost;
+    row.cost_unknown_reason = super::shadow::missing_cost_reason(&outcome.result);
     row.model = model;
     row.duration_ms = Some(outcome.result.duration_ms);
     row.finished_at = Some(now());

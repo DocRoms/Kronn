@@ -459,8 +459,27 @@ describe('StepShadowCompare (KT-1459)', () => {
     const qwenMetrics = await metrics('qwen');
     expect(qwenMetrics.textContent).toContain('400');
     expect(qwenMetrics.textContent).toContain('+300 %');
-    expect(qwenMetrics.textContent).toContain('—');
+    expect(qwenMetrics.textContent).toContain('$0');
+    expect(qwenMetrics.textContent).toContain('local');
     expect(qwenMetrics.textContent).toContain('9s');
+  });
+
+  it('explains unavailable prices and keeps the proxy bill when supplied', async () => {
+    const proxy = { agent: 'LiteLlm', model: 'routed', prompt: 'qp-review@13', skills: [] };
+    vi.mocked(workflowsApi.stepShadows).mockResolvedValue([comparison(
+      { ...main, cost_usd: undefined, cost_unknown_reason: 'no confirmed rate for the serving model' },
+      exec('missing', { identity: proxy, cost_usd: undefined, cost_unknown_reason: 'the provider returned no cost for this model' }),
+      exec('paid', { identity: proxy, cost_usd: 0.02 }),
+      exec('old', { cost_usd: undefined }),
+      ollama('skipped', { status: 'skipped' }),
+    )]);
+    renderCompare();
+    const metrics = (id: string) => screen.findByTestId(`wf-shadow-exec-review-${id}-metrics`);
+    expect((await metrics('main')).textContent).toContain('inconnu (tarif indisponible)');
+    expect((await metrics('missing')).textContent).toContain('non communiqué par le fournisseur');
+    expect((await metrics('paid')).textContent).toContain('$0.02');
+    expect((await metrics('old')).textContent).toContain('non mesuré');
+    expect((await metrics('skipped')).textContent).not.toContain('local');
   });
 
   it('summarises how many distinct outputs the identical shadows gave, out of N+1', async () => {

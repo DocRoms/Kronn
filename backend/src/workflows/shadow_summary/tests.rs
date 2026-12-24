@@ -28,6 +28,7 @@ fn row(shadow_id: &str, status: ShadowStatus, agent: &str, output: &str) -> Step
         tokens_used: Some(120),
         duration_ms: Some(4_000),
         cost_usd: Some(0.5),
+        cost_unknown_reason: None,
         model: Some("resolved-model".into()),
         stopped: None,
         started_at: "2026-11-11T10:00:00Z".into(),

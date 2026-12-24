@@ -190,7 +190,7 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
             attempt({ id: 1, succeeded: true, format_fallback: true }),
             attempt({ id: 2, role: 'Repair', succeeded: true }),
             attempt({ id: 3, role: 'Escalation', agent: 'ClaudeCode', resolved_model: 'opus',
-              observed_models: ['claude-opus-5'] }),
+              observed_models: ['claude-opus-5'], cost_unknown_reason: 'no confirmed rate for the serving model' }),
           ],
         },
       })],
@@ -202,6 +202,8 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
     expect(chips).toHaveLength(3);
     expect(chips[0]).toHaveTextContent('wf.attemptRoleInitial · Ollama · qwen3.8:27b-mlx · wf.attemptFormatFallback');
     expect(chips[2]).toHaveTextContent('★ wf.attemptRoleEscalation · Claude Code · claude-opus-5');
+    expect(chips[0]).toHaveTextContent('$0 · wf.cost.local');
+    expect(chips[2]).toHaveTextContent('wf.cost.noRate');
     expect(chips[2]).toHaveAttribute('data-retained', 'true');
     expect(chips[0]).toHaveAttribute('data-retained', 'false');
   });

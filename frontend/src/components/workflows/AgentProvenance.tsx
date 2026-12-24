@@ -3,6 +3,7 @@ import { AGENT_LABELS } from '../../lib/constants';
 import { CopyIdPill } from '../CopyIdPill';
 import type { UILocale } from '../../lib/i18n';
 import { formatTenthsOfSecond } from '../../lib/secondsFormat';
+import { executionCost } from '../../lib/shadowRuns';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -69,6 +70,8 @@ export function AgentProvenanceDetails({ sr, t, locale }: { sr: StepResult; t: T
             )}
             {attempt.format_fallback ? ` · ${t('wf.attemptFormatFallback')}` : ''}
             {attempt.duration_ms > 0 ? ` · ${formatTenthsOfSecond(attempt.duration_ms, locale)}` : ''}
+            {' · '}{t('wf.shadow.compare.cost')}{' '}
+            {executionCost(attempt.cost_usd, attempt.cost_unknown_reason, attempt.agent === 'Ollama' && attempt.succeeded, t)}
           </span>
         );
       })}

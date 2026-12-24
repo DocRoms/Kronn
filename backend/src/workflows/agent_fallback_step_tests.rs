@@ -823,6 +823,7 @@ fn the_main_execution_names_the_agent_that_served_the_step() {
         tokens_used: None,
         duration_ms: None,
         cost_usd: None,
+        cost_unknown_reason: None,
         model: None,
         stopped: None,
         started_at: String::new(),

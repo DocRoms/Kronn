@@ -12,7 +12,7 @@ import { useT } from '../../lib/I18nContext';
 import { diffLines } from '../../lib/qp-history-diff';
 import { formatDurationCompact } from '../../lib/kronnToolParser';
 import {
-  clip, comparableOutput, compareIdentities, determinism, executionKey, fieldValue, formatCost, hasOutput,
+  clip, comparableOutput, compareIdentities, determinism, executionCost, executionKey, fieldValue, hasOutput,
   mergeExecutionLabel, mergeNoteParts, shadowReasonText, mergeStatusKey, mergeTally, percent, readableFieldValue, readableOutput, shadowLabel, shadowStatusKey,
   type IdentityField, type IdentityNames,
 } from '../../lib/shadowRuns';
@@ -86,7 +86,10 @@ function ExecutionHeader({ step, execution, main, differing, label, names, t, te
       <p className="wf-shadow-exec-metrics" data-testid={`${testId}-${step}-${isMain ? 'main' : execution.shadow_id}-metrics`}>
         <span>{t('wf.shadow.compare.tokens')} <b>{execution.tokens_used != null ? execution.tokens_used.toLocaleString(locale) : '—'}</b>
           {!isMain && <span className="text-muted">{percent(main.tokens_used, execution.tokens_used)}</span>}</span>
-        <span>{t('wf.shadow.compare.cost')} <b>{formatCost(execution.cost_usd)}</b></span>
+        <span>{t('wf.shadow.compare.cost')} <b>{executionCost(
+          execution.cost_usd, execution.cost_unknown_reason,
+          execution.identity.agent === 'Ollama' && execution.status === 'success' && !execution.fallbacks?.length, t,
+        )}</b></span>
         <span>{t('wf.shadow.compare.duration')} <b>{execution.duration_ms != null ? formatDurationCompact(execution.duration_ms) : '—'}</b>
           {!isMain && <span className="text-muted">{percent(main.duration_ms, execution.duration_ms)}</span>}</span>
       </p>
@@ -198,7 +201,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
       {merge.tokens_used != null && (
         <p className="wf-shadow-exec-metrics" data-testid={`wf-shadow-merge-spent-${step}`}>
           <span>{t('wf.shadow.merge.run.spent')} <b>{merge.tokens_used.toLocaleString(locale)}</b> {t('wf.shadow.compare.tokens').toLowerCase()}</span>
-          <span>{t('wf.shadow.compare.cost')} <b>{formatCost(merge.cost_usd)}</b></span>
+          <span>{t('wf.shadow.compare.cost')} <b>{executionCost(merge.cost_usd, null, false, t)}</b></span>
           {merge.model && <span className="text-muted">{merge.model}</span>}
         </p>
       )}
