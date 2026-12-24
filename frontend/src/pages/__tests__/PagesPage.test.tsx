@@ -993,6 +993,38 @@ describe('PagesPage', () => {
       expect(pagesApi.get).not.toHaveBeenCalledWith(page.id);
     });
 
+    it('polls the visible Artifact list every 10 seconds without overlapping or reloading panels', async () => {
+      vi.useFakeTimers();
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      try {
+        const tick = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+        const pending = deferred<LivePage[]>();
+        render(<PagesPage />);
+        await tick(0);
+        vi.mocked(pagesApi.list).mockReturnValueOnce(pending.promise);
+        await tick(9_999);
+        expect(pagesApi.list).toHaveBeenCalledTimes(1);
+        await tick(1);
+        expect(pagesApi.list).toHaveBeenCalledTimes(2);
+        await tick(10_000);
+        expect(pagesApi.list).toHaveBeenCalledTimes(2);
+        await act(async () => { pending.resolve([page, other]); });
+        expect(screen.getByText('Second')).toBeInTheDocument();
+        expect(pagesApi.data).not.toHaveBeenCalled();
+        expect(pagesApi.get).toHaveBeenCalledTimes(1);
+        visibility.mockReturnValue('hidden');
+        await tick(30_000);
+        expect(pagesApi.list).toHaveBeenCalledTimes(2);
+        visibility.mockReturnValue('visible');
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        expect(pagesApi.list).toHaveBeenCalledTimes(3);
+        expect(pagesApi.data).toHaveBeenCalledTimes(1);
+      } finally {
+        visibility.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
     it('keeps the Page the user opened while the timer was reading the library', async () => {
       vi.mocked(pagesApi.list).mockResolvedValue([page, other]);
       vi.mocked(pagesApi.get).mockImplementation(async id => (id === other.id ? otherDetail : detail));
@@ -1003,7 +1035,7 @@ describe('PagesPage', () => {
         const library = deferred<LivePage[]>();
         vi.mocked(pagesApi.list).mockClear();
         vi.mocked(pagesApi.list).mockReturnValue(library.promise);
-        await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
         expect(pagesApi.list).toHaveBeenCalledTimes(1);
         fireEvent.click(getCanonicalPageRow('Second'));
         await waitFor(() => expect(screen.getByRole('heading', { name: 'Second' })).toBeInTheDocument());
@@ -1598,7 +1630,7 @@ describe('PagesPage', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
       expect(screen.queryByRole('complementary', { name: 'pages.title' })).toBeNull();
-      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
       expect(pagesApi.list).toHaveBeenCalledTimes(2);
       expect(screen.queryByRole('complementary', { name: 'pages.title' })).toBeNull();
       expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');

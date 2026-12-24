@@ -488,6 +488,8 @@ Release notes for 0.9.3 and earlier are available in the
   the migration 293 credential check (KT-2477).
 - Refuse unknown MCP arguments before acting, including a mistyped
   discussion selector. Each append receipt names the destination discussion (KT-2008).
+- Refresh the visible Artifacts list every ten seconds and on return
+  to the tab, without reloading the open panels more often (KT-2574).
 
 ### Internal
 
