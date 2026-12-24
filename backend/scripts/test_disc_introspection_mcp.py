@@ -59,6 +59,9 @@ _AMBIENT_URLOPEN = mock.Mock(
 )
 
 
+_REAL_OPENER_OPEN = urllib.request.OpenerDirector.open
+
+
 def setUpModule():
     # The bridge has direct urlopen paths as well as its _http wrapper. Record
     # even swallowed errors so a passing suite cannot hide an ambient request.
@@ -70,6 +73,10 @@ def setUpModule():
     # token, discussion id, room-agent context). The bridge reads them when a
     # test loads it, so the suite would inherit that session's identity: start
     # every module load from an environment without them.
+    # The append-specific opener bypasses urlopen. Guard that path too.
+    append_guard = mock.patch("urllib.request.OpenerDirector.open", _AMBIENT_URLOPEN)
+    append_guard.start()
+    unittest.addModuleCleanup(append_guard.stop)
     ambient = {k: v for k, v in os.environ.items() if not k.startswith("KRONN_")}
     environment = mock.patch.dict(os.environ, ambient, clear=True)
     environment.start()
@@ -4094,6 +4101,152 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
         # Pretend Codex is the calling CLI via the captured clientInfo.
         self.mod._CLIENT_INFO["name"] = "codex-cli"
 
+    def _append_clock(self, now):
+        clock = mock.Mock(wraps=self.mod.time)
+        clock.monotonic.side_effect = lambda: now[0]
+        clock.sleep.side_effect = lambda delay: now.__setitem__(0, now[0] + delay)
+        patch = mock.patch.object(self.mod, "time", clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_append_marks_only_an_actual_connect_refusal(self):
+        for scheme in ("http", "https"):
+            with self.subTest(scheme=scheme), mock.patch.dict(os.environ, {"NO_PROXY": "*"}), \
+                 mock.patch("urllib.request.OpenerDirector.open", _REAL_OPENER_OPEN), \
+                 mock.patch("socket.create_connection", side_effect=ConnectionRefusedError()):
+                req = urllib.request.Request(f"{scheme}://127.0.0.1/api/disc/append", data=b"{}")
+                with self.assertRaises(self.mod._AppendRefused):
+                    self.mod._open_append(req, 1)
+        self.assertIsNone(self.mod._NoAppendRedirect().redirect_request(req, None, 302, "", {}, "/"))
+
+    def test_append_recovers_once_with_original_card_reply_and_upload(self):
+        now = [0]
+        self._append_clock(now)
+        attempts, saved = [], []
+        target = {"kind": "cli", "agent_type": "Codex", "cli_session_id": 42}
+
+        def post(method, path, body, timeout):
+            self.assertEqual((method, path), ("POST", "/api/disc/append"))
+            self.assertLessEqual(timeout, 120 - now[0])
+            attempts.append((now[0], json.dumps(body)))
+            if now[0] < 60:
+                raise self.mod._AppendRefused()
+            saved.append(body)
+            return {"success": True, "data": {"appended": 1, "last_message_id": "m1"}}
+
+        with mock.patch.object(self.mod, "_http", side_effect=post), \
+             mock.patch.object(self.mod, "_read_publication_grant", return_value="grant"), \
+             mock.patch.object(self.mod, "_request_publication_proof", return_value="proof") as proof, \
+             mock.patch.object(self.mod, "_disc_append_attachment_paths", return_value=["a.txt"]), \
+             mock.patch.object(self.mod, "_attach_files_to_appended_message", return_value=[]) as upload:
+            self.mod.call_disc_append({
+                "content": "kronn-important", "reply_to_message_id": "parent", "targets": [target],
+                "source_msg_id": "original", "wait_for_reply": False,
+            })
+        self.assertEqual([ts for ts, _ in attempts], [0, 2, 6, 14, 26, 42, 58, 74])
+        self.assertEqual(len(set(payload for _, payload in attempts)), 1)
+        self.assertEqual(len(saved), 1)
+        body = saved[0]
+        self.assertEqual(body["disc_id"], "disc-chat")
+        self.assertEqual(body["publication_proof"], "proof")
+        proof.assert_called_once_with("disc-chat", body["messages"], "grant")
+        message, = body["messages"]
+        self.assertEqual(message["targets"], [target])
+        self.assertEqual(message["source_msg_id"], "original")
+        self.assertEqual(message["reply_to_message_id"], "parent")
+        upload.assert_called_once_with("disc-chat", "m1", ["a.txt"], False)
+
+    def test_lost_receipt_never_reposts_or_uploads_or_echoes_sensitive_data(self):
+        for failure in (
+            ConnectionResetError("secret"), TimeoutError("secret"),
+            urllib.error.URLError(ConnectionRefusedError("secret")),
+            self.mod.http.client.RemoteDisconnected("secret"),
+            ValueError("secret"), {"unexpected": "secret"}, {"success": True, "data": None},
+        ):
+            with self.subTest(failure=failure), \
+                 mock.patch.object(self.mod, "_http", side_effect=[failure]) as post, \
+                 mock.patch.object(self.mod, "_disc_append_attachment_paths", return_value=["a.txt"]), \
+                 mock.patch.object(self.mod, "_attach_files_to_appended_message") as upload:
+                with self.assertRaisesRegex(RuntimeError, "Check the room") as result:
+                    self.mod.call_disc_append({"content": "secret", "wait_for_reply": False})
+                self.assertNotIn("secret", str(result.exception))
+                post.assert_called_once()
+                upload.assert_not_called()
+
+    def test_append_preserves_target_guidance_but_never_echoes_credentials(self):
+        message = "address Codex with a target of kind agent"
+        body = {"messages": [{"content": "agent"}], "session_credential": "secret",
+                "publication_grant": "grant", "publication_proof": "proof"}
+        for error in (message, "secret", "grant", "proof"):
+            with mock.patch.object(self.mod, "_http", return_value={"success": False, "error": error}) as send:
+                with self.assertRaises(RuntimeError) as result:
+                    self.mod._post_room_message(body, None)
+                send.assert_called_once()
+                self.assertEqual(error in str(result.exception), error == message)
+
+    def test_append_validation_error_identifies_field_without_resend(self):
+        import io
+
+        bridge = _load_module(isolate_http=False)
+        body = {"messages": [{"content": "agent"}], "publication_proof": "private-proof"}
+        for code, detail, expected in (
+            (422, "agent channel: unknown variant Main", "unknown variant Main"),
+            (400, "bad format", "bad format"),
+            (413, "body too large", "Reduce the message size"),
+            (422, "unknown variant private-proof", "HTTP 422"),
+        ):
+            error = urllib.error.HTTPError("url", code, "", {}, io.BytesIO(detail.encode()))
+            with mock.patch.object(bridge, "_open_append", side_effect=error) as send:
+                with self.assertRaisesRegex(RuntimeError, f"not sent.*{expected}") as result:
+                    bridge._post_room_message(body, None)
+                send.assert_called_once()
+                self.assertNotIn("Check the room", str(result.exception))
+                self.assertNotIn("private-proof", str(result.exception))
+                self.assertTrue(error.closed)
+
+    def test_append_http_refusal_never_follows_up_or_echoes_backend_details(self):
+        import io
+
+        bridge = _load_module(isolate_http=False)
+        for status in (302, 403, 503):
+            error = urllib.error.HTTPError("url", status, "secret", {}, io.BytesIO(b"secret"))
+            with mock.patch.object(bridge, "_open_append", side_effect=error) as send:
+                with self.assertRaisesRegex(RuntimeError, f"HTTP {status}.*Check the room") as result:
+                    bridge._post_room_message({"messages": []}, None)
+                send.assert_called_once()
+                self.assertNotIn("secret", str(result.exception))
+                self.assertTrue(error.closed)
+
+    def test_append_stops_on_budget_cancel_or_identity_change(self):
+        now = [0]
+        self._append_clock(now)
+        for why in ("budget", "cancelled", "new_request", "room", "session", "token", "grant"):
+            now[0] = 0
+
+            def refuse(*args, **kwargs):
+                if why == "room":
+                    os.environ["KRONN_DISCUSSION_ID"] = "other"
+                if why == "session":
+                    self.mod._BRIDGE_SESSION_ID = "other"
+                if why == "token":
+                    os.environ["KRONN_BRIDGE_TOKEN"] = "secret"
+                raise self.mod._AppendRefused()
+
+            with self.subTest(why=why), mock.patch.dict(os.environ, {
+                "KRONN_APPEND_OUTAGE_SECS": "1" if why == "budget" else "60",
+            }), mock.patch.object(self.mod, "_BRIDGE_SESSION_ID", "original"), \
+                 mock.patch.object(self.mod, "_read_publication_grant",
+                                   side_effect=["secret", None if why == "grant" else "secret"]), \
+                 mock.patch.object(self.mod, "_request_publication_proof", return_value="proof"), \
+                 mock.patch.object(self.mod, "_http", side_effect=refuse) as post, \
+                 mock.patch.object(self.mod, "_wait_abort_reason",
+                                   return_value=why if why in ("cancelled", "new_request") else None):
+                with self.assertRaisesRegex(RuntimeError, "not sent") as result:
+                    self.mod.call_disc_append({"content": "kronn-important", "wait_for_reply": False})
+                self.assertNotIn("secret", str(result.exception))
+                post.assert_called_once()
+                self.assertLessEqual(now[0], 1 if why == "budget" else 2)
+
     def test_simple_mode_content_alone_succeeds(self):
         with mock.patch.object(self.mod, "_http") as mock_http:
             mock_http.return_value = {
@@ -4429,7 +4582,7 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
             {"id": 50, "agent_type": "ClaudeCode"},
         ]
 
-        def http(method, path, body=None):
+        def http(method, path, body=None, **_kwargs):
             if method == "GET" and path.endswith("/participants"):
                 return {"success": True, "data": participants}
             return {"success": True, "data": {}}
@@ -4460,7 +4613,7 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
             {"id": 41, "agent_type": "Codex", "cli_ordinal": 1},
         ]
 
-        def http(method, path, body=None):
+        def http(method, path, body=None, **_kwargs):
             if method == "GET" and path.endswith("/participants"):
                 return {"success": True, "data": participants}
             return {"success": True, "data": {}}
@@ -4483,7 +4636,7 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
             {"id": 42, "agent_type": "Codex"},
         ]
 
-        def http(method, path, body=None):
+        def http(method, path, body=None, **_kwargs):
             if method == "GET" and path.endswith("/participants"):
                 return {"success": True, "data": participants}
             return {"success": True, "data": {}}

@@ -31,6 +31,7 @@ installations run this script with Python.
 import contextlib
 import hashlib
 import hmac
+import http.client
 import importlib.util
 import json
 import os
@@ -4372,6 +4373,59 @@ def _http_error(code, body):
     return RuntimeError(message)
 
 
+class _AppendRefused(RuntimeError):
+    """Only raised inside connect(), before any append request bytes."""
+
+
+class _AppendConnect:
+    def connect(self):
+        try:
+            super().connect()
+        except ConnectionRefusedError:
+            raise _AppendRefused() from None
+
+
+class _AppendHTTP(_AppendConnect, http.client.HTTPConnection):
+    pass
+
+
+class _AppendHTTPS(_AppendConnect, http.client.HTTPSConnection):
+    pass
+
+
+class _AppendHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_AppendHTTP, req)
+
+
+class _SecureAppendHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_AppendHTTPS, req, context=self._context)
+
+
+class _NoAppendRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        # A refusal on the second hop says nothing about the first POST.
+        return None
+
+
+def _open_append(req, timeout):
+    return urllib.request.build_opener(
+        _AppendHandler(), _SecureAppendHandler(), _NoAppendRedirect(),
+    ).open(req, timeout=timeout)
+
+
+def _append_rejection_detail(body, detail):
+    # A short message like "agent" can also be part of the target guidance.
+    if not isinstance(detail, str):
+        return ""
+    sensitive = [_bearer_token(), body.get("session_credential"),
+                 body.get("publication_grant"), body.get("publication_proof")]
+    if any(isinstance(value, str) and value in detail for value in sensitive if value):
+        return ""
+    return " ".join(detail.split())[:500]
+
+
 def _http(method, path, body=None, timeout=180):
     url = f"{_backend_url()}{path}"
     data = json.dumps(body).encode() if body is not None else None
@@ -4380,6 +4434,28 @@ def _http(method, path, body=None, timeout=180):
     if data is not None:
         req.add_header("Content-Type", "application/json")
     _authorize(req)
+    if method == "POST" and path == "/api/disc/append":
+        try:
+            with _open_append(req, timeout) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as error:
+            with error:
+                hint = ""
+                if error.code in (400, 413, 422):
+                    detail = error.read(4096).decode("utf-8", errors="replace")
+                    detail = _append_rejection_detail(body, detail)
+                    if error.code == 413:
+                        detail = "Reduce the message size."
+                    raise RuntimeError(
+                        f"disc_append: not sent. HTTP {error.code}. {detail}".rstrip()
+                    ) from None
+                if error.code == 403:
+                    detail = error.read(4096).decode("utf-8", errors="replace")
+                    if any(marker in detail for marker in _SCOPE_REFUSAL_MARKERS):
+                        hint = f" {_SCOPE_REFUSAL_HINT}"
+            raise RuntimeError(
+                f"disc_append: HTTP {error.code}. Check the room before resending.{hint}"
+            ) from None
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.load(resp)
@@ -5562,6 +5638,56 @@ def _live_message_id(disc_id, args):
     return f"live-{hashlib.sha256(payload.encode()).hexdigest()[:32]}"
 
 
+def _append_identity(binding):
+    binding = binding or {}
+    return (_backend_url(), _bearer_token(), _CURRENT_DISC_ID,
+            os.environ.get("KRONN_DISCUSSION_ID"), _session_id_for_caller(),
+            binding.get("disc_id"), binding.get("resume_token"))
+
+
+def _post_room_message(body, binding):
+    """Retry only a refused connect. Identity, message id, proof and targets
+    are fixed before the loop. Uploads and the optional wait follow a receipt."""
+    identity = _append_identity(binding)
+    deadline = time.monotonic() + _outage_limit("KRONN_APPEND_OUTAGE_SECS", 120)
+    attempts = 0
+    unknown = ("disc_append: delivery unknown. Check the room for the original "
+               "message before resending. No automatic resend.")
+    while True:
+        if attempts:
+            if (identity != _append_identity(_read_binding())
+                    or ("publication_grant" in body
+                        and _read_publication_grant() != body["publication_grant"])):
+                raise RuntimeError("disc_append: not sent. Room, session or approval changed.")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("disc_append: not sent. Connection refused until the retry limit.")
+        try:
+            envelope = _http("POST", "/api/disc/append", body, timeout=remaining)
+        except _AppendRefused:
+            delay = _RECONNECT_DELAYS[min(attempts, len(_RECONNECT_DELAYS) - 1)]
+            attempts += 1
+            wake = min(deadline, time.monotonic() + delay)
+            while True:
+                if _wait_abort_reason():
+                    raise RuntimeError("disc_append: not sent. Reconnection interrupted.")
+                left = wake - time.monotonic()
+                if left <= 0:
+                    break
+                time.sleep(min(left, 0.5))
+            continue
+        except (OSError, http.client.HTTPException, ValueError):
+            raise RuntimeError(unknown) from None
+        if not isinstance(envelope, dict) or not isinstance(envelope.get("success"), bool):
+            raise RuntimeError(unknown)
+        if not envelope["success"]:
+            detail = _append_rejection_detail(body, envelope.get("error"))
+            raise RuntimeError(f"disc_append: {detail or 'backend rejected the append.'}")
+        if not isinstance(envelope.get("data"), dict):
+            raise RuntimeError(unknown)
+        return _unwrap(envelope)
+
+
 def call_disc_append(args):
     """0.8.6 fix 2026-05-21 — ergonomic shorthand for multi-agent chat.
 
@@ -5573,7 +5699,7 @@ def call_disc_append(args):
          `disc_append({content: "Hello peers"})` — used when an agent
          wants to say one thing in the live discussion. `disc_id`
          defaults to the runtime-bound disc from `disc_join`,
-         `source_msg_id` is auto-generated (UUIDv4),
+         `source_msg_id` is derived from the live message,
          `role` defaults to "Agent",
          `agent_type` is inferred from the MCP clientInfo handshake.
 
@@ -5690,7 +5816,7 @@ def call_disc_append(args):
             _proof = _request_publication_proof(disc_id, messages, _grant)
             if _proof:
                 append_body["publication_proof"] = _proof
-    appended = _unwrap(_http("POST", "/api/disc/append", append_body))
+    appended = _post_room_message(append_body, _binding)
 
     if attachment_paths:
         message_id = appended.get("last_message_id") if isinstance(appended, dict) else None
