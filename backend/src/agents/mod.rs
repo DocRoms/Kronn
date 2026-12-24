@@ -1101,7 +1101,36 @@ pub fn apply_configured_status(agents: &mut [AgentDetection], config: &AppConfig
         }
         agent.auth_setup_command = auth.setup_command.map(str::to_string);
         agent.auth_reason = auth.reason.map(str::to_string);
+        // The `litellm` binary only serves a proxy of this machine: one
+        // declared elsewhere runs without it (KT-2478).
+        if agent.agent_type == AgentType::LiteLlm && lite_llm_declared(config) {
+            agent.runtime_available = true;
+        }
     }
+}
+
+/// Whether a LiteLLM proxy was named, in Settings or by `LITELLM_BASE_URL`: the
+/// default address says nothing about one being there.
+fn lite_llm_declared(config: &AppConfig) -> bool {
+    let named = |url: &str| !url.trim().is_empty();
+    config
+        .agents
+        .lite_llm
+        .base_url
+        .as_deref()
+        .is_some_and(named)
+        || crate::core::child_env::var("LITELLM_BASE_URL")
+            // `resolve_base_url` skips an address that only a server listens on.
+            .is_ok_and(|url| {
+                named(&url) && !crate::core::ollama_endpoint::is_exposed_host(url.trim())
+            })
+}
+
+/// The cached sweep as this Kronn is configured.
+pub async fn detect_configured(config: &tokio::sync::RwLock<AppConfig>) -> Vec<AgentDetection> {
+    let mut agents = detect_all_cached(false).await;
+    apply_configured_status(&mut agents, &*config.read().await);
+    agents
 }
 
 /// How long a stale copy may take to print its version before it is skipped:
@@ -1891,6 +1920,68 @@ mod tests {
         assert_eq!(served.version.as_deref(), Some("0.40.21"));
     }
 
+    fn detection(agent: AgentType, installed: bool) -> AgentDetection {
+        serde_json::from_value(serde_json::json!({
+            "name": format!("{agent:?}"), "agent_type": agent, "installed": installed,
+            "enabled": true, "path": null, "version": null, "latest_version": null,
+            "origin": "test", "install_command": null, "host_managed": false,
+            "host_label": null, "runtime_available": installed, "auth_ready": null,
+            "auth_setup_command": null, "rtk_available": false,
+            "rtk_hook_configured": false, "runtime_warning": null,
+        }))
+        .expect("a minimal detection")
+    }
+
+    /// KT-2478 — a LiteLLM proxy declared in Settings runs with no `litellm`
+    /// here; none declared, or the agent switched off, leaves it as it was.
+    #[test]
+    #[serial]
+    fn a_declared_lite_llm_proxy_runs_without_a_local_binary() {
+        struct RestoreUrl(Option<String>);
+        impl Drop for RestoreUrl {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => crate::core::child_env::set_var("LITELLM_BASE_URL", value),
+                    None => crate::core::child_env::remove_var("LITELLM_BASE_URL"),
+                }
+            }
+        }
+        let _restore = RestoreUrl(crate::core::child_env::var("LITELLM_BASE_URL").ok());
+        crate::core::child_env::remove_var("LITELLM_BASE_URL");
+        let usable = |config: &AppConfig| {
+            let mut agents = vec![
+                detection(AgentType::LiteLlm, false),
+                detection(AgentType::Codex, false),
+            ];
+            apply_configured_status(&mut agents, config);
+            agents
+                .into_iter()
+                .filter(|agent| agent.enabled && (agent.installed || agent.runtime_available))
+                .map(|agent| agent.agent_type)
+                .collect::<Vec<_>>()
+        };
+
+        let mut config = crate::core::config::default_config();
+        assert!(usable(&config).is_empty(), "nothing declared");
+        config.agents.lite_llm.base_url = Some("  ".into());
+        assert!(
+            usable(&config).is_empty(),
+            "a blank address declares nothing"
+        );
+
+        config.agents.lite_llm.base_url = Some("https://proxy.example.test".into());
+        assert_eq!(usable(&config), vec![AgentType::LiteLlm]);
+        config.disabled_agents.push(AgentType::LiteLlm);
+        assert!(usable(&config).is_empty(), "switched off in Settings");
+
+        config.disabled_agents.clear();
+        config.agents.lite_llm.base_url = None;
+        crate::core::child_env::set_var("LITELLM_BASE_URL", " 0.0.0.0 ");
+        assert!(usable(&config).is_empty(), "a bind address names no proxy");
+        crate::core::child_env::set_var("LITELLM_BASE_URL", "https://proxy.example.test");
+        assert_eq!(usable(&config), vec![AgentType::LiteLlm]);
+    }
+
     /// KT-2336 — an Ollama answering elsewhere is runnable without a binary
     /// here; one that does not answer is not.
     #[tokio::test]
@@ -1942,18 +2033,6 @@ mod tests {
         let saved = DETECT_ALL_CACHE.lock().unwrap().value.take();
         assert!(installed_or_unknown(&AgentType::Kiro));
 
-        let detection = |agent: AgentType, installed: bool| {
-            let mut detection: AgentDetection = serde_json::from_value(serde_json::json!({
-                "name": format!("{agent:?}"), "agent_type": agent, "installed": installed,
-                "path": null, "version": null, "latest_version": null, "origin": "test",
-                "install_command": null, "host_managed": false, "host_label": null,
-                "runtime_available": installed, "auth_ready": null, "auth_setup_command": null,
-                "rtk_available": false, "rtk_hook_configured": false, "runtime_warning": null,
-            }))
-            .expect("a minimal detection");
-            detection.installed = installed;
-            detection
-        };
         DETECT_ALL_CACHE.lock().unwrap().value = Some((
             vec![
                 detection(AgentType::ClaudeCode, true),

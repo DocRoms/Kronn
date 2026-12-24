@@ -62,6 +62,10 @@ credential. [src: file: backend/src/api/external_api_connections.rs:1975-1981#re
 
 ## LiteLLM proxy
 
+A proxy that already runs, here or on another machine, needs nothing installed:
+save its address and `@litellm` can be mentioned at once (KT-2478). The steps
+below start one on this machine.
+
 Kronn's installer uses:
 
 ```sh

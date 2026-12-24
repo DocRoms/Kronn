@@ -2143,7 +2143,7 @@ export function AgentsSection({
           t={t}
           toast={toast}
           modelCostSuffix={modelCostSuffix}
-          onModelTiersChanged={refetchAgentAccess}
+          onModelTiersChanged={() => { refetchAgentAccess(); refetchAgents(); }}
           revealConnection={connectionTarget}
           modelsBlock={renderConnectionBlock}
         />
