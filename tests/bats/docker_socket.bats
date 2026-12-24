@@ -70,3 +70,38 @@ socket_fixture() {
     KRONN_DOCKER_SOCKET='' make .env _gen-override </dev/null
     [ ! -e docker-compose.override.yml ]
 }
+
+# The host's daemon resolves a bind source on the host: a step started in
+# /host-home/work/app gives it a path that does not exist there (KT-2485).
+@test "an extra repositories folder under the home is also mounted at its host path, once" {
+    socket_fixture
+    mkdir -p "$HOME/work" "$BATS_TEST_TMPDIR/outside"
+    primary="$(cd "$KRONN_REPOS_DIR" && pwd -P)"
+    KRONN_EXTRA_REPOS="$HOME/work:$BATS_TEST_TMPDIR/outside:$HOME/work/:$primary" make .env _gen-override </dev/null
+    [ "$(grep -cxF "      - $HOME/work:/host-home/work:rw" docker-compose.override.yml)" -eq 1 ]
+    [ "$(grep -cxF "      - $HOME/work:$HOME/work:rw" docker-compose.override.yml)" -eq 1 ]
+    [ "$(grep -cxF "      - $BATS_TEST_TMPDIR/outside:$BATS_TEST_TMPDIR/outside:rw" docker-compose.override.yml)" -eq 1 ]
+    # docker-compose.yml already mounts the primary folder at both paths.
+    forbid grep -qF -- "- $primary:" docker-compose.override.yml
+}
+
+@test "both places of the primary folder get its masks" {
+    socket_fixture
+    mkdir -p "$KRONN_REPOS_DIR/aws"
+    ln -s "$KRONN_REPOS_DIR/aws" "$HOME/.aws"
+    make .env _gen-override </dev/null
+    primary="$(cd "$KRONN_REPOS_DIR" && pwd -P)"
+    rel="$(sed -n 's/^KRONN_REPOS_REL=//p' .env)"
+    grep -qxF "      - ./.docker/empty:$primary/aws:ro" docker-compose.override.yml
+    grep -qxF "      - ./.docker/empty:/host-home/$rel/aws:ro" docker-compose.override.yml
+}
+
+@test "a refused repositories folder stops the start and writes no override" {
+    socket_fixture
+    mkdir -p "$HOME/.ssh/repos"
+    export KRONN_EXTRA_REPOS="$HOME/.ssh/repos"
+    run make .env _gen-override </dev/null
+    assert_failure
+    assert_output --partial "holds credentials"
+    [ ! -e docker-compose.override.yml ]
+}
