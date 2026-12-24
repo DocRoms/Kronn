@@ -4048,6 +4048,7 @@ fn delivery_without_a_passing_clippy_all_targets_entry_warns_the_principal() {
             limitations: vec![],
             summary: "s".into(),
             merge_check: None,
+            removed_symbols: None,
             tests_executed: None,
         }
     };
@@ -24658,6 +24659,55 @@ async fn delivery_merge_conflicts_refused_without_review_or_worktree_changes() {
     for tree in [repo.path(), worker] {
         assert!(git(tree, &["status", "--porcelain"]).stdout.is_empty());
     }
+}
+
+/// KT-1775 — what a delivery removed is read by the server and stands in the
+/// request its reviewer answers; what the target removed since is not blamed on it.
+#[tokio::test]
+async fn a_delivery_lists_what_it_removed_in_its_review_request() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let file = "src/lib.rs";
+    commit_merge_fixture(
+        repo.path(),
+        file,
+        "pub fn preflight() {}\n\n#[test]\nfn checks_auth() {}\n\nfn kept() {}\n",
+    );
+    commit_merge_fixture(repo.path(), "src/other.rs", "fn dropped_upstream() {}\n");
+    let (parent, id, manifest) =
+        merge_fixture(&db, repo.path(), file, "// first\nfn kept() {}\n").await;
+    commit_merge_fixture(repo.path(), "src/other.rs", "\n");
+    let mut supplied: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    supplied["files_touched"][0]["kind"] = "modified".into();
+    supplied["removed_symbols"] = serde_json::json!([]);
+    let result = deliver_worker_manifest(&db, &id, "ClaudeCode", "sess-a", &supplied.to_string())
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, DeliverOutcome::Delivered { .. }),
+        "{result:?}"
+    );
+    let request = messages_of(&db, &parent)
+        .await
+        .into_iter()
+        .find(|m| m.content.contains("`checks_auth`"))
+        .expect("the review request lists the removals")
+        .content;
+    assert!(
+        request.contains("- test `checks_auth` (src/lib.rs)\n- function `preflight` (src/lib.rs)"),
+        "{request}"
+    );
+    assert!(!request.contains("`kept`") && !request.contains("dropped_upstream"));
+    let detail = db
+        .with_conn(move |conn| execution_detail(conn, &id))
+        .await
+        .unwrap();
+    let removed = detail.attempts[0]
+        .delivery
+        .as_ref()
+        .and_then(|delivery| delivery.removed_symbols.as_ref())
+        .expect("recorded over the worker's own claim");
+    assert_eq!(removed.len(), 2);
 }
 
 #[tokio::test]

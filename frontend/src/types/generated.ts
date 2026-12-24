@@ -4066,7 +4066,12 @@ export type DeliveryManifestV1 = {
 /**
  * Immutable snapshot computed at delivery, absent on older deliveries.
  */
-merge_check?: DeliveryMergeCheck, version: string, task_ref: string, head_sha: string, files_touched: Array<ManifestFile>, tests: Array<ManifestTest>, dod_status: Array<ManifestDodStatus>, docs: Array<string>, migrations: Array<string>, risks: Array<string>, limitations: Array<string>, summary: string,
+merge_check?: DeliveryMergeCheck,
+/**
+ * KT-1775 — what the delivery removed since its target and did not add
+ * back, read by the server; absent when it could not be, or on older ones.
+ */
+removed_symbols?: Array<RemovedSymbol>, version: string, task_ref: string, head_sha: string, files_touched: Array<ManifestFile>, tests: Array<ManifestTest>, dod_status: Array<ManifestDodStatus>, docs: Array<string>, migrations: Array<string>, risks: Array<string>, limitations: Array<string>, summary: string,
 /**
  * KT-1246 — absent on deliveries made before the field existed and on
  * joined-CLI deliveries; a spawned worker must always state it.
@@ -10730,6 +10735,17 @@ unanchored_docs: Array<string>, };
 export type RemoteRepo = { name: string, full_name: string, clone_url: string, ssh_url: string, description: string | null, language: string | null, stargazers_count: number, updated_at: string, source: string, already_cloned: boolean, };
 
 export type RemovePlanningBlockerRequest = { actor?: PlanningActor, };
+
+/**
+ * KT-1775 — a function, test or public item a delivery removed.
+ */
+export type RemovedSymbol = { kind: RemovedSymbolKind,
+/**
+ * Its name, or the title of a test that has one.
+ */
+name: string, path: string, };
+
+export type RemovedSymbolKind = "test" | "function" | "item";
 
 export type ReopenDiscussionQuestionRequest = {
 /**

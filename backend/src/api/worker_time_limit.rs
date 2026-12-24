@@ -952,6 +952,28 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, lang: RoomLang) -> Op
             ),
         });
     }
+    // KT-1775 — a WIP commit takes the whole worktree, unfinished edits included.
+    if stops
+        .iter()
+        .any(|stop| stop["checkpoint_commit"].as_str().is_some())
+    {
+        lines.push(
+            lang.pick(
+                "Un commit WIP prend tout le worktree, y compris une modification en cours sans \
+                 rapport avec la tâche : relisez chaque bloc de son diff et, pour ceux hors du \
+                 périmètre du ticket, confirmez-les dans votre livraison ou annulez-les.",
+                "A WIP commit takes the whole worktree, even an unfinished edit unrelated to the \
+                 task: read every hunk of its diff and, for those outside the ticket's scope, \
+                 confirm them in your delivery or revert them.",
+                "Un commit WIP recoge todo el worktree, incluso una modificación a medias sin \
+                 relación con la tarea: lee cada bloque de su diff y, para los que queden fuera \
+                 del alcance del ticket, confírmalos en tu entrega o reviértelos.",
+                "WIP 提交会包含整个工作树，甚至包括与任务无关的未完成修改：请逐块检查其 diff，\
+                 对超出任务范围的部分，在交付中予以确认或将其还原。",
+            )
+            .to_string(),
+        );
+    }
     let list = lines.join("\n");
     let budget = run_budget_minutes(
         conn,

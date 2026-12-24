@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 pub mod delivery_merge;
 mod held_reviews;
+pub mod removed_symbols;
 pub use crate::core::orchestration_messages::{
     fenced_output, orchestrator_message, parse_timeout_marker, timeout_marker,
     PREVIOUS_WORKER_SESSION_ALIVE, REWORK_OUTPUT_LIMIT,
@@ -13147,6 +13148,15 @@ async fn deliver_authorized_worker_manifest_inner(
     let child = exec.sub_discussion_id.clone().unwrap_or_default();
     // KT-1702: compute before requesting review, without holding the checkpoint lock.
     // Replace any worker claim while retaining extension fields in the original JSON.
+    let removed = removed_symbols::since(
+        git_facts.repo.clone(),
+        git_facts
+            .target_branch
+            .clone()
+            .unwrap_or_else(|| git_facts.base_sha.clone()),
+        git_facts.head_sha.clone(),
+    )
+    .await;
     let merge_check = if let Some(target) = git_facts.target_branch.clone() {
         let check = delivery_merge::check(git_facts.repo, target, git_facts.head_sha, None).await;
         if let Some(reason) = delivery_merge::refusal(&check) {
@@ -13162,6 +13172,10 @@ async fn deliver_authorized_worker_manifest_inner(
         object.remove("merge_check");
         if let Some(check) = &merge_check {
             object.insert("merge_check".to_owned(), serde_json::json!(check));
+        }
+        object.remove("removed_symbols");
+        if let Some(removed) = &removed {
+            object.insert("removed_symbols".to_owned(), serde_json::json!(removed));
         }
     }
     let normalized_manifest_json = stored.to_string();
@@ -13192,6 +13206,10 @@ async fn deliver_authorized_worker_manifest_inner(
         review_request
             .content
             .push_str(&delivery_merge::notice(check, lang));
+    }
+    if let Some(text) = removed_symbols::notice(removed.as_deref(), lang) {
+        review_request.content.push_str("\n\n");
+        review_request.content.push_str(&text);
     }
     if let Some(warning) = delivery_lint_gate_warning(&manifest, lang) {
         review_request.content.push_str("\n\n");
@@ -13566,6 +13584,7 @@ fn unchanged_delivery_refusal(
     }
     let claims = |manifest: &DeliveryManifestV1| DeliveryManifestV1 {
         merge_check: None,
+        removed_symbols: None,
         summary: String::new(),
         head_sha: String::new(),
         ..manifest.clone()
