@@ -17,6 +17,7 @@ use futures::stream::Stream;
 
 #[cfg(all(test, feature = "full-tests"))]
 mod access_lowering_tests;
+mod agent_cooldown_hold;
 pub mod agent_fallback;
 pub mod agent_fallback_override;
 pub mod agent_fallback_start;

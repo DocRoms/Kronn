@@ -405,7 +405,8 @@ async fn an_agent_without_a_fallback_keeps_the_failure_as_it_was() {
     let job = running_dispatch(&state, 1).await;
     assert!(!intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
     assert_eq!(row(&state, "job-1").await.0, "Running");
-    assert!(cooldown(&state, AgentType::ClaudeCode).await.is_none());
+    // KT-2056 — the refusal is remembered all the same: the next turn is held.
+    assert!(cooldown(&state, AgentType::ClaudeCode).await.is_some());
 }
 
 #[tokio::test]

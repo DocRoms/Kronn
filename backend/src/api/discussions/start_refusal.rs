@@ -501,6 +501,79 @@ pub fn quota_exhausted_card(
     )
 }
 
+/// KT-2056 — the card of a turn Kronn did not send, because the provider
+/// refused an earlier one and is not due yet.
+pub fn agent_on_hold_card(
+    language: &str,
+    provider: &str,
+    trigger: crate::core::agent_fallback::Trigger,
+    until: DateTime<Utc>,
+    detail: &str,
+    tier: ModelTier,
+    retry_dispatch_id: &str,
+) -> String {
+    use crate::core::agent_fallback::Trigger as T;
+    let at = stamp(until);
+    let summary = match language {
+        "fr" => {
+            let why = match trigger {
+                T::RateLimit => "limite de débit atteinte",
+                T::NotAuthenticated => "authentification refusée",
+                _ => "quota ou crédits épuisés",
+            };
+            format!(
+                "{provider} est en pause jusqu'au {at} ({why}). Ce tour n'a pas été envoyé. \
+                 Écrivez à nouveau après cette heure, relancez maintenant si l'accès est rétabli, \
+                 ou changez l'agent de cette discussion."
+            )
+        }
+        "es" => {
+            let why = match trigger {
+                T::RateLimit => "límite de solicitudes alcanzado",
+                T::NotAuthenticated => "autenticación rechazada",
+                _ => "cuota o créditos agotados",
+            };
+            format!(
+                "{provider} está en pausa hasta {at} ({why}). Este turno no se envió. Escribe de \
+                 nuevo después de esa hora, reintenta ahora si el acceso ha vuelto, o cambia el \
+                 agente de esta discusión."
+            )
+        }
+        "zh" => {
+            let why = match trigger {
+                T::RateLimit => "已达到速率限制",
+                T::NotAuthenticated => "身份验证被拒绝",
+                _ => "配额或额度已用尽",
+            };
+            format!(
+                "{provider} 已暂停至 {at}（{why}）。本轮未发送。请在此时间之后再次发送消息；\
+                 如果访问已恢复，您可以立即重试，或更换此讨论的智能体。"
+            )
+        }
+        _ => {
+            let why = match trigger {
+                T::RateLimit => "rate limit reached",
+                T::NotAuthenticated => "authentication refused",
+                _ => "out of quota or credits",
+            };
+            format!(
+                "{provider} is paused until {at} ({why}). This turn was not sent. Write again \
+                 after that time, retry now if access is back, or switch this discussion to \
+                 another agent."
+            )
+        }
+    };
+    card(
+        CardKind::Agent,
+        None,
+        &summary,
+        detail,
+        tier,
+        Some(retry_dispatch_id),
+        None,
+    )
+}
+
 /// Why a launch that reads its access level did not start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LevelRefusal {

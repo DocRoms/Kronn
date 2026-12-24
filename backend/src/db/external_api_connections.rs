@@ -211,6 +211,20 @@ pub fn resolve(conn: &Connection, reference: &str) -> Result<ConnectionReference
     })
 }
 
+/// The cooldown row of a named connection: its account is its own, whatever
+/// agent type carries the turn (KT-2056).
+pub fn cooldown_scope(connection_id: &str) -> String {
+    format!("connection:{connection_id}")
+}
+
+fn clear_cooldowns(conn: &Connection, connection_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM agent_fallback_cooldowns WHERE model = ?1",
+        [cooldown_scope(connection_id)],
+    )?;
+    Ok(())
+}
+
 /// Remove a connection row. The caller is responsible for clearing the linked
 /// credential from the token store; the row only references it by slug.
 pub fn delete(conn: &Connection, id: &str) -> Result<bool> {
@@ -218,6 +232,7 @@ pub fn delete(conn: &Connection, id: &str) -> Result<bool> {
         "DELETE FROM external_api_connections WHERE id = ?1",
         params![id],
     )?;
+    clear_cooldowns(conn, id)?;
     Ok(affected > 0)
 }
 
@@ -388,7 +403,8 @@ pub fn update(conn: &Connection, connection: &ExternalApiConnection) -> Result<(
             connection.tools_enabled,
         ],
     )?;
-    Ok(())
+    // KT-2056 — the refusal of an old key or endpoint holds nothing.
+    clear_cooldowns(conn, &connection.id)
 }
 
 /// The hosted OpenAI-compatible endpoint. Deliberately without the `/v1` suffix:

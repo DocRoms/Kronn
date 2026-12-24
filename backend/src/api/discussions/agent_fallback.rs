@@ -373,9 +373,14 @@ pub async fn intercept_failed_turn_among(
         return false;
     }
     if job.connection_id.is_some() {
-        return requeue_named_connection(state, job, trigger).await;
+        if requeue_named_connection(state, job, trigger).await {
+            return true;
+        }
+        super::agent_cooldown_hold::record_refusal(state, job, trigger, response).await;
+        return false;
     }
     let Some(plan) = plan(state, job, trigger, response, usable).await else {
+        super::agent_cooldown_hold::record_refusal(state, job, trigger, response).await;
         // KT-2117 — with no chain nothing else can take the work: the wait is
         // worth most there, and a second refusal ends the turn as before.
         if trigger == Trigger::RateLimit {
