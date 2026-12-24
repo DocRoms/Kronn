@@ -57,7 +57,6 @@ fn gh_and_glab_run_without_the_backend_environment() {
 #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
 #[test]
 fn a_push_never_shows_its_token_to_a_pre_push_hook() {
-    use std::os::unix::fs::PermissionsExt;
     let token = "ghp_sentinel_push_token";
     let base = tempfile::tempdir().unwrap();
     let remote = base.path().join("remote.git");
@@ -89,15 +88,13 @@ fn a_push_never_shows_its_token_to_a_pre_push_hook() {
     git(&repo, &["commit", "-q", "-m", "fixture"]);
     let dump = base.path().join("hook.dump");
     let hook = repo.join(".git/hooks/pre-push");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &hook,
         format!(
             "#!/bin/sh\n{{ echo \"$@\"; /usr/bin/env; git config --list; }} >> '{}'\n",
             dump.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let encoded = {
         use base64::{engine::general_purpose::STANDARD, Engine};
         STANDARD.encode(format!("x-access-token:{token}"))
@@ -1441,7 +1438,6 @@ fn repo_with_origin(name: &str) -> (tempfile::TempDir, tempfile::TempDir, std::p
 #[cfg(unix)] // runs a POSIX shell pre-push hook made executable through unix mode bits
 #[test]
 fn a_push_shows_its_lines_without_the_remotes_credentials() {
-    use std::os::unix::fs::PermissionsExt;
     const SECRET: &str = "Fake5Kt2280Token6Value";
     let repo = make_test_repo("push-masked");
     repo_git(repo.path(), &["remote", "add", "origin", "mirror:r.git"]);
@@ -1473,12 +1469,10 @@ fn a_push_shows_its_lines_without_the_remotes_credentials() {
         &["remote", "set-url", "origin", remote.to_str().unwrap()],
     );
     let hook = repo.path().join(".git/hooks/pre-push");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &hook,
         "#!/bin/sh\nprintf 'pushing to %s\\nrefused\\n' \"$2\" >&2\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let pushed = run_git_push(repo.path(), &[]).unwrap();
     let lines: Vec<&str> = pushed.message.lines().collect();
     assert!(
@@ -1693,7 +1687,6 @@ fn an_untracked_diff_shows_only_what_git_lists_as_untracked() {
 #[cfg(unix)] // runs a #!/bin/sh fixture made executable through unix mode bits
 #[test]
 fn the_terminal_git_of_a_managed_worktree_runs_nothing_its_own_git_names() {
-    use std::os::unix::fs::PermissionsExt;
     let repo = make_test_repo("exec-pinned");
     let out = tempfile::tempdir().unwrap();
     let marker = out.path().join("ran.marker");
@@ -1706,12 +1699,10 @@ fn the_terminal_git_of_a_managed_worktree_runs_nothing_its_own_git_names() {
     assert!(shown.stdout.contains("init"), "{}", shown.stdout);
 
     let program = lane.join("prog.sh");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &program,
         format!("#!/bin/sh\necho ran >> '{}'\n", marker.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     std::fs::remove_file(lane.join(".git")).unwrap();
     repo_git(&lane, &["init", "-q"]);
     repo_git(&lane, &["add", "prog.sh"]);
@@ -1792,11 +1783,9 @@ fn a_pr_template_that_is_not_a_plain_file_of_the_checkout_is_not_read() {
 #[cfg(unix)] // stands in a #!/bin/sh script for the gh CLI, made executable through unix mode bits
 #[test]
 fn a_forge_cli_that_never_answers_is_stopped_at_kronns_bound() {
-    use std::os::unix::fs::PermissionsExt;
     let bin = tempfile::tempdir().unwrap();
     let gh = bin.path().join("gh");
-    std::fs::write(&gh, "#!/bin/sh\nexec sleep 60\n").unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::core::test_mode::write_executable(&gh, "#!/bin/sh\nexec sleep 60\n");
     let (_base, repo, _remote) = repo_with_origin("forge-bound");
     let path = format!(
         "{}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
@@ -1838,15 +1827,13 @@ fn a_forge_cli_that_never_answers_is_stopped_at_kronns_bound() {
 #[cfg(unix)] // the pre-push hook is a #!/bin/sh script, executable through unix mode bits
 #[test]
 fn a_push_stopped_at_its_bound_says_the_bound_is_kronns() {
-    use std::os::unix::fs::PermissionsExt;
     assert_eq!(push_timeout(), std::time::Duration::from_secs(60 * 60));
     let (_base, repo, remote) = repo_with_origin("push-bound");
     commit_file(repo.path(), "late.txt");
     let published = resolved(&remote, "refs/heads/main");
     let hook = repo.path().join(".git/hooks/pre-push");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, "#!/bin/sh\nexec sleep 60\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::core::test_mode::write_executable(&hook, "#!/bin/sh\nexec sleep 60\n");
     let dir = repo.path().to_path_buf();
     let (sent, received) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -1931,13 +1918,11 @@ fn a_commit_of_unchanged_files_is_refused_by_name_and_an_amend_still_rewords() {
 #[test]
 #[cfg(unix)] // the pre-commit hook needs a POSIX shell and executable permission bits
 fn unchanged_paths_are_refused_before_git_commit_runs() {
-    use std::os::unix::fs::PermissionsExt;
     let repo = make_test_repo("unchanged-hook");
     let path = repo.path();
     repo_git(path, &["config", "core.hooksPath", ".git/hooks"]);
     let hook = path.join(".git/hooks/pre-commit");
-    std::fs::write(&hook, "#!/bin/sh\ntouch .git/commit-attempted\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::core::test_mode::write_executable(&hook, "#!/bin/sh\ntouch .git/commit-attempted\n");
     let marker = path.join(".git/commit-attempted");
     let refused = run_git_commit(path, &["init.txt".into()], "empty", false, false).unwrap_err();
     assert!(!marker.exists(), "git commit ran for an unchanged path");
@@ -1952,11 +1937,9 @@ fn unchanged_paths_are_refused_before_git_commit_runs() {
 #[test]
 #[cfg(unix)] // the hook is made executable with chmod
 fn a_commit_git_refuses_without_a_word_reports_its_exit_code() {
-    use std::os::unix::fs::PermissionsExt;
     let repo = make_test_repo("silent");
     let hook = repo.path().join(".git/hooks/pre-commit");
-    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::core::test_mode::write_executable(&hook, "#!/bin/sh\nexit 1\n");
     std::fs::write(repo.path().join("file.txt"), "content").unwrap();
     let refused =
         run_git_commit(repo.path(), &["file.txt".into()], "silent", false, false).unwrap_err();

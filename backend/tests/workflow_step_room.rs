@@ -4,7 +4,7 @@
 //! real HTTP handlers, a real database reopened as a restarted backend would.
 #![cfg(unix)] // writes #!/bin/sh stand-in agents made executable with chmod mode bits through std::os::unix
 
-use std::{ffi::OsString, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
+use std::{ffi::OsString, path::Path, sync::Arc, time::Duration};
 
 use axum::{body::Body, http::Request};
 use http_body_util::BodyExt;
@@ -267,8 +267,7 @@ async fn a_room_step_is_principal_without_a_token_at_launch_and_after_resume() {
     env.set("KRONN_ACP_ADAPTER_CLAUDE", "0");
     env.set("CLAUDE_KT793_DIR", &marks);
     let claude = bin.join("claude");
-    std::fs::write(&claude, FAKE_CLAUDE).unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o700)).unwrap();
+    kronn::core::test_mode::write_executable_with_mode(&claude, FAKE_CLAUDE, 0o700);
 
     let db_path = dir.path().join("kronn.db");
     let db = Arc::new(Database::open_path(&db_path).unwrap());

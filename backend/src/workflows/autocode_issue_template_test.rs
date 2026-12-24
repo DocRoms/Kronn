@@ -203,9 +203,7 @@ impl FakePython {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let python = dir.path().join("python3");
-        std::fs::write(&python, "#!/bin/sh\nexit 0\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::test_mode::write_executable(&python, "#!/bin/sh\nexit 0\n");
         Self { dir }
     }
 
@@ -716,7 +714,7 @@ fn dry_run_setup() -> Dry {
     let bin = root.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let gh = bin.join("gh");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &gh,
         "#!/bin/sh\n\
          echo \"$@\" >> \"$GH_LOG\"\n\
@@ -724,10 +722,7 @@ fn dry_run_setup() -> Dry {
            \"api repos/acme/widgets/issues/7\") echo 'Fix the thing' ;;\n\
            \"pr create\") echo 'https://github.com/acme/widgets/pull/9' ;;\n\
          esac\n",
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path_env = format!(
         "{}:{}",
         bin.display(),

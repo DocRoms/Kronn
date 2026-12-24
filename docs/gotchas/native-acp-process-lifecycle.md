@@ -45,7 +45,7 @@ that remain are anti-hang bounds, never waits — every one of them resolves on 
 socket event.
 [src: file: backend/src/acp.rs:4728-4745#FixtureLink]
 [src: file: backend/src/acp.rs:4765-4800#command]
-[src: file: backend/src/acp.rs:4747-4750#FIXTURE_GUARD]
+[src: file: backend/src/acp.rs:4742-4745#FIXTURE_GUARD]
 
 The in-process tests pin the ownership rules without a subprocess and without
 timing, including that a PANICKING drain is reported as an error rather than

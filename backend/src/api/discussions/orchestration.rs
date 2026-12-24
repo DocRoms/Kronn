@@ -2257,18 +2257,13 @@ mod orchestrate_validation_tests {
         let bin = tempfile::tempdir().unwrap();
         let log = bin.path().join("argv.log");
         let script = bin.path().join("claude");
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat >/dev/null\nprintf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"usage\":{{\"input_tokens\":1,\"output_tokens\":1}}}}'\n",
                 log.display()
             ),
-        )
-        .unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        );
         let _restore = Restore(
             ["PATH", "KRONN_ACP_ADAPTER_CLAUDE", "KRONN_TEMPLATES_DIR"]
                 .into_iter()
@@ -2342,18 +2337,13 @@ mod orchestrate_validation_tests {
         let bin = tempfile::tempdir().unwrap();
         let log = bin.path().join("argv.log");
         let script = bin.path().join("codex");
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat >/dev/null\necho done\n",
                 log.display()
             ),
-        )
-        .unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        );
         let _restore = Restore(
             ["PATH", "KRONN_ACP_ADAPTER_CODEX"]
                 .into_iter()

@@ -2534,9 +2534,9 @@ mod tests {
             ("echo 'fixture@example.test'", Some(true)),
             ("echo 'unrecognized subcommand' >&2; exit 2", None),
         ] {
-            std::fs::write(&binary, format!(
+            crate::core::test_mode::write_executable(&binary, format!(
                 "#!/bin/sh\ncase \"$1\" in --version) echo '3.1.0';; whoami) {command};; *) exit 2;; esac\n"
-            )).unwrap();
+            ));
             let mut agent = detect_agent(&fixture).await;
             apply_configured_status(
                 std::slice::from_mut(&mut agent),
@@ -3040,10 +3040,11 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_cli(dir: &std::path::Path, version: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("kronn-shadow-cli");
-        std::fs::write(&path, format!("#!/bin/sh\necho '{version} (Fake CLI)'\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::test_mode::write_executable(
+            &path,
+            format!("#!/bin/sh\necho '{version} (Fake CLI)'\n"),
+        );
         path
     }
 
@@ -3211,7 +3212,6 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn detection_announces_the_measured_fallback_when_the_cli_is_missing() {
-        use std::os::unix::fs::PermissionsExt;
         struct RestorePath(Option<std::ffi::OsString>);
         impl Drop for RestorePath {
             fn drop(&mut self) {
@@ -3223,8 +3223,7 @@ mod tests {
         }
         let root = tempfile::tempdir().unwrap();
         let npx = root.path().join("npx");
-        std::fs::write(&npx, "#!/bin/sh\necho 'codex-cli 0.154.0'\n").unwrap();
-        std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::test_mode::write_executable(&npx, "#!/bin/sh\necho 'codex-cli 0.154.0'\n");
         let original_path = RestorePath(std::env::var_os("PATH"));
         let mut paths = vec![root.path().to_path_buf()];
         if let Some(value) = &original_path.0 {
@@ -3257,7 +3256,6 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn missing_binary_fallback_keeps_command_version_and_refreshes_cache() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let paths = Some(std::env::join_paths([root.path()]).unwrap());
         assert!(find_binary_in_paths(
@@ -3270,8 +3268,7 @@ mod tests {
         )
         .is_none());
         let npx = root.path().join("npx with spaces");
-        std::fs::write(&npx, "#!/bin/sh\n[ \"$1\" = --yes ] && [ \"$2\" = @openai/codex ] && [ \"$3\" = --version ] || exit 1\necho 'codex-cli 0.154.0' >&2\n").unwrap();
-        std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::test_mode::write_executable(&npx, "#!/bin/sh\n[ \"$1\" = --yes ] && [ \"$2\" = @openai/codex ] && [ \"$3\" = --version ] || exit 1\necho 'codex-cli 0.154.0' >&2\n");
         let invocation = (
             npx.to_string_lossy().to_string(),
             vec!["--yes".into(), "@openai/codex".into()],
@@ -3289,7 +3286,7 @@ mod tests {
             ]
         );
 
-        std::fs::write(&npx, "#!/bin/sh\necho 'codex-cli 0.155.0'\n").unwrap();
+        crate::core::test_mode::write_executable(&npx, "#!/bin/sh\necho 'codex-cli 0.155.0'\n");
         assert_eq!(
             probe_npx_invocation(invocation.clone(), false, root.path())
                 .await
@@ -3308,12 +3305,10 @@ mod tests {
     #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
     #[tokio::test]
     async fn failed_or_empty_fallback_probe_never_reports_an_error_as_a_version() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let npx = root.path().join("npx");
         for (script, available) in [("echo 'error 9.9.9' >&2\nexit 1", false), ("exit 0", true)] {
-            std::fs::write(&npx, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core::test_mode::write_executable(&npx, format!("#!/bin/sh\n{script}\n"));
             let probe = probe_npx_invocation(
                 (npx.to_string_lossy().to_string(), vec![], false),
                 true,
@@ -3329,15 +3324,13 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn fallback_version_is_probed_and_cached_in_the_invocation_directory() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let other_project = root.path().join("other");
         std::fs::create_dir(&other_project).unwrap();
         std::fs::write(root.path().join("version"), "0.154.0").unwrap();
         std::fs::write(other_project.join("version"), "0.136.0").unwrap();
         let npx = root.path().join("npx");
-        std::fs::write(&npx, "#!/bin/sh\n/bin/cat version\n").unwrap();
-        std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::test_mode::write_executable(&npx, "#!/bin/sh\n/bin/cat version\n");
         let invocation = (npx.to_string_lossy().to_string(), vec![], false);
         assert_eq!(
             probe_npx_invocation(invocation.clone(), false, root.path())
@@ -3444,12 +3437,7 @@ mod tests {
             ("claude", "#!/bin/sh\necho stub\n")
         };
         let stub_path = tmp.join(name);
-        std::fs::write(&stub_path, body).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&stub_path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::core::test_mode::write_executable(&stub_path, body);
         let previous_path = crate::core::child_env::var("PATH").ok();
         let mut search = vec![tmp.clone()];
         search.extend(std::env::split_paths(

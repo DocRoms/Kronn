@@ -110,7 +110,7 @@ for line in sys.stdin:
         let path = dir.join("opencode");
         crate::core::test_mode::write_executable(
             &path,
-            &format!("#!/usr/bin/env python3{OPENCODE_ACP_FIXTURE}"),
+            format!("#!/usr/bin/env python3{OPENCODE_ACP_FIXTURE}"),
         );
         path
     }
@@ -2284,12 +2284,7 @@ mod tests {
     /// built from a path the test controls, never the machine's CLI (KT-1189).
     fn agent_stub(dir: &std::path::Path, name: &str, body: &str) -> String {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::core::test_mode::write_executable(&path, format!("#!/bin/sh\n{body}\n"));
         path.to_string_lossy().into_owned()
     }
 

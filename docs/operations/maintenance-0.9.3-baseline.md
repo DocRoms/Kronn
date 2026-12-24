@@ -18,7 +18,7 @@ disabling the authoritative ESLint rules. Details and the remaining inventory
 live in the dedicated React debt entry, whose last recorded count (2026-08-11)
 is 72 warnings; the CI warning budget has since been ratcheted to 60.
 [src: file: docs/tech-debt/TD-20260509-react19-effect-rules.md:21-37#Current]
-[src: file: .github/workflows/ci-test.yml:753-754#max-warnings]
+[src: file: .github/workflows/ci-test.yml:758-759#max-warnings]
 
 ## Dependency and security outcome
 
@@ -67,7 +67,7 @@ the parents' own ranges reach every patched release.
 `pnpm audit --audit-level=moderate` now passes and is mandatory in both the
 regular CI and aggregate dependency-review workflow. The review deliberately
 runs all three audits before failing, so one graph cannot hide findings in
-another. [src: file: .github/workflows/ci-test.yml:1088-1090#audit-level]
+another. [src: file: .github/workflows/ci-test.yml:1093-1095#audit-level]
 [src: file: .github/workflows/dependency-review.yml:35-113#continue-on-error]
 
 After the final direct-dependency refresh, `pnpm audit` reports no known
@@ -95,7 +95,7 @@ side-by-side arrangement keeps `@typescript/typescript6` aliased as the
 `typescript` package and exposes its `tsc6` binary through
 `typecheck:legacy`. Both compiler paths are explicit CI gates.
 [src: file: frontend/package.json:11-13#tsc6] [src: file: frontend/package.json:58#native] [src: file: frontend/package.json:66#typescript]
-[src: file: .github/workflows/ci-test.yml:729-736#typecheck] [src: url:
+[src: file: .github/workflows/ci-test.yml:734-741#typecheck] [src: url:
 https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/]
 
 The earlier preview pilot produced zero diagnostics with both compilers on the
@@ -120,7 +120,7 @@ silently collapsed.
 Oxlint runs first as a fast feedback gate, followed by authoritative ESLint in
 CI. The generated configuration mirrors implemented rules and documents the
 fallback implicitly through the retained ESLint pass.
-[src: file: .github/workflows/ci-test.yml:745-749#oxlint]
+[src: file: .github/workflows/ci-test.yml:750-754#oxlint]
 [src: file: frontend/.oxlintrc.json:18-136#rules]
 
 Same-machine measurements:

@@ -2,7 +2,7 @@
 //! production adapters pass to a fake CLI.
 #![cfg(unix)] // writes #!/bin/sh stand-in agents made executable with chmod mode bits through std::os::unix
 
-use std::{ffi::OsString, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{ffi::OsString, path::Path, time::Duration};
 
 use kronn::agents::runner::{start_agent_with_config, AgentStartConfig};
 use kronn::models::AgentType;
@@ -59,12 +59,7 @@ impl Fixture {
         );
         // The project server's command is on PATH: one that is not is left out.
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("safe-server"), "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(
-            bin.join("safe-server"),
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        kronn::core::test_mode::write_executable(&bin.join("safe-server"), "#!/bin/sh\n");
         let mut registry = serde_json::from_value(serde_json::json!({"mcpServers":{
             "project-safe": {"command": "safe-server", "args": ["serve"]}
         }}))
@@ -79,7 +74,9 @@ impl Fixture {
         .unwrap();
         for binary in ["claude", "codex"] {
             let file = bin.join(binary);
-            std::fs::write(&file, r#"#!/bin/sh
+            kronn::core::test_mode::write_executable_with_mode(
+                &file,
+                r#"#!/bin/sh
 if [ "$1" = auth ]; then
   printf '%s\n' '{"loggedIn":true}'
   exit 0
@@ -93,8 +90,9 @@ case "$0" in
   *claude) printf '%s\n' '{"type":"result","subtype":"success","result":"fixture"}' ;;
   *codex) printf '%s\n' '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}' '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}' ;;
 esac
-"#).unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+"#,
+                0o700,
+            );
         }
         Self {
             dir,

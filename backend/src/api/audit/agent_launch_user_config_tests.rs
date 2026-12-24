@@ -89,20 +89,17 @@ struct ScriptedClaudeOnPath {
 
 impl ScriptedClaudeOnPath {
     fn install() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let bin = tempfile::tempdir().unwrap();
         let log = bin.path().join("argv.log");
         let script = bin.path().join("claude");
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{}",
                 log.display(),
                 crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let saved: Vec<_> = ["PATH", "KRONN_ACP_ADAPTER_CLAUDE", "KRONN_TEMPLATES_DIR"]
             .into_iter()
             .map(|name| (name, crate::core::child_env::var_os(name)))

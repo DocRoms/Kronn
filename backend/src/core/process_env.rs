@@ -1088,15 +1088,12 @@ pub mod probe {
     /// A fake `name` in `dir` that writes its environment to the returned file.
     #[cfg(unix)]
     pub fn env_dumping_program(dir: &Path, name: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let out = dir.join(format!("{name}.env"));
         let script = dir.join(name);
-        std::fs::write(
+        crate::core::test_mode::write_executable(
             &script,
             format!("#!/bin/sh\n/usr/bin/env > '{}'\n", out.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         // The first exec of a fresh file can take seconds on a loaded machine
         // (macOS scans it); pay it here, outside the deadline under test.
         let warmed = std::process::Command::new(&script).status().unwrap();
@@ -1109,7 +1106,6 @@ pub mod probe {
     /// in `dir`: a forge CLI that answers as a test says.
     #[cfg(unix)]
     pub fn path_with_git(dir: &Path, programs: &[(&str, &str)]) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let git = std::env::split_paths(&super::var_os("PATH").unwrap_or_default())
             .map(|folder| folder.join("git"))
             .find(|path| path.is_file())
@@ -1117,8 +1113,7 @@ pub mod probe {
         std::os::unix::fs::symlink(git, dir.join("git")).unwrap();
         for (name, script) in programs {
             let program = dir.join(name);
-            std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core::test_mode::write_executable(&program, format!("#!/bin/sh\n{script}\n"));
         }
         dir.display().to_string()
     }

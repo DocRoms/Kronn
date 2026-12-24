@@ -565,10 +565,11 @@ for line in sys.stdin:
 
     impl OnPath {
         fn install(bin: &Path, out: &Path) -> Self {
-            use std::os::unix::fs::PermissionsExt;
             let script = bin.join("opencode");
-            std::fs::write(&script, format!("#!/usr/bin/env python3{FIXTURE}")).unwrap();
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core::test_mode::write_executable(
+                &script,
+                format!("#!/usr/bin/env python3{FIXTURE}"),
+            );
             let saved: Vec<_> = ["PATH", "OPENCODE_FIXTURE_OUT", "OPENCODE_CONFIG_CONTENT"]
                 .into_iter()
                 .map(|name| (name, crate::core::child_env::var_os(name)))

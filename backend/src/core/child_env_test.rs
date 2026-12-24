@@ -491,12 +491,10 @@ fn agent_families_are_recognised_from_a_launch() {
 #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
 #[tokio::test]
 async fn a_direct_launch_spawns_with_the_built_environment_only() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     for program in ["claude", "codex"] {
         let path = dir.path().join(program);
-        std::fs::write(&path, "#!/bin/sh\n/usr/bin/env\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::core::test_mode::write_executable(&path, "#!/bin/sh\n/usr/bin/env\n");
         let (env_key, key) = if program == "claude" {
             ("ANTHROPIC_API_KEY", Some("vault-key"))
         } else {
@@ -575,11 +573,9 @@ async fn a_direct_launch_spawns_with_the_built_environment_only() {
 #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
 #[tokio::test]
 async fn an_adapter_launch_env_cannot_reinject_forbidden_names() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("codex");
-    std::fs::write(&path, "#!/bin/sh\n/usr/bin/env\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::core::test_mode::write_executable(&path, "#!/bin/sh\n/usr/bin/env\n");
     let adapter_env = vec![
         ("KRONN_AUTH_TOKEN".to_string(), "admin".to_string()),
         ("ANTHROPIC_API_KEY".to_string(), "sk-ant".to_string()),

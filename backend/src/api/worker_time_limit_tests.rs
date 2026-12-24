@@ -149,13 +149,11 @@ fn a_dirty_worktree_is_checkpointed_as_a_signed_wip_commit() {
 /// owner's, in the main checkout's common git directory).
 #[cfg(unix)]
 fn refusing_main_checkout_with_worktree() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
     // Its hook runs in the lane's sandbox: not under a temp directory.
     let main = init_repo(crate::core::task_worker_sandbox::test_support::outside_dir());
     let hook = main.path().join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::core::test_mode::write_executable(&hook, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n");
     let parent = tempfile::Builder::new()
         .prefix("kronn-kt1745-wt-")
         .tempdir()

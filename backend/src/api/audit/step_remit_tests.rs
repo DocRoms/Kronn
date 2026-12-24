@@ -971,17 +971,14 @@ fn many_flagged_files_keep_their_index_and_are_never_rewritten_from_head() {
 #[cfg(unix)] // runs a `#!/bin/sh` fixture as a program
 #[test]
 fn a_repository_reconfigured_by_the_agent_runs_nothing_and_hides_nothing() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = repo();
     let remit = StepRemit::capture_blocking(dir.path(), &root(".ai")).unwrap();
     let marker = dir.path().join("filter-ran");
     let script = dir.path().join(".git/clean.sh");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &script,
         format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     git(
         dir.path(),
         &["config", "filter.k.clean", script.to_str().unwrap()],
@@ -1027,17 +1024,14 @@ fn a_replace_ref_never_hides_an_edit() {
 #[cfg(unix)] // runs `#!/bin/sh` fixtures as programs
 #[test]
 fn hooks_and_hidden_filters_the_agent_declares_never_run() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = repo();
     let remit = StepRemit::capture_blocking(dir.path(), &root(".ai")).unwrap();
     let marker = dir.path().join("program-ran");
     let script = dir.path().join(".git/prog.sh");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &script,
         format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let prog = script.to_str().unwrap();
     git(dir.path(), &["config", "hook.k.command", prog]);
     git(

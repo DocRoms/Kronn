@@ -159,7 +159,6 @@ fn the_spawn_check_reads_npx_as_the_spawn_does() {
         || {
             use kronn::agents::runner::{spawn_refusal, ConfinedLaunch};
             use kronn::core::vault_guard::{launch_confinement_for, set_test_wrap, CodexMode};
-            use std::os::unix::fs::PermissionsExt;
             // Outside every temp root: only the npm cache makes it writable.
             let parent = Path::new(env!("CARGO_TARGET_TMPDIR"));
             std::fs::create_dir_all(parent).unwrap();
@@ -178,9 +177,7 @@ fn the_spawn_check_reads_npx_as_the_spawn_does() {
                 .status()
                 .unwrap();
             assert!(status.success());
-            std::fs::write(bin.join("npx"), "#!/bin/sh\nexit 1\n").unwrap();
-            let mode = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(bin.join("npx"), mode).unwrap();
+            kronn::core::test_mode::write_executable(&bin.join("npx"), "#!/bin/sh\nexit 1\n");
             // Alone in its process: PATH, HOME and the wrap are process-wide.
             let path = [bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")];
             kronn::core::child_env::set_var("PATH", std::env::join_paths(path).unwrap());

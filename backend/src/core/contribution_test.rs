@@ -364,10 +364,8 @@ fn an_unreadable_repository_is_named() {
 
 #[cfg(unix)] // sets POSIX mode bits
 fn executable(dir: &std::path::Path, name: &str, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
     let file = dir.join(name);
-    std::fs::write(&file, "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    crate::core::test_mode::write_executable_with_mode(&file, "#!/bin/sh\n", mode);
 }
 
 #[test]

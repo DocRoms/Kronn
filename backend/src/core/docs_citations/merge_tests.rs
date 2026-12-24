@@ -1409,7 +1409,6 @@ fn a_citation_beyond_the_shrunk_file_with_two_candidates_is_settled_by_the_diff(
 #[cfg(unix)] // runs a `#!/bin/sh` hook fixture
 #[test]
 fn restoring_staged_docs_fires_no_hook_of_the_worktree() {
-    use std::os::unix::fs::PermissionsExt;
     let repo = scratch_repo();
     fs::write(repo.path().join("README.md"), "one\n").unwrap();
     commit_all(repo.path(), "init");
@@ -1424,8 +1423,10 @@ fn restoring_staged_docs_fires_no_hook_of_the_worktree() {
     let marker = markers.path().join("POST_CHECKOUT");
     let hook = worktree.join(".husky/post-checkout");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::core::test_mode::write_executable(
+        &hook,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    );
     git(&worktree, &["config", "core.hooksPath", ".husky"]);
     fs::write(worktree.join("README.md"), "changed\n").unwrap();
     git(&worktree, &["add", "README.md"]);

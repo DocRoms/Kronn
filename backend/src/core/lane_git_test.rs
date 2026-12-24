@@ -58,10 +58,8 @@ fn a_pinned_path_never_carries_the_windows_verbatim_prefix() {
 
 #[cfg(unix)]
 fn script(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::core::test_mode::write_executable(path, format!("#!/bin/sh\n{body}\n"));
 }
 
 #[cfg(not(unix))]

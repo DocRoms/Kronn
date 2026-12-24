@@ -44,7 +44,6 @@ fn npx_fallback_preserves_output_records_provenance_and_reuses_probe() {
         module_path!(),
         "npx_fallback_preserves_output_records_provenance_and_reuses_probe",
         || async {
-            use std::os::unix::fs::PermissionsExt;
             struct RestoreEnv(Vec<(&'static str, Option<std::ffi::OsString>)>);
             impl Drop for RestoreEnv {
                 fn drop(&mut self) {
@@ -60,10 +59,12 @@ fn npx_fallback_preserves_output_records_provenance_and_reuses_probe() {
             let bin = root.path().join("bin with spaces");
             std::fs::create_dir(&bin).unwrap();
             let codex = bin.join("codex");
-            std::fs::write(&codex, "#!/kronn-kt665-missing-interpreter\n").unwrap();
-            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core::test_mode::write_executable(
+                &codex,
+                "#!/kronn-kt665-missing-interpreter\n",
+            );
             let npx = bin.join("npx");
-            std::fs::write(
+            crate::core::test_mode::write_executable(
                 &npx,
                 r#"#!/bin/sh
 [ "$1" = --yes ] && [ "$2" = @openai/codex ] || exit 1
@@ -74,9 +75,7 @@ else
     echo '{"data":{"ok":true},"status":"OK"}'
 fi
 "#,
-            )
-            .unwrap();
-            std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+            );
             let saved = RestoreEnv(
                 ["PATH", "KRONN_ACP_ADAPTER_CODEX"]
                     .into_iter()
@@ -146,15 +145,12 @@ fn a_cli_without_a_project_starts_in_the_directory_of_its_run() {
         module_path!(),
         "a_cli_without_a_project_starts_in_the_directory_of_its_run",
         || async {
-            use std::os::unix::fs::PermissionsExt;
             let bin = tempfile::tempdir().unwrap();
             let codex = bin.path().join("codex");
-            std::fs::write(
+            crate::core::test_mode::write_executable(
                 &codex,
                 "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'codex-cli 0.154.0'; exit; }\npwd -P > launched-in\n",
-            )
-            .unwrap();
-            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+            );
             let mut paths = vec![bin.path().to_path_buf()];
             if let Some(value) = std::env::var_os("PATH") {
                 paths.extend(std::env::split_paths(&value));
@@ -12653,16 +12649,12 @@ async fn auto_memory_switch_seen_by(
     room_agent: Option<&RoomAgentBridgeContext>,
     workflow_step: Option<&WorkflowStepBridgeContext>,
 ) -> String {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(program);
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &path,
         "#!/bin/sh\nprintf '%s' \"${CLAUDE_CODE_DISABLE_AUTO_MEMORY-unset}\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let child = try_spawn(
         path.to_str().unwrap(),
@@ -12693,16 +12685,12 @@ async fn auto_memory_switch_seen_by(
 #[serial_test::serial] // the hand-over writes under KRONN_DATA_DIR
 #[tokio::test]
 async fn a_large_settings_document_reaches_the_process_as_a_file_and_keeps_its_sandbox() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings-probe");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &path,
         "#!/bin/sh\nprintf '%s|%s|%s' \"$4\" \"${CLAUDE_CODE_BUBBLEWRAP-unset}\" \"$5\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let deny: Vec<String> = (0..4000)
         .map(|n| format!("Read(//projects/project-{n}/**/*.pem)"))
         .collect();
@@ -12764,16 +12752,12 @@ async fn github_env_seen_by_child(
     github_env: &[(String, String)],
     adapter_env: &[(String, String)],
 ) -> String {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("gh-env-probe");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
             &path,
             "#!/bin/sh\nprintf '%s|%s|%s' \"${GH_TOKEN-unset}\" \"${GITHUB_TOKEN-unset}\" \"${COPILOT_GITHUB_TOKEN-unset}\"\n",
-        )
-        .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
     let io = if adapter_env.is_empty() {
         SpawnIo::Direct(None)
     } else {
@@ -12833,17 +12817,13 @@ async fn only_a_connected_project_hands_its_agent_a_github_token() {
 /// when it runs in `work_dir` as a task worker.
 #[cfg(unix)]
 async fn lane_env_seen_by(program: &str, work_dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
-
     let bin = tempfile::tempdir().unwrap();
     let path = bin.path().join(program);
-    std::fs::write(
+    crate::core::test_mode::write_executable(
             &path,
             "#!/bin/sh\nprintf '%s|%s|%s|%s' \"${KRONN_DATA_DIR-unset}\" \
              \"${CARGO_TARGET_DIR-unset}\" \"${CARGO_NET_OFFLINE-unset}\" \"${CARGO_HOME-unset}\"\n",
-        )
-        .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
     let worker = worker_context();
     let child = try_spawn(
         path.to_str().unwrap(),
@@ -12926,18 +12906,14 @@ async fn budget_env_seen_by(
     io: SpawnIo<'_>,
     operator: &[(&str, &str)],
 ) -> Vec<String> {
-    use std::os::unix::fs::PermissionsExt;
-
     let bin = tempfile::tempdir().unwrap();
     let path = bin.path().join(program);
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &path,
         "#!/bin/sh\nprintf '%s|%s|%s|%s|%s' \"${CARGO_BUILD_JOBS-unset}\" \
              \"${RUST_TEST_THREADS-unset}\" \"${NEXTEST_TEST_THREADS-unset}\" \
              \"${VITEST_MAX_WORKERS-unset}\" \"${MAKEFLAGS-unset}\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let worker = worker_context();
     // The backend's environment is the test's own, not the host's: the
     // operator's values are exactly `operator`.
@@ -13643,12 +13619,10 @@ fn an_oversized_claude_worker_argument_is_a_refusal_never_retried() {
         module_path!(),
         "an_oversized_claude_worker_argument_is_a_refusal_never_retried",
         || {
-            use std::os::unix::fs::PermissionsExt;
             let (work, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             // Alone in its process: the host's own `npx` is never resolved, nor run.
             let npx = bin.path().join("npx");
-            std::fs::write(&npx, "#!/bin/sh\nexit 1\n").unwrap();
-            std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core::test_mode::write_executable(&npx, "#!/bin/sh\nexit 1\n");
             let path = [bin.path(), Path::new("/usr/bin"), Path::new("/bin")];
             std::env::set_var("PATH", std::env::join_paths(path).unwrap());
             let args = vec![
@@ -15975,19 +15949,14 @@ async fn both_claude_launch_routes_carry_the_same_policy() {
         .success());
     let argv_file = base.join("argv");
     let script = bin.join("claude");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &script,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{}",
             argv_file.display(),
             crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     crate::core::child_env::set_var(
         "PATH",
         std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
@@ -16186,19 +16155,14 @@ async fn below_full_access_a_claude_launch_receives_its_skills_inline() {
         .success());
     let argv_file = base.join("argv");
     let script = bin.join("claude");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &script,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{}",
             argv_file.display(),
             crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     crate::core::child_env::set_var(
         "PATH",
         std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
@@ -16423,19 +16387,14 @@ async fn only_the_launch_own_claude_md_is_inlined() {
         .success());
     let argv_file = base.join("argv");
     let script = bin.join("claude");
-    std::fs::write(
+    crate::core::test_mode::write_executable(
         &script,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{}",
             argv_file.display(),
             crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     crate::core::child_env::set_var(
         "PATH",
         std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
@@ -21149,7 +21108,6 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
             use crate::core::vault_guard::{
                 launch_confinement_for, set_test_wrap, CodexMode, LaunchSandbox,
             };
-            use std::os::unix::fs::PermissionsExt;
             let root = tempfile::tempdir().unwrap();
             let (bin, work) = (root.path().join("bin"), root.path().join("work"));
             for dir in [&bin, &work] {
@@ -21167,9 +21125,7 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
             );
             let codex = format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", ran.display());
             for (name, body) in [("codex", codex), ("npx", npx)] {
-                std::fs::write(bin.join(name), body).unwrap();
-                let mode = std::fs::Permissions::from_mode(0o755);
-                std::fs::set_permissions(bin.join(name), mode).unwrap();
+                crate::core::test_mode::write_executable(&bin.join(name), body);
             }
             // Alone in its process: PATH and the route are process-wide.
             let path = std::env::var_os("PATH").unwrap_or_default();
@@ -21227,7 +21183,6 @@ fn a_missing_binary_stays_retryable_and_is_tried_through_npx() {
         module_path!(),
         "a_missing_binary_stays_retryable_and_is_tried_through_npx",
         || async {
-            use std::os::unix::fs::PermissionsExt;
             let root = tempfile::tempdir().unwrap();
             let bin = root.path().join("bin");
             std::fs::create_dir_all(&bin).unwrap();
@@ -21236,9 +21191,7 @@ fn a_missing_binary_stays_retryable_and_is_tried_through_npx() {
                 "#!/bin/sh\necho \"$*\" >> '{}'\necho 0.1\n",
                 calls.display()
             );
-            std::fs::write(bin.join("npx"), npx).unwrap();
-            std::fs::set_permissions(bin.join("npx"), std::fs::Permissions::from_mode(0o755))
-                .unwrap();
+            crate::core::test_mode::write_executable(&bin.join("npx"), npx);
             // Alone in its process: no `codex` anywhere on PATH.
             let path =
                 std::env::join_paths([bin.as_path(), Path::new("/bin"), Path::new("/usr/bin")]);

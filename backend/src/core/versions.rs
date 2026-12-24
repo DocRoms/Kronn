@@ -529,7 +529,6 @@ mod tests {
     #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
     #[tokio::test]
     async fn installed_probe_only_requests_version_and_bounds_process_and_output() {
-        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let program = temp.path().join("fake-cli");
         // Cases that must end on their own bound get an hour, so a None within
@@ -546,8 +545,11 @@ mod tests {
             ("exec /usr/bin/yes x", NEVER, None),
             ("exec /bin/sleep 600", Duration::from_millis(250), None),
         ] {
-            std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            crate::core::test_mode::write_executable_with_mode(
+                &program,
+                format!("#!/bin/sh\n{body}\n"),
+                0o700,
+            );
             let result = tokio::time::timeout(
                 Duration::from_secs(60),
                 probe_installed_version(&program, timeout),

@@ -1606,7 +1606,6 @@ mod fake_registry {
     use crate::core::task_worker_env::ProcessProbeRunner;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
@@ -1714,8 +1713,7 @@ exit 0
         std::fs::create_dir_all(cargo_home.join("registry")).unwrap();
         for tool in ["cargo", "pnpm"] {
             let path = bin.join(tool);
-            std::fs::write(&path, script(port)).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::core::test_mode::write_executable(&path, script(port));
         }
         std::fs::write(
             home.join(".npmrc"),

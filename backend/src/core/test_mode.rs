@@ -68,10 +68,21 @@ pub fn can_observe_child() -> bool {
 /// starts nothing: the way a test writes a program it then runs. A descriptor
 /// this process opened for writing is copied into the child of any concurrent
 /// spawn until that child execs, and executing the file meanwhile fails with
-/// ETXTBSY (KT-2360).
+/// ETXTBSY (KT-2360). On non-Unix hosts a script fixture is a regular file.
+#[cfg(any(test, feature = "test-support"))]
+pub fn write_executable(path: &std::path::Path, content: impl AsRef<[u8]>) {
+    write_executable_with_mode(path, content, 0o755);
+}
+
+#[cfg(all(not(unix), any(test, feature = "test-support")))]
+pub fn write_executable_with_mode(path: &std::path::Path, content: impl AsRef<[u8]>, _mode: u32) {
+    std::fs::write(path, content).expect("write the fixture");
+}
+
+/// Keep a fixture's requested permissions, including owner-only scripts.
 #[cfg(all(unix, any(test, feature = "test-support")))]
 #[allow(clippy::disallowed_methods)] // starts the writer process
-pub fn write_executable(path: &std::path::Path, content: &str) {
+pub fn write_executable_with_mode(path: &std::path::Path, content: impl AsRef<[u8]>, mode: u32) {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     let mut writer = std::process::Command::new("/bin/sh")
@@ -80,15 +91,15 @@ pub fn write_executable(path: &std::path::Path, content: &str) {
         .stdin(std::process::Stdio::piped())
         .spawn()
         .expect("start the fixture writer");
-    writer
+    let sent = writer
         .stdin
         .take()
         .expect("the writer's stdin")
-        .write_all(content.as_bytes())
-        .expect("write the fixture");
+        .write_all(content.as_ref());
     let written = writer.wait().expect("the fixture writer ends");
+    sent.expect("write the fixture");
     assert!(written.success(), "the fixture writer failed: {written}");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod fixture");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod fixture");
 }
 
 /// True in a unit-test binary of any backend crate; false in the server and
@@ -234,6 +245,25 @@ pub fn set_fixture_mtime(path: impl AsRef<std::path::Path>, when: std::time::Sys
 mod tests {
     use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn a_script_fixture_preserves_bytes_and_replaces_the_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a tool's script");
+        let bytes = vec![0x80; 128 * 1024];
+        super::write_executable(&file, &bytes);
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        super::write_executable(&file, "short");
+        assert_eq!(fs::read(&file).unwrap(), b"short");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = || fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(), 0o755);
+            super::write_executable_with_mode(&file, "private", 0o700);
+            assert_eq!(mode(), 0o700);
+        }
+    }
 
     #[test]
     fn fixture_times_apply_to_both_files_and_directories() {

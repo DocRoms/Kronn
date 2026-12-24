@@ -366,6 +366,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Developers can run a short selection of prebuilt tests before
   Clippy with scripts/check-prebuilt.sh. Both checks run even if the tests
   fail (KT-2640).
+- Tests write executable scripts through a child process on Unix so
+  that a concurrent launch cannot keep the script open for writing
+  on Linux (KT-2381).
 
 ## [0.15.4] - 2026-12-20
 
