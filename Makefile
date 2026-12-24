@@ -569,7 +569,7 @@ help:
 	@echo "  make test-shell     Run shell tests (bats)"
 	@echo "  make bump V=x.y.z  Bump version everywhere"
 	@echo "  make check-version  Verify release version consistency"
-	@echo "  make check-diff     Whitespace/conflict markers in the branch diff"
+	@echo "  make check-diff     Check whitespace and conflicts, flag ts-rs exports to regenerate"
 	@echo "  make docs-reanchor [BASE=<rev>]  Re-anchor moved doc citations (idempotent), then check them all"
 	@echo "  make desktop        Build desktop app (current platform)"
 	@echo "  make desktop-dev    Run desktop app (dev mode)"

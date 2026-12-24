@@ -44,7 +44,7 @@ Run from the repository root unless a working directory is shown.
 | Layer | Command | Required result |
 |---|---|---|
 | Version surfaces | `make check-version` | Every manifest, README, site and the first changelog release agree |
-| Diff hygiene | `make check-diff` (`scripts/check-diff.sh`: `git diff --check` from the merge base with `origin/main`, plus staged and unstaged changes; CI job `diff-hygiene`) | No whitespace errors or conflict markers |
+| Diff hygiene | `make check-diff` runs `git diff --check` from the merge base with `origin/main` and checks staged and unstaged changes (CI job `diff-hygiene`). It also flags edits to exported ts-rs types, including their docs. | No whitespace errors or conflict markers. For an export warning, run `make typegen` and inspect the generated diff. Only `make typegen-check` verifies freshness. |
 | Rust formatting | `cd backend && cargo fmt --all -- --check` | Clean |
 | Rust lint | `cd backend && cargo clippy --workspace --all-targets -- -D warnings` | Zero warnings (third-party code-generation parser notices are not clippy diagnostics) |
 | Backend tests | `make test-backend` (`cd backend && cargo nextest run --workspace`: library, binary and integration tests, one process per test, with CI's runner and `backend/.config/nextest.toml`, then `cargo test --workspace --doc`) | Entire Rust suite passes |
