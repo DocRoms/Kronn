@@ -32,6 +32,7 @@ pub(crate) enum PollVerdict {
         baseline: WatchBaseline,
         /// Identity of the reached state, from the signal the detection compared.
         state_key: String,
+        fallback_keys: Vec<String>,
         trigger_context: serde_json::Value,
     },
     Failed {
@@ -231,8 +232,20 @@ pub(crate) fn evaluate(
             object.insert("trigger.extract".into(), text.into());
         }
     }
+    // Record the weaker signals that could identify this same response
+    // after a validator disappears. Only the signal actually compared is
+    // looked up: two distinct ETags still mean two distinct changes.
+    let mut fallback_keys = Vec::new();
+    if signal == Signal::Etag && baseline.last_modified.is_some() && stored.last_modified.is_some()
+    {
+        fallback_keys.push(state_key(Signal::LastModified, &baseline));
+    }
+    if signal != Signal::Fingerprint {
+        fallback_keys.push(state_key(Signal::Fingerprint, &baseline));
+    }
     PollVerdict::Changed {
         state_key: state_key(signal, &baseline),
+        fallback_keys,
         baseline,
         trigger_context: context,
     }
@@ -326,10 +339,11 @@ impl WorkflowEngine {
                 PollVerdict::Changed {
                     baseline,
                     state_key,
+                    fallback_keys,
                     trigger_context,
                 } => {
                     let complete = self
-                        .spawn_watch_runs(wf, trigger_context, seq, state_key)
+                        .spawn_watch_runs(wf, trigger_context, seq, state_key, fallback_keys)
                         .await?;
                     // Until every served project has its run, the baseline stays:
                     // the next poll detects the same change for the rest.
@@ -357,6 +371,7 @@ impl WorkflowEngine {
         trigger_context: serde_json::Value,
         baseline_seq: i64,
         state_key: String,
+        fallback_keys: Vec<String>,
     ) -> anyhow::Result<bool> {
         let scoped = wf.clone();
         let projects = self
@@ -368,6 +383,7 @@ impl WorkflowEngine {
             let occurrence = WatchOccurrence {
                 baseline_seq,
                 state_key: state_key.clone(),
+                fallback_keys: fallback_keys.clone(),
                 project_key: project_id.clone().unwrap_or_default(),
             };
             let (wf_id, check) = (wf.id.clone(), occurrence.clone());
@@ -1364,6 +1380,65 @@ mod tests {
         )
         .await;
         assert_eq!(counts.0, vec![0, 1, 2, 2], "A runs 2, then 3, once each");
+    }
+
+    #[tokio::test]
+    async fn a_deferred_validator_change_survives_losing_its_etag() {
+        for (fallback_body, fallback_date, expected) in [
+            ("v2", Some(TUE), 1),
+            ("v2", None, 1),
+            ("v3", Some(WED), 2),
+            ("v3", None, 2),
+        ] {
+            let server = MockServer::start().await;
+            let engine = engine(&server.uri()).await;
+            let (wf, busy) = two_projects_b_busy(&engine, WatchDetection::Validators).await;
+            for (index, (body, etag, date)) in [
+                ("v1", Some("e1"), Some(MON)),
+                ("v2", Some("e2"), Some(TUE)),
+                (fallback_body, None, fallback_date),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut reply = ResponseTemplate::new(200).set_body_string(body);
+                if let Some(tag) = etag {
+                    reply = reply.insert_header("ETag", format!(r#""{tag}""#));
+                }
+                if let Some(modified) = date {
+                    reply = reply.insert_header("Last-Modified", modified);
+                }
+                let mock = brokered(None)
+                    .respond_with(reply)
+                    .with_priority(index as u8 + 1);
+                let mock = if index < 2 {
+                    mock.up_to_n_times(1)
+                } else {
+                    mock
+                };
+                mock.mount(&server).await;
+            }
+            engine.fire_trigger(&wf).await.unwrap();
+            engine.fire_trigger(&wf).await.unwrap();
+            settle(&engine, "proj-a").await;
+            assert_eq!(per_project(&runs(&engine).await, "proj-a"), 1);
+            engine.fire_trigger(&wf).await.unwrap();
+            assert_eq!(
+                per_project(&runs(&engine).await, "proj-a"),
+                expected,
+                "{fallback_date:?}"
+            );
+            settle(&engine, "proj-a").await;
+            release(&engine, busy).await;
+            engine.fire_trigger(&wf).await.unwrap();
+            let final_runs = runs(&engine).await;
+            assert_eq!(per_project(&final_runs, "proj-a"), expected);
+            assert_eq!(
+                per_project(&final_runs, "proj-b"),
+                2,
+                "busy run and one change"
+            );
+        }
     }
 
     #[tokio::test]

@@ -412,6 +412,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Room participants and CLI senders can see when a reply is pending
   without an active wait, with instructions for resuming the same session.
   A recent reader can keep working without a warning (KT-2591).
+- When an ETag disappears during a deferred Watch change, projects that
+  already processed it skip the duplicate while the remaining project catches up (KT-1142).
 
 ### Internal
 

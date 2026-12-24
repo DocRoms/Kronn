@@ -29,6 +29,8 @@ pub struct WatchBaseline {
 pub struct WatchOccurrence {
     pub baseline_seq: i64,
     pub state_key: String,
+    /// Equivalent keys when the server drops a stronger validator.
+    pub fallback_keys: Vec<String>,
     /// The served project's id, empty for a projectless run.
     pub project_key: String,
 }
@@ -120,19 +122,26 @@ pub fn mark_admitted(
     occurrence: &WatchOccurrence,
     run_id: &str,
 ) -> Result<()> {
-    conn.execute(
+    // The primary key is checked in this same transaction before inserting
+    // the run. Multiple different ETags can legitimately share a weaker
+    // validator. Keep its first admission until the baseline advances.
+    let admitted_at = Utc::now().to_rfc3339();
+    let mut insert = conn.prepare(
         "INSERT INTO workflow_watch_occurrences
              (workflow_id, baseline_seq, state_key, project_key, run_id, admitted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(workflow_id, baseline_seq, state_key, project_key) DO NOTHING",
+    )?;
+    for key in std::iter::once(&occurrence.state_key).chain(&occurrence.fallback_keys) {
+        insert.execute(params![
             workflow_id,
             occurrence.baseline_seq,
-            occurrence.state_key,
+            key,
             occurrence.project_key,
             run_id,
-            Utc::now().to_rfc3339()
-        ],
-    )?;
+            admitted_at
+        ])?;
+    }
     Ok(())
 }
 
