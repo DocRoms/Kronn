@@ -85,6 +85,11 @@ Failure modes; all but a wait that runs out end in a (cold) dispatch:
   its worktree. The first-build bound starts once the lane holds its slot. See
   `docs/operations/worktree-build-artifacts.md`, "A lane's wait and a seed build
   have bounds of their own";
+- a task's status cannot be changed by hand while its execution is `Pending` or
+  `Provisioning`: the refusal names the execution. If the task is not ready when
+  the worker is to start (it left `todo`, or a blocker appeared), the execution
+  is parked `Blocked` with the code `task_not_ready` and keeps its warmed lane:
+  put the task right, then `task_exec_resume`;
 - a backend restart during the warm-up is the ordinary boot recovery
   (`ResumeProvisioning`): the saga skips what is persisted and warms again; the
   dispatch is made only by the checkpoint compare-and-swap, so it happens once;

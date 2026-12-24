@@ -5537,10 +5537,14 @@ async fn finish_native_provisioning(
         }
         CheckpointOutcome::TaskNotStarted(reason) => {
             let msg = checkpoint_refusal_reason(&reason);
-            mark_blocked(
+            mark_blocked_as(
                 db,
                 &prepared.execution.id,
-                format!("final checkpoint refused: {msg}"),
+                format!(
+                    "final checkpoint refused: {msg}. Its worktree and warmed lane are kept: \
+                     fix that, then `task_exec_resume`"
+                ),
+                Some(BlockedReasonCode::TaskNotReady),
             )
             .await;
             Err(ProvisionError::CheckpointRefused(msg))
@@ -12225,7 +12229,7 @@ async fn open_cli_worker_control_offer(
                 (
                     format!(
                         "worker session already committed to execution {} (attempt {}) — \
-                         re-offer or choose a native worker",
+                         cancel this execution, then launch the task with another worker",
                         blocking.task_execution_id, blocking.attempt_no
                     ),
                     BlockedReasonCode::WorkerSessionCommittedElsewhere,
@@ -15886,16 +15890,24 @@ async fn park_lane_wait_exceeded(db: &Database, exec_id: &str, reason: String) {
 }
 
 async fn mark_blocked(db: &Database, exec_id: &str, reason: String) {
+    mark_blocked_as(db, exec_id, reason, None).await
+}
+
+async fn mark_blocked_as(
+    db: &Database,
+    exec_id: &str,
+    reason: String,
+    code: Option<BlockedReasonCode>,
+) {
     let exec_id = exec_id.to_string();
     let _ = db
         .with_conn(move |conn| {
-            // A native checkpoint-refused block carries no structured code in V1.
             crate::db::orchestration::block_execution(
                 conn,
                 &exec_id,
                 &backend_actor(),
                 &reason,
-                None,
+                code,
             )
         })
         .await;
@@ -21880,7 +21892,10 @@ pub async fn resume_claimed_execution(
     // KT-2260 — a lane whose wait for a build slot ran out was parked before
     // anything ran: its provisioning runs again, warm-up first, in its worktree.
     if snapshot.execution.status == TaskExecutionStatus::Blocked
-        && snapshot.execution.blocked_reason_code == Some(BlockedReasonCode::LaneWaitExceeded)
+        && matches!(
+            snapshot.execution.blocked_reason_code,
+            Some(BlockedReasonCode::LaneWaitExceeded | BlockedReasonCode::TaskNotReady)
+        )
     {
         let target = match worker_target_from_execution(&snapshot.execution) {
             Ok(target) => target,
@@ -21892,16 +21907,14 @@ pub async fn resume_claimed_execution(
             }
         };
         let task_id = snapshot.execution.task_id.clone();
-        let task_reference = match state
+        let task = match state
             .db
             .with_conn(move |conn| {
-                crate::db::planning::get_task(conn, &task_id)?
-                    .map(|task| task.summary.reference)
-                    .context("planning task vanished")
+                crate::db::planning::get_task(conn, &task_id)?.context("planning task vanished")
             })
             .await
         {
-            Ok(reference) => reference,
+            Ok(task) => task,
             Err(error) => {
                 return Json(ApiResponse::err_coded(
                     ApiErrorCode::Internal,
@@ -21909,10 +21922,16 @@ pub async fn resume_claimed_execution(
                 ))
             }
         };
+        // KT-2230 — the lane is not warmed again for a refusal already known.
+        if snapshot.execution.blocked_reason_code == Some(BlockedReasonCode::TaskNotReady) {
+            if let Some(refusal) = task_not_ready(&task) {
+                return Json(ApiResponse::err_coded(ApiErrorCode::Conflict, refusal));
+            }
+        }
         let resumed = resume_provisioning_execution(
             &state.db,
             ProvisionInput {
-                task_reference,
+                task_reference: task.summary.reference,
                 parent_discussion_id: snapshot.execution.parent_discussion_id.clone(),
                 worker: target,
                 base_rev: snapshot.execution.base_sha.clone(),
@@ -22341,6 +22360,29 @@ async fn resume_escalated_execution(
             error.to_string(),
         )),
     }
+}
+
+/// Why a worker cannot start on this task now, and what to do first.
+fn task_not_ready(task: &crate::models::PlanningTaskDetail) -> Option<String> {
+    let reference = &task.summary.reference;
+    if task.summary.status != PlanningTaskStatus::Todo {
+        return Some(format!(
+            "{reference} is {}, not todo: set it back to todo (`task_update`), then resume",
+            task.summary.status.as_str()
+        ));
+    }
+    let blockers: Vec<&str> = task
+        .blockers
+        .iter()
+        .filter(|blocker| !blocker.satisfies_dependents())
+        .map(|blocker| blocker.reference.as_str())
+        .collect();
+    (!blockers.is_empty()).then(|| {
+        format!(
+            "{reference} still waits for {}: finish or unlink it, then resume",
+            blockers.join(", ")
+        )
+    })
 }
 
 /// The refusal of `/resume` on an `Interrupted` worker that ended twice in a row
@@ -25549,7 +25591,21 @@ pub fn compact_next_action(
                 "the lane's wait for a build slot ran out before anything started: resume it once a slot is free",
             )
         }
-        Blocked | Interrupted => (
+        Blocked
+            if execution.blocked_reason_code
+                == Some(crate::models::BlockedReasonCode::TaskNotReady) =>
+        {
+            (
+                Some("task_exec_resume"),
+                "the task was not ready when its worker was to start (see last_error): set it back to todo or clear its blocker, then resume; the warmed lane is kept",
+            )
+        }
+        // A reassignment refuses these holds too.
+        Blocked => (
+            Some("task_exec_cancel"),
+            "nothing resumes or reassigns this hold (see last_error and view full): cancel it, then launch the task again once its cause is fixed",
+        ),
+        Interrupted => (
             None,
             "decide: read last_error and view full, then reassign or cancel",
         ),

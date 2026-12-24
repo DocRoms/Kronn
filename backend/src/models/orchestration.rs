@@ -478,6 +478,9 @@ pub enum BlockedReasonCode {
     /// KT-2260 — the lane's wait for the integration seed or a build slot ran out:
     /// nothing was built or dispatched. A resume warms the lane again.
     LaneWaitExceeded,
+    /// KT-2230 — the task had left `todo`, or a blocker had appeared, when its
+    /// worker was to start. The lane is kept: a resume dispatches it.
+    TaskNotReady,
 }
 
 impl BlockedReasonCode {
@@ -489,6 +492,7 @@ impl BlockedReasonCode {
             Self::IntegrationRefused => "integration_refused",
             Self::IntegrationTargetDrifted => "integration_target_drifted",
             Self::LaneWaitExceeded => "lane_wait_exceeded",
+            Self::TaskNotReady => "task_not_ready",
         }
     }
 }
@@ -503,6 +507,7 @@ impl std::str::FromStr for BlockedReasonCode {
             "integration_refused" => Ok(Self::IntegrationRefused),
             "integration_target_drifted" => Ok(Self::IntegrationTargetDrifted),
             "lane_wait_exceeded" => Ok(Self::LaneWaitExceeded),
+            "task_not_ready" => Ok(Self::TaskNotReady),
             _ => anyhow::bail!("Unknown blocked reason code: {value}"),
         }
     }

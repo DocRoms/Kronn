@@ -2042,6 +2042,25 @@ pub fn update_task(
             );
         }
     }
+    // KT-2230 — its worker starts only on a `todo` task: said now, not after the
+    // lane was warmed for an hour.
+    if request
+        .status
+        .is_some_and(|status| status != PlanningTaskStatus::Todo && !archives)
+        && request.status != Some(existing.summary.status)
+    {
+        if let Some((execution_id, execution_status)) =
+            live_execution_of_task(&transaction, task_id)?
+                .filter(|(_, status)| matches!(status.as_str(), "Pending" | "Provisioning"))
+        {
+            bail!(
+                "{} keeps its status while its execution {execution_id} is being prepared \
+                 ({execution_status}): the execution moves it when its worker starts. Cancel \
+                 the execution to change it now",
+                existing.summary.reference
+            );
+        }
+    }
     let mut kept_board_tags = Vec::new();
     if let Some(tags) = tags.as_mut() {
         // A closed task is no board's card any more.

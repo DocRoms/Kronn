@@ -48319,3 +48319,117 @@ async fn a_worker_failing_after_its_delivery_still_awaits_review() {
     );
 }
 
+/// KT-2230 — a task keeps its status while its lane warms. One that left `todo`
+/// all the same parks the execution on a call that works once it is back.
+#[tokio::test]
+async fn a_task_moved_during_its_warm_up_parks_a_resumable_execution() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let runner = HeldFirstBuild::succeeding();
+    let _release = ReleaseOnDrop(runner.clone());
+    let launched = launch_with_cargo_crate(&db, repo.path(), runner.clone(), "kt2230").await;
+    wait_until("the first build starts", || runner.started() == 1).await;
+
+    let (task, exec) = (launched.task_id.clone(), launched.id.clone());
+    db.with_conn(move |conn| {
+        let request: crate::models::UpdatePlanningTaskRequest =
+            serde_json::from_value(serde_json::json!({
+                "status": "in_progress",
+                "actor": { "kind": "agent", "id": "principal" },
+            }))?;
+        let refused = crate::db::planning::update_task(conn, &task, &request)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains(&exec), "names the execution: {refused}");
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let set_status = |status: &'static str| {
+        let (db, task) = (db.clone(), launched.task_id.clone());
+        async move {
+            db.with_conn(move |conn| {
+                Ok(conn.execute(
+                    "UPDATE planning_tasks SET status = ?2 WHERE id = ?1",
+                    [task.as_str(), status],
+                )?)
+            })
+            .await
+            .unwrap();
+        }
+    };
+    set_status("in_progress").await;
+    runner.release();
+    wait_for_status(&db, &launched.id, TaskExecutionStatus::Blocked).await;
+    let parked = exec_of(&db, &launched.id).await;
+    assert_eq!(
+        parked.blocked_reason_code,
+        Some(BlockedReasonCode::TaskNotReady)
+    );
+    let id = launched.id.clone();
+    let detail = db
+        .with_conn(move |conn| execution_detail(conn, &id))
+        .await
+        .unwrap();
+    let next = compact_execution_status(&detail, None).next_action.unwrap();
+    assert_eq!(next.tool, Some("task_exec_resume"), "{}", next.reason);
+    // Neither a resume nor a reassignment takes these holds.
+    for code in [
+        None,
+        Some(BlockedReasonCode::WorkerSessionCommittedElsewhere),
+    ] {
+        let mut held = detail.clone();
+        held.lineage.execution.blocked_reason_code = code;
+        let next = compact_execution_status(&held, None).next_action.unwrap();
+        assert_eq!(next.tool, Some("task_exec_cancel"), "{}", next.reason);
+    }
+
+    // Not back yet: said at once, nothing warmed.
+    let builds = runner.started();
+    let resume = || resume_execution(State(recovery_test_state(&db)), Path(launched.id.clone()));
+    let Json(refused) = resume().await;
+    assert!(!refused.success);
+    assert!(refused.error.unwrap_or_default().contains("back to todo"));
+    assert_eq!(runner.started(), builds);
+
+    // Back to todo behind a blocker: same answer, still nothing warmed.
+    set_status("todo").await;
+    let task = launched.task_id.clone();
+    let blocker = db
+        .with_conn(move |conn| {
+            let held = crate::db::planning::get_task(conn, &task)?.context("the task")?;
+            let blocker = create_todo_task(conn, &held.summary.project_ids[0], "First")
+                .summary
+                .id;
+            crate::db::planning::add_blocker(
+                conn,
+                &task,
+                &serde_json::from_value(serde_json::json!({ "blocker_task_id": blocker }))?,
+            )?;
+            Ok(blocker)
+        })
+        .await
+        .unwrap();
+    let Json(refused) = resume().await;
+    assert!(!refused.success);
+    assert!(refused
+        .error
+        .unwrap_or_default()
+        .contains("still waits for"));
+    assert_eq!(runner.started(), builds);
+
+    db.with_conn(move |conn| {
+        Ok(conn.execute(
+            "UPDATE planning_tasks SET status = 'done' WHERE id = ?1",
+            [blocker],
+        )?)
+    })
+    .await
+    .unwrap();
+    let Json(resumed) = resume().await;
+    assert!(resumed.success, "resume failed: {:?}", resumed.error);
+    wait_for_status(&db, &launched.id, TaskExecutionStatus::Working).await;
+    let after = exec_of(&db, &launched.id).await;
+    assert_eq!(after.workspace_id, parked.workspace_id, "the same lane");
+}
