@@ -221,8 +221,8 @@ Runtime parity is capability-based:
 - Vibe runs without MCP to avoid its stdio hang. It therefore emits a durable
   `kronn-plan-action` proposal for human validation instead of pretending that
   a direct task write succeeded.
-  `[src: file: backend/src/api/agent_tools.rs:2324-2578#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2618-2675#task_create]` `[src: file: backend/src/api/agent_tools.rs:4586-4593#actor]`
-  `[src: file: backend/src/api/agent_tools.rs:5680-5707#unwrap_api_compact_task]`
+  `[src: file: backend/src/api/agent_tools.rs:2334-2588#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2628-2685#task_create]` `[src: file: backend/src/api/agent_tools.rs:4600-4607#actor]`
+  `[src: file: backend/src/api/agent_tools.rs:5694-5721#unwrap_api_compact_task]`
   `[src: file: backend/src/api/disc_prompts.rs:278-284#agent_has_native_planning]`
 
 The first release is local-only. Actor/audit metadata must still distinguish

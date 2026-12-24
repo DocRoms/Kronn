@@ -91,7 +91,7 @@ first turn; history-tool discovery remains deferred until the third user
 message. This instruction contract does not imply a live provider validation
 or change session-resume and pricing limitations.
 [src: file: backend/src/api/disc_prompts.rs:1152-1182#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
-[src: file: backend/src/acp.rs:1824#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1851#native_session_mcp_servers]
 
 The database test for OpenCode covers identity persistence and idempotent
 replay below the launch checks. A native ACP session can coordinate tasks in a
@@ -130,7 +130,7 @@ the same job.
   reads Claude, Codex and Gemini logs. Missing cost therefore remains unknown,
   never free. This is an implementation limit, not a protocol prohibition.
   [ACP v1 UsageUpdate, checked 2026-09-08](https://agentclientprotocol.com/protocol/v1/schema#usageupdate)
-  [src: file: backend/src/acp.rs:1671#usage_from_prompt_result]
+  [src: file: backend/src/acp.rs:1698#usage_from_prompt_result]
   [src: file: backend/src/acp/claude_adapter.rs:585-606#Cost]
 - **Statistics distinguish missing cost from a recorded zero.** Token-usage
   aggregates retain recorded amounts, fresh pricing estimates and unpriced

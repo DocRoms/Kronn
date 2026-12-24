@@ -149,8 +149,8 @@ session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
 [src: file: backend/src/agents/runner.rs:7097-7151#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2161-2170#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2171-2202#select_model]
+[src: file: backend/src/acp.rs:2188-2197#offers_model_catalogue]
+[src: file: backend/src/acp.rs:2198-2229#select_model]
 
 ## Launch safety and UI
 

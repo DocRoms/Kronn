@@ -80,9 +80,9 @@ fallback. Unstructured upstream failures remain ambiguous rather than being
 guessed from a 404 or free text.
 [Pinned OpenCode error contract](https://github.com/anomalyco/opencode/blob/v1.18.27/packages/opencode/src/acp/error.ts)
 [src: file: backend/src/acp.rs:278-283#PendingRequest]
-[src: file: backend/src/acp.rs:1401-1409#missing_session_id]
-[src: file: backend/src/acp.rs:1494-1498#JSON_RPC_INVALID_PARAMS]
-[src: file: backend/src/acp.rs:1467-1503#classify_response_error]
+[src: file: backend/src/acp.rs:1413-1421#missing_session_id]
+[src: file: backend/src/acp.rs:1521-1525#JSON_RPC_INVALID_PARAMS]
+[src: file: backend/src/acp.rs:1494-1530#classify_response_error]
 
 Each agent reply records which path its turn took in
 `messages.session_continuity`: `resumed`, `new` or `fallback_full_history`

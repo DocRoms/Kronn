@@ -6072,31 +6072,14 @@ pub async fn workflow_export_file(
     use axum::response::IntoResponse;
     let excluded = query.excluded();
 
-    let wf_id = id.clone();
-    let wf = match state
-        .db
-        .with_conn(move |conn| {
-            let mut wf = crate::db::workflows::get_workflow(conn, &wf_id)?;
-            if let Some(wf) = wf.as_mut() {
-                canonicalize_exported_page_refs(conn, std::slice::from_mut(wf))?;
-            }
-            Ok(wf)
-        })
-        .await
-    {
-        Ok(Some(wf)) => wf,
-        Ok(None) => return Err((StatusCode::NOT_FOUND, "Workflow not found").into_response()),
-        Err(e) => return Err(failed(format!("DB error: {e}"))),
-    };
-
     // #10 — bundle the transitive SubWorkflow children + every QP referenced
     // by a BatchQuickPrompt step across the whole graph, in ONE DB round-trip.
     // KT-2206 — then each saved object a carried text cites by id (but the
     // excluded ones), with what it uses; one that cannot be read is left out
     // with the reason.
-    let root = wf.clone();
     let follow_cited = query.follows_cited();
     let (
+        mut exported,
         referenced_workflows,
         referenced_quick_prompts,
         referenced_quick_apis,
@@ -6106,10 +6089,20 @@ pub async fn workflow_export_file(
         texts,
         rows,
         known,
+        connection_plugins,
     ) = match state
         .db
-        .with_conn(move |conn| {
+        // Masking every linked workflow takes seconds: on a connection of its
+        // own, runs and discussions do not wait for it (KT-2669).
+        .with_dedicated_read_conn(move |conn| {
             use crate::core::export_graph::{walk, Key, Loaded, Walk};
+            // One snapshot: a save landing meanwhile cannot mix two states.
+            let snapshot = conn.unchecked_transaction()?;
+            let conn: &rusqlite::Connection = &snapshot;
+            let Some(mut root) = crate::db::workflows::get_workflow(conn, &id)? else {
+                return Ok(None);
+            };
+            canonicalize_exported_page_refs(conn, std::slice::from_mut(&mut root))?;
             let known = crate::core::export_report::KnownIds::load(conn)?;
             let all = crate::db::workflows::list_workflows(conn)?;
             let by_id: std::collections::HashMap<String, Workflow> =
@@ -6305,19 +6298,26 @@ pub async fn workflow_export_file(
             qas.sort_by(|a, b| a.id.cmp(&b.id));
             qes.sort_by(|a, b| a.id.cmp(&b.id));
             pages.sort_by(|a, b| a.id.cmp(&b.id));
-            Ok((
-                bundled, qps, qas, qes, pages, skills, texts, graph.rows, known,
-            ))
+            // KT-2203 — the plugin of each config the steps name travels too.
+            let configs = crate::core::connection_import::plugin_config_ids(
+                std::iter::once(&root).chain(&bundled),
+                &qas,
+            );
+            let plugins = crate::core::connection_import::plugins_of(conn, configs)?;
+            Ok(Some((
+                root, bundled, qps, qas, qes, pages, skills, texts, graph.rows, known, plugins,
+            )))
         })
         .await
     {
-        Ok(t) => t,
+        Ok(Some(t)) => t,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, "Workflow not found").into_response()),
         Err(e) => return Err(failed(format!("DB error: {e}"))),
     };
 
     // A literal credential must not travel with a file meant to be shared.
     let mut redacted_fields = Vec::new();
-    let mut exported = wf.clone();
+    let name = exported.name.clone();
     let (
         mut referenced_workflows,
         mut referenced_quick_prompts,
@@ -6348,19 +6348,6 @@ pub async fn workflow_export_file(
     })();
     masked.map_err(failed)?;
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
-    // KT-2203 — the plugin of each config the steps name travels with them.
-    let config_ids = crate::core::connection_import::plugin_config_ids(
-        std::iter::once(&exported).chain(&referenced_workflows),
-        &referenced_quick_apis,
-    );
-    let connection_plugins = match state
-        .db
-        .with_conn(move |conn| crate::core::connection_import::plugins_of(conn, config_ids))
-        .await
-    {
-        Ok(plugins) => plugins,
-        Err(e) => return Err(failed(format!("DB error: {e}"))),
-    };
     let (referenced_directives, referenced_profiles) = crate::core::binding_bundle::bundle_for(
         &std::iter::once(&exported)
             .chain(&referenced_workflows)
@@ -6418,7 +6405,7 @@ pub async fn workflow_export_file(
         cited: report.cited,
     };
 
-    ExportFile::of(&wf.name, "kronn-workflow.json", &envelope, originals)
+    ExportFile::of(&name, "kronn-workflow.json", &envelope, originals)
 }
 
 /// Validate one workflow from an import bundle exactly like a fresh create

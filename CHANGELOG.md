@@ -163,6 +163,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Exporting a workflow or an Artifact with many linked objects no longer holds up
+  runs and discussions while it lasts (KT-2669).
 - Agents: when OpenCode, Vibe, Copilot or another ACP agent stops on its own, the
   error shown is the one it wrote, no longer « Broken pipe » (KT-2197).
 - Workflows: the file tools of a step run by an HTTP agent (LiteLLM, OpenRouter,

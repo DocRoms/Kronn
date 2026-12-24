@@ -212,7 +212,7 @@ orchestrator, which already runs this agent's tools in-process, makes the step a
 member of the room itself when it activates it. The membership is the KT-793
 one: the same `workflow_step_room_sessions` row, ended with the step and
 revoked at backend boot, and the room shows the step working (KT-883).
-`[src: file: backend/src/workflows/step_room.rs:574-607#join_http_step]`
+`[src: file: backend/src/workflows/step_room.rs:582-615#join_http_step]`
 `[src: file: backend/src/api/workflows.rs:775-782]`
 
 Only then does the step's native catalogue carry three room tools, bound to that
@@ -227,7 +227,7 @@ without a `room_id` is offered exactly the workflow catalogue it had before,
 because every tool declaration costs a small model context. The model-facing
 behaviour is the same as for a joined CLI; see
 [kronn-internal.md](mcp-servers/kronn-internal.md) for the full contract.
-`[src: file: backend/src/api/agent_tools.rs:1809-1811#catalogue]`
+`[src: file: backend/src/api/agent_tools.rs:1819-1821#catalogue]`
 `[src: file: backend/src/api/agent_room_tools.rs:19-65#declarations]`
 
 ## Known limitations
@@ -334,7 +334,7 @@ without a project. This exception grants no directory listing or writing rights;
 `.kronn/context-files` remains read-only inside a project too. Symlink
 attachments are refused. Unrelated files outside the workspace keep the existing
 refusal. Images are never returned as lossy text by `read_file`.
-[src: file: backend/src/api/agent_tools.rs:3911-3943#read_attached_file]
+[src: file: backend/src/api/agent_tools.rs:3925-3957#read_attached_file]
 [src: file: backend/src/api/agent_workspace_tools.rs:1968-2012#read_attachment_payload]
 
 CLI agents retain the existing attachment prompt: an image's path and an

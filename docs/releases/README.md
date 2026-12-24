@@ -28,7 +28,7 @@ can move without renaming issues. Update the release files at release time.
 
 Teams can already share both kinds of export.
 [src: file: frontend/src/pages/PagesPage.tsx:371]
-[src: file: frontend/src/lib/api.ts:3296]
+[src: file: frontend/src/lib/api.ts:3297]
 Two review scenarios for the [Artifacts epic](https://github.com/DocRoms/Kronn/issues/1060)
 illustrate the improvements.
 

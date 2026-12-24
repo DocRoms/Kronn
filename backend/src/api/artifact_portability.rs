@@ -503,7 +503,7 @@ pub async fn masked_bundle(
     let follow_cited = query.follows_cited();
     state
         .db
-        .with_read_conn(move |conn| {
+        .with_dedicated_read_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
             export_bundle_masked(&tx, &id, &excluded, follow_cited, ARTIFACT_LIMITS)
         })
@@ -529,6 +529,61 @@ mod tests {
             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
         }))
         .unwrap()
+    }
+
+    /// KT-2669 — an export only reads, for seconds when much is linked: it neither
+    /// waits for the shared connections nor keeps them.
+    #[tokio::test]
+    async fn an_export_goes_through_while_the_shared_connections_are_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.db");
+        let mut state = state();
+        state.db = std::sync::Arc::new(crate::db::Database::open_path(&path).unwrap());
+        let source = state.db.with_conn(connection_bundle_source).await.unwrap();
+        let bundle: serde_json::Value = serde_json::from_str(&source).unwrap();
+        let workflow_id = bundle["referenced_workflows"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut releases = Vec::new();
+        for writer in [true, false] {
+            let (held, holds) = tokio::sync::oneshot::channel::<()>();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let db = state.db.clone();
+            tokio::spawn(async move {
+                let hold = move |_: &Connection| {
+                    let _ = held.send(());
+                    let _ = released.recv_timeout(std::time::Duration::from_secs(60));
+                    Ok(())
+                };
+                if writer {
+                    db.with_conn(hold).await
+                } else {
+                    db.with_read_conn(hold).await
+                }
+            });
+            holds.await.unwrap();
+            releases.push(release);
+        }
+        let limit = std::time::Duration::from_secs(20);
+        let query = ExportQuery::default();
+        let limits = crate::api::workflows::EXPORT_LIMITS;
+        let workflow = crate::api::workflows::workflow_export_file(
+            &state,
+            workflow_id,
+            false,
+            None,
+            &query,
+            limits,
+        );
+        assert!(tokio::time::timeout(limit, workflow)
+            .await
+            .expect("the workflow export waits for nobody")
+            .is_ok());
+        tokio::time::timeout(limit, masked_bundle(&state, "page-src".into(), &query))
+            .await
+            .expect("the Artifact export waits for nobody")
+            .unwrap();
     }
 
     fn plugin_config(id: &str, server: &str, label: &str) -> crate::models::McpConfig {
