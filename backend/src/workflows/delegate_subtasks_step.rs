@@ -183,6 +183,14 @@ struct Stop {
 }
 
 impl Stop {
+    fn launch_refused(reference: &str, error: &crate::api::orchestration::ProvisionError) -> Self {
+        let (_, detail) = crate::api::orchestration::provision_error_parts(error);
+        Self::new(
+            DelegationSignal::Blocked,
+            format!("{reference} could not launch: {detail}"),
+        )
+    }
+
     fn new(signal: DelegationSignal, reason: impl Into<String>) -> Self {
         Self {
             signal,
@@ -995,9 +1003,9 @@ async fn advance(
             )
             .await;
             if let Err(error) = launch {
-                return Ok(Progress::Stopped(Stop::new(
-                    DelegationSignal::Blocked,
-                    format!("{} could not launch: {error:?}", subtask.reference),
+                return Ok(Progress::Stopped(Stop::launch_refused(
+                    &subtask.reference,
+                    &error,
                 )));
             }
             launched = true;
@@ -1965,5 +1973,41 @@ pub fn finish(step: &WorkflowStep, start: Instant, report: DelegationReport) -> 
             output_preview: None,
         },
         condition_action,
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn a_catalogue_refusal_reaches_the_failed_delegation_with_the_board_cleanup_action() {
+        let receipt = crate::agents::runner::ClaudeSandboxCatalogueReceipt {
+            common_dir_count: 1,
+            worktree_count: 65,
+            worktree_bytes: 0,
+        };
+        let reason = receipt
+            .validate_listing(&["review (not created by Kronn)".into()])
+            .unwrap_err();
+        let error = crate::api::orchestration::ProvisionError::NotLaunchable(reason);
+        let stop = Stop::launch_refused("KT-1520", &error);
+        let mut report = DelegationReport::refused(stop.reason);
+        report.signal = stop.signal;
+        let workflow_step: WorkflowStep = serde_json::from_value(json!({
+            "name": "delegate", "step_type": {"type": "DelegateSubtasks"}
+        }))
+        .unwrap();
+        let step = finish(&workflow_step, Instant::now(), report).result;
+        assert_eq!(step.status, RunStatus::Failed);
+        for expected in [
+            "KT-1520",
+            "git_worktree_count=65",
+            "review (not created by Kronn)",
+            "git worktree list",
+            "[SIGNAL: BLOCKED]",
+        ] {
+            assert!(step.output.contains(expected), "{}", step.output);
+        }
     }
 }

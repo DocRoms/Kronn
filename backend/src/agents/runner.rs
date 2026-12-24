@@ -15404,7 +15404,9 @@ impl ClaudeSandboxCatalogueReceipt {
             return Ok(());
         }
         let removable = if blockers.is_empty() {
-            String::new()
+            " Launch retries after checking for clean finished worktrees. Run `git worktree list` \
+             to inspect the remaining checkouts and remove only those no longer needed."
+                .to_string()
         } else {
             const LISTED: usize = 20;
             let mut names: Vec<&str> = blockers.iter().map(String::as_str).take(LISTED).collect();
@@ -15412,8 +15414,10 @@ impl ClaudeSandboxCatalogueReceipt {
                 names.push("...");
             }
             format!(
-                " Worktrees Kronn could not reclaim: {}. Kronn only removes the clean worktrees \
-                 of finished tasks it manages. To free the others, close their task or review \
+                " Worktrees Kronn could not reclaim: {}. Run `git worktree list` in the project \
+                 and linked repositories to see full paths. Numbers count linked worktrees in \
+                 catalogue order, excluding each main checkout. Kronn only removes the clean \
+                 worktrees of finished tasks and archived reviews it manages. To free the others, close their task or review \
                  them and run `git worktree unlock <name>`, then `git worktree remove <name>` \
                  (commit or discard uncommitted changes first).",
                 names.join(", ")
@@ -15568,7 +15572,7 @@ pub fn claude_task_worker_catalogue_worktrees(project: &crate::models::Project) 
             continue;
         }
         let Ok(listed) = crate::core::cmd::git_cmd()
-            .args(["worktree", "list", "--porcelain"])
+            .args(["worktree", "list", "--porcelain", "-z"])
             .current_dir(&root.path)
             .output()
         else {
@@ -15576,7 +15580,7 @@ pub fn claude_task_worker_catalogue_worktrees(project: &crate::models::Project) 
         };
         worktrees.extend(
             String::from_utf8_lossy(&listed.stdout)
-                .lines()
+                .split('\0')
                 .filter_map(|line| line.strip_prefix("worktree "))
                 .skip(1)
                 .map(PathBuf::from),

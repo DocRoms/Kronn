@@ -21,7 +21,7 @@ export function TaskWorkerRoute({ workers, session, onChange, disabled }: Props)
   if (workers.loading) return <span role="status">{t('common.loading')}</span>;
   const missing = session !== null && !workers.target;
   const choose = workers.sessions.length > 0 || (missing && workers.native);
-  if (!choose && workers.target) return null;
+  if (!choose && workers.target && !workers.sweepReason) return null;
   return (
     <div className="orch-worker-route">
       {choose && (
@@ -46,7 +46,8 @@ export function TaskWorkerRoute({ workers, session, onChange, disabled }: Props)
         </label>
       )}
       {workers.needsModel && <span role="status">{t('orch.config.chooseModel')}</span>}
-      {!choose && !workers.needsModel && (
+      {workers.sweepReason && <span role="status">{workers.sweepReason}</span>}
+      {!choose && !workers.needsModel && !workers.sweepReason && (
         <span role="status">
           {workers.error || (missing ? t('orch.config.sessionGone') : workers.needsCli
             ? t('orch.config.joinCli') : reason || t('orch.config.noWorker'))}

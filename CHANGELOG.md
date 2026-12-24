@@ -373,6 +373,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Cargo builds in a worker checkout keep working after Kronn moves or prunes
   the build directory of an integration seed. Kronn repairs paths in existing
   seeds and shows the repair or rebuild in the warm-up steps (KT-2244).
+- The launch dialog can retry a Claude worker when the Git worktree limit
+  is the only obstacle. Kronn checks archived reviews for safe cleanup and
+  identifies remaining blockers. Failed workflow commands show the end of
+  their scrubbed error output in the run (KT-1520).
 
 ### Internal
 

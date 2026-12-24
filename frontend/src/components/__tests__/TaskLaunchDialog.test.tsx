@@ -130,6 +130,36 @@ describe('TaskLaunchDialog', () => {
     expect(mocks.launch).toHaveBeenCalledTimes(2);
   });
 
+  it('lets a manual launch try cleanup and keeps a refusal visible without announcing success', async () => {
+    const worker = workerRow({ kind: 'agent', agent_type: 'ClaudeCode' });
+    const detail = 'Over the worktree limit. Run git worktree list to inspect the remaining checkouts.';
+    mocks.workerCatalogue.mockResolvedValue({ workers: [{
+      ...worker, available: false, reasons: [{ code: 'claude_sandbox_catalogue_unsafe', detail }],
+    }] });
+    const refused = 'git_worktree_count=65. review (not created by Kronn). Run git worktree list.';
+    mocks.launch.mockRejectedValueOnce(new ApiRequestError(refused, 'validation', { error: refused }));
+    const props = renderDialog({ defaultAgent: 'ClaudeCode' });
+    expect(await screen.findByText(detail)).toBeVisible();
+    const launch = screen.getByRole('button', { name: 'orch.launch' });
+    expect(launch).toBeEnabled();
+    fireEvent.click(launch);
+    expect(await screen.findByRole('alert')).toHaveTextContent(refused);
+    expect(props.onLaunched).not.toHaveBeenCalled();
+    expect(mocks.launch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an unreadable catalogue blocked', async () => {
+    const worker = workerRow({ kind: 'agent', agent_type: 'ClaudeCode' });
+    const detail = 'Repository unavailable';
+    mocks.workerCatalogue.mockResolvedValue({ workers: [{
+      ...worker, available: false, reasons: [{ code: 'claude_sandbox_catalogue_unreadable', detail }],
+    }] });
+    renderDialog({ defaultAgent: 'ClaudeCode' });
+    expect(await screen.findByText(detail)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
+    expect(mocks.launch).not.toHaveBeenCalled();
+  });
+
   it('creates one campaign and launches once even after a double click', async () => {
     const props = renderDialog();
     await waitFor(() => expect(screen.getByRole('button', { name: 'orch.launch' })).toBeEnabled());

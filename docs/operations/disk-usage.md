@@ -181,8 +181,13 @@ A Claude task worker is refused (`claude_sandbox_catalogue_unsafe`) once the rep
 worktrees: the sandbox policy enumerates them. The cap is not raised. When a launch (or `task_exec_prepare`) is
 over it, Kronn first records the worktrees removed outside Kronn as gone (and prunes their Git entries), then
 removes the **clean** checkouts of finished (Done, Failed, Cancelled) executions of that project **and of
-executions of closed tasks** (KT-1676), branch kept, measures again, and refuses only if it is still over. The
-refusal then names every worktree that blocks, by directory name only, each with its reason, and the action that
+executions of closed tasks** (KT-1676), keeping their branches. It also checks archived reviews
+in the same project (KT-1520). A review checkout must be detached, clean, idle and have all commits
+reachable elsewhere. Kronn measures again and refuses only if the catalogue still exceeds a bound.
+The refusal lists up to 20 blockers, with the directory name and catalogue position for linked checkouts. To
+find the full path, run `git worktree list` in the project and linked repositories, skipping each
+main checkout. Two directories with the same name can have different owners. Each entry gives the reason it
+was kept and the action that
 frees it: `finished task, not clean` (uncommitted changes, another branch or unreadable), `task still running`,
 `attached by a CLI session, not managed by Kronn`, `not created by Kronn`. Close the task, or review the
 worktree and remove it as *Removing a checkout by hand* below says (commit or discard uncommitted changes

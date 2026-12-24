@@ -33,7 +33,7 @@ pub async fn release_review_worktree(
             let Some(disc) = crate::db::discussions::get_discussion(conn, &id)? else {
                 return Ok(None);
             };
-            if disc.workspace_mode != REVIEW_WORKSPACE_MODE {
+            if !disc.archived || disc.workspace_mode != REVIEW_WORKSPACE_MODE {
                 return Ok(None);
             }
             let (Some(workspace), Some(project_id)) = (disc.workspace_path, disc.project_id) else {
@@ -98,8 +98,20 @@ pub async fn release_review_worktree(
 /// (archived before this ran, or kept at the time because an agent was live).
 /// Returns how many were removed.
 pub async fn sweep_archived_review_worktrees(db: &crate::db::Database) -> usize {
+    sweep_archived_reviews(db, None).await
+}
+
+/// A launch may release archived reviews in its own project only. The
+/// periodic sweep visits all projects. Both recheck activity before release.
+pub(crate) async fn sweep_archived_reviews(
+    db: &crate::db::Database,
+    project_id: Option<&str>,
+) -> usize {
+    let project_id = project_id.map(str::to_owned);
     let ids = match db
-        .with_conn(crate::db::discussions::archived_review_ids_with_workspace)
+        .with_conn(move |conn| {
+            crate::db::discussions::archived_review_ids_with_workspace(conn, project_id.as_deref())
+        })
         .await
     {
         Ok(ids) => ids,
