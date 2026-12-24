@@ -169,6 +169,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Task workers: a worker process that ends badly after its delivery no longer
   shows the execution as failed, nor asks to reassign it: the status stays on
   the delivery and its review (KT-2235).
+- Task workers: a resume is refused, as the status advises, when an interrupted
+  worker ended twice in a row without delivering; the refusal names
+  `task_exec_reassign` (#1269).
 - Claude Code: when it stops a turn itself (turn limit, internal error), the
   answer it had given is kept, followed by the real reason. It is no longer
   shown as a provider error, and never read as a quota refusal (KT-2338).
