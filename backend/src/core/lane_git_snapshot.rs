@@ -13,7 +13,7 @@
 //! - a submodule repository: its `HEAD`, `index`, `packed-refs`, `shallow` and loose refs
 //!   (`refs/stash` included: its older entries live in its reflog, not copied, and are kept
 //!   whenever it is), a configuration Kronn writes (format version, object format, and
-//!   `core.filemode` / `core.symlinks` when the original turns them off; nothing else), and
+//!   fixed file-system switches, see [`KeptConfig`]), and
 //!   its objects read through `objects/info/alternates`;
 //! - either one's shared index, when its index is split (`core.splitIndex`).
 //!
@@ -875,6 +875,8 @@ struct KeptConfig {
     /// `core.symlinks` as the repository declares it: `false` where links are checked out
     /// as files.
     symlinks: Option<bool>,
+    precompose_unicode: Option<bool>,
+    long_paths: Option<bool>,
 }
 
 impl KeptConfig {
@@ -884,7 +886,12 @@ impl KeptConfig {
         let version = if self.version_one { "1" } else { "0" };
         let mut written =
             format!("[core]\n\trepositoryformatversion = {version}\n\tbare = false\n");
-        for (key, declared) in [("filemode", self.filemode), ("symlinks", self.symlinks)] {
+        for (key, declared) in [
+            ("filemode", self.filemode),
+            ("symlinks", self.symlinks),
+            ("precomposeunicode", self.precompose_unicode),
+            ("longpaths", self.long_paths),
+        ] {
             match declared {
                 Some(true) => written.push_str(&format!("\t{key} = true\n")),
                 Some(false) => written.push_str(&format!("\t{key} = false\n")),
@@ -898,20 +905,29 @@ impl KeptConfig {
     }
 }
 
-/// The spellings of false git itself writes or documents. Git reads a few more as false (an
-/// empty value, `00`): those stay on, the side that keeps a worktree. A key with no value at
-/// all is true for git and is listed with an empty value here, so `""` must never be added.
-fn is_git_false(value: &str) -> bool {
-    matches!(
-        value.to_ascii_lowercase().as_str(),
-        "false" | "no" | "off" | "0"
-    )
+/// Keep the common case to one listing. Ask Git about unusual spellings
+/// (numeric bases, suffixes and invalid values), at most once per key and
+/// only on the private copy.
+fn switch(read: &Path, key: &str, value: Option<&str>) -> Result<bool, String> {
+    let Some(value) = value else { return Ok(true) };
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "yes" | "on" | "1" => Ok(true),
+        "false" | "no" | "off" | "0" | "" => Ok(false),
+        _ => {
+            let mut command = super::nested_config_command(read);
+            command.args(["--type=bool", "--get", key]);
+            let result = bounded_output(command, "config --type=bool")?;
+            match (result.status.success(), result.stdout.trim_ascii()) {
+                (true, b"true") => Ok(true),
+                (true, b"false") => Ok(false),
+                _ => Err(format!("has an invalid boolean for {key}")),
+            }
+        }
+    }
 }
 
-/// What the copy of a submodule's configuration `read` keeps: the format version and object
-/// format it declares (`0` or `1`; `sha1` or `sha256`), and the two file-system switches when
-/// they are off. Any other format value, or any other extension, is not judged; a reftable one
-/// is named as such for `shown` (KT-2101).
+/// Keep only the declared format and literal file-system switches. Other
+/// extensions need their own handling before the copy can be judged.
 fn repository_format(read: &Path, git_dir: &Path, shown: &Path) -> Result<KeptConfig, String> {
     let refuse = |why: String| {
         format!(
@@ -919,39 +935,29 @@ fn repository_format(read: &Path, git_dir: &Path, shown: &Path) -> Result<KeptCo
             git_dir.display()
         )
     };
-    // lane-git-allow: lists Kronn's copy of one configuration file, no repository.
-    let mut command = crate::core::cmd::git_cmd();
-    command
-        .arg("--git-dir=/dev/null")
-        .args(["config", "--file"])
-        .arg(read)
-        .args(["--no-includes", "--null", "--list"])
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .current_dir(read.parent().unwrap_or_else(|| Path::new("/")));
-    let output = bounded_output(command, "config --list").map_err(refuse)?;
-    if !output.status.success() {
-        return Err(refuse(format!(
-            "cannot be parsed by git ({})",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    let mut kept = KeptConfig::default();
-    for entry in output
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|e| !e.is_empty())
-    {
-        let entry = String::from_utf8_lossy(entry);
-        let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
-        match key {
+    let entries = super::nested_config_entries(read).map_err(refuse)?;
+    let declared = |key: &str| {
+        entries
+            .iter()
+            .rev()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| switch(read, key, value.as_deref()))
+            .transpose()
+            .map_err(refuse)
+    };
+    let mut kept = KeptConfig {
+        filemode: declared("core.filemode")?,
+        symlinks: declared("core.symlinks")?,
+        precompose_unicode: declared("core.precomposeunicode")?,
+        long_paths: declared("core.longpaths")?,
+        ..KeptConfig::default()
+    };
+    for (key, value) in entries {
+        let value = value.as_deref().unwrap_or_default();
+        match key.as_str() {
             "core.repositoryformatversion" if matches!(value, "0" | "1") => {
                 kept.version_one = value == "1";
             }
-            // The last value wins, as git reads them.
-            "core.filemode" => kept.filemode = Some(!is_git_false(value)),
-            "core.symlinks" => kept.symlinks = Some(!is_git_false(value)),
             "core.repositoryformatversion" => {
                 return Err(refuse(format!("declares format version {value:?}")))
             }
@@ -992,7 +998,7 @@ mod tests {
         repository_format(&read, dir.path(), dir.path()).unwrap()
     }
 
-    /// The copy keeps the two file-system switches as the repository declares them, and
+    /// The copy keeps the file-system switches as the repository declares them, and
     /// nothing a worker could have added beside them.
     #[test]
     fn the_copy_of_a_submodule_configuration_keeps_only_the_file_system_switches() {
@@ -1018,6 +1024,14 @@ mod tests {
             ("[CORE]\n\tfileMode = False\n", "\tfilemode = false\n"),
             ("[core]\n\tsymlinks = off\n", "\tsymlinks = false\n"),
             ("[core]\n\tfilemode\n", "\tfilemode = true\n"),
+            ("[core]\n\tfilemode =\n", "\tfilemode = false\n"),
+            ("[core]\n\tfilemode = 00\n", "\tfilemode = false\n"),
+            ("[core]\n\tsymlinks = -2\n", "\tsymlinks = true\n"),
+            ("[core]\n\tlongpaths = yes\n", "\tlongpaths = true\n"),
+            (
+                "[core]\n\tprecomposeunicode = off\n",
+                "\tprecomposeunicode = false\n",
+            ),
             ("[core]\n\tbare = false\n", ""),
         ] {
             assert_eq!(
@@ -1026,5 +1040,28 @@ mod tests {
                 "{config}"
             );
         }
+    }
+
+    #[test]
+    fn a_sha256_submodule_keeps_its_switches_in_core() {
+        let kept = kept_of(
+            "[core]\nrepositoryformatversion = 1\n[extensions]\nobjectFormat = sha256\n\
+             [core]\nsymlinks = false\nfilemode = no\nlongpaths = on\nprecomposeunicode\n",
+        );
+        assert_eq!(
+            kept.written(),
+            "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tfilemode = false\n\
+             \tsymlinks = false\n\tprecomposeunicode = true\n\tlongpaths = true\n\
+             [extensions]\n\tobjectFormat = sha256\n"
+        );
+    }
+
+    #[test]
+    fn an_invalid_switch_refuses_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = dir.path().join("config.read");
+        std::fs::write(&read, "[core]\nfilemode = sometimes\n").unwrap();
+        let reason = repository_format(&read, dir.path(), dir.path()).unwrap_err();
+        assert!(reason.contains("core.filemode"), "{reason}");
     }
 }

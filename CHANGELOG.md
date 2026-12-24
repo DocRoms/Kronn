@@ -366,6 +366,10 @@ Release notes for 0.9.3 and earlier are available in the
 - A project folder with a decomposed Unicode name can create, list and
   release worktrees when Git composes the folder name. Distinct directories
   with equivalent Unicode spellings stay separate (KT-2249).
+- Worktree checks read submodule switches like Git, including an empty
+  value, a bare key and numeric zero. They preserve long-path and Unicode
+  settings and explain which local rules are left out when a checkout
+  has unsaved files (KT-2120).
 
 ### Internal
 

@@ -3035,6 +3035,34 @@ mod tests {
         assert!(!proj.join("docs/moved.md").exists());
     }
 
+    /// Also exercises the Windows walker, which has no Unix mount probe.
+    #[test]
+    fn a_guarded_walk_obeys_skips_and_depth_on_every_platform() {
+        let base = tempfile::tempdir().unwrap();
+        let tree = base.path().join("tree");
+        let skipped = tree.join("skip");
+        std::fs::create_dir_all(&skipped).unwrap();
+        std::fs::write(skipped.join("hidden"), "skip").unwrap();
+        std::fs::write(tree.join("visible"), "keep").unwrap();
+        let mut bounds = WalkBounds::within(100, std::time::Duration::from_secs(30));
+        bounds.max_depth = 1;
+        let mut seen = Vec::new();
+        let end = guarded_walk(base.path(), &tree, bounds, &mut |entry| {
+            seen.push(entry.path.to_path_buf());
+            if entry.path == skipped {
+                Visit::Skip
+            } else {
+                Visit::Enter
+            }
+        });
+        assert_eq!(end.unwrap(), WalkEnd::Done);
+        assert!(seen.contains(&tree.join("visible")));
+        assert!(seen.contains(&skipped));
+        assert!(!seen.contains(&skipped.join("hidden")));
+        let limited = guarded_walk(base.path(), &tree, bounds, &mut |_| Visit::Enter);
+        assert_eq!(limited.unwrap(), WalkEnd::OverDepth);
+    }
+
     /// A walk does not enter a folder on another file system (one the mount probe names:
     /// nothing is mounted in a test), and says it skipped one.
     #[cfg(unix)] // the mount probe is unix-only: the walk compares st_dev read through libc

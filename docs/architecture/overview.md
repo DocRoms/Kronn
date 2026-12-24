@@ -532,11 +532,14 @@ pass (a frequent schedule adds no fire during the repeated hour).
   first (KT-2084): each is judged again right before, from Kronn's private
   copy of its git state (no git runs in the worktree or its submodules), then
   its checkout is removed through no link, with the one registration naming
-  it exactly. The copy of a submodule carries a configuration Kronn writes:
-  of the submodule's own, only `core.filemode` and `core.symlinks` as it
-  declares them, so a submodule on a file system without executable bits or
+  it exactly. Kronn writes only the repository format and literal values for
+  `core.filemode`, `core.symlinks`, `core.precomposeunicode` and `core.longpaths`
+  into the submodule copy. A submodule on a file system without executable bits or
   links (Windows) is judged as git reads it there, and a mode-only change
-  git does not show in that repository is not counted as work. A filter the
+  git does not show in that repository is not counted as work. The copy leaves
+  out local case folding, line-ending conversion, filters and `info/exclude`
+  because those settings can hide work or execute programs. A refusal names
+  the omitted settings when the submodule has uncommitted files. A filter the
   owner's global git configuration defines (git-lfs, say) still runs during the
   judgement when the worktree's `.gitattributes` assigns it: it is the owner's
   program, which a sandboxed agent cannot define (KT-2100). Whenever that judgement finds something (work written after the
