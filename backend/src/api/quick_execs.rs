@@ -9,6 +9,7 @@ use axum::{
 use chrono::Utc;
 use uuid::Uuid;
 
+use super::quick_save::{validate_name, Refusal};
 use crate::db::trust::TrustOrigin;
 use crate::models::*;
 use crate::workflows::template::{extract_step_envelope, TemplateContext};
@@ -129,7 +130,11 @@ pub async fn create(
         if let Err(error) =
             confine_to_agent_project(caller.project.as_deref(), &mut request.project_id)
         {
-            return Json(ApiResponse::<QuickExec>::err(error)).into_response();
+            return Json(ApiResponse::<QuickExec>::err_coded(
+                ApiErrorCode::QuickExecProject,
+                error,
+            ))
+            .into_response();
         }
     }
     // KT-1496: the human approval flag is the human's. A caller that is not an
@@ -635,7 +640,7 @@ async fn create_from(
         request.unmodelled_args_approved = None;
     }
     if let Err(error) = validate_request(&request) {
-        return Json(ApiResponse::err(error));
+        return Json(error.response());
     }
     let agent_written = agent_mark(by_agent);
     drop_stale_approval(&mut request, agent_written);
@@ -661,7 +666,7 @@ async fn create_from(
         .await;
     }
     if let Some(error) = inline_code_error(&request, agent_written) {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(ApiErrorCode::QuickExecUnsafe, error));
     }
     let now = Utc::now();
     let item = QuickExec {
@@ -692,7 +697,7 @@ async fn create_from(
             let notice = awaiting_approval_notice(&item);
             Json(ApiResponse::ok(item).with_notice(notice))
         }
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::QuickSaveFailed, error)),
     }
 }
 
@@ -743,7 +748,11 @@ pub async fn update(
                     &existing,
                     &mut request.project_id,
                 ) {
-                    return Json(ApiResponse::<QuickExec>::err(error)).into_response();
+                    return Json(ApiResponse::<QuickExec>::err_coded(
+                        ApiErrorCode::QuickExecProject,
+                        error,
+                    ))
+                    .into_response();
                 }
             }
             let saved = update_from_read(
@@ -759,14 +768,14 @@ pub async fn update(
                 Err(refused) => return *refused,
             }
         }
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(error.response()),
     };
     announce_from_agent(&state, bridge.as_ref(), marker.as_ref(), &response.0).await;
     response.into_response()
 }
 
 /// The stored row an update starts from.
-async fn read_quick_exec(state: &AppState, id: &str) -> Result<QuickExec, String> {
+async fn read_quick_exec(state: &AppState, id: &str) -> Result<QuickExec, Refusal> {
     let lookup_id = id.to_owned();
     match state
         .db
@@ -774,8 +783,14 @@ async fn read_quick_exec(state: &AppState, id: &str) -> Result<QuickExec, String
         .await
     {
         Ok(Some(item)) => Ok(item),
-        Ok(None) => Err("Quick Exec not found".into()),
-        Err(error) => Err(format!("DB error: {error}")),
+        Ok(None) => Err(Refusal::new(
+            ApiErrorCode::QuickMissing,
+            "Quick Exec not found",
+        )),
+        Err(error) => Err(Refusal::new(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -861,11 +876,14 @@ pub async fn update_as_by(
 ) -> Json<ApiResponse<QuickExec>> {
     let existing = match read_quick_exec(&state, &id).await {
         Ok(existing) => existing,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(error.response()),
     };
     match update_from_read(state, existing, request, editor, origin, None).await {
         Ok(response) => response,
-        Err(_) => Json(ApiResponse::err("strong confirmation required")),
+        Err(_) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecApproval,
+            "strong confirmation required",
+        )),
     }
 }
 
@@ -889,7 +907,7 @@ pub async fn update_from_read(
 ) -> Result<Json<ApiResponse<QuickExec>>, Box<axum::response::Response>> {
     let by_agent = editor.is_some();
     if let Err(error) = validate_request(&request) {
-        return Ok(Json(ApiResponse::err(error)));
+        return Ok(Json(error.response()));
     }
     let same_run = same_execution(&existing, &request);
     let level_marked = existing.approved_by_trust == Some(true);
@@ -927,7 +945,10 @@ pub async fn update_from_read(
                 && (agent_line || level_marked)
                 && request.unmodelled_args_approved == Some(true) =>
             {
-                return Ok(Json(ApiResponse::err(READ_UNKNOWN)));
+                return Ok(Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickExecApproval,
+                    READ_UNKNOWN,
+                )));
             }
             _ => {}
         }
@@ -964,7 +985,12 @@ pub async fn update_from_read(
             Some(strong) => strong.require(&state).await.map_err(Box::new)?,
             // An in-process caller has no channel for the human's proof: it
             // cannot approve (KT-2212). `/activate` is the human's way.
-            None => return Ok(Json(ApiResponse::err(NO_PROOF_CHANNEL))),
+            None => {
+                return Ok(Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickExecApproval,
+                    NO_PROOF_CHANNEL,
+                )))
+            }
         }
     }
     // The workflows that run this Quick Exec were enabled for what it ran, and
@@ -1006,7 +1032,10 @@ pub async fn update_from_read(
                 .filter(|approved| *approved);
     if !unchanged {
         if let Some(error) = inline_code_error(&request, agent_written) {
-            return Ok(Json(ApiResponse::err(error)));
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickExecUnsafe,
+                error,
+            )));
         }
     }
     let updated = QuickExec {
@@ -1054,7 +1083,7 @@ fn save_refused<T: serde::Serialize>(error: String) -> ApiResponse<T> {
     if error == CHANGED_MEANWHILE {
         ApiResponse::err_coded(crate::models::ApiErrorCode::ChangedMeanwhile, error)
     } else {
-        ApiResponse::err(error)
+        ApiResponse::err_coded(ApiErrorCode::QuickSaveFailed, error)
     }
 }
 
@@ -1579,15 +1608,26 @@ pub async fn import(
         if let Err(error) =
             confine_to_agent_project(caller.project.as_deref(), &mut request.project_id)
         {
-            return Json(ApiResponse::err(error));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickExecProject,
+                error,
+            ));
         }
     }
     let envelope: QuickExecExportEnvelope = match serde_json::from_str(&request.content) {
         Ok(value) => value,
-        Err(error) => return Json(ApiResponse::err(format!("Invalid JSON: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickImportInvalid,
+                format!("Invalid JSON: {error}"),
+            ))
+        }
     };
     if envelope.kind != EXPORT_KIND || envelope.version > EXPORT_VERSION {
-        return Json(ApiResponse::err("Unsupported Quick Exec export"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickImportInvalid,
+            "Unsupported Quick Exec export",
+        ));
     }
     let mut item = envelope.quick_exec;
     // An import never carries an approval: a human approves in the editor.
@@ -1636,10 +1676,10 @@ pub async fn import(
         read: None,
     };
     if let Err(error) = validate_request(&validation) {
-        return Json(ApiResponse::err(error));
+        return Json(error.response());
     }
     if let Some(error) = inline_code_error(&validation, item.agent_written) {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(ApiErrorCode::QuickExecUnsafe, error));
     }
     let now = Utc::now();
     item.id = new_id;
@@ -1663,7 +1703,7 @@ pub async fn import(
             let notice = awaiting_approval_notice(&item);
             ApiResponse::ok(item).with_notice(notice)
         }
-        Err(error) => ApiResponse::err(error),
+        Err(error) => ApiResponse::err_coded(ApiErrorCode::QuickSaveFailed, error),
     };
     // The activation card its notice names, in the agent's room.
     announce_from_agent(&state, bridge.as_ref(), marker.as_ref(), &response).await;
@@ -2185,23 +2225,36 @@ pub fn validate_saved(item: &QuickExec) -> Result<(), String> {
         unmodelled_args_approved: None,
         read: None,
     })
+    .map_err(|error| error.detail)
 }
 
-fn validate_request(request: &CreateQuickExecRequest) -> Result<(), String> {
-    if request.name.trim().is_empty() || request.name.chars().count() > 200 {
-        return Err("Name must be 1-200 characters".to_string());
-    }
+fn validate_request(request: &CreateQuickExecRequest) -> Result<(), Refusal> {
+    const MAX_ARGS: usize = 64;
+    const MAX_TIMEOUT: u32 = 1800;
+    validate_name(&request.name)?;
     if let Some(refusal) = quick_exec_command_refusal(&request.command) {
-        return Err(refusal);
+        return Err(Refusal::new(ApiErrorCode::QuickExecCommandInvalid, refusal));
     }
-    if request.args.len() > 64 || request.args.iter().any(|argument| argument.contains('\0')) {
-        return Err("Quick Exec accepts at most 64 NUL-free arguments".to_string());
+    if request.args.len() > MAX_ARGS || request.args.iter().any(|argument| argument.contains('\0'))
+    {
+        return Err(Refusal::new(
+            ApiErrorCode::QuickExecArgsInvalid,
+            format!("Quick Exec accepts at most {MAX_ARGS} NUL-free arguments"),
+        )
+        .with_max(MAX_ARGS));
     }
-    if matches!(request.timeout_secs, Some(0 | 1801..)) {
-        return Err("Quick Exec timeout must be between 1 and 1800 seconds".to_string());
+    if request
+        .timeout_secs
+        .is_some_and(|secs| !(1..=MAX_TIMEOUT).contains(&secs))
+    {
+        return Err(Refusal::new(
+            ApiErrorCode::QuickExecTimeoutInvalid,
+            format!("Quick Exec timeout must be between 1 and {MAX_TIMEOUT} seconds"),
+        )
+        .with_max(MAX_TIMEOUT as usize));
     }
-    crate::models::validate_prompt_variables(&request.variables)?;
-    Ok(())
+    validate_prompt_variables(&request.variables)
+        .map_err(|error| Refusal::new(ApiErrorCode::QuickVariablesInvalid, error))
 }
 
 /// The checks a saved Quick Exec passes at run time before anything else

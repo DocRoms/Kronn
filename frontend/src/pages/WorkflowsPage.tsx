@@ -1429,7 +1429,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       }
       setImporting(null);
     } catch (e) {
-      if (toastProp && !isStrongDeclined(e)) toastProp(userError(e), 'error');
+      if (toastProp && !isStrongDeclined(e)) toastProp(localizedRefusal(e, t, tp, locale), 'error');
     } finally {
       setImportingSubmit(false);
     }

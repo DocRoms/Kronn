@@ -255,7 +255,7 @@ the current header selection and its saved settings, including any token
 limit. Configure tier mappings in agent settings.
 [src: file: frontend/src/pages/WorkflowsPage.tsx:2112-2134#changeQuickPromptAgent]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:161-180#handleSave]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:195-208#onTargetSelectionChange]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:203-216#onTargetSelectionChange]
 
 Workflow editors use the searchable model catalogue. The saved snapshot
 supplies availability, provenance and reasoning modes for the exact runtime.

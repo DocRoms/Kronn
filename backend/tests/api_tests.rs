@@ -17662,6 +17662,94 @@ async fn a_pinned_skill_version_is_checked_at_save() {
     delete_json(app(), &format!("/api/skills/{id}")).await;
 }
 
+/// KT-2377 — the editors and the import routes accept the same names.
+#[tokio::test]
+async fn quick_forms_count_unicode_on_create_update_and_import() {
+    let state = test_state();
+    let app = || build_router_with_auth(state.clone(), false);
+    for (url, kind, mut request) in [
+        (
+            "/api/quick-prompts",
+            "quick_prompt",
+            serde_json::json!({"prompt_template": "Review."}),
+        ),
+        (
+            "/api/quick-execs",
+            "quick_exec",
+            serde_json::json!({"command": "echo"}),
+        ),
+    ] {
+        let valid = "é漢😀a".repeat(50);
+        let invalid = format!("{valid}b");
+        let refused = |body: &serde_json::Value| {
+            assert_eq!(body["success"], false, "{body}");
+            assert_eq!(body["error_code"], "quick_name_invalid", "{body}");
+            assert_eq!(body["error_params"]["max"], "200");
+        };
+        for name in ["", "  ", &invalid] {
+            request["name"] = serde_json::json!(name);
+            refused(&post_json(app(), url, request.clone()).await.1);
+        }
+        request["name"] = serde_json::json!(valid);
+        let (_, created) = post_json(app(), url, request.clone()).await;
+        assert_eq!(created["data"]["name"], valid, "{created}");
+        let id = created["data"]["id"].as_str().unwrap();
+        let path = format!("{url}/{id}");
+        request["name"] = serde_json::json!(invalid);
+        refused(&put_json_root(app(), &path, request.clone()).await.1);
+        if kind == "quick_prompt" {
+            request["name"] = serde_json::json!("");
+            request["prompt_template"] = serde_json::json!("");
+            let (_, kept) = put_json_root(app(), &path, request.clone()).await;
+            assert_eq!(kept["data"]["name"], valid);
+            assert_eq!(kept["data"]["prompt_template"], "Review.");
+        }
+        let mut export = serde_json::json!({
+            "kind": format!("kronn.{kind}"), "version": 1,
+            "exported_at": "2026-01-01T00:00:00Z", (kind): created["data"]
+        });
+        export[kind]["name"] = serde_json::json!(invalid);
+        let body = serde_json::json!({"content": export.to_string(), "project_id": null});
+        refused(&post_json(app(), &format!("{url}/import"), body).await.1);
+    }
+}
+
+#[tokio::test]
+async fn quick_forms_distinguish_validation_errors_from_import_failures() {
+    let state = test_state();
+    let app = || build_router_with_auth(state.clone(), false);
+    for (field, value, code, limit) in [
+        (
+            "args",
+            serde_json::json!(vec!["arg"; 65]),
+            "quick_exec_args_invalid",
+            Some("64"),
+        ),
+        (
+            "timeout_secs",
+            serde_json::json!(1801),
+            "quick_exec_timeout_invalid",
+            Some("1800"),
+        ),
+        (
+            "command",
+            serde_json::json!("two words"),
+            "quick_exec_command_invalid",
+            None,
+        ),
+    ] {
+        let mut req = serde_json::json!({"name": "Read", "command": "echo"});
+        req[field] = value;
+        let (_, body) = post_json(app(), "/api/quick-execs", req).await;
+        assert_eq!(body["error_code"], code, "{body}");
+        assert_eq!(body["error_params"]["max"].as_str(), limit);
+    }
+    for url in ["/api/quick-prompts/import", "/api/quick-execs/import"] {
+        let (_, body) = post_json(app(), url, serde_json::json!({"content":"{"})).await;
+        assert_eq!(body["error_code"], "quick_import_invalid", "{body}");
+    }
+}
+
 /// KT-1843 — `directive_ids` takes directive ids: a skill id saved there
 /// loaded nothing at run time and nobody was told.
 #[tokio::test]
@@ -17674,6 +17762,7 @@ async fn a_quick_prompt_refuses_a_directive_id_that_is_no_directive() {
 
     let (_, refused) = post_json(app(), "/api/quick-prompts", qp(vec!["rust"])).await;
     assert_eq!(refused["success"], false, "a skill id: {refused}");
+    assert_eq!(refused["error_code"], "quick_directives_invalid");
     assert!(refused.to_string().contains("not a directive"), "{refused}");
     let (_, created) = post_json(app(), "/api/quick-prompts", qp(vec![&directive])).await;
     assert_eq!(created["success"], true, "{created}");
@@ -24476,6 +24565,7 @@ mod cold_api_handlers_tests {
         .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(body["success"], serde_json::Value::Bool(false));
+        assert_eq!(body["error_code"], "quick_prompt_empty");
         let err = body["error"].as_str().unwrap_or("").to_lowercase();
         assert!(err.contains("template"), "got: {err}");
     }
@@ -24507,6 +24597,7 @@ mod cold_api_handlers_tests {
         .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(body["success"], serde_json::Value::Bool(false));
+        assert_eq!(body["error_code"], "quick_missing");
         assert!(body["error"]
             .as_str()
             .unwrap_or("")
@@ -32712,6 +32803,7 @@ async fn quick_exec_refuses_unsafe_inline_interpolation_at_save_time() {
     )
     .await;
     assert_eq!(refused["success"], false, "{refused}");
+    assert_eq!(refused["error_code"], "quick_exec_unsafe");
     let error = refused["error"].as_str().unwrap();
     assert!(
         error.contains("{{ticket}}") && error.contains("sys.argv"),

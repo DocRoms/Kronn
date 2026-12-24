@@ -289,7 +289,7 @@ the user, outside the vault sandbox, with its output returned to the model.
 *What an agent can do through Quick Exec.*
 - Save a line (create, update, import), through a bridge token, the MCP
   bridge's agent marker or the HTTP agent tools, **in its own project**. The
-  line is the agent's whatever its arguments [src: file: backend/src/api/quick_execs.rs:1715-1720#agent_mark];
+  line is the agent's whatever its arguments [src: file: backend/src/api/quick_execs.rs:1755-1760#agent_mark];
   it is saved **inactive**, the room gets the « Activer » card, and the response
   tells the agent to carry on.
 - Run a line a human activated, or one a trust level approved. Under Trusted
@@ -327,8 +327,8 @@ the user, outside the vault sandbox, with its output returned to the model.
   update or import is confined to its own project: the HTTP agent tools
   (`qe_create_draft`, `qe_update`) and the bridge-token routes refuse another
   project, save a line with no project in the agent's project, and never move a
-  line [src: file: backend/src/api/quick_execs.rs:339-343#confine_to_agent_project]
-  [src: file: backend/src/api/quick_execs.rs:363-366#confine_agent_update]. An agent
+  line [src: file: backend/src/api/quick_execs.rs:344-348#confine_to_agent_project]
+  [src: file: backend/src/api/quick_execs.rs:368-371#confine_agent_update]. An agent
   holding a bridge token, or using the HTTP agent tools, never writes or edits a
   global line, which every project runs with its own secrets (round 6): one
   launched outside any project saves no Quick Exec at all. A request that only
@@ -336,17 +336,17 @@ the user, outside the vault sandbox, with its output returned to the model.
   write a global line or one of any project, but that line is the agent's and
   always waits for a human, because a marker-only origin has no room, run or
   project and no level grants it anything (round 7)
-  [src: file: backend/src/api/quick_execs.rs:159-160#origin_of]. Behind that, a level
+  [src: file: backend/src/api/quick_execs.rs:164-165#origin_of]. Behind that, a level
   approves only a line whose project is the launch's own, and never a global
   line, from any origin
-  [src: file: backend/src/api/quick_execs.rs:181-186#approve_by_trust]. The
+  [src: file: backend/src/api/quick_execs.rs:186-191#approve_by_trust]. The
   launch's project is resolved part by part (round 7): the project its token or
   tool names, each of its rooms, its workflow run (the project the run is for)
   and, without a run, its workflow's home must all exist and name the same one
   project. Parts of two projects, a room, run or workflow that no longer exists
   (a run whose workflow was deleted included), or a run of another workflow than
   the one named has no scope and approves nothing
-  [src: file: backend/src/api/quick_execs.rs:276-285#origin_project]. The grant is
+  [src: file: backend/src/api/quick_execs.rs:281-290#origin_project]. The grant is
   journalled with that very project, which lowering its level withdraws.
 - Shadow a slug a workflow resolves (round 6). A run resolves `ref:qe:<slug>` in
   the run's project before the global scope, so an agent's line that takes a
@@ -453,12 +453,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     whose program model gives any argument the program role, or that uses a
     package manager's runner subcommand: such a line waits for a human
     [src: file: backend/src/core/argv_roles.rs:291-296#level_never_approves]
-    [src: file: backend/src/api/quick_execs.rs:208#level_never_approves].
+    [src: file: backend/src/api/quick_execs.rs:213#level_never_approves].
     The same holds for an agent's workflow Exec step, its setup and its inline
     sources [src: file: backend/src/workflows/exec_step.rs:728-732#step_level_refusal_reason].
     A line or step a level approved before the rule is held at run, and the
     approval withdrawn and journaled
-    [src: file: backend/src/api/quick_execs.rs:2241#level_refusal_reason]
+    [src: file: backend/src/api/quick_execs.rs:2294#level_refusal_reason]
     [src: file: backend/src/workflows/exec_step.rs:744-748#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
@@ -781,9 +781,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     unblocks it; no activation does
     [src: file: backend/src/core/quick_exec_rules.rs:63#stale_quick_exec_refusal].
     The run withdraws and journals a level's approval of it
-    [src: file: backend/src/api/quick_execs.rs:2212#refuse_saved_line_at_run].
+    [src: file: backend/src/api/quick_execs.rs:2265#refuse_saved_line_at_run].
     It is listed as needing a human, flagged `stale` with no binary to block
-    [src: file: backend/src/api/quick_execs.rs:94#stale_quick_exec_refusal];
+    [src: file: backend/src/api/quick_execs.rs:95#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
     [src: file: backend/src/api/agent_tools.rs:5539-5540#stale],
@@ -791,7 +791,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/workflows/readiness.rs:22-24#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
     `/refuse-activation` and `activate-batch` refuse it with the same message
-    [src: file: backend/src/api/quick_execs.rs:1962#stale_quick_exec_refusal]:
+    [src: file: backend/src/api/quick_execs.rs:2002#stale_quick_exec_refusal]:
     an activation would look like it worked while the run still refuses it,
     and a refusal would block the wrapper it names, not the program behind
     it. The room card and the notices say « edit the line », and « Tout
@@ -884,7 +884,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   one rule: an agent's unapproved line waits, static or not
   [src: file: backend/src/core/inline_code.rs:350#quick_exec_approval_needed].
   The run refuses it before resolving any value or starting the program, with
-  the « en attente d'activation » message [src: file: backend/src/api/quick_execs.rs:1232#saved_quick_exec_waiting].
+  the « en attente d'activation » message [src: file: backend/src/api/quick_execs.rs:1261#saved_quick_exec_waiting].
 - Get a level's approval with no sandbox (owner decision, 2026-12-03). When
   `confinement()` is `None` (the owner turned "Protect the Kronn vault from
   agents" off, or the host has neither `sandbox-exec` nor `bwrap`), a level does
@@ -897,9 +897,9 @@ the user, outside the vault sandbox, with its output returned to the model.
 - Swap what an activation covers. The human activates one **execution**: a
   canonical digest of the program, the arguments, the variables with their
   sources, the project, the timeout and the output format
-  [src: file: backend/src/api/quick_execs.rs:1913-1917#execution_digest]. The card,
+  [src: file: backend/src/api/quick_execs.rs:1953-1957#execution_digest]. The card,
   the workflow panel and the form send what they showed. `/activate` compares
-  digests [src: file: backend/src/api/quick_execs.rs:1951-1953#check_waiting_line],
+  digests [src: file: backend/src/api/quick_execs.rs:1991-1993#check_waiting_line],
   and the write lands only if every one of those columns is still what was read,
   in one statement [src: file: backend/src/db/quick_execs.rs:431-478#settle_waiting_line].
   An agent that turns a `user_input` variable into a `project_env` one after the
@@ -919,7 +919,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   screen names the line as the human read it, not by a name an agent stored
   since. A batch takes at most 200 lines, since one IMMEDIATE transaction holds
   the database for it; the screen says so before it asks for a code
-  [src: file: backend/src/api/quick_execs.rs:2053-2058#activate_batch]
+  [src: file: backend/src/api/quick_execs.rs:2093-2098#activate_batch]
   [src: file: backend/src/db/quick_execs.rs:457-462#activate_waiting_lines].
   The repository panel's import and Approve, the gate of a repository-held
   Quick Exec, refuse an agent-marked request the same way, and the Approve asks
@@ -935,7 +935,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   the test-only `create_as_in` stands for an HTTP save that took the proof.
 - Keep an activation across its own edit. An agent's change to what a Quick
   Exec runs makes the line its own again and clears the human's or the level's
-  approval [src: file: backend/src/api/quick_execs.rs:808-812#same_execution].
+  approval [src: file: backend/src/api/quick_execs.rs:823-827#same_execution].
   In the write's transaction, it also disables every enabled workflow that uses
   that Quick Exec, as a Quick API or Quick Prompt edit does
   [src: file: backend/src/api/quick_execs.rs:437-521#store_quick_exec_by]:
@@ -965,12 +965,12 @@ the user, outside the vault sandbox, with its output returned to the model.
   - set the writer from the caller (bridge token or agent marker); the file
     can add the agent's mark, never remove it, so a human's export and import
     of an agent's line keeps it the agent's (the Quick Exec import too)
-    [src: file: backend/src/api/quick_execs.rs:1724-1728#imported_mark]
+    [src: file: backend/src/api/quick_execs.rs:1764-1768#imported_mark]
     [src: file: backend/src/api/workflows.rs:5295-5310]
     [src: file: backend/src/api/artifact_portability/import.rs:1170-1180];
   - post the « Activer » card of each Quick Exec an agent imported in its room,
     as for a line the agent saves itself
-    [src: file: backend/src/api/quick_execs.rs:1863-1866#announce_to_caller].
+    [src: file: backend/src/api/quick_execs.rs:1903-1906#announce_to_caller].
 
   Before 0.15.4 the Artifact import kept the file's `agent_written`; it did not
   follow the KT-1017 rule.
@@ -996,25 +996,25 @@ line, and only with a sandbox active.
 *A form save is never an activation.* A human's save goes through one function
 that reads the row once and derives everything from that read: whether the save
 gives an approval (and so asks for the strong proof), the approvals it keeps,
-and the writer [src: file: backend/src/api/quick_execs.rs:861-871#update_from_read@use].
+and the writer [src: file: backend/src/api/quick_execs.rs:876-889#update_from_read@use].
 The write then lands only if the row is still that read, inside its transaction
-[src: file: backend/src/api/quick_execs.rs:425-428#still_as_read]: an agent's edit,
+[src: file: backend/src/api/quick_execs.rs:430-433#still_as_read]: an agent's edit,
 an activation or a level's withdrawal between the read and the write refuses the
 save (« a changé »), never approves a row nobody checked.
 - **The form says what it read.** Its save carries the row's `updated_at`, its
   approvals and its writer (`read`,
   [src: file: backend/src/models/quick.rs:788#QuickExecRead]). A row that
   changed since the form loaded it is refused
-  [src: file: backend/src/api/quick_execs.rs:828-831#as_the_form_read]; the page
+  [src: file: backend/src/api/quick_execs.rs:843-846#as_the_form_read]; the page
   reloads the line and the form shows it as it is now. A save that would approve
   an agent's or a level's line without saying what it read is refused too
-  [src: file: backend/src/api/quick_execs.rs:844-846#READ_UNKNOWN]. Without that, a
+  [src: file: backend/src/api/quick_execs.rs:859-861#READ_UNKNOWN]. Without that, a
   stale form (the list is fetched once) would approve an execution the agent
   changed after the human opened it, or write the human's old values over the
   agent's line as a human's line.
 - **A level's approval stays the level's.** A save that runs exactly what the
   level approved (a rename, a new description) keeps `approved_by_trust` as
-  stored [src: file: backend/src/api/quick_execs.rs:921#level_keeps]: the line
+  stored [src: file: backend/src/api/quick_execs.rs:939#level_keeps]: the line
   stays under the vault sandbox, and lowering the level still withdraws it. The
   form shows it as « approved by the trust level » with no box, and sends no
   approval for it: what a request carries there is never read as a human's
@@ -1028,7 +1028,7 @@ save (« a changé »), never approves a row nobody checked.
   but feeds a variable from a project secret, or changes the project, timeout
   or output, is a new approval and asks for the strong proof. An in-process
   caller with no channel for that proof cannot approve at all
-  [src: file: backend/src/api/quick_execs.rs:839-841#NO_PROOF_CHANNEL].
+  [src: file: backend/src/api/quick_execs.rs:854-856#NO_PROOF_CHANNEL].
 - **The form follows the row.** A level's withdrawal stamps a new `updated_at`
   on the line [src: file: backend/src/db/trust.rs:2078-2080#take_back], and the form
   and the page compare the approvals too, so an open form reloads the line
@@ -1039,7 +1039,7 @@ save (« a changé »), never approves a row nobody checked.
   keep (an empty one) or any change of the run unticks it.
 - **A human's edit keeps the agent's mark.** Whatever the human changes, a line
   an agent wrote stays `agent_written`
-  [src: file: backend/src/api/quick_execs.rs:956#agent_written]: « fix the typo
+  [src: file: backend/src/api/quick_execs.rs:977#agent_written]: « fix the typo
   in my line » does not make the agent's code the human's. It runs only after
   `/activate`, or after the form's code box, shown and ticked, with the strong
   proof when an authenticator is enrolled (that tick is the activation). On an

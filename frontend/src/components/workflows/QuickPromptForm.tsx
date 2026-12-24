@@ -1,5 +1,8 @@
 import { useState, useRef, useEffect, useId } from 'react';
 import { useT } from '../../lib/I18nContext';
+import { isStrongDeclined } from '../../lib/strongConfirm';
+import { invalidQuickName } from './quickName';
+import { QuickSaveError } from './QuickSaveError';
 import { MarkdownEditor, type MarkdownEditorControls } from '../MarkdownComposerTools';
 import { config as configApi, mcps as mcpsApi } from '../../lib/api';
 import { AgentSwitchPicker } from '../AgentSwitchPicker';
@@ -117,6 +120,8 @@ export function QuickPromptForm({
   const [profileIds, setProfileIds] = useState<string[]>(editPrompt?.profile_ids ?? []);
   const [directiveIds, setDirectiveIds] = useState<string[]>(editPrompt?.directive_ids ?? []);
   const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<{ cause: unknown } | null>(null);
+  const invalidName = invalidQuickName(name);
   // Race-free guard: `disabled={saving}` is closure-stale between two
   // synchronous clicks, so a fast double-click on Save creates the
   // QuickPrompt twice (`quickPromptsApi.create` is not idempotent).
@@ -159,9 +164,10 @@ export function QuickPromptForm({
   };
 
   const handleSave = async () => {
-    if (busy || savingRef.current) return;
+    if (busy || savingRef.current || invalidName || !template.trim()) return;
     savingRef.current = true;
     setSaving(true);
+    setFailure(null);
     try {
       await onSave({
         name,
@@ -178,6 +184,8 @@ export function QuickPromptForm({
         agent_settings: editPrompt?.agent_settings ?? null,
         description,
       });
+    } catch (cause) {
+      if (!isStrongDeclined(cause)) setFailure({ cause });
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -223,7 +231,7 @@ export function QuickPromptForm({
         </label>
         <label>
           <span className="wf-label">{t('qp.name')}</span>
-          <input className="wf-input" value={name} onChange={e => setName(e.target.value)} placeholder={t('qp.namePlaceholder')} />
+          <input className="wf-input" value={name} aria-invalid={!!name && invalidName} onChange={e => setName(e.target.value)} placeholder={t('qp.namePlaceholder')} />
         </label>
         <div className="qp-editor-project">
           <label className="wf-label">{t('disc.project')}</label>
@@ -372,10 +380,11 @@ export function QuickPromptForm({
         </div>
       )}
 
-      {(!name || !template) && (
+      <QuickSaveError invalid={!!name && invalidName} failure={failure} />
+      {(!name || !template.trim()) && (
         <p className="text-xs text-ghost mb-2">
           {t('qp.saveBlockedHint')} :{' '}
-          {[!name && t('qp.fieldName'), !template && t('qp.fieldPrompt')].filter(Boolean).join(', ')}
+          {[!name && t('qp.fieldName'), !template.trim() && t('qp.fieldPrompt')].filter(Boolean).join(', ')}
         </p>
       )}
       <div className="qp-form-actions">
@@ -383,8 +392,8 @@ export function QuickPromptForm({
           variant={editPrompt ? 'neutral' : 'primary'}
           icon={<Save />}
           onClick={handleSave}
-          disabled={busy || saving || !name || !template}
-          title={(!name || !template) ? t('qp.saveBlockedHint') : undefined}
+          disabled={busy || saving || invalidName || !template.trim()}
+          title={(!name || !template.trim()) ? t('qp.saveBlockedHint') : undefined}
         >
           {saving ? t('common.loading') : t('qp.save')}
         </Button>

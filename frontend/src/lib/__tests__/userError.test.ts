@@ -275,6 +275,23 @@ describe('localizedRefusal (KT-2270)', () => {
     ['variable_unavailable', 'Variable unavailable or expired', {}, null],
     ['variable_reveal_failed', 'Reveal failed: aead::Error', { detail: 'aead::Error' }, 'aead::Error'],
     ['quick_exec_block_already_lifted', 'No such block: it was lifted already', {}, null],
+    ['quick_name_invalid', 'Server detail', { max: '200' }, '200'],
+    ['quick_prompt_empty', 'Server detail', {}, null],
+    ['quick_variables_invalid', 'Server detail', {}, null],
+    ['quick_skills_invalid', 'Server detail', {}, null],
+    ['quick_directives_invalid', 'Server detail', {}, null],
+    ['quick_model_invalid', 'Server detail', { max: '256' }, '256'],
+    ['quick_connection_invalid', 'Server detail', {}, null],
+    ['quick_save_failed', 'Server detail', {}, null],
+    ['quick_missing', 'Server detail', {}, null],
+    ['quick_import_invalid', 'Server detail', {}, null],
+    ['quick_exec_command_invalid', 'Server detail', {}, null],
+    ['quick_exec_args_invalid', 'Server detail', { max: '200' }, '200'],
+    ['quick_exec_timeout_invalid', 'Server detail', { max: '200' }, '200'],
+    ['quick_exec_unsafe', 'Server detail', {}, null],
+    ['quick_exec_project', 'Server detail', {}, null],
+    ['quick_exec_approval', 'Server detail', {}, null],
+    ['changed_meanwhile', 'Server detail', {}, null],
   ];
 
   it.each(createRefusals)('words %s in every language, with its value', (code, english, params, shows) => {

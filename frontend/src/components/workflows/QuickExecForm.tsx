@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
-import { userError } from '../../lib/userError';
+import { invalidQuickName } from './quickName';
+import { QuickSaveError } from './QuickSaveError';
 import { trust as trustApi } from '../../lib/api';
 import { UnmodelledApproval } from './UnmodelledApproval';
 import { ApiRequestError } from '../../lib/apiRequestError';
@@ -84,7 +85,8 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
   const [variables, setVariables] = useState<PromptVariable[]>(editExec?.variables ?? []);
   const [saving, setSaving] = useState(false);
   // The save error is shown in place: a refusal carries the fix (KT-1017).
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ cause: unknown } | null>(null);
+  const invalidName = invalidQuickName(name);
   // KT-2212 — the version of the line this form shows. A newer one (reloaded
   // after a « changed meanwhile » refusal, or a level's withdrawal that changed
   // its approvals) replaces every field, so the human reads, and saves, the
@@ -152,9 +154,9 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
   };
 
   const save = async () => {
-    if (!name.trim() || !command.trim() || saving) return;
+    if (invalidName || !command.trim() || saving) return;
     setSaving(true);
-    setSaveError(null);
+    setFailure(null);
     try {
       await onSave({
         name: name.trim(),
@@ -181,7 +183,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
       });
     } catch (error) {
       if (isStrongDeclined(error)) return;
-      setSaveError(userError(error));
+      setFailure({ cause: error });
       // The server's code for a save computed from a stale read: reload.
       if (error instanceof ApiRequestError && error.code === QE_CHANGED_MEANWHILE_CODE) onStale?.();
     } finally {
@@ -213,7 +215,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
         </label>
         <label className="qe-form-wide">
           <span>{t('qe.name')} *</span>
-          <input className="wf-input" value={name} onChange={event => setName(event.target.value)} autoFocus />
+          <input className="wf-input" value={name} aria-invalid={!!name && invalidName} onChange={event => setName(event.target.value)} autoFocus />
         </label>
         <label className="qe-form-wide">
           <span>{t('qe.description')}</span>
@@ -345,15 +347,12 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
         ))}
       </div>
 
-      {saveError && (
-        <div className="wf-apicall-error mb-2" role="alert">
-          {saveError}
-          {reloaded && <p data-testid="qe-reloaded">{t('qe.reloaded')}</p>}
-        </div>
-      )}
+      <QuickSaveError invalid={!!name && invalidName} failure={failure}>
+        {reloaded && <p data-testid="qe-reloaded">{t('qe.reloaded')}</p>}
+      </QuickSaveError>
 
       <div className="qp-form-actions">
-        <button className="wf-create-btn" type="button" disabled={!name.trim() || !command.trim() || saving} onClick={() => void save()}>
+        <button className="wf-create-btn" type="button" disabled={invalidName || !command.trim() || saving} onClick={() => void save()}>
           <Save size={13} /> {saving ? t('qe.saving') : t('qe.save')}
         </button>
         <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={onCancel}>{t('common.cancel')}</button>
