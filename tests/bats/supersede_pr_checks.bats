@@ -29,6 +29,7 @@ event() {
           id:$id,event:"pull_request",path:$path,run_attempt:1,
           head_repository:{id:17},head_branch:"feature/shared",head_sha:$sha,
           display_title:$title,pull_requests:[]}}' > "$GITHUB_EVENT_PATH"
+    jq '.workflow_run' "$GITHUB_EVENT_PATH" > "$FIXTURES/actions_runs_$id.json"
 }
 
 change_json() {
@@ -77,6 +78,51 @@ retire() {
     assert_success
 }
 
+@test "supersede: a requested event without a calculated title still retires obsolete tests and builds" {
+    local kind
+    for kind in test build; do
+        event synchronize "$B" "$kind"
+        change_json "$GITHUB_EVENT_PATH" 'del(.workflow_run.display_title, .workflow_run.run_attempt)'
+        retire
+        assert_output --partial 'reported attempt=missing, synchronize suffix=false'
+    done
+    for id in 110 210; do
+        grep -qx "GET repos/o/r/actions/runs/$id" "$FIXTURES/calls.log"
+    done
+    for id in 100 101 200 201; do
+        posted "repos/o/r/actions/runs/$id/cancel"
+    done
+    [ "$(grep -c '^POST ' "$FIXTURES/calls.log")" -eq 4 ]
+}
+
+@test "supersede: wait for the requested run's title when the REST API lags too" {
+    change_json "$GITHUB_EVENT_PATH" '.workflow_run.display_title = "PR title"'
+    mv "$FIXTURES/actions_runs_110.json" "$FIXTURES/ready"
+    jq '.display_title = null' "$FIXTURES/ready" > "$FIXTURES/actions_runs_110.json"
+    on_sleep 'cp "$FIXTURES/ready" "$FIXTURES/actions_runs_110.json"'
+    retire
+    assert_output --partial 'reported attempt=1, synchronize suffix=false'
+    [ "$(sleeps)" -eq 1 ]
+    posted "repos/o/r/actions/runs/100/cancel"
+}
+
+@test "supersede: the API run must match the request and authorize synchronization" {
+    local edit
+    for edit in '.id=111' '.run_attempt=2' '.event="push"' '.head_branch="other"' '.head_repository.id=18' \
+        '.head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' '.path=".github/workflows/ci-build.yml"' \
+        '.pull_requests=[{number:8}]' '.display_title="CI Build · PR #7 · synchronize"' \
+        '.display_title="CI Tests · PR #7 · synchronize extra"' '.display_title="CI Tests · PR #7 · opened"' \
+        'del(.display_title)'; do
+        event synchronize "$B"
+        change_json "$FIXTURES/actions_runs_110.json" "$edit"
+        retire
+    done
+    rm "$FIXTURES/actions_runs_110.json"
+    retire
+    no_post
+    no_call "/actions/workflows/"
+}
+
 @test "supersede: only older PR runs of the matching repo, branch, PR and workflow are cancelled" {
     retire
     no_call "/ci-build.yml/runs"
@@ -106,8 +152,11 @@ retire() {
 }
 
 @test "supersede: a workflow path with a ref still selects only the requesting workflow" {
-    change_json "$GITHUB_EVENT_PATH" '.workflow_run.path += "@refs/pull/7/merge"'
+    change_json "$GITHUB_EVENT_PATH" '.workflow.path = (.workflow_run.path + "@refs/pull/7/merge") | del(.workflow_run.path)'
+    change_json "$FIXTURES/actions_runs_110.json" '.path += "@refs/pull/7/merge"'
+    echo "HTTP 404" > "$FIXTURES/actions_runs_110.errors"
     retire
+    [ "$(sleeps)" -eq 1 ]
     posted "repos/o/r/actions/runs/100/cancel"
     no_call "/ci-build.yml/runs"
 }
@@ -146,8 +195,7 @@ retire() {
     for edit in '.action="completed"' '.workflow_run.event="push"' '.workflow_run.run_attempt=2' \
         '.workflow_run.path=".github/workflows/ci-verdict.yml"' \
         '.workflow_run.pull_requests=[{number:8}]' '.workflow_run.pull_requests=[{number:7},{number:8}]' \
-        '.workflow_run.display_title="CI Build · PR #7 · synchronize"' \
-        '.workflow_run.display_title="CI Tests · PR #7 · synchronize extra"'; do
+        '.workflow_run.id="110/rerun"' '.workflow_run.id=null'; do
         event synchronize "$B"
         change_json "$GITHUB_EVENT_PATH" "$edit"
         retire
@@ -199,14 +247,15 @@ retire() {
     done
 }
 
-@test "supersede: the write token only runs default branch code on synchronize" {
+@test "supersede: the write token only runs default branch code and the job needs no computed title" {
     local file="$PROJECT_ROOT/.github/workflows/ci-supersede.yml"
     grep -qx '  workflow_run:' "$file"
     grep -qxF '    workflows: ["CI Tests", "CI Build"]' "$file"
     grep -qxF '    types: [requested]' "$file"
     grep -qF "github.event.workflow_run.event == 'pull_request'" "$file"
-    grep -qF "endsWith(github.event.workflow_run.display_title, ' · synchronize')" "$file"
-    grep -qF 'github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1' "$file"
+    grep -qF 'github.run_attempt == 1' "$file"
+    run grep -E 'workflow_run\.(display_title|run_attempt)' "$file"
+    assert_failure 1
     grep -qx 'permissions: {}' "$file"
     grep -qx '      actions: write' "$file"
     grep -qx '      pull-requests: read' "$file"
