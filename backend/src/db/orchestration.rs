@@ -6515,7 +6515,7 @@ fn reactivate_worker(
             crate::db::worker_offers::OpenOutcome::SessionCommittedElsewhere { blocking } => (
                 format!(
                     "worker session already committed to execution {} (attempt {}) — \
-                         re-offer or choose a native worker",
+                         cancel this execution, then launch the task with another worker",
                     blocking.task_execution_id, blocking.attempt_no
                 ),
                 BlockedReasonCode::WorkerSessionCommittedElsewhere,

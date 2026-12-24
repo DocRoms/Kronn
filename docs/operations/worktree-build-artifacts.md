@@ -1302,7 +1302,7 @@ integration seed or a build slot was exceeded after 100 min (its bound: 100
 min): the lane was not built`): no clone, no build, and its worker is not
 started cold. Its record's `first_build` outcome is `wait_exceeded`. The launch
 parks the execution `Blocked` with its own code, `lane_wait_exceeded` (not the
-code-less `Blocked` of a refused checkpoint), and a reason that ends with the way
+`task_not_ready` of a refused checkpoint), and a reason that ends with the way
 out: `task_exec_resume`, once a build slot is free. Its status's `next_action`
 names that call, and the resume runs the provisioning again in the kept
 worktree, warm-up first: no original idempotency key is needed. Not
