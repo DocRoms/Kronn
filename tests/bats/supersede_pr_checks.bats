@@ -84,7 +84,8 @@ retire() {
         event synchronize "$B" "$kind"
         change_json "$GITHUB_EVENT_PATH" 'del(.workflow_run.display_title, .workflow_run.run_attempt)'
         retire
-        assert_output --partial 'reported attempt=missing, synchronize suffix=false'
+        assert_output --partial 'requested event: attempt=missing, title suffix=missing'
+        assert_output --partial 'verified run action: synchronize'
     done
     for id in 110 210; do
         grep -qx "GET repos/o/r/actions/runs/$id" "$FIXTURES/calls.log"
@@ -101,7 +102,9 @@ retire() {
     jq '.display_title = null' "$FIXTURES/ready" > "$FIXTURES/actions_runs_110.json"
     on_sleep 'cp "$FIXTURES/ready" "$FIXTURES/actions_runs_110.json"'
     retire
-    assert_output --partial 'reported attempt=1, synchronize suffix=false'
+    assert_output --partial 'requested event: attempt=1, title suffix=other'
+    refute_output --partial 'PR title'
+    assert_output --partial 'verified run action: synchronize'
     [ "$(sleeps)" -eq 1 ]
     posted "repos/o/r/actions/runs/100/cancel"
 }
@@ -116,6 +119,7 @@ retire() {
         event synchronize "$B"
         change_json "$FIXTURES/actions_runs_110.json" "$edit"
         retire
+        refute_output --partial 'verified run action: synchronize'
     done
     rm "$FIXTURES/actions_runs_110.json"
     retire
@@ -125,6 +129,9 @@ retire() {
 
 @test "supersede: only older PR runs of the matching repo, branch, PR and workflow are cancelled" {
     retire
+    assert_output --partial 'requested event: attempt=1, title suffix=synchronize'
+    assert_output --partial 'verified run action: synchronize'
+    refute_output --partial 'CI Tests · PR'
     no_call "/ci-build.yml/runs"
     grep -q 'branch=feature%2Fshared&' "$FIXTURES/calls.log"
     event synchronize "$B" build

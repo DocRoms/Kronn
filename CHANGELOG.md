@@ -529,6 +529,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Task creation and editing show the limit of 200 acceptance criteria and
   500 characters per criterion. A rejected write identifies the item and
   its length without quoting the text or changing the task (KT-2603).
+- CI cleanup logs distinguish a missing title in the initial event from
+  the action verified by run ID (KT-2592).
 
 ### Internal
 

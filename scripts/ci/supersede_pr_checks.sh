@@ -24,10 +24,11 @@ request="$(jq -er '
   | .id' "$GITHUB_EVENT_PATH")" || exit 0
 [[ "$request" =~ ^[1-9][0-9]*$ ]] || exit 0
 
-# Record the former job condition without printing a PR-controlled title.
+# The requested event can predate the computed run title. Never print its text.
 jq -r '.workflow_run
-  | ((.display_title // "") | endswith(" · synchronize")) as $sync
-  | "Request \(.id): reported attempt=\(.run_attempt // "missing"), synchronize suffix=\($sync)"' "$GITHUB_EVENT_PATH"
+  | (.display_title | if type != "string" or . == "" then "missing"
+      elif endswith(" · synchronize") then "synchronize" else "other" end) as $suffix
+  | "Run \(.id) requested event: attempt=\(.run_attempt // "missing"), title suffix=\($suffix)"' "$GITHUB_EVENT_PATH"
 
 # Do not rely on the computed run name being ready at request time.
 # Read the action from the exact run. Forks can lack PR associations,
@@ -56,6 +57,7 @@ for attempt in 1 2 3; do
   sleep 5
 done
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || exit 0
+echo "Run $request verified run action: synchronize (PR #$pr)."
 branch="$(jq -er '.workflow_run.head_branch | @uri' "$GITHUB_EVENT_PATH")"
 
 still_current() {
