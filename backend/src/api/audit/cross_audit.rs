@@ -14,6 +14,7 @@ use crate::core::cross_audit::{
     self as engine, ChallengeResult, ChecklistLine, CrossFindingRecord, DetectionOutput,
     DroppedFinding, FindingGroup, IndexInput, Outcome, RepliesOutput, ReplyResult, VerdictsOutput,
 };
+use crate::core::run_provenance::{FetchTracker, RunProvenance};
 use crate::db::audit_runs::{StepTokens, TokenAccounting};
 use crate::models::*;
 use crate::AppState;
@@ -61,6 +62,8 @@ pub struct LauncherRunner {
     pub step_target: String,
     /// The launch behind the audit, whose level each agent is held to.
     pub opener: Option<crate::db::trust::TrustOrigin>,
+    /// The pages the agents read, for the citations of their findings.
+    pub fetches: std::sync::Arc<std::sync::Mutex<FetchTracker>>,
 }
 
 impl CrossAgentRunner for LauncherRunner {
@@ -94,6 +97,9 @@ impl CrossAgentRunner for LauncherRunner {
                     None,
                 )
                 .await?;
+            let observed = launcher.reports_tool_inputs()
+                && process.output_mode != crate::agents::runner::OutputMode::StreamJson;
+            let traces = process.stderr_capture.clone();
             let output = crate::workflows::steps::drive_agent_to_output(
                 process,
                 None,
@@ -102,8 +108,15 @@ impl CrossAgentRunner for LauncherRunner {
                 agent,
                 "cross-agent audit",
             )
-            .await
-            .map_err(|e| e.to_string())?;
+            .await;
+            if let (Ok(mut fetches), Ok(traces)) = (self.fetches.lock(), traces.lock()) {
+                if observed {
+                    fetches.ingest_traces(&traces);
+                } else {
+                    fetches.mark_unobservable();
+                }
+            }
+            let output = output.map_err(|e| e.to_string())?;
             let usage = match output.reported_usage {
                 Some(usage) => StepTokens::from_reported(Some(usage)).inclusive_for(agent),
                 None => match output.tokens_used {
@@ -150,6 +163,57 @@ impl CrossStepReport {
             CallCost::Known(c) => Some(c),
             _ => None,
         }
+    }
+
+    /// Holds what the agents wrote to what the run read: each citation it cannot
+    /// back is replaced before Kronn writes the documents. Returns how many
+    /// findings were corrected.
+    pub fn settle_provenance(&mut self, run: &RunProvenance) -> usize {
+        fn settle(run: &RunProvenance, value: &mut serde_json::Value) -> bool {
+            match value {
+                serde_json::Value::String(text) => match run.without_unbacked(text) {
+                    Some(settled) => {
+                        *text = settled;
+                        true
+                    }
+                    None => false,
+                },
+                serde_json::Value::Array(items) => {
+                    items.iter_mut().fold(false, |any, v| settle(run, v) | any)
+                }
+                serde_json::Value::Object(fields) => fields
+                    .values_mut()
+                    .fold(false, |any, v| settle(run, v) | any),
+                _ => false,
+            }
+        }
+        let mut corrected = 0;
+        for record in &mut self.records {
+            let Ok(mut value) = serde_json::to_value(&*record) else {
+                continue;
+            };
+            if !settle(run, &mut value) {
+                continue;
+            }
+            if let Ok(settled) = serde_json::from_value::<CrossFindingRecord>(value) {
+                let proposed_td_id = record.proposed_td_id.take();
+                *record = CrossFindingRecord {
+                    proposed_td_id,
+                    ..settled
+                };
+                corrected += 1;
+            }
+        }
+        for (_, lines) in &mut self.checklists {
+            for line in lines {
+                for text in [&mut line.item, &mut line.status] {
+                    if let Some(settled) = run.without_unbacked(text) {
+                        *text = settled;
+                    }
+                }
+            }
+        }
+        corrected
     }
 
     fn count(&mut self, reply: &Result<AgentReply, String>) {

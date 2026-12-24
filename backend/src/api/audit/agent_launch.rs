@@ -293,10 +293,11 @@ impl AuditAgentLauncher {
         self.http.is_some() || self.acp
     }
 
-    /// Whether the run's tool calls, inputs included, reach Kronn as traces:
-    /// any agent in the ACP host. An HTTP agent's loop reports none.
+    /// Whether Kronn knows every page the run's agent read: an agent in the ACP
+    /// host reports its calls as traces, an HTTP agent is only offered
+    /// `AUDIT_TOOLS`, which open none.
     pub(super) fn reports_tool_inputs(&self) -> bool {
-        self.acp
+        self.acp || self.http.is_some()
     }
 
     /// Which live version sources this run's agent reaches (KT-1000). Read

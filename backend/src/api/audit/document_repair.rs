@@ -2097,7 +2097,7 @@ mod tests {
                 unchecked: vec![],
                 up_to_date: vec![],
             }),
-            fetched: None,
+            ..Default::default()
         };
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

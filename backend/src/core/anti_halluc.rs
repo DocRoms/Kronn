@@ -1175,6 +1175,44 @@ pub fn contains_placeholder(s: &str) -> bool {
             })
 }
 
+/// The inline code spans of one line, as `[start, end)` char ranges. None for a
+/// line with too many backtick runs.
+fn inline_code_ranges(chars: &[char]) -> Vec<(usize, usize)> {
+    // One pass: every backtick run as (start, len).
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut k = 0usize;
+    while k < chars.len() {
+        if chars[k] == '`' {
+            let start = k;
+            while k < chars.len() && chars[k] == '`' {
+                k += 1;
+            }
+            runs.push((start, k - start));
+        } else {
+            k += 1;
+        }
+    }
+    let mut ranges = Vec::new();
+    if runs.len() > MAX_BACKTICK_RUNS_PER_LINE {
+        return ranges;
+    }
+    // Pair each opener with the next run of EXACTLY its length; runs
+    // consumed inside a span are never reconsidered as openers.
+    let mut ri = 0usize;
+    while ri < runs.len() {
+        let (start, n) = runs[ri];
+        match (ri + 1..runs.len()).find(|&j| runs[j].1 == n) {
+            Some(rj) => {
+                let (cstart, clen) = runs[rj];
+                ranges.push((start, cstart + clen));
+                ri = rj + 1;
+            }
+            None => ri += 1, // unclosed — kept verbatim
+        }
+    }
+    ranges
+}
+
 /// [`strip_inline_code`]'s prose, plus the inner text of every dropped span,
 /// one span per line.
 pub fn partition_inline_code(text: &str) -> (String, String) {
@@ -1188,40 +1226,7 @@ pub fn partition_inline_code(text: &str) -> (String, String) {
             continue;
         }
         let chars: Vec<char> = line.chars().collect();
-        // One pass: every backtick run as (start, len).
-        let mut runs: Vec<(usize, usize)> = Vec::new();
-        let mut k = 0usize;
-        while k < chars.len() {
-            if chars[k] == '`' {
-                let start = k;
-                while k < chars.len() && chars[k] == '`' {
-                    k += 1;
-                }
-                runs.push((start, k - start));
-            } else {
-                k += 1;
-            }
-        }
-        if runs.len() > MAX_BACKTICK_RUNS_PER_LINE {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        }
-        // Pair each opener with the next run of EXACTLY its length; runs
-        // consumed inside a span are never reconsidered as openers.
-        let mut drop_ranges: Vec<(usize, usize)> = Vec::new(); // [start, end)
-        let mut ri = 0usize;
-        while ri < runs.len() {
-            let (start, n) = runs[ri];
-            match (ri + 1..runs.len()).find(|&j| runs[j].1 == n) {
-                Some(rj) => {
-                    let (cstart, clen) = runs[rj];
-                    drop_ranges.push((start, cstart + clen));
-                    ri = rj + 1;
-                }
-                None => ri += 1, // unclosed — kept verbatim
-            }
-        }
+        let drop_ranges = inline_code_ranges(&chars);
         let mut i = 0usize;
         let mut di = 0usize;
         while i < chars.len() {
@@ -1244,6 +1249,27 @@ pub fn partition_inline_code(text: &str) -> (String, String) {
         out.push('\n');
     }
     (out, spans)
+}
+
+/// `text` with its fenced blocks and inline code spans blanked, every other
+/// character at the same offset.
+pub fn blank_code(text: &str) -> String {
+    let scan = scan_fences(text, &['`'], false);
+    let mut out = String::with_capacity(text.len());
+    for (line, fenced) in text.split_inclusive('\n').zip(&scan.in_fence) {
+        let mut chars: Vec<char> = line.chars().collect();
+        let spans = match fenced {
+            true => vec![(0, chars.len())],
+            false => inline_code_ranges(&chars),
+        };
+        for (start, end) in spans {
+            for c in chars[start..end].iter_mut().filter(|c| **c != '\n') {
+                *c = ' ';
+            }
+        }
+        out.extend(chars);
+    }
+    out
 }
 
 /// Split into candidate sentences on `.`, `!`, `?` and newlines. Char-based so
@@ -1580,10 +1606,15 @@ pub fn classify_source(raw: &str) -> (SourceKind, String) {
     // (`fil:`, `path:`, `source:`): if its text can be a path it is verified as
     // a file and fabricated when missing, so a mistyped kind is never a free
     // pass through the enforce gate.
+    // A listed kind followed by a file (`tool: src/a.rs:1`) cites that file.
     if let Some(kind_word) = typed_prefix(s) {
-        if NON_FILE_KINDS.contains(&kind_word.to_ascii_lowercase().as_str())
-            || !text_can_be_a_path(s)
-        {
+        if NON_FILE_KINDS.contains(&kind_word.to_ascii_lowercase().as_str()) {
+            return match leading_file(s) {
+                Some(file) => (SourceKind::File, file.to_string()),
+                None => (SourceKind::Other, s.to_string()),
+            };
+        }
+        if !text_can_be_a_path(s) {
             return (SourceKind::Other, s.to_string());
         }
     }
@@ -1628,6 +1659,44 @@ fn typed_prefix(s: &str) -> Option<&str> {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
     .then_some(head)
 }
+
+/// The file the text of a `kind: text` marker starts with: a source path, or
+/// any path with a `:line`. A command that only takes a path (`ls src/`) and a
+/// tool's name (`context7/query-docs`) are not one.
+fn leading_file(s: &str) -> Option<&str> {
+    let first = s.split_once(':')?.1.split_whitespace().next()?;
+    let token = clean_reference(first);
+    let (path, lines) = split_path_and_lines(token);
+    (looks_like_file_anchor(token) || (lines.is_some() && path.contains('/'))).then_some(token)
+}
+
+/// What to say of a marker whose `kind:` is not one Kronn knows, `None` for any
+/// other marker.
+pub fn unknown_kind_hint(raw: &str) -> Option<String> {
+    let word = typed_prefix(raw.trim())?;
+    let lower = word.to_ascii_lowercase();
+    let known = CITED_KINDS.contains(&lower.as_str()) || NON_FILE_KINDS.contains(&lower.as_str());
+    (!known).then(|| {
+        format!(
+            "`{word}:` is not a kind Kronn knows; use one of: {}, {}",
+            CITED_KINDS.join(", "),
+            NON_FILE_KINDS.join(", ")
+        )
+    })
+}
+
+/// The kinds with a meaning of their own in [`classify_source`].
+const CITED_KINDS: &[&str] = &[
+    "file",
+    "url",
+    "api",
+    "deps",
+    "commit",
+    "user",
+    "code-comment",
+    "inferred",
+    "hypothesis",
+];
 
 /// Whether the text after an unknown `kind:` could name a file: it holds a
 /// path separator, a file extension or a `:line` spec, or it is a single
@@ -1716,6 +1785,24 @@ pub fn url_reference(raw: &str) -> Option<String> {
         .unwrap_or(0);
     let url = clean_reference(reference[start..].split_whitespace().next()?);
     (!url.is_empty()).then(|| url.to_string())
+}
+
+/// The address an `api:` marker cites without its scheme
+/// (`api: registry.npmjs.org/jest`); `None` for any other `api:` text.
+pub fn api_reference(raw: &str) -> Option<String> {
+    let (kind, reference) = classify_source(raw);
+    if kind != SourceKind::Api {
+        return None;
+    }
+    let first = clean_reference(clean_reference(&reference).split_whitespace().next()?);
+    let (host, path) = first.split_once('/')?;
+    let (name, top) = host.split(':').next()?.rsplit_once('.')?;
+    let label = |part: &str| {
+        !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let is_host =
+        name.split('.').all(label) && top.len() > 1 && top.chars().all(|c| c.is_ascii_alphabetic());
+    (is_host && !path.is_empty()).then(|| first.to_string())
 }
 
 /// If `s` starts (case-insensitively) with `keyword` AT A TOKEN BOUNDARY
@@ -3249,6 +3336,8 @@ pub fn analyze_roots_lanes(text: &str, roots: &[&Path], lanes: &[LaneRoot]) -> L
             check.status = SourceStatus::Unchecked;
             check.detail = format!("quoted in backticks (couldn't verify): {}", check.detail);
             check.origin = None;
+        } else if check.kind == SourceKind::Other {
+            unverified += 1;
         }
         sources.push(check);
     }

@@ -237,8 +237,11 @@ pub fn analyze_with(
     })
 }
 
-pub fn analyze_and_write(project: &Path) -> Result<DocumentaryOptimizationReport, String> {
-    let report = analyze(project)?;
+pub fn analyze_and_write(
+    project: &Path,
+    run: Option<&RunProvenance>,
+) -> Result<DocumentaryOptimizationReport, String> {
+    let report = analyze_with(project, run)?;
     let body = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     // Through the rooted primitive under the project (KT-1595): the state
     // folder is created and written without a by-path step an agent's leftover
@@ -2695,7 +2698,7 @@ mod tests {
         fs::create_dir_all(tmp.path().join(crate::core::audit_state::STATE_DIR)).unwrap();
         symlink(external.path(), tmp.path().join(REPORT_FILE)).unwrap();
         let before = fs::read_to_string(external.path()).unwrap();
-        let error = analyze_and_write(tmp.path()).unwrap_err();
+        let error = analyze_and_write(tmp.path(), None).unwrap_err();
         assert!(error.contains("is a symlink"), "{error}");
         assert_eq!(fs::read_to_string(external.path()).unwrap(), before);
     }

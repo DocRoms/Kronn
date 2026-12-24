@@ -20,7 +20,13 @@ fn stack_table(date: &str, node: &str, jest: &str) -> String {
 fn fetch_stream(url: &str) -> String {
     let call = json!({"type": "tool_use", "id": "t1", "name": "WebFetch",
         "input": {"url": url, "prompt": "latest stable"}});
-    json!({"type": "assistant", "message": {"content": [call]}}).to_string() + "\n"
+    assistant_line(call) + &answered_line("t1")
+}
+
+/// The answer Claude reports for the call `id`.
+fn answered_line(id: &str) -> String {
+    let result = json!({"type": "tool_result", "tool_use_id": id, "content": "ok"});
+    json!({"type": "user", "message": {"content": [result]}}).to_string() + "\n"
 }
 
 /// One stream-json line of an assistant message holding `call`.
@@ -111,15 +117,23 @@ async fn index_step_with_stream(
     stream: Option<String>,
     watch: bool,
 ) -> IndexStep {
+    use crate::core::anti_halluc::{AntiHallucMode, DEFAULT_MODE_STR};
+    // The point of KT-1308 is the default mode.
+    let mode = (DEFAULT_MODE_STR, AntiHallucMode::Warn);
+    index_step_in_mode(h, table, stream, watch, mode).await
+}
+
+async fn index_step_in_mode(
+    h: &Harness,
+    table: String,
+    stream: Option<String>,
+    watch: bool,
+    (mode, expected): (&str, crate::core::anti_halluc::AntiHallucMode),
+) -> IndexStep {
     let (tools, state) = (h.tools.path(), &h.state);
     // Held for the whole run: no other test can change the mode under it.
-    let _mode =
-        crate::core::anti_halluc::ModeOverride::set(crate::core::anti_halluc::DEFAULT_MODE_STR);
-    assert_eq!(
-        crate::core::anti_halluc::current_mode(),
-        crate::core::anti_halluc::AntiHallucMode::Warn,
-        "the point of KT-1308 is the default mode"
-    );
+    let _mode = crate::core::anti_halluc::ModeOverride::set(mode);
+    assert_eq!(crate::core::anti_halluc::current_mode(), expected);
     if watch {
         watch_dependencies(state).await;
     }
@@ -132,7 +146,7 @@ async fn index_step_with_stream(
     let body = run_full(state, None).await;
     assert_eq!(
         crate::core::anti_halluc::current_mode(),
-        crate::core::anti_halluc::AntiHallucMode::Warn,
+        expected,
         "a test changed the mode without ModeOverride during the run"
     );
     let of_step_one = |name: &str| -> Vec<Value> {
@@ -317,7 +331,10 @@ async fn warn_mode_accepts_a_fetch_whose_input_exceeds_the_trace_bound() {
         "input": {"url": fetched, "prompt": long}});
     let shell = json!({"type": "tool_use", "id": "f2", "name": "Bash",
         "input": {"command": format!("echo '{long}' && curl -s {downloaded}")}});
-    let stream = assistant_line(fetch) + &assistant_line(shell);
+    let stream = assistant_line(fetch)
+        + &assistant_line(shell)
+        + &answered_line("f1")
+        + &answered_line("f2");
     let table = stack_table(
         &date,
         &format!("22.11.0 [src: url: {fetched}] (read {date})"),
@@ -367,4 +384,81 @@ async fn warn_mode_accepts_a_page_named_after_resolve_library_id() {
     let step = index_step_with_stream(&h, table, Some(stream), false).await;
     assert!(step.retries.is_empty(), "{:?}", step.retries);
     assert!(step.success, "{:?}", step.warnings);
+}
+
+/// KT-1328 — `enforce` refuses the same page: the check is not the lint's.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(kronn_templates_env)]
+async fn enforce_mode_refuses_a_page_the_run_never_fetched() {
+    let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let page = "https://jestjs.io/blog";
+    for (stream, accepted) in [(None, false), (Some(fetch_stream(page)), true)] {
+        let h = harness().await;
+        let table = stack_table(
+            &date,
+            "not verified: no source",
+            &format!("30.0.0 [src: url: {page}] (read {date})"),
+        );
+        let mode = ("enforce", crate::core::anti_halluc::AntiHallucMode::Enforce);
+        let step = index_step_in_mode(&h, table, stream, false, mode).await;
+        assert_eq!(step.success, accepted, "{:?}", step.warnings);
+        let refused = step
+            .retries
+            .iter()
+            .any(|r| r["diagnostics"].to_string().contains("never fetched"));
+        assert_eq!(refused, !accepted, "{:?}", step.retries);
+    }
+}
+
+/// KT-1328 — a page read before the interruption still backs a citation of the
+/// resumed run; one nobody read is caught, even written between the two runs.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(kronn_templates_env)]
+async fn a_resumed_run_keeps_the_pages_read_before_the_interruption() {
+    let h = harness().await;
+    let (tools, state, project) = (h.tools.path(), &h.state, h.project.path());
+    let chain = crate::api::audit::assemble_chained_steps(crate::models::AuditKind::Full);
+    let targets: Vec<&str> = chain.iter().map(|s| s.target_file).collect();
+    arm(tools, "fill", &targets);
+    fail_steps(tools, &[2]);
+    let page = "https://jestjs.io/docs/getting-started";
+    std::fs::write(tools.join("stream-extra"), fetch_stream(page)).unwrap();
+    let first = run_full(state, None).await;
+    let done = sse_events(&first, "done").pop().expect("terminal done");
+    assert_eq!(done["status"], "interrupted", "{first}");
+    let run_id = done["audit_run_id"].as_str().unwrap().to_string();
+
+    // From here no agent opens a page.
+    std::fs::remove_file(tools.join("stream-extra")).unwrap();
+    let extra = project.join("docs/extra.md");
+    std::fs::write(
+        &extra,
+        "# Extra\nJest [src: url: https://jestjs.io/unread]\n",
+    )
+    .unwrap();
+    let attempts = crate::api::audit::anti_hallu_enforce::MAX_ATTEMPTS;
+    let armed: Vec<&str> = [chain[0].target_file, chain[1].target_file]
+        .iter()
+        .flat_map(|target| std::iter::repeat_n(*target, attempts))
+        .collect();
+    arm(tools, "noop", &armed);
+    let second = run_full(state, Some(run_id)).await;
+    let done = sse_events(&second, "done").pop().expect("terminal done");
+    assert_eq!(done["status"], "interrupted", "{second}");
+    assert!(second.contains("jestjs.io/unread"), "{second}");
+    let run_id = done["audit_run_id"].as_str().unwrap().to_string();
+
+    std::fs::write(&extra, format!("# Extra\nJest [src: url: {page}]\n")).unwrap();
+    let to_redo: Vec<&str> = done["steps_to_redo"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| chain[step.as_u64().unwrap() as usize - 1].target_file)
+        .collect();
+    arm(tools, "fill", &to_redo);
+    let third = run_full(state, Some(run_id)).await;
+    let done = sse_events(&third, "done").pop().expect("terminal done");
+    assert_eq!(done["status"], "complete", "{third}");
 }

@@ -808,6 +808,57 @@ fn a_listed_non_file_kind_stays_other_and_is_counted_unverified() {
 }
 
 #[test]
+fn a_listed_kind_followed_by_a_file_is_verified_as_that_file() {
+    let root = temp_project();
+    for (raw, fabricated) in [
+        ("tool: src/ghost.rs:1", 1),
+        ("grep: src/ghost.rs", 1),
+        ("output: build/ghost:12", 1),
+        ("tool: src/foo.rs:2", 0),
+        ("grep: src/foo.rs:2 (the call)", 0),
+    ] {
+        let report = analyze(&format!("Claim [src: {raw}]."), Some(&root));
+        assert_eq!(report.fabricated_count, fabricated, "{raw}: {report:?}");
+        assert_eq!(report.unverified_count, 0, "{raw}: {report:?}");
+    }
+    // A command or a tool's name is not a file.
+    for raw in [
+        "command: ls src/",
+        "command: cat src/ghost.rs",
+        "mcp: context7/query-docs",
+        "log: 2026-12-24T10:30",
+        "run: localhost:3140",
+    ] {
+        assert_eq!(classify_source(raw).0, SourceKind::Other, "{raw}");
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_kind_kronn_cannot_check_counts_as_unverified_in_backticks_too() {
+    let quoted = analyze("Seen in `[src: command: git log --oneline]`.", None);
+    assert_eq!(quoted.unverified_count, 1, "{quoted:?}");
+    assert_eq!(quoted.fabricated_count, 0, "{quoted:?}");
+}
+
+#[test]
+fn the_retry_feedback_names_the_kinds_kronn_knows() {
+    let root = temp_project();
+    let feedback = |raw: &str| {
+        let text = format!("Claim [src: {raw}].");
+        let verdict = crate::api::audit::anti_hallu_enforce::lint_step_file(&text, &[&root]);
+        crate::api::audit::anti_hallu_enforce::corrective_feedback("docs/AGENTS.md", &verdict)
+    };
+    let mistyped = feedback("fil: src/ghost.rs:1");
+    assert!(
+        mistyped.contains("`fil:` is not a kind Kronn knows") && mistyped.contains("command"),
+        "{mistyped}"
+    );
+    assert!(!feedback("file: src/ghost.rs:1").contains("not a kind"));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
 fn paths_and_known_kinds_are_not_swallowed_by_the_unknown_kind_rule() {
     for raw in [
         "src/a.rs:10",

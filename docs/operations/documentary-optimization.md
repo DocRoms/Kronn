@@ -118,10 +118,12 @@ stream-json, or the traces of an ACP-hosted agent, the default route). A trace
 carries the URLs its call opened, read from the whole input before the bounded
 excerpt cuts it, and the URLs a Context7 result named, read where the adapter
 sees the result (the output itself is never copied); a native ACP tool is a fetch
-by its `kind: "fetch"` as well as by its title. When the run used a channel Kronn
-cannot observe — an agent that reports no tool inputs (an HTTP model), a
-sub-agent (`Task`), or a documentation call whose result was not seen — `url:`
-citations are left unchecked, never blocked; a result that was seen and named no
+by its `kind: "fetch"` as well as by its title. A call reported as
+failed or cancelled, or whose answer never came, read nothing. An HTTP model is offered no tool that opens a
+page during an audit, so it backs no `url:` citation. When the run used a channel
+Kronn cannot observe — a CLI that reports no tool inputs, a sub-agent (`Task`), or
+a documentation call whose result was not seen — `url:` citations are left
+unchecked, never blocked; a result that was seen and named no
 page (Context7's `resolve-library-id`) is not such a channel. A shell command
 is a download only for a real `curl` / `wget` invocation (looking through `sudo`,
 `env`, `xargs`, `;` / `&&` / `|` chains and `sh -c`), and only an `http(s)` argument
@@ -132,6 +134,10 @@ or given as the value of an option (`curl -d` / `--proxy` / `--referer` / `-o`,
 heredoc on it, a quote left open, a `curl` / `wget` option the reader does not
 know, which may take a URL as its value) credits nothing, as does a display-and-exit
 mode (`--version` / `-V`, `--help` / `-h`, `--manual` / `-M`), which transfers nothing.
+Nor does a download whose page is not read (`curl --head`, `wget --spider`, a body sent
+to `/dev/null`) or that may not have run: in the body of a condition, a loop or a
+function, after `||`, after `exit`, after a `&&` whose left side may fail (unless the
+script ends on it: its success then says it ran), or under `bash -n`.
 The options of a wrapper (`sudo`, `env`, `xargs`, `timeout`, `nice`, `nohup`, `time`,
 `command`, `exec`, `stdbuf`) are parsed with their values (`xargs -I curl printf …`
 runs `printf`); a wrapper option not known credits nothing. The recorded URLs have one canonical
@@ -141,7 +147,16 @@ credential-style query value (`sig`, `X-Amz-Signature`, `access_token`…) maske
 redacted, non-secret parameters kept. A signed page still matches its citation; a
 page with another plain parameter does not. Outside a run (`analyze`) neither
 kind is checked, and only the full audit pipeline builds the run's provenance:
-a partial audit checks neither. The pre-step baseline and the blame ledger
-are computed with the same run-aware analysis (`analyze_with`), so an unbacked
-citation that was already there does not block the step and one it wrote is
-charged to it.
+a partial audit checks neither. The pre-step baseline, the blame ledger
+and the final gate are computed with the same run-aware analysis (`analyze_with`),
+so an unbacked citation that was already there does not block the step and one it
+wrote is charged to it.
+
+The run keeps the pages it read and the dependency watches it was handed
+(`audit_runs.fetches`), and a resume starts from them (KT-1328). A run made before
+that column leaves its pages unknown: its resume checks no `url:` citation. An
+`api:` citation written as an address without its scheme (`api: registry.npmjs.org/jest`)
+is held to the same rule; a call through Kronn's API broker backs the exact address
+it read when the plugin has a fixed one (`mcp-github`: `api.github.com`). A saved
+Quick API, or a plugin whose address you set, backs none. In a cross-agent step, Kronn replaces a citation no
+agent can back with `not verified: no source` before it writes the documents.

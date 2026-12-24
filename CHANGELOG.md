@@ -167,6 +167,10 @@ Release notes for 0.9.3 and earlier are available in the
   to a debate without `litellm` installed on the machine, and shows as soon as
   it is saved. A debate also refuses an agent switched off in Settings
   (KT-2478).
+- Audits: a `url:` citation is checked for LiteLLM, Ollama and other HTTP models
+  too, a page that failed to open backs nothing, and a resumed audit remembers
+  the pages read before the interruption. The final check and the cross-agent
+  audit apply the same rule (KT-1328).
 - Planning: `add_tags` and `remove_tags` change only the tags they name, so two
   writers of one task no longer erase each other's (KT-799).
 - Discussions: a batch still at work no longer offers « Run again », and its live

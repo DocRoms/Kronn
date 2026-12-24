@@ -1258,6 +1258,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "338_shadow_cost_reason",
         include_str!("sql/338_shadow_cost_reason.sql"),
     ),
+    (
+        "339_audit_run_fetches",
+        include_str!("sql/339_audit_run_fetches.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole
