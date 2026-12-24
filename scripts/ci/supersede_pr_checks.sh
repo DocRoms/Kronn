@@ -6,29 +6,57 @@ set -euo pipefail
 
 [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ] || exit 0
 # As in rearm_verdict.sh, GitHub can append @ref to the path.
-upstream="$(jq -r '.workflow_run.path' "$GITHUB_EVENT_PATH")"
+upstream="$(jq -r '.workflow_run.path // .workflow.path' "$GITHUB_EVENT_PATH")"
 case "${upstream%%@*}" in
   .github/workflows/ci-test.yml) workflow=ci-test.yml; title="CI Tests" ;;
   .github/workflows/ci-build.yml) workflow=ci-build.yml; title="CI Build" ;;
   *) exit 0 ;;
 esac
 
-# workflow_run omits the original action and can omit the PR on forks.
-# Treat the title as a hint. Check the source against the live PR and the
-# requesting run against the workflow listing before using its ID as cutoff.
-pr="$(jq -er --arg title "$title" '
+repo="repos/$GITHUB_REPOSITORY"
+request="$(jq -er '
   select(.action == "requested") | .workflow_run
-  | select(.event == "pull_request" and .run_attempt == 1
+  | select(.event == "pull_request" and (.run_attempt == null or .run_attempt == 1)
       and (.id | type == "number" and . > 0)
       and (.head_repository.id | type == "number" and . > 0)
       and (.head_branch | strings | length > 0)
       and (.head_sha | strings | test("^[0-9a-f]{40}$")))
-  | (.display_title | strings | capture("^" + $title + " · PR #(?<pr>[1-9][0-9]*) · synchronize$").pr) as $pr
-  | select((.pull_requests | length) == 0 or (.pull_requests | map(.number)) == [($pr | tonumber)])
-  | $pr' "$GITHUB_EVENT_PATH")" || exit 0
+  | .id' "$GITHUB_EVENT_PATH")" || exit 0
+[[ "$request" =~ ^[1-9][0-9]*$ ]] || exit 0
+
+# Record the former job condition without printing a PR-controlled title.
+jq -r '.workflow_run
+  | ((.display_title // "") | endswith(" · synchronize")) as $sync
+  | "Request \(.id): reported attempt=\(.run_attempt // "missing"), synchronize suffix=\($sync)"' "$GITHUB_EVENT_PATH"
+
+# Do not rely on the computed run name being ready at request time.
+# Read the action from the exact run. Forks can lack PR associations,
+# but any associations we do have must agree.
+request_pr() {
+  gh api "$repo/actions/runs/$request" | jq -er --slurpfile event "$GITHUB_EVENT_PATH" \
+    --arg title "$title" --arg path ".github/workflows/$workflow" '
+    $event[0].workflow_run as $source
+    | select(.id == $source.id and .event == "pull_request" and .run_attempt == 1
+        and (.path | split("@")[0]) == $path
+        and .head_repository.id == $source.head_repository.id
+        and .head_branch == $source.head_branch and .head_sha == $source.head_sha)
+    | (.display_title | strings
+        | capture("^" + $title + " · PR #(?<pr>[1-9][0-9]*) · (?<action>opened|reopened|synchronize)$")) as $name
+    | select(all(., $source; (.pull_requests | length) == 0
+        or (.pull_requests | map(.number)) == [($name.pr | tonumber)]))
+    | if $name.action == "synchronize" then $name.pr else "skip" end'
+}
+
+for attempt in 1 2 3; do
+  if pr="$(request_pr)"; then break; fi
+  if [ "$attempt" -eq 3 ]; then
+    echo "::warning::Could not verify $workflow run $request. Keeping existing runs."
+    exit 0
+  fi
+  sleep 5
+done
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || exit 0
 branch="$(jq -er '.workflow_run.head_branch | @uri' "$GITHUB_EVENT_PATH")"
-repo="repos/$GITHUB_REPOSITORY"
 
 still_current() {
   gh api "$repo/pulls/$pr" | jq -e --slurpfile event "$GITHUB_EVENT_PATH" --arg pr "$pr" '

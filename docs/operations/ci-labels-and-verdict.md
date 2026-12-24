@@ -134,9 +134,16 @@ without persisting credentials. It runs no PR code and reads no artifacts.
 
 The upstream `run-name` carries the PR number and original action because
 the request can omit the PR on forks and does not report the PR action.
-Only the `synchronize` marker on a first attempt is eligible. A PR can
-change its own workflow, so the name alone cannot authorize cancellation.
+The job starts on the first cleanup attempt for a PR request, even if
+the event lacks the upstream title or attempt number. The script logs
+whether those fields matched the old job condition, without printing
+the title. It reads the requested run by ID, up to three times at
+five-second intervals, and checks its workflow path, repository, branch
+and SHA against the request. Only the `synchronize` marker on a confirmed
+first attempt is eligible. A PR can change its own workflow, so the
+name alone cannot authorize cancellation.
 [src: url: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#run-name]
+[src: url: https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run]
 
 `supersede_pr_checks.sh` verifies the open PR's source repository ID,
 branch and SHA before listing the last 100 PR runs of the same workflow

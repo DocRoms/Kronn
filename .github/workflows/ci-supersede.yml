@@ -11,10 +11,10 @@ permissions: {}
 
 jobs:
   retire:
+    # A requested run may not have its computed title yet. Verify the
+    # upstream attempt and action by run ID before cancelling anything.
     if: >-
-      github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
-      github.event.workflow_run.event == 'pull_request' &&
-      endsWith(github.event.workflow_run.display_title, ' · synchronize')
+      github.run_attempt == 1 && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
