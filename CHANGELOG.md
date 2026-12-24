@@ -363,6 +363,9 @@ Release notes for 0.9.3 and earlier are available in the
   inactivity message says whether the session was waiting for its first reply, for the model after a
   tool ended, or for more reasoning or text. The message includes no
   response content (KT-2556).
+- A project folder with a decomposed Unicode name can create, list and
+  release worktrees when Git composes the folder name. Distinct directories
+  with equivalent Unicode spellings stay separate (KT-2249).
 
 ### Internal
 

@@ -2208,6 +2208,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+ "unicode-normalization",
  "uuid",
  "which",
  "windows-sys 0.101.0",
