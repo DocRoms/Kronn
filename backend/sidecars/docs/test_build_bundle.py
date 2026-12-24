@@ -241,7 +241,13 @@ class NativeLibraryEnvironmentTests(unittest.TestCase):
             script = (workflows.parent.parent / "scripts/ci/require_label.sh").read_text(encoding="utf-8")
             self.assertIn('if [ "${EVENT_NAME:-pull_request}" != "pull_request" ]', script)
             self.assertIn('grep -qxF "$label"', script)
-            self.assertIn('echo "run=true" >> "$GITHUB_OUTPUT"', route_job, name)
+            # The script succeeding is what opens the gated jobs; only a pull
+            # request's outdated head sets `obsolete`.
+            self.assertIn(
+                "run: ${{ steps.label.outcome == 'success' && steps.label.outputs.obsolete != 'true' }}",
+                route_job,
+                name,
+            )
 
     def test_checkout_network_retry_is_bounded(self) -> None:
         workflow = (

@@ -10,7 +10,7 @@ WORKFLOW="${BATS_TEST_DIRNAME}/../../.github/workflows/ci-verdict-rearm.yml"
 
 setup() {
     install_ci_stubs
-    export GITHUB_REPOSITORY=o/r UPSTREAM_NAME="CI Build" HEAD_SHA="$SHA" REARM_WAIT_SECONDS=0
+    export GITHUB_REPOSITORY=o/r UPSTREAM_PATH=.github/workflows/ci-build.yml HEAD_SHA="$SHA" REARM_WAIT_SECONDS=0
 }
 
 teardown() {
@@ -52,7 +52,7 @@ rearm() {
 }
 
 @test "rearm: CI Tests re-runs the quality gate, not the build gate" {
-    export UPSTREAM_NAME="CI Tests"
+    export UPSTREAM_PATH=.github/workflows/ci-test.yml
     verdict_runs 500
     verdict_run 500 completed
     printf '{"jobs":[{"id":11,"name":"ci-build-gates","status":"completed","conclusion":"cancelled","steps":[]},{"id":22,"name":"ci-quality-gates","status":"completed","conclusion":"cancelled","steps":[]}]}' \
@@ -199,7 +199,7 @@ JSON
 }
 
 @test "rearm: a workflow without a gate asks nothing of GitHub" {
-    UPSTREAM_NAME="Docker Images" rearm
+    UPSTREAM_PATH=.github/workflows/docker.yml rearm
     assert_success
     [ ! -e "$FIXTURES/calls.log" ]
 }
@@ -239,9 +239,43 @@ JSON
     run grep -n 'github\.event\.workflow_run' "$WORKFLOW"
     local line
     while IFS= read -r line; do
-        [[ "$line" =~ :\ +(if:|UPSTREAM_NAME:|HEAD_SHA:) ]] || { echo "unexpected use: $line"; return 1; }
+        [[ "$line" =~ :\ +(if:|UPSTREAM_PATH:|HEAD_SHA:) ]] || { echo "unexpected use: $line"; return 1; }
     done <<<"$output"
     # And the single script it runs is ours, with no inline expression.
     [ "$(grep -c '^ *run:' "$WORKFLOW")" -eq 1 ]
     grep -qx '        run: scripts/ci/rearm_verdict.sh' "$WORKFLOW"
+}
+
+@test "rearm: a cancelled earlier revision cannot trigger a rerun of the live gate" {
+    local previous="1111111111111111111111111111111111111111"
+    verdict_runs 500
+    verdict_run 500 completed
+    gate_job 500 555 ci-build-gates completed '"failure"' failure
+    HEAD_SHA="$previous" rearm
+    assert_success
+    no_post
+    rearm
+    assert_success
+    posted "repos/o/r/actions/jobs/555/rerun"
+    [ "$(grep -c '^POST ' "$FIXTURES/calls.log")" -eq 1 ]
+}
+@test "rearm: the workflow file selects the gate even when a PR run has a custom name" {
+    grep -qF 'UPSTREAM_PATH: ${{ github.event.workflow_run.path }}' "$WORKFLOW"
+    export UPSTREAM_NAME="CI Build · PR #12" UPSTREAM_PATH=.github/workflows/ci-build.yml
+    verdict_runs 500
+    verdict_run 500 completed
+    gate_job 500 555 ci-build-gates completed '"failure"' failure
+    rearm
+    assert_success
+    posted "repos/o/r/actions/jobs/555/rerun"
+}
+
+@test "rearm: a ref suffix in the workflow path still selects the correct gate" {
+    verdict_runs 500
+    verdict_run 500 completed
+    gate_job 500 555 ci-quality-gates completed '"failure"' failure
+    UPSTREAM_PATH=.github/workflows/ci-test.yml@refs/heads/main rearm
+    assert_success
+    posted "repos/o/r/actions/jobs/555/rerun"
+    refute_output --partial "@refs/heads/main"
 }

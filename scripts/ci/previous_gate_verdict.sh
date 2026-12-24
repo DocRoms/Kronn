@@ -188,7 +188,9 @@ for run in $candidates; do
         ;;
       failure|timed_out)
         api_read "cancelled jobs for run $run" "$repo/actions/runs/$run/jobs?per_page=100" \
-          '[.jobs[] | select(.conclusion == "cancelled") | .name] | join(", ")'
+          '[.jobs[] | select(.conclusion == "cancelled") |
+            if .runner_id == 0 and .runner_name == "" and .steps == []
+            then .name + " (no runner assigned)" else .name end] | join(", ")'
         cancelled_jobs="$reply"
         if [ -n "$cancelled_jobs" ]; then
           echo "::error::Run $run did not pass $job because these jobs were cancelled, not failed: $cancelled_jobs. Re-run them: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"

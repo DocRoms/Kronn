@@ -319,6 +319,162 @@ async fn messages(state: &AppState, room: &'static str) -> Vec<String> {
         .unwrap()
 }
 
+#[test]
+fn an_earlier_cancellation_does_not_hide_the_first_failing_test() {
+    let runs = [run(1, 1, "completed", Some("failure"))];
+    let mut cancelled = check(1, 1, "macOS", "completed", Some("cancelled"));
+    cancelled["completed_at"] = json!("2026-12-01T10:16:00Z");
+    let mut failed = check(2, 1, "tests", "completed", Some("failure"));
+    failed["completed_at"] = json!("2026-12-01T10:20:00Z");
+    let mut later = check(3, 1, "lint", "completed", Some("failure"));
+    later["completed_at"] = json!("2026-12-01T10:21:00Z");
+    let gate = check(4, 1, "ci-build-gates", "completed", Some("failure"));
+    let only_cancelled = [cancelled.clone(), gate.clone()];
+    let verdict = read_checks(&reported(&only_cancelled, &runs, &Value::Null), Utc::now());
+    assert_eq!(verdict.failure.unwrap().name, "macOS");
+    let checks = [cancelled, gate, later, failed];
+    let verdict = read_checks(&reported(&checks, &runs, &Value::Null), Utc::now());
+    let failure = verdict.failure.unwrap();
+    assert_eq!(failure.name, "tests");
+    assert_eq!(failure.others, 3);
+}
+
+#[tokio::test]
+async fn a_real_failure_after_a_cancellation_is_news_once_on_the_same_commit() {
+    let state = rooms("ci-red-after-queue").await;
+    let server = MockServer::start().await;
+    let address = server.uri();
+    let mut payload = recorded("green");
+    github(&server, &in_progress(&payload), "open", "blocked").await;
+    pass(&state, &address).await.unwrap();
+
+    let checks = &mut payload["check_runs"]["check_runs"];
+    checks[0]["name"] = json!("macOS");
+    checks[0]["conclusion"] = json!("cancelled");
+    checks[0]["completed_at"] = json!("2026-12-21T10:16:50Z");
+    let id = checks[0]["id"].clone();
+    payload["job"] = unassigned_job();
+    payload["job"]["id"] = id;
+    github(&server, &payload, "open", "blocked").await;
+    pass(&state, &address).await.unwrap();
+    let initial = messages(&state, "en").await;
+    assert_eq!(initial.len(), 1);
+    assert!(initial[0].contains("before a runner was assigned"));
+
+    let test = &mut payload["check_runs"]["check_runs"][1];
+    test["name"] = json!("integration");
+    test["conclusion"] = json!("failure");
+    test["completed_at"] = json!("2026-12-21T10:20:00Z");
+    payload["job"] =
+        json!({"id":test["id"], "steps":[{"name":"Integration suite","conclusion":"failure"}]});
+    payload["annotations"] =
+        json!([{"annotation_level":"failure","message":"an assertion failed"}]);
+    github(&server, &payload, "open", "blocked").await;
+    pass(&state, &address).await.unwrap();
+    pass(&state, &address).await.unwrap();
+    let en = messages(&state, "en").await;
+    assert_eq!(en.len(), 2, "{en:?}");
+    assert!(en[1].contains("Integration suite") && en[1].contains("an assertion failed"));
+    assert!(!en[1].contains("Re-run the workflow"));
+}
+
+// CI Build 50775212078, attempt 1. The queue populated started_at even
+// though no runner picked up the job.
+fn unassigned_job() -> Value {
+    json!({
+        "name":"test-backend-portability (macos-latest)", "run_attempt":1,
+        "status":"completed", "conclusion":"cancelled", "runner_id":0,
+        "runner_name":"", "steps":[], "created_at":"2026-12-21T10:01:49Z",
+        "started_at":"2026-12-21T10:01:49Z", "completed_at":"2026-12-21T10:16:50Z"
+    })
+}
+
+#[test]
+fn only_a_confirmed_cancel_without_a_runner_is_reported_as_unstarted() {
+    let job = unassigned_job();
+    assert!(no_runner(&job));
+    for (field, value) in [
+        ("conclusion", json!("failure")),
+        ("runner_id", json!(31)),
+        ("runner_name", json!("runner")),
+        ("steps", json!([{"name":"Checkout"}])),
+    ] {
+        let mut other = job.clone();
+        other[field] = value;
+        assert!(!no_runner(&other), "{field}");
+        other.as_object_mut().unwrap().remove(field);
+        assert!(!no_runner(&other), "missing {field}");
+    }
+}
+
+#[tokio::test]
+async fn cancellation_before_assignment_blocks_the_gate_and_names_the_retry_in_the_room() {
+    let state = rooms("ci-queue").await;
+    let server = MockServer::start().await;
+    let address = server.uri();
+    let green = recorded("green");
+    github(&server, &in_progress(&green), "open", "blocked").await;
+    pass(&state, &address).await.unwrap();
+
+    let mut queued = green.clone();
+    let mut job = unassigned_job();
+    let check = &mut queued["check_runs"]["check_runs"][0];
+    check["name"] = job["name"].clone();
+    check["conclusion"] = json!("cancelled");
+    job["id"] = check["id"].clone();
+    queued["job"] = job;
+    queued["annotations"] = json!([]);
+    assert_eq!(verdict_of(&queued).state, Some(CiState::Red));
+    github(&server, &queued, "open", "blocked").await;
+    pass(&state, &address).await.unwrap();
+    pass(&state, &address).await.unwrap();
+    let en = messages(&state, "en").await;
+    assert_eq!(en.len(), 1);
+    for part in [
+        "macos-latest",
+        "before a runner was assigned",
+        "Re-run the workflow",
+        "https://github.com/",
+    ] {
+        assert!(en[0].contains(part), "{part}: {}", en[0]);
+    }
+    assert!(!en[0].contains("Failing job"));
+    assert!(messages(&state, "fr").await[0].contains("avant l’attribution"));
+
+    github(&server, &green, "open", "clean").await;
+    pass(&state, &address).await.unwrap();
+    let en = messages(&state, "en").await;
+    assert_eq!(en.len(), 2);
+    assert!(en[1].contains("CI green"));
+}
+
+#[tokio::test]
+async fn a_required_gate_blocks_an_obsolete_revision_without_reporting_a_test_failure() {
+    let state = rooms("ci-obsolete").await;
+    let server = MockServer::start().await;
+    let address = server.uri();
+    let mut payload = recorded("green");
+    github(&server, &in_progress(&payload), "open", "blocked").await;
+    pass(&state, &address).await.unwrap();
+
+    let check = &mut payload["check_runs"]["check_runs"][0];
+    check["name"] = json!("ci-quality-gates");
+    check["conclusion"] = json!("failure");
+    payload["job"] = json!({
+        "id": check["id"], "name": "ci-quality-gates",
+        "steps":[{"name":"Block obsolete revision","conclusion":"failure"}]
+    });
+    payload["annotations"] = json!([]);
+    assert_eq!(verdict_of(&payload).state, Some(CiState::Red));
+    github(&server, &payload, "open", "blocked").await;
+    pass(&state, &address).await.unwrap();
+    let en = messages(&state, "en").await;
+    assert_eq!(en.len(), 1);
+    assert!(en[0].contains("Obsolete revision"), "{}", en[0]);
+    assert!(!en[0].contains("failed"));
+    assert!(messages(&state, "fr").await[0].contains("Révision dépassée"));
+}
+
 /// The recorded payloads, from a pull request whose checks run to a red commit,
 /// then a corrected one: each room of the project hears of each verdict once.
 #[tokio::test]

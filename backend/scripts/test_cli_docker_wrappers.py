@@ -476,10 +476,16 @@ class E2eContainerWorkflowTests(unittest.TestCase):
             route_job = jobs[route]
             self.assertNotRegex(route_job, r"(?m)^    (if|needs):")
             self.assertIn("pull-requests: read", route_job)
-            self.assertIn("run: ${{ steps.label.outputs.run }}", route_job)
+            self.assertIn(
+                "run: ${{ steps.label.outcome == 'success' && steps.label.outputs.obsolete != 'true' }}",
+                route_job,
+            )
+            self.assertIn("obsolete: ${{ steps.label.outputs.obsolete }}", route_job)
+            self.assertIn("missing: ${{ steps.label.outputs.missing }}", route_job)
+            self.assertIn("EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}", route_job)
             # The live label read lives in require_label.sh (KT-1523).
             self.assertIn(f"scripts/ci/require_label.sh {label} ", route_job)
-            self.assertIn('echo "run=true" >> "$GITHUB_OUTPUT"', route_job)
+            self.assertNotIn('echo "run=true" >> "$GITHUB_OUTPUT"', route_job)
             live = f"needs.{route}.outputs.run == 'true'"
             aggregate = jobs[gate]
             needs = re.findall(r"^      - ([A-Za-z0-9_-]+)$", aggregate, re.MULTILINE)
@@ -488,9 +494,19 @@ class E2eContainerWorkflowTests(unittest.TestCase):
                 path.name,
             )
             self.assertIn("    if: always()\n", aggregate)
-            # A label check that failed means a missing label; one that did not
-            # run fails the gate without blaming the label (KT-1523).
-            self.assertIn(f"        if: needs.{route}.result == 'failure'\n", aggregate)
+            # Only an explicit missing label permits a rerun. An obsolete
+            # head and an unreadable label must each fail their own step.
+            failed = f"needs.{route}.result == 'failure'"
+            missing = f"needs.{route}.outputs.missing"
+            for name, condition in (
+                ("Block obsolete revision", f"needs.{route}.outputs.obsolete == 'true'"),
+                (f"Require the {label} label", f"{failed} && {missing} == 'true'"),
+                ("Fail when the label could not be verified", f"{failed} && {missing} != 'true'"),
+            ):
+                heading = f"      - name: {name}\n        if: {condition}\n"
+                self.assertIn(heading, aggregate, path.name)
+                step = aggregate.split(heading, 1)[1].split("\n      - ", 1)[0]
+                self.assertIn("          exit 1", step, path.name)
             self.assertIn(f"        if: needs.{route}.result != 'success' && needs.{route}.result != 'failure'\n", aggregate)
             self.assertIn(f"        if: {live}\n", aggregate)
             self.assertIn(IDENTITY_STEP, aggregate)

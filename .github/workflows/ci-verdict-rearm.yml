@@ -12,7 +12,7 @@ name: CI Verdict Re-arm
 # is. So this workflow
 #   - checks out the DEFAULT branch only (never a pull-request ref), sparse, with
 #     no credentials kept, and runs nothing but scripts/ci/rearm_verdict.sh;
-#   - reads the upstream run's name and head SHA through `env`, never inside a
+#   - reads the upstream workflow path and head SHA through `env`, never inside a
 #     `run:` script (the SHA is validated by the script);
 #   - uses the API only, with `actions: write` (to re-run) and `contents: read`
 #     (to check out those scripts), nothing else.
@@ -42,6 +42,6 @@ jobs:
       - name: Re-run the CI Verdict gate that decided before this run completed
         env:
           GH_TOKEN: ${{ github.token }}
-          UPSTREAM_NAME: ${{ github.event.workflow_run.name }}
+          UPSTREAM_PATH: ${{ github.event.workflow_run.path }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: scripts/ci/rearm_verdict.sh

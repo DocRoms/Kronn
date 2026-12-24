@@ -1246,6 +1246,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "335_pull_request_ci",
         include_str!("sql/335_pull_request_ci.sql"),
     ),
+    (
+        "336_pull_request_ci_cancelled",
+        include_str!("sql/336_pull_request_ci_cancelled.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole
@@ -3496,6 +3500,29 @@ mod tests {
             )
             .unwrap();
         assert_eq!(reply_to.as_deref(), Some("u-1"));
+    }
+
+    #[test]
+    fn migration_336_preserves_a_known_failure_until_a_different_verdict() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_through(&conn, "335_pull_request_ci").unwrap();
+        conn.execute_batch(
+            "INSERT INTO discussions (id, title, created_at, updated_at) VALUES ('d','CI','now','now');
+             INSERT INTO pull_request_ci
+               (discussion_id, repository, number, head_sha, state, changed_at, checked_at)
+               VALUES ('d','owner/repo',7,'sha','red','then','now');",
+        ).unwrap();
+        run(&conn).unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM pull_request_ci
+              WHERE discussion_id='d' AND state='red' AND head_sha='sha'
+                AND changed_at='then' AND cancelled=0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
     }
 
     /// KT-1957 — runs recorded before the column get what their shadows spent,
