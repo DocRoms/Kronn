@@ -37,6 +37,9 @@
 # It is never reported green. Without a write token it exits 1: red, on a
 # commit that is no longer the head.
 #
+# Exit 2 means the API evidence could not be verified. No test result or
+# cancellation can be inferred from that failure.
+#
 # Usage: previous_gate_verdict.sh <workflow file> <gate job name> <label>
 # Environment: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID, PR_NUMBER, HEAD_SHA,
 # BASE_SHA; optional PREVIOUS_VERDICT_WAIT_SECONDS, PREVIOUS_VERDICT_DISCOVERY_SECONDS,
@@ -53,18 +56,57 @@ identity="Gate verdict for pull_request #$PR_NUMBER head $HEAD_SHA base $BASE_SH
 label_step="Require the $label label"
 repo="repos/$GITHUB_REPOSITORY"
 
-# True when the pull request moved past the head this verdict was started for.
-# An unreadable head is not "moved": the verdict carries on.
-head_moved() {
-  local current
-  current="$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha 2>/dev/null)" || return 1
-  [ -n "$current" ] && [ "$current" != "null" ] && [ "$current" != "$HEAD_SHA" ]
+# Only GETs pass through this function. Do not print gh's response or error:
+# either may contain credentials. The first failure annotation reaches the room.
+infrastructure_error() {
+  echo "::error::CI infrastructure could not verify $1. Upstream test result unknown. Re-run this job." >&2
+  exit 2
 }
 
-# Stops waiting for an obsolete head. Both jobs of this run are about that head,
-# so cancelling the run takes no live verdict with it.
+errors="$(mktemp)"
+trap 'rm -f "$errors"' EXIT
+api_read() {
+  local what="$1" endpoint="$2" query="$3" delay=2 remaining rc
+  local until_at=$(( $(date +%s) + 60 ))
+  if [ "$until_at" -gt "$read_deadline" ]; then until_at="$read_deadline"; fi
+  while :; do
+    remaining=$(( until_at - $(date +%s) ))
+    # A zero wait still allows one observation. During the pending hold after
+    # the wait deadline, polling continues as before, without extra retries.
+    if [ "$remaining" -le 0 ]; then
+      if [ "$delay" -ne 2 ]; then break; fi
+      remaining=15
+    fi
+    if [ "$remaining" -gt 15 ]; then remaining=15; fi
+    if reply="$(timeout "$remaining" gh api "$endpoint" --jq "$query" 2>"$errors")"; then
+      return 0
+    else
+      rc=$?
+    fi
+    if [ "$rc" -ne 124 ]; then
+      if grep -Eq 'HTTP [0-9]{3}' "$errors"; then
+        grep -Eq 'HTTP (408|429|5[0-9]{2})' "$errors" || break
+      else
+        grep -Eiq 'error connecting|connection (reset|refused)|timed? out|timeout|temporary failure|no such host|unexpected EOF|network is unreachable' "$errors" || break
+      fi
+    fi
+    if [ "$delay" -gt 8 ] || [ $(( $(date +%s) + delay )) -ge "$until_at" ]; then break; fi
+    echo "Temporary GitHub API error reading $what. Retrying in ${delay}s."
+    sleep "$delay"
+    delay=$(( delay * 2 ))
+    if [ "$(date +%s)" -ge "$until_at" ]; then break; fi
+    if [ "$endpoint" != "$repo/pulls/$PR_NUMBER" ]; then stop_if_obsolete "$until_at"; fi
+  done
+  infrastructure_error "$what"
+}
+
+# Both jobs of this verdict refer to the same head. An unreadable head is
+# evidence for neither cancellation nor a pass.
 stop_if_obsolete() {
-  head_moved || return 0
+  local read_deadline="${1:-$read_deadline}"
+  api_read "pull request head" "$repo/pulls/$PR_NUMBER" '.head.sha // empty'
+  [ -n "$reply" ] || infrastructure_error "pull request head"
+  [ "$reply" != "$HEAD_SHA" ] || return 0
   echo "::warning::Pull request #$PR_NUMBER moved past head $HEAD_SHA: this verdict is obsolete, a newer head has its own."
   if gh api -X POST "$repo/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null 2>&1; then
     # The cancel is asynchronous: give it time to stop this step.
@@ -82,37 +124,59 @@ if [ "$discovery_deadline" -gt "$deadline" ]; then
   discovery_deadline="$deadline"
 fi
 
-stop_if_obsolete
+read_deadline=$discovery_deadline
 while :; do
-  candidates="$(gh api "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" \
-    --jq "[.workflow_runs[] | select(.event == \"pull_request\" and .head_sha == \"$HEAD_SHA\")] | sort_by(.id) | reverse | .[].id")"
+  stop_if_obsolete
+  api_read "workflow runs" "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" \
+    "[.workflow_runs[] | select(.event == \"pull_request\" and .head_sha == \"$HEAD_SHA\")] | sort_by(.id) | reverse | .[].id"
+  candidates="$reply"
   if [ -n "$candidates" ] || [ "$(date +%s)" -ge "$discovery_deadline" ]; then
     break
   fi
   echo "No $workflow run for head $HEAD_SHA yet; waiting for it to start..."
-  sleep 10
+  remaining=$(( discovery_deadline - $(date +%s) ))
+  if [ "$remaining" -gt 10 ]; then remaining=10; fi
+  if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi
 done
 
+read_deadline=$deadline
 cancelled_run=""
 for run in $candidates; do
   # Attempt the re-run replaces; 0 while none was requested.
   rerun_from=0
   while :; do
-    state="$(gh api "$repo/actions/runs/$run/jobs?per_page=100" \
-      --jq "[.jobs[] | select(.name == \"$job\")] | last
+    api_read "jobs for run $run" "$repo/actions/runs/$run/jobs?per_page=100" \
+      "[.jobs[] | select(.name == \"$job\")] | last
         | if . == null then \"missing\"
-          elif .status != \"completed\" or (.run_attempt // 1) <= $rerun_from then \"running\"
+          elif .status != \"completed\" or (.run_attempt != null and .run_attempt <= $rerun_from) then \"running\"
+          elif .run_attempt == null then \"inconsistent\"
           else ([.steps[]? | select(.name == \"$identity\") | .conclusion] | last // \"absent\") as \$verdict
             | if (\$verdict == \"absent\" or \$verdict == \"skipped\")
                 and ([.steps[]? | select(.name == \"$label_step\") | .conclusion] | last) == \"failure\"
-              then \"unlabelled \(.run_attempt // 1)\" else \$verdict end
-          end")"
-    if [ "$state" = "missing" ] \
-      && [ "$(gh api "$repo/actions/runs/$run" --jq .status)" = "completed" ]; then
-      state="absent"
+              then \"unlabelled\"
+              elif \$verdict == \"success\" and .conclusion != \"success\" then \"inconsistent\"
+              else \$verdict end + \" \" + (.run_attempt | tostring)
+          end"
+    read -r state attempt <<< "$reply"
+    if [ "$state" != running ]; then
+      # The jobs endpoint can still show the previous attempt after a rerun.
+      api_read "attempt for run $run" "$repo/actions/runs/$run" '[.status, .run_attempt] | @tsv'
+      read -r status latest <<< "$reply"
+      if [ -z "$status" ] || ! [[ "$latest" =~ ^[1-9][0-9]*$ ]]; then
+        infrastructure_error "attempt for run $run"
+      # An observer may outlive the gate. Only wait for an undecided gate
+      # or for the jobs list to catch up with a newer attempt.
+      elif [ "$status" != completed ] && { [ "$state" = missing ] || [ "$attempt" != "$latest" ]; }; then
+        state=running
+      elif [ "$state" = missing ]; then
+        state=absent
+      elif [ "$attempt" != "$latest" ] || [ "$state" = inconsistent ]; then
+        infrastructure_error "gate for attempt $latest of run $run"
+      fi
     fi
     case "$state" in
       success)
+        stop_if_obsolete
         echo "Run $run passed $job for pull request #$PR_NUMBER at head $HEAD_SHA, base $BASE_SHA."
         exit 0
         ;;
@@ -123,8 +187,9 @@ for run in $candidates; do
         break
         ;;
       failure|timed_out)
-        cancelled_jobs="$(gh api "$repo/actions/runs/$run/jobs?per_page=100" \
-          --jq '[.jobs[] | select(.conclusion == "cancelled") | .name] | join(", ")')"
+        api_read "cancelled jobs for run $run" "$repo/actions/runs/$run/jobs?per_page=100" \
+          '[.jobs[] | select(.conclusion == "cancelled") | .name] | join(", ")'
+        cancelled_jobs="$reply"
         if [ -n "$cancelled_jobs" ]; then
           echo "::error::Run $run did not pass $job because these jobs were cancelled, not failed: $cancelled_jobs. Re-run them: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
         else
@@ -132,16 +197,20 @@ for run in $candidates; do
         fi
         exit 1
         ;;
-      unlabelled\ *)
+      unlabelled)
         if [ "$rerun_from" -ne 0 ]; then
           echo "::error::Run $run still saw no $label label after its re-run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
           exit 1
         fi
         # The attempt that saw no label: a later one replaces it.
-        rerun_from="${state#unlabelled }"
-        if gh api -X POST "$repo/actions/runs/$run/rerun" >/dev/null; then
+        stop_if_obsolete
+        rerun_from="$attempt"
+        if gh api -X POST "$repo/actions/runs/$run/rerun" >/dev/null 2>&1; then
           echo "Run $run predates the $label label: re-running it."
-        elif [ "$(gh api "$repo/actions/runs/$run" --jq '.run_attempt // 1')" -gt "$rerun_from" ]; then
+          continue
+        fi
+        api_read "attempt for run $run" "$repo/actions/runs/$run" '.run_attempt // 0'
+        if [ "$reply" -gt "$rerun_from" ]; then
           echo "Run $run is already being re-run."
         else
           echo "::error::Could not re-run $workflow run $run (a fork's token is read-only). A maintainer can use \"Re-run all jobs\" on https://github.com/$GITHUB_REPOSITORY/actions/runs/$run: it reads the labels live."

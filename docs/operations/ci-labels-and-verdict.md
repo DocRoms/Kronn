@@ -36,6 +36,18 @@ than the slowest upstream chain, CI Build's 150 min macOS job plus its gate; the
 verdict jobs time out at 330 min). KT-1586: with 3000 s the verdict gave up red
 while CI Build was still running.
 
+### Reading the evidence (KT-2600)
+
+The verdict retries transient GitHub reads after 2, 4 and 8 seconds, within
+the discovery or polling deadline. Each request has at most 15 seconds and the
+whole sequence at most 60 seconds. A refused or missing resource stops the
+read immediately. Rerun and cancellation requests are sent only once.
+
+The gate job must belong to the current attempt of the run. A read that
+cannot be verified exits 2 with a CI infrastructure annotation. The room
+receives that annotation through its [CI report](pull-request-ci-notices.md).
+Re-run the verdict job to recover the upstream test result.
+
 ## A verdict that outlives its upstream run
 
 A run that is still going has not failed, so the verdict never reports it as a
@@ -116,9 +128,9 @@ started for, the verdict is obsolete: it cancels its own run (both jobs are
 about that head) and exits 1 after the grace period if it is still alive. It is
 never reported green: the same SHA can become the head again. With a read-only
 token (a fork) the cancel is refused and it exits 1 at once: red, on a commit
-that is no longer the head. An unreadable head is not "moved": the verdict
-carries on. A stale head holds
-a runner for one poll (30–60 s) at most after the push.
+that is no longer the head. The verdict checks again after a read backoff,
+before a rerun and before reporting success. An unreadable head blocks the
+verdict without cancelling the run.
 
 ## Superseded check runs
 
