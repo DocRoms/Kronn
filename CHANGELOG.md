@@ -419,6 +419,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Workflow launches, quota switches and automatic fallbacks now keep the
   room, browser, tools and token budget an Agent step requires. An incompatible
   choice leaves the paused run unchanged (KT-2090).
+- Docker startup preserves an explicit `KRONN_DOCKER_SOCKET=1` when it
+  regenerates `.env`. An environment setting takes precedence, and only
+  `1` enables the socket (KT-2485).
 
 ### Internal
 
