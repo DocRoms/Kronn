@@ -11,11 +11,11 @@
   <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/media/col/es.html">
   <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/media/col/zh.html">
   <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/media/col/index.html">
-  <meta name="description" content="One prompt, three racing games. Try the versions by Opus, Astra and Qwen 4, then read the original prompt and how each run was selected.">
+  <meta name="description" content="One prompt, three racing games. Compare run times, token traffic, estimated costs and HTML file sizes for Opus, Astra and Qwen.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Kronn">
   <meta property="og:title" content="Les Feux du col · One prompt in Kronn">
-  <meta property="og:description" content="One prompt, three racing games. Try the versions by Opus, Astra and Qwen 4, then read the original prompt and how each run was selected.">
+  <meta property="og:description" content="One prompt, three racing games. Compare run times, token traffic, estimated costs and HTML file sizes for Opus, Astra and Qwen.">
   <meta property="og:url" content="https://docroms.github.io/Kronn/media/col/en.html">
   <meta property="og:image" content="https://docroms.github.io/Kronn/share/col-en.jpg">
   <meta property="og:image:alt" content="Kronn · Three racing games created with Kronn">
@@ -28,7 +28,7 @@
   <meta property="og:locale:alternate" content="zh_CN">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Les Feux du col · One prompt in Kronn">
-  <meta name="twitter:description" content="One prompt, three racing games. Try the versions by Opus, Astra and Qwen 4, then read the original prompt and how each run was selected.">
+  <meta name="twitter:description" content="One prompt, three racing games. Compare run times, token traffic, estimated costs and HTML file sizes for Opus, Astra and Qwen.">
   <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/col-en.jpg">
   <meta name="twitter:image:alt" content="Kronn · Three racing games created with Kronn">
   <link rel="stylesheet" href="../../language.css">
@@ -83,10 +83,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
 @media(max-width:630px){.editions{gap:14px}.editions button,.game-nav a{font-size:13px}.game-nav .brand{font-size:21px}.game-nav .brand img{width:29px;height:29px}.picks button{grid-template-columns:30% auto}.picks span{font-size:12px}}
 .language-note{margin-top:16px;font-size:14px}
 </style>
+<link rel="stylesheet" href="comparison.css">
 <header><div class="wrap game-nav"><a class="brand" href="../../en.html#scene-jeux"><img src="../../favicon.svg" width="34" height="34" alt="">Kronn</a><a id="read-input" href="#photorealisme">Read the prompt ↓</a></div></header>
 <main>
-<div class="heading"><div><div class="eyebrow">Quick Prompt · Driving game</div><h1>Les Feux du col</h1>
-<p>A mountain road, five gates, and one minute to reach the summit. Pick a version to take the wheel.</p></div></div>
+<div class="heading"><div><div class="eyebrow">Quick Prompt · Model comparison</div><h1>Les Feux du col</h1>
+<p>Same prompt, three results. Compare the time and resources each agent used, then select a version to try it.</p></div></div>
 <div class="editions" role="group" aria-label="Choose the challenge">
   <button data-switch="photorealisme">Photorealism challenge</button>
   <button data-switch="consigne">Drawn in code</button>
@@ -97,10 +98,17 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
 <button data-game="qwen4"><img width="720" height="405" src="qwen4.webp" alt=""><b>Qwen 4 35B</b><span>Ollama · Canvas 2D</span></button>
 </div>
 <div class="picks" data-edition="consigne" hidden role="group" aria-label="Choose the game">
-<button data-game="code-opus"><img width="720" height="405" src="opus.webp" alt=""><b>Claude Opus 5.6</b><span>xhigh · 14 min 52 s</span></button>
-<button data-game="code-astra"><img width="720" height="405" src="astra.webp" alt=""><b>GPT-6.3 Astra</b><span>max · 28 min 11 s</span></button>
-<button data-game="code-qwen"><img width="720" height="405" src="qwen.webp" alt=""><b>Qwen 4 · Ollama</b><span>Local execution · 3 min 08 s</span></button>
+<button data-game="code-opus"><img width="720" height="405" src="opus.webp" alt=""><b>Claude Opus 5.6</b><span>Claude Code<small class="effort">Effort · xhigh</small></span></button>
+<button data-game="code-astra"><img width="720" height="405" src="astra.webp" alt=""><b>GPT-6.3 Astra</b><span>Codex<small class="effort">Effort · max</small></span></button>
+<button data-game="code-qwen"><img width="720" height="405" src="qwen.webp" alt=""><b>Qwen 4 35B</b><span>Ollama</span></button>
 </div>
+<p class="run-note" data-edition="photorealisme">Opus’s time includes 20 minutes of waiting after it delivered the game. Kronn stopped the idle session. Qwen’s figures include an automatic resume.</p>
+<p class="run-note" data-edition="consigne" hidden>Only Qwen’s fourth attempt is counted. The same prompt went directly to Ollama unchanged.</p>
+<details class="measurement">
+  <summary>How to read these numbers</summary>
+  <p>Times add up the durations Kronn recorded for each agent, including tool calls and waiting. Ollama supplied the measurements for Qwen’s code-only game. Sizes refer to uncompressed HTML files, including embedded textures. Opus and Astra embedded textures in the HTML, which accounts for much of the size difference with Qwen.</p>
+  <p>Tokens include input, output and reported cache traffic. In the photorealism challenge, cache reads accounted for 96% of Opus’s traffic and 98% of Astra’s. For Qwen, only the direct Ollama run includes a cache breakdown.</p><p>Costs are estimates in US dollars for model calls. Kronn has no confirmed rate for Astra. Qwen runs locally with no API fees. Hardware, electricity and local texture generation with ComfyUI are excluded.</p>
+</details>
 <section id="player">
   <div class="controller"><strong id="active"></strong><span>Arrow keys · R to restart</span><button id="full">Full screen</button></div>
   <div id="mount"></div>
@@ -146,6 +154,7 @@ Dans tous les cas, initialise les dimensions avant le premier calcul et recalcul
 </details>
 <div class="credits"><a href="../../en.html#scene-jeux">← Back to Kronn</a><a href="../../en.html#demos">See the demos →</a></div>
 </main>
+<script src="comparison.js"></script>
 <script>
 const $=q=>document.querySelector(q);
 const buttons=[...document.querySelectorAll('[data-game]')];
@@ -165,7 +174,7 @@ function choose(button,focus){
   const frame=document.createElement('iframe');
   frame.title='Les Feux du col with '+title;
   frame.setAttribute('sandbox','allow-scripts');
-  frame.onload=()=>{if(focus||(!['#consigne','#photorealisme'].includes(location.hash)&&document.activeElement===document.body))frame.focus({preventScroll:true})};
+  frame.onload=()=>{if(focus && frame.isConnected) frame.focus({preventScroll:true})};
   frame.src=button.dataset.game.replace('code-','')+'.html';
   $('#mount').replaceChildren(frame);
   fitGame();
@@ -179,7 +188,7 @@ const editions=[...document.querySelectorAll('[data-switch]')];
 function selectEdition(id,game){
   editions.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.switch===id)));
   document.querySelectorAll('[data-edition]').forEach(node=>node.hidden=node.dataset.edition!==id);
-  document.querySelectorAll('details').forEach(node=>node.hidden=node.id!==id);
+  document.querySelectorAll('details[id]').forEach(node=>node.hidden=node.id!==id);
   $('#read-input').href='#'+id;
   choose(game||$('.picks:not([hidden]) button'),false);
 }
@@ -200,8 +209,8 @@ visit();
 $('#full').hidden=!document.fullscreenEnabled;
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('#player').requestFullscreen();
 document.onfullscreenchange=()=>{$('#full').textContent=document.fullscreenElement?'Collapse':'Full screen';$('iframe').focus({preventScroll:true})};
-$('#read-input').onclick=()=>document.querySelector('details:not([hidden])').open=true;
-for(const panel of document.querySelectorAll('details')){
+$('#read-input').onclick=()=>document.querySelector('details[id]:not([hidden])').open=true;
+for(const panel of document.querySelectorAll('details[id]')){
   const button=panel.querySelector('button');
   const prompt=panel.querySelector('pre');
   button.onclick=async()=>{

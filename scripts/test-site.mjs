@@ -1,6 +1,6 @@
 // Run with node scripts/test-site.mjs after installing the frontend Playwright dependencies.
 import { chromium } from '../frontend/node_modules/@playwright/test/index.mjs';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
@@ -83,6 +83,14 @@ try {
           if (extra>1) failures.add(current.pathname+' overflow '+width+' by '+extra);
           if (name==='index' && [1440,390].includes(width)) await capture('after-'+lang+'-'+width);
           if (width===320 && name==='index') {
+            const labels = await page.locator('.scene-nav [aria-controls]').evaluateAll(buttons => buttons.map(button=>{
+              const range = document.createRange();
+              range.selectNodeContents(button);
+              const {left,right} = range.getBoundingClientRect();
+              return {left,right};
+            }));
+            assert.equal(labels.length,5);
+            assert.ok(labels.every((label,i)=>!i || label.left-labels[i-1].right>=4), 'crowded carousel labels: '+lang);
             await page.click('#menu');
             assert.ok(await page.locator('#nav a[href*="fonctions"]').isVisible());
             await page.keyboard.press('Escape');
@@ -102,6 +110,24 @@ try {
             ...Object.values(films).flatMap(f=>[f.file+'.mp4',f.file+'.webm','media/'+f.poster])
           ]);
           for (const item of media) assert.ok(existsSync(localPath(new URL(item,site))),item);
+          // Start explicitly under reduced motion, then distinguish a temporary mouse
+          // selection from an intentional pause when the video dialog is removed.
+          const rotationState = () => page.locator('.time-track span').evaluate(el=>el.getAnimations()[0].playState);
+          assert.equal(await rotationState(),'paused');
+          for (const mode of ['running','paused']) {
+            await page.click('.rotation');
+            await page.click('[aria-controls="scene-prompt"]');
+            assert.equal(await rotationState(),'paused');
+            await page.click('[data-film="comparaison"]');
+            await page.mouse.move(1,1);
+            await page.click('.cinema .icon');
+            await page.locator('dialog.cinema').waitFor({state:'detached'});
+            assert.equal(await rotationState(),mode);
+          }
+          await page.click('[aria-controls="scene-jeux"]');
+          assert.equal(await page.locator('.play-link').innerText().then(s=>s.replace(/\s+/g,' ')),{
+            fr:'Voir les 3 versions',en:'View all 3 versions',es:'Ver las 3 versiones',zh:'查看 3 个版本'
+          }[lang]);
           await page.click('.results-preview');
           const viewerLink = page.locator('.viewer a');
           assert.ok(await viewerLink.isVisible());
@@ -142,6 +168,35 @@ try {
           await page.click('#read');
           assert.ok(await page.locator('dialog[open]').count());
         } else if (name==='media/col/index') {
+          // A loaded game must not steal arrow keys while visitors compare cards.
+          await page.frameLocator('#mount iframe').locator('body').waitFor({state:'attached'});
+          assert.equal(await page.locator('#mount iframe:focus').count(),0);
+          const figures = await page.evaluate(()=>runs);
+          for (const [edition,totals] of [['photorealisme',[12076107,12803979,1392657]],['consigne',[144228,73433,10166]]]) {
+            await page.click('[data-switch="'+edition+'"]');
+            const cards=page.locator('.picks:visible button');
+            assert.equal(await cards.count(),3);
+            for (const [i,card] of (await cards.all()).entries()) {
+              const id=await card.getAttribute('data-game');
+              const metrics=card.locator('.metrics > span');
+              assert.equal(await metrics.count(),4);
+              const values=await metrics.evaluateAll(nodes=>nodes.map(el=>el.childNodes[1].textContent));
+              assert.equal(Number(values[1].replace(/\D/g,'')),totals[i]);
+              if (id==='opus4') assert.match(await metrics.nth(0).textContent(),/20/);
+              if (id==='opus4'||id==='astra4') assert.ok((await metrics.nth(1).textContent()).includes(id==='opus4'?'96':'98'));
+              if (id==='qwen4') assert.doesNotMatch(await metrics.nth(1).textContent(),/%/);
+              assert.equal(figures[id].bytes,statSync(localPath(new URL(id.replace('code-','')+'.html',current))).size);
+              assert.equal(/\d/.test(values[2]),i!==1,'Astra has no confirmed rate');
+              if(i===2) assert.equal(Number(values[2].replace(/\D/g,'')),0);
+              assert.ok(values.every(value=>value && !/undefined|NaN/.test(value)));
+            }
+            assert.ok(await page.locator('.run-note[data-edition="'+edition+'"]').isVisible());
+          }
+          await page.click('.measurement summary');
+          assert.ok(await page.locator('.measurement p').first().isVisible());
+          await page.click('[data-switch="photorealisme"]');
+          await page.click('#read-input');
+          assert.ok(await page.locator('#photorealisme[open]').isVisible());
           for (const [i,file] of ['photorealisme.txt','prompt.txt'].entries()) {
             const original=readFileSync(localPath(new URL(file,current)),'utf8').trim();
             assert.ok((await page.locator('pre').nth(i).textContent()).trim()===original, file);

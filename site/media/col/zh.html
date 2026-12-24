@@ -11,11 +11,11 @@
   <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/media/col/es.html">
   <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/media/col/zh.html">
   <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/media/col/index.html">
-  <meta name="description" content="同一条提示词，三款赛车游戏。试玩 Opus、Astra 和 Qwen 4 的作品，查看原始提示词和各版本的生成过程。">
+  <meta name="description" content="同一条提示词，三款赛车游戏。比较 Opus、Astra 和 Qwen 的运行时间、Token 总数、预估费用和 HTML 文件大小。">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Kronn">
   <meta property="og:title" content="Les Feux du col · Kronn 提示词对比">
-  <meta property="og:description" content="同一条提示词，三款赛车游戏。试玩 Opus、Astra 和 Qwen 4 的作品，查看原始提示词和各版本的生成过程。">
+  <meta property="og:description" content="同一条提示词，三款赛车游戏。比较 Opus、Astra 和 Qwen 的运行时间、Token 总数、预估费用和 HTML 文件大小。">
   <meta property="og:url" content="https://docroms.github.io/Kronn/media/col/zh.html">
   <meta property="og:image" content="https://docroms.github.io/Kronn/share/col-zh.jpg">
   <meta property="og:image:alt" content="Kronn · 用 Kronn 制作的三款赛车游戏">
@@ -28,7 +28,7 @@
   <meta property="og:locale:alternate" content="es_ES">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Les Feux du col · Kronn 提示词对比">
-  <meta name="twitter:description" content="同一条提示词，三款赛车游戏。试玩 Opus、Astra 和 Qwen 4 的作品，查看原始提示词和各版本的生成过程。">
+  <meta name="twitter:description" content="同一条提示词，三款赛车游戏。比较 Opus、Astra 和 Qwen 的运行时间、Token 总数、预估费用和 HTML 文件大小。">
   <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/col-zh.jpg">
   <meta name="twitter:image:alt" content="Kronn · 用 Kronn 制作的三款赛车游戏">
   <link rel="stylesheet" href="../../language.css">
@@ -83,10 +83,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
 @media(max-width:630px){.editions{gap:14px}.editions button,.game-nav a{font-size:13px}.game-nav .brand{font-size:21px}.game-nav .brand img{width:29px;height:29px}.picks button{grid-template-columns:30% auto}.picks span{font-size:12px}}
 .language-note{margin-top:16px;font-size:14px}
 </style>
+<link rel="stylesheet" href="comparison.css">
 <header><div class="wrap game-nav"><a class="brand" href="../../zh.html#scene-jeux"><img src="../../favicon.svg" width="34" height="34" alt="">Kronn</a><a id="read-input" href="#photorealisme">查看提示词 ↓</a></div></header>
 <main>
-<div class="heading"><div><div class="eyebrow">Quick Prompt · 驾驶小游戏</div><h1>Les Feux du col</h1>
-<p>山路、五道关卡，一分钟登顶。选择一种版本开始驾驶。</p></div></div>
+<div class="heading"><div><div class="eyebrow">快速提示词 · 模型对比</div><h1>Les Feux du col</h1>
+<p>同一条提示词，三种结果。先对比每个智能体花费的时间和资源，再选择一个版本试玩。</p></div></div>
 <div class="editions" role="group" aria-label="选择挑战">
   <button data-switch="photorealisme">写实挑战</button>
   <button data-switch="consigne">代码绘制</button>
@@ -97,10 +98,17 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
 <button data-game="qwen4"><img width="720" height="405" src="qwen4.webp" alt=""><b>Qwen 4 35B</b><span>Ollama · Canvas 2D</span></button>
 </div>
 <div class="picks" data-edition="consigne" hidden role="group" aria-label="选择游戏">
-<button data-game="code-opus"><img width="720" height="405" src="opus.webp" alt=""><b>Claude Opus 5.6</b><span>xhigh · 14 min 52 s</span></button>
-<button data-game="code-astra"><img width="720" height="405" src="astra.webp" alt=""><b>GPT-6.3 Astra</b><span>max · 28 min 11 s</span></button>
-<button data-game="code-qwen"><img width="720" height="405" src="qwen.webp" alt=""><b>Qwen 4 · Ollama</b><span>本地运行 · 3 分 08 秒</span></button>
+<button data-game="code-opus"><img width="720" height="405" src="opus.webp" alt=""><b>Claude Opus 5.6</b><span>Claude Code<small class="effort">推理强度 · xhigh</small></span></button>
+<button data-game="code-astra"><img width="720" height="405" src="astra.webp" alt=""><b>GPT-6.3 Astra</b><span>Codex<small class="effort">推理强度 · max</small></span></button>
+<button data-game="code-qwen"><img width="720" height="405" src="qwen.webp" alt=""><b>Qwen 4 35B</b><span>Ollama</span></button>
 </div>
+<p class="run-note" data-edition="photorealisme">Opus 的耗时包括交付游戏后等待的 20 分钟。Kronn 因长时间没有响应而终止了会话。Qwen 的数据包含自动恢复后的运行。</p>
+<p class="run-note" data-edition="consigne" hidden>Qwen 的数据仅统计第四次尝试。提示词未经修改，直接发送给了 Ollama。</p>
+<details class="measurement">
+  <summary>这些数据是如何统计的</summary>
+  <p>耗时为 Kronn 记录的每个智能体的运行时间之和，包含工具调用和等待时间。Qwen 纯代码版本的数据来自 Ollama。文件大小指包含内嵌纹理的未压缩 HTML 文件大小。 Opus 和 Astra 将纹理嵌入 HTML，这是文件比 Qwen 大得多的主要原因。</p>
+  <p>Token 总数包括输入、输出和已记录的缓存用量。在写实挑战中，读取缓存分别占 Opus 和 Astra 总量的 96% 和 98%。Qwen 仅在直接运行 Ollama 的测试中提供缓存明细。</p><p>模型调用费用以美元估算。Kronn 尚未确认 Astra 的费率。Qwen 在本地运行，无需支付 API 费用。硬件、电费及使用 ComfyUI 在本地生成纹理的成本均不计入。</p>
+</details>
 <section id="player">
   <div class="controller"><strong id="active"></strong><span>方向键驾驶 · R 重新开始</span><button id="full">全屏</button></div>
   <div id="mount"></div>
@@ -146,6 +154,7 @@ Dans tous les cas, initialise les dimensions avant le premier calcul et recalcul
 </details>
 <div class="credits"><a href="../../zh.html#scene-jeux">← 返回 Kronn</a><a href="../../zh.html#demos">查看演示 →</a></div>
 </main>
+<script src="comparison.js"></script>
 <script>
 const $=q=>document.querySelector(q);
 const buttons=[...document.querySelectorAll('[data-game]')];
@@ -165,7 +174,7 @@ function choose(button,focus){
   const frame=document.createElement('iframe');
   frame.title='Les Feux du col · '+title;
   frame.setAttribute('sandbox','allow-scripts');
-  frame.onload=()=>{if(focus||(!['#consigne','#photorealisme'].includes(location.hash)&&document.activeElement===document.body))frame.focus({preventScroll:true})};
+  frame.onload=()=>{if(focus && frame.isConnected) frame.focus({preventScroll:true})};
   frame.src=button.dataset.game.replace('code-','')+'.html';
   $('#mount').replaceChildren(frame);
   fitGame();
@@ -179,7 +188,7 @@ const editions=[...document.querySelectorAll('[data-switch]')];
 function selectEdition(id,game){
   editions.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.switch===id)));
   document.querySelectorAll('[data-edition]').forEach(node=>node.hidden=node.dataset.edition!==id);
-  document.querySelectorAll('details').forEach(node=>node.hidden=node.id!==id);
+  document.querySelectorAll('details[id]').forEach(node=>node.hidden=node.id!==id);
   $('#read-input').href='#'+id;
   choose(game||$('.picks:not([hidden]) button'),false);
 }
@@ -200,8 +209,8 @@ visit();
 $('#full').hidden=!document.fullscreenEnabled;
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('#player').requestFullscreen();
 document.onfullscreenchange=()=>{$('#full').textContent=document.fullscreenElement?'收起':'全屏';$('iframe').focus({preventScroll:true})};
-$('#read-input').onclick=()=>document.querySelector('details:not([hidden])').open=true;
-for(const panel of document.querySelectorAll('details')){
+$('#read-input').onclick=()=>document.querySelector('details[id]:not([hidden])').open=true;
+for(const panel of document.querySelectorAll('details[id]')){
   const button=panel.querySelector('button');
   const prompt=panel.querySelector('pre');
   button.onclick=async()=>{

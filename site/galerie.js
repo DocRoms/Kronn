@@ -570,7 +570,7 @@ function openSeries(button,index=Number(button.dataset.start||0)) {
   active=galleries.get(button.dataset.gallery);
   inside('h2').textContent=active.title;
   inside('a').href=active.href;
-  inside('a').innerHTML=(active.id==='col'?siteText("Jouer à cette version"):siteText("Lire l’explication"))+' '+icon('arrow');
+  inside('a').innerHTML=(active.id==='col'?siteText("Voir cette version"):siteText("Lire l’explication"))+' '+icon('arrow');
   inside('a').hidden=!!button.closest('.faq');
   dots.innerHTML=active.slides.map((slide,i)=>`<button aria-label="${siteText("Image")} ${i+1} · ${slide.kind}" data-index="${i}"></button>`).join('');
   viewer.showModal();

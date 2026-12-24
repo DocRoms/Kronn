@@ -11,11 +11,11 @@
   <link rel="alternate" hreflang="es" href="https://docroms.github.io/Kronn/media/col/es.html">
   <link rel="alternate" hreflang="zh-Hans" href="https://docroms.github.io/Kronn/media/col/zh.html">
   <link rel="alternate" hreflang="x-default" href="https://docroms.github.io/Kronn/media/col/index.html">
-  <meta name="description" content="Un prompt, tres juegos de carreras. Prueba las versiones de Opus, Astra y Qwen 4 y consulta el prompt original y las condiciones del reto.">
+  <meta name="description" content="Un prompt, tres juegos de carreras. Compara los tiempos, los tokens intercambiados, los costes estimados y el tamaño de los archivos HTML de Opus, Astra y Qwen.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Kronn">
   <meta property="og:title" content="Les Feux du col · Un prompt en Kronn">
-  <meta property="og:description" content="Un prompt, tres juegos de carreras. Prueba las versiones de Opus, Astra y Qwen 4 y consulta el prompt original y las condiciones del reto.">
+  <meta property="og:description" content="Un prompt, tres juegos de carreras. Compara los tiempos, los tokens intercambiados, los costes estimados y el tamaño de los archivos HTML de Opus, Astra y Qwen.">
   <meta property="og:url" content="https://docroms.github.io/Kronn/media/col/es.html">
   <meta property="og:image" content="https://docroms.github.io/Kronn/share/col-es.jpg">
   <meta property="og:image:alt" content="Kronn · Tres juegos de carreras creados con Kronn">
@@ -28,7 +28,7 @@
   <meta property="og:locale:alternate" content="zh_CN">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Les Feux du col · Un prompt en Kronn">
-  <meta name="twitter:description" content="Un prompt, tres juegos de carreras. Prueba las versiones de Opus, Astra y Qwen 4 y consulta el prompt original y las condiciones del reto.">
+  <meta name="twitter:description" content="Un prompt, tres juegos de carreras. Compara los tiempos, los tokens intercambiados, los costes estimados y el tamaño de los archivos HTML de Opus, Astra y Qwen.">
   <meta name="twitter:image" content="https://docroms.github.io/Kronn/share/col-es.jpg">
   <meta name="twitter:image:alt" content="Kronn · Tres juegos de carreras creados con Kronn">
   <link rel="stylesheet" href="../../language.css">
@@ -83,10 +83,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
 @media(max-width:630px){.editions{gap:14px}.editions button,.game-nav a{font-size:13px}.game-nav .brand{font-size:21px}.game-nav .brand img{width:29px;height:29px}.picks button{grid-template-columns:30% auto}.picks span{font-size:12px}}
 .language-note{margin-top:16px;font-size:14px}
 </style>
+<link rel="stylesheet" href="comparison.css">
 <header><div class="wrap game-nav"><a class="brand" href="../../es.html#scene-jeux"><img src="../../favicon.svg" width="34" height="34" alt="">Kronn</a><a id="read-input" href="#photorealisme">Leer el prompt ↓</a></div></header>
 <main>
-<div class="heading"><div><div class="eyebrow">Quick Prompt · Juego de conducción</div><h1>Les Feux du col</h1>
-<p>Una carretera de montaña, cinco puertas y un minuto para llegar a la cima. Elige una versión y toma el volante.</p></div></div>
+<div class="heading"><div><div class="eyebrow">Quick Prompt · Comparación de modelos</div><h1>Les Feux du col</h1>
+<p>Un mismo prompt, tres resultados. Compara el tiempo y los recursos que utilizó cada agente y elige una versión para probarla.</p></div></div>
 <div class="editions" role="group" aria-label="Elegir el reto">
   <button data-switch="photorealisme">Reto fotorrealista</button>
   <button data-switch="consigne">Dibujo por código</button>
@@ -97,10 +98,17 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
 <button data-game="qwen4"><img width="720" height="405" src="qwen4.webp" alt=""><b>Qwen 4 35B</b><span>Ollama · Canvas 2D</span></button>
 </div>
 <div class="picks" data-edition="consigne" hidden role="group" aria-label="Elegir el juego">
-<button data-game="code-opus"><img width="720" height="405" src="opus.webp" alt=""><b>Claude Opus 5.6</b><span>xhigh · 14 min 52 s</span></button>
-<button data-game="code-astra"><img width="720" height="405" src="astra.webp" alt=""><b>GPT-6.3 Astra</b><span>max · 28 min 11 s</span></button>
-<button data-game="code-qwen"><img width="720" height="405" src="qwen.webp" alt=""><b>Qwen 4 · Ollama</b><span>Ejecución local · 3 min 08 s</span></button>
+<button data-game="code-opus"><img width="720" height="405" src="opus.webp" alt=""><b>Claude Opus 5.6</b><span>Claude Code<small class="effort">Esfuerzo · xhigh</small></span></button>
+<button data-game="code-astra"><img width="720" height="405" src="astra.webp" alt=""><b>GPT-6.3 Astra</b><span>Codex<small class="effort">Esfuerzo · max</small></span></button>
+<button data-game="code-qwen"><img width="720" height="405" src="qwen.webp" alt=""><b>Qwen 4 35B</b><span>Ollama</span></button>
 </div>
+<p class="run-note" data-edition="photorealisme">El tiempo de Opus incluye 20 minutos de espera tras entregar el juego. Kronn cerró la sesión por inactividad. Las cifras de Qwen incluyen la reanudación automática.</p>
+<p class="run-note" data-edition="consigne" hidden>Solo se cuenta el cuarto intento de Qwen. El prompt se envió directamente a Ollama sin cambios.</p>
+<details class="measurement">
+  <summary>Cómo interpretar las cifras</summary>
+  <p>Las duraciones suman los tiempos que Kronn registró para cada agente, incluidas las llamadas a herramientas y las esperas. Para el juego de Qwen sin texturas, las medidas proceden de Ollama. El tamaño corresponde al archivo HTML sin comprimir, con las texturas incluidas. Opus y Astra incrustaron las texturas en el HTML, lo que explica gran parte de la diferencia de tamaño respecto a Qwen.</p>
+  <p>Los tokens incluyen la entrada, la salida y el tráfico de caché registrado. En el reto fotorrealista, las lecturas de caché representan el 96 % del tráfico de Opus y el 98 % del de Astra. Para Qwen, solo se dispone de este desglose en la prueba directa con Ollama.</p><p>Los costes son estimaciones en dólares estadounidenses por las llamadas al modelo. Kronn no tiene una tarifa confirmada para Astra. Qwen se ejecuta en local sin gastos de API. Se excluyen el equipo, la electricidad y la generación local de texturas con ComfyUI.</p>
+</details>
 <section id="player">
   <div class="controller"><strong id="active"></strong><span>Flechas · R para reiniciar</span><button id="full">Pantalla completa</button></div>
   <div id="mount"></div>
@@ -146,6 +154,7 @@ Dans tous les cas, initialise les dimensions avant le premier calcul et recalcul
 </details>
 <div class="credits"><a href="../../es.html#scene-jeux">← Volver a Kronn</a><a href="../../es.html#demos">Ver las demostraciones →</a></div>
 </main>
+<script src="comparison.js"></script>
 <script>
 const $=q=>document.querySelector(q);
 const buttons=[...document.querySelectorAll('[data-game]')];
@@ -165,7 +174,7 @@ function choose(button,focus){
   const frame=document.createElement('iframe');
   frame.title='Les Feux du col con '+title;
   frame.setAttribute('sandbox','allow-scripts');
-  frame.onload=()=>{if(focus||(!['#consigne','#photorealisme'].includes(location.hash)&&document.activeElement===document.body))frame.focus({preventScroll:true})};
+  frame.onload=()=>{if(focus && frame.isConnected) frame.focus({preventScroll:true})};
   frame.src=button.dataset.game.replace('code-','')+'.html';
   $('#mount').replaceChildren(frame);
   fitGame();
@@ -179,7 +188,7 @@ const editions=[...document.querySelectorAll('[data-switch]')];
 function selectEdition(id,game){
   editions.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.switch===id)));
   document.querySelectorAll('[data-edition]').forEach(node=>node.hidden=node.dataset.edition!==id);
-  document.querySelectorAll('details').forEach(node=>node.hidden=node.id!==id);
+  document.querySelectorAll('details[id]').forEach(node=>node.hidden=node.id!==id);
   $('#read-input').href='#'+id;
   choose(game||$('.picks:not([hidden]) button'),false);
 }
@@ -200,8 +209,8 @@ visit();
 $('#full').hidden=!document.fullscreenEnabled;
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('#player').requestFullscreen();
 document.onfullscreenchange=()=>{$('#full').textContent=document.fullscreenElement?'Contraer':'Pantalla completa';$('iframe').focus({preventScroll:true})};
-$('#read-input').onclick=()=>document.querySelector('details:not([hidden])').open=true;
-for(const panel of document.querySelectorAll('details')){
+$('#read-input').onclick=()=>document.querySelector('details[id]:not([hidden])').open=true;
+for(const panel of document.querySelectorAll('details[id]')){
   const button=panel.querySelector('button');
   const prompt=panel.querySelector('pre');
   button.onclick=async()=>{

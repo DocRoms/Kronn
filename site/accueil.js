@@ -79,8 +79,12 @@ new IntersectionObserver(([entry])=>{
 }).observe(carousel);
 document.addEventListener('visibilitychange',syncProgress);
 document.addEventListener('toggle',event=>{
+  if(event.target.matches('dialog[open]')) syncProgress();
+},true);
+// Catch close before a video dialog removes itself and loses its queued toggle.
+document.addEventListener('close',event=>{
   if(!event.target.matches('dialog')) return;
-  if(!event.target.open && resumeOnLeave && !carousel.matches(':hover')) setAutomatic(true);
+  if(resumeOnLeave && !carousel.matches(':hover') && !document.querySelector('dialog[open]')) setAutomatic(true);
   else syncProgress();
 },true);
 motion.addEventListener('change',()=>{if(motion.matches) setAutomatic(false);});

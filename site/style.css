@@ -497,6 +497,7 @@ html:has(.install-dialog[open]){overflow:hidden}
   .scene .evidence button:first-child{padding-inline:2.2cqw}
 }
 @container(max-width:320px){
+  .scene-nav [data-move]{display:none}
   .scene .evidence{font-size:12px}
   .nodes b{font-size:3.26cqw}
   .nodes small{font-size:3.23cqw}
@@ -612,6 +613,4 @@ html:has(.install-dialog[open]){overflow:hidden}
 .releases li{border-left:3px solid var(--line);padding-left:16px}
 .releases li:first-child{border-color:var(--marker)}
 .releases p{color:var(--ink);font-size:16px;margin-top:4px}
-.evidence a.play-link{gap:.27em;white-space:nowrap}
-.evidence .play-link span{font-size:inherit}
-@container(max-width:425px){.evidence .play-link span{display:none}}
+.evidence a.play-link{text-align:center;text-wrap:balance}
