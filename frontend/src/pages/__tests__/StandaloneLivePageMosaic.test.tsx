@@ -83,6 +83,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   relays.length = 0;
   vi.mocked(pagesApi.get).mockImplementation(async pageId => details[pageId]);
+  vi.mocked(pagesApi.runFolders).mockResolvedValue([]);
   vi.mocked(pagesApi.actions).mockResolvedValue([]);
 });
 

@@ -236,6 +236,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   for (const fn of Object.values(mockWorkflowsApi)) fn.mockReset();
   applyWorkflowsApiDefaults();
+  // Detail views override these lists for the entire test, including refetches.
+  vi.mocked(quickPromptsApi.list).mockReset().mockResolvedValue([]);
+  vi.mocked(quickApisApi.list).mockReset().mockResolvedValue([]);
+  vi.mocked(quickExecsApi.list).mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -3772,8 +3776,6 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       expect(quickExecsApi.activate).toHaveBeenCalledWith('qe-count', expect.objectContaining({ command: 'wc' }));
       await waitFor(() => expect(screen.queryByTestId('auto-disabled-banner')).not.toBeInTheDocument());
     } finally {
-      // These two mocks outlive the spec (clearAllMocks keeps implementations).
-      vi.mocked(quickExecsApi.list).mockResolvedValue([]);
       vi.mocked(quickExecsApi.activate).mockReset();
     }
   });

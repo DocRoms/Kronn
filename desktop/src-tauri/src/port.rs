@@ -67,8 +67,14 @@ mod tests {
     fn a_free_saved_port_is_reused() {
         let probe = bind_loopback(0).unwrap();
         let saved = probe.local_addr().unwrap().port();
+        // Keep the reservation until choose_port has a handle. Dropping
+        // it before binding again lets another process take the port.
+        let chosen = choose_port(Some(saved), |requested| {
+            assert_eq!(requested, saved);
+            probe.try_clone()
+        })
+        .unwrap();
         drop(probe);
-        let chosen = choose_port(Some(saved), bind_loopback).unwrap();
         assert_eq!(chosen.port, saved);
         assert!(chosen.reused);
         assert_eq!(chosen.listener.local_addr().unwrap().port(), saved);

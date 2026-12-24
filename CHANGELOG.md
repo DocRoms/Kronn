@@ -348,6 +348,11 @@ Release notes for 0.9.3 and earlier are available in the
   groups (KT-2644).
 - The redaction test now counts the bytes searched on repeated scans.
   It still times the real redactor (KT-2519).
+- The desktop port reuse test holds its reservation so parallel tests
+  cannot take the port between binds (KT-1521).
+- The frontend tests reset shared data between cases. A nightly run
+  shuffles the tests and prints the seed so developers can replay the order
+  (KT-1521).
 
 ## [0.15.4] - 2026-12-20
 

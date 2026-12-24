@@ -1189,6 +1189,7 @@ describe('Design system route (KT-1987)', () => {
 
   it('holds its tab in the address: a step Back returns to the other tab', async () => {
     await open('/config/design-system');
+    await screen.findByTestId('designSystem-page');
 
     await act(async () => received.designSystem().onTabChange?.('components'));
     expect(window.location.pathname).toBe('/config/design-system/components');
@@ -1242,6 +1243,7 @@ describe('Design system route (KT-1987)', () => {
     document.body.appendChild(heading);
     try {
       await open('/config/design-system/components#ds-c-menu');
+      await screen.findByTestId('designSystem-page');
       expect(received.designSystem().tab).toBe('components');
       await waitFor(() => expect(heading.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' }));
     } finally {
@@ -1255,6 +1257,7 @@ describe('Design system route (KT-1987)', () => {
     ['/config/design-system/nope', '/config/design-system', '', 'tokens'],
   ])('sends %s to the tab that shows it: %s%s', async (from, pathname, hash, tab) => {
     await open(from);
+    await screen.findByTestId('designSystem-page');
 
     await waitFor(() => expect(window.location.pathname).toBe(pathname));
     expect(window.location.hash).toBe(hash);

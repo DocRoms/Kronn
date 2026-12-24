@@ -95,6 +95,7 @@ beforeEach(() => {
   window.location.hash = '';
   vi.mocked(discussionsApi.list).mockResolvedValue([]);
   vi.mocked(workflowsApi.list).mockResolvedValue([]);
+  vi.mocked(projectsApi.list).mockResolvedValue([]);
   vi.mocked(projectsApi.auditStatusAll).mockResolvedValue([]);
   vi.mocked(activityApi.overview).mockResolvedValue({ rows: [], stall_after_secs: 900, generated_at: '2026-11-10T12:00:00Z', unavailable_sources: [] });
   vi.mocked(pagesApi.capability).mockResolvedValue({ activated: false, activated_at: null });
