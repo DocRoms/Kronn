@@ -23,3 +23,50 @@ forbid() {
     grep -q '"$$docker_socket" = "1" \]; then echo "      - /var/run/docker.sock:/var/run/docker.sock"' "$PROJECT_ROOT/Makefile"
     grep -q "agents can control Docker, and so this machine" "$PROJECT_ROOT/Makefile"
 }
+
+# Exercise the same generators as start, without starting Docker or writing
+# the developer's .env, override or home.
+socket_fixture() {
+    export HOME="$BATS_TEST_TMPDIR/home"
+    export KRONN_REPOS_DIR="$HOME/repos"
+    unset KRONN_DOCKER_SOCKET KRONN_EXTRA_REPOS
+    mkdir -p "$KRONN_REPOS_DIR/kronn/scripts"
+    cd "$KRONN_REPOS_DIR/kronn"
+    cp "$PROJECT_ROOT/Makefile" .
+    cp "$PROJECT_ROOT/scripts/docker-secret-masks.sh" scripts/
+}
+
+@test "regenerating .env keeps a saved Docker socket opt-in across starts" {
+    socket_fixture
+    echo KRONN_DOCKER_SOCKET=1 > .env
+    for pass in 1 2; do
+        run make .env _gen-override </dev/null
+        assert_success
+        assert_output --partial "agents can control Docker"
+        grep -qx 'KRONN_DOCKER_SOCKET=1' .env
+        grep -qF '/var/run/docker.sock:/var/run/docker.sock' docker-compose.override.yml
+        grep -q '^    group_add:' docker-compose.override.yml
+    done
+}
+
+@test "an explicit environment choice overrides the saved Docker socket setting both ways" {
+    socket_fixture
+    echo KRONN_DOCKER_SOCKET=0 > .env
+    KRONN_DOCKER_SOCKET=1 make .env _gen-override </dev/null
+    grep -qF '/var/run/docker.sock:/var/run/docker.sock' docker-compose.override.yml
+    KRONN_DOCKER_SOCKET=0 make .env _gen-override </dev/null
+    forbid grep -qx 'KRONN_DOCKER_SOCKET=1' .env
+    [ ! -e docker-compose.override.yml ]
+}
+
+@test "the socket stays off by default and only an exact 1 opts in" {
+    socket_fixture
+    make .env _gen-override </dev/null
+    [ ! -e docker-compose.override.yml ]
+    printf '%s\n' KRONN_DOCKER_SOCKET=1 KRONN_DOCKER_SOCKET=true > .env
+    make .env _gen-override </dev/null
+    [ ! -e docker-compose.override.yml ]
+    echo KRONN_DOCKER_SOCKET=1 > .env
+    KRONN_DOCKER_SOCKET='' make .env _gen-override </dev/null
+    [ ! -e docker-compose.override.yml ]
+}
