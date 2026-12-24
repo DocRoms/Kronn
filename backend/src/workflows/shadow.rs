@@ -637,6 +637,7 @@ fn blank_row(
         tokens_used: None,
         duration_ms: None,
         cost_usd: None,
+        cost_unknown_reason: None,
         model: None,
         stopped: None,
         started_at: now(),
@@ -1460,6 +1461,18 @@ async fn settle_stopped(
         .await;
 }
 
+/// A total can be a lower bound when only some attempts reported a cost.
+/// Preserve the first explanation alongside any known amount.
+pub(super) fn missing_cost_reason(result: &StepResult) -> Option<String> {
+    result
+        .agent_provenance
+        .as_ref()?
+        .attempts
+        .iter()
+        .filter(|a| a.cost_usd.is_none())
+        .find_map(|a| a.cost_unknown_reason.clone())
+}
+
 /// What a shadow spent: tokens, and the cost of the attempts that report one.
 pub(super) fn spent(result: &StepResult) -> (u64, Option<f64>, Option<String>) {
     let mut cost: Option<f64> = None;
@@ -1709,6 +1722,7 @@ async fn run_one(
             let (tokens, cost, model) = spent(&outcome.result);
             row.tokens_used = Some(tokens);
             row.cost_usd = cost;
+            row.cost_unknown_reason = missing_cost_reason(&outcome.result);
             row.model = model;
             row.output = cut(outcome.result.output.clone());
             row.status = if matches!(outcome.result.status, RunStatus::Success) {
@@ -2109,6 +2123,9 @@ pub struct ShadowExecution {
     pub duration_ms: Option<u64>,
     #[ts(optional)]
     pub cost_usd: Option<f64>,
+    /// Why the total is absent or only a lower bound (KT-1937).
+    #[ts(optional)]
+    pub cost_unknown_reason: Option<String>,
     /// The model the execution resolved, when it ran.
     #[ts(optional)]
     pub model: Option<String>,
@@ -2190,6 +2207,7 @@ pub fn main_execution(row: &StepShadowRow, result: Option<&StepResult>) -> Shado
             tokens_used: row.tokens_used,
             duration_ms: row.duration_ms,
             cost_usd: row.cost_usd,
+            cost_unknown_reason: row.cost_unknown_reason.clone(),
             stopped: None,
             html: ExecutionHtml::of(&row.output),
             artifact_id: None,
@@ -2214,6 +2232,7 @@ pub fn main_execution(row: &StepShadowRow, result: Option<&StepResult>) -> Shado
         tokens_used: tokens,
         duration_ms: result.map(|r| r.duration_ms),
         cost_usd: cost,
+        cost_unknown_reason: result.and_then(missing_cost_reason),
         model: model.or_else(|| identity.model.clone()),
         identity,
         stopped: None,
@@ -2232,6 +2251,7 @@ fn shadow_execution(row: &StepShadowRow) -> ShadowExecution {
         tokens_used: row.tokens_used,
         duration_ms: row.duration_ms,
         cost_usd: row.cost_usd,
+        cost_unknown_reason: row.cost_unknown_reason.clone(),
         model: row.model.clone().or_else(|| row.identity.model.clone()),
         stopped: row.stopped.clone(),
         html: ExecutionHtml::of(&row.output),

@@ -69,6 +69,27 @@ Attempts without a saved connection ID do not invent one.
 
 [src: file: frontend/src/components/workflows/AgentProvenance.tsx:36-75#AgentProvenanceDetails]
 
+## Cost in the comparison
+
+The step and its comparison explain a missing price. A successful local
+Ollama run shows zero. If only some attempts have a price, the comparison
+marks the known amount as a lower bound. Earlier shadow rows without
+a reason show that the cost was not measured.
+
+For a model routed through LiteLLM, the proxy owns the rate. In the proxy's
+model configuration, set `model_info.input_cost_per_token` and
+`model_info.output_cost_per_token` in USD per token. Divide a price per
+million tokens by 1,000,000. Set any separate cache rates according to the
+[LiteLLM cost map](https://docs.litellm.ai/docs/proxy/model_cost_map).
+On a new run, check that the gateway returns `x-litellm-response-cost`.
+Kronn uses the amount the proxy reports. A model alias alone cannot tell
+Kronn what the proxy charged. Changing rates leaves old runs unchanged.
+[src: file: backend/src/agents/runner.rs:8198-8207#response_cost_header_micros]
+
+For direct Claude Code runs, the standard and 1M context variants of
+Fable 5.2 use the [published rates](https://platform.claude.com/docs/en/about-claude/pricing)
+when the runtime supplies the detailed counters needed to price a reply.
+
 ## In templates and Artifact publication
 
 Later steps read the provenance of an earlier Agent step under

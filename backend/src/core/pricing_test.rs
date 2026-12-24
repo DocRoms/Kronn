@@ -253,6 +253,20 @@ fn snapshot_suffixes_resolve_to_their_family_and_nothing_else_does() {
 }
 
 #[test]
+fn fable_52_uses_its_own_rates_at_both_context_sizes() {
+    for model in ["claude-fable-5-2", "claude-fable-5-2[1m]"] {
+        assert_eq!(
+            rates_for_model(model),
+            Some(listed(8.0, 0.2, Some(10.0), 40.0))
+        );
+        assert_eq!(
+            message_cost("LiteLlm", Some(model), None),
+            CostOutcome::Unknown(UnknownCost::ProviderCostMissing)
+        );
+    }
+}
+
+#[test]
 fn ollama_is_free_whatever_was_reported_and_litellm_is_not_assumed_free() {
     assert_eq!(message_cost("Ollama", None, None), CostOutcome::Known(0.0));
     assert_eq!(

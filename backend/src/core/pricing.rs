@@ -266,6 +266,10 @@ const MODEL_RATES: &[(&str, ModelRates)] = &[
     ("claude-sonnet-5-5", anthropic(2.0, 10.0)),
     ("claude-fable-5", anthropic(10.0, 50.0)),
     ("claude-fable-5-1", listed(10.0, 0.25, Some(12.5), 50.0)),
+    // https://platform.claude.com/docs/en/about-claude/pricing — standard
+    // and 1M context share these rates, including five-minute cache writes.
+    ("claude-fable-5-2", listed(8.0, 0.20, Some(10.0), 40.0)),
+    ("claude-fable-5-2[1m]", listed(8.0, 0.20, Some(10.0), 40.0)),
 ];
 
 /// Drop a trailing `-latest`, `-YYYY-MM-DD` or `-YYYYMMDD` so a snapshot id

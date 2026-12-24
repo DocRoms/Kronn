@@ -87,6 +87,7 @@ fn row(run_id: &str, shadow_id: &str) -> StepShadowRow {
         tokens_used: None,
         duration_ms: None,
         cost_usd: None,
+        cost_unknown_reason: None,
         model: None,
         stopped: None,
         started_at: chrono::Utc::now().to_rfc3339(),

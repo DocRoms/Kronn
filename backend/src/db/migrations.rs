@@ -1254,6 +1254,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "337_message_target_session_trace",
         include_str!("sql/337_message_target_session_trace.sql"),
     ),
+    (
+        "338_shadow_cost_reason",
+        include_str!("sql/338_shadow_cost_reason.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

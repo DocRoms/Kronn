@@ -273,7 +273,30 @@ export function clip(text: string, max: number): { text: string; clipped: boolea
   return chars.length > max ? { text: chars.slice(0, max).join(''), clipped: true } : { text, clipped: false };
 }
 
-/** Cost as shown: `null` is unknown, never free. */
+/** Stable reasons recorded by pricing::UnknownCost and workflow attempts. */
+const costReasons = new Map([
+  ['only a token total was reported, not the input/output split', 'split'],
+  ['cache reads were not reported', 'read'],
+  ['cache writes were not reported', 'write'],
+  ['cache writes were reported but this model has no write rate', 'writeRate'],
+  ['the serving model was not recorded', 'model'],
+  ['no confirmed rate for the serving model', 'noRate'],
+  ['the provider returned no cost for this model', 'provider'],
+  ['several models served the attempt, so its aggregate usage cannot be priced', 'multiple'],
+  ['the runtime reported no usage for this attempt', 'usage'],
+  ['the attempt failed before the runtime reported its usage', 'usage'],
+]);
+
+/** A missing counter or price is not a zero. A known subtotal is a lower bound. */
+export function executionCost(
+  cost: number | null | undefined, reason: string | null | undefined, local: boolean, t: Translate,
+): string {
+  if (local && (cost == null || cost === 0)) return `$0 · ${t('wf.cost.local')}`;
+  if (cost != null && !reason) return formatCost(cost);
+  const why = t(`wf.cost.${costReasons.get(reason ?? '') ?? 'unmeasured'}`);
+  return cost == null ? why : `≥ ${formatCost(cost)} · ${why}`;
+}
+
 export function formatCost(cost: number | null | undefined): string {
   if (cost == null) return '—';
   return `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}`;

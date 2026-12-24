@@ -15258,6 +15258,7 @@ mod tests {
             tokens_used: None,
             duration_ms: None,
             cost_usd: None,
+            cost_unknown_reason: None,
             model: None,
             stopped: None,
             started_at: "2026-12-07T00:00:00Z".into(),

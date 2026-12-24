@@ -105,7 +105,7 @@ impl BudgetAxis {
             name: name.to_string(),
             current,
             ceiling,
-            ratio: current.and_then(|value| (ceiling > 0).then(|| value / ceiling as f64)),
+            ratio: current.and_then(|value| (ceiling > 0).then_some(value / ceiling as f64)),
         }
     }
 
