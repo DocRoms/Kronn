@@ -13,6 +13,7 @@ function localPath(url) {
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const targets = new Map();
 const references = new Map();
+const previews = new Set();
 const failures = new Set();
 const screenshots = process.env.SITE_SCREENSHOTS;
 const pages = ['index','agents','automatiser','suivi','connexions','reprise','installer','fonctions','media/brief','media/col/index'];
@@ -47,6 +48,25 @@ try {
         await page.evaluate(() => document.fonts.ready);
         if (!name.includes('/')) assert.ok(await page.locator('footer .brand').count(), 'missing footer');
         assert.equal(await page.locator('html').getAttribute('lang'),lang === 'zh' ? 'zh-Hans' : lang);
+        const preview = await page.evaluate(async base => {
+          const meta = key => document.querySelector('meta[property="'+key+'"],meta[name="'+key+'"]')?.content;
+          const image = new Image();
+          const source = new URL(meta('og:image'));
+          image.src = new URL(source.pathname.slice('/Kronn/'.length),base).href;
+          await image.decode();
+          return {
+            url:source.href, width:image.naturalWidth, height:image.naturalHeight,
+            same:meta('twitter:image')===source.href && meta('twitter:image:alt')===meta('og:image:alt') &&
+              !!meta('og:image:alt') && meta('og:url')===document.querySelector('[rel=canonical]').href &&
+              meta('og:title')===document.title && meta('twitter:title')===document.title &&
+              !!meta('description') && meta('description')===meta('og:description') &&
+              meta('description')===meta('twitter:description')
+          };
+        },site.href);
+        assert.ok(preview.same && preview.width===1200 && preview.height===630, current.href);
+        const topic=name==='media/brief'?'brief':name==='media/col/index'?'col':name;
+        assert.equal(preview.url,'https://docroms.github.io/Kronn/share/'+topic+'-'+lang+'.jpg');
+        previews.add(preview.url);
         assert.equal(await page.locator('.language option').count(),4);
         targets.set(current.pathname, await page.locator('[id]').evaluateAll(list => list.map(el=>el.id)));
         const links = await page.locator('a[href]').evaluateAll(list => list.map(a=>a.href));
@@ -143,6 +163,7 @@ try {
     const [path,id] = url.split('#');
     if (!targets.get(path)?.includes(id)) failures.add(from+' links to missing '+url);
   }
+  assert.equal(previews.size, pages.length*locales.length);
   console.log(references.size+' distinct fragment links checked');
 } finally {
   await browser.close();
