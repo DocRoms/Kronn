@@ -38684,6 +38684,149 @@ async fn room_agent_lifecycle_fixture(db: &std::sync::Arc<Database>) -> String {
     .unwrap()
 }
 
+#[tokio::test]
+async fn a_native_live_check_requires_the_current_principal_turn() {
+    use crate::agents::tools::ToolCall;
+    use crate::api::agent_tools::KronnToolExecutor;
+    use serde_json::json;
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let first = room_agent_lifecycle_fixture(&db).await;
+    let dod = db
+        .with_conn(move |conn| {
+            let now = "2026-01-01T00:00:00Z";
+            conn.execute(
+            "INSERT INTO projects (id,name,path,created_at,updated_at) VALUES ('p','p','p',?1,?1)",
+            [now],
+        )?;
+            conn.execute(
+                "UPDATE discussions SET agent='Ollama', project_id='p' WHERE id='d-parent'",
+                [],
+            )?;
+            let edit = serde_json::from_value(json!({"project_ids":["p"],"definition_of_done":[
+                {"sentence":"see the change","verification":"post_integration","completed":false}
+            ]}))?;
+            let task = crate::db::planning::update_task(conn, "t-1", &edit)?;
+            conn.execute(
+                "UPDATE task_executions SET status='Done', created_at=?1 WHERE id=?2",
+                [now, &first],
+            )?;
+            Ok(task.definition_of_done[0].id.clone())
+        })
+        .await
+        .unwrap();
+    let state = state_for(&db);
+    let agent = |job: &str| {
+        KronnToolExecutor::arc(
+            state.clone(),
+            Some("d-parent".into()),
+            AgentType::Ollama,
+            Some("msg-1".into()),
+            Some(job.into()),
+        )
+    };
+    let worker = KronnToolExecutor::arc_for_worker_room(
+        state.clone(),
+        Some("d-parent".into()),
+        AgentType::Ollama,
+        Some("msg-1".into()),
+        Some("job-1".into()),
+        None,
+    );
+    let call = ToolCall {
+        id: "test".into(),
+        name: "task_update_dod".into(),
+        arguments: json!({"task_id":"t-1","dod_id":dod,"completed":true,"evidence":"observed"}),
+    };
+    assert!(!worker.execute(&call).await.ok);
+    assert!(!agent("job-done").execute(&call).await.ok);
+    let principal = agent("job-1");
+    let result = principal.execute(&call).await;
+    assert!(result.ok, "{}", result.content);
+    // The executor outlives the decision it read. A new execution in a
+    // different room invalidates its authority, even with its dispatch running.
+    db.with_conn(|conn| {
+        crate::db::orchestration::launch_single_task(
+            conn,
+            &crate::models::LaunchSingleTaskInput::new("t-1", "d-other"),
+            &crate::models::OrchestrationActor {
+                kind: crate::models::PlanningActorKind::Backend,
+                id: Some("test".into()),
+                session_id: None,
+                source_message_id: None,
+                token_declared: false,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let result = principal.execute(&call).await;
+    assert!(!result.ok, "{}", result.content);
+    assert!(
+        result.content.to_string().contains("ask a human"),
+        "{}",
+        result.content
+    );
+}
+
+#[tokio::test]
+async fn only_the_proven_active_principal_can_change_a_live_check_over_the_bridge() {
+    use crate::api::planning::update_task_as;
+    use crate::core::bridge_token::BridgeCaller;
+    use serde_json::json;
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let id = room_agent_lifecycle_fixture(&db).await;
+    let state = state_for(&db);
+    let write = |room: &str, add: bool| {
+        let grant = BridgeCaller {
+            token_id: "test".into(),
+            project: None,
+            own_discussions: vec![room.into()],
+            own_run: None,
+            agent: Some(crate::core::api_access::AgentIdentity {
+                agent_type: AgentType::Codex,
+                model: None,
+            }),
+            room_agent_of: vec![room.into()],
+            own_execution: None,
+            own_sessions: vec![],
+            full_access: false,
+        };
+        let items = if add {
+            json!([{"sentence":"verify in production","verification":"post_integration","completed":false}])
+        } else {
+            json!([])
+        };
+        let body = serde_json::from_value(json!({
+            "definition_of_done":items,"actor":{"kind":"agent","id":"claim","token_declared":true},
+            "room_agent":{"discussion_id":"d-parent","agent_type":"Codex","dispatch_job_id":"job-1","source_message_id":"msg-1"},
+        })).unwrap();
+        update_task_as(
+            State(state.clone()),
+            Some(axum::Extension(grant)),
+            Path("t-1".into()),
+            Json(body),
+        )
+    };
+    assert!(!write("d-other", true).await.0.success);
+    let result = write("d-parent", true).await.0;
+    assert!(result.success, "{:?}", result.error);
+    assert!(!write("d-other", false).await.0.success);
+    assert!(write("d-parent", false).await.0.success);
+    // Cancellation after the intent was prepared must be seen at write time.
+    let pending = write("d-parent", true);
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET status='Cancelled' WHERE id=?1",
+            [id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(!pending.await.0.success);
+}
+
 fn lifecycle_room(disc: &str, job: &str, msg: &str) -> SpawnedAgentCaller {
     SpawnedAgentCaller {
         discussion_id: disc.into(),

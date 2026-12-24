@@ -473,6 +473,9 @@ Release notes for 0.9.3 and earlier are available in the
   heredoc that macOS Bash 3.2 may reject because of an unmatched backtick (KT-2483).
 - Shared discussions use the same system certificate trust as pairing,
   including company proxies with a trusted private authority (KT-2363).
+- The current execution principal can set and clear live checks from the
+  bridge and verify them from an HTTP discussion. A refusal explains who
+  can act when a check still needs evidence (KT-1961).
 
 ### Internal
 

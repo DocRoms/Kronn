@@ -1704,7 +1704,7 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route(
             "/api/planning/tasks/{id}",
-            get(api::planning::read_task).patch(api::planning::update_task),
+            get(api::planning::read_task).patch(api::planning::update_task_as),
         )
         .route(
             "/api/planning/tasks/{id}/dod/{dod_id}",

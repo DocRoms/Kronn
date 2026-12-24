@@ -12095,6 +12095,21 @@ class PlanningToolTests(unittest.TestCase):
         self.assertIsNone(body["blocked_reason"])
         self.assertEqual(body["actor"]["id"], "ClaudeCode")
 
+    def test_task_update_derives_the_live_check_principal_outside_tool_arguments(self):
+        with mock.patch.object(self.mod, "_http", self.fake_http), \
+             mock.patch.object(self.mod, "_task_exec_principal", return_value={"source_session_id": "joined", "source_agent": "Codex"}):
+            self.mod.call_task_update({
+                "task_id": "KT-42", "definition_of_done": [],
+                "source_session_id": "model", "room_agent": {"discussion_id": "model"},
+            })
+        body = self.fake_http.call_args.args[2]
+        self.assertEqual(body["source_session_id"], "joined")
+        self.assertNotIn("room_agent", body)
+        with mock.patch.object(self.mod, "_http", self.fake_http), \
+             mock.patch.object(self.mod, "_task_exec_principal", side_effect=RuntimeError):
+            self.mod.call_task_update({"task_id": "KT-42", "definition_of_done": []})
+        self.assertNotIn("source_session_id", self.fake_http.call_args.args[2])
+
     def test_task_update_dod_is_an_atomic_narrow_write(self):
         with mock.patch.object(self.mod, "_http", self.fake_http), \
              mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"):

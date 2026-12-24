@@ -203,17 +203,35 @@ pub fn task_compact_view(task: &PlanningTaskDetail) -> serde_json::Value {
 }
 
 pub async fn update_task(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
+    state: State<AppState>,
+    path: Path<String>,
     Json(request): Json<UpdatePlanningTaskRequest>,
 ) -> Json<ApiResponse<PlanningTaskDetail>> {
+    update_task_as(state, None, path, Json(PlanningWrite::new(request, None))).await
+}
+
+pub async fn update_task_as(
+    State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    Path(id): Path<String>,
+    Json(body): Json<PlanningWrite<UpdatePlanningTaskRequest>>,
+) -> Json<ApiResponse<PlanningTaskDetail>> {
+    let request = &body.request;
     let closes = matches!(
         request.status,
         Some(crate::models::PlanningTaskStatus::Done | crate::models::PlanningTaskStatus::Archived)
     );
     match state
         .db
-        .with_conn(move |connection| crate::db::planning::update_task(connection, &id, &request))
+        .with_conn(move |connection| {
+            let tx = connection.unchecked_transaction()?;
+            let edit = body.request.definition_of_done.is_some();
+            let (mut request, proof) = body.resolve(&tx, &id, bridge, edit);
+            let principal = name_principal(&mut request.actor, proof);
+            let task = crate::db::planning::update_task_as(&tx, &id, &request, principal)?;
+            tx.commit()?;
+            Ok(task)
+        })
         .await
     {
         Ok(task) => {
@@ -255,9 +273,9 @@ pub async fn update_dod_item(
 /// A DoD write with the principal identity the bridge derives, the same fields
 /// the execution tools send (KT-1954). Never part of a tool's input schema.
 #[derive(Debug, serde::Deserialize)]
-pub struct UpdateDodItemBody {
+pub struct PlanningWrite<T> {
     #[serde(flatten)]
-    pub request: UpdatePlanningDodItemRequest,
+    pub request: T,
     #[serde(default)]
     pub source_agent: String,
     #[serde(default)]
@@ -268,52 +286,76 @@ pub struct UpdateDodItemBody {
     pub room_agent: Option<serde_json::Value>,
 }
 
+pub type UpdateDodItemBody = PlanningWrite<UpdatePlanningDodItemRequest>;
+
+impl<T> PlanningWrite<T> {
+    pub fn new(request: T, room_agent: Option<serde_json::Value>) -> Self {
+        Self {
+            request,
+            room_agent,
+            source_agent: String::new(),
+            source_session_id: String::new(),
+        }
+    }
+
+    /// The caller holds the same transaction through the write. A changed
+    /// execution cannot be committed under the previous principal's proof.
+    fn resolve(
+        self,
+        tx: &rusqlite::Transaction<'_>,
+        task_id: &str,
+        bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+        check: bool,
+    ) -> (T, Option<(String, String)>) {
+        let principal = if check {
+            crate::api::orchestration::live_check_principal(
+                tx,
+                task_id,
+                &self.source_agent,
+                &self.source_session_id,
+                self.room_agent
+                    .and_then(|room| serde_json::from_value(room).ok()),
+                bridge.as_deref(),
+            )
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+        (self.request, principal)
+    }
+}
+
+fn name_principal(
+    actor: &mut crate::models::PlanningActor,
+    proof: Option<(String, String)>,
+) -> bool {
+    if let Some((agent, session)) = proof {
+        actor.id = Some(agent);
+        actor.session_id = Some(session);
+        return true;
+    }
+    false
+}
+
 pub async fn update_dod_item_as(
     State(state): State<AppState>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     Path((task_id, dod_id)): Path<(String, String)>,
     Json(body): Json<UpdateDodItemBody>,
 ) -> Json<ApiResponse<PlanningTaskDetail>> {
-    let bridge = bridge.map(|axum::Extension(caller)| caller);
     match state
         .db
         .with_conn(move |connection| {
-            let UpdateDodItemBody {
-                mut request,
-                source_agent,
-                source_session_id,
-                room_agent,
-            } = body;
-            // Only a live check asks who the principal is: an ordinary item
-            // never depends on the state of the task's executions. Proven in
-            // the same connection turn as the write it authorises; a proof
-            // that cannot be read is no proof.
-            let principal = if crate::db::planning::dod_item_is_live_check(connection, &dod_id)? {
-                crate::api::orchestration::live_check_principal(
-                    connection,
-                    &task_id,
-                    &source_agent,
-                    &source_session_id,
-                    room_agent.and_then(|room| serde_json::from_value(room).ok()),
-                    bridge.as_ref(),
-                )
-                .ok()
-                .flatten()
-            } else {
-                None
-            };
-            // The journal names the identity that was proven, whole.
-            if let Some((agent, session)) = &principal {
-                request.actor.id = Some(agent.clone());
-                request.actor.session_id = Some(session.clone());
-            }
-            crate::db::planning::update_dod_item_as(
-                connection,
-                &task_id,
-                &dod_id,
-                &request,
-                principal.is_some(),
-            )
+            let tx = connection.unchecked_transaction()?;
+            let live = crate::db::planning::dod_item_is_live_check(&tx, &dod_id)?;
+            let (mut request, proof) = body.resolve(&tx, &task_id, bridge, live);
+            let principal = name_principal(&mut request.actor, proof);
+            let task = crate::db::planning::update_dod_item_as(
+                &tx, &task_id, &dod_id, &request, principal,
+            )?;
+            tx.commit()?;
+            Ok(task)
         })
         .await
     {

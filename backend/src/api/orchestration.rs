@@ -23991,7 +23991,11 @@ pub fn live_check_principal(
     else {
         return Ok(None);
     };
-    if !principal_is_authorized(conn, &execution.parent_discussion_id, &caller)? {
+    if matches!(
+        execution.status,
+        TaskExecutionStatus::Cancelled | TaskExecutionStatus::Failed
+    ) || !principal_is_authorized(conn, &execution.parent_discussion_id, &caller)?
+    {
         return Ok(None);
     }
     match &caller {
