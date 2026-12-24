@@ -5348,6 +5348,13 @@ fn work_found(
             }
             .describe(&shown),
         );
+        if !found.uncommitted.is_empty() {
+            lines.push(format!(
+                "{shown} is checked without its local core.ignorecase, core.autocrlf, \
+                 core.eol, core.safecrlf, filter.* or info/exclude. These can hide changes \
+                 or run programs. Check the files before removing the checkout."
+            ));
+        }
         submodules.push((relative.clone(), found));
     }
     Ok(WorkFound {
@@ -10229,6 +10236,56 @@ mod tests {
                 assert!(checkout.exists());
             }
         }
+    }
+
+    #[cfg(unix)] // changes a POSIX executable bit
+    #[test]
+    #[serial_test::parallel]
+    fn a_nested_submodule_and_a_task_release_honour_filemode_off() {
+        use std::os::unix::fs::PermissionsExt;
+        let change_mode = |dir: &Path, file: &str| {
+            git(dir, &["config", "core.filemode", "00"]);
+            let path = dir.join(file);
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            fs::set_permissions(path, fs::Permissions::from_mode(mode ^ 0o100)).unwrap();
+        };
+        let (repo, checkout) = discussion_worktree_with_nested_submodule("mode-inner", None);
+        change_mode(&checkout.join("sub/in"), "inner.txt");
+        remove_deleted(repo.path(), &checkout.to_string_lossy()).unwrap();
+        assert!(!checkout.exists());
+
+        let (repo, _upstream) = make_test_repo_with_submodule("mode-task");
+        let base = head_sha(repo.path());
+        let task = create_task_worktree(repo.path(), "KT-2120", "mode", &base).unwrap();
+        change_mode(&Path::new(&task.path).join("sub"), "lib.txt");
+        let evidence = tempfile::tempdir().unwrap();
+        remove_cancelled_task_worktree(repo.path(), &task.path, &task.branch, evidence.path())
+            .unwrap();
+        assert!(!Path::new(&task.path).exists());
+    }
+
+    #[test]
+    #[serial_test::parallel]
+    fn a_local_submodule_exclusion_never_hides_work_and_the_refusal_explains_why() {
+        let (repo, checkout) = discussion_worktree_with_submodule("local-exclude");
+        let sub = checkout.join("sub");
+        let info = git_dir_of(&sub).join("info");
+        fs::create_dir_all(&info).unwrap();
+        fs::write(info.join("exclude"), "notes.txt\n").unwrap();
+        fs::write(sub.join("notes.txt"), "keep this").unwrap();
+        let reason = remove_deleted(repo.path(), &checkout.to_string_lossy()).unwrap_err();
+        for expected in [
+            "notes.txt",
+            "info/exclude",
+            "core.ignorecase",
+            "core.autocrlf",
+            "core.eol",
+            "core.safecrlf",
+            "filter.*",
+        ] {
+            assert!(reason.contains(expected), "{reason}");
+        }
+        assert!(sub.join("notes.txt").exists());
     }
 
     /// KT-2084 — a submodule where links are checked out as files (`core.symlinks = false`,

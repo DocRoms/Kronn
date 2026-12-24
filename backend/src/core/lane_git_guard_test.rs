@@ -1254,7 +1254,7 @@ const EXPLAINED_GIT_ALLOWED: &[(&str, usize)] = &[
     ("core/git_global_config.rs", 5),
     ("core/integration_seed.rs", 2),
     ("core/lane_git.rs", 8),
-    ("core/lane_git_snapshot.rs", 4),
+    ("core/lane_git_snapshot.rs", 3),
     ("core/repository_bundles.rs", 2),
     ("core/upstream_mirror.rs", 1),
     ("core/worktree.rs", 3),

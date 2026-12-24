@@ -2170,15 +2170,15 @@ pub fn nested_config_keys(config: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// [`nested_config_keys`] with each value (`None`: a key written without one).
-pub fn nested_config_entries(config: &Path) -> Result<Vec<(String, Option<String>)>, String> {
+/// Read only this file, regardless of inherited Git configuration.
+fn nested_config_command(config: &Path) -> std::process::Command {
     // lane-git-allow: reads one configuration file (`config --file`), not a worktree.
     let mut command = crate::core::cmd::git_cmd();
     command
         .arg("--git-dir=/dev/null")
         .args(["config", "--file"])
         .arg(config)
-        .args(["--no-includes", "--null", "--list"])
+        .arg("--no-includes")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR")
@@ -2189,6 +2189,13 @@ pub fn nested_config_entries(config: &Path) -> Result<Vec<(String, Option<String
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .current_dir(config.parent().unwrap_or_else(|| Path::new("/")));
+    command
+}
+
+/// [`nested_config_keys`] with each value (`None`: a key written without one).
+pub fn nested_config_entries(config: &Path) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut command = nested_config_command(config);
+    command.args(["--null", "--list"]);
     let output = snapshot::bounded_output(command, "config --list")
         .map_err(|error| format!("could not be listed by git ({error})"))?;
     if !output.status.success() {
@@ -2465,6 +2472,7 @@ fn vet_nested_git_dir(git_dir: &Path, label: &str, work_tree: Option<&Path>) -> 
         .into_iter()
         .filter(|(key, value)| {
             !(nested_key_is_plain(key)
+                || key == "core.longpaths"
                 || submodule_init_key(key, value.as_deref())
                 || key == "core.worktree" && names_own_work_tree(value))
         })
@@ -2479,7 +2487,7 @@ fn vet_nested_git_dir(git_dir: &Path, label: &str, work_tree: Option<&Path>) -> 
         )))
     } else {
         Err(format!(
-            "has a `{label}/config` with settings Kronn does not trust: {}",
+            "has a `{label}/config` with settings Kronn does not trust: {}. The copy does not read these settings",
             unknown.join(", ")
         ))
     }
