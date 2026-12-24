@@ -8631,3 +8631,60 @@ fn model_id_guard_task_worker_and_campaign_models_are_refused() {
         "nothing written"
     );
 }
+
+/// KT-2229 — a running command holds the clock for a while, up to the bound of a
+/// tool in flight; past it, the notice says which sign was missing.
+#[test]
+fn a_running_command_holds_the_silent_worker_clock_up_to_its_bound() {
+    use crate::db::execution_activity::hold_activity_for_running_command as hold;
+    let conn = setup();
+    let execution = working_execution(&conn, "t-command", 2229);
+    let now = Utc::now();
+    conn.execute(
+        "UPDATE task_execution_recovery SET last_activity_at = ?2, activity_deadline_at = ?3 \
+         WHERE task_execution_id = ?1",
+        params![
+            execution.id,
+            (now - chrono::Duration::minutes(30)).to_rfc3339(),
+            (now - chrono::Duration::minutes(10)).to_rfc3339()
+        ],
+    )
+    .unwrap();
+    let silent = || {
+        expired_execution_timeouts(&conn, Utc::now())
+            .unwrap()
+            .contains(&(execution.id.clone(), ExecutionTimeoutKind::Activity))
+    };
+    assert!(silent());
+    assert!(!hold(&conn, &execution.id, 20 * 60, 0, now).unwrap());
+    assert!(silent(), "past its bound the command counts as hung");
+    // Time slept is not part of the bound.
+    assert!(hold(&conn, &execution.id, 20 * 60, 15 * 60, now).unwrap());
+    assert!(!silent());
+
+    conn.execute(
+        "UPDATE task_execution_recovery SET activity_deadline_at = ?2 WHERE task_execution_id = ?1",
+        params![execution.id, now.to_rfc3339()],
+    )
+    .unwrap();
+    assert!(apply_execution_timeout_with(
+        &conn,
+        &execution.id,
+        ExecutionTimeoutKind::Activity,
+        SilenceEvidence::NoCommand,
+    )
+    .unwrap());
+    let told: String = conn
+        .query_row(
+            "SELECT content FROM messages WHERE content LIKE '%' || ?1 || '%' \
+             ORDER BY rowid DESC LIMIT 1",
+            [&execution.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        told.contains("Aucune commande lancée par ce worker")
+            || told.contains("No command started by this worker"),
+        "{told}"
+    );
+}

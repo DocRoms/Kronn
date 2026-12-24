@@ -1988,11 +1988,22 @@ pub fn start_resilience_watchdog(state: AppState) {
                 if kind == crate::models::ExecutionTimeoutKind::TotalDuration && !awaiting_review {
                     cancel_provider_run();
                 }
+                let mut evidence = crate::db::orchestration::SilenceEvidence::Unverified;
+                if kind == crate::models::ExecutionTimeoutKind::Activity {
+                    if let Some((Some(dispatch), _, _)) = keys.as_ref() {
+                        match silence_evidence(&state, &execution_id, dispatch).await {
+                            Some(found) => evidence = found,
+                            None => continue,
+                        }
+                    }
+                }
                 let id = execution_id.clone();
                 match state
                     .db
                     .with_conn(move |conn| {
-                        crate::db::orchestration::apply_execution_timeout(conn, &id, kind)
+                        crate::db::orchestration::apply_execution_timeout_with(
+                            conn, &id, kind, evidence,
+                        )
                     })
                     .await
                 {
@@ -2092,6 +2103,56 @@ fn host_wake_notice(lang: RoomLang, slept: std::time::Duration, workers: &[Strin
         format!("**Ordenador reactivado — workers relanzados**\n\nEl ordenador estuvo en reposo unos {minutes} min. Estos workers se habían detenido: Kronn los relanzó una vez, en su subdiscusión y su worktree. Los demás continúan.\n\n{list}"),
         format!("**电脑已唤醒 — worker 已重新启动**\n\n电脑休眠了约 {minutes} 分钟。以下 worker 已停止：Kronn 在各自的子讨论和工作树中重新启动了一次。其他 worker 继续运行。\n\n{list}"),
     )
+}
+
+/// KT-2229 — what the process table says before a silent worker is interrupted;
+/// `None` when a command of its own still runs and the clock is held.
+pub async fn silence_evidence(
+    state: &AppState,
+    execution_id: &str,
+    dispatch_id: &str,
+) -> Option<crate::db::orchestration::SilenceEvidence> {
+    use crate::core::dispatch_reaper::RunCommand;
+    use crate::db::orchestration::SilenceEvidence;
+    let id = execution_id.to_string();
+    let last = state
+        .db
+        .with_conn(move |conn| crate::db::orchestration::get_execution_recovery(conn, &id))
+        .await
+        .ok()
+        .flatten()
+        .map(|recovery| recovery.last_activity_at);
+    let Some(last) = last else {
+        return Some(SilenceEvidence::Unverified);
+    };
+    let dispatch = dispatch_id.to_string();
+    let command = tokio::task::spawn_blocking(move || {
+        crate::core::dispatch_reaper::running_command(&dispatch, last.timestamp())
+    })
+    .await
+    .unwrap_or(RunCommand::Unknown);
+    match command {
+        RunCommand::Unknown => Some(SilenceEvidence::Unverified),
+        RunCommand::Absent => Some(SilenceEvidence::NoCommand),
+        RunCommand::Running => {
+            let id = execution_id.to_string();
+            let slept = state.host_wake.slept_since(last).as_secs() as i64;
+            let held = state
+                .db
+                .with_conn(move |conn| {
+                    crate::db::execution_activity::hold_activity_for_running_command(
+                        conn,
+                        &id,
+                        crate::db::orchestration::tool_in_flight_cap_secs(),
+                        slept,
+                        chrono::Utc::now(),
+                    )
+                })
+                .await
+                .unwrap_or(true);
+            (!held).then_some(SilenceEvidence::CommandHung)
+        }
+    }
 }
 
 /// KT-2118 — the key under which the completion observer of a dispatch is
