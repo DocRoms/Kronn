@@ -1019,6 +1019,7 @@ fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
             code.starts_with("batch_")
                 || code.starts_with("quick_")
                 || code.starts_with("instruction_")
+                || code.starts_with("workflow_save_")
                 || code.starts_with("contact_")
                 || code.starts_with("commit_")
                 || code.starts_with("docs_dir_")

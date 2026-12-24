@@ -1347,6 +1347,26 @@ describe('WorkflowWizard — save handler', () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
+  it('explains a coded save refusal, keeps the draft and folds the technical detail', async () => {
+    const raw = 'Workflow name too long (max 200 chars)';
+    createMock.mockRejectedValueOnce(new ApiRequestError(raw, 'workflow_save_name_long', {
+      success: false, error: raw, error_code: 'workflow_save_name_long', error_params: { max: '200' },
+    }));
+    toSummary();
+    fireEvent.click(screen.getByText('wiz.create'));
+    const summary = await screen.findByText('refusal.workflowSaveNameLong:200');
+    const banner = summary.closest('[role="alert"]');
+    expect(banner).toBeInTheDocument();
+    const detail = banner?.querySelector('details');
+    expect(detail).not.toHaveAttribute('open');
+    expect(detail).toHaveTextContent(raw);
+    fireEvent.click(screen.getByLabelText('common.dismiss'));
+    expect(screen.queryByText(raw)).toBeNull();
+    fireEvent.click(screen.getByText('wiz.previous'));
+    fireEvent.click(screen.getByText('wiz.previous'));
+    expect(screen.getByLabelText('wiz.name')).toHaveValue('SaveMe');
+  });
+
   it('shows a save refusal whole, even one that names the timeout field (KT-2212)', async () => {
     const refusal = 'Exec allowlist « nice » : `nice` cannot invoke a shell or command wrapper: it runs another program, '
       + 'and Kronn never runs a wrapper or a launcher as a command. Name the program itself; for a time limit, use the timeout field.';

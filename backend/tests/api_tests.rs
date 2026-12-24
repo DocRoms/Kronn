@@ -14351,6 +14351,99 @@ async fn mark_bootstrapped_route_exists() {
 // Workflow creation test
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// KT-2377 — the create and update paths should explain the same refusal.
+#[tokio::test]
+async fn workflow_save_refusals_include_limits_on_create_and_edit() {
+    use serde_json::json;
+    let app = test_app();
+    let step = json!({
+        "name": "Review", "agent": "ClaudeCode", "prompt_template": "Review",
+        "mode": { "type": "Normal" }
+    });
+    let body = json!({
+        "name": "界".repeat(200), "trigger": { "type": "Manual" },
+        "steps": [step], "actions": [], "safety": { "sandbox": false, "require_approval": false }
+    });
+    let (_, created) = post_json(app.clone(), "/api/workflows", body.clone()).await;
+    assert_eq!(created["success"], true, "{created}");
+    let path = format!("/api/workflows/{}", created["data"]["id"].as_str().unwrap());
+    let (_, updated) = put_json_root(app.clone(), &path, json!({"name":"é".repeat(200)})).await;
+    assert_eq!(updated["success"], true, "{updated}");
+    let mut broken = step.clone();
+    broken["prompt_template"] = json!("{{steps.absent.output}}");
+    for (patch, code, max) in [
+        (json!({"steps":[broken]}), "workflow_save_references", None),
+        (
+            json!({"variables":[{"name":"","label":"x","placeholder":"x"}]}),
+            "workflow_save_variables",
+            None,
+        ),
+        (
+            json!({"trigger":{"type":"Cron","schedule":"0 9 * * *","timezone":"Invalid/Zone"}}),
+            "workflow_save_trigger",
+            None,
+        ),
+        (
+            json!({"name":"界".repeat(201)}),
+            "workflow_save_name_long",
+            Some("200"),
+        ),
+        (
+            json!({"steps":vec![step.clone();21]}),
+            "workflow_save_too_many_steps",
+            Some("20"),
+        ),
+        (
+            json!({"guards":{"timeout_seconds":0}}),
+            "workflow_save_timeout",
+            None,
+        ),
+        (
+            json!({"guards":{"max_llm_calls":0}}),
+            "workflow_save_calls",
+            None,
+        ),
+        (
+            json!({"guards":{"loop_detection_max_revisits":0}}),
+            "workflow_save_revisits",
+            None,
+        ),
+        (
+            json!({"retention":{"no_op_hours":8785}}),
+            "workflow_save_keep_hours",
+            Some("8784"),
+        ),
+        (
+            json!({"retention":{"failure_days":3661}}),
+            "workflow_save_keep_days",
+            Some("3660"),
+        ),
+        (
+            json!({"retention":{"success_days":3661}}),
+            "workflow_save_keep_days",
+            Some("3660"),
+        ),
+    ] {
+        let mut full = body.clone();
+        full.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let (_, create) = post_json(app.clone(), "/api/workflows", full).await;
+        let (_, edit) = put_json_root(app.clone(), &path, patch).await;
+        for refused in [create, edit] {
+            assert_eq!(refused["error_code"], code, "{refused}");
+            assert_eq!(refused["error_params"]["max"].as_str(), max, "{refused}");
+            assert!(refused["error"].as_str().is_some_and(|s| !s.is_empty()));
+        }
+    }
+    let mut empty = body;
+    empty["steps"] = json!([]);
+    let (_, refused) = post_json(app.clone(), "/api/workflows", empty).await;
+    assert_eq!(refused["error_code"], "workflow_save_steps_empty");
+    let (_, saved) = get_json(app, &path).await;
+    assert_eq!(saved["data"]["name"], "é".repeat(200));
+}
+
 #[tokio::test]
 async fn workflow_create_with_valid_payload_returns_ok() {
     let state = test_state();

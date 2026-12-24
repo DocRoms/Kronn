@@ -6,7 +6,7 @@ settings. An empty or absent list retains the existing launch policy. This is
 an explicit per-step declaration; listing a companion project in documentation
 does not automatically grant access.
 [src: file: backend/src/models/workflows.rs:1338-1342#read_only_repos]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4968-4971#read_only_repos]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4972-4975#read_only_repos]
 
 ```json
 {
@@ -458,8 +458,8 @@ setup output, a `CollectApiData` source and a Quick Exec run keep the
 historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
-[src: file: backend/src/workflows/exec_step.rs:1807-1852#captured_text]
-[src: file: backend/src/workflows/exec_step.rs:1827-1844#truncation_marker@use]
+[src: file: backend/src/workflows/exec_step.rs:1817-1862#captured_text]
+[src: file: backend/src/workflows/exec_step.rs:1837-1854#truncation_marker@use]
 
 ### Native Windows: no run folder yet (KT-2652)
 

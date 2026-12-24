@@ -134,47 +134,105 @@ fn validate_artifact_specs(
     Ok(())
 }
 
+const MAX_WORKFLOW_NAME: usize = 200;
+const MAX_WORKFLOW_STEPS: usize = 20;
+
+/// The wizard receives codes and limits. Imports still report the original detail.
+struct SaveLimit {
+    code: ApiErrorCode,
+    detail: String,
+    max: Option<u32>,
+}
+
+impl SaveLimit {
+    fn response(self) -> ApiResponse<Workflow> {
+        let mut response = ApiResponse::err_coded(self.code, self.detail);
+        if let Some(max) = self.max {
+            response.error_params.insert("max".into(), max.to_string());
+        }
+        response
+    }
+}
+
+fn workflow_name_too_long() -> ApiResponse<Workflow> {
+    SaveLimit {
+        code: ApiErrorCode::WorkflowSaveNameLong,
+        detail: format!("Workflow name too long (max {MAX_WORKFLOW_NAME} chars)"),
+        max: Some(MAX_WORKFLOW_NAME as u32),
+    }
+    .response()
+}
+
+fn too_many_steps(count: usize) -> ApiResponse<Workflow> {
+    SaveLimit {
+        code: ApiErrorCode::WorkflowSaveTooManySteps,
+        detail: format!("Too many steps ({count}, max {MAX_WORKFLOW_STEPS})"),
+        max: Some(MAX_WORKFLOW_STEPS as u32),
+    }
+    .response()
+}
+
 /// Reject `WorkflowGuards` values that would either be a no-op (`Some(0)` =
 /// "trip immediately") or impossible to honor (negative is impossible at
 /// the type level, but keeping the function pluggable for futures fields
 /// like `max_total_cost_usd` etc.). Documented in the wizard tooltip — the
 /// user sees this as a save-time error, not a runtime surprise.
-fn validate_guards(g: &WorkflowGuards) -> Result<(), String> {
-    if let Some(secs) = g.timeout_seconds {
-        if secs == 0 {
-            return Err("Limite « durée max » : 0 seconde n'a pas de sens — laissez vide pour le défaut, ou indiquez au moins 60 secondes.".into());
-        }
+fn validate_guards(g: &WorkflowGuards) -> Result<(), SaveLimit> {
+    if g.timeout_seconds == Some(0) {
+        return Err(SaveLimit {
+            code: ApiErrorCode::WorkflowSaveTimeout,
+            detail: "Limite « durée max » : 0 seconde n'a pas de sens — laissez \
+                     vide pour le défaut, ou indiquez au moins 60 secondes."
+                .into(),
+            max: None,
+        });
     }
-    if let Some(calls) = g.max_llm_calls {
-        if calls == 0 {
-            return Err("Limite « appels IA max » : 0 stoppe le run avant le 1er step. Laissez vide pour le défaut, ou indiquez au moins 1.".into());
-        }
+    if g.max_llm_calls == Some(0) {
+        return Err(SaveLimit {
+            code: ApiErrorCode::WorkflowSaveCalls,
+            detail: "Limite « appels IA max » : 0 stoppe le run avant le 1er step. \
+                     Laissez vide pour le défaut, ou indiquez au moins 1."
+                .into(),
+            max: None,
+        });
     }
-    if let Some(rev) = g.loop_detection_max_revisits {
-        if rev == 0 {
-            return Err("Limite « détection de boucle » : 0 stoppe au 1er Goto. Laissez vide pour le défaut, ou indiquez au moins 1.".into());
-        }
+    if g.loop_detection_max_revisits == Some(0) {
+        return Err(SaveLimit {
+            code: ApiErrorCode::WorkflowSaveRevisits,
+            detail: "Limite « détection de boucle » : 0 stoppe au 1er Goto. Laissez \
+                     vide pour le défaut, ou indiquez au moins 1."
+                .into(),
+            max: None,
+        });
     }
     Ok(())
 }
 
 /// KT-1100 — bounded windows; `0` (keep forever) is valid for every class.
-fn validate_retention(retention: &WorkflowRetention) -> Result<(), String> {
+fn validate_retention(retention: &WorkflowRetention) -> Result<(), SaveLimit> {
     const MAX_HOURS: u32 = 24 * 366;
     const MAX_DAYS: u32 = 3660;
     if retention.no_op_hours.is_some_and(|hours| hours > MAX_HOURS) {
-        return Err(format!(
-            "Retention: no-op runs are kept at most {MAX_HOURS} hours (0 keeps them forever)."
-        ));
+        return Err(SaveLimit {
+            code: ApiErrorCode::WorkflowSaveKeepHours,
+            detail: format!(
+                "Retention: no-op runs are kept at most {MAX_HOURS} hours (0 keeps them forever)."
+            ),
+            max: Some(MAX_HOURS),
+        });
     }
     for days in [retention.success_days, retention.failure_days]
         .into_iter()
         .flatten()
     {
         if days > MAX_DAYS {
-            return Err(format!(
-                "Retention: runs are kept at most {MAX_DAYS} days (0 keeps them forever)."
-            ));
+            return Err(SaveLimit {
+                code: ApiErrorCode::WorkflowSaveKeepDays,
+                detail: format!(
+                    "Retention: runs are kept at most {MAX_DAYS} days (0 keeps them forever)."
+                ),
+                max: Some(MAX_DAYS),
+            });
         }
     }
     Ok(())
@@ -4306,38 +4364,41 @@ async fn create_written(
         return Json(ApiResponse::err(e));
     }
     if req.steps.is_empty() {
-        return Json(ApiResponse::err("Workflow must have at least one step"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowSaveStepsEmpty,
+            "Workflow must have at least one step",
+        ));
     }
-    if req.steps.len() > 20 {
-        return Json(ApiResponse::err(format!(
-            "Too many steps ({}, max 20)",
-            req.steps.len()
-        )));
+    if req.steps.len() > MAX_WORKFLOW_STEPS {
+        return Json(too_many_steps(req.steps.len()));
     }
-    if req.name.len() > 200 {
-        return Json(ApiResponse::err("Workflow name too long (max 200 chars)"));
+    if req.name.chars().count() > MAX_WORKFLOW_NAME {
+        return Json(workflow_name_too_long());
     }
     if let Err(e) = crate::models::validate_prompt_variables(&req.variables) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowSaveVariables,
+            e,
+        ));
     }
     if let Err(e) = crate::workflows::trigger::validate_trigger(&req.trigger) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowSaveTrigger, e));
     }
     if let Err(errors) = crate::workflows::template::validate_step_references(&req.steps) {
-        return Json(ApiResponse::err(format!(
-            "Références d'étapes invalides :\n- {}",
-            errors.join("\n- ")
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowSaveReferences,
+            format!("Références d'étapes invalides :\n- {}", errors.join("\n- ")),
+        ));
     }
 
     if let Some(ref guards) = req.guards {
         if let Err(e) = validate_guards(guards) {
-            return Json(ApiResponse::err(e));
+            return Json(e.response());
         }
     }
     if let Some(ref retention) = req.retention {
         if let Err(e) = validate_retention(retention) {
-            return Json(ApiResponse::err(e));
+            return Json(e.response());
         }
     }
     if writer == WorkflowWriter::Agent
@@ -5354,32 +5415,32 @@ async fn prepare_update(
     let child_launches_changed =
         req.steps.is_some() || req.on_failure.is_some() || req.variables.is_some();
     if let Some(ref steps) = req.steps {
-        if steps.len() > 20 {
-            return Err(ApiResponse::err(format!(
-                "Too many steps ({}, max 20)",
-                steps.len()
-            )));
+        if steps.len() > MAX_WORKFLOW_STEPS {
+            return Err(too_many_steps(steps.len()));
         }
         if let Err(errors) = crate::workflows::template::validate_step_references(steps) {
-            return Err(ApiResponse::err(format!(
-                "Références d'étapes invalides :\n- {}",
-                errors.join("\n- ")
-            )));
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowSaveReferences,
+                format!("Références d'étapes invalides :\n- {}", errors.join("\n- ")),
+            ));
         }
     }
     if let Some(ref name) = req.name {
-        if name.len() > 200 {
-            return Err(ApiResponse::err("Workflow name too long (max 200 chars)"));
+        if name.chars().count() > MAX_WORKFLOW_NAME {
+            return Err(workflow_name_too_long());
         }
     }
     if let Some(ref variables) = req.variables {
         if let Err(e) = crate::models::validate_prompt_variables(variables) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowSaveVariables,
+                e,
+            ));
         }
     }
     if let Some(ref trigger) = req.trigger {
         if let Err(e) = crate::workflows::trigger::validate_trigger(trigger) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowSaveTrigger, e));
         }
     }
 
@@ -5389,12 +5450,12 @@ async fn prepare_update(
     // overrides and fall back to backend defaults.
     if let Some(ref new_guards) = req.guards {
         if let Err(e) = validate_guards(new_guards) {
-            return Err(ApiResponse::err(e));
+            return Err(e.response());
         }
     }
     if let Some(Some(ref retention)) = req.retention {
         if let Err(e) = validate_retention(retention) {
-            return Err(ApiResponse::err(e));
+            return Err(e.response());
         }
     }
     if let Some(steps) = req.steps.as_deref() {
@@ -6473,10 +6534,10 @@ pub fn validate_workflow_for_import_keeping(
     crate::workflows::template::validate_step_references(&wf.steps)
         .map_err(|errors| format!("Références d'étapes invalides :\n- {}", errors.join("\n- ")))?;
     if let Some(ref guards) = wf.guards {
-        validate_guards(guards)?;
+        validate_guards(guards).map_err(|error| error.detail)?;
     }
     if let Some(ref retention) = wf.retention {
-        validate_retention(retention)?;
+        validate_retention(retention).map_err(|error| error.detail)?;
     }
     validate_artifact_specs(&wf.artifacts)?;
     validate_on_failure_steps(&wf.on_failure)?;

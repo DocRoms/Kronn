@@ -65,7 +65,8 @@ import {
 import { DecideStepForm } from './DecideStepForm';
 import { blankDecideConfig, decideConfigProblem } from '../../lib/decideStep';
 import { scanUndeclaredVars } from '../../lib/scanUndeclaredVars';
-import { refusalMessage, userError } from '../../lib/userError';
+import { localizedRefusal, refusalDetail, refusalMessage, userError } from '../../lib/userError';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { PromptVariableControlEditor } from './PromptVariableControlEditor';
 import { ChildWorkflowVariablesEditor } from './ChildWorkflowVariablesEditor';
 import { ExecScriptFilesEditor } from './ExecScriptFilesEditor';
@@ -432,7 +433,7 @@ function revealFocusedField(event: FocusEvent<HTMLElement>, pressedAt: number) {
 export type WorkflowWizardSection = 'shadow' | 'project';
 
 export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, installedAgentTypes, agentChoices, agentAccess, configLanguage, initialPresetId, initialProjectId, initialStepId, focusedStepOnly = false, initialSection, onNavigatePage, onNavigateSettings, agentStates, onNavigateSettingsAnchor }: WorkflowWizardProps) {
-  const { t, tp } = useT();
+  const { t, tp, locale } = useT();
   const { confirm: confirmAction, dialog: confirmDialog } = useConfirm();
   // The access a step runs under: the workflow's once saved, the default before.
   const inContainer = useInContainer();
@@ -864,7 +865,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   // cliquait sans rien voir = bug "dead button". Le validator backend rend
   // souvent des messages déjà actionnables (ex: "L'étape X est en
   // FreeText, passe-la en Structured"), inutile de les masquer.
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | ApiRequestError | null>(null);
+  const saveDetail = refusalDetail(saveError);
+  const saveMessage = saveError instanceof ApiRequestError
+    ? localizedRefusal(saveError, t, tp, locale) : saveError;
   const [availableSkills, setAvailableSkills] = useState<Skill[]>([]);
   const [usedSkills, setUsedSkills] = useState<ProjectUsedSkill[]>([]);
   // Another project's skill is never offered; one already picked stays visible so it can be removed.
@@ -1630,7 +1634,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       console.warn('Workflow action failed:', e);
       // A save refusal is worded for the person: shown whole (a wrapper refusal
       // names « the timeout field », which userError reads as a network timeout).
-      setSaveError(refusalMessage(e, t('wiz.saveError')));
+      setSaveError(e instanceof ApiRequestError && e.code ? e : refusalMessage(e, t('wiz.saveError')));
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -6120,9 +6124,17 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           )}
         </div>
         {saveError && (
-          <div className="wf-restricted-warning wf-wizard-save-error">
+          <div className="wf-restricted-warning wf-wizard-save-error" role="alert">
             <AlertTriangle size={12} />
-            <span className="flex-1">{saveError}</span>
+            <div className="flex-1">
+              {saveMessage}
+              {saveDetail && saveDetail !== saveMessage && (
+                <details>
+                  <summary>{t('common.details')}</summary>
+                  {saveDetail}
+                </details>
+              )}
+            </div>
             <button
               type="button"
               className="wf-icon-btn"
