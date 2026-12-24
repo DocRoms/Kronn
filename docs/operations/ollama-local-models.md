@@ -33,10 +33,10 @@ references for the lifecycle actions they steer. A worker is still offered
 so a local model never has to reconstruct an opaque UUID, and it answers only
 the execution's principal or its own native worker.
 `[src: file: backend/src/api/agent_tools.rs:1741-1884#worker_room_catalogue]`
-`[src: file: backend/src/api/agent_tools.rs:4753-4777#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api/agent_tools.rs:4753-4775#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4776-4800#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4776-4798#native_worker_execution_for_trusted_dispatch]`
 `[src: file: backend/src/api/agent_tools.rs:3122-3155#task_exec_status]`
-`[src: file: backend/src/api/agent_tools.rs:4715-4751#native_execution_for_caller]`
+`[src: file: backend/src/api/agent_tools.rs:4738-4774#native_execution_for_caller]`
 
 The discussion SSE path resolves this scope from the durable
 `task_executions.sub_discussion_id` lineage before it constructs the HTTP tool
@@ -234,7 +234,7 @@ range and that the automatically padded window contains enough evidence. If the
 worker needs to discover a symbol, compare several files or broaden the range,
 split/pre-analyse the task first or use the normal bounded worker path instead
 of weakening this contract.
-`[src: file: backend/src/models/orchestration.rs:863-882#TaskWorkerScope]`
+`[src: file: backend/src/models/orchestration.rs:863-882#TaskWorkerScope@use]`
 `[src: file: backend/src/agents/runner.rs:1164-1192#constrain_prelocalized_read_tool]`
 
 When changing this lifecycle itself, first run the same commit → manifest →
@@ -303,7 +303,7 @@ call. Its command-builder branch is a non-inference `echo` sentinel,
 like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3947-3952#is_http_chat_agent]
-[src: file: backend/src/agents/runner.rs:11494-11531#start_ollama_http_with_idle]
+[src: file: backend/src/agents/runner.rs:11574-11611#start_ollama_http_with_idle]
 [src: file: backend/src/agents/runner.rs:16208-16221#agent_command_with_task_worker_policy]
 [src: file: backend/src/agents/runner.rs:16547-16552#Ollama]
 
@@ -495,7 +495,7 @@ gets depends on who runs the model, not only on the machine:
 | Rule | Window | Where |
 |---|---|---|
 | Memory band for 64 GiB, weights and cache cost not known | 65,536 | `ram_derived_ceiling` [src: file: backend/src/agents/runner.rs:8031-8056#ram_derived_ceiling] |
-| Trained window (262,144 in the test fixtures), held to the band | 65,536, origin `machine_ceiling` | `resolve_ctx_cap_within` [src: file: backend/src/agents/runner.rs:8170-8210#resolve_ctx_cap_within] |
+| Trained window (262,144 in the test fixtures), held to the band | 65,536, origin `machine_ceiling` | `resolve_ctx_cap_within` [src: file: backend/src/agents/runner.rs:8170-8210#resolve_ctx_cap_within@use] |
 | Same window, weights and attention shape known (KT-943) | 262,144, the whole window, origin `model_window` | `ceiling_for_model` [src: file: backend/src/agents/ollama_memory.rs:274-319#ceiling_for_model] |
 | Discussion principal (`ToolRunMode::General`) | the ceiling above — 262,144 once the model's shape is known, else 65,536 — requested up front because tools are declared | `worker_effective_ctx_cap` [src: file: backend/src/agents/runner.rs:237-247#worker_effective_ctx_cap] |
 | Task worker (`ToolRunMode::Worker`) on native MLX | 32,768 | `MLX_WORKER_EFFECTIVE_CTX_CAP` [src: file: backend/src/agents/runner.rs:107-114#MLX_WORKER_EFFECTIVE_CTX_CAP] |
@@ -636,7 +636,7 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    validation are unchanged.
    Missing required line fields are reported separately from present-but-invalid
    values so the model can correct the shape instead of guessing a new number.
-   [src: file: backend/src/api/agent_tools.rs:4798-4826#count_arg] [src: file: backend/src/api/agent_tools.rs:4248-4291#edit_lines]
+   [src: file: backend/src/api/agent_tools.rs:4821-4849#count_arg] [src: file: backend/src/api/agent_tools.rs:4253-4296#edit_lines]
 5. **Rust edits are structurally atomic** — `write_file`, `edit_file` and
    `edit_lines` parse a proposed `.rs` file in memory before the first durable
    byte. A refusal reports the exact parser position and leaves the prior bytes
@@ -712,7 +712,7 @@ under `kronn:ollamaDownloadOpen`. A link to a model opens its settings without
 overwriting that preference. Progress and **Cancel** stay above both tabs
 during a download or update.
 [src: file: frontend/src/components/settings/OllamaCard.tsx:175-184#usePersistentFold]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:758-778#PullProgressRow]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:758-778#PullProgressRow@use]
 [src: file: frontend/src/hooks/usePersistentFold.ts:13-31#usePersistentFold]
 
 ### The suggestions, and what "verified" means here
@@ -760,7 +760,7 @@ button, hidden for a model the registry confirmed up to date (a **Not checked**
 model keeps it, since nothing was confirmed). It is the download flow pointed at a tag Ollama already holds:
 `POST /api/ollama/pull` with that exact tag, the same progress, the same Cancel,
 the same error messages, then a refresh of the installed list. There is no
-separate update endpoint to drift from the download one. [src: file: backend/src/api/ollama.rs:318-334#pull]
+separate update endpoint to drift from the download one. [src: file: backend/src/api/ollama.rs:327-343#pull]
 
 Update re-asks Ollama for the tag; the files that did not change stay as they are.
 Next to each model's Update button a badge says whether the tag has moved on:
@@ -821,7 +821,7 @@ newer render supersedes is followed by another fresh one, never by a cached one
 that raced it. [src: file: backend/src/core/ollama_registry.rs:53-62#recheck]
 [src: file: backend/src/core/ollama_registry.rs:359-364#recheck_at]
 [src: file: backend/src/api/ollama.rs:123-130#fresh]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:439-471#recheckedTick]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:439-471#recheckedTick@use]
 
 To check one model by hand:
 

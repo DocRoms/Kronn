@@ -49,7 +49,7 @@ does not mean enabling the feature without consent on a fresh installation.
 An agent start contains the provider/transport, filesystem and MCP context,
 skills/directives/profiles, tool executor, tier, explicit model override, and
 discussion identity. Switching Claude to Codex or Ollama changes more than the
-`--model` flag. [src: file: backend/src/agents/runner.rs:3403-3564#AgentStartConfig]
+`--model` flag. [src: file: backend/src/agents/runner.rs:3359-3520#AgentStartConfig]
 
 Kronn already has the useful abstraction needed for routing: `ModelTier` plus a
 per-agent `ModelTierConfig`. Concrete models are resolved independently for
@@ -255,7 +255,7 @@ The current spawn audit found these distinct Kronn-owned paths:
 | Debate final synthesis | Starts the primary synthesis agent. [src: file: backend/src/api/discussions/orchestration.rs:987-1152#synthesis_external_http] |
 | Automatic discussion summary | None any more: removed in 0.13.0, a summary only exists on demand. [src: file: backend/src/models/discussions.rs:573-597#SummaryStrategy] |
 | Explicit discussion summary | User-triggered summary path. [src: file: backend/src/api/disc_introspection.rs:782-981#generate_summary_on_demand] |
-| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:648-950#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2794-3035#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4740-4841#execute_step_until] |
+| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:648-950#run_agent_with_timeout@use] [src: file: backend/src/workflows/steps.rs:2794-3035#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4740-4841#execute_step_until] |
 | Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:292-345#audit_tier] [src: file: backend/src/api/audit/full.rs:1934-1948#start] |
 | Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:496-519#audit_tier] [src: file: backend/src/api/audit/drift.rs:1214-1224#start] |
 
@@ -292,7 +292,7 @@ fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
 [src: file: backend/src/models/workflows.rs:2546-2625#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:2146-2192#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:6233-6255#selected_attempt]
+[src: file: backend/src/workflows/runner.rs:6246-6268#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:
 

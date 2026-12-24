@@ -13,7 +13,7 @@ from lint_private_identifiers import ZERO_SHA, _git, _push_base
 DOCS = ("docs/*.md", "backend/docs/*.md", ":(exclude)docs/releases/**")
 ANCHOR = re.compile(
     r"\[src:\s*file:\s*([^\s:\[\]]+):([0-9]{1,9})(?:-([0-9]{1,9}))?"
-    r"#([a-zA-Z_$][a-zA-Z0-9_$.-]*)\s*\]"
+    r"#([a-zA-Z_$][a-zA-Z0-9_$.-]*)(?:@use)?\s*\]"
 )
 
 

@@ -38,7 +38,7 @@ response and completed checkpoint are written in the same database transaction;
 an interrupted/failed turn or rolled-back write leaves no completed proof.
 [src: file: backend/src/db/sql/173_acp_completed_turn_checkpoint.sql:1-9]
 [src: file: backend/src/db/acp_runtime_sessions.rs:110-195#begin_turn]
-[src: file: backend/src/db/discussions.rs:2176-2200#insert_native_agent_message_with_checkpoint]
+[src: file: backend/src/db/discussions.rs:2176-2200#insert_native_agent_message_with_checkpoint@use]
 [src: file: backend/src/db/discussions.rs:2263-2271#checkpoint]
 [src: file: backend/src/db/discussions.rs:2508-2511#complete_turn]
 
@@ -70,7 +70,7 @@ positively identified missing session before a prompt is sent. Authentication,
 timeouts and ambiguous transport errors fail visibly. Prompt, cancellation and
 persistence failures are not followed by an automatic fresh-session replay.
 [src: file: backend/src/agents/runner.rs:6984-7040#resume_refused]
-[src: file: backend/src/agents/runner.rs:7418-7485#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:7418-7485#acp_failure_diagnostic@use]
 
 OpenCode v1.18.27 defines a structured missing-session error using code -32602,
 the exact message `session not found: <id>` and `data.sessionId`. The transport
@@ -81,7 +81,7 @@ guessed from a 404 or free text.
 [Pinned OpenCode error contract](https://github.com/anomalyco/opencode/blob/v1.18.27/packages/opencode/src/acp/error.ts)
 [src: file: backend/src/acp.rs:278-283#PendingRequest]
 [src: file: backend/src/acp.rs:1413-1421#missing_session_id]
-[src: file: backend/src/acp.rs:1521-1525#JSON_RPC_INVALID_PARAMS]
+[src: file: backend/src/acp.rs:1521-1525#JSON_RPC_INVALID_PARAMS@use]
 [src: file: backend/src/acp.rs:1494-1530#classify_response_error]
 
 Each agent reply records which path its turn took in

@@ -36,7 +36,7 @@ It keeps the standard broad filesystem read access; the declared directories
 are never added as writable roots, including when they live under a temporary
 directory; where Kronn's own profile replaces Codex's sandbox, it denies them again
 after the temp allows (KT-2451). `--strict-config` rejects unsupported Codex settings.
-[src: file: backend/src/agents/read_only_repos.rs:4118-4363#args]
+[src: file: backend/src/agents/read_only_repos.rs:4118-4363#args@use]
 [Claude permission rules](https://code.claude.com/docs/en/permissions)
 [Claude sandbox](https://code.claude.com/docs/en/sandboxing)
 [Codex permissions](https://learn.chatgpt.com/docs/permissions)
@@ -70,7 +70,7 @@ Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:5676-5677#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6558-6561#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:6563-6566#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5841-5843#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
 [src: file: backend/src/agents/runner.rs:17189-17198#sandbox_required]
@@ -418,7 +418,7 @@ async executor.
 [src: file: backend/src/core/run_dirs.rs:148-174#open_root]
 [src: file: backend/src/core/run_dirs.rs:328-336#open_run_dir]
 [src: file: backend/src/core/rooted_fd.rs:468-534#remove_child]
-[src: file: backend/src/workflows/run_artifacts.rs:364-405#migrate_from]
+[src: file: backend/src/workflows/run_artifacts.rs:364-405#migrate_from@use]
 [src: file: backend/src/workflows/run_artifacts.rs:209-227#move_into]
 [src: file: backend/src/workflows/run_artifacts.rs:234-266#sweep_root]
 
@@ -459,7 +459,7 @@ historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
 [src: file: backend/src/workflows/exec_step.rs:1807-1852#captured_text]
-[src: file: backend/src/workflows/exec_step.rs:1827-1844#truncation_marker]
+[src: file: backend/src/workflows/exec_step.rs:1827-1844#truncation_marker@use]
 
 ### Approved repository scripts (KT-918)
 

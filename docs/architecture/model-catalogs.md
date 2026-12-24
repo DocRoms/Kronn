@@ -75,7 +75,7 @@ model, and the run refuses it before any request. A shadow on one gives the
   `/v1/videos/models`); they are merged by exact model id and persisted under
   `http:<connection-id>`. NVIDIA capability metadata is read from its model
   records. A saved media slot never invents a capability.
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:87-116#discover_with_transport]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs:129-158#discover_with_transport]
 [src: file: backend/src/core/model_catalog/codex_discovery.rs:101-127#discover]
 [src: file: backend/src/core/model_catalog/codex_discovery.rs:129-214#run_handshake_and_list]
 [src: file: backend/src/api/external_api_connections.rs:374-550#probe_models]
@@ -99,9 +99,9 @@ costs no inference. The reader keeps only each value's id and display name;
 nothing else of the response, and no OpenCode config or credential file, is
 read into the catalogue. A select option may also group its values (ACP allows
 both shapes): groups are flattened, a value offered twice is kept once.
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:122-158#models_from_config_options]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs:171-207#models_from_config_options]
 [src: file: backend/src/acp.rs:572-577#is_model_option_id]
-[src: file: backend/src/acp.rs:547-578#collect_config_values]
+[src: file: backend/src/acp.rs:537-568#collect_config_values]
 
 **The list depends on the directory.** OpenCode loads its providers per working
 directory: the user-level config (`opencode.json[c]` in its config directory),
@@ -297,9 +297,9 @@ explained disabled option, and clears an incompatible effort in the same save
 that changes the model. Even without available modes, the control remains
 usable to clear an invalid saved effort. The selector sits beside each mode's
 model picker; the cards of other runtimes carry none (KT-1807).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:313-358#saveTierPreference]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1065-1091#renderEffortSelect]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1041-1047#renderTierEfforts]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:328-373#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1081-1107#renderEffortSelect@use]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1057-1063#renderTierEfforts]
 
 ## Migration and test invariants
 
@@ -309,7 +309,7 @@ preceding registered migration (161, the ACP session migration). Tests pin manua
 disappearance/reappearance, refresh errors, cache staleness, provider media
 capability isolation and same-model isolation across HTTP connections.
 Generated TypeScript remains owned by `make typegen`.
-[src: file: backend/src/db/migrations.rs:2264-2298#model_catalog_upgrades_from_its_immediate_predecessor]
+[src: file: backend/src/db/migrations.rs:2268-2302#model_catalog_upgrades_from_its_immediate_predecessor]
 [src: file: backend/src/db/sql/162_model_catalog.sql:32-42#model_catalog_refresh_log]
 [src: file: backend/src/db/model_catalog.rs:1130-1176#reconcile_live_promotes_manual_entry_preserving_overrides]
 [src: file: backend/src/db/model_catalog.rs:1178-1200#reconcile_live_is_idempotent]

@@ -22,8 +22,8 @@ path does not exist is skipped with a warning: it has no worktree catalogue for
 the sandbox to enumerate. Any other unreadable Git root still fails closed with
 `claude_sandbox_catalogue_unreadable`, naming the project or linked repository
 (never its path).
-[src: file: backend/src/agents/runner.rs:15479-15509#ClaudeSandboxCatalogueReceipt]
-[src: file: backend/src/agents/runner.rs:15543-15592#claude_sandbox_catalogue_receipt]
+[src: file: backend/src/agents/runner.rs:15435-15465#ClaudeSandboxCatalogueReceipt]
+[src: file: backend/src/agents/runner.rs:15543-15592#claude_sandbox_catalogue_receipt@use]
 [src: file: backend/src/agents/runner.rs:15549-15578#claude_sandbox_catalogue_roots]
 [src: file: backend/src/agents/runner.rs:15580-15587#claude_task_worker_catalogue_preflight]
 [src: file: backend/src/api/orchestration.rs:19739-19759#worker_project_refusal]

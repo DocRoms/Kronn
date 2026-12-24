@@ -38,7 +38,7 @@ normalizing arbitrary author schemas. Making an optional string required and
 nullable would allow a null that the original schema rejects during local
 validation. The validator checks present properties recursively and compares
 their actual type to the authored string type.
-[src: file: backend/src/workflows/template.rs:1471-1575#validate_value]
+[src: file: backend/src/workflows/template.rs:1476-1580#validate_value]
 
 Ollama still receives the same envelope through its native `format` field,
 with a non-streaming request. No change to its decoding schema is required.
@@ -55,14 +55,14 @@ for full provider-enforced validation. For example, it does not enforce
 `additionalProperties` or resolve `$ref`.
 [src: file: backend/src/workflows/steps.rs:947-970#validate_envelope_against_schema]
 [src: file: backend/src/workflows/steps.rs:1166-1195#on_invalid]
-[src: file: backend/src/workflows/template.rs:1443-1463#validate_envelope_against_schema]
+[src: file: backend/src/workflows/template.rs:1448-1468#validate_envelope_against_schema]
 
 Body regressions cover explicit `strict: false`, preservation of nested optional
 properties, array items and dictionary schemas, both streaming settings, and
 absence of `response_format` when no schema is supplied. The workflow regression
 passes the actual envelope to both request builders and checks the unchanged
 Ollama `format` and the non-strict OpenAI schema.
-[src: file: backend/src/agents/chat_codec.rs:502-567#build_openai_chat_body]
+[src: file: backend/src/agents/chat_codec.rs:502-567#build_openai_chat_body@use]
 [src: file: backend/src/workflows/steps.rs:3478-3516#build_openai_chat_body]
 
 Schema errors still do not trigger the KT-709 unsupported-feature fallback;

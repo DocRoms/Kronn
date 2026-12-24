@@ -18,7 +18,7 @@ response a four-MiB limit enforced both on Content-Length and streamed chunks.
 Redirects are refused. Invalid numeric releases, prereleases and GitHub drafts
 are not accepted. A source failure keeps the last valid release and adds an
 explicit error; unknown is never presented as proof of being up to date.
-[src: file: backend/src/core/versions.rs:36-43#Source]
+[src: file: backend/src/core/versions.rs:36-43#Source@use]
 [src: file: backend/src/core/versions.rs:14-16#REQUEST_TIMEOUT]
 [src: file: backend/src/core/versions.rs:290-423#refresh_all]
 [src: file: backend/src/core/versions.rs:263-279#apply_results]
@@ -56,7 +56,7 @@ RTK is absent. Errors and attempt dates remain visible beside retained versions;
 manual rechecks are guarded against synchronous double clicks, and request
 failures do not erase the displayed snapshot. An upgrade command is only shown
 for the user to run explicitly.
-[src: file: frontend/src/components/settings/CompressionSection.tsx:89-121#versionRequestId]
+[src: file: frontend/src/components/settings/CompressionSection.tsx:89-121#versionRequestId@use]
 [src: file: frontend/src/components/settings/CompressionSection.tsx:268-287#config.releaseCheckFailed]
 [src: file: frontend/src/components/settings/CompressionSection.tsx:398-431#showUpdateModal]
 

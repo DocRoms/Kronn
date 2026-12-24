@@ -63,7 +63,7 @@ Every git command Kronn runs on a worker's worktree is built by
 Call sites: the commit/merge commit, staging and identity of `task_exec_commit` /
 `git_commit` ([src: file: backend/src/api/git_ops.rs:1418-1428#run_commit_command]),
 the candidate merge, its abort and its commits
-([src: file: backend/src/core/worktree.rs:6147-6157#build_candidate_with_hooks]), the doc
+([src: file: backend/src/core/worktree.rs:6188-6198#build_candidate_with_hooks]), the doc
 citations settling (`git checkout`, `add`, `grep`, `show`, `diff`), the worktree
 inspections (`worktree_dirty_files`, `committed_file_changes`, `git_head`, …), the
 HTTP agent's `git_status` / `git_diff` / `git_log`, the sub-task diff, the
@@ -190,7 +190,7 @@ and would run a `filter.*.clean` it names, as the host. Three layers:
 - a gitlink is staged by its sha (`update-index --cacheinfo 160000,<sha>,<path>`,
   the sha read through the submodule's own pinned lane), never with `git add`, which
   would compare the submodule's working tree
-  ([src: file: backend/src/api/git_ops.rs:1214-1219#stage_gitlink_by_sha]);
+  ([src: file: backend/src/api/git_ops.rs:1214-1219#stage_gitlink_by_sha@use]);
 - a directory inside a materialised submodule (`<wt>/lib`, `<wt>/lib/pkg`) is the
   SUBMODULE's own pinned repository (`--git-dir=<its git directory>`,
   `--work-tree=<it>`), vouched for by the enclosing lane's registration and the check

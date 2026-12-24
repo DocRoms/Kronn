@@ -8,8 +8,9 @@ and the update banner led users to empty release pages (KT-970).
 
 Install the local checks with `make hooks`. After the private identifier
 check, the hook reads the tip of each outgoing ref from Git, including when you
-push a different branch. It checks single-line `[src: file: path:line#symbol]`
-markers and ranges in the current docs when the doc or its target changed.
+push a different branch. It checks single-line file citations with a
+`path:line#symbol` or `path:start-end#symbol` target in the current docs
+when the doc or its target changed.
 An unrelated change opens no source blobs for the citation check.
 
 On failure, switch to the branch named in your push, run

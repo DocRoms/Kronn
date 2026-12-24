@@ -13,7 +13,7 @@ The extraction preserves prompt bytes, including whitespace. Validation-card
 instructions and briefing prompts retain their three existing locales; Rust
 still substitutes the briefing values at the call site.
 [src: file: backend/src/api/audit/helpers.rs:844-860#validation_card_protocol]
-[src: file: backend/src/api/audit/helpers.rs:1005-1025#build_briefing_review_prompt]
+[src: file: backend/src/api/audit/helpers.rs:1005-1025#build_briefing_review_prompt@use]
 [src: file: backend/src/api/audit/helpers.rs:1059-1067#build_briefing_legacy_prompt]
 
 The Drift prompt asks the agent to report checksum mismatches without rewriting

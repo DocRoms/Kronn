@@ -126,7 +126,7 @@ fn repeated_anchor_with_internal_insertion_repo() -> tempfile::TempDir {
     .unwrap();
     fs::write(
         dir.join(RULES),
-        "# Rules\nTarget [src: file: src/lib.rs:4-8#target].\n",
+        "# Rules\nTarget [src: file: src/lib.rs:4-8#target@use].\n",
     )
     .unwrap();
     git(dir, &["init", "-b", "main"]);
@@ -295,6 +295,12 @@ fn revalidation_keeps_the_diff_mapped_end_after_an_internal_insertion() {
     let base = crate::core::docs_citations::default_reanchor_base(dir)
         .unwrap()
         .unwrap();
+    // The widened range follows a call. A definition anchor still belongs on line 1.
+    let definition = before_doc.replace("#target@use", "#target");
+    let definitions =
+        crate::core::docs_citations::suggested_reanchors(&definition, dir, Some(&base)).unwrap();
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].line, 1);
     let mapped =
         crate::core::docs_citations::suggested_reanchors(&before_doc, dir, Some(&base)).unwrap();
     assert_eq!(mapped.len(), 1);
@@ -313,7 +319,7 @@ fn revalidation_keeps_the_diff_mapped_end_after_an_internal_insertion() {
     let after_doc = fs::read_to_string(dir.join(RULES)).unwrap();
     assert_eq!(
         after_doc,
-        "# Rules\nTarget [src: file: src/lib.rs:64-70#target].\n"
+        "# Rules\nTarget [src: file: src/lib.rs:64-70#target@use].\n"
     );
     assert!(
         crate::core::docs_citations::check_doc(&after_doc, dir).is_empty(),

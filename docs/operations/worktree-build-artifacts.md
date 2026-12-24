@@ -189,9 +189,9 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:11768-11825#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:11735-11792#validation_build_path]
 [src: file: backend/src/api/orchestration.rs:11790-11886#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:11560-11577#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:11560-11577#run_one_validation_with@use]
 [src: file: backend/src/api/orchestration.rs:12032-12094#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
@@ -326,8 +326,8 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/background_priority.rs:104-133#background_priority]
 [src: file: backend/src/core/background_priority.rs:168-182#plan_here]
 [src: file: backend/src/core/background_priority.rs:293-295#check_launcher_at_boot]
-[src: file: backend/src/core/cmd.rs:359-370#async_cmd_with]
-[src: file: backend/src/core/cmd.rs:395-404#sync_cmd_with]
+[src: file: backend/src/core/cmd.rs:351-362#async_cmd_with]
+[src: file: backend/src/core/cmd.rs:391-400#sync_cmd_with]
 [src: file: backend/src/core/task_worker_env.rs:853]
 [src: file: backend/src/core/task_worker_lane_warm.rs:917]
 [src: file: backend/src/agents/runner.rs:16979-16988#agent_launch_priority]
@@ -1128,7 +1128,7 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_lane_warm.rs:3486-3494#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:661-663#skipped_by_validations]
 [src: file: backend/src/api/orchestration.rs:16753-16758#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:17663-17666#record_toolchain_smoke_check_on]
+[src: file: backend/src/api/orchestration.rs:17668-17671#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:9940#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
@@ -1507,7 +1507,7 @@ no longer bounds a seed.
 [src: file: backend/src/core/integration_seed.rs:926-928#build_bound]
 [src: file: backend/src/core/integration_seed.rs:931-936#bound_for]
 [src: file: backend/src/core/integration_seed.rs:940-952#record_measure]
-[src: file: backend/src/core/integration_seed.rs:622#record_measure]
+[src: file: backend/src/core/integration_seed.rs:622#record_measure@use]
 
 **A lane's wait for a build slot.** A lane may queue for a slot for its seed's
 bound, plus one first-build bound, plus `WARM_STALL_GRACE` (10 min): at worst the
@@ -1536,7 +1536,7 @@ gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1405-1414#exceeded]
 [src: file: backend/src/api/orchestration.rs:15901-15914#park_lane_wait_exceeded]
 [src: file: backend/src/api/orchestration.rs:21972#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:25662#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:25666#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2566-2686#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3634-3738#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
@@ -1613,11 +1613,11 @@ result carries the same `build` measure when cargo printed its phases.
 - The measure is journalled best effort: losing it never fails a validation.
 
 [src: file: backend/src/core/quick_exec.rs:1385-1397#run_build_measure]
-[src: file: backend/src/core/quick_exec.rs:1401-1451#build_measure]
+[src: file: backend/src/core/quick_exec.rs:1409-1459#build_measure]
 [src: file: backend/src/models/agent_jobs.rs:81-95#BuildMeasure]
 [src: file: backend/src/api/orchestration.rs:11450-11478#record_validation_result]
 [src: file: backend/src/db/orchestration.rs:10219-10242#lane_gate_wait_ms]
-[src: file: backend/src/api/orchestration.rs:20787-20828#execution_build_timing]
+[src: file: backend/src/api/orchestration.rs:20787-20828#execution_build_timing@use]
 [src: file: backend/src/api/orchestration.rs:25718-25751#build_timing_line]
 [src: file: backend/src/models/orchestration.rs:1725-1742#TaskExecutionBuildTiming]
 

@@ -16,9 +16,9 @@ pub mod merge;
 mod merge_tests;
 
 use crate::core::anti_halluc::{
-    anchor_miss, anchor_miss_detail, file_citation_anchored, is_binary_file, line_bounds_status,
-    markers_at, partition_inline_code, resolve_in_root, scan_fences, secret_line_refusal,
-    strip_inline_code, AnchorMiss, Jailed, SourceStatus,
+    anchor_miss_detail, doc_anchor_miss, file_citation_anchored, is_binary_file,
+    line_bounds_status, markers_at, partition_inline_code, resolve_in_root, scan_fences,
+    secret_line_refusal, strip_inline_code, AnchorMiss, Jailed, SourceStatus,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -105,7 +105,7 @@ fn check_reference(
         {
             (SourceStatus::Verified, _) => {
                 let symbol = anchor?;
-                let miss = anchor_miss(&found, span, symbol)?;
+                let miss = doc_anchor_miss(&found, span, symbol)?;
                 Some(moved_anchor_failure(&found, path, span, symbol, miss, None))
             }
             // A range past the end of the file is the same drift taken further:
@@ -116,7 +116,7 @@ fn check_reference(
                 if bounds.contains("beyond file length") && anchor.is_some() =>
             {
                 let symbol = anchor?;
-                match anchor_miss(&found, span, symbol) {
+                match doc_anchor_miss(&found, span, symbol) {
                     Some(miss) => Some(moved_anchor_failure(
                         &found,
                         path,
@@ -661,7 +661,7 @@ fn reanchor_span(
         let plausible = |span: Option<(usize, usize)>| {
             // Mapping positions is not enough: the mapped range must still name
             // the cited whole-word anchor under the verifier's exact rule.
-            span.filter(|span| anchor_miss(&root.join(&path), *span, &anchor).is_none())
+            span.filter(|span| doc_anchor_miss(&root.join(&path), *span, &anchor).is_none())
         };
         let mut project = |step: &SpanStep<'_>| match diff.as_mut().map(step).transpose() {
             Ok(mapped) => Ok(plausible(mapped.flatten())),
@@ -1270,6 +1270,27 @@ mod tests {
     }
 
     #[test]
+    fn a_call_cannot_hide_a_moved_definition() {
+        let tmp = repo();
+        let root = tmp.path();
+        let doc = "[src: file: src/d.rs:1#step]";
+        std::fs::write(root.join("src/d.rs"), "fn step() {}\n").unwrap();
+        assert!(check_doc(doc, root).is_empty());
+        std::fs::write(
+            root.join("src/d.rs"),
+            "fn run() { step(); }\n// step\nfn step() {}\n",
+        )
+        .unwrap();
+        assert_eq!(check_doc(doc, root).len(), 1);
+        assert_eq!(check_doc("[src: file: src/d.rs:2#step]", root).len(), 1);
+        let (new, outcome) = reanchor(root, "docs/a.md", doc);
+        // The range opens with the comment and includes the definition.
+        assert_eq!(new, "[src: file: src/d.rs:2-3#step]");
+        assert_eq!(outcome.rewritten.len(), 1);
+        assert!(check_corpus(root).is_empty());
+    }
+
+    #[test]
     fn a_definition_anchor_must_open_its_range_and_reanchor_proposes_that_range() {
         let tmp = repo();
         let root = tmp.path();
@@ -1282,8 +1303,12 @@ mod tests {
             let doc = format!("[src: file: src/d.rs:{ok}#run]");
             assert_eq!(check_doc(&doc, root), vec![], "{ok}");
         }
-        // A call site stays citable although the file defines `step`.
-        assert_eq!(check_doc("[src: file: src/d.rs:15-17#step]", root), vec![]);
+        // A deliberate call site stays citable while the file defines `step`.
+        assert_eq!(
+            check_doc("[src: file: src/d.rs:15-17#step@use]", root),
+            vec![]
+        );
+        assert_eq!(check_doc("[src: file: src/d.rs:1#step@use]", root).len(), 1);
         // The definition sits well inside the range.
         assert_eq!(
             reasons("[src: file: src/d.rs:1-17#run]", root),

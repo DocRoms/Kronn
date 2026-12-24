@@ -21,7 +21,7 @@ shared side panel (`SidePanelShell`), the slot « Détails » uses: the shell th
 opens closes the one already there, so the two never stack, and the newer one
 keeps the page's docked column.
 [src: file: frontend/src/components/activity/ActivityPanel.tsx:209#SidePanelShell]
-[src: file: frontend/src/components/SidePanelShell.tsx:144-153#SIDE_PANEL_OPENED_EVENT]
+[src: file: frontend/src/components/SidePanelShell.tsx:144-153#SIDE_PANEL_OPENED_EVENT@use]
 
 Unpinned, the panel is a non-modal dialog: Escape, the cross or a press outside
 closes it, and Escape returns the focus to what opened it. Pinned (from 640 px,
@@ -53,7 +53,7 @@ tabs.
 [src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:483-484#KT-2247]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:183#double]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:399-400#inventory]
-[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:101-153#bell]
+[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:188-240#bell]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:216-241#navigates]
 
 The 0.13.0 Chromium qualification (390px touch and 1100px: containment, pointer

@@ -159,7 +159,7 @@ isolates the run in that project's worktree (KT-851):
   [src: file: backend/src/workflows/project_scope.rs:15-60#resolve_run_project]
   [src: file: backend/src/workflows/project_scope.rs:62-81#scheduled_projects]
   [src: file: backend/src/workflows/project_scope.rs:83-128#tracker_project]
-  [src: file: backend/src/workflows/mod.rs:321-331#tracker_project].
+  [src: file: backend/src/workflows/mod.rs:301-341#handle_tracker_trigger].
 - The run records its project (`workflow_runs.project_id`, KT-1015) and runs
   in that project's checkout or worktree, with its environment. A
   multi-project sub-workflow follows its parent run's project when it serves
@@ -211,7 +211,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
 [src: file: backend/src/api/workflows.rs:2148-2227#pin_exec_script_files]
-[src: file: backend/src/workflows/runner.rs:1900-1937#carrying_repository]
+[src: file: backend/src/workflows/runner.rs:1924-1943#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
 
 **Implementation note (KT-920, 0.15.0).** Templated step fields read the
@@ -242,7 +242,7 @@ checkout, and only a human publishes it
 [src: file: backend/src/core/project_profile.rs:203-254#schema_error]
 [src: file: backend/src/workflows/run_pins.rs:37#PROJECT_PROFILE]
 [src: file: backend/src/workflows/run_pins.rs:392-412#record_project_profile]
-[src: file: backend/src/workflows/run_pins.rs:605-617#revision_fingerprint_with_profiles]
+[src: file: backend/src/workflows/run_pins.rs:620-632#revision_fingerprint_with_profiles]
 [src: file: backend/src/core/project_profile.rs:793-812#draft_if_missing]
 [src: file: docs/guides/project-profile.md:166-177].
 
@@ -312,9 +312,9 @@ A workflow Agent step also loads the project's repository skills: the run pin
 reads each one as committed on the default branch and pins it, so neither the
 checkout's branch nor the run's worktree changes it; one the pin lacks stops
 the step by name. A discussion still reads the checkout as it is.
-`[src: file: backend/src/workflows/run_pins.rs:792-806#DefaultBranch]`
+`[src: file: backend/src/workflows/run_pins.rs:785-806#gather]`
 `[src: file: backend/src/core/repository_skills.rs:481-514#default_branch_commit]`
-`[src: file: backend/src/api/projects/used_skills.rs:24-40#resolve_repository_skills]`
+`[src: file: backend/src/core/repository_skills.rs:535-546#resolve_repository_skills]`
 
 ## Identity
 

@@ -67,7 +67,7 @@ the parents' own ranges reach every patched release.
 `pnpm audit --audit-level=moderate` now passes and is mandatory in both the
 regular CI and aggregate dependency-review workflow. The review deliberately
 runs all three audits before failing, so one graph cannot hide findings in
-another. [src: file: .github/workflows/ci-test.yml:1093-1095#audit-level]
+another. [src: file: .github/workflows/ci-test.yml:1095-1097#audit-level]
 [src: file: .github/workflows/dependency-review.yml:35-113#continue-on-error]
 
 After the final direct-dependency refresh, `pnpm audit` reports no known
