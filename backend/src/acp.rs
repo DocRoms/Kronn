@@ -15,7 +15,7 @@ use async_trait::async_trait;
 pub use kronn_models::acp::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -747,6 +747,10 @@ pub struct AcpJsonRpcTransport {
     /// for as long as the runtime may restart the bridge (KT-1082).
     bridge_env: bridge_env::BridgeEnv,
     timeouts: AcpRequestTimeouts,
+    /// The end of the agent's stderr, read when it dies (KT-2197).
+    stderr: Mutex<Option<adapter_process::StderrTail>>,
+    /// Its stdout ended: nothing will answer any more.
+    closed: Arc<AtomicBool>,
 }
 
 /// How long `shutdown` waits for the stdout dispatcher after the child is
@@ -1265,7 +1269,7 @@ impl AcpJsonRpcTransport {
         command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
         // Its own group: stopping the agent then stops the processes it started,
         // which killing the agent alone leaves running.
@@ -1283,6 +1287,8 @@ impl AcpJsonRpcTransport {
             .stdout
             .take()
             .ok_or_else(|| AcpError::Transport("ACP stdout unavailable".into()))?;
+        let stderr = adapter_process::StderrTail::capture(child.stderr.take());
+        let closed = Arc::new(AtomicBool::new(false));
         let stdin = Arc::new(Mutex::new(stdin));
         let pending: PendingRequests = Arc::new(Mutex::new(HashMap::new()));
         let (notifications, _) = broadcast::channel(256);
@@ -1293,6 +1299,7 @@ impl AcpJsonRpcTransport {
             pending.clone(),
             notifications.clone(),
             broker.clone(),
+            closed.clone(),
         );
         Ok(Self {
             agent,
@@ -1312,6 +1319,8 @@ impl AcpJsonRpcTransport {
             bridge_id: "kronn-internal".into(),
             bridge_env: bridge_env::BridgeEnv::default(),
             timeouts: AcpRequestTimeouts::DEFAULT,
+            stderr: Mutex::new(Some(stderr)),
+            closed,
         })
     }
 
@@ -1333,6 +1342,7 @@ impl AcpJsonRpcTransport {
         pending: PendingRequests,
         notifications: broadcast::Sender<Value>,
         broker: Arc<AcpPermissionBroker>,
+        closed: Arc<AtomicBool>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
             let mut bytes = Vec::new();
@@ -1343,6 +1353,7 @@ impl AcpJsonRpcTransport {
                 let read = match stdout.read_until(b'\n', &mut bytes).await {
                     Ok(read) => read,
                     Err(error) => {
+                        closed.store(true, Ordering::Release);
                         fail_pending(
                             &pending,
                             AcpError::Transport(format!("read ACP response: {error}")),
@@ -1352,6 +1363,7 @@ impl AcpJsonRpcTransport {
                     }
                 };
                 if read == 0 {
+                    closed.store(true, Ordering::Release);
                     fail_pending(
                         &pending,
                         AcpError::Transport("ACP process closed stdout".into()),
@@ -1423,9 +1435,11 @@ impl AcpJsonRpcTransport {
         );
         // One budget for the write and the answer: a runtime that stops
         // reading its stdin must not block a large request for ever.
+        let sent = AtomicBool::new(false);
         let exchange = async {
             self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
                 .await?;
+            sent.store(true, Ordering::Release);
             receiver.await.map_err(|_| {
                 AcpError::Transport(format!("ACP dispatcher stopped before {method} completed"))
             })?
@@ -1436,7 +1450,20 @@ impl AcpJsonRpcTransport {
         if outcome.is_err() {
             self.pending.lock().await.remove(&id);
         }
-        outcome
+        // An agent that died says why on its stderr; its closed pipe does not.
+        match outcome {
+            Err(AcpError::Transport(cause))
+                if !sent.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire) =>
+            {
+                match self.stderr.lock().await.take() {
+                    Some(stderr) => {
+                        Err(stderr.into_error(&format!("{:?}", self.agent), cause).await)
+                    }
+                    None => Err(AcpError::Transport(cause)),
+                }
+            }
+            outcome => outcome,
+        }
     }
 
     async fn send(&self, frame: Value) -> Result<(), AcpError> {

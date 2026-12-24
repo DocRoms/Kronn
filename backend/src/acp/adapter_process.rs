@@ -117,13 +117,14 @@ const DEAD_CHILD_GRACE: Duration = Duration::from_secs(5);
 /// Concurrently drained, bounded tail of an adapter's stderr. Kept out of the
 /// ACP event stream: it reaches only logs and failure messages.
 pub(super) struct StderrTail {
-    buffer: Arc<Mutex<VecDeque<u8>>>,
+    /// The bytes kept, and whether earlier ones were dropped.
+    buffer: Arc<Mutex<(VecDeque<u8>, bool)>>,
     reader: Option<JoinHandle<()>>,
 }
 
 impl StderrTail {
     pub(super) fn capture(stderr: Option<ChildStderr>) -> Self {
-        let buffer = Arc::new(Mutex::new(VecDeque::new()));
+        let buffer = Arc::new(Mutex::new((VecDeque::new(), false)));
         let reader = stderr.map(|mut stderr| {
             let buffer = buffer.clone();
             tokio::spawn(async move {
@@ -132,10 +133,12 @@ impl StderrTail {
                     if read == 0 {
                         break;
                     }
-                    let mut tail = buffer.lock().unwrap();
+                    let mut kept = buffer.lock().unwrap();
+                    let (tail, cut) = &mut *kept;
                     tail.extend(&chunk[..read]);
                     let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
                     tail.drain(..excess);
+                    *cut |= excess > 0;
                 }
             })
         });
@@ -152,7 +155,17 @@ impl StderrTail {
                 reader.abort();
             }
         }
-        let bytes: Vec<u8> = self.buffer.lock().unwrap().iter().copied().collect();
+        let bytes: Vec<u8> = {
+            let kept = self.buffer.lock().unwrap();
+            // A cut line may have lost the name that tells its value is
+            // secret: it is dropped, since the masks could not see it.
+            let skip = match kept.1 {
+                true => kept.0.iter().position(|byte| *byte == b'\n'),
+                false => Some(0),
+            };
+            let skip = skip.unwrap_or(kept.0.len());
+            kept.0.iter().skip(skip).copied().collect()
+        };
         let text = String::from_utf8_lossy(&bytes);
         crate::core::redact::redact_for_audit_artifact(text.trim()).0
     }
@@ -541,5 +554,36 @@ mod tests {
             .unwrap();
         assert!(matches!(result, Err(AcpError::Transport(error)) if error.contains("cancelled")));
         process.cancel().await.unwrap();
+    }
+
+    #[cfg(unix)] // the fake agent is a POSIX shell script
+    async fn tail_of(script: &str) -> String {
+        let mut child =
+            crate::core::cmd::async_cmd("sh", crate::core::process_env::ChildRoute::QuickExec)
+                .args(["-c", script])
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+        let tail = StderrTail::capture(child.stderr.take());
+        child.wait().await.unwrap();
+        tail.finish().await
+    }
+
+    /// A value whose name was cut away with the start of its line would pass the
+    /// masks: that line goes, the whole ones after it stay.
+    #[cfg(unix)] // same POSIX shell script
+    #[tokio::test]
+    async fn a_line_cut_by_the_tail_never_shows_its_value() {
+        // 8192 bytes from the end falls inside the value of the first line.
+        let line = "printf 'APP_SECRET=%s\\n' $(printf 'correcthorse%.0s' $(seq 1 20)) >&2;";
+        let filler = "printf 'x%.0s' $(seq 1 8100) >&2;";
+        let whole = tail_of(&format!("{line} {filler} printf '\\nlast words' >&2")).await;
+        assert!(!whole.contains("horse"), "{whole}");
+        assert!(whole.ends_with("last words"), "{whole}");
+        // One endless line: nothing in it can be told from a value.
+        let endless = tail_of(&format!("printf 'APP_SECRET=' >&2; {filler} {filler}")).await;
+        assert_eq!(endless, "");
+        let short = tail_of("printf 'only words' >&2").await;
+        assert_eq!(short, "only words");
     }
 }
