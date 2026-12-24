@@ -1309,6 +1309,20 @@ re-derives it.
 [src: file: backend/src/workflows/readiness.rs:62-87#assess] [src: file: backend/src/workflows/readiness.rs:353-369#collection_failure] [src: file: backend/src/workflows/readiness.rs:911-1030#visit]
 [src: file: backend/scripts/disc-introspection-mcp.py:4546-4564#kronn_readiness] [src: file: backend/scripts/disc-introspection-mcp.py:8045-8052#call_workflow_validate]
 
+## Run a foreach child on one item
+
+For a manual `workflow_trigger`, pass `variables.current_task` as a JSON
+object encoded as a string. For example, with the child's workflow ID,
+use `{"variables":{"current_task":"{\"owner\":\"example\",\"number\":42}"}}`.
+The templates `{{current_task.owner}}` and `{{current_task.number}}` then
+render `example` and `42`. Supply the whole item in one variable. The runner
+reads the encrypted snapshot and uses the same field conversion as a foreach
+child. A variable explicitly declared by the workflow keeps its own rules.
+This manual input supplies template values only. It does not create the
+parent's shared worktree or write `.kronn/current_task.json`.
+[src: file: backend/src/api/workflows.rs:7907-8059#create_manual_run_coded]
+[src: file: backend/src/workflows/sub_workflow_step.rs:1192-1205#current_task_template_vars]
+
 ## Workflow trigger agents
 
 `workflow_trigger` takes an optional `step_agents`:

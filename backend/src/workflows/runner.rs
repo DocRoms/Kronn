@@ -2557,7 +2557,10 @@ async fn execute_run_body(
     // Execution variables never transit through trigger_context. Load the
     // run-scoped encrypted snapshot directly into this in-memory context. A
     // technical resume uses the same run id and therefore the same snapshot.
-    if !workflow.variables.is_empty() {
+    let manual_item = run.trigger_context.as_ref().is_some_and(|trigger| {
+        trigger["type"] == "manual" && trigger["manual_foreach_item"] == true
+    });
+    if !workflow.variables.is_empty() || manual_item {
         let secret = state
             .config
             .read()
@@ -2582,6 +2585,16 @@ async fn execute_run_body(
             .ok_or_else(|| {
                 anyhow::anyhow!("Workflow execution variable snapshot unavailable or expired")
             })?;
+        if manual_item {
+            let raw = values
+                .get("current_task")
+                .ok_or_else(|| anyhow::anyhow!("Manual foreach item missing from snapshot"))?;
+            let item = serde_json::from_str::<serde_json::Value>(raw)?;
+            for (key, value) in super::sub_workflow_step::current_task_template_vars(&item) {
+                ctx.set(key, value);
+            }
+        }
+        // Explicitly declared fields retain precedence over item fields.
         ctx.set_launch_variables(&workflow.variables, values);
     }
     // After trigger fields and variables, so neither can stand in for the run.

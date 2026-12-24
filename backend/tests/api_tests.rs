@@ -7951,6 +7951,26 @@ async fn isolated_foreach_runs_overlap_in_their_own_worktrees() {
 /// UI route, so a workflow with required variables reaches its first step.
 #[tokio::test]
 async fn mcp_workflow_trigger_runs_a_workflow_with_required_variables_like_the_ui_route() {
+    manual_gate_with_inputs(
+        "Ticket: [{{ticket}}]",
+        serde_json::json!({"ticket": "KT-786"}),
+        "Ticket: [KT-786]",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn mcp_workflow_trigger_runs_a_foreach_child_with_one_encrypted_current_task() {
+    let item = serde_json::json!({"owner":"sample-owner","number":42,"draft":false});
+    manual_gate_with_inputs(
+        "{{current_task.owner}}/{{current_task.number}} draft={{current_task.draft}}",
+        serde_json::json!({"current_task":item.to_string(),"current_task.owner":"spoofed"}),
+        "sample-owner/42 draft=false",
+    )
+    .await;
+}
+
+async fn manual_gate_with_inputs(message: &str, variables: Value, expected: &str) {
     let state = test_state();
     let secret = kronn::core::crypto::generate_secret();
     state.config.write().await.encryption_secret = Some(secret.clone());
@@ -7968,7 +7988,7 @@ async fn mcp_workflow_trigger_runs_a_workflow_with_required_variables_like_the_u
         steps: vec![kronn::models::WorkflowStep {
             name: "Review".into(),
             step_type: kronn::models::StepType::Gate,
-            gate_message: Some("Ticket: [{{ticket}}]".into()),
+            gate_message: Some(message.into()),
             ..Default::default()
         }],
         actions: vec![],
@@ -7985,18 +8005,22 @@ async fn mcp_workflow_trigger_runs_a_workflow_with_required_variables_like_the_u
         artifacts: HashMap::new(),
         on_failure: vec![],
         exec_allowlist: vec![],
-        variables: vec![kronn::models::PromptVariable {
-            name: "ticket".into(),
-            label: "Ticket".into(),
-            placeholder: String::new(),
-            description: None,
-            required: true,
-            pattern: None,
-            source: None,
-            source_ref: None,
-            allow_manual_override: false,
-            control: None,
-        }],
+        variables: if variables.get("ticket").is_none() {
+            vec![]
+        } else {
+            vec![kronn::models::PromptVariable {
+                name: "ticket".into(),
+                label: "Ticket".into(),
+                placeholder: String::new(),
+                description: None,
+                required: true,
+                pattern: None,
+                source: None,
+                source_ref: None,
+                allow_manual_override: false,
+                control: None,
+            }]
+        },
         enabled: true,
         pinned: false,
         created_at: now,
@@ -8006,7 +8030,6 @@ async fn mcp_workflow_trigger_runs_a_workflow_with_required_variables_like_the_u
         conn.execute("INSERT INTO projects (id,name,path,created_at,updated_at) VALUES ('required-input-project','Required input',?1,?2,?2)", rusqlite::params![project_path, now.to_rfc3339()])?;
         kronn::db::workflows::insert_workflow(conn, &workflow)
     }).await.unwrap();
-    let variables = serde_json::json!({"ticket": "KT-786"});
 
     let response = build_router_with_auth(state.clone(), false)
         .oneshot(
@@ -8046,6 +8069,19 @@ async fn mcp_workflow_trigger_runs_a_workflow_with_required_variables_like_the_u
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["success"], true, "{body}");
     let mcp_run_id = body["data"]["run_id"].as_str().unwrap().to_owned();
+
+    if variables.get("current_task").is_some() {
+        let (_, invalid) = post_json(
+            build_router_with_auth(state.clone(), false),
+            "/api/mcp/workflow-trigger",
+            serde_json::json!({"workflow_id":"required-input-workflow","variables":{"current_task":"not-json"}}),
+        ).await;
+        assert_eq!(invalid["success"], false, "{invalid}");
+        assert!(invalid["error"]
+            .as_str()
+            .unwrap()
+            .contains("variables.current_task"));
+    }
 
     let key = kronn::core::crypto::parse_secret(&secret).unwrap();
     let mut observed = Vec::new();
@@ -8098,9 +8134,19 @@ async fn mcp_workflow_trigger_runs_a_workflow_with_required_variables_like_the_u
             .await
             .unwrap()
             .expect("encrypted snapshot");
+        if let Some(item) = variables.get("current_task") {
+            assert!(!run
+                .trigger_context
+                .as_ref()
+                .unwrap()
+                .to_string()
+                .contains("sample-owner"));
+            assert_eq!(values["current_task"], item.as_str().unwrap());
+            assert!(!values.contains_key("current_task.owner"));
+        }
         observed.push((run.step_results[0].output.clone(), values));
     }
-    assert_eq!(observed[0].0, "Ticket: [KT-786]");
+    assert_eq!(observed[0].0, expected);
     assert_eq!(
         observed[0], observed[1],
         "MCP and UI runs see the same values"

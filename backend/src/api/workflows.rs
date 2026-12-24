@@ -7991,7 +7991,30 @@ pub async fn create_manual_run_coded(
             .ok_or_else(|| "Variable preflight unavailable: encryption key missing".to_string())?;
         (secret, config.server.execution_variable_retention_days)
     };
-    let declarations = wf.variables.clone();
+    // KT-2133 — a manual launch can stand in for one foreach iteration.
+    // Declare only this input for the encrypted snapshot. User declarations
+    // retain their own source, validation and override policy.
+    let mut declarations = wf.variables.clone();
+    let manual_item = !declarations.iter().any(|v| v.name == "current_task")
+        && provided_vars.contains_key("current_task");
+    if manual_item {
+        let item = &provided_vars["current_task"];
+        if !serde_json::from_str::<serde_json::Value>(item).is_ok_and(|value| value.is_object()) {
+            return Err("Supply variables.current_task as a JSON object encoded as a string, for example {\"number\":42}.".into());
+        }
+        declarations.push(crate::models::PromptVariable {
+            name: "current_task".into(),
+            label: "Foreach item".into(),
+            placeholder: String::new(),
+            description: None,
+            required: true,
+            pattern: None,
+            source: None,
+            source_ref: None,
+            allow_manual_override: false,
+            control: None,
+        });
+    }
     let project_id = wf.project_id.clone();
     let launch_context = launch.context.clone();
     let launch_discussion_id = launch.discussion_id.clone();
@@ -8033,6 +8056,9 @@ pub async fn create_manual_run_coded(
     };
     let mut trigger_obj =
         build_secure_execution_trigger_obj(prepared.snapshot_id, prepared.resolved.resolved_at);
+    if manual_item {
+        trigger_obj.insert("manual_foreach_item".into(), serde_json::Value::Bool(true));
+    }
     if !step_agents.is_empty() {
         trigger_obj.insert(
             crate::workflows::step_agents::TRIGGER_CONTEXT_KEY.into(),
