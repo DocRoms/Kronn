@@ -76,6 +76,7 @@ pub(crate) fn executor(state: &AppState, activation: &StepRoomActivation) -> Arc
         "run-1".into(),
         "analyse".into(),
         activation.member().cloned(),
+        None,
     )
 }
 

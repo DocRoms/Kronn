@@ -104,6 +104,9 @@ pub struct KronnToolExecutor {
     /// catalogue to `AUDIT_TOOLS` — an audit has no discussion to scope a
     /// workspace to and no business with the plan, the REST plugins or the web.
     audit_workspace: Option<std::path::PathBuf>,
+    /// KT-2527 — the directory a workflow step runs in: its run's worktree, or the
+    /// checkout when the run is not isolated.
+    step_workspace: Option<std::path::PathBuf>,
     /// The audit step's own target file, to refuse writing another step's.
     audit_step_target: Option<String>,
     /// The agent and model the runner resolved for this launch, for API
@@ -136,6 +139,7 @@ impl KronnToolExecutor {
             worker_room: false,
             worker_scope: None,
             audit_workspace: None,
+            step_workspace: None,
             audit_step_target: None,
             launch_identity: Default::default(),
             bridge_token: Default::default(),
@@ -166,6 +170,7 @@ impl KronnToolExecutor {
             worker_room: false,
             worker_scope: None,
             audit_workspace: None,
+            step_workspace: None,
             audit_step_target: None,
             launch_identity: Default::default(),
             bridge_token: Default::default(),
@@ -225,6 +230,7 @@ impl KronnToolExecutor {
             worker_room: true,
             worker_scope,
             audit_workspace: None,
+            step_workspace: None,
             audit_step_target: None,
             launch_identity: Default::default(),
             bridge_token: Default::default(),
@@ -243,22 +249,24 @@ impl KronnToolExecutor {
         workflow_run_id: String,
         step_name: String,
     ) -> std::sync::Arc<dyn ToolExecutor> {
-        Self::workflow_room_arc(state, project_id, workflow_run_id, step_name, None)
+        Self::workflow_room_arc(state, project_id, workflow_run_id, step_name, None, None)
     }
 
     /// [`Self::workflow_arc`] for a step that may be a member of a room
     /// (KT-1244): only then is the catalogue extended with the room tools, all
-    /// bound to that room.
+    /// bound to that room. `workspace` is the directory the step runs in.
     pub fn workflow_room_arc(
         state: AppState,
         project_id: Option<String>,
         workflow_run_id: String,
         step_name: String,
         room: Option<crate::workflows::step_room::StepRoomMember>,
+        workspace: Option<std::path::PathBuf>,
     ) -> std::sync::Arc<dyn ToolExecutor> {
         let mut executor =
             Self::workflow_executor(state, project_id, workflow_run_id, step_name, false);
         executor.step_room = room;
+        executor.step_workspace = workspace;
         std::sync::Arc::new(executor)
     }
 
@@ -301,6 +309,7 @@ impl KronnToolExecutor {
             worker_room: false,
             worker_scope: None,
             audit_workspace: None,
+            step_workspace: None,
             audit_step_target: None,
             launch_identity: Default::default(),
             bridge_token: Default::default(),
@@ -387,6 +396,7 @@ impl KronnToolExecutor {
             worker_room: false,
             worker_scope: None,
             audit_workspace: Some(workspace),
+            step_workspace: None,
             audit_step_target: step_target.map(str::to_string),
             launch_identity: Default::default(),
             bridge_token: Default::default(),
@@ -3653,6 +3663,10 @@ impl KronnToolExecutor {
         // available all along, just reached differently.
         let Some(disc_id) = self.disc_id.clone() else {
             let project_id = self.project_id.clone()?;
+            // An isolated run works in its worktree, never in the main checkout.
+            if let Some(root) = &self.step_workspace {
+                return Some(root.clone());
+            }
             return self
                 .state
                 .db

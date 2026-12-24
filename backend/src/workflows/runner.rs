@@ -3472,6 +3472,7 @@ async fn execute_run_body(
                                 run.id.clone(),
                                 current_step.name.clone(),
                                 step_room.as_ref().and_then(|room| room.member().cloned()),
+                                Some(std::path::PathBuf::from(&agent_dir)),
                             ));
                             let launched = super::steps::execute_step_until(
                                 &current_step,
@@ -4764,6 +4765,7 @@ async fn execute_run_body(
                                         run.id.clone(),
                                         rb_step.name.clone(),
                                         step_room.as_ref().and_then(|room| room.member().cloned()),
+                                        Some(std::path::PathBuf::from(&agent_dir)),
                                     )
                                 });
                                 // KT-1252 — the room's bubble follows a rollback
