@@ -31,6 +31,7 @@ export type RunStatusCardModel = {
   id: string;
   kind: RunStatusCardKind;
   status: RunStatusCardStatus;
+  updatedAt?: string;
   startedAt?: string | null;
   finishedAt?: string | null;
   durationMs?: number | null;
@@ -72,6 +73,7 @@ export function sharedRunStatusCardModel(
     id: run.id,
     kind: run.kind,
     status: run.status === 'running' && result?.quota ? 'quota' : run.status,
+    updatedAt: run.updated_at,
     startedAt: run.started_at,
     finishedAt: run.finished_at,
     durationMs: run.duration_ms,

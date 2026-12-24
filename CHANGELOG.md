@@ -463,6 +463,8 @@ Release notes for 0.9.3 and earlier are available in the
   documentation citations displaced by a late edit (KT-2590).
 - Playwright stops before starting the app when no test backend is set.
   Direct test requests no longer default to the local Kronn instance (KT-2245).
+- A run card keeps the newest status received from its parent or its
+  own refresh, even while the card is off screen (KT-2376).
 
 ### Internal
 
