@@ -7,7 +7,8 @@
 Kronn routes human turns to durable **identities**, not provider names. Three
 responders may all be Codex without being interchangeable:
 
-- `discussion_agent`: the agent configured for the discussion;
+- `discussion_agent`: the agent configured for the discussion (a target naming
+  another agent is refused; another agent is addressed with `agent`);
 - `agent`: a native punctual agent invoked for this turn only;
 - `cli`: one exact joined CLI session, identified by its session row.
 
