@@ -112,9 +112,32 @@ impl VersionContext {
             if let Some(tests) = &self.repo_facts.tests {
                 out.push_str(&format!("\n\n{tests}\n"));
             }
-            if !self.repo_facts.ci.is_empty() {
-                out.push_str(&format!("\n\n{}\n", self.repo_facts.ci));
+        }
+        let debt = target_file.ends_with("inconsistencies-tech-debt.md");
+        if (states_repo_facts(target_file) || debt) && !self.repo_facts.ci.is_empty() {
+            out.push_str(&format!("\n\n{}\n", self.repo_facts.ci));
+            if debt {
+                out.push_str(
+                    "Compare active and legacy pipelines against tracked files and runtime manifests. \
+                     Check for missing config files (including generation steps and working directories), \
+                     lockfile removal before install and an older runtime than the project supports. \
+                     Report confirmed defects with file and line evidence. Verify which jobs still run before claiming impact.\n",
+                );
             }
+        }
+        if target_file.ends_with("architecture/overview.md")
+            || target_file.ends_with("decisions.md")
+            || target_file.ends_with("inconsistencies-api.md")
+        {
+            out.push_str(
+                "\n\n## API routing and version check\n\
+                 Trace each claimed route from its mount through middleware to the handler. \
+                 For API versions, check path, query, header, precedence and default in the code. \
+                 A URL prefix alone cannot establish version selection. Even if overview and decisions agree, \
+                 cite the resolver by file and line or mark the claim unverified. \
+                 Correct contradictory claims in the documents under review.\n",
+            );
+            out.push_str(&self.repo_facts.api_version_hints);
         }
         if judges_secrets(target_file) && !self.repo_facts.secrets.is_empty() {
             out.push_str(&format!("\n\n{}\n", self.repo_facts.secrets));
@@ -261,6 +284,7 @@ mod tests {
                 tests: Some("TESTS-FACTS".into()),
                 ci: "CI-FACTS".into(),
                 secrets: "SECRET-FACTS".into(),
+                api_version_hints: String::new(),
             },
         }
     }
@@ -326,6 +350,87 @@ mod tests {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn kt1419_check_the_resolver_even_when_both_documents_say_path() {
+        let (dir, _) = incident_repository();
+        let root = dir.path();
+        for doc in ["docs/architecture/overview.md", "docs/decisions.md"] {
+            write(root, doc, "The URL path selects the API version.");
+        }
+        write(root, "src/router.ts", "router.get('/v1/data', select);\nfunction select(req) {\n  return req.query.version || req.headers['api-version'];\n}\n");
+        write(
+            root,
+            "tests/mock.js",
+            "return req.headers.version || req.query.version;",
+        );
+        let mut context = repo_context();
+        context.repo_facts = RepoFacts::collect(root);
+        assert!(!context
+            .block_for("docs/decisions.md")
+            .unwrap()
+            .contains("src/router.ts"));
+        let status = crate::core::cmd::git_cmd()
+            .arg("-C")
+            .arg(root)
+            .args(["add", "--", "src", "tests", "docs"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        context.repo_facts = RepoFacts::collect(root);
+        for target in [
+            "docs/architecture/overview.md",
+            "docs/decisions.md",
+            "docs/inconsistencies-api.md",
+        ] {
+            let block = context.block_for(target).unwrap_or_default();
+            assert!(
+                block.contains("src/router.ts:3") && block.contains("query then header"),
+                "{target}: {block}"
+            );
+            assert!(
+                block.contains("precedence") && block.contains("cite the resolver"),
+                "{block}"
+            );
+            assert!(!block.contains("tests/mock.js") && !block.contains("req.headers"));
+        }
+        assert!(!context
+            .block_for("docs/AGENTS.md")
+            .unwrap()
+            .contains("src/router.ts"));
+        write(
+            root,
+            "src/router.ts",
+            "const selected = req.get('X-API-Version') ?? req.query.version;",
+        );
+        context.repo_facts = RepoFacts::collect(root);
+        let block = context.block_for("docs/architecture/overview.md").unwrap();
+        assert!(
+            block.contains("header then query") && !block.contains("query then header"),
+            "{block}"
+        );
+    }
+
+    #[test]
+    fn kt1419_compare_legacy_pipelines_in_the_debt_review() {
+        let (dir, _) = incident_repository();
+        write(dir.path(), "Jenkinsfile.staging", "tools { nodejs 'Node-14' }\nsh 'rm package-lock.json'\nsh 'npm test -- --config absent.json'\n");
+        let mut context = repo_context();
+        context.repo_facts = RepoFacts::collect(dir.path());
+        let debt = context
+            .block_for("docs/inconsistencies-tech-debt.md")
+            .unwrap();
+        for expected in [
+            "Jenkinsfile.staging:1",
+            "Node-14",
+            ".github/workflows/ci.yml",
+            "lockfile",
+            "missing config",
+            "older runtime",
+        ] {
+            assert!(debt.contains(expected), "missing {expected} in {debt}");
+        }
     }
 
     /// A git repository shaped like the two audited ones: committed secrets,

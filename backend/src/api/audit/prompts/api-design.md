@@ -7,7 +7,7 @@ API DESIGN AUDIT (0.8.4) — focused re-scan on the public-facing contract. Read
 - **Status codes**: judge against the API's OWN documented contract first (OpenAPI/docs); flag INTERNAL inconsistency (same operation returning different codes, 200 bodies carrying `{ "error": ... }` for failures, 401/403 confusion between authn and authz). 200-on-write is a style choice, not a defect, when the contract says so — flag it as `Low`/`Inferred` only if no contract exists.
 
 # B. VERSIONING + EVOLUTION
-- **Versioning strategy**: header (`Accept: application/vnd.api+json; version=2`) vs path (`/api/v2/`) — pick one, don't mix.
+- **Versioning strategy** — trace how the handler selects the version. Check query, header and path precedence against the documented contract. Flag conflicting behaviour.
 - **Breaking changes**: removing a field, narrowing a type, renaming — without a deprecation window or version bump.
 - **Additive changes safety**: new required field on an existing endpoint breaks old clients.
 

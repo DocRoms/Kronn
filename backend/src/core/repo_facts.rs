@@ -45,6 +45,7 @@ pub struct RepoFacts {
     pub tests: Option<String>,
     pub ci: String,
     pub secrets: String,
+    pub api_version_hints: String,
 }
 
 impl RepoFacts {
@@ -65,8 +66,92 @@ impl RepoFacts {
             ))
             .unwrap_or_else(|| NO_CI.to_string()),
             secrets: secrets.render_block(),
+            api_version_hints: api_version_hints(
+                project,
+                tracked.unwrap_or_default(),
+                &secrets.literals,
+            ),
         }
     }
+}
+
+/// KT-1419. Locate simple Node request fallback expressions. A lexical
+/// match cannot tell whether this function handles the documented route.
+/// Pass only the location and operand order, never any source text.
+fn api_version_hints(
+    project: &Path,
+    tracked: &[String],
+    literals: &crate::core::secret_facts::Literals,
+) -> String {
+    static FALLBACK: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        let key = r#"['"](?i:(?:x-)?(?:api-?)?version)['"]"#;
+        let read = format!(
+            r"\b(req|request)\.((?:query|headers?)(?:\.(?:apiVersion|version)|\[\s*{key}\s*\])|(?:get|header)\(\s*{key}\s*\))"
+        );
+        regex_lite::Regex::new(&format!(
+            r"{read}\s*(?:\|\||\?\?)\s*{read}(?:[^a-zA-Z0-9_$]|$)"
+        ))
+        .expect("request version fallback pattern")
+    });
+    let candidates = tracked.iter().filter(|path| {
+        matches!(path.rsplit('.').next(), Some("js" | "ts" | "cjs" | "mjs"))
+            && ci_facts::printable(path)
+            && !path.ends_with(".min.js")
+            && !path
+                .split('/')
+                .any(|p| SKIPPED_DIRS.contains(&p) || TEST_DIRS.contains(&p))
+            && group_of(path).is_none()
+    });
+    let mut hints = String::new();
+    let mut count = 0;
+    let mut budget: u64 = 8 * 1024 * 1024;
+    for path in candidates.take(512) {
+        let Ok(bytes) =
+            crate::core::rooted_io::read_capped(project, Path::new(path), budget.min(128 * 1024))
+        else {
+            continue;
+        };
+        budget -= bytes.len() as u64;
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        if !text.contains("query") {
+            continue;
+        }
+        for (index, line) in text.lines().enumerate() {
+            if line.len() > 1024
+                || ["//", "/*", "*"]
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(prefix))
+            {
+                continue;
+            }
+            let Some(found) = FALLBACK.captures(line) else {
+                continue;
+            };
+            let prefix = &line[..found.get(0).expect("matched expression").start()];
+            if prefix.contains(['\'', '"', '`']) || prefix.contains("//") {
+                continue;
+            }
+            if found[1] != found[3] || literals.scrub(path) != *path {
+                continue;
+            }
+            let order = match (found[2].starts_with("query"), found[4].starts_with("query")) {
+                (true, false) => "query then header",
+                (false, true) => "header then query",
+                _ => continue,
+            };
+            hints.push_str(&format!(
+                "- Candidate at `{path}:{}` ({order}). Verify its use on the route.\n",
+                index + 1
+            ));
+            count += 1;
+            if count == 6 {
+                return hints;
+            }
+        }
+    }
+    hints
 }
 
 // ─── Tracked tests ───────────────────────────────────────────────────────
@@ -356,6 +441,38 @@ mod tests {
 
     fn listing(paths: &[&str]) -> Vec<String> {
         paths.iter().map(|p| p.to_string()).collect()
+    }
+
+    #[test]
+    fn version_hints_skip_examples_mixed_requests_and_unrelated_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fallback = "req.query.version || req.headers.version";
+        let paths = listing(&[
+            "src/router.js",
+            "vendor/lib.js",
+            "src/router.test.ts",
+            "src/a b.js",
+        ]);
+        for path in &paths[1..] {
+            write(tmp.path(), path, fallback);
+        }
+        write(
+            tmp.path(),
+            &paths[0],
+            &format!(
+                "// {fallback}\nconst example = '{fallback}';\n\
+             return req.query.version || request.headers.version;\n\
+             return req.query.version || req.headers.versionCode;\n\
+             return req.query.name || req.headers.name;\n\
+             return req.query.version || req.query.apiVersion;\n"
+            ),
+        );
+        let facts = RepoFacts::from_listing(tmp.path(), Some(&paths));
+        assert!(
+            facts.api_version_hints.is_empty(),
+            "{}",
+            facts.api_version_hints
+        );
     }
 
     #[test]
