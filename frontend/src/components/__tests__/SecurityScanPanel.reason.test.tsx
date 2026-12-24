@@ -1,6 +1,6 @@
 // KT-2333 — a reason Kronn sends as a stable code reads in the UI language.
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 import { SecurityScanPanel } from '../security/SecurityScanPanel';
 
@@ -46,7 +46,11 @@ describe('SecurityScanPanel — coded reasons', () => {
     // N2 — a size reads in the locale's units, not as a raw byte count.
     expect(truncated).toHaveTextContent('big {0}.txt — Plus de 1 Mo : seul le début a été analysé.');
     expect(truncated.querySelector('code')).toHaveTextContent('big {0}.txt');
-    expect(listing).toHaveTextContent('La liste des outils (tools/list) n’a pas été lue en entier. Testez de nouveau la connexion. no answer in time');
+    expect(listing).toHaveTextContent('La liste des outils (tools/list) n’a pas été lue en entier. Testez de nouveau la connexion.');
+    const detail = within(listing).getByText('no answer in time');
+    expect(detail).not.toBeVisible();
+    fireEvent.click(within(listing).getByText('Détails techniques'));
+    expect(detail).toBeVisible();
     expect(screen.getByTestId('scan-incomplete')).not.toHaveTextContent('only the beginning was scanned');
   });
 

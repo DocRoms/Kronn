@@ -44,7 +44,10 @@ function CodedReason({ reason, t }: { reason: ScanIncompleteReason; t: Translate
       )}
       {sentence}
       {params.detail !== undefined && (
-        <>{' '}<code className="scan-reason-detail">{escapeInvisible(params.detail)}</code></>
+        <details>
+          <summary>{t('scan.technicalDetails')}</summary>
+          <code className="scan-reason-detail">{escapeInvisible(params.detail)}</code>
+        </details>
       )}
     </li>
   );
