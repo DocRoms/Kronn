@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Save, X } from 'lucide-react';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { useT } from '../../lib/I18nContext';
-import { userError } from '../../lib/userError';
+import { SaveError } from '../SaveError';
 import { skillBody } from '../../lib/automationSkills';
 import type { CreateSkillRequest, Project, Skill, SkillCategory } from '../../types/generated';
 import { DEFAULT_SKILL_ICON, skillIcon } from '../../lib/skillIcon';
@@ -27,7 +27,7 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
   const [projectId, setProjectId] = useState(editSkill ? (editSkill.project_id ?? '') : (initialProjectId ?? ''));
   const [content, setContent] = useState(editSkill ? skillBody(editSkill.content) : '');
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ cause: unknown } | null>(null);
 
   // A ref-backed guard: two synchronous clicks must not send two creations.
   const save = useAsyncGuard(async () => {
@@ -47,7 +47,7 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
         project_id: projectId || null,
       });
     } catch (error) {
-      setSaveError(userError(error));
+      setSaveError({ cause: error });
     } finally {
       setSaving(false);
     }
@@ -110,7 +110,7 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
         </label>
       </div>
 
-      {saveError && <div className="wf-apicall-error mb-2" role="alert">{saveError}</div>}
+      <SaveError failure={saveError} />
       <div className="qp-form-actions">
         <button
           className="wf-create-btn"

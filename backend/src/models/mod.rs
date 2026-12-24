@@ -349,6 +349,20 @@ pub enum ApiErrorCode {
     VariableRevealFailed,
     /// KT-2332 — a Quick Exec block lifted already (from another tab).
     QuickExecBlockAlreadyLifted,
+    /// KT-2377 — the profile, directive and skill editors. A long description carries `max`.
+    InstructionMissing,
+    InstructionBuiltin,
+    InstructionSaveFailed,
+    InstructionReloadFailed,
+    InstructionPersonaFailed,
+    InstructionSkillNameRequired,
+    InstructionSkillNameInvalid,
+    InstructionSkillDescriptionTooLong,
+    InstructionProjectMissing,
+    InstructionProjectReadFailed,
+    InstructionToolsHumanOnly,
+    InstructionSkillOriginFailed,
+    InstructionWorkflowsFailed,
     /// KT-2377 — validation and storage failures in the two quick editors.
     QuickNameInvalid,
     QuickPromptEmpty,
@@ -505,6 +519,21 @@ impl ApiErrorCode {
             ApiErrorCode::VariableUnavailable => "variable_unavailable",
             ApiErrorCode::VariableRevealFailed => "variable_reveal_failed",
             ApiErrorCode::QuickExecBlockAlreadyLifted => "quick_exec_block_already_lifted",
+            ApiErrorCode::InstructionMissing => "instruction_missing",
+            ApiErrorCode::InstructionBuiltin => "instruction_builtin",
+            ApiErrorCode::InstructionSaveFailed => "instruction_save_failed",
+            ApiErrorCode::InstructionReloadFailed => "instruction_reload_failed",
+            ApiErrorCode::InstructionPersonaFailed => "instruction_persona_failed",
+            ApiErrorCode::InstructionSkillNameRequired => "instruction_skill_name_required",
+            ApiErrorCode::InstructionSkillNameInvalid => "instruction_skill_name_invalid",
+            ApiErrorCode::InstructionSkillDescriptionTooLong => {
+                "instruction_skill_description_too_long"
+            }
+            ApiErrorCode::InstructionProjectMissing => "instruction_project_missing",
+            ApiErrorCode::InstructionProjectReadFailed => "instruction_project_read_failed",
+            ApiErrorCode::InstructionToolsHumanOnly => "instruction_tools_human_only",
+            ApiErrorCode::InstructionSkillOriginFailed => "instruction_skill_origin_failed",
+            ApiErrorCode::InstructionWorkflowsFailed => "instruction_workflows_failed",
             ApiErrorCode::QuickNameInvalid => "quick_name_invalid",
             ApiErrorCode::QuickPromptEmpty => "quick_prompt_empty",
             ApiErrorCode::QuickVariablesInvalid => "quick_variables_invalid",

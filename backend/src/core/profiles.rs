@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use super::instruction_save::InstructionSaveError;
 use crate::models::{AgentProfile, ProfileCategory};
 
 /// Persona name overrides file: ~/.config/kronn/persona_overrides.json
@@ -523,21 +524,33 @@ pub fn save_custom_profile(data: &CustomProfileData) -> Result<String, String> {
 /// even when `data.name` changes. Unlike `save_custom_profile`, the file
 /// is located from the EXISTING id — the slug is never recomputed from
 /// the new name.
-pub fn update_custom_profile(id: &str, data: &CustomProfileData) -> Result<String, String> {
+pub fn update_custom_profile(
+    id: &str,
+    data: &CustomProfileData,
+) -> Result<String, InstructionSaveError> {
     let slug = id
         .strip_prefix("custom-")
         .ok_or("Cannot modify builtin profiles")?;
     if !super::native_files::is_valid_slug(slug) {
-        return Err(format!("Invalid profile id '{}'", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Invalid profile id '{}'",
+            id
+        )));
     }
     let dir = custom_profiles_dir().ok_or("Cannot determine config directory")?;
     crate::core::config::refuse_real_data_dir_in_tests()?;
     let path = dir.join(format!("{}.md", slug));
     if path.parent() != Some(dir.as_path()) {
-        return Err(format!("Invalid profile id '{}'", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Invalid profile id '{}'",
+            id
+        )));
     }
     if !path.exists() {
-        return Err(format!("Profile '{}' not found", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Profile '{}' not found",
+            id
+        )));
     }
 
     let file_content = render_profile_markdown(data);

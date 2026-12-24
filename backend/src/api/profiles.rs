@@ -58,9 +58,15 @@ pub async fn create(
     match profiles::save_custom_profile(&data) {
         Ok(id) => match profiles::get_profile(&id) {
             Some(profile) => Json(ApiResponse::ok(profile)),
-            None => Json(ApiResponse::err("Profile created but could not be loaded")),
+            None => Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionReloadFailed,
+                "Profile created but could not be loaded",
+            )),
         },
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionSaveFailed,
+            e,
+        )),
     }
 }
 
@@ -72,7 +78,10 @@ pub async fn update(
     Json(req): Json<CreateProfileRequest>,
 ) -> Json<ApiResponse<AgentProfile>> {
     if !id.starts_with("custom-") {
-        return Json(ApiResponse::err("Cannot modify builtin profiles"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionBuiltin,
+            "Cannot modify builtin profiles",
+        ));
     }
 
     let data = profiles::CustomProfileData {
@@ -88,9 +97,12 @@ pub async fn update(
     match profiles::update_custom_profile(&id, &data) {
         Ok(updated_id) => match profiles::get_profile(&updated_id) {
             Some(profile) => Json(ApiResponse::ok(profile)),
-            None => Json(ApiResponse::err("Profile updated but could not be loaded")),
+            None => Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionReloadFailed,
+                "Profile updated but could not be loaded",
+            )),
         },
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(e.response()),
     }
 }
 
@@ -108,9 +120,15 @@ pub async fn update_persona_name(
     match profiles::save_persona_override(&id, persona_name) {
         Ok(()) => match profiles::get_profile(&id) {
             Some(profile) => Json(ApiResponse::ok(profile)),
-            None => Json(ApiResponse::err("Profile not found")),
+            None => Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionMissing,
+                "Profile not found",
+            )),
         },
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionPersonaFailed,
+            e,
+        )),
     }
 }
 

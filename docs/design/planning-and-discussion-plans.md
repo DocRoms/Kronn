@@ -5,7 +5,7 @@ Status: **implemented for 0.9.1** (2026-07-25).
 The domain schema, compact HTTP/MCP contract, discussion panel, global backlog,
 human-gated proposal cards and delta-only prompt notifications are implemented.
 `[src: file: backend/src/db/sql/081_planning_tasks.sql:1-99#planning_tasks]`
-`[src: file: backend/src/api/planning.rs:467-675#get_discussion_plan]` `[src: file: backend/src/api/planning.rs:722-769#decide_proposal_item]`
+`[src: file: backend/src/api/planning.rs:490-698#get_discussion_plan]` `[src: file: backend/src/api/planning.rs:745-792#decide_proposal_item]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:327-651#plan_get]`
 `[src: file: frontend/src/pages/PlanningPage.tsx:152-178#withDiscussion]`
 `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:786-998#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:4546-4577#planning_change_count]`
@@ -48,7 +48,7 @@ blockers, events and discussion links are untouched. A task with a
 non-terminal execution is never archived: the update is refused in the
 transaction that would write the status, and the tech-debt sweep leaves such a
 task as it is. `[src: user: 2026-12-05: KT-2243 option A, archive instead of delete]`
-`[src: file: backend/src/db/planning.rs:407-420#live_execution_of_task]`
+`[src: file: backend/src/db/planning.rs:439-452#live_execution_of_task]`
 
 Initial priorities:
 
@@ -195,7 +195,7 @@ Writes are separate tools with narrow schemas. Lists are compact by default and
 full content is returned only for an explicitly requested task.
 `task_update_dod(task_id, dod_id, completed)` is the preferred narrow write for
 checkbox progress. Delta timestamps are compared numerically as RFC3339
-instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3314-3362#task_changes]` Agents are
+instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3346-3394#task_changes]` Agents are
 taught this contract in the same prompt/instruction layer that advertises the
 discussion-history tools `disc_meta`, `disc_get_message` and `disc_summarize`:
 the delayed history notice also lists the Planning reads and says how to write (a direct `task_create`, or a `kronn-plan-action` proposal). `[src: file: backend/src/api/disc_prompts.rs:584-614#introspection_notice]`
@@ -211,7 +211,7 @@ tag out and an update built from a row would otherwise take the task off its
 board. The answer names what it kept in `kept_board_tags`, and both
 `task_update` receipts (MCP and native) add a note saying the task leaves the
 board when it is done, or when a human removes the tag. The 50-tag cap counts
-the kept tags. `[src: file: backend/src/db/planning.rs:511-517#keep_board_tags]`
+the kept tags. `[src: file: backend/src/db/planning.rs:543-549#keep_board_tags]`
 
 Runtime parity is capability-based:
 
@@ -225,8 +225,8 @@ Runtime parity is capability-based:
 - Vibe runs without MCP to avoid its stdio hang. It therefore emits a durable
   `kronn-plan-action` proposal for human validation instead of pretending that
   a direct task write succeeded.
-  `[src: file: backend/src/api/agent_tools.rs:2334-2588#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2628-2685#task_create]` `[src: file: backend/src/api/agent_tools.rs:4666-4673#actor]`
-  `[src: file: backend/src/api/agent_tools.rs:5756-5783#unwrap_api_compact_task]`
+  `[src: file: backend/src/api/agent_tools.rs:2334-2588#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2628-2685#task_create]` `[src: file: backend/src/api/agent_tools.rs:4679-4686#actor]`
+  `[src: file: backend/src/api/agent_tools.rs:5769-5796#unwrap_api_compact_task]`
   `[src: file: backend/src/api/disc_prompts.rs:278-284#agent_has_native_planning]`
 
 The first release is local-only. Actor/audit metadata must still distinguish

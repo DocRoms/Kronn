@@ -37,7 +37,7 @@ pub async fn guide(
 async fn check_project(
     state: &AppState,
     project_id: Option<&Option<String>>,
-) -> Result<(), String> {
+) -> Result<(), (ApiErrorCode, String)> {
     let Some(Some(id)) = project_id else {
         return Ok(());
     };
@@ -51,8 +51,14 @@ async fn check_project(
         .await
     {
         Ok(Some(_)) => Ok(()),
-        Ok(None) => Err("Project not found".into()),
-        Err(error) => Err(format!("Cannot read the project: {error}")),
+        Ok(None) => Err((
+            ApiErrorCode::InstructionProjectMissing,
+            "Project not found".into(),
+        )),
+        Err(error) => Err((
+            ApiErrorCode::InstructionProjectReadFailed,
+            format!("Cannot read the project: {error}"),
+        )),
     }
 }
 
@@ -90,10 +96,13 @@ pub async fn create(
     if crate::core::bridge_token::agent_authored(&bridge, &marker)
         && tools_value(req.allowed_tools.as_deref()).is_some()
     {
-        return Json(ApiResponse::err(ALLOWED_TOOLS_ARE_HUMAN));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionToolsHumanOnly,
+            ALLOWED_TOOLS_ARE_HUMAN,
+        ));
     }
-    if let Err(error) = check_project(&state, req.project_id.as_ref()).await {
-        return Json(ApiResponse::err(error));
+    if let Err((code, error)) = check_project(&state, req.project_id.as_ref()).await {
+        return Json(ApiResponse::err_coded(code, error));
     }
     match skills::save_custom_skill(
         &req.name,
@@ -107,14 +116,20 @@ pub async fn create(
     ) {
         Ok(id) => {
             if let Err(error) = forget_origin(&state, &id).await {
-                return Json(ApiResponse::err(error));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::InstructionSkillOriginFailed,
+                    error,
+                ));
             }
             match skills::get_skill(&id) {
                 Some(skill) => Json(ApiResponse::ok(skill)),
-                None => Json(ApiResponse::err("Skill created but could not be loaded")),
+                None => Json(ApiResponse::err_coded(
+                    ApiErrorCode::InstructionReloadFailed,
+                    "Skill created but could not be loaded",
+                )),
             }
         }
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(e.response()),
     }
 }
 
@@ -143,14 +158,20 @@ pub async fn update(
     Json(mut req): Json<CreateSkillRequest>,
 ) -> Json<ApiResponse<Skill>> {
     if !id.starts_with("custom-") {
-        return Json(ApiResponse::err("Cannot modify builtin skills"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionBuiltin,
+            "Cannot modify builtin skills",
+        ));
     }
-    if let Err(error) = check_project(&state, req.project_id.as_ref()).await {
-        return Json(ApiResponse::err(error));
+    if let Err((code, error)) = check_project(&state, req.project_id.as_ref()).await {
+        return Json(ApiResponse::err_coded(code, error));
     }
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
         let Some(existing) = skills::get_skill(&id) else {
-            return Json(ApiResponse::err(format!("Skill '{id}' not found")));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionMissing,
+                format!("Skill '{id}' not found"),
+            ));
         };
         let stored = tools_value(existing.allowed_tools.as_deref());
         match tools_value(req.allowed_tools.as_deref()) {
@@ -158,7 +179,12 @@ pub async fn update(
                 req.allowed_tools = stored.map(str::to_owned);
             }
             sent if sent == stored => {}
-            _ => return Json(ApiResponse::err(ALLOWED_TOOLS_ARE_HUMAN)),
+            _ => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::InstructionToolsHumanOnly,
+                    ALLOWED_TOOLS_ARE_HUMAN,
+                ))
+            }
         }
         // Like a Quick Prompt (KT-1037): a workflow loading this skill
         // unpinned would run the agent's edit under a human's activation.
@@ -178,9 +204,10 @@ pub async fn update(
                 })
                 .await
             {
-                return Json(ApiResponse::err(format!(
-                    "Cannot disable the workflows using this skill: {error}"
-                )));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::InstructionWorkflowsFailed,
+                    format!("Cannot disable the workflows using this skill: {error}"),
+                ));
             }
         }
     }
@@ -198,9 +225,12 @@ pub async fn update(
     ) {
         Ok(updated_id) => match skills::get_skill(&updated_id) {
             Some(skill) => Json(ApiResponse::ok(skill)),
-            None => Json(ApiResponse::err("Skill updated but could not be loaded")),
+            None => Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionReloadFailed,
+                "Skill updated but could not be loaded",
+            )),
         },
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(e.response()),
     }
 }
 

@@ -44,7 +44,7 @@ This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
 [src: file: frontend/src/lib/messageTargets.ts:137-153#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5382-5393#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5389-5400#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -88,7 +88,7 @@ host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1807-1876#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7667-7698#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:13065-13072#_with_wait_preempted@use]
+[src: file: backend/scripts/disc-introspection-mcp.py:13078-13085#_with_wait_preempted@use]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -103,9 +103,9 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/105_user_turn_catchup.sql:12-23#user_catchup_cursor]
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
 [src: file: backend/src/api/disc_invite.rs:1520-1548#ack_awareness_upto]
-[src: file: backend/scripts/disc-introspection-mcp.py:3521-3530#_PENDING_AWARENESS_ACK_BY_DISC]
-[src: file: backend/scripts/disc-introspection-mcp.py:4032-4049#_ack_pending_read_cursors]
-[src: file: backend/scripts/disc-introspection-mcp.py:4074-4086#_stage_awareness_ack]
+[src: file: backend/scripts/disc-introspection-mcp.py:3528-3537#_PENDING_AWARENESS_ACK_BY_DISC]
+[src: file: backend/scripts/disc-introspection-mcp.py:4039-4056#_ack_pending_read_cursors]
+[src: file: backend/scripts/disc-introspection-mcp.py:4081-4093#_stage_awareness_ack]
 [src: file: backend/src/db/discussion_sessions.rs:467-501#create_session]
 
 ## Queue, restart, and edit/resend
@@ -182,7 +182,7 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5382-5468#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5389-5475#_structured_message_targets]
 [src: file: backend/src/api/disc_source.rs:471-491#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one

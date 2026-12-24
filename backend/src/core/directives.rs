@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use super::instruction_save::InstructionSaveError;
 use crate::models::{Directive, DirectiveCategory};
 
 // ─── Builtin directives (embedded at compile time) ──────────────────────────
@@ -354,21 +355,30 @@ pub fn update_custom_directive(
     category: &DirectiveCategory,
     content: &str,
     conflicts: &[String],
-) -> Result<String, String> {
+) -> Result<String, InstructionSaveError> {
     let slug = id
         .strip_prefix("custom-")
         .ok_or("Cannot modify builtin directives")?;
     if !super::native_files::is_valid_slug(slug) {
-        return Err(format!("Invalid directive id '{}'", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Invalid directive id '{}'",
+            id
+        )));
     }
     let dir = custom_directives_dir().ok_or("Cannot determine config directory")?;
     crate::core::config::refuse_real_data_dir_in_tests()?;
     let path = dir.join(format!("{}.md", slug));
     if path.parent() != Some(dir.as_path()) {
-        return Err(format!("Invalid directive id '{}'", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Invalid directive id '{}'",
+            id
+        )));
     }
     if !path.exists() {
-        return Err(format!("Directive '{}' not found", id));
+        return Err(InstructionSaveError::Missing(format!(
+            "Directive '{}' not found",
+            id
+        )));
     }
 
     let file_content =

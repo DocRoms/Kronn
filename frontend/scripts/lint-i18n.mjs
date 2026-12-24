@@ -222,7 +222,7 @@ const PLAIN_COUNT_ALLOWLIST = [
   ['a constant of the code or the server (a limit, a minimum, a fixed window), never below 2', [
     'disc.mosaic.selection', 'projects.docker.lastLogLines', 'designSystem.demo.log.note', 'config.workers.managedRootsInvalid',
     'fallback.tooDeep', 'mcp.portability.passphrase', 'settings.recovery.tooShort', 'wf.guards.summaryDefaults',
-    'refusal.docsDirTooLong',
+    'refusal.docsDirTooLong', 'refusal.instructionSkillDescriptionTooLong',
     'refusal.quickNameInvalid', 'refusal.quickModelInvalid', 'refusal.quickExecArgsInvalid', 'refusal.quickExecTimeoutInvalid',
   ]],
   // KT-2340 — the scan limits of core/l0_scan.rs and api/security_scan.rs: 200 findings, 2 000

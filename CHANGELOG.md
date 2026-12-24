@@ -531,6 +531,9 @@ Release notes for 0.9.3 and earlier are available in the
   its length without quoting the text or changing the task (KT-2603).
 - CI cleanup logs distinguish a missing title in the initial event from
   the action verified by run ID (KT-2592).
+- The directive, profile and skill editors explain failed saves in the
+  interface language and keep the draft. The 1,024-character limit on skill
+  descriptions now counts Unicode characters (KT-2377).
 
 ### Internal
 

@@ -112,7 +112,7 @@ or relax worker isolation. Workers run through WSL instead; the boundary
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:12274-12284#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:12287-12297#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -416,9 +416,9 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   server. [src: file: backend/src/agents/runner.rs:7605-7626#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
-  [src: file: backend/scripts/disc-introspection-mcp.py:6208-6223#_declared_step_tools@use]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6208-6223#_declared_step_tools@use]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6202-6211#_declared_step_tools]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6215-6230#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6215-6230#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6209-6218#_declared_step_tools]
 - The direct CLI fallback (`KRONN_ACP_ADAPTER_*=0`) refuses a declared step
   rather than launch it with every tool.
 
