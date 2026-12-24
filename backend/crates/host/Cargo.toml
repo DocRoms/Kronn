@@ -13,7 +13,7 @@ path = "../../src/host.rs"
 [features]
 default = ["full-tests"]
 full-tests = []
-test-support = ["dep:tempfile", "dep:http-body-util"]
+test-support = ["dep:tempfile", "dep:http-body-util", "dep:inventory"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -25,7 +25,7 @@ directories = { workspace = true }
 futures = { workspace = true }
 http-body-util = { workspace = true, optional = true }
 iana-time-zone = { workspace = true }
-inventory = { workspace = true }
+inventory = { workspace = true, optional = true }
 libc = { workspace = true }
 open = { workspace = true }
 reqwest = { workspace = true }

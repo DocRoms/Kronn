@@ -37,7 +37,6 @@ libc = { workspace = true }
 futures = { workspace = true }
 sha2 = { workspace = true }
 base64 = { workspace = true }
-image = { workspace = true }
 reqwest = { workspace = true }
 serde_json_path = { workspace = true }
 async-trait = { workspace = true }
@@ -53,16 +52,12 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 directories = { workspace = true }
 
-[target.'cfg(unix)'.dependencies]
-errno = { workspace = true }
-
 [dev-dependencies]
 kronn-models = { path = "../models", default-features = false, features = ["test-support"] }
 kronn-access = { path = "../access", default-features = false, features = ["test-support"] }
 kronn-git = { path = "../git", default-features = false, features = ["test-support"] }
 kronn-resources = { path = "../resources", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
-tower = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
 futures = { workspace = true }
