@@ -34,6 +34,7 @@ const BLOCKER_REASON_KEY: Record<string, string> = {
   sub_workflow_foreach_needs_worktree: 'wf.blockerReason.sub_workflow_foreach_needs_worktree',
   sub_workflow_foreach_needs_project: 'wf.blockerReason.sub_workflow_foreach_needs_project',
   sub_workflow_child_disabled: 'wf.blockerReason.sub_workflow_child_disabled',
+  scripts_need_run_folder: 'wf.blockerReason.scripts_need_run_folder',
   sub_workflow_foreach_child_other_project: 'wf.blockerReason.sub_workflow_foreach_child_other_project',
 };
 

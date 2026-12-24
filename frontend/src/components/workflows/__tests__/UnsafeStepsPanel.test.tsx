@@ -796,6 +796,19 @@ describe('a SubWorkflow foreach without a worktree', () => {
     expect(screen.queryByText(/Attach the workflow/)).toBeNull();
   });
 
+  // KT-2652 — the server words it for an agent, in French.
+  it('words a script Windows cannot run for the human, with where to run it', async () => {
+    readiness.mockResolvedValue({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
+      blockers: [{ ...foreach, step: 'collect', reason: 'scripts_need_run_folder', phase: 'script', message: 'server message', action: 'server action' }],
+      human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '',
+    } as WorkflowReadiness);
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+    expect(await screen.findByText('wf.scriptsNeedRunFolder.explain')).toBeInTheDocument();
+    expect(screen.getByTestId('blocker-reason')).toHaveTextContent('wf.blockerReason.scripts_need_run_folder');
+    expect(screen.queryByText(/server (message|action)/)).toBeNull();
+  });
+
   // S2 — a disabled sub-workflow: the human reads it in the interface's words.
   it('words a disabled sub-workflow for the human', async () => {
     readiness.mockResolvedValue({

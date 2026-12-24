@@ -445,6 +445,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Workflow launches, quota switches and automatic fallbacks now keep the
   room, browser, tools and token budget an Agent step requires. An incompatible
   choice leaves the paused run unchanged (KT-2090).
+- Workflows on native Windows: the readiness check names a step that runs an
+  approved repository script, which cannot run there yet. Before, the run
+  started, then failed at that step (KT-2652).
 - Docker: a folder added with `KRONN_EXTRA_REPOS` under the home is also mounted
   at its host path, like the primary one. With the Docker socket enabled, the
   `docker` commands of Exec steps and of the project Docker panel find its

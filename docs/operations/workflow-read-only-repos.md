@@ -461,6 +461,19 @@ directory.
 [src: file: backend/src/workflows/exec_step.rs:1807-1852#captured_text]
 [src: file: backend/src/workflows/exec_step.rs:1827-1844#truncation_marker@use]
 
+### Native Windows: no run folder yet (KT-2652)
+
+Kronn opens this folder only through
+directory handles it has on macOS and Linux, so a run there gets no folder:
+
+- a step that declares `exec_script_files` fails. The readiness check names it
+  before the run starts;
+- a step that writes a file for the next ones under `{{run.artifacts_dir}}`
+  fails, and a generated image or video is not copied for the next step;
+- an output over 100 KB is cut and its full text is not kept.
+
+Kronn under WSL2 or Docker has none of these limits.
+
 ### Approved repository scripts (KT-918)
 
 An Exec step that runs a script from the repository declares it, with every

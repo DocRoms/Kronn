@@ -56,6 +56,8 @@ const OWN_EXPLANATION: Readonly<Record<string, string>> = {
   [FOREACH_NEEDS_WORKTREE]: 'wf.foreachWorktree.explain',
   [FOREACH_NEEDS_PROJECT]: 'wf.foreachWorktree.explainNoProject',
   [CHILD_DISABLED]: 'wf.childDisabled.explain',
+  // KT-2652: native Windows has no run folder for the approved copy of a script.
+  scripts_need_run_folder: 'wf.scriptsNeedRunFolder.explain',
 };
 
 /** KT-2212 — a stored command the save rules now refuse (`STALE_COMMAND_REASON`). */

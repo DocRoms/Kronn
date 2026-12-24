@@ -26,6 +26,9 @@ use std::path::{Path, PathBuf};
 /// a copy stays well under macOS's default limit of 256 open files.
 pub const MAX_DEPTH: usize = 64;
 
+/// Whether run folders exist on this platform: off unix every operation here is refused.
+pub const SUPPORTED: bool = cfg!(unix);
+
 /// The most names a bounded removal lists at once in one directory.
 pub const REMOVAL_BATCH: usize = 1024;
 

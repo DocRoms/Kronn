@@ -48,6 +48,15 @@ const RETRY_CHECK_ACTION: &str =
 /// KT-2223 — a SubWorkflow foreach whose child runs in another project.
 pub const FOREACH_CHILD_OTHER_PROJECT_REASON: &str = "sub_workflow_foreach_child_other_project";
 
+/// KT-2652 — a step runs approved scripts where no run folder can hold their copy.
+pub const SCRIPTS_NEED_RUN_FOLDER_REASON: &str = "scripts_need_run_folder";
+
+/// Whether `step` fails because its approved scripts have no run folder to be
+/// copied to: a run folder is only opened where `rooted_fd` is (not Windows).
+pub fn scripts_without_run_folder(step: &WorkflowStep, run_folders: bool) -> bool {
+    !run_folders && step.step_type == StepType::Exec && !step.exec_script_files.is_empty()
+}
+
 /// The repository-import gate's refusal of one workflow, as the run applies
 /// it: `Ok(None)` when it may start, `Ok(Some(_))` with the run's message when
 /// a human approval is missing, `Err(_)` when the check itself failed.
@@ -1186,6 +1195,20 @@ fn step_blockers(wf: &Workflow, step: &WorkflowStep, on_failure: bool) -> Vec<Wo
             );
             refused.phase = Some(phase);
             found.push(refused);
+        }
+        if scripts_without_run_folder(step, crate::core::rooted_fd::SUPPORTED) {
+            let mut unsupported = base(
+                WorkflowBlockerKind::MisconfiguredStep,
+                format!(
+                    "Étape « {} » : sous Windows, Kronn ne peut pas encore préparer la copie approuvée d’un script du dépôt. L’étape échoue quand un run l’atteint.",
+                    step.name
+                ),
+                "Lancez ce workflow depuis Kronn sous macOS, Linux, WSL2 ou Docker.".into(),
+                false,
+            );
+            unsupported.phase = Some("script".into());
+            unsupported.reason = Some(SCRIPTS_NEED_RUN_FOLDER_REASON.into());
+            found.push(unsupported);
         }
         for file in step
             .exec_script_files
