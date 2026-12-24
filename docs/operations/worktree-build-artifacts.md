@@ -2,6 +2,21 @@
 
 **Status:** in force (2026-08-22) · **Origin:** KT-373, after the 2026-08-21 disk-full incident
 
+## Validation output and local servers
+
+The lane's port probe checks whether a worker can bind a socket. A sandboxed
+integration validation on macOS cannot connect to loopback, even to its own
+test server. This protects local services including the Kronn API (owner
+decision of 23 November 2026, KT-2036). Run server tests in the worker's
+lane or PR CI and choose a narrower integration command.
+See [the platform limits and hold rules](../gotchas/validations-docker-sandbox.md).
+
+Integration validations keep a bounded, redacted summary on the execution.
+The worker receives an excerpt on rework. The validation runner supplies
+no output directory for a separate raw Quick Exec artifact. A failed
+Vitest run through npm or pnpm includes the failure block near the start
+of the summary so file counts cannot hide a refused connection (KT-1985).
+
 ## What happened, and why the policy is shaped this way
 
 The dev volume reached 100% with 753 MiB free. Seven Kronn worktrees were each

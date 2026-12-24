@@ -1110,6 +1110,26 @@ fn a_vitest_that_cannot_load_its_config_marks_frontend_unavailable() {
 }
 
 #[test]
+fn binding_is_not_evidence_a_sandboxed_gate_can_connect() {
+    let (_fx, _home, lane, provisioned) = ready_lane();
+    let runner = ScriptedRunner::passing();
+    let capabilities = smoke_check_with(&lane, &provisioned, true, &runner, &bind_ok);
+    assert!(capabilities.port_binding.available);
+    let record = serde_json::to_value(&capabilities).unwrap();
+    let reason = record["port_binding"]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("bind") && reason.contains("connect"),
+        "{reason}"
+    );
+    if cfg!(target_os = "macos") {
+        assert!(
+            reason.contains("sandboxed") && reason.contains("CI"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
 fn port_binding_needs_both_the_policy_and_a_working_bind() {
     let (_fx, _home, lane, provisioned) = ready_lane();
     let runner = ScriptedRunner::passing();

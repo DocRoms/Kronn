@@ -1332,10 +1332,17 @@ pub fn smoke_check_with(
         .into_iter()
         .map(|(name, value)| (name.to_string(), value))
         .collect();
+    // The worker's bind probe cannot establish outbound access for a gate.
+    let mut port_binding = check_port_binding(loopback_binding_allowed, bind);
+    port_binding.reason.push_str(if cfg!(target_os = "macos") {
+        ". A sandboxed integration validation on macOS cannot connect to loopback. Run server tests in CI."
+    } else {
+        ". This probe does not test outbound connections from integration validations."
+    });
     ToolchainCapabilities {
         rust_tests: check_rust(lane, &env, runner),
         frontend_tests: check_frontend(lane, provisioned, &env, runner),
-        port_binding: check_port_binding(loopback_binding_allowed, bind),
+        port_binding,
     }
 }
 

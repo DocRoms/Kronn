@@ -1147,7 +1147,16 @@ pub fn summarise(
                 lines.push(line.trim().to_string());
             }
         }
-        Summariser::Generic => lines = generic_lines(stdout, stderr, status),
+        Summariser::Generic => {
+            // npm/pnpm wrappers can bury the failing Vitest block under
+            // hundreds of file counts. Keep it in the worker's first excerpt.
+            if status != QuickExecStatus::Passed
+                && (stdout.contains("Test Files ") || stderr.contains("Test Files "))
+            {
+                details = failure_details(vitest_failure_blocks(stdout, stderr));
+            }
+            lines = generic_lines(stdout, stderr, status);
+        }
     }
     // KT-2040: a red run the passes above read nothing from (another runner's
     // format, a tool that died first) is not left as its bare verdict.
@@ -1163,8 +1172,7 @@ pub fn summarise(
     let mut summary = String::new();
     if !findings_complete {
         // First line, because a reader who stops early must still see it.
-        summary
-            .push_str("PARTIAL OUTPUT — the lists below are not exhaustive; read the artifact.\n");
+        summary.push_str("PARTIAL OUTPUT — the lists below are not exhaustive.\n");
     }
     summary.push_str(&format!("{status:?}"));
     if !failed_tests.is_empty() {
@@ -1244,7 +1252,7 @@ fn generic_lines(stdout: &str, stderr: &str, status: QuickExecStatus) -> Vec<Str
             &format!("first errors:\n{}", first_errors.join("\n")),
             FIRST_ERRORS_MAX_BYTES,
         ));
-        lines.push("… (the rest is in the artifact)".to_string());
+        lines.push("… (additional output omitted)".to_string());
     }
     if !tail.is_empty() {
         // Redacted before the cut, which keeps the end: cut right after
