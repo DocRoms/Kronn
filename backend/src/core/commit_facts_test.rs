@@ -1670,6 +1670,96 @@ fn an_explicit_bash_or_sh_shell_is_established_whatever_the_runner() {
 }
 
 #[test]
+fn kt1393_a_local_shell_overrides_the_non_bash_default_only_in_its_scope() {
+    let global = "defaults:\n  run:\n    shell: pwsh\n";
+    let job = "    runs-on: windows-latest\n    defaults:\n      run:\n        shell: sh\n";
+    let other = "  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npx commitlint --from HEAD~1\n";
+    for body in [
+        github_job(global, job, ""),
+        github_job(
+            global,
+            "    runs-on: windows-latest\n",
+            "        shell: bash\n",
+        ),
+        github_job(
+            "",
+            "    defaults:\n      run:\n        shell: pwsh\n",
+            "        shell: sh\n",
+        ),
+    ] {
+        assert_eq!(ci_enforced(&body), vec!["gitlint"], "{body}");
+    }
+    let mixed = github_job(global, job, "") + other;
+    assert_eq!(ci_enforced(&mixed), vec!["gitlint"]);
+    let disabled = github_job(global, job, "        continue-on-error: true\n");
+    assert!(ci_enforced(&disabled).is_empty());
+}
+
+#[test]
+fn kt1393_only_explicit_errexit_templates_establish_a_custom_shell() {
+    for shell in ["bash -e {0}", "sh -e {0}", "'sh -e {0}' # explicit"] {
+        let body = github_job("", "", &format!("        shell: {shell}\n"));
+        assert_eq!(ci_enforced(&body), vec!["gitlint"], "{shell}");
+    }
+    for shell in [
+        "bash {0}",
+        "sh {0}",
+        "bash -E {0}",
+        "bash -e {0} || true",
+        "pwsh -e {0}",
+    ] {
+        let body = github_job(
+            "",
+            "    runs-on: ubuntu-latest\n",
+            &format!("        shell: {shell}\n"),
+        );
+        assert!(ci_enforced(&body).is_empty(), "{shell}");
+    }
+}
+
+#[test]
+fn kt1393_only_the_innermost_explicit_shell_can_override_the_runner() {
+    let shells = [
+        ("", None),
+        ("bash", Some(true)),
+        ("sh -e {0}", Some(true)),
+        ("bash -e {0}", Some(true)),
+        ("pwsh", Some(false)),
+        ("bash {0}", Some(false)),
+        ("${{ matrix.shell }}", Some(false)),
+    ];
+    for (runner, implicit) in [
+        ("ubuntu-latest", true),
+        ("windows-latest", false),
+        ("${{ matrix.os }}", false),
+    ] {
+        for (global, g) in shells {
+            for (job, j) in shells {
+                for (step, s) in shells {
+                    let mut head = String::new();
+                    let mut settings = format!("    runs-on: {runner}\n");
+                    let mut tail = String::new();
+                    if g.is_some() {
+                        head = format!("defaults:\n  run:\n    shell: {global}\n");
+                    }
+                    if j.is_some() {
+                        settings.push_str(&format!(
+                            "    defaults:\n      run:\n        shell: {job}\n"
+                        ));
+                    }
+                    if s.is_some() {
+                        tail = format!("        shell: {step}\n");
+                    }
+                    let body = github_job(&head, &settings, &tail);
+                    let established = yaml_steps_shell(&body).iter().any(|(_, known)| *known);
+                    assert_eq!(established, s.or(j).or(g).unwrap_or(implicit), "{body}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_non_bash_shell_is_never_established_on_any_runner() {
     for shell in [
         "pwsh",
