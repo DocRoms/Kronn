@@ -910,7 +910,12 @@ transcript or tool output, and two passes read it:
   vendor-shaped token (`ghp_…`, `AIza…`, `sk-…`, a JWT, a `Bearer` value, a
   `"password": "…"` field) is masked, a placeholder and every other value stay as
   written, and no secret-named JSON key masks by itself. Agent messages only for
-  `messages`; every listed column elsewhere.
+  `messages`; every listed column elsewhere. The upgrade first scans the raw
+  bytes for the same credential patterns' required text. A clean row stays
+  borrowed from SQLite. Potential matches, Unicode or slash escapes, and
+  deeply nested JSON still go through the full check. An unsupported pattern
+  or a failed filter build also falls back to the full check (KT-2477).
+  [src: file: backend/src/core/redact.rs:4679-4687#redact_known_shapes]
 - **The owner-run audit of one discussion**, `POST /api/maintenance/redact-discussion`
   with `{"discussion_id": "<id or its first 8+ characters>"}` (the full audit
   redaction, whatever the role, over every table below that belongs to the

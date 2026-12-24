@@ -2638,6 +2638,7 @@ dependencies = [
 name = "kronn-redact"
 version = "0.15.4"
 dependencies = [
+ "aho-corasick",
  "chrono",
  "kronn-models",
  "libc",

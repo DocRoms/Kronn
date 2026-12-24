@@ -25,6 +25,8 @@
 //! the rewrite. See `docs/architecture/agent-vault-protection.md` for the
 //! per-table reasoning.
 
+use std::borrow::Cow;
+
 use anyhow::{bail, Result};
 use rusqlite::Connection;
 
@@ -181,7 +183,7 @@ fn rewrite(
     target: &Target,
     condition: &str,
     params: &[&dyn rusqlite::ToSql],
-    mask: &dyn Fn(&str) -> String,
+    mask: &dyn Fn(&str) -> Cow<'_, str>,
 ) -> Result<usize> {
     if !has_column(conn, target.table, target.column)? {
         return Ok(0);
@@ -201,8 +203,10 @@ fn rewrite(
                 continue;
             };
             let masked = mask(value);
-            if masked != value {
-                changed.push((rowid, masked));
+            if let Cow::Owned(masked) = masked {
+                if masked != value {
+                    changed.push((rowid, masked));
+                }
             }
         }
     }
@@ -223,9 +227,13 @@ pub fn scrub_known_shapes(conn: &Connection) -> Result<Rewritten> {
     let mut report = Rewritten::default();
     for target in TARGETS {
         let condition = target.generic_where.unwrap_or("1 = 1");
-        let count = rewrite(conn, target, condition, &[], &|text| {
-            crate::core::redact::redact_known_shapes(text)
-        })?;
+        let count = rewrite(
+            conn,
+            target,
+            condition,
+            &[],
+            &crate::core::redact::redact_known_shapes,
+        )?;
         report.add(target.table, target.column, count);
     }
     if report.total > 0 {
@@ -269,7 +277,7 @@ pub fn redact_discussion(conn: &Connection, reference: &str) -> Result<(String, 
             continue;
         };
         let count = rewrite(conn, target, condition, &[&discussion_id], &|text| {
-            crate::core::redact::redact_for_audit_artifact(text).0
+            Cow::Owned(crate::core::redact::redact_for_audit_artifact(text).0)
         })?;
         report.add(target.table, target.column, count);
     }
@@ -409,6 +417,32 @@ mod tests {
 
         // One-shot and idempotent.
         assert_eq!(redact_discussion(&conn, &id).unwrap().1.total, 0);
+    }
+
+    #[test]
+    fn kt2477_upgrade_rewrites_only_the_run_with_an_escaped_credential() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE workflow_runs (step_results_json TEXT)")
+            .unwrap();
+        let clean = r#"[{"tokens_used":4,"output":"done"}]"#;
+        let escaped = r#"[{"output":"\u0067hp_abcdefghijklmnopqrstuvwxyz1234567890"}]"#;
+        conn.execute(
+            "INSERT INTO workflow_runs VALUES (?1), (?2)",
+            [clean, escaped],
+        )
+        .unwrap();
+        assert_eq!(scrub_known_shapes(&conn).unwrap().total, 1);
+        let get = |id: i64| {
+            conn.query_row(
+                "SELECT step_results_json FROM workflow_runs WHERE rowid = ?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(get(1), clean);
+        assert!(get(2).contains("***REDACTED***"));
+        assert_eq!(scrub_known_shapes(&conn).unwrap().total, 0);
     }
 
     /// The shapes of the other agents' login files are masked by the upgrade
