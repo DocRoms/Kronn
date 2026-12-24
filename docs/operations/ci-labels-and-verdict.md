@@ -126,20 +126,29 @@ blocks the SHA with a dedicated step so branch protection cannot count a
 skipped gate as a pass if that SHA returns. A missing head
 blocks the gate. Reruns of the current revision still read the live labels.
 
-Only a new `pull_request_target` synchronize event runs
-`ci-supersede.yml`. A `workflow_run` event would identify a run but would
-not establish which PR action started it. The cancellation job checks out
-only `scripts/ci` from the default branch and keeps no checkout credentials.
-It executes no PR code.
-[src: url: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target]
+A new CI Tests or CI Build request triggers `ci-supersede.yml` through
+`workflow_run` (`requested`). GitHub does not send this event for reruns.
+The cancellation job checks out only `scripts/ci` from the default branch
+without persisting credentials. It runs no PR code and reads no artifacts.
+[src: url: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run]
 
-For each workflow, `supersede_pr_checks.sh` looks for an actual replacement
-among the 100 most recent PR runs on the branch. It matches the source
-repository ID, branch and PR number. Where the API gives no PR association,
-the exact PR run name is required. Only active runs of a different SHA
-with IDs below the replacement may be cancelled. The script rechecks the
-live head before each POST. An unreadable head or missing replacement leaves
-the other runs alone. Main pushes and manual dispatches are outside this list.
+The upstream `run-name` carries the PR number and original action because
+the request can omit the PR on forks and does not report the PR action.
+Only the `synchronize` marker on a first attempt is eligible. A PR can
+change its own workflow, so the name alone cannot authorize cancellation.
+[src: url: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#run-name]
+
+`supersede_pr_checks.sh` verifies the open PR's source repository ID,
+branch and SHA before listing the last 100 PR runs of the same workflow
+on that branch. The exact requesting run must appear. A later run on
+the same SHA cannot extend the cutoff. The PR association must agree
+where present. When absent, the exact PR run name is required.
+
+Only active runs of a different SHA with IDs below the requesting run
+can be cancelled. The script rechecks the live PR before each POST.
+An unreadable head or missing replacement leaves the other runs alone.
+Main pushes and manual dispatches are outside this list.
+`tests/bats/supersede_pr_checks.bats` simulates the requests and races.
 
 ## A newer head supersedes an older verdict
 

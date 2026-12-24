@@ -281,7 +281,7 @@ those tokens ahead of the call.
   overview and adds nothing to the "waiting on you" count. The notice is read
   from the flag (`McpConfigDisplay.auth_failure`), so it disappears with it:
   nothing is stored for the bell.
-  [src: file: frontend/src/hooks/useAuthFailureNotices.ts:13-36#useAuthFailureNotices]
+  [src: file: frontend/src/hooks/useAuthFailureNotices.ts:13-35#useAuthFailureNotices]
 - **No probe.** A connection that cannot be probed shows "Not checked since
   *date of its last good call*", or "Never checked" when no call has worked yet.
   Every good call records that date, after the refusal flag is cleared: a

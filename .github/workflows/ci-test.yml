@@ -1,7 +1,7 @@
 name: CI Tests
-# Identify the PR even when the API omits pull_requests on a fork run.
+# Pass the PR number and action to ci-supersede.yml, including on forks.
 run-name: >-
-  ${{ github.event_name == 'pull_request' && format('CI Tests · PR #{0}', github.event.number) || '' }}
+  ${{ github.event_name == 'pull_request' && format('CI Tests · PR #{0} · {1}', github.event.number, github.event.action) || '' }}
 
 # The fast loop, run on every push of a pull request labelled `ci-test`. The
 # app builds (portability, desktop, Windows exporter) live in ci-build.yml
