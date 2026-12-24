@@ -15,20 +15,22 @@ use crate::AppState;
 type Refusal = (StatusCode, Json<ApiResponse<DiscussionQuestion>>);
 
 /// Briefing cards and cross-agent disputes can write docs: they take the
-/// project's audit lease, like every other writer of those files.
+/// project's audit lease, like every other writer of those files. A dispute
+/// closed without a message decides nothing: `disputes` is then false.
 async fn dispute_lease(
     state: &AppState,
     discussion_id: &str,
     question_id: &str,
+    disputes: bool,
 ) -> Result<Option<crate::core::docs_write::DocsWriteLease>, Box<Refusal>> {
     let (discussion, question) = (discussion_id.to_string(), question_id.to_string());
     let project = state
         .db
         .with_read_conn(move |conn| {
-            if let Some(project) =
-                crate::db::audit_cross::dispute_project_of_question(conn, &discussion, &question)?
-            {
-                return Ok(Some(project));
+            let dispute =
+                crate::db::audit_cross::dispute_project_of_question(conn, &discussion, &question)?;
+            if dispute.is_some() {
+                return Ok(dispute.filter(|_| disputes));
             }
             Ok(discussion_questions::list(conn, &discussion)?
                 .questions
@@ -349,7 +351,7 @@ async fn answer_confirmed(
             config.server.avatar_email.clone(),
         )
     };
-    let lease = match dispute_lease(&state, &discussion_id, &question_id).await {
+    let lease = match dispute_lease(&state, &discussion_id, &question_id, true).await {
         Ok(lease) => lease,
         Err(refusal) => return (*refusal).into_response(),
     };
@@ -467,14 +469,11 @@ pub async fn decline(
         )
     };
     let silent = discussion_questions::is_blank_refusal(&request);
-    // A silent close writes no docs and decides no dispute: it needs no lease.
-    let lease = if silent {
-        None
-    } else {
-        match dispute_lease(&state, &discussion_id, &question_id).await {
-            Ok(lease) => lease,
-            Err(refusal) => return *refusal,
-        }
+    // A silent close decides no dispute, but it can complete an audit briefing,
+    // which writes docs (KT-2098).
+    let lease = match dispute_lease(&state, &discussion_id, &question_id, !silent).await {
+        Ok(lease) => lease,
+        Err(refusal) => return *refusal,
     };
     let resolution_discussion_id = discussion_id.clone();
     let result = state

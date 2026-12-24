@@ -1507,8 +1507,10 @@ pub fn decline_reporting_relay(
     );
     match outcome {
         Ok(question) => {
+            let briefing_after = briefing::settle_refused(conn, discussion_id, &question);
             conn.execute_batch("RELEASE decline_discussion_question")
                 .map_err(anyhow::Error::from)?;
+            briefing::finish(briefing_after);
             Ok((question, false))
         }
         Err(error) => {
@@ -1674,7 +1676,9 @@ pub fn is_blank_refusal(request: &DeclineDiscussionQuestionRequest) -> bool {
 /// no bridge-token list and no agent tool leads here.
 ///
 /// One exception, owed to earlier answers rather than to this refusal: see
-/// [`relay_earlier_answers`]. The returned flag says it happened.
+/// [`relay_earlier_answers`]. The returned flag says it happened. And a card of
+/// an audit briefing counts as « not provided » in its set (KT-2098), still
+/// without telling anybody.
 ///
 /// Repeating it on a closed card returns that card unchanged (a double click,
 /// a second tab) and relays nothing again; a card already answered or refused
@@ -1731,8 +1735,10 @@ fn close_without_message(
     })();
     match outcome {
         Ok(closed) => {
+            let briefing_after = briefing::settle_refused(conn, discussion_id, &closed.0);
             conn.execute_batch("RELEASE close_discussion_question")
                 .map_err(anyhow::Error::from)?;
+            briefing::finish(briefing_after);
             Ok(closed)
         }
         Err(error) => {
@@ -1889,12 +1895,8 @@ pub(crate) fn answer_with_confirmation(
             conn.execute_batch("RELEASE answer_discussion_question")
                 .map_err(anyhow::Error::from)?;
             // A briefing's folder move and file run only once its rows are
-            // committed; a failure leaves the folder as it was (KT-1192).
-            if let Some(after) = briefing_after {
-                if let Err(error) = after() {
-                    tracing::warn!("briefing saved, folder left as it was: {error}");
-                }
-            }
+            // committed.
+            briefing::finish(briefing_after);
             Ok(question)
         }
         Err(error) => {
