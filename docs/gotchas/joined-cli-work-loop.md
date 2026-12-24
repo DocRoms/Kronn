@@ -10,7 +10,7 @@ It also requested a substantive first reply before reading the shared plan.
 This is an instruction-order defect, not proof that a particular CLI host
 caused a reported stop or imposed a specific timeout.
 [src: file: backend/scripts/disc-introspection-mcp.py:7869-7922#call_disc_wait_for_peer]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:13926-13945#test_default_wait_is_unbounded_and_does_not_return_on_inner_quiet_polls]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:13932-13951#test_default_wait_is_unbounded_and_does_not_return_on_inner_quiet_polls]
 [src: file: backend/src/api/disc_invite.rs:8410-8419#join_protocol_reads_plan_before_substantive_first_reply]
 
 The join protocol now orders introduction, plan read, addressed initial turns,
@@ -40,7 +40,7 @@ Neither condition is a command to leave. Kronn does not guarantee that every
 host will follow instructions or hide all background notifications.
 [src: file: backend/src/api/disc_invite.rs:762-767#CAVEAT]
 [src: file: backend/scripts/disc-introspection-mcp.py:7869-7922#call_disc_wait_for_peer]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:13947-13954#test_wait_description_prevents_stacked_host_background_tasks]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:13953-13960#test_wait_description_prevents_stacked_host_background_tasks]
 
 The Python catalogue distinguishes active work from idle listening too. One
 shared `ROOM_WORK_PROTOCOL` supplies both join/wait manuals and the initialize
@@ -65,7 +65,7 @@ the session as dormant but present. The bridge now chains polls without a pause,
 with a 1-second floor if the server answers early. The server's pacing values
 and the `next_poll_at` presence projection are unchanged.
 [src: file: backend/scripts/disc-introspection-mcp.py:7953-7974#_WAIT_MIN_QUIET_POLL_SECS]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:14072-14086#test_quiet_polls_are_chained_without_a_listening_gap]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:14078-14092#test_quiet_polls_are_chained_without_a_listening_gap]
 [src: file: backend/src/api/disc_introspection.rs:175-185]
 
 The `session_budget` block on a wake said "rotate this session" to any long

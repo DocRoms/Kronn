@@ -8,7 +8,7 @@ C=cccccccccccccccccccccccccccccccccccccccc
 
 setup() {
     install_ci_stubs
-    export GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME=pull_request_target GITHUB_RUN_ATTEMPT=1
+    export GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME=workflow_run GITHUB_RUN_ATTEMPT=1
     export GITHUB_EVENT_PATH="$FIXTURES/event" GITHUB_OUTPUT="$FIXTURES/output"
     export PR_NUMBER=7 EVENT_NAME=pull_request
     event synchronize "$B"
@@ -21,11 +21,24 @@ teardown() {
 }
 
 event() {
-    printf '{"action":"%s","number":7,"pull_request":{"head":{"sha":"%s","repo":{"id":17},"ref":"feature/shared"}}}' "$1" "$2" > "$GITHUB_EVENT_PATH"
+    local kind=${3:-test} title="CI Tests" id=110
+    if [ "$kind" = build ]; then title="CI Build"; id=210; fi
+    jq -n --arg sha "$2" --arg path ".github/workflows/ci-$kind.yml" \
+        --arg title "$title · PR #7 · $1" --argjson id "$id" '
+        {action:"requested",workflow_run:{
+          id:$id,event:"pull_request",path:$path,run_attempt:1,
+          head_repository:{id:17},head_branch:"feature/shared",head_sha:$sha,
+          display_title:$title,pull_requests:[]}}' > "$GITHUB_EVENT_PATH"
+}
+
+change_json() {
+    jq "$2" "$1" > "$FIXTURES/changed"
+    mv "$FIXTURES/changed" "$1"
 }
 
 live() {
-    printf '{"state":"open","head":{"sha":"%s"},"labels":[{"name":"ci-build"},{"name":"ci-test"}]}' "$1" > "$FIXTURES/pulls_7.json"
+    jq -n --arg sha "$1" '{state:"open",number:7,head:{sha:$sha,repo:{id:17},ref:"feature/shared"},
+        labels:[{name:"ci-build"},{name:"ci-test"}]}' > "$FIXTURES/pulls_7.json"
 }
 
 # Both workflows share the two revisions. Simulate an empty PR association,
@@ -35,12 +48,12 @@ workflows() {
     for kind in test build; do
         if [ "$kind" = test ]; then start=100; title="CI Tests"; else start=200; title="CI Build"; fi
         jq -n --arg a "$1" --arg b "$2" --arg title "$title · PR #7" --argjson n "$start" '
-            def item($i; $sha): {id:($n+$i),event:"pull_request",status:"in_progress",
+            def item($i; $sha): {id:($n+$i),run_attempt:1,event:"pull_request",status:"in_progress",
               head_repository:{id:17},head_branch:"feature/shared",head_sha:$sha,
               display_title:$title,pull_requests:[]};
             {workflow_runs:[
               item(0;$a),
-              (item(1;$a) + {status:"queued",pull_requests:[{number:7}]}),
+              (item(1;$a) + {status:"queued",display_title:($title + " · opened"),pull_requests:[{number:7}]}),
               (item(2;$a) + {head_repository:{id:18}}),
               (item(3;$a) + {head_branch:"another"}),
               (item(4;$a) + {pull_requests:[{number:8}]}),
@@ -49,8 +62,12 @@ workflows() {
               (item(7;$a) + {event:"workflow_dispatch"}),
               (item(8;$a) + {status:"completed"}),
               (item(9;$b) + {run_attempt:2}),
-              item(10;$b),
-              item(11;$a)
+              (item(10;$b) + {display_title:($title + " · synchronize")}),
+              item(11;$a),
+              (item(12;$b) + {display_title:($title + " · synchronize")}),
+              (item(-1;$a) + {display_title:($title + "0 · synchronize")}),
+              (item(-2;$a) + {pull_requests:[{number:7},{number:8}]}),
+              (item(-3;$a) + {display_title:($title + " · arbitrary")})
             ]}' > "$FIXTURES/actions_workflows_ci-$kind.yml_runs.json"
     done
 }
@@ -61,6 +78,11 @@ retire() {
 }
 
 @test "supersede: only older PR runs of the matching repo, branch, PR and workflow are cancelled" {
+    retire
+    no_call "/ci-build.yml/runs"
+    grep -q 'branch=feature%2Fshared&' "$FIXTURES/calls.log"
+    event synchronize "$B" build
+    change_json "$GITHUB_EVENT_PATH" '.workflow_run.pull_requests=[{number:7}]'
     retire
     for id in 100 101 200 201; do
         posted "repos/o/r/actions/runs/$id/cancel"
@@ -73,14 +95,33 @@ retire() {
     done
 }
 
+@test "supersede: fork runs with the new action marker and no association can retire" {
+    change_json "$FIXTURES/actions_workflows_ci-test.yml_runs.json" '
+        .workflow_runs[0].display_title = "CI Tests · PR #7 · reopened"
+        | .workflow_runs[1].pull_requests = []'
+    retire
+    posted "repos/o/r/actions/runs/100/cancel"
+    posted "repos/o/r/actions/runs/101/cancel"
+    [ "$(grep -c '^POST ' "$FIXTURES/calls.log")" -eq 2 ]
+}
+
+@test "supersede: a workflow path with a ref still selects only the requesting workflow" {
+    change_json "$GITHUB_EVENT_PATH" '.workflow_run.path += "@refs/pull/7/merge"'
+    retire
+    posted "repos/o/r/actions/runs/100/cancel"
+    no_call "/ci-build.yml/runs"
+}
+
 @test "supersede: a middle push delayed while listing runs cannot act after a third push" {
-    printf '{"state":"open","head":{"sha":"%s"}}' "$C" > "$FIXTURES/new"
+    jq --arg c "$C" '.head.sha=$c' "$FIXTURES/pulls_7.json" > "$FIXTURES/new"
     echo 'cp "$FIXTURES/new" "$FIXTURES/pulls_7.json"' > "$FIXTURES/actions_workflows_ci-test.yml_runs.hook"
     retire
     no_post
     grep -q '^GET .*ci-test.yml/runs' "$FIXTURES/calls.log"
     event synchronize "$C"
     workflows "$B" "$C"
+    retire
+    event synchronize "$C" build
     retire
     [ "$(grep -c '^POST ' "$FIXTURES/calls.log")" -eq 4 ]
     for id in 109 110 209 210; do not_posted "repos/o/r/actions/runs/$id/cancel"; done
@@ -98,6 +139,43 @@ retire() {
     retire
     no_post
     no_call "/actions/workflows/"
+}
+
+@test "supersede: reject unrelated requests, upstream reruns and conflicting PR numbers" {
+    local edit
+    for edit in '.action="completed"' '.workflow_run.event="push"' '.workflow_run.run_attempt=2' \
+        '.workflow_run.path=".github/workflows/ci-verdict.yml"' \
+        '.workflow_run.pull_requests=[{number:8}]' '.workflow_run.pull_requests=[{number:7},{number:8}]' \
+        '.workflow_run.display_title="CI Build · PR #7 · synchronize"' \
+        '.workflow_run.display_title="CI Tests · PR #7 · synchronize extra"'; do
+        event synchronize "$B"
+        change_json "$GITHUB_EVENT_PATH" "$edit"
+        retire
+    done
+    no_post
+    no_call "/actions/workflows/"
+}
+
+@test "supersede: a fork title cannot authorize a different source, branch or closed PR" {
+    local edit
+    for edit in '.head.repo.id=18' '.head.ref="other"' '.state="closed"'; do
+        live "$B"
+        change_json "$FIXTURES/pulls_7.json" "$edit"
+        retire
+    done
+    no_post
+    no_call "/actions/workflows/"
+}
+
+@test "supersede: only the requesting run supplies the cutoff, even with a later run on the same SHA" {
+    local edit
+    for edit in '.id=1111' '.run_attempt=2' '.display_title="CI Tests · PR #7 · opened"' \
+        '.pull_requests=[{number:8}]' '.head_repository.id=18'; do
+        workflows "$A" "$B"
+        change_json "$FIXTURES/actions_workflows_ci-test.yml_runs.json" "(.workflow_runs[] | select(.id==110)) |= ($edit)"
+        retire
+    done
+    no_post
 }
 
 @test "supersede: unreadable head or missing replacement never authorizes cancellation" {
@@ -123,8 +201,12 @@ retire() {
 
 @test "supersede: the write token only runs default branch code on synchronize" {
     local file="$PROJECT_ROOT/.github/workflows/ci-supersede.yml"
-    grep -qx '  pull_request_target:' "$file"
-    grep -qx '    types: \[synchronize\]' "$file"
+    grep -qx '  workflow_run:' "$file"
+    grep -qxF '    workflows: ["CI Tests", "CI Build"]' "$file"
+    grep -qxF '    types: [requested]' "$file"
+    grep -qF "github.event.workflow_run.event == 'pull_request'" "$file"
+    grep -qF "endsWith(github.event.workflow_run.display_title, ' · synchronize')" "$file"
+    grep -qF 'github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1' "$file"
     grep -qx 'permissions: {}' "$file"
     grep -qx '      actions: write' "$file"
     grep -qx '      pull-requests: read' "$file"
@@ -138,7 +220,13 @@ retire() {
     for file in "$PROJECT_ROOT"/.github/workflows/ci-{test,build}.yml; do
         grep -q "EXPECTED_HEAD:" "$file"
         grep -q 'run-name:' "$file"
+        grep -qF "PR #{0} · {1}', github.event.number, github.event.action)" "$file"
     done
+}
+
+@test "supersede: no workflow requires the restricted pull_request_target trigger" {
+    run grep -Er --include='*.yml' --include='*.yaml' '^[^#]*pull_request_target' "$PROJECT_ROOT/.github/workflows"
+    assert_failure 1
 }
 
 @test "supersede: neither required gate can be skipped or pass an obsolete revision" {

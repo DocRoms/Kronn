@@ -4,43 +4,63 @@
 # each POST. The only possible targets are older immutable run IDs.
 set -euo pipefail
 
-[ "$GITHUB_EVENT_NAME" = pull_request_target ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ] || exit 0
-[ "$(jq -r '.action' "$GITHUB_EVENT_PATH")" = synchronize ] || exit 0
-pr="$(jq -er '.number' "$GITHUB_EVENT_PATH")"
-head="$(jq -er '.pull_request.head.sha' "$GITHUB_EVENT_PATH")"
-source_id="$(jq -er '.pull_request.head.repo.id' "$GITHUB_EVENT_PATH")"
-branch="$(jq -er '.pull_request.head.ref | @uri' "$GITHUB_EVENT_PATH")"
-[[ "$pr" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ && "$source_id" =~ ^[1-9][0-9]*$ ]] || exit 1
+[ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ] || exit 0
+# As in rearm_verdict.sh, GitHub can append @ref to the path.
+upstream="$(jq -r '.workflow_run.path' "$GITHUB_EVENT_PATH")"
+case "${upstream%%@*}" in
+  .github/workflows/ci-test.yml) workflow=ci-test.yml; title="CI Tests" ;;
+  .github/workflows/ci-build.yml) workflow=ci-build.yml; title="CI Build" ;;
+  *) exit 0 ;;
+esac
+
+# workflow_run omits the original action and can omit the PR on forks.
+# Treat the title as a hint. Check the source against the live PR and the
+# requesting run against the workflow listing before using its ID as cutoff.
+pr="$(jq -er --arg title "$title" '
+  select(.action == "requested") | .workflow_run
+  | select(.event == "pull_request" and .run_attempt == 1
+      and (.id | type == "number" and . > 0)
+      and (.head_repository.id | type == "number" and . > 0)
+      and (.head_branch | strings | length > 0)
+      and (.head_sha | strings | test("^[0-9a-f]{40}$")))
+  | (.display_title | strings | capture("^" + $title + " · PR #(?<pr>[1-9][0-9]*) · synchronize$").pr) as $pr
+  | select((.pull_requests | length) == 0 or (.pull_requests | map(.number)) == [($pr | tonumber)])
+  | $pr' "$GITHUB_EVENT_PATH")" || exit 0
+[[ "$pr" =~ ^[1-9][0-9]*$ ]] || exit 0
+branch="$(jq -er '.workflow_run.head_branch | @uri' "$GITHUB_EVENT_PATH")"
 repo="repos/$GITHUB_REPOSITORY"
 
 still_current() {
-  local live
-  live="$(gh api "$repo/pulls/$pr" --jq 'select(.state == "open") | .head.sha')" || return 1
-  [ "$live" = "$head" ]
+  gh api "$repo/pulls/$pr" | jq -e --slurpfile event "$GITHUB_EVENT_PATH" --arg pr "$pr" '
+    $event[0].workflow_run as $source
+    | .state == "open" and (.number | tostring) == $pr
+      and .head.repo.id == $source.head_repository.id
+      and .head.ref == $source.head_branch and .head.sha == $source.head_sha' >/dev/null
 }
 
 retire() {
-  local workflow="$1" title="$2" snapshot ids run attempt
-  # The pull_request_target event may arrive before the test or build run
-  # exists. Without a replacement we have no cutoff and cancel nothing.
+  local snapshot ids run attempt
+  # The runs list can lag behind the requested event.
   for attempt in 1 2 3; do
     still_current || return 0
     snapshot="$(gh api "$repo/actions/workflows/$workflow/runs?event=pull_request&branch=$branch&per_page=100" --jq '.workflow_runs')"
-    # GitHub can omit the PR association on an older SHA. In that case also
-    # require the explicit PR run-name. Never infer identity from a branch alone.
-    ids="$(jq -r --slurpfile event "$GITHUB_EVENT_PATH" --arg title "$title · PR #$pr" '
-      $event[0].pull_request.head as $source
-      | map(select(.event == "pull_request" and .head_repository.id == $source.repo.id
-          and .head_branch == $source.ref and (.id | type == "number")
-          and (if (.pull_requests | length) == 0 then .display_title == $title
-               else (.pull_requests | map(.number)) == [$event[0].number] end)))
-      | (map(select(.head_sha == $source.sha).id) | max) as $cutoff
-      | if $cutoff == null then "waiting" else
-          map(select(.id < $cutoff and .head_sha != $source.sha
+    ids="$(jq -r --slurpfile event "$GITHUB_EVENT_PATH" --arg title "$title · PR #$pr" --arg pr "$pr" '
+      $event[0].workflow_run as $source
+      | map(select(.event == "pull_request" and .head_repository.id == $source.head_repository.id
+          and .head_branch == $source.head_branch and (.id | type == "number")
+          and (if (.pull_requests | length) == 0 then
+                 .display_title == $title or .display_title == ($title + " · opened")
+                 or .display_title == ($title + " · reopened") or .display_title == ($title + " · synchronize")
+               else (.pull_requests | map(.number)) == [($pr | tonumber)] end)))
+      | if any(.[]; .id == $source.id and .head_sha == $source.head_sha
+               and .run_attempt == 1 and .display_title == ($title + " · synchronize"))
+        then
+          map(select(.id < $source.id and .head_sha != $source.head_sha
             and (.head_sha | strings | test("^[0-9a-f]{40}$"))
             and (.status == "in_progress" or .status == "queued" or .status == "waiting"
                  or .status == "pending" or .status == "requested")).id)
-          | unique[] end' <<< "$snapshot")"
+          | unique[]
+        else "waiting" end' <<< "$snapshot")"
     [ "$ids" = waiting ] || break
     if [ "$attempt" -eq 3 ]; then
       echo "::warning::No replacement $workflow run visible for PR #$pr. Keeping existing runs."
@@ -59,5 +79,4 @@ retire() {
   done
 }
 
-retire ci-test.yml "CI Tests"
-retire ci-build.yml "CI Build"
+retire

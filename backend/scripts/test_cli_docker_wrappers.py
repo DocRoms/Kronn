@@ -471,7 +471,8 @@ class E2eContainerWorkflowTests(unittest.TestCase):
             # A tag reruns nothing: no workflow calls these.
             self.assertNotIn("workflow_call:", workflow)
             self.assertNotIn("github.event.label", workflow)
-            self.assertNotIn("github.event.action", workflow)
+            # Only the run's title carries the action, for ci-supersede.yml.
+            self.assertNotIn("github.event.action", re.sub(r"(?m)^run-name: >-\n  .*\n", "", workflow))
             self.assertNotIn("previous_gate_verdict", workflow)
             route_job = jobs[route]
             self.assertNotRegex(route_job, r"(?m)^    (if|needs):")

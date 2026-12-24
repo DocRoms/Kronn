@@ -3,14 +3,18 @@ name: Retire obsolete PR checks
 # Only the trusted default branch may decide which runs to cancel. No PR
 # checkout, artifacts, build steps or caches in this workflow.
 on:
-  pull_request_target:
-    types: [synchronize]
+  workflow_run:
+    workflows: ["CI Tests", "CI Build"]
+    types: [requested]
 
 permissions: {}
 
 jobs:
   retire:
-    if: github.run_attempt == 1
+    if: >-
+      github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.event == 'pull_request' &&
+      endsWith(github.event.workflow_run.display_title, ' · synchronize')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -23,7 +27,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-      - name: Retire older test and build runs of this PR
+      - name: Retire older runs of this workflow on the same PR
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/supersede_pr_checks.sh
