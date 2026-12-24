@@ -43,7 +43,7 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
-[src: file: backend/src/agents/runner.rs:3850-3869#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3914-3933#resolve_model_flag]
 
 ## Discovery boundaries
 
@@ -130,7 +130,7 @@ that lists no models keeps its own default: there is nothing to match. A
 session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
-[src: file: backend/src/agents/runner.rs:6874-6928#offers_model_catalogue]
+[src: file: backend/src/agents/runner.rs:6972-7026#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2161-2170#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2171-2202#select_model]
 
@@ -150,7 +150,7 @@ this is permission to attempt execution, not proof of account access. Missing CL
 authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1347-1357#retained_claude_model]
-[src: file: backend/src/api/discussions/streaming.rs:5186-5232#preflight_resolve]
+[src: file: backend/src/api/discussions/streaming.rs:5277-5323#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:2108-2217#preflight_resolve]
 [src: file: backend/src/workflows/steps.rs:1855-1908#preflight_workflow_launch]
 
@@ -214,17 +214,17 @@ candidate differs from an advertised mode only by case or whitespace, the
 refusal names that mode instead of the generic "catalogue does not list
 that combination" message, which otherwise reads as if the mode is entirely
 absent (KT-656).
-[src: file: backend/src/agents/runner.rs:3979-4154#agent_supports_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:4039-4214#agent_supports_reasoning_effort]
 The direct Codex runner still starts a fresh execution on each turn; its ACP
 adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:15741-15781#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:15877-15908#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15904-15944#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16040-16071#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:6136-6164#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:6200-6228#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is
@@ -263,7 +263,7 @@ when it was not. QPs with no effort or only whitespace keep the old behavior.
 [src: file: backend/src/db/sql/176_discussion_effort_snapshots.sql:1-8#discussion_effort_snapshots]
 [src: file: backend/src/api/discussions/crud.rs:787-820#capture]
 [src: file: backend/src/api/discussions/crud.rs:897-905#UnresolvedQuickPromptEffort]
-[src: file: backend/src/api/discussions/streaming.rs:5086-5139#for_run]
+[src: file: backend/src/api/discussions/streaming.rs:5229-5282#for_run]
 [src: file: backend/src/db/discussion_effort.rs:56-76#for_run]
 
 These snapshots are local execution state, not a portable QP setting. Exporting

@@ -7510,6 +7510,63 @@ async fn retry_after_tool_keeps_the_request_bytes_and_does_not_repeat_the_write(
 }
 
 #[tokio::test]
+async fn retry_after_on_initial_request_can_be_cancelled_before_process_creation() {
+    use wiremock::{
+        matchers::{method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "120"))
+        .mount(&server)
+        .await;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let progress = crate::agents::run_progress::RunProgress::new();
+    let task_cancel = cancel.clone();
+    let task_progress = progress.clone();
+    let url = server.uri();
+    let start = tokio::spawn(async move {
+        start_ollama_http_with_idle(
+            &AgentType::LiteLlm,
+            "hello",
+            "",
+            "test-model",
+            None,
+            Some(&url),
+            None,
+            None,
+            None,
+            None,
+            true,
+            Some(&task_cancel),
+            None,
+            None,
+            None,
+            Some(std::time::Duration::from_secs(5)),
+            None,
+            None,
+            Some(task_progress),
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while progress.snapshot().provider_retry_at_ms.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the first provider wait must be visible");
+    cancel.cancel();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), start)
+        .await
+        .expect("cancellation must interrupt startup")
+        .unwrap();
+    assert!(matches!(result, Err(message) if message.contains("cancelled before")));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn retry_after_tool_obeys_provider_wait_and_can_be_cancelled() {
     let cancel = tokio_util::sync::CancellationToken::new();
     let progress = crate::agents::run_progress::RunProgress::new();
@@ -7559,6 +7616,97 @@ async fn retry_after_tool_never_shortens_a_provider_delay_over_the_limit() {
         .captured_stderr()
         .join("\n")
         .contains("Retry-After: 121 s"));
+}
+
+#[tokio::test]
+async fn discussion_context_pressure_moves_a_small_window_to_a_real_answer() {
+    use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    // The local path exercises the same endpoint-window discovery as a
+    // routed OpenRouter connection. All traffic stays on this mock server.
+    let base = format!("{}/openrouter.ai", server.uri());
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data":{"endpoints":[{"context_length":4096}]}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST")).respond_with(|request: &wiremock::Request| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        let has_results = body["messages"].as_array().unwrap().iter().any(|m| m["role"]=="tool");
+        let frame = if !has_results {
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"list","function":{"name":"mcp_list","arguments":"{}"}}]}}]}"#
+        } else if body.get("tools").is_none() {
+            r#"{"choices":[{"index":0,"delta":{"content":"Answer from the available results."}}]}"#
+        } else {
+            return ResponseTemplate::new(400).set_body_string("Still asking for more tools");
+        };
+        ResponseTemplate::new(200).set_body_string(sse(&[frame]))
+    }).mount(&server).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut process = start_ollama_http(
+        &AgentType::LiteLlm,
+        &"a".repeat(3200),
+        "",
+        "small",
+        None,
+        Some(&base),
+        None,
+        Some(Arc::new(FakeTools { seen: seen.clone() })),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let mut output = String::new();
+    while let Some(line) = process.next_line().await {
+        output.push_str(&line);
+    }
+    assert!(
+        process.child.wait().await.unwrap().success(),
+        "{:?}",
+        process.captured_stderr()
+    );
+    assert_eq!(*seen.lock().unwrap(), vec!["mcp_list"]);
+    assert!(
+        output.contains("Answer from the available results."),
+        "{output}"
+    );
+}
+
+#[test]
+fn discussion_context_pressure_preserves_the_brief_and_finishes_with_available_results() {
+    let mut body = serde_json::json!({
+        "tools": [{"function":{"name":"read_file"}}],
+        "tool_choice": "auto",
+        "messages":[
+            {"role":"user","content":"Summarise the log"},
+            {"role":"assistant","tool_calls":[{"id":"r","function":{"name":"read_file","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":"r","content":"a".repeat(32_000)}
+        ]
+    });
+    let initial = body.clone();
+    assert!(!finish_at_context_limit(&mut body, None));
+    assert!(!finish_at_context_limit(&mut body, Some(128_000)));
+    assert_eq!(body, initial);
+    assert!(finish_at_context_limit(&mut body, Some(8192)));
+    assert!(body.get("tools").is_none() && body.get("tool_choice").is_none());
+    assert_eq!(body["messages"][0], initial["messages"][0]);
+    assert_eq!(body["messages"][1], initial["messages"][1]);
+    assert_eq!(body["messages"][2]["tool_call_id"], "r");
+    assert!(body["messages"][2]["content"]
+        .as_str()
+        .unwrap()
+        .contains("aaaa"));
+    assert!(body["messages"][3]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Answer now"));
+    assert!(estimated_chat_history_tokens(&body) <= 8192);
 }
 
 #[test]
@@ -17375,6 +17523,7 @@ async fn agent_process_clears_its_group_after_a_normal_exit() {
             http_tool_inputs: Default::default(),
             usage: Arc::new(Mutex::new(AgentUsage::default())),
             stderr_task: None,
+            http_failure: Default::default(),
             http_cancel: None,
             pgid: Some(pgid),
             token_fragments: false,
@@ -17507,6 +17656,7 @@ sleep 3600
         http_tool_inputs: Default::default(),
         usage: Arc::new(Mutex::new(AgentUsage::default())),
         stderr_task: None,
+        http_failure: Default::default(),
         http_cancel: None,
         pgid,
         token_fragments: false,
@@ -17592,6 +17742,7 @@ async fn agent_process_exposes_structured_transport_usage() {
             ..AgentUsage::default()
         })),
         stderr_task: None,
+        http_failure: Default::default(),
         http_cancel: None,
         pgid: None,
         token_fragments: false,

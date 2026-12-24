@@ -38,16 +38,16 @@ counters through `AgentProcess`, which Full and partial audits consume. Each
 provider response contributes once, even when a stream repeats cumulative usage
 frames. Unreported usage stays unknown. Sums cover reported values only; they
 are not an independent billing reconciliation.
-[src: file: backend/src/agents/runner.rs:10435-10446#cached_prompt_tokens]
-[src: file: backend/src/agents/runner.rs:2167-2174#reported_usage_counters] [src: file: backend/src/agents/runner.rs:12091-12113#task_usage]
+[src: file: backend/src/agents/runner.rs:10564-10575#cached_prompt_tokens]
+[src: file: backend/src/agents/runner.rs:2230-2237#reported_usage_counters] [src: file: backend/src/agents/runner.rs:12228-12250#task_usage]
 A cost the provider reports itself (OpenRouter's `usage.cost`, requested with
 `usage.include` on OpenRouter only; Claude Code's `total_cost_usd`) is summed
 per response as integer micro-USD and exposed by `reported_cost_usd_micros`;
 `None` means unknown, never zero (KT-997). If any response of the run reported
 no cost, the sum is partial and the run's cost is `None` as well.
 [src: file: backend/src/agents/chat_codec.rs:162#cost_usd_micros]
-[src: file: backend/src/agents/runner.rs:9689-9695#request_provider_cost]
-[src: file: backend/src/agents/runner.rs:2164-2169#cost_incomplete]
+[src: file: backend/src/agents/runner.rs:9754-9760#request_provider_cost]
+[src: file: backend/src/agents/runner.rs:2227-2232#cost_incomplete]
 [src: file: backend/src/api/audit/full.rs:2229#reported_cost_usd_micros]
 [src: file: backend/src/api/audit/drift.rs:1392#reported_cost_usd_micros]
 
@@ -71,9 +71,9 @@ spent 1 500 000 cumulative input tokens (`KRONN_HTTP_AUDIT_STEP_INPUT_BUDGET`;
 the estimated prompt counts when the provider reports no usage). Tool results
 are not clamped on this wire, and discussion round caps still follow the
 advertised window (KT-998).
-[src: file: backend/src/agents/runner.rs:9697-9699#HOSTED_STEP_CTX_BUDGET]
-[src: file: backend/src/agents/runner.rs:9701-9703#HOSTED_AUDIT_STEP_INPUT_BUDGET]
-[src: file: backend/src/agents/runner.rs:14375-14390#audit_budget_spent]
+[src: file: backend/src/agents/runner.rs:9762-9764#HOSTED_STEP_CTX_BUDGET]
+[src: file: backend/src/agents/runner.rs:9766-9768#HOSTED_AUDIT_STEP_INPUT_BUDGET]
+[src: file: backend/src/agents/runner.rs:14526-14541#audit_budget_spent]
 
 Full audits check changed documents against the final documentary gate during
 each step. Comma-bundled file references (including a repeated `file:` prefix)
@@ -114,7 +114,7 @@ Partial files remain in place. This failure does not automatically retry the
 request after tool execution or replay that effect (KT-955).
 [src: file: backend/src/agents/http_diagnostics.rs:36-50#failure_summary]
 [src: file: backend/src/api/audit/validation.rs:240-280#with_http_diagnostics]
-[src: file: backend/src/agents/runner.rs:10483-10487#HTTP_PROVIDER_MAX_ATTEMPTS]
+[src: file: backend/src/agents/runner.rs:10612-10616#HTTP_PROVIDER_MAX_ATTEMPTS]
 
 A request that fails before any HTTP status names, for each attempt, what
 ended it, after how long, and the transport error chain without the URL. A
@@ -308,7 +308,7 @@ Ollama `/api/show` and LiteLLM `/model/info` may confirm vision for the exact
 model. A missing declaration never causes an image to be sent speculatively.
 [src: file: backend/src/agents/vision.rs:520-551#attach_to_chat_body]
 [src: file: backend/src/agents/vision.rs:145-169#ollama_show_vision]
-[src: file: backend/src/api/discussions/streaming.rs:3425-3466#http_context_images]
+[src: file: backend/src/api/discussions/streaming.rs:3518-3559#http_context_images]
 
 Every withheld image is named in the model's context with an explicit instruction
 not to describe its contents, and a way for the user to supply the information.

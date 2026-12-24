@@ -5,7 +5,7 @@
 //! every model. A server-wide hard ceiling (`server.max_prompt_bytes`) stays as
 //! a safety net so a single request can never be unbounded.
 
-use crate::agents::runner::{effective_model_flag, CtxCap, CtxCapOrigin};
+use crate::agents::runner::{effective_model_flag, model_window_tokens, CtxCap, CtxCapOrigin};
 use crate::models::{AgentType, MessageTarget, ModelTier, ModelTiersConfig};
 use std::collections::HashMap;
 
@@ -35,45 +35,6 @@ fn agent_default_window_tokens(agent: &AgentType) -> u64 {
         // Local models run with whatever `num_ctx` the machine affords.
         AgentType::Ollama | AgentType::Custom => 32_000,
     }
-}
-
-/// Context window (tokens) of `model` when its family is recognisable.
-///
-/// The model catalogue carries no window metadata, so the families below are
-/// the source. The name is matched as a *prefix* (after any `provider/` or
-/// `anthropic.` routing prefix), never as a substring, so a community
-/// fine-tune such as `llama3-claude-distill` is not mistaken for Claude. A
-/// local runtime (`Ollama`, `Custom`) names models freely and its real window
-/// is the `num_ctx` the user pinned, so no family is guessed for those.
-fn model_window_tokens(agent: &AgentType, model: &str) -> Option<u64> {
-    if matches!(agent, AgentType::Ollama | AgentType::Custom) {
-        return None;
-    }
-    let lowered = model.trim().to_ascii_lowercase();
-    // `openai/gpt-4.1` (LiteLLM, OpenCode) and `bedrock/anthropic.claude-…`.
-    let name = lowered.rsplit('/').next().unwrap_or(&lowered);
-    let name = name.rsplit("anthropic.").next().unwrap_or(name);
-    let starts_with_any = |families: &[&str]| families.iter().any(|f| name.starts_with(f));
-    if starts_with_any(&["gemini", "gpt-4.1"]) {
-        Some(1_000_000)
-    } else if starts_with_any(&["claude", "opus", "sonnet", "haiku", "gpt-5"])
-        || is_openai_reasoning_model(name)
-    {
-        Some(200_000)
-    } else if starts_with_any(&["gpt-4o", "gpt-4-turbo", "deepseek"]) {
-        Some(128_000)
-    } else {
-        None
-    }
-}
-
-/// OpenAI reasoning series: `o1`, `o3`, `o4-mini`… but not an unrelated name
-/// that merely starts with the letter `o`.
-fn is_openai_reasoning_model(name: &str) -> bool {
-    ["o1", "o3", "o4"].iter().any(|series| {
-        name.strip_prefix(series)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-    })
 }
 
 /// The size limit that applies to one target, and where it comes from.

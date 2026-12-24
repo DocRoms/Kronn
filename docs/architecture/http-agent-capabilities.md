@@ -1,7 +1,7 @@
 # HTTP-agent capabilities — what API-mode agents may and may not do
 
 > Scope: the agents Kronn drives over an HTTP chat API rather than a local CLI process —
-> `Ollama`, `LiteLlm`, `Nvidia` and `Custom` connections [src: file: backend/src/agents/runner.rs:3753-3758#is_http_chat_agent].
+> `Ollama`, `LiteLlm`, `Nvidia` and `Custom` connections [src: file: backend/src/agents/runner.rs:3821-3826#is_http_chat_agent].
 > This file is the boundary future capability requests are judged against (KT-338).
 
 ## The rule that governs everything Kronn injects
@@ -49,7 +49,7 @@ Kronn sends the same model request again when the provider is temporarily
 unavailable. The request already contains the results of the tools. The
 sender cannot call a tool or restart the step. The same rule applies when
 Kronn asks for the final answer without tools.
-[src: file: backend/src/agents/runner.rs:10930-11084#send_http_agent_request]
+[src: file: backend/src/agents/runner.rs:11058-11212#send_http_agent_request]
 [src: file: backend/src/agents/runner_test_tests_up.rs:7433-7477#retry_after_tool_keeps_the_request_bytes_and_does_not_repeat_the_write]
 
 There are at most three attempts. Without a valid `Retry-After` the waits
@@ -58,8 +58,25 @@ would use up the 180-second retry budget ends the request. The room shows
 the countdown and the user can stop the run during the wait. An HTTP 402
 qualifies only for `in_flight_budget_exhausted`. Permanent quota failures
 and context overflow stop immediately.
-[src: file: backend/src/agents/runner.rs:10704-10749#is_transient_provider_failure]
-[src: file: backend/src/agents/runner.rs:11086-11091#retry_fits]
+[src: file: backend/src/agents/runner.rs:10833-10878#is_transient_provider_failure]
+[src: file: backend/src/agents/runner.rs:11215-11220#retry_fits]
+
+## When a discussion cannot finish
+
+The room keeps any text already sent. A separate failure card reports
+the provider's status, an excerpt of its explanation, the attempts and
+the tokens already spent. The same card reaches live clients in the
+terminal event. Usage is counted once, even with a partial answer.
+[src: file: backend/src/api/discussions/streaming.rs:11658-11746#http_error_after_tool_rounds_keeps_the_reason_usage_and_partial_text]
+
+Before asking for more tools, a discussion checks the estimated request
+size, including the answer reserve, against 75% of the known window. It
+can withdraw the tools and shorten large results while keeping the brief
+and the call identifiers. A hosted endpoint's advertised window takes
+precedence over the model family estimate. Unknown windows skip this
+check. Workers and audits keep their own delivery rules.
+[src: file: backend/src/agents/runner.rs:9828-9848#finish_at_context_limit]
+[src: file: backend/src/agents/runner_test_tests_up.rs:7589-7646#discussion_context_pressure_moves_a_small_window_to_a_real_answer]
 
 ## Why a boundary exists at all
 
@@ -68,8 +85,8 @@ MCP bridge. HTTP agents have none of that: they are a request/response loop, and
 capability they appear to have is a **tool Kronn executes server-side on their behalf**.
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
-any MCP environment is built [src: file: backend/src/agents/runner.rs:11179-11212#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15604-15621#insert_claude_mcp_config].
+any MCP environment is built [src: file: backend/src/agents/runner.rs:11308-11341#start_ollama_http_with_idle], and
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15767-15784#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -349,7 +366,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:12872-12980#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:13016-13131#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs:117-205#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -373,7 +390,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:11605#apply_http]
+[src: file: backend/src/agents/runner.rs:11739#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -387,7 +404,7 @@ overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:437-490#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
 [src: file: backend/src/workflows/steps.rs:2064-2068#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:15002-15006#validate]
+[src: file: backend/src/agents/runner.rs:15165-15169#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -419,7 +436,7 @@ Tiering reduces the initial declaration text, not the context capacity required
 to reach every family. Window reservation counts the whole reachable catalogue,
 including JSON separators, before loading a family. A regression test checks
 exact byte counts and an unchanged window through every family load.
-[src: file: backend/src/agents/runner.rs:8424-8465#reachable_tools_bytes]
+[src: file: backend/src/agents/runner.rs:8469-8510#reachable_tools_bytes]
 [src: file: backend/src/agents/runner_test_tests_up.rs:2094-2132#the_window_does_not_move_when_a_run_loads_a_tool_family]
 
 ## Audits (KT-924)
@@ -545,8 +562,8 @@ shipping it. Three things changed:
   on a later turn keeps it. A result that was already an extract gets no paths,
   which would not apply to the response the next `extract` runs on, and is told to
   select less. Other tools are shortened exactly as before
-  [src: file: backend/src/agents/runner.rs:8723-8751#shape_of]
-  [src: file: backend/src/agents/runner.rs:8753-8793#working_extract_examples].
+  [src: file: backend/src/agents/runner.rs:8788-8816#shape_of]
+  [src: file: backend/src/agents/runner.rs:8818-8858#working_extract_examples].
 - **A call that differs only by its `extract` or its query is not a repeat.** The
   duplicate guard compares the tool name and every argument, sorted by key, so an
   identical call is still replayed once and then refused, and a call with another
@@ -591,7 +608,7 @@ response>, "excerpt": "<start of the original>", "note": "…"}`, with the large
 excerpt that keeps the envelope inside the budget once embedded in `messages`. An
 envelope shortened again keeps the original size it reports. Content that is not
 JSON keeps the plain cut and its note
-[src: file: backend/src/agents/runner.rs:9189-9196#truncated_json_envelope]
+[src: file: backend/src/agents/runner.rs:9249-9256#truncated_json_envelope]
 [src: file: backend/src/agents/runner_test_tests_up.rs:3815-3818#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
 
 What this does not show: how often a model writes the extract it is shown, or
@@ -638,7 +655,7 @@ undergo the existing clamping. This protects a protocol contract;
 it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
-[src: file: backend/src/agents/runner.rs:9155-9172#workflow_step_schema]
+[src: file: backend/src/agents/runner.rs:9235-9252#workflow_step_schema]
 [src: file: backend/src/agents/runner_test_tests_up.rs:2871-2938#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities
