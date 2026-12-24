@@ -6286,6 +6286,10 @@ export type GrantRole = "human" | "orchestrator";
  */
 export type GuardKind = { "type": "Timeout" } | { "type": "MaxLlmCalls" } | { "type": "LoopDetection", step_name: string, };
 
+export type HostRtk = { state: HostRtkState, version: string | null, };
+
+export type HostRtkState = "older" | "matching" | "newer" | "missing" | "unknown";
+
 export type HostScope = { "kind": "ClaudeUser" } | { "kind": "ClaudeLocal", "value": { project_path: string, } } | { "kind": "Gemini" } | { "kind": "Codex" } | { "kind": "Copilot" };
 
 /**
@@ -11517,6 +11521,10 @@ update_available: boolean,
  * documents no upgrade for (a cargo build, KT-1956).
  */
 update_command: string | null,
+/**
+ * The host's RTK beside the image's, `None` outside Docker (KT-2613).
+ */
+host: HostRtk | null,
 /**
  * ccusage is invoked by Kronn's usage and RTK economics integrations.
  * Its installed and available versions remain distinct from RTK's.

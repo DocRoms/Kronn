@@ -271,6 +271,27 @@ describe('CompressionSection', () => {
     expect(dialog).toHaveTextContent('brew upgrade rtk');
   });
 
+  // KT-2613 — agents of the host run the host's RTK, not the image's.
+  it('warns only when the host RTK is older than the image', async () => {
+    const info = {
+      available: true, installed: '1.4.0', latest_known: '1.4.0', checked_at: null, check_error: null, update_available: false, update_command: null,
+      ccusage: { installed: null, latest: null, checked_at: null, check_error: null, update_available: false, update_command: null },
+    };
+    for (const [state, text] of [['missing', /hostMissing/], ['unknown', /hostUnknown/], ['matching', null], ['newer', null]] as const) {
+      versionMock.mockResolvedValue({ ...info, host: { state, version: null } });
+      const { unmount } = render(<CompressionSection agents={[mkAgent({ agent_type: 'ClaudeCode' })]} t={t} />);
+      await screen.findByText('config.rtkVersion:1.4.0,1.4.0');
+      expect(screen.queryByTestId('rtk-host-older')).toBeNull();
+      if (text) expect(screen.getByText(text)).toBeInTheDocument();
+      else expect(screen.queryByText(/config\.rtk\.host/)).toBeNull();
+      unmount();
+    }
+    versionMock.mockResolvedValue({ ...info, host: { state: 'older', version: '0.42.4' } });
+    render(<CompressionSection agents={[mkAgent({ agent_type: 'ClaudeCode' })]} t={t} />);
+    // No command: a second install would stay hidden behind the older one.
+    expect((await screen.findByTestId('rtk-host-older')).textContent).toBe('config.rtk.hostOlder:0.42.4,1.4.0');
+  });
+
   it('deduplicates synchronous rechecks and preserves the snapshot after a failed request', async () => {
     let rejectCheck!: (error: Error) => void;
     versionCheckMock.mockReturnValue(new Promise((_, reject) => { rejectCheck = reject; }));

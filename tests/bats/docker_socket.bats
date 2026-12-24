@@ -85,6 +85,20 @@ socket_fixture() {
     forbid grep -qF -- "- $primary:" docker-compose.override.yml
 }
 
+@test "the host's RTK version reaches the container, or says it is missing or unreadable" {
+    socket_fixture
+    mkdir bin
+    for case in "rtk 0.42.4=0.42.4" "rtk v1.4.0 (oss)=1.4.0" "broken=unknown"; do
+        printf '#!/bin/sh\necho "%s"\n' "${case%=*}" > bin/rtk
+        chmod +x bin/rtk
+        PATH="$PWD/bin:$PATH" make .env </dev/null
+        grep -qx "KRONN_HOST_RTK=${case#*=}" .env
+    done
+    PATH=/usr/bin:/bin make .env </dev/null
+    grep -qx "KRONN_HOST_RTK=missing" .env
+    grep -qF 'KRONN_HOST_RTK=${KRONN_HOST_RTK:-unknown}' "$PROJECT_ROOT/docker-compose.yml"
+}
+
 @test "both places of the primary folder get its masks" {
     socket_fixture
     mkdir -p "$KRONN_REPOS_DIR/aws"

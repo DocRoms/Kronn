@@ -139,6 +139,12 @@ RESET  := \033[0m
 		echo "KRONN_HOST_SYSBIN=$$sysbin" >> .env; \
 		echo "$(CYAN)  Host system binaries: $$sysbin$(RESET)"; \
 	fi
+	@# The host's RTK, which may be older than the image's (KT-2613)
+	@host_rtk=missing; \
+	if command -v rtk >/dev/null 2>&1; then \
+		host_rtk=$$(rtk --version 2>/dev/null | sed -nE 's/^rtk v?([0-9]+(\.[0-9]+)+).*/\1/p' | head -n 1); \
+	fi; \
+	echo "KRONN_HOST_RTK=$${host_rtk:-unknown}" >> .env
 	@# Auto-detect host network IPs for multi-user identity display
 	@host_ips=$$(ip -4 addr show 2>/dev/null | awk '/^[0-9]/{split($$2,a,/[:@]/); iface=a[1]} /inet /{split($$2,a,"/"); ip=a[1]; if(ip~/^127\./)next; if(iface~/^(lo|docker|br-|veth)/)next; printf "%s%s:%s",sep,iface,ip; sep=","}'); \
 	if [ -n "$$host_ips" ]; then \

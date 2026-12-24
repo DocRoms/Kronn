@@ -129,7 +129,7 @@ vi.mock('../../lib/api', () => ({
   rtk: {
     version: vi.fn().mockResolvedValue({
       available: false, installed: null, latest_known: null, checked_at: null,
-      check_error: null, update_available: false, update_command: '',
+      check_error: null, update_available: false, update_command: '', host: null,
       ccusage: { installed: null, latest: null, checked_at: null, check_error: null, update_available: false, update_command: null },
     } satisfies RtkVersionInfo),
   },

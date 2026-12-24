@@ -162,6 +162,8 @@ services:
       - KRONN_HOST_UID=${KRONN_HOST_UID:-1000}
       - KRONN_HOST_GID=${KRONN_HOST_GID:-1000}
       - KRONN_HOST_IPS=${KRONN_HOST_IPS:-}
+      # The host's RTK version, `missing` or `unknown`, read by `make start`.
+      - KRONN_HOST_RTK=${KRONN_HOST_RTK:-unknown}
       - SSH_AUTH_SOCK=/run/host-ssh-agent.sock
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}

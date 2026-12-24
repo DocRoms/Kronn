@@ -524,6 +524,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Quick Prompts and Quick Exec explain failed saves and imports in the
   interface language. Both editors keep the draft and accept names of up to
   200 Unicode characters, including accented letters, Chinese and emoji (KT-2377).
+- With Docker, Settings warns when the RTK of the computer is older than
+  the image's, whose instructions it may not understand (KT-2613).
 
 ### Internal
 

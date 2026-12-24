@@ -285,6 +285,13 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
                 <p>{visibleVersionInfo.checked_at ? t('config.releaseCheckedAt', visibleVersionInfo.checked_at) : t('config.releaseNotChecked')}</p>
               </div>
             )}
+            {versionInfo?.host?.state === 'older' && (
+              <div className="set-compression-warning mb-2" role="status" data-testid="rtk-host-older">
+                <p>{t('config.rtk.hostOlder', versionInfo.host.version ?? '', versionInfo.installed ?? '')}</p>
+              </div>
+            )}
+            {versionInfo?.host?.state === 'missing' && <p className="set-compression-explainer">{t('config.rtk.hostMissing')}</p>}
+            {versionInfo?.host?.state === 'unknown' && <p className="set-compression-explainer">{t('config.rtk.hostUnknown')}</p>}
             {versionRequestFailed && <p role="status">{t('config.releaseCheckRequestFailed')}</p>}
             {/* Default size, not sm: the release-versions spec holds this
                 control to a 30 px target (KT-1925 review). */}

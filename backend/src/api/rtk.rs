@@ -1686,9 +1686,46 @@ pub struct RtkVersionInfo {
     /// The upgrade for the install that resolves, `None` for an install RTK
     /// documents no upgrade for (a cargo build, KT-1956).
     pub update_command: Option<String>,
+    /// The host's RTK beside the image's, `None` outside Docker (KT-2613).
+    pub host: Option<HostRtk>,
     /// ccusage is invoked by Kronn's usage and RTK economics integrations.
     /// Its installed and available versions remain distinct from RTK's.
     pub ccusage: CliReleaseInfo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum HostRtkState {
+    Older,
+    Matching,
+    Newer,
+    Missing,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HostRtk {
+    pub state: HostRtkState,
+    pub version: Option<String>,
+}
+
+/// Compare the RTK `make start` found on the host with the image's. An agent
+/// started on the host runs the former, with instructions the latter wrote.
+fn host_rtk(found: Option<&str>, image: Option<&str>) -> HostRtk {
+    use crate::core::versions::update_available;
+    let found = found.unwrap_or_default().trim();
+    let version = (found.contains('.') && found.split('.').all(|part| part.parse::<u64>().is_ok()))
+        .then(|| found.to_string());
+    let state = match (&version, image) {
+        _ if found == "missing" => HostRtkState::Missing,
+        (Some(host), Some(image)) if update_available(host, image) => HostRtkState::Older,
+        (Some(host), Some(image)) if update_available(image, host) => HostRtkState::Newer,
+        (Some(_), Some(_)) => HostRtkState::Matching,
+        _ => HostRtkState::Unknown,
+    };
+    HostRtk { state, version }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1739,7 +1776,18 @@ pub async fn version() -> Json<ApiResponse<RtkVersionInfo>> {
     let update_command = crate::core::update_commands::rtk_update_command(
         crate::core::rtk_detect::rtk_executable().as_deref(),
     );
+    let host = |image: Option<&str>| {
+        crate::core::env::is_docker().then(|| {
+            host_rtk(
+                crate::core::child_env::var("KRONN_HOST_RTK")
+                    .ok()
+                    .as_deref(),
+                image,
+            )
+        })
+    };
     let empty = RtkVersionInfo {
+        host: host(None),
         available: false,
         installed: None,
         latest_known: latest_known.clone(),
@@ -1759,6 +1807,7 @@ pub async fn version() -> Json<ApiResponse<RtkVersionInfo>> {
         .map(|(installed, latest)| crate::core::versions::update_available(installed, latest))
         .unwrap_or(false);
     Json(ApiResponse::ok(RtkVersionInfo {
+        host: host(installed.as_deref()),
         available: installed.is_some(),
         installed,
         latest_known,
@@ -1879,6 +1928,28 @@ fn pick_f32(json: &serde_json::Value, keys: &[&str]) -> Option<f32> {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_rtk_is_compared_with_the_image() {
+        use HostRtkState::*;
+        for (found, image, state, version) in [
+            (Some("0.42.4"), Some("1.4.0"), Older, Some("0.42.4")),
+            (Some("1.4"), Some("1.4.0"), Matching, Some("1.4")),
+            (Some("1.10.0"), Some("1.4.0"), Newer, Some("1.10.0")),
+            (Some("missing"), Some("1.4.0"), Missing, None),
+            (Some("unknown"), Some("1.4.0"), Unknown, None),
+            (Some("1.4.0 oops"), Some("1.4.0"), Unknown, None),
+            (Some("0.42.4"), None, Unknown, Some("0.42.4")),
+            (None, Some("1.4.0"), Unknown, None),
+        ] {
+            let host = host_rtk(found, image);
+            assert_eq!(
+                (host.state, host.version.as_deref()),
+                (state, version),
+                "{found:?} against {image:?}"
+            );
+        }
+    }
 
     // ─── RTK matrix (rtk_args_for / rtk_uninstall_args_for) ─────────
     //
