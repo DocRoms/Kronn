@@ -338,6 +338,8 @@ pub struct AppState {
     pub workflow_step_rooms: Arc<crate::workflows::step_room::WorkflowStepRooms>,
     /// KT-1777 — task workers parked for a network outage and their endpoints.
     pub network_outage: Arc<crate::core::network_outage::OutageMemory>,
+    /// KT-2236 — the host's last wake.
+    pub host_wake: Arc<crate::core::host_sleep::WakeMemory>,
     /// KT-2323 — agents a test declares installed, so a launch refusal does not
     /// depend on the CLIs of the machine running it.
     #[cfg(any(test, feature = "test-support"))]
@@ -397,6 +399,7 @@ impl AppState {
                 crate::workflows::step_room::WorkflowStepRooms::publishing(ws_broadcast, live_runs),
             ),
             network_outage: Arc::default(),
+            host_wake: Arc::default(),
             #[cfg(any(test, feature = "test-support"))]
             installed_for_tests: Arc::default(),
         }

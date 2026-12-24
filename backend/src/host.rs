@@ -30,6 +30,7 @@ pub mod core {
     pub mod fs_guard;
     pub mod git_global_config;
     pub mod github_env;
+    pub mod host_sleep;
     pub mod integration_drivers;
     pub mod lane_git;
     pub mod log_buffer;

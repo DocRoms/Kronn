@@ -140,6 +140,54 @@ pub fn touch_execution_activity(conn: &Connection, exec_id: &str) -> Result<()> 
     Ok(())
 }
 
+/// KT-2236 — the host slept for `slept`: the silent-worker clocks of the
+/// `Working` executions move by as much, within one full delay from now. Returns
+/// their dispatches.
+pub fn shift_activity_after_sleep(
+    conn: &Connection,
+    slept: chrono::Duration,
+    now: DateTime<Utc>,
+) -> Result<Vec<String>> {
+    let rows = conn
+        .prepare(
+            "SELECT e.id, r.last_activity_at, r.activity_deadline_at, d.id, d.last_progress_at \
+             FROM task_executions e \
+             JOIN task_execution_recovery r ON r.task_execution_id = e.id \
+             JOIN agent_dispatch_jobs d ON d.id = e.dispatch_job_id AND d.status = 'Running' \
+             WHERE e.status = 'Working'",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut dispatches = Vec::with_capacity(rows.len());
+    for (exec_id, last, deadline, dispatch_id, progress) in rows {
+        if let (Some(last), Some(deadline)) = (last.map(parse_dt), deadline.map(parse_dt)) {
+            let moved = (deadline + slept).min(now + (deadline - last));
+            conn.execute(
+                "UPDATE task_execution_recovery SET activity_deadline_at = ?2, updated_at = ?3 \
+                 WHERE task_execution_id = ?1",
+                params![exec_id, moved.to_rfc3339(), now.to_rfc3339()],
+            )?;
+        }
+        // The bound of a tool still running is counted from this one.
+        if let Some(progress) = progress.map(parse_dt) {
+            conn.execute(
+                "UPDATE agent_dispatch_jobs SET last_progress_at = ?2 WHERE id = ?1",
+                params![dispatch_id, (progress + slept).min(now).to_rfc3339()],
+            )?;
+        }
+        dispatches.push(dispatch_id);
+    }
+    Ok(dispatches)
+}
+
 /// Push the silent-worker clock of the `Working` execution owning this dispatch.
 /// Best effort by design: failing to move a clock must never fail the progress
 /// write or the message that carries the activity.

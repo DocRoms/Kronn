@@ -1903,14 +1903,24 @@ format!(
 /// noisy progress messages.
 pub fn start_resilience_watchdog(state: AppState) {
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+        let mut interval = tokio::time::interval(WATCHDOG_PERIOD);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         // KT-2226 — a warm-up journalled before this watchdog started belongs
         // to the boot recovery, not to the stall sweep.
         let watch_started = chrono::Utc::now();
         let mut stop_passes = std::collections::HashMap::new();
+        let mut last_pass = (chrono::Utc::now(), tokio::time::Instant::now());
         loop {
             interval.tick().await;
+            // KT-2236 — before any deadline is read: a sleep is no silence.
+            let seen = (chrono::Utc::now(), tokio::time::Instant::now());
+            // The awake clock runs through a sleep on Windows: the wait itself
+            // is known to last one period at most.
+            let awake = (seen.1 - last_pass.1).min(WATCHDOG_PERIOD);
+            if let Some(slept) = crate::core::host_sleep::slept(seen.0 - last_pass.0, awake) {
+                settle_host_sleep(&state, slept).await;
+            }
+            tell_host_wake(&state).await;
             return_quota_escalations_past_reset(&state).await;
             notify_waiting_fallback_dispatches(&state).await;
             park_stalled_warm_ups(&state.db, watch_started, WARM_ORPHAN_GRACE).await;
@@ -2002,8 +2012,86 @@ pub fn start_resilience_watchdog(state: AppState) {
             }
 
             requeue_dead_dispatches(&state, &mut stop_passes).await;
+            last_pass = (chrono::Utc::now(), tokio::time::Instant::now());
         }
     });
+}
+
+/// Between two passes of the resilience watchdog.
+const WATCHDOG_PERIOD: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// KT-2236 — the silent-worker clocks restart from the wake.
+pub async fn settle_host_sleep(state: &AppState, slept: std::time::Duration) {
+    let gap = chrono::Duration::from_std(slept).unwrap_or(chrono::Duration::MAX);
+    match state
+        .db
+        .with_conn(move |conn| {
+            crate::db::execution_activity::shift_activity_after_sleep(conn, gap, chrono::Utc::now())
+        })
+        .await
+    {
+        Ok(working) => {
+            tracing::info!(
+                slept_secs = slept.as_secs(),
+                workers = working.len(),
+                "the host slept: worker activity clocks moved"
+            );
+            state.host_wake.open(slept, working);
+        }
+        Err(error) => tracing::warn!("activity clocks not moved after a host sleep: {error}"),
+    }
+}
+
+/// KT-2236 — once the wake settled, tell each principal room which of its
+/// workers were started again: one message for the whole wake.
+pub async fn tell_host_wake(state: &AppState) {
+    let Some((slept, revived)) = state.host_wake.close() else {
+        return;
+    };
+    let told = state
+        .db
+        .with_conn(move |conn| {
+            let mut rooms: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+            for dispatch in &revived {
+                if let Some(execution) =
+                    crate::db::orchestration::get_execution_for_dispatch(conn, dispatch)?
+                {
+                    let task: i64 = conn.query_row(
+                        "SELECT task_number FROM planning_tasks WHERE id = ?1",
+                        [&execution.task_id],
+                        |row| row.get(0),
+                    )?;
+                    rooms
+                        .entry(execution.parent_discussion_id)
+                        .or_default()
+                        .push(format!("- `KT-{task}` (`{}`)", execution.id));
+                }
+            }
+            for (room, workers) in rooms {
+                let lang = crate::db::discussions::room_lang(conn, &room);
+                let message = orchestrator_message(
+                    format!("orch-host-wake:{}", uuid::Uuid::new_v4()),
+                    host_wake_notice(lang, slept, &workers),
+                );
+                crate::db::discussions::insert_message(conn, &room, &message)?;
+            }
+            Ok(())
+        })
+        .await;
+    if let Err(error) = told {
+        tracing::warn!("host wake notice not posted: {error}");
+    }
+}
+
+fn host_wake_notice(lang: RoomLang, slept: std::time::Duration, workers: &[String]) -> String {
+    let minutes = slept.as_secs().div_ceil(60);
+    let list = workers.join("\n");
+    lang.pick(
+        format!("**Ordinateur sorti de veille — workers relancés**\n\nL'ordinateur a dormi environ {minutes} min. Ces workers s'étaient arrêtés : Kronn les a relancés une fois, dans leur sous-discussion et leur worktree. Les autres continuent.\n\n{list}"),
+        format!("**Computer awake again — workers restarted**\n\nThe computer slept for about {minutes} min. These workers had stopped: Kronn restarted each once, in its sub-discussion and worktree. The others go on.\n\n{list}"),
+        format!("**Ordenador reactivado — workers relanzados**\n\nEl ordenador estuvo en reposo unos {minutes} min. Estos workers se habían detenido: Kronn los relanzó una vez, en su subdiscusión y su worktree. Los demás continúan.\n\n{list}"),
+        format!("**电脑已唤醒 — worker 已重新启动**\n\n电脑休眠了约 {minutes} 分钟。以下 worker 已停止：Kronn 在各自的子讨论和工作树中重新启动了一次。其他 worker 继续运行。\n\n{list}"),
+    )
 }
 
 /// KT-2118 — the key under which the completion observer of a dispatch is
@@ -2137,6 +2225,7 @@ pub async fn requeue_dead_dispatches_with<K, R>(
             Ok((crate::db::agent_dispatch::WatchdogTransition::Redispatched, _)) => {
                 stop_passes.remove(&job.id);
                 tracing::warn!(dispatch_job_id = %job.id, "dead agent dispatch requeued once by watchdog");
+                state.host_wake.note_revived(&job.id);
                 state.agent_dispatch_notify.notify_one();
             }
             Ok((crate::db::agent_dispatch::WatchdogTransition::Escalated, batch_run)) => {

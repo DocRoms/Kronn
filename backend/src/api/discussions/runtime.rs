@@ -1696,6 +1696,15 @@ async fn finish_dispatch_turn(
         }
     }
 
+    // KT-2236 — a worker that died while the host slept starts again once.
+    if !execution_succeeded
+        && state.host_wake.may_revive(&job.id)
+        && crate::core::agent_fallback::classify_trigger(&response).is_none()
+        && revive_after_host_sleep(state, &job).await
+    {
+        return;
+    }
+
     if !execution_succeeded {
         let dispatch_id = job.id.clone();
         let is_task_worker = state
@@ -1942,6 +1951,35 @@ async fn retry_after_transient_upstream(
             false
         }
     }
+}
+
+/// KT-2236 — queue the worker's dispatch again and drop its failed reply. The
+/// watchdog tells the principal's room, once for the whole wake.
+async fn revive_after_host_sleep(
+    state: &AppState,
+    job: &crate::db::agent_dispatch::AgentDispatchJob,
+) -> bool {
+    let (dispatch, room) = (job.id.clone(), job.discussion_id.clone());
+    let queued = state
+        .db
+        .with_conn(move |conn| {
+            let transaction = conn.unchecked_transaction()?;
+            let queued =
+                crate::db::agent_dispatch::retry_after(&transaction, &dispatch, 2, "host_slept")?;
+            anyhow::ensure!(queued, "the dispatch is no longer running");
+            crate::db::discussions::delete_dispatch_reply_messages(&transaction, &room, &dispatch)?;
+            crate::db::discussions::set_awaiting_agent(&transaction, &room, true)?;
+            transaction.commit()?;
+            Ok(())
+        })
+        .await;
+    if let Err(error) = queued {
+        tracing::warn!(dispatch_job_id = %job.id, "worker not started again after the wake: {error}");
+        return false;
+    }
+    state.host_wake.note_revived(&job.id);
+    state.agent_dispatch_notify.notify_one();
+    true
 }
 
 /// KT-2107 — the `last_error` of a task worker its provider refused, when no
