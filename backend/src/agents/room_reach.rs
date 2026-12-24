@@ -3850,7 +3850,7 @@ mod tests {
         use crate::agents::read_only_repos::too_many_projects_refusal_in;
         let code: Vec<String> = (0..10).map(|n| format!("api-{n}")).collect();
         let read = vec!["docs".to_string()];
-        let fr = too_many_projects_refusal_in(&code, &read, "fr");
+        let fr = too_many_projects_refusal_in("Claude Code", &code, &read, "fr");
         assert!(fr.contains("Ouvrez « api-0 »"), "{fr}");
         assert!(
             fr.contains("« api-7 », 2 autres en Lecture plutôt qu'en Modification"),
@@ -3861,10 +3861,10 @@ mod tests {
             "{fr}"
         );
         // Nothing open for editing: only what to remove.
-        let read_only = too_many_projects_refusal_in(&[], &read, "en");
+        let read_only = too_many_projects_refusal_in("Claude Code", &[], &read, "en");
         assert!(read_only.contains("among “docs”") && !read_only.contains("instead of Edit"));
         for language in ["es", "zh"] {
-            let text = too_many_projects_refusal_in(&code[..2], &read, language);
+            let text = too_many_projects_refusal_in("Claude Code", &code[..2], &read, language);
             assert!(text.contains("api-1") && text.contains("docs"), "{text}");
         }
     }

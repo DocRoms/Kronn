@@ -2006,11 +2006,22 @@ fn codex_room_launch_on(
         return Err(not_utf8_refusal(&odd));
     }
     if read_only.len() + hidden.len() > CODEX_ROOM_PATHS_MAX {
-        return Err(format!(
-            "this room's repositories need {} protected paths, above the {CODEX_ROOM_PATHS_MAX} \
-             Codex's sandbox profile carries. Grant fewer projects for editing",
-            read_only.len() + hidden.len()
-        ));
+        tracing::warn!(
+            paths = read_only.len() + hidden.len(),
+            limit = CODEX_ROOM_PATHS_MAX,
+            "Codex room exceeds the protected path limit"
+        );
+        if opened.is_empty() {
+            // The room itself can exhaust the profile without a grant to remove.
+            let name = project_folder(&work_dir);
+            return Err(match crate::core::saved_language::saved_ui_language().as_str() {
+                "fr" => format!("Codex ne démarre pas. Le projet « {name} » dépasse à lui seul la limite de chemins protégés. Ouvrez la discussion dans un projet plus petit."),
+                "es" => format!("Codex no arranca. El proyecto «{name}» por sí solo supera el límite de rutas protegidas. Abra la discusión en un proyecto más pequeño."),
+                "zh" => format!("Codex 无法启动。仅项目“{name}”就已超出受保护路径的数量限制。请在较小的项目中打开讨论。"),
+                _ => format!("Codex cannot start. The project “{name}” alone exceeds the protected path limit. Open the discussion in a smaller project."),
+            });
+        }
+        return Err(rules.too_many_projects_refusal("Codex"));
     }
     Ok(crate::core::vault_guard::CodexRoomLaunch::workspace_write(
         crate::core::vault_guard::CodexRoomRoots {
@@ -3635,7 +3646,7 @@ impl ReadOnlyRepos {
                  {max_bytes} bytes and {SANDBOX_PATHS_MAX} paths",
                 sandbox_weight(self.settings_document(&required)).0,
             );
-            return Err(self.too_many_projects_refusal());
+            return Err(self.too_many_projects_refusal("Claude Code"));
         }
 
         // Unnamed secrets may never disappear merely because the room has many
@@ -3747,26 +3758,19 @@ impl ReadOnlyRepos {
                  {max_bytes} bytes and {SANDBOX_PATHS_MAX} paths",
                 sandbox_weight(self.settings_document(&final_args)).0
             );
-            return Err(self.too_many_projects_refusal());
+            return Err(self.too_many_projects_refusal("Claude Code"));
         }
         Ok(())
     }
 
     /// KT-1971 — the projects the room opens, by folder, those open for editing
     /// first (they cost the most), in the saved UI language.
-    fn too_many_projects_refusal(&self) -> String {
+    fn too_many_projects_refusal(&self, agent: &str) -> String {
         let names = |roots: &[PathBuf]| -> Vec<String> {
-            roots
-                .iter()
-                .map(|root| {
-                    root.file_name()
-                        .unwrap_or(root.as_os_str())
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect()
+            roots.iter().map(|root| project_folder(root)).collect()
         };
         too_many_projects_refusal_in(
+            agent,
             &names(&self.code_roots),
             &names(&self.roots),
             &crate::core::saved_language::saved_ui_language(),
@@ -4056,9 +4060,18 @@ impl ReadOnlyRepos {
 /// Names a refusal lists before it counts the others.
 const REFUSAL_NAMES: usize = 8;
 
-/// KT-1971 — a room whose projects need more rules than Claude Code's sandbox
+fn project_folder(root: &Path) -> String {
+    shown(Path::new(root.file_name().unwrap_or(root.as_os_str())))
+}
+
+/// KT-1971 — a room whose projects need more rules than the agent's sandbox
 /// carries: what to reduce, the projects open for editing (`code`) first.
-pub fn too_many_projects_refusal_in(code: &[String], read: &[String], language: &str) -> String {
+pub fn too_many_projects_refusal_in(
+    agent: &str,
+    code: &[String],
+    read: &[String],
+    language: &str,
+) -> String {
     let list = |names: &[String]| -> String {
         let mut shown: Vec<String> = names
             .iter()
@@ -4084,14 +4097,14 @@ pub fn too_many_projects_refusal_in(code: &[String], read: &[String], language: 
     let every: Vec<String> = code.iter().chain(read).cloned().collect();
     let (code, every) = (list(code), list(&every));
     match (language, code.is_empty()) {
-        ("fr", false) => format!("Claude Code ne démarre pas : les projets ouverts à cette discussion demandent plus de règles de protection que son bac à sable n'en porte. Ouvrez {code} en Lecture plutôt qu'en Modification, ou retirez de la discussion ceux dont elle n'a pas besoin parmi {every}, puis réessayez"),
-        ("fr", true) => format!("Claude Code ne démarre pas : les projets ouverts à cette discussion demandent plus de règles de protection que son bac à sable n'en porte. Retirez de la discussion ceux dont elle n'a pas besoin parmi {every}, puis réessayez"),
-        ("es", false) => format!("Claude Code no arranca: los proyectos abiertos a esta discusión piden más reglas de protección de las que lleva su sandbox. Abra {code} en Lectura en lugar de Modificación, o quite de la discusión los que no necesita entre {every}, y vuelva a intentarlo"),
-        ("es", true) => format!("Claude Code no arranca: los proyectos abiertos a esta discusión piden más reglas de protección de las que lleva su sandbox. Quite de la discusión los que no necesita entre {every}, y vuelva a intentarlo"),
-        ("zh", false) => format!("Claude Code 无法启动：向此讨论开放的项目所需的保护规则超出了其沙箱的承载上限。请将 {code} 改为以“读取”而非“修改”方式打开，或从此讨论中移除 {every} 中不需要的项目，然后重试"),
-        ("zh", true) => format!("Claude Code 无法启动：向此讨论开放的项目所需的保护规则超出了其沙箱的承载上限。请从此讨论中移除 {every} 中不需要的项目，然后重试"),
-        (_, false) => format!("Claude Code cannot start: the projects opened to this discussion need more protection rules than its sandbox carries. Open {code} in Read instead of Edit, or remove from the discussion those it does not need among {every}, and try again"),
-        (_, true) => format!("Claude Code cannot start: the projects opened to this discussion need more protection rules than its sandbox carries. Remove from the discussion those it does not need among {every}, and try again"),
+        ("fr", false) => format!("{agent} ne démarre pas : les projets ouverts à cette discussion demandent plus de règles de protection que son bac à sable n'en porte. Ouvrez {code} en Lecture plutôt qu'en Modification, ou retirez de la discussion ceux dont elle n'a pas besoin parmi {every}, puis réessayez"),
+        ("fr", true) => format!("{agent} ne démarre pas : les projets ouverts à cette discussion demandent plus de règles de protection que son bac à sable n'en porte. Retirez de la discussion ceux dont elle n'a pas besoin parmi {every}, puis réessayez"),
+        ("es", false) => format!("{agent} no arranca: los proyectos abiertos a esta discusión piden más reglas de protección de las que lleva su sandbox. Abra {code} en Lectura en lugar de Modificación, o quite de la discusión los que no necesita entre {every}, y vuelva a intentarlo"),
+        ("es", true) => format!("{agent} no arranca: los proyectos abiertos a esta discusión piden más reglas de protección de las que lleva su sandbox. Quite de la discusión los que no necesita entre {every}, y vuelva a intentarlo"),
+        ("zh", false) => format!("{agent} 无法启动：向此讨论开放的项目所需的保护规则超出了其沙箱的承载上限。请将 {code} 改为以“读取”而非“修改”方式打开，或从此讨论中移除 {every} 中不需要的项目，然后重试"),
+        ("zh", true) => format!("{agent} 无法启动：向此讨论开放的项目所需的保护规则超出了其沙箱的承载上限。请从此讨论中移除 {every} 中不需要的项目，然后重试"),
+        (_, false) => format!("{agent} cannot start: the projects opened to this discussion need more protection rules than its sandbox carries. Open {code} in Read instead of Edit, or remove from the discussion those it does not need among {every}, and try again"),
+        (_, true) => format!("{agent} cannot start: the projects opened to this discussion need more protection rules than its sandbox carries. Remove from the discussion those it does not need among {every}, and try again"),
     }
 }
 
@@ -6078,7 +6091,49 @@ mod tests {
         for at in 0..=CODEX_ROOM_PATHS_MAX {
             std::fs::write(work.join(format!("key{at}.pem")), "k").unwrap();
         }
-        assert!(codex_room_launch(&work, &[]).is_err());
+        let refusal = codex_room_launch(&work, &[]).err().unwrap();
+        assert!(
+            refusal.contains("Codex") && refusal.contains("big"),
+            "{refusal}"
+        );
+    }
+
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_codex_room_names_the_grants_to_reduce_in_the_saved_language() {
+        let (temp, work, code) = fixture();
+        let read = temp.path().join("docs");
+        std::fs::create_dir(&read).unwrap();
+        git_in(&read, &["init"]);
+        let read = read.canonicalize().unwrap();
+        for at in 0..=CODEX_ROOM_PATHS_MAX {
+            std::fs::write(code.join(format!("key{at}.pem")), "k").unwrap();
+        }
+        let grants = [
+            codex_checkout(&work, &code, true),
+            codex_checkout(&work, &read, false),
+        ];
+        for (language, action) in [
+            ("fr", "en Lecture"),
+            ("en", "in Read"),
+            ("es", "en Lectura"),
+            ("zh", "读取"),
+        ] {
+            let _language = crate::core::saved_language::test_ui_language::set(language);
+            let refusal = codex_room_launch(&work, &grants).err().unwrap();
+            assert!(
+                refusal.contains("Codex") && refusal.contains(action),
+                "{refusal}"
+            );
+            assert!(
+                refusal.contains("API équipe") && refusal.contains("docs"),
+                "{refusal}"
+            );
+            assert!(
+                !refusal.contains("Claude") && !refusal.contains('/'),
+                "{refusal}"
+            );
+        }
     }
 
     // KT-2103 (round 9) — where `bwrap` closes a link's target and not its name,
