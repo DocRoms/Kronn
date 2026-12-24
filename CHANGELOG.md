@@ -438,6 +438,8 @@ Release notes for 0.9.3 and earlier are available in the
   open for reading or remove in the saved interface language (KT-2579).
 - Editing a message to mention a connection now routes the revision to that
   connection, even if the client supplies no targets (KT-2516).
+- The plugin scan shows its explanation in the interface language. Expand
+  Technical details to read the original diagnostic (KT-2340).
 
 ### Internal
 

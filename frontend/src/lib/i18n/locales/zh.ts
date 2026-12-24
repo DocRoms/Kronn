@@ -9945,6 +9945,7 @@ const zh: TranslationDict = {
   "refusal.bootstrapAgentDisabled": "{0} 已停用。请在 设置 › 代理与模型 › 代理 中启用它，或选择其他代理。",
   "refusal.bootstrapAgentNoApiKey": "{0} 没有 API 密钥。请在 设置 › 代理与模型 › 代理 中将其添加到它的连接，或选择其他代理。",
   "refusal.bootstrapAgentNotSignedIn": "{0} 尚未登录。请在 设置 › 代理与模型 › 代理 中完成登录，或选择其他代理。",
+  "scan.technicalDetails": "技术详情",
   "scan.reason.total_budget_exceeded": "需要扫描的内容总计超过 {0}：此部分未被扫描。",
   "scan.reason.too_many_findings": "发现超过 {0} 项：其余未列出。",
   "scan.reason.input_truncated": "超过 {0}：仅扫描了开头部分。",

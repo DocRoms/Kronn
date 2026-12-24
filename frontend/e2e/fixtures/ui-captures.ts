@@ -51,8 +51,81 @@ const reviewRun = {
   }],
 };
 
+const jsonRun = {
+  ...reviewRun, id: 'preview', status: 'Success', completed_at: stamp,
+  step_results: [{
+    step_name: 'Préparer le guide', step_kind: 'JsonData', status: 'Success',
+    duration_ms: 10, started_at: stamp, tokens_used: 0,
+    output: '---STEP_OUTPUT---\n' + JSON.stringify({
+      status: 'OK', data: { version: 1 }, summary: 'JSON data (1 object, 1 field(s))',
+      summary_code: 'json_data_object', summary_params: { fields: '1' },
+    }) + '\n---END_STEP_OUTPUT---',
+  }],
+};
+
 const scenarios: Record<string, Scenario> = {
   default: { responses: {} },
+  'project-refusal': {
+    responses: {
+      '/api/agents': [{ agent_type: 'Codex', name: 'Codex', installed: true, enabled: true, runtime_available: true }],
+    },
+    ready: async page => {
+      await page.route('**/api/projects/bootstrap', route => route.fulfill({ status: 422, json: {
+        success: false, error: 'Invalid project name', error_code: 'project_name_invalid',
+      } }));
+      await page.locator('[data-tour-id="new-project-btn"]').click({ timeout: 5000 });
+      await page.getByPlaceholder('my-awesome-project').fill('---');
+      await page.locator('.dash-field-textarea').fill('Un guide pour notre équipe.');
+      await page.locator('.dash-submit-btn').click({ timeout: 5000 });
+      await page.getByText(/Ce nom ne donne aucun nom de dossier/).first().waitFor({ timeout: 5000 });
+    },
+  },
+  'json-preview': {
+    responses: {
+      '/api/workflows': [{ ...reviewWorkflow, trigger_type: 'Manual', step_count: 1 }],
+      '/api/workflows/review': { ...reviewWorkflow, steps: [{
+        ...reviewWorkflow.steps[0], step_type: { type: 'JsonData' }, name: 'Préparer le guide',
+      }] },
+      '/api/workflows/review/runs': [jsonRun],
+      '/api/workflows/review/runs/count': 1,
+      '/api/workflows/review/runs/preview': jsonRun,
+    },
+    ready: async page => {
+      await page.getByText('Succès', { exact: true }).first().click({ timeout: 5000 });
+      const summary = page.getByText('Données JSON (1 objet, 1 champ)').first();
+      await summary.waitFor({ timeout: 5000 });
+      await summary.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    },
+  },
+  'scan-incomplete': {
+    responses: {
+      '/api/mcps': {
+        servers: [{ id: 'guide', name: 'Guide', description: 'Documentation',
+          transport: { Stdio: { command: 'guide', args: [] } }, source: 'Registry' }],
+        configs: [{
+          id: 'guide', server_id: 'guide', server_name: 'Guide', label: 'Guide',
+          env_keys: [], env_masked: [], args_override: null, is_global: false,
+          include_general: true, project_ids: [], project_names: [], secrets_broken: false,
+          host_sync: 'None', pinned: false, preferred_interface: 'mcp', interfaces: ['mcp'],
+          effective_kind: 'mcp', effective_preferred_interface: 'mcp', credential_source: 'stored',
+          last_probes: [], token_probe: false,
+        }],
+        customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+        security: [{ config_id: 'guide', report: {
+          state: 'unscanned', findings: [], complete: false,
+          incomplete_reasons: ['tools/list was not read completely: no answer in time'],
+          incomplete_codes: [{ code: 'tools_list_incomplete', params: { detail: 'no answer in time' } }],
+        } }],
+      },
+    },
+    ready: async page => {
+      await page.getByRole('button', { name: 'Guide — Voir les détails' }).first().click({ timeout: 5000 });
+      const reason = page.getByTestId('scan-incomplete-reason');
+      if (!(await reason.isVisible())) await page.getByText('État', { exact: true }).last().click({ timeout: 5000 });
+      await reason.waitFor({ timeout: 5000 });
+      await reason.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    },
+  },
   'missing-bridge': {
     responses: {
       '/api/mcps': {
