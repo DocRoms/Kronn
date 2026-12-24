@@ -557,6 +557,28 @@ cargo test leading_thinking_filter
 cargo test discussion
 ```
 
+### Short local runs with prebuilt tests (KT-2640)
+
+With one shared Cargo target, even a prebuilt nextest selection can wait
+for Clippy to release the build lock. For a short selection, pass the same
+arguments used for the prebuild, omitting `--no-run` on the second command.
+From `backend/`, with your usual Cargo build limits in the environment, run
+
+```sh
+cargo nextest run --no-run --locked --lib -p kronn-models -E 'test(core::room_lang::)'
+../scripts/check-prebuilt.sh --locked --lib -p kronn-models -E 'test(core::room_lang::)'
+```
+
+Skip the first command if the selection is already compiled. The helper
+runs the selected tests in the foreground, then runs
+`cargo clippy --workspace --locked --all-targets -- -D warnings` even if
+the tests failed. It returns the first failing exit status. Both commands
+inherit the same target and job budget. Hold any shared validation lock
+around the pair. This gives short tests priority and leaves no background
+job. The pair can take longer overall because the commands do not overlap.
+On long suites the entire test run would delay lint feedback.
+[src: file: scripts/check-prebuilt.sh:1-18]
+
 ## Tooling
 
 - Node: package constraint `>=23.6.0`; CI uses Node 24.
