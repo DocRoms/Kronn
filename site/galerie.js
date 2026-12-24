@@ -454,8 +454,8 @@ if ($('#search')) buildDirectory();
 
 
 if(page==='index') galleries.set('col',{id:'col',title:'Les Feux du col',href:sitePage('media/col/index.html'),slides:[
-  {kind:'Claude Code',src:'media/col/opus4.webp',caption:siteText("Opus · La route, les montagnes et les sapins utilisent des textures générées en local avec ComfyUI.")},
-  {kind:'Codex',src:'media/col/astra4.webp',caption:siteText("Astra · Le panorama et le grain du bitume viennent de ComfyUI. Le jeu calcule les reflets en temps réel.")},
+  {kind:'Claude Code · xhigh',src:'media/col/opus4.webp',caption:siteText("Opus · La route, les montagnes et les sapins utilisent des textures générées en local avec ComfyUI.")},
+  {kind:'Codex · max',src:'media/col/astra4.webp',caption:siteText("Astra · Le panorama et le grain du bitume viennent de ComfyUI. Le jeu calcule les reflets en temps réel.")},
   {kind:'Ollama',src:'media/col/qwen4.webp',caption:siteText("Qwen 4 · Le même prompt dans Ollama. Le jeu dessine le décor en Canvas 2D. Voici le résultat sans retouche.")},
 ]});
 const viewer = document.createElement('dialog');

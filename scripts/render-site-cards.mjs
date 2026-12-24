@@ -77,6 +77,14 @@ try {
         if(text.scrollHeight>510 || title.scrollWidth>510 || art.scrollHeight>530) throw Error('Overflow in '+location.pathname);
       },{topic,shot:captures[topic]});
       await page.screenshot({path:fileURLToPath(new URL(topic+'-'+lang+'.jpg',output)),type:'jpeg',quality:92});
+      // GitHub repository settings accept a single social preview, independent of Pages.
+      if (topic==='index' && lang==='fr') {
+        await page.setViewportSize({width:1280,height:640});
+        const css = await page.addStyleTag({content:'.share {height:640px}'});
+        await page.screenshot({path:fileURLToPath(new URL('github.jpg',output)),type:'jpeg',quality:94});
+        await css.evaluate(node=>node.remove());
+        await page.setViewportSize({width:1200,height:630});
+      }
     }
   }
 } finally {

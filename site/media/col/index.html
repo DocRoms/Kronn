@@ -77,6 +77,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
 .editions [aria-pressed=true]{color:var(--dark);border-color:var(--accent)}
 .picks[hidden],.method[hidden],details[hidden]{display:none}
 .picks span{line-height:1.55}
+.picks .effort{display:block;color:var(--dark);font-size:13px;font-weight:600;line-height:1.6}
 .picks button{align-self:stretch}
 .method{max-width:92ch}
 @media(max-width:630px){.editions{gap:14px}.editions button,.game-nav a{font-size:13px}.game-nav .brand{font-size:21px}.game-nav .brand img{width:29px;height:29px}.picks button{grid-template-columns:30% auto}.picks span{font-size:12px}}
@@ -91,8 +92,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
   <button data-switch="consigne">Dessin par code</button>
 </div>
 <div class="picks" data-edition="photorealisme" role="group" aria-label="Choisir le jeu">
-<button data-game="opus4"><img width="720" height="405" src="opus4.webp" alt=""><b>Claude Opus 5.6</b><span>Claude Code · WebGL 2 et ComfyUI</span></button>
-<button data-game="astra4"><img width="720" height="405" src="astra4.webp" alt=""><b>GPT-6.3 Astra</b><span>Codex · WebGL 2 et ComfyUI</span></button>
+<button data-game="opus4"><img width="720" height="405" src="opus4.webp" alt=""><b>Claude Opus 5.6</b><span>Claude Code · WebGL 2 et ComfyUI<small class="effort">Effort · xhigh</small></span></button>
+<button data-game="astra4"><img width="720" height="405" src="astra4.webp" alt=""><b>GPT-6.3 Astra</b><span>Codex · WebGL 2 et ComfyUI<small class="effort">Effort · max</small></span></button>
 <button data-game="qwen4"><img width="720" height="405" src="qwen4.webp" alt=""><b>Qwen 4 35B</b><span>Ollama · Canvas 2D</span></button>
 </div>
 <div class="picks" data-edition="consigne" hidden role="group" aria-label="Choisir le jeu">

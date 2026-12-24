@@ -106,7 +106,9 @@ try {
           const viewerLink = page.locator('.viewer a');
           assert.ok(await viewerLink.isVisible());
           assert.equal(new URL(await viewerLink.getAttribute('href'),current).pathname,address('media/col/index',lang).pathname);
+          assert.match(await page.locator('.viewer .description strong').textContent(),/Claude Code · xhigh/);
           await page.keyboard.press('ArrowRight');
+          assert.match(await page.locator('.viewer .description strong').textContent(),/Codex · max/);
           assert.match(await page.locator('.viewer a').getAttribute('href'),/#astra4$/);
           await page.keyboard.press('Escape');
           assert.ok(await page.locator('.results-preview:focus').count());
@@ -144,6 +146,12 @@ try {
             const original=readFileSync(localPath(new URL(file,current)),'utf8').trim();
             assert.ok((await page.locator('pre').nth(i).textContent()).trim()===original, file);
           }
+          for (const [id,effort] of [['opus4','xhigh'],['astra4','max']]) {
+            const badge = page.locator('[data-game="' + id + '"] .effort');
+            assert.ok(await badge.isVisible());
+            assert.ok((await badge.textContent()).endsWith(effort));
+          }
+          assert.equal(await page.locator('[data-game="qwen4"] .effort').count(),0);
           await page.click('[data-game="qwen4"]');
           assert.equal(await page.locator('iframe').getAttribute('src'),'qwen4.html');
         } else if (name==='automatiser') {
