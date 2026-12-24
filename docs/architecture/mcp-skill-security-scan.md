@@ -91,7 +91,7 @@ found) instead of being skipped silently.
 Kronn itself connects to an MCP server in one place: the connection check of
 the Plugins page (one plugin, or "test all"). After the handshake that check now
 asks `tools/list`, over stdio or streamable HTTP, and records the answer.
-[src: file: backend/src/api/mcps.rs:1334-1380#probe_plugin]
+[src: file: backend/src/api/mcps.rs:1335-1381#probe_plugin]
 
 The tools are sorted by name and written as canonical JSON (sorted keys), then
 hashed with sha256. The first answer of a connection is the pin. A later answer

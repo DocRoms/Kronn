@@ -213,9 +213,9 @@ agents use [a separate surface](../native-page-tools.md). Calling
 `kronn_intro` returns the guided tour and marks onboarding complete for that client.
 `tool_manual({})` lists the extended guides. Tools absent from that index can
 still be available. Read their descriptions and schemas.
-[src: file: backend/scripts/disc-introspection-mcp.py:6025-6040#_visible_tools]
-[src: file: backend/scripts/disc-introspection-mcp.py:10235-10244#call_kronn_intro]
-[src: file: backend/scripts/disc-introspection-mcp.py:11330-11361#call_tool_manual]
+[src: file: backend/scripts/disc-introspection-mcp.py:6172-6187#_visible_tools]
+[src: file: backend/scripts/disc-introspection-mcp.py:10427-10436#call_kronn_intro]
+[src: file: backend/scripts/disc-introspection-mcp.py:11526-11557#call_tool_manual]
 
 | Goal | Start here | What to check |
 | --- | --- | --- |
@@ -227,14 +227,14 @@ still be available. Read their descriptions and schemas.
 | Compare the same Quick Prompt across agents | `qp_get` → one `qp_run` per selected agent → `disc_load_other` | Hold the template version and variables constant. The UI offers parallel Compare. `qp_batch_run` fans out variable sets, without an agent override per item. |
 | Investigate a slow or failed run | `workflow_runs` → `workflow_run_get` → `workflow_run_discussions` | Inspect duration, recorded agent attempts and token counts when present. An `output_truncated` preview is incomplete. Check effects and eligibility before `workflow_resume_run`. |
 
-[src: file: backend/scripts/disc-introspection-mcp.py:10178-10196#call_audit_prepare]
-[src: file: backend/scripts/disc-introspection-mcp.py:4846-4867#call_plan_get]
-[src: file: backend/scripts/disc-introspection-mcp.py:6269-6316#call_task_exec_prepare]
-[src: file: backend/scripts/disc-introspection-mcp.py:7856-7865#call_workflow_validate]
-[src: file: backend/scripts/disc-introspection-mcp.py:8085-8114#call_page_create]
-[src: file: backend/scripts/disc-introspection-mcp.py:2551-2606]
-[src: file: backend/scripts/disc-introspection-mcp.py:8742-8785#call_workflow_run_get]
-[src: file: backend/scripts/disc-introspection-mcp.py:8797-8825#call_workflow_resume_run]
+[src: file: backend/scripts/disc-introspection-mcp.py:10370-10388#call_audit_prepare]
+[src: file: backend/scripts/disc-introspection-mcp.py:4943-4964#call_plan_get]
+[src: file: backend/scripts/disc-introspection-mcp.py:6416-6463#call_task_exec_prepare]
+[src: file: backend/scripts/disc-introspection-mcp.py:8048-8057#call_workflow_validate]
+[src: file: backend/scripts/disc-introspection-mcp.py:8277-8306#call_page_create]
+[src: file: backend/scripts/disc-introspection-mcp.py:2552-2607]
+[src: file: backend/scripts/disc-introspection-mcp.py:8934-8977#call_workflow_run_get]
+[src: file: backend/scripts/disc-introspection-mcp.py:8989-9017#call_workflow_resume_run]
 
 ### From a request to a working dashboard
 
@@ -246,8 +246,8 @@ Add an Agent step only if a task such as summarizing articles calls for one.
 Use `tool_manual({tool: "page_create"})` for interactive row actions and
 `tool_manual({tool: "workflow-architect"})` for the step guide.
 [src: file: backend/src/api/workflow_step_schema.json:37-151]
-[src: file: backend/scripts/disc-introspection-mcp.py:7976-8020#call_qa_list]
-[src: file: backend/scripts/disc-introspection-mcp.py:11330-11361#call_tool_manual]
+[src: file: backend/scripts/disc-introspection-mcp.py:8168-8212#call_qa_list]
+[src: file: backend/scripts/disc-introspection-mcp.py:11526-11557#call_tool_manual]
 
 ### Test a change without switching the live step
 
@@ -261,9 +261,9 @@ for the full side-by-side results. The bridge's compact run detail does not
 expose every shadow output.
 [src: file: backend/src/api/workflow_step_schema.json:12-15]
 [src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
-[src: file: backend/src/workflows/shadow.rs:1958-1967#keep_stored_shadows]
-[src: file: backend/src/api/workflows.rs:4197-4214#run_step_shadows]
-[src: file: backend/scripts/disc-introspection-mcp.py:8742-8785#call_workflow_run_get]
+[src: file: backend/src/workflows/shadow.rs:1960-1969#keep_stored_shadows]
+[src: file: backend/src/api/workflows.rs:4195-4212#run_step_shadows]
+[src: file: backend/scripts/disc-introspection-mcp.py:8934-8977#call_workflow_run_get]
 
 ### Distinguish quota fallback from a failed test
 
@@ -273,7 +273,7 @@ bounded return to the implementation step. For a planning worker,
 `task_exec_launch` has a separate opt-in list, `quota_fallback_agents`.
 Without it the execution waits for the provider's announced reset.
 [src: file: backend/src/workflows/agent_fallback_step_tests.rs:1-2]
-[src: file: backend/scripts/disc-introspection-mcp.py:10555-10560]
+[src: file: backend/scripts/disc-introspection-mcp.py:10747-10752]
 
 ### Request an image or video on the local machine
 
@@ -285,9 +285,9 @@ model in [ComfyUI settings](../../architecture/media-generation.md#local-comfyui
 If the local connection is missing, report that requirement. A remote
 provider can receive inputs and charge for generation. Check the other
 workflow steps too before describing the entire workflow as offline.
-[src: file: backend/scripts/disc-introspection-mcp.py:9281-9289#call_media_generate]
-[src: file: backend/scripts/disc-introspection-mcp.py:11276-11296]
-[src: file: backend/scripts/disc-introspection-mcp.py:9382-9388#call_media_job_status]
+[src: file: backend/scripts/disc-introspection-mcp.py:9473-9481#call_media_generate]
+[src: file: backend/scripts/disc-introspection-mcp.py:11472-11492]
+[src: file: backend/scripts/disc-introspection-mcp.py:9574-9580#call_media_job_status]
 
 ## What it does
 
@@ -1101,7 +1101,7 @@ the MCP entry's `env_vars`. Kronn writes a narrow `KRONN_*` allowlist into the
 global Codex config and repeats it as a per-run `-c` override, so the dynamic
 discussion/task capability reaches that run immediately without rewriting
 shared config or leaking unrelated host variables.
-`[src: file: backend/src/agents/runner.rs:15947-15997#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2982-3010#KRONN_INTERNAL_CODEX_ENV_VARS]`
+`[src: file: backend/src/agents/runner.rs:15946-15996#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2982-3010#KRONN_INTERNAL_CODEX_ENV_VARS]`
 `[src: file: backend/src/api/discussions/streaming.rs:149-234#cli_task_worker_context]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6122-6154#_spawned_task_worker_context]` `[src: file: backend/scripts/disc-introspection-mcp.py:6152-6165#_spawned_task_worker_mode]`
 

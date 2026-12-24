@@ -267,7 +267,7 @@ this degrades and continues.
 
 “Verify docs” is the single entry point in the project header, the audit
 timeline and a stale document's viewer. It has no lifecycle of its own.
-[src: file: frontend/src/components/ProjectCard.tsx:1830-1841#project-audit-primary]
+[src: file: frontend/src/components/ProjectCard.tsx:1832-1843#project-audit-primary]
 [src: file: frontend/src/components/AuditTimeline.tsx:622-627#onVerifyDocs]
 [src: file: frontend/src/components/AiDocViewer.tsx:529-538#onOpenDocState]
 
@@ -373,7 +373,7 @@ The compact header exposes only the honest status, its primary next action and
 the doc-state summary. One “Details” disclosure contains secondary metadata and
 actions. Three pre-audit cases override the legacy `TemplateInstalled` label:
 [src: file: frontend/src/components/ProjectCard.tsx:1529-1562#humanDocsDetected]
-[src: file: frontend/src/components/ProjectCard.tsx:1835-1848#project-audit-details]
+[src: file: frontend/src/components/ProjectCard.tsx:1837-1850#project-audit-details]
 
 - a human-owned docs folder asks the user to choose where Kronn writes;
 - a cancelled first run names its cancellation date and offers a relaunch;
@@ -793,7 +793,7 @@ category.
   `kill_on_drop` is the only teardown, which cannot run when the backend is
   killed with SIGKILL. The stamp is the kernel start time (macOS), or the
   boot id plus the start tick (Linux: ticks restart at each boot).
-  [src: file: backend/src/agents/runner.rs:14161] [src: file: backend/src/agents/runner.rs:14171] [src: file: backend/src/core/agent_orphans.rs:84-117#kill_recorded_group] [src: file: backend/src/core/agent_orphans.rs:23-73#start_stamp] [src: file: backend/src/db/mod.rs:288]
+  [src: file: backend/src/agents/runner.rs:14160] [src: file: backend/src/agents/runner.rs:14170] [src: file: backend/src/core/agent_orphans.rs:84-117#kill_recorded_group] [src: file: backend/src/core/agent_orphans.rs:23-73#start_stamp] [src: file: backend/src/db/mod.rs:288]
 - **Source drift on a resume is saved.** `audit_runs.resume_drift` keeps what
   moved between the run a resume continues and the resume. The timeline shows
   it, the validation prompt carries it, and `redo_steps` (with

@@ -23,7 +23,7 @@ read a [summary of the comparison](#show-the-shadows-on-an-artifact).
 A human can explicitly [enable merging](#merge-the-shadows-into-the-steps-output)
 to use a combined result. An agent updating the workflow preserves the stored
 shadow and merge settings.
-[src: file: backend/src/workflows/shadow.rs:1958-1967#keep_stored_shadows]
+[src: file: backend/src/workflows/shadow.rs:1960-1969#keep_stored_shadows]
 [src: file: backend/src/api/workflow_step_schema.json:14-15]
 [src: file: backend/src/workflows/shadow.rs:591-597#start_for_step]
 

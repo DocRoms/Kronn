@@ -46,7 +46,7 @@ What the code does today:
 - `.kronn/` is the runtime directory (worktrees, MCP backups, ownership
   ledgers, temporary files), kept out of `git status` through the repository's
   local `info/exclude`, never through its `.gitignore`
-  [src: file: backend/src/core/mcp_scanner.rs:4534-4543#ensure_local_exclude]
+  [src: file: backend/src/core/mcp_scanner.rs:4546-4555#ensure_local_exclude]
   [src: file: backend/src/core/native_files.rs:17-20#LEDGER_PATH].
 - Secrets are masked on export by `core/export_secrets.rs`.
 
@@ -469,7 +469,7 @@ Branch `archive/feat-0.13.0-portable-prototype-20260830`.
   [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts:17-23#rememberProjectRepositoryResourcesTab].
 - The Overview shows the linked MCP count and companion repositories, and owns
   the project deletion controls [src: file: frontend/src/components/ProjectCard.tsx:735-739#projMcps]
-  [src: file: frontend/src/components/ProjectCard.tsx:2484-2499#ProjectLinkedRepos]
+  [src: file: frontend/src/components/ProjectCard.tsx:2486-2501#ProjectLinkedRepos]
   [src: file: frontend/src/components/ProjectCard.tsx:793-841#handleDeleteProject].
 - **Automations and Artifacts pages**: grouped by project; everything not
   linked to a project goes into « Général ».

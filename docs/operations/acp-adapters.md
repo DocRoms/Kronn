@@ -50,7 +50,7 @@ the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs:6359-6387#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4569-4587#task_worker_route_policy]
 [src: file: backend/src/agents/runner.rs:5699#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:17430-17440#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17429-17439#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:349-488#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -74,11 +74,11 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:15007-15010#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:15006-15009#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:6109]
 [src: file: backend/src/agents/runner.rs:6214]
 [src: file: backend/src/api/discussions/streaming.rs:4942]
-[src: file: backend/src/agents/runner.rs:16126]
+[src: file: backend/src/agents/runner.rs:16125]
 [src: file: backend/src/acp/claude_adapter.rs:553]
 
 ## Packaged desktop bridge
@@ -106,7 +106,7 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:15646-15697#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:15645-15696#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
@@ -258,9 +258,9 @@ project path never reuses that identifier.
   Kronn skips global MCP writes when the executable, working directory or
   shared bridge belongs to a linked Git worktree. This also applies when
   `KRONN_HOST_MCP_SYNC=1`. Project configuration still syncs.
-  [src: file: backend/src/core/mcp_scanner.rs:1085-1110]
-  [src: file: backend/src/core/mcp_scanner.rs:1125-1128#in_linked_checkout]
-  [src: file: backend/src/core/mcp_scanner.rs:3134-3162#sync_affected_projects]
+  [src: file: backend/src/core/mcp_scanner.rs:1092-1117]
+  [src: file: backend/src/core/mcp_scanner.rs:1132-1135#in_linked_checkout]
+  [src: file: backend/src/core/mcp_scanner.rs:3141-3169#sync_affected_projects]
 - **Codex project tools.** Full Access preapproves the tools of the MCP
   servers admitted by the project broker on each turn, including resumes.
   The sandbox flag alone cannot grant this permission. Workers and steps
@@ -269,7 +269,7 @@ project path never reuses that identifier.
   checks both ownership records, the command, arguments and environment
   before using the host key. Only the permission is passed on the command
   line. Ambiguous names and mismatched credential entries get no such grant.
-  [src: file: backend/src/core/mcp_scanner.rs:7572-7653#synced_codex_project_keys]
+  [src: file: backend/src/core/mcp_scanner.rs:7607-7688#synced_codex_project_keys]
   [src: file: backend/src/acp/codex_adapter.rs:1575-1662#synced_project_tools_use_the_codex_key_without_exposing_credentials]
   [src: file: backend/src/acp/codex_adapter.rs:305-446#codex_project_mcp_override]
   [src: file: backend/src/acp/codex_adapter.rs:592-619]

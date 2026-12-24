@@ -287,7 +287,7 @@ the model its tier maps to.
   The choice is `turn_exact_model`, called once per turn.
   [src: file: backend/src/api/discussions/streaming.rs:2251] [src: file: backend/src/api/discussions/streaming.rs:3127]
   The id reaches the CLI as the token after `--model`.
-  [src: file: backend/src/agents/runner.rs:14543]
+  [src: file: backend/src/agents/runner.rs:14542]
 - **Update field, three states** (as `connection_id`): absent keeps the stored model,
   `null` clears it so the tier applies again, a string sets it. The field is applied
   last in the update transaction, so a model sent with an agent change wins over that
