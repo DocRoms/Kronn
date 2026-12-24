@@ -36,7 +36,7 @@ It keeps the standard broad filesystem read access; the declared directories
 are never added as writable roots, including when they live under a temporary
 directory; where Kronn's own profile replaces Codex's sandbox, it denies them again
 after the temp allows (KT-2451). `--strict-config` rejects unsupported Codex settings.
-[src: file: backend/src/agents/read_only_repos.rs:4104-4230#args]
+[src: file: backend/src/agents/read_only_repos.rs:4118-4249#args]
 [Claude permission rules](https://code.claude.com/docs/en/permissions)
 [Claude sandbox](https://code.claude.com/docs/en/sandboxing)
 [Codex permissions](https://learn.chatgpt.com/docs/permissions)
@@ -69,12 +69,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5502-5503#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6388-6391#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5666-5668#launch_policy]
+[src: file: backend/src/agents/runner.rs:5628-5629#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6509-6512#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5792-5794#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
-[src: file: backend/src/agents/runner.rs:16911-16920#sandbox_required]
-[src: file: backend/src/agents/runner.rs:17146-17150#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17135-17144#sandbox_required]
+[src: file: backend/src/agents/runner.rs:17370-17374#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -82,8 +82,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16739-16758#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16917-16931#is_codex]
+[src: file: backend/src/agents/runner.rs:16962-16981#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:17141-17155#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -102,7 +102,7 @@ Workflow prompts state that repository paths are locations, not permission
 grants, and list the repositories declared by the current step. This corrects
 the runtime guidance even when companion context mentions other checkouts.
 It does not rewrite separately stored autoCode Quick Prompts or workflows.
-[src: file: backend/src/workflows/steps.rs:433-444#read_only_repos]
+[src: file: backend/src/workflows/steps.rs:435-446#read_only_repos]
 
 I recommend replacing the stored autoCode assertion that the main checkout is
 readable with this wording when that template is available:
@@ -328,7 +328,7 @@ it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/core/run_dirs.rs:184-192#ensure]
-[src: file: backend/src/workflows/steps.rs:396-417#artifacts_read_only_dirs]
+[src: file: backend/src/workflows/steps.rs:398-419#artifacts_read_only_dirs]
 [src: file: backend/src/agents/read_only_repos.rs:3153-3184#resolve_with_dirs]
 
 ```json
@@ -520,9 +520,9 @@ without a conflicting `--sandbox` flag. Every Codex dispatch case also checks
 for exactly one inline `projects` override and rejects dotted trust keys,
 including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
-[src: file: backend/tests/adapter_worker_policy.rs:193-223#trust_overrides]
-[src: file: backend/tests/adapter_worker_policy.rs:226-316#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:13574-13639#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/tests/adapter_worker_policy.rs:196-226#trust_overrides]
+[src: file: backend/tests/adapter_worker_policy.rs:229-319#config_keys]
+[src: file: backend/src/agents/runner_test_tests_up.rs:13607-13672#codex_project_trust_override_preserves_paths_and_host_alias]
 [src: file: backend/src/acp/codex_adapter.rs:301-313#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations

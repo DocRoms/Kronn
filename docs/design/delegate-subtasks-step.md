@@ -37,7 +37,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   `decide_review` bumps the round on `request_changes`, sends the findings to
   the worker, and escalates (`Escalated`, principal solicited) when the budget
   is spent. `[src: file: backend/src/models/orchestration.rs:2208-2214#ReviewVerdict]`
-  `[src: file: backend/src/models/orchestration.rs:2262-2285#ReviewDecisionV1]`
+  `[src: file: backend/src/models/orchestration.rs:2251-2274#ReviewDecisionV1]`
   `[src: file: backend/src/api/orchestration.rs:13935-13942#decide_review]`
   `[src: file: backend/src/db/orchestration.rs:6389-6398#ReviewCheckpoint]`
   `[src: file: backend/src/db/orchestration.rs:6426-6438#ReviewCheckpointOutcome]`
@@ -53,7 +53,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
 - **Workflow side.** `on_result` routes on a `[SIGNAL: X]` line among the last
   five of the step output; an Agent step can join a room through `room_id`
   (KT-793); `SubWorkflow` foreach records durable per-item markers.
-  `[src: file: backend/src/workflows/steps.rs:2948-2982#evaluate_conditions]`
+  `[src: file: backend/src/workflows/steps.rs:3021-3055#evaluate_conditions]`
   `[src: file: backend/src/models/workflows.rs:1333-1337#room_id]`
   `[src: file: backend/src/workflows/sub_workflow_step.rs:1223-1240#record_foreach_done]`
 

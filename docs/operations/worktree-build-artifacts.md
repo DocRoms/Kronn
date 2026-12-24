@@ -174,7 +174,7 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:11573-11630#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:11604-11661#validation_build_path]
 [src: file: backend/src/api/orchestration.rs:11626-11722#validation_metadata_command]
 [src: file: backend/src/api/orchestration.rs:11396-11413#run_one_validation_with]
 [src: file: backend/src/api/orchestration.rs:11868-11930#run_one_validation_checked_with_runner]
@@ -315,9 +315,9 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/cmd.rs:395-404#sync_cmd_with]
 [src: file: backend/src/core/task_worker_env.rs:849]
 [src: file: backend/src/core/task_worker_lane_warm.rs:843]
-[src: file: backend/src/agents/runner.rs:16702-16711#agent_launch_priority]
+[src: file: backend/src/agents/runner.rs:16925-16934#agent_launch_priority]
 [src: file: backend/src/core/quick_exec.rs:683-707#build_command]
-[src: file: backend/src/workflows/steps.rs:1411]
+[src: file: backend/src/workflows/steps.rs:1413]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
 [src: file: backend/src/core/config.rs:610-611]
 
@@ -1035,10 +1035,10 @@ load, not a performance guarantee.
 [src: file: backend/src/models/setup.rs:150-164#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs:379-386#effective_bash_timeouts_ms]
 [src: file: backend/src/core/task_worker_env.rs:1172-1182#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:17189-17191#apply_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:17412-17414#apply_bash_timeouts]
 [src: file: backend/src/core/worktree.rs:6761-6762#set_bash_timeouts]
 [src: file: backend/src/core/process_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
-[src: file: backend/src/api/orchestration.rs:11358-11368]
+[src: file: backend/src/api/orchestration.rs:11389-11399]
 [src: file: backend/src/core/task_worker_lane_warm.rs:872]
 [src: file: frontend/src/components/settings/WorkersSection.tsx:74#WorkersSection]
 
@@ -1396,7 +1396,7 @@ result carries the same `build` measure when cargo printed its phases.
 [src: file: backend/src/core/quick_exec.rs:1385-1397#run_build_measure]
 [src: file: backend/src/core/quick_exec.rs:1401-1451#build_measure]
 [src: file: backend/src/models/agent_jobs.rs:81-95#BuildMeasure]
-[src: file: backend/src/api/orchestration.rs:11255-11283#record_validation_result]
+[src: file: backend/src/api/orchestration.rs:11286-11314#record_validation_result]
 [src: file: backend/src/db/orchestration.rs:10198-10221#lane_gate_wait_ms]
 [src: file: backend/src/api/orchestration.rs:20583-20624#execution_build_timing]
 [src: file: backend/src/api/orchestration.rs:25388-25421#build_timing_line]

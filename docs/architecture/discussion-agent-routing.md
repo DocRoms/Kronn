@@ -14,7 +14,7 @@ responders may all be Codex without being interchangeable:
 `message_targets` preserves those identities in textual order.
 `messages.target_agent` and `target_agents` remain compatibility projections
 for older clients and peers.
-[src: file: backend/src/models/discussions.rs:837-863#MessageTargetKind]
+[src: file: backend/src/models/discussions.rs:832-858#MessageTargetKind]
 [src: file: backend/src/db/sql/099_typed_message_targets.sql:1-37#message_targets]
 
 The composer parses prose once and submits the typed target list. The backend
@@ -168,9 +168,9 @@ on the root turn, or no marker), computed from `message_targets`.
 [src: file: backend/src/api/discussions/crud.rs:722-734#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/api/discussions/crud.rs:1249-1253#attach_discussion_participants]
-[src: file: backend/src/api/discussions/streaming.rs:3015-3127#independent_sibling_notice]
-[src: file: backend/src/api/discussions/streaming.rs:2908-2963#discussion_at_dispatch_trigger]
-[src: file: backend/src/api/discussions/streaming.rs:2970-3005#thread_under_trigger]
+[src: file: backend/src/api/discussions/streaming.rs:3002-3114#independent_sibling_notice]
+[src: file: backend/src/api/discussions/streaming.rs:2897-2952#discussion_at_dispatch_trigger]
+[src: file: backend/src/api/discussions/streaming.rs:2955-2990#thread_under_trigger]
 [src: file: backend/src/db/discussions.rs:2383-2407#already_scheduled]
 
 ## Joined agent turn (MCP)
@@ -270,7 +270,7 @@ Two distinctions the reason must not blur, and does not:
   the untracked path alone changes nothing a room user sees — which is exactly how the
   second producer of the generic string survived the first fix. `strings` on the built
   binary, not a source grep, is what proved a second one existed.
-[src: file: backend/src/api/discussions/streaming.rs:1762-1807#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:2138-2154#finish_tracked_preflight]
+[src: file: backend/src/api/discussions/streaming.rs:1763-1808#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:2127-2143#finish_tracked_preflight]
 
 ## Exact model of a discussion (KT-1993)
 
@@ -280,17 +280,17 @@ the model its tier maps to.
 - **Where it is stored.** `discussions.model`, nullable. It is set at creation by
   `CreateDiscussionRequest.model`, or inherited from the Quick Prompt that launched
   the discussion, where an explicit request model wins.
-  [src: file: backend/src/models/discussions.rs:245] [src: file: backend/src/api/discussions/crud.rs:448] [src: file: backend/src/api/discussions/crud.rs:470]
+  [src: file: backend/src/models/discussions.rs:248] [src: file: backend/src/api/discussions/crud.rs:448] [src: file: backend/src/api/discussions/crud.rs:470]
 - **Run time.** It wins over the tier. Two cases drop it: a per-message tier override
   drops it for that turn, and a fallback pin replaces it with the link's own model.
   The choice is `turn_exact_model`, called once per turn.
-  [src: file: backend/src/api/discussions/streaming.rs:2171] [src: file: backend/src/api/discussions/streaming.rs:3047]
+  [src: file: backend/src/api/discussions/streaming.rs:2251] [src: file: backend/src/api/discussions/streaming.rs:3127]
   The id reaches the CLI as the token after `--model`.
-  [src: file: backend/src/agents/runner.rs:14097]
+  [src: file: backend/src/agents/runner.rs:14510]
 - **Update field, three states** (as `connection_id`): absent keeps the stored model,
   `null` clears it so the tier applies again, a string sets it. The field is applied
   last in the update transaction, so a model sent with an agent change wins over that
-  change's clear. [src: file: backend/src/models/discussions.rs:707] [src: file: backend/src/api/discussions/crud.rs:921] [src: file: backend/src/api/discussions/crud.rs:1071]
+  change's clear. [src: file: backend/src/models/discussions.rs:710] [src: file: backend/src/api/discussions/crud.rs:921] [src: file: backend/src/api/discussions/crud.rs:1071]
 - **Clearing rules**, enforced by the server when no model is sent: a change of agent
   clears it, a change of connection clears it, and a `tier` in the request clears it
   even when the tier is the same one. The first two are SQL `CASE` expressions that
@@ -319,7 +319,7 @@ the model its tier maps to.
   character, naming the value and where it comes from (the run's pin, a tier slot of
   the settings, the catalogue); no other model is substituted. HTTP agents send the
   model in a JSON body, not on a command line.
-  [src: file: backend/src/models/setup.rs:1819] [src: file: backend/src/models/setup.rs:1848] [src: file: backend/src/models/setup.rs:1858] [src: file: backend/src/api/workflows.rs:461] [src: file: backend/src/db/orchestration.rs:1293] [src: file: backend/src/api/setup.rs:2707] [src: file: backend/src/agents/runner.rs:3673] [src: file: backend/src/agents/runner.rs:3733] [src: file: backend/src/agents/runner.rs:4601]
+  [src: file: backend/src/models/setup.rs:1819] [src: file: backend/src/models/setup.rs:1848] [src: file: backend/src/models/setup.rs:1858] [src: file: backend/src/api/workflows.rs:463] [src: file: backend/src/db/orchestration.rs:1293] [src: file: backend/src/api/setup.rs:2707] [src: file: backend/src/agents/runner.rs:3861] [src: file: backend/src/agents/runner.rs:3921] [src: file: backend/src/agents/runner.rs:4789]
 - **Unknown ids** are accepted. At launch `preflight_resolve` passes an id absent from
   the catalogue through unchanged. Only an id that disappeared from the live catalogue
   is replaced by a same-agent model or refused. OpenCode can reach several
@@ -329,7 +329,7 @@ the model its tier maps to.
   [src: file: backend/src/core/model_catalog/mod.rs:973-986#same_provider]
   [src: file: backend/src/core/model_catalog/mod.rs:988-1006#live_replacement_for_entry]
   [src: file: backend/src/core/model_catalog/mod.rs:1027-1060#tier_replacement_for_entry]
-  [src: file: backend/src/core/model_catalog/mod.rs:1370-1446#ModelDisappearedNoReplacement]
+  [src: file: backend/src/core/model_catalog/mod.rs:1420-1496#ModelDisappearedNoReplacement]
 
 ## Persistence and interruption
 
@@ -339,7 +339,7 @@ the model its tier maps to.
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
   [src: file: backend/src/api/discussions/crud.rs:840-887#replace_message_targets]
-  [src: file: backend/src/api/discussions/runtime.rs:1272-1291#dispatch_target_tier]
+  [src: file: backend/src/api/discussions/runtime.rs:1277-1296#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.
 - `messages.target_agent` remains the first-target compatibility projection.
@@ -351,7 +351,7 @@ the model its tier maps to.
 [src: file: backend/src/db/discussions.rs:1817-1860#insert_message_with_targeted_dispatch]
   [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/api/discussions/streaming.rs:782-798#timeout_notice]
+[src: file: backend/src/api/discussions/streaming.rs:783-799#timeout_notice]
 
 The pure zero/single-target decision table remains in
 `backend/src/api/discussions/routing.rs`. The HTTP adapter applies it once per

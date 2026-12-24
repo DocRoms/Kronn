@@ -336,6 +336,10 @@ Release notes for 0.9.3 and earlier are available in the
   more tokens. Qwen could propose a task instead
   of calling a file tool. Named HTTP connections now describe Planning tools
   when the run can use them (KT-2514).
+- When an ACP agent (OpenCode, Claude Code…) stops responding, the
+  inactivity message says whether the session was waiting for its first reply, for the model after a
+  tool ended, or for more reasoning or text. The message includes no
+  response content (KT-2556).
 
 ### Internal
 

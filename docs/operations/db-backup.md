@@ -68,7 +68,7 @@ disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
 it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1506-1569#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1707-1712#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1700-1710#has_pending]`
 
 ## Run retention and compaction
 
@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:468-470#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1502-1504#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1499-1502#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 

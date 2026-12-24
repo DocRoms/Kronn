@@ -63,7 +63,7 @@ sequenceDiagram
   [src: file: backend/src/api/contacts.rs:59]
   [src: file: backend/src/api/contacts.rs:221]
 - `/api/contacts/pair` is auth-exempt (the caller has no token yet) and gated
-  only on a live pairing code. [src: file: backend/src/lib.rs:751]
+  only on a live pairing code. [src: file: backend/src/lib.rs:755]
 - **An offer pairs a NEW contact only, unless it was issued for an existing
   one.** `contact_pairing_offers.contact_id` (migration 298) is set when the owner
   re-pairs a `needs_repair` contact from its sidebar entry ("Re-pair" calls

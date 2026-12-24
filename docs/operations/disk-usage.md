@@ -59,7 +59,7 @@ A lane starts as a copy-on-write clone of the main checkout's `target/debug` (th
 cloning it, Kronn prunes the seed to its latest build, so a lane never inherits months of stale artifacts and
 never pays to rewrite them. The prune runs in `seed_lane`, on every lane start, and costs a walk of the
 fingerprint directory: with nothing stale it removes nothing.
-[src: file: backend/src/core/seed_prune.rs:389-401#prune_and_lock_shared]
+[src: file: backend/src/core/seed_prune.rs:389-405#prune_and_lock_shared]
 
 **What is stale is decided from Cargo's bookkeeping, never from a file's age alone** (an unchanged dependency
 keeps its months-old mtime and is exactly what a lane wants):
@@ -208,7 +208,7 @@ If the records cannot be read at boot, the sweep changes no lock and reports the
 Where the git Kronn runs predates 2.48, the sweep first turns a relative `gitdir` an earlier Kronn wrote back
 into git's absolute path: such a git finds no worktree at a relative one to unlock or remove (KT-2449, see
 `docs/gotchas/worktree-gitdir-depth.md`).
-[src: file: backend/src/core/worktree.rs:3148-3156#sweep_kronn_registrations]
+[src: file: backend/src/core/worktree.rs:3145-3153#sweep_kronn_registrations]
 [src: file: backend/src/workflows/workspace.rs:1219#recorded_checkouts]
 
 ### Closed tasks (KT-1676)

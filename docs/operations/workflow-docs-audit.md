@@ -2,7 +2,7 @@
 
 Before launching an Agent step, Kronn records content fingerprints of regular
 files in the project's detected documentation directory (`docs/`, `doc/` or
-legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1241-1272#snapshot_docs] [src: file: backend/src/workflows/runner.rs:3264-3291#docs_before] The scope is Git-tracked files and non-ignored untracked files,
+legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1241-1272#snapshot_docs] [src: file: backend/src/workflows/runner.rs:3269-3296#docs_before] The scope is Git-tracked files and non-ignored untracked files,
 enumerated with `git ls-files --cached --others --exclude-standard`; tracked
 files remain included even if an ignore pattern matches them. Non-Git projects
 remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:1165-1239#document_paths]
@@ -109,7 +109,7 @@ the step, clear its condition action and stop normal workflow continuation.
 The persisted step output names the paths and detection reasons without
 copying suspected credentials. Files and index entries remain available for
 inspection. An incomplete snapshot prevents the agent launch; an incomplete
-post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:80-89#fail_document_audit] [src: file: backend/src/workflows/runner.rs:3282-3289#preparation_error] [src: file: backend/src/workflows/runner.rs:3528-3595#audit_docs_writes_asking_upstream]
+post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:80-89#fail_document_audit] [src: file: backend/src/workflows/runner.rs:3287-3294#preparation_error] [src: file: backend/src/workflows/runner.rs:3533-3600#audit_docs_writes_asking_upstream]
 
 Explicit failure compensation and workspace hooks keep their existing
 behavior. This audit is a post-step check, not a sandbox: it cannot undo an

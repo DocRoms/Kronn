@@ -169,7 +169,7 @@ as a message that says it is not a decision, and the question stays pending.
 card silently (see above).
 In the card, a checked option can be clicked again to take it back.
 Discussion list items expose `pending_question_count`, including pagination.
-`[src: file: backend/src/lib.rs:2957-2972#decline]`
+`[src: file: backend/src/lib.rs:2961-2976#decline]`
 `[src: file: backend/src/db/discussion_questions.rs:1047-1162#publish_human_resolution]`
 `[src: file: backend/src/db/discussion_questions.rs:210-241#pending_question_count]`
 `[src: file: backend/src/api/discussions/crud.rs:22-88#with_pending_counts]`
@@ -261,7 +261,7 @@ for the full side-by-side results. The bridge's compact run detail does not
 expose every shadow output.
 [src: file: backend/src/api/workflow_step_schema.json:12-15]
 [src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
-[src: file: backend/src/workflows/shadow.rs:1896-1905#keep_stored_shadows]
+[src: file: backend/src/workflows/shadow.rs:1958-1967#keep_stored_shadows]
 [src: file: backend/src/api/workflows.rs:4197-4214#run_step_shadows]
 [src: file: backend/scripts/disc-introspection-mcp.py:8742-8785#call_workflow_run_get]
 
@@ -411,7 +411,7 @@ thread again: ask before renaming a room you did not open.
    second session while the 15-minute lease is active. Release it afterward
    with `{action: "release"}`. This is deliberately advisory: Kronn arbitrates
    cooperating agents but cannot intercept a CLI that runs Git without asking.
-   `[src: file: backend/src/api/disc_workspace.rs:381-520#disc_workspace_set]` `[src: file: backend/src/api/disc_workspace.rs:522-695#disc_workspace_history_lease]`
+   `[src: file: backend/src/api/disc_workspace.rs:383-522#disc_workspace_set]` `[src: file: backend/src/api/disc_workspace.rs:524-697#disc_workspace_history_lease]`
    `[src: file: backend/src/db/sql/101_discussion_workspaces.sql:8-34#discussion_workspaces]`
    `[src: file: backend/scripts/disc-introspection-mcp.py:6828-6910#call_disc_workspace_get]`
 5. **Planning** (0.9.1–0.9.3) — `plan_get`, `task_list`, `task_get` and
@@ -772,7 +772,7 @@ returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
 [src: file: backend/src/api/orchestration.rs:25156-25314#compact_next_action]
 [src: file: backend/src/api/orchestration.rs:21251-21358#resume_blocked_apply]
-[src: file: backend/src/api/orchestration.rs:25290-25341#task_exec_resume]
+[src: file: backend/src/api/orchestration.rs:25323-25374#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6361-6439#call_task_exec_status]
 
 `task_exec_resume` (and the human `POST /resume`) does not hold the request for
@@ -1017,7 +1017,7 @@ agent-type/alias matching or any other permissive resolution if either is missin
 `AwaitingReview` while the CLI is already in its principal room. The legacy
 terminal return remains only as compatibility for executions accepted by older
 bridges that physically moved a session into a child room.
-[src: file: backend/src/api/orchestration_tests_up.rs:16542-16668#every_terminal_state_keeps_execution_scoped_cli_in_its_origin]
+[src: file: backend/src/api/orchestration_tests_up.rs:16540-16666#every_terminal_state_keeps_execution_scoped_cli_in_its_origin]
 [src: file: backend/src/db/cli_worker_bindings.rs:75-188#return_to_origin]
 
 Collapsing the live and reload-stable identities, as an earlier revision did,
@@ -1089,8 +1089,8 @@ the MCP entry's `env_vars`. Kronn writes a narrow `KRONN_*` allowlist into the
 global Codex config and repeats it as a per-run `-c` override, so the dynamic
 discussion/task capability reaches that run immediately without rewriting
 shared config or leaking unrelated host variables.
-`[src: file: backend/src/agents/runner.rs:15687-15737#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2878-2906#KRONN_INTERNAL_CODEX_ENV_VARS]`
-`[src: file: backend/src/api/discussions/streaming.rs:148-233#cli_task_worker_context]`
+`[src: file: backend/src/agents/runner.rs:15910-15960#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2982-3010#KRONN_INTERNAL_CODEX_ENV_VARS]`
+`[src: file: backend/src/api/discussions/streaming.rs:149-234#cli_task_worker_context]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5975-6007#_spawned_task_worker_context]` `[src: file: backend/scripts/disc-introspection-mcp.py:6005-6018#_spawned_task_worker_mode]`
 
 Native HTTP workers can finish the Git side of that contract without receiving
@@ -1145,7 +1145,7 @@ diagram examples remain on demand in the Kronn Docs skill so the permanent MCP
 catalogue does not pay for a long manual.
 `[src: file: backend/scripts/disc-introspection-mcp.py:12622-12628#first_contact]`
 `[src: file: frontend/src/components/MermaidDiagram.tsx:126-133#validRoots]`
-`[src: file: backend/src/api/disc_prompts.rs:469-474#rich_output_notice]`
+`[src: file: backend/src/api/disc_prompts.rs:484-489#rich_output_notice]`
 `[src: file: backend/src/api/disc_invite.rs:639-769#join_next_steps]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12463-12572#initialize]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4499-4515#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:53#MAX_DISC_APPEND_ATTACHMENTS]`
@@ -1294,7 +1294,7 @@ provenance or marks a line human-written. `ready:true` means no
 known refusal, not a guaranteed run: report the real outcome from
 `workflow_run_get`. The bridge forwards the backend's verdict and never
 re-derives it.
-[src: file: backend/src/workflows/readiness.rs:62-87#assess] [src: file: backend/src/workflows/readiness.rs:301-317#collection_failure] [src: file: backend/src/workflows/readiness.rs:815-930#visit]
+[src: file: backend/src/workflows/readiness.rs:62-87#assess] [src: file: backend/src/workflows/readiness.rs:359-375#collection_failure] [src: file: backend/src/workflows/readiness.rs:937-1053#visit]
 [src: file: backend/scripts/disc-introspection-mcp.py:4457-4475#kronn_readiness] [src: file: backend/scripts/disc-introspection-mcp.py:7853-7860#call_workflow_validate]
 
 ## Workflow trigger agents
@@ -1379,7 +1379,7 @@ summaries, and `workflow_run_get` truncates step outputs. `task_list`,
   an error, never a reason to select another participant or reassign a worktree.
   Restore this caller's binding before retrying; do not substitute a peer's id.
   `[src: file: backend/scripts/disc-introspection-mcp.py:6801-6826#_workspace_identity]`
-  `[src: file: backend/src/api/disc_workspace.rs:280-305#session_context]`
+  `[src: file: backend/src/api/disc_workspace.rs:282-307#session_context]`
 - Call `disc_workspace_set({task_ref: "KT-140"})` from the worktree root (or
   pass an explicit `workspace_path`) whenever the CLI changes worktree or
   branch. Kronn refreshes branch and HEAD from Git on each declaration.
@@ -1409,7 +1409,7 @@ all-letter fingerprint included), never the kind every such id starts with; an
 id made of short parts only (`delivery-summary:exec-1:0`) shows them whole. The
 reply composer names the replied message the same way; the pill still copies
 the full id.
-[src: file: frontend/src/components/MessageBubble.tsx:593-602#copyMessageId] [src: file: frontend/src/lib/discussionUiUtils.ts:31-37#messageShortLabel]
+[src: file: frontend/src/components/MessageBubble.tsx:588-597#copyMessageId] [src: file: frontend/src/lib/discussionUiUtils.ts:31-37#messageShortLabel]
 `disc_get_message` accepts that UUID, the compact `MSG-xxxxxxxx` reference
 returned by the API, or the existing positive/negative `idx`. Pass `before`
 and/or `after` (0–10) to retrieve only the nearby messages needed for context:
@@ -1427,7 +1427,7 @@ relation to the imported message ids. Shared-discussion federation carries the
 same relation, and the UI preserves a pending reply target across a transient
 pre-receipt failure. Calls that use only `idx` remain backward compatible.
 [src: file: backend/src/api/disc_introspection.rs:520-636#disc_get_message]
-[src: file: backend/src/api/disc_prompts.rs:357-385#reply_context]
+[src: file: backend/src/api/disc_prompts.rs:354-382#reply_context]
 [src: file: backend/src/api/disc_portability.rs:618-627#reply_to_message_id]
 [src: file: backend/src/api/federation.rs:97-115#reply_to_message_id]
 [src: file: frontend/src/lib/chat-reply-drafts.ts:14-79#saveReplyDraft]
@@ -1469,8 +1469,8 @@ the room transcript. A workflow may therefore inject a launch variable into
 that prompt and also copy it into a note for human traceability: the note's
 channel alone does not establish whether the agent received the same text.
 Inspect the step template and its launch inputs when investigating this case.
-[src: file: backend/src/workflows/steps.rs:417-480#build_step_prompt]
-[src: file: backend/src/workflows/steps.rs:1367-1372]
+[src: file: backend/src/workflows/steps.rs:419-482#build_step_prompt]
+[src: file: backend/src/workflows/steps.rs:1369-1374]
 
 Discussion creation currently persists an initial `User`/`main` message even
 when `initial_prompt` is empty and `no_agent` is true. An empty opening bubble

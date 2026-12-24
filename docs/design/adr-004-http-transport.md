@@ -26,7 +26,7 @@ agent, regardless of which named connection backs it. It replaces an inline
 ternary that used to live inside `start_ollama_http`, mirroring
 `acp::resolve_acp_route` being the sole ACP route decision point.
 [src: file: backend/src/http_transport.rs:28-41]
-[src: file: backend/src/agents/runner.rs:11378-11381#resolve_chat_codec] (call site)
+[src: file: backend/src/agents/runner.rs:11590-11593#resolve_chat_codec] (call site)
 
 ### Pre-dispatch capability gate
 
@@ -38,7 +38,7 @@ before any request reaches the provider. An entry with no recorded
 capabilities (every CLI-native discovery, or a model never covered by a
 connection test) is neither confirmed nor denied, consistent with the
 existing "unknown is not blocked" policy — only a positive mismatch refuses.
-[src: file: backend/src/core/model_catalog/mod.rs:1229-1255] (capability check in
+[src: file: backend/src/core/model_catalog/mod.rs:1230-1256] (capability check in
 `decide_model`, which `preflight_check` reaches through `preflight_resolve`) [src: file: backend/src/http_transport.rs:43-51]
 (`entry_supports_capability`)
 
@@ -49,7 +49,7 @@ named-connection model Custom connections use (`external_api_connections`,
 KT-339), but keep their own dedicated `AgentType` — so their fixed UI color
 (`AGENT_COLORS.LiteLlm` / `.Nvidia`) and their per-agent-type concurrency
 limit (`agent_concurrency_limits`'s `REMOTE` array) are untouched by this
-work. [src: file: backend/src/agents/runner.rs:3749-3801#agent_concurrency_limits]
+work. [src: file: backend/src/agents/runner.rs:3870-3922#agent_concurrency_limits]
 [src: file: frontend/src/lib/constants.ts:10-24#AGENT_COLORS] Their credential is resolved
 through `credential_slug` → `TokensConfig.active_key_for`, the same
 indirection every named connection already uses.
@@ -105,7 +105,7 @@ the new `OrchestrationParticipant` type (replacing the bare
 `connection_id`, validated the same way and dispatched through the same
 `enqueue_with_connection`/`external_http_runtime` construction discussion
 dispatch already used. [src: file: backend/src/models/compare.rs:128-156]
-[src: file: backend/src/models/discussions.rs:1069-1084#OrchestrationParticipant] (`OrchestrationParticipant`)
+[src: file: backend/src/models/discussions.rs:1065-1080#OrchestrationParticipant] (`OrchestrationParticipant`)
 
 ## Consequences
 
@@ -123,17 +123,17 @@ and immediate pre-dispatch checks use its `http:<connection-id>` target and
 effective model. The guard remains caller-owned; centralizing it
 at the runner boundary is a possible follow-up once overlapping runner work is
 integrated. [src: file: backend/src/api/discussions/orchestration.rs:66-132#checked_launch_connection]
-(summary: [src: file: backend/src/api/discussions/orchestration.rs:675-683#checked_launch_connection],
+(summary: [src: file: backend/src/api/discussions/orchestration.rs:679-687#checked_launch_connection],
 participant round: [src: file: backend/src/api/discussions/orchestration.rs:768-776#checked_launch_connection],
-synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1077-1085#checked_launch_connection])
+synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1106-1114#checked_launch_connection])
 Workflow Agent steps: the connection resolver
-[src: file: backend/src/workflows/steps.rs:1700-1740#resolve_step_connection],
+[src: file: backend/src/workflows/steps.rs:1702-1742#resolve_step_connection],
 the run-start check
-[src: file: backend/src/workflows/runner.rs:2074-2129#resolve_step_connection],
+[src: file: backend/src/workflows/runner.rs:2074-2134#resolve_step_connection],
 the check immediately before dispatch
-[src: file: backend/src/workflows/steps.rs:1855-1867#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1857-1869#preflight_workflow_launch]
 and the preflight on the `http:<connection-id>` target and effective model
-[src: file: backend/src/workflows/steps.rs:1855-1908#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1857-1914#preflight_workflow_launch]
 
 ## Sources
 

@@ -60,7 +60,7 @@ The generic MCP-scanner file fixture does not set or clear host resolution.
 Direct host-sync planner tests use `#[serial]`, own a temporary host directory,
 and restore their prior host override. The receipt regression retains its
 Written, Unchanged, and ReadOnly assertions with RAII restoration of every
-override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:43-55]
+override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:49-61]
 [src: file: backend/src/core/mcp_scanner_test.rs:64-113#HOST_ENV]
 [src: file: backend/src/core/mcp_scanner_test.rs:3520-3599#unavailable_command_is_skipped_by_codex_and_copilot_writers]
 [src: file: backend/src/core/mcp_scanner_test.rs:3736-3769#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]

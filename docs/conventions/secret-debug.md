@@ -58,14 +58,14 @@ crate::debug_without_secrets!(ServerConfig { host, port; masked: auth_token; .. 
 ## Quick Exec summary
 
 `summarise` redacts each stream it reads whole, once, before any line window
-or per-line pass [src: file: backend/src/core/quick_exec.rs:857] (KT-2044).
+or per-line pass [src: file: backend/src/core/quick_exec.rs:885] (KT-2044).
 `{:#?}` prints a field's name and its value on two lines, so a window that
 starts between them (the generic 20-line tail, a first error line) would
 otherwise keep the value without its name. `Collected` never shows its stdout,
 only its size, so only its stderr is redacted. The parts cut afterwards (the
 generic tail, failure blocks, error lines) are redacted again before their own
 cut, and the whole summary once more before its final cut
-[src: file: backend/src/core/quick_exec.rs:1026]. A stream capped mid-line
+[src: file: backend/src/core/quick_exec.rs:1054]. A stream capped mid-line
 drops its partial last line before extraction
 [src: file: backend/src/core/quick_exec.rs:537].
 

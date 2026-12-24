@@ -609,7 +609,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     journal row, by the same path as an argument program; a saved line is
     listed as waiting for a human [src: file: backend/src/core/inline_code.rs:430#level_never_approves],
     and readiness flags a step with the `level_never_approves` reason, « a
-    human must activate it » [src: file: backend/src/workflows/readiness.rs:1114#step_level_refusal_reason].
+    human must activate it » [src: file: backend/src/workflows/readiness.rs:1237#step_level_refusal_reason].
     A human can still activate one: on the workflow page, « Approuver » on
     such a step sends `exec_approved_by_trust: false` with the approval, which
     a read never returns, so the human's approval replaces the level's mark
@@ -623,7 +623,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     list (same name, same lines). The tick of a waiting step, a re-approve
     after a revoke, a rename or copy, a move to the other list, a changed line
     and the replacement of a level's mark (round 15) all give one
-    [src: file: backend/src/api/workflows.rs:4795-4804#approval_needs_proof]. It
+    [src: file: backend/src/api/workflows.rs:4797-4806#approval_needs_proof]. It
     holds through `PUT /api/workflows/{id}`, the step PATCH, `POST
     /api/workflows` and the wizard's `POST /api/workflows/bundle/human` alike
     (all conditional routes)
@@ -807,9 +807,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     Readiness lists each stale command, the main command, the setup and every
     inline source, as a validation error with the `stale_command` reason
     [src: file: backend/src/workflows/exec_step.rs:633-636#stale_phases]
-    [src: file: backend/src/workflows/readiness.rs:1047#stale_phases], and
+    [src: file: backend/src/workflows/readiness.rs:1170#stale_phases], and
     never also as an approval to give: the approval findings of a stale phase
-    are left out [src: file: backend/src/workflows/readiness.rs:1132#stale_phase].
+    are left out [src: file: backend/src/workflows/readiness.rs:1255#stale_phase].
     The workflow page shows a stale Quick Exec with « edit the line » and
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers
@@ -822,7 +822,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/agent_tools.rs:5463#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
-    another program than the binary compared [src: file: backend/src/api/workflows.rs:299-304#FORBIDDEN].
+    another program than the binary compared [src: file: backend/src/api/workflows.rs:301-306#FORBIDDEN].
   - **A backup restore.** An archive this instance did not seal drops every
     approval and keeps the file's agent mark, as every other import does: a
     static agent line comes back the agent's and waiting, never a human's
@@ -966,7 +966,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     can add the agent's mark, never remove it, so a human's export and import
     of an agent's line keeps it the agent's (the Quick Exec import too)
     [src: file: backend/src/api/quick_execs.rs:1724-1728#imported_mark]
-    [src: file: backend/src/api/workflows.rs:5295-5310]
+    [src: file: backend/src/api/workflows.rs:5297-5312]
     [src: file: backend/src/api/artifact_portability/import.rs:1170-1180];
   - post the « Activer » card of each Quick Exec an agent imported in its room,
     as for a line the agent saves itself
@@ -984,7 +984,7 @@ for an activation (see "A form save is never an activation" below). Activation
 stays where it is: the « Activer »
 card in the room, the « En attente d'activation » panel of the workflow page, and
 Automatisations → Quick Execs, whose form offers the activation of a static
-agent line too [src: file: backend/src/api/workflows.rs:1848]. For any line an
+agent line too [src: file: backend/src/api/workflows.rs:1850]. For any line an
 agent wrote, a run value in it or not, the wording asks the human to read the
 code and accept to run it (not « reçoit des valeurs du run »): a dummy `{{x}}`
 beside the code changes nothing. The code is shown in full, and the batch
