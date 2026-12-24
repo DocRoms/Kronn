@@ -259,7 +259,7 @@ project path never reuses that identifier.
   shared bridge belongs to a linked Git worktree. This also applies when
   `KRONN_HOST_MCP_SYNC=1`. Project configuration still syncs.
   [src: file: backend/src/core/mcp_scanner.rs:1092-1117]
-  [src: file: backend/src/core/mcp_scanner.rs:1132-1135#in_linked_checkout]
+  [src: file: backend/src/core/mcp_scanner.rs:1136-1139#in_linked_checkout]
   [src: file: backend/src/core/mcp_scanner.rs:3180-3208#sync_affected_projects]
 - **Codex project tools.** Full Access preapproves the tools of the MCP
   servers admitted by the project broker on each turn, including resumes.
@@ -269,7 +269,7 @@ project path never reuses that identifier.
   checks both ownership records, the command, arguments and environment
   before using the host key. Only the permission is passed on the command
   line. Ambiguous names and mismatched credential entries get no such grant.
-  [src: file: backend/src/core/mcp_scanner.rs:7646-7727#synced_codex_project_keys]
+  [src: file: backend/src/core/mcp_scanner.rs:7682-7763#synced_codex_project_keys]
   [src: file: backend/src/acp/codex_adapter.rs:1575-1662#synced_project_tools_use_the_codex_key_without_exposing_credentials]
   [src: file: backend/src/acp/codex_adapter.rs:305-446#codex_project_mcp_override]
   [src: file: backend/src/acp/codex_adapter.rs:592-619]

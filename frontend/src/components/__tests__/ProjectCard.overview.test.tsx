@@ -289,6 +289,7 @@ describe('ProjectCard — repository overview', () => {
   it('keeps linked MCPs, linked repositories, and project deletion in Overview', async () => {
     const onNavigate = vi.fn();
     const onRefetch = vi.fn();
+    const toast = vi.fn();
     const project = {
       ...PROJECT,
       linked_repos: [{
@@ -320,7 +321,7 @@ describe('ProjectCard — repository overview', () => {
         } as never]}
         workflows={[]}
         configLanguage="fr"
-        toast={vi.fn()}
+        toast={toast}
         onNavigate={onNavigate}
         onSetDiscPrefill={noop}
         onAutoRunDiscussion={noop}
@@ -351,6 +352,12 @@ describe('ProjectCard — repository overview', () => {
     // The hard delete still waits for the typed name.
     expect(within(dialog).getByRole('button', { name: 'projects.deleteHard' })).toBeDisabled();
     const soft = within(dialog).getByRole('button', { name: 'projects.deleteSoft' });
+    // KT-1070 — a failure is told and leaves the dialog usable.
+    vi.mocked(projectsApi.delete).mockRejectedValueOnce(new Error('refused'));
+    fireEvent.click(soft);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('collection.deleteError'), 'error'));
+    expect(onRefetch).not.toHaveBeenCalled();
+    expect(dialog).toBeInTheDocument();
     vi.mocked(projectsApi.delete).mockClear();
     act(() => { soft.click(); soft.click(); });
     await waitFor(() => expect(projectsApi.delete).toHaveBeenCalledWith(PROJECT.id, false));

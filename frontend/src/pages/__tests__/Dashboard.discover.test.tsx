@@ -230,6 +230,11 @@ describe('Dashboard — Discover repos per-source errors (Bug 2)', () => {
     await clickDiscoverBtn();
     await waitFor(() => expect(discoverRepos).toHaveBeenCalled());
     expect(document.querySelector('[data-testid="discover-source-errors"]')).toBeNull();
+    // KT-1070 — two clicks at once clone the repository once.
+    const { projects } = await import('../../lib/api');
+    const start = document.querySelector<HTMLButtonElement>('.dash-repo-clone-btn')!;
+    await act(async () => { start.click(); start.click(); });
+    expect(projects.clone).toHaveBeenCalledTimes(1);
   });
 
   it('tolerates a legacy backend that omits the `errors` field entirely', async () => {

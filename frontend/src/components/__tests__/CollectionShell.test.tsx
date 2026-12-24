@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { useState } from 'react';
@@ -567,8 +567,10 @@ describe('CollectionShell', () => {
       expect(box('Item E')).toBeChecked();
 
       fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete 5' }));
+      const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete 5' });
+      act(() => { confirm.click(); confirm.click(); });
       await waitFor(() => expect(onDelete).toHaveBeenCalledWith(five));
+      expect(onDelete).toHaveBeenCalledOnce();
       await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
     });
 
