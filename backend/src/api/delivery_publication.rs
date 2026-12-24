@@ -251,6 +251,13 @@ pub fn summary_from_manifest(
                 )
             })
             .chain(citations_settled_point(&facts.citations_settled))
+            .chain(
+                crate::api::orchestration::removed_symbols::labels(
+                    manifest.removed_symbols.as_deref().unwrap_or_default(),
+                )
+                .into_iter()
+                .map(|line| format!("removed: {line}")),
+            )
             .chain(manifest.risks.iter().map(|risk| format!("risk: {risk}")))
             .chain(
                 manifest
@@ -800,6 +807,7 @@ mod tests {
             limitations: vec!["no UI yet".into()],
             summary: "Wired the delivery contract to the approval path.".into(),
             merge_check: None,
+            removed_symbols: None,
             tests_executed: None,
         }
     }
@@ -1237,6 +1245,29 @@ mod tests {
         assert_eq!(summary.timestamp, "2026-09-01T10:00:00+00:00");
         assert_eq!(summary.metrics.duration_ms, 91_000);
         assert_eq!(summary.metrics.tokens, Some(42_000));
+    }
+
+    /// KT-1775 — the accepted report keeps what the delivery removed.
+    #[test]
+    fn a_removed_test_is_an_attention_point() {
+        let mut manifest = manifest();
+        manifest.removed_symbols = Some(vec![crate::models::RemovedSymbol {
+            kind: crate::models::RemovedSymbolKind::Test,
+            name: "checks_auth".into(),
+            path: "src/a.rs".into(),
+        }]);
+        let summary = summary_from_manifest(
+            "KT-1775",
+            "exec-1",
+            &manifest,
+            &facts(),
+            &[],
+            at("2026-09-01T10:00:00Z"),
+        )
+        .unwrap();
+        assert!(summary
+            .attention_points
+            .contains(&"removed: test `checks_auth` (src/a.rs)".to_string()));
     }
 
     #[test]

@@ -278,6 +278,11 @@ the clock up to that same bound; past it, the notice names the command.
 Time the computer slept is added to the clock at wake-up, and a worker process
 lost to the sleep is started again once.
 
+**What a delivery removed.** The review request lists the tests, functions and
+public items the delivery removed since its target branch and did not add back.
+Kronn reads them from the diff, whatever the worker says: check that each one
+belongs to the ticket. A moved or renamed file lists nothing.
+
 **Queue deadline.** An execution queued longer than the queue deadline is
 reported, never interrupted: the principal room receives one orchestration
 event per dispatch naming the reason (`task_worker_limit:2/2`) and the queue

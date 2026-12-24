@@ -2128,6 +2128,25 @@ pub struct DeliveryMergeCheck {
     pub conflicts: Vec<String>,
 }
 
+/// KT-1775 — a function, test or public item a delivery removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RemovedSymbol {
+    pub kind: RemovedSymbolKind,
+    /// Its name, or the title of a test that has one.
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RemovedSymbolKind {
+    Test,
+    Function,
+    Item,
+}
+
 /// Worker → backend/principal delivery (ADR §5, KT-319 DoD-1). Every field DoD-1
 /// enumerates is REQUIRED: `docs` / `migrations` / `risks` / `limitations` are
 /// present even when empty, so "no migrations" is an explicit `[]`, never a
@@ -2139,6 +2158,11 @@ pub struct DeliveryManifestV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub merge_check: Option<DeliveryMergeCheck>,
+    /// KT-1775 — what the delivery removed since its target and did not add
+    /// back, read by the server; absent when it could not be, or on older ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub removed_symbols: Option<Vec<RemovedSymbol>>,
     pub version: String,
     pub task_ref: String,
     pub head_sha: String,

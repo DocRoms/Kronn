@@ -301,6 +301,7 @@ fn the_handoff_names_each_generation_and_its_checkpoint() {
     );
     assert!(en.contains("WIP commit `abc1234`"), "{en}");
     assert!(en.contains("2 uncommitted file(s)"), "{en}");
+    assert!(en.contains("outside the ticket's scope"), "{en}");
     assert!(en.contains("generation 2: 120 min"), "{en}");
     assert!(en.contains("the worktree was clean"), "{en}");
 
@@ -324,6 +325,7 @@ fn a_patch_only_stop_is_named_as_such() {
         }),
     );
     let note = handoff_note(&conn, &exec, RoomLang::En).unwrap();
+    assert!(!note.contains("outside the ticket's scope"), "{note}");
     assert!(note.contains("no commit could be made"), "{note}");
     assert!(note.contains("a patch is kept"), "{note}");
     assert!(note.contains(TIME_LIMIT_EVENT), "{note}");
