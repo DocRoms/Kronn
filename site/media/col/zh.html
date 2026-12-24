@@ -85,7 +85,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monos
   <div id="mount"></div>
 </section>
 <p class="language-note">原版游戏和提示词均为法语。</p>
-<p class="method" data-edition="photorealisme">三个智能体分别在独立的 Kronn 对话中收到了同一条 Quick Prompt。Opus 和 Astra 使用了 ComfyUI 在本地生成的纹理。截图展示的 WebGL 渲染效果可能因硬件而异。Qwen 在等待图片时用代码绘制了场景。Kronn 的自动恢复没有修改它的游戏。三个游戏都没有经过人工修改。</p>
+<p class="method" data-edition="photorealisme">三个智能体分别在独立的 Kronn 对话中收到了同一条 Quick Prompt。Opus 和 Astra 请 Kronn 生成道路和景观纹理。Kronn 将它们的提示词传给 ComfyUI，由本地运行的图像生成模型生成纹理。两个智能体再分别将纹理整合到各自的游戏中。截图展示的 WebGL 渲染效果可能因硬件而异。Qwen 在等待图片时用代码绘制了场景。Kronn 的自动恢复没有修改它的游戏。三个游戏都没有经过人工修改。</p>
 <p class="method" data-edition="consigne">三个智能体在 Kronn 中收到了相同的提示词。Opus 和 Astra 一次通过。Qwen 询问了使用哪个引擎。我们将原始指令发送给 Ollama，保留了第四次尝试的结果。时长对应所展示的版本。游戏代码未经任何修改。</p>
 <details id="photorealisme">
   <summary>写实挑战提示词</summary>
