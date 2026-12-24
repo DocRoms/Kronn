@@ -436,6 +436,8 @@ Release notes for 0.9.3 and earlier are available in the
   the project servers declared at startup (KT-2052).
 - When Codex cannot protect all paths in a discussion, it names the projects to
   open for reading or remove in the saved interface language (KT-2579).
+- Editing a message to mention a connection now routes the revision to that
+  connection, even if the client supplies no targets (KT-2516).
 
 ### Internal
 

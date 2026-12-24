@@ -2531,7 +2531,7 @@ fn post_watchdog_notice(
             Err(error.context("a stall notice ended the escalation's transaction"))
         }
         Err(error) => {
-            tracing::warn!(dispatch_job_id = %job_id, "watchdog stall notice not posted: {error:#}");
+            tracing::warn!(dispatch_job_id = %job_id, "watchdog stall notice or savepoint operation failed: {error:#}");
             Ok(())
         }
     }
@@ -28153,7 +28153,13 @@ pub mod tests {
             conn.execute_batch("RELEASE watchdog_notice")?;
             anyhow::bail!("injected notice failure")
         });
-        assert!(failed.is_err(), "the escalation must not commit it");
+        let error = failed.expect_err("the escalation must not commit it");
+        let context = format!("{error:#}");
+        assert!(context.contains("injected notice failure"), "{context}");
+        assert!(
+            context.contains("no such savepoint: watchdog_notice"),
+            "{context}"
+        );
         assert!(!conn.is_autocommit());
         let rolled_back: i64 = conn
             .query_row(
