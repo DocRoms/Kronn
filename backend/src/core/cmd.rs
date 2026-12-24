@@ -759,7 +759,7 @@ pub fn run_bounded_output(
         .stderr(Stdio::piped());
     own_process_group(cmd);
     let mut child = cmd.spawn()?;
-    let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) =
+    let (Some(mut stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         kill_process_group(&mut child);
@@ -767,16 +767,34 @@ pub fn run_bounded_output(
     };
     let payload = input.to_vec();
     let writer = std::thread::spawn(move || stdin.write_all(&payload));
-    let reader = std::thread::spawn(move || {
+    fn drain(
+        mut pipe: impl Read,
+        finished: std::sync::mpsc::Sender<()>,
+    ) -> std::io::Result<Vec<u8>> {
         let mut out = Vec::new();
-        stdout.read_to_end(&mut out).map(|_| out)
-    });
-    let errors = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        stderr.read_to_end(&mut out).map(|_| out)
-    });
+        let result = pipe.read_to_end(&mut out).map(|_| out);
+        let _ = finished.send(());
+        result
+    }
+    let (finished, streams) = std::sync::mpsc::channel();
+    let stdout_finished = finished.clone();
+    let reader = std::thread::spawn(move || drain(stdout, stdout_finished));
+    let errors = std::thread::spawn(move || drain(stderr, finished));
     let deadline = std::time::Instant::now() + timeout;
-    // A quick git call answers in a few milliseconds: the pause grows from 1 ms.
+    // EOF normally coincides with exit. Wake on both readers instead of
+    // rounding every short git call up to the next poll (KT-2041). A grandchild
+    // can keep either pipe open after exit, so both waits share the deadline.
+    for _ in 0..2 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if matches!(
+            streams.recv_timeout(left),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            kill_process_group(&mut child);
+            return Ok(BoundedOutput::TimedOut);
+        }
+    }
+    // A child can close both streams and keep running.
     let mut pause = std::time::Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
@@ -793,14 +811,6 @@ pub fn run_bounded_output(
             }
         }
     };
-    // A grandchild that kept a pipe open must not hold the caller either.
-    while !(reader.is_finished() && errors.is_finished()) {
-        if std::time::Instant::now() >= deadline {
-            kill_process_group(&mut child);
-            return Ok(BoundedOutput::TimedOut);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
     drop(writer);
     let joined = |handle: std::thread::JoinHandle<std::io::Result<Vec<u8>>>| {
         handle
@@ -1202,6 +1212,39 @@ pub mod hostile_git {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    #[cfg(unix)] // a POSIX shell echoes stdin and exits with a chosen status
+    #[test]
+    fn bounded_output_drains_both_streams_even_on_failure() {
+        let payload = vec![b'x'; 256 * 1024];
+        let mut cmd = sync_tool_cmd("sh");
+        cmd.args(["-c", "cat; printf finished >&2; exit 7"]);
+        let BoundedOutput::Exited(output) =
+            run_bounded_output(&mut cmd, &payload, std::time::Duration::from_secs(30)).unwrap()
+        else {
+            panic!("the child should have exited");
+        };
+        assert_eq!(output.status.code(), Some(7));
+        assert_eq!(output.stdout, payload);
+        assert_eq!(output.stderr, b"finished");
+    }
+
+    #[cfg(unix)] // POSIX shell redirection, background processes and process groups
+    #[test]
+    fn bounded_output_requires_both_eof_and_child_exit() {
+        for script in ["exec 1>&- 2>&-; exec sleep 60", "sleep 60 & exit 0"] {
+            let mut cmd = sync_tool_cmd("sh");
+            cmd.args(["-c", script]);
+            assert!(
+                matches!(
+                    run_bounded_output(&mut cmd, &[], std::time::Duration::from_millis(250))
+                        .unwrap(),
+                    BoundedOutput::TimedOut
+                ),
+                "{script}"
+            );
+        }
+    }
 
     /// KT-2449 — the release is read from each form `git --version` takes, its first line only,
     /// and never from a failed run.

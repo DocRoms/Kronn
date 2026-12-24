@@ -299,6 +299,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Disk page: on Windows, the work folder of a discussion or a worker shows its owner and is
   no longer offered for deletion. Folders saved by an earlier version are recognized
   (KT-2655).
+- Audits spend less time waiting for short Git commands to finish.
+  The timeout for each command stays the same (KT-2041).
 
 ### Internal
 
