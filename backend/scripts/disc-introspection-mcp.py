@@ -4388,9 +4388,21 @@ def _http(method, path, body=None, timeout=180):
         raise _http_error(e.code, body)
 
 
+class _PollDisconnected(RuntimeError):
+    """The long-poll owner controls reconnection on the main thread."""
+
+
+def _outage_limit(name, default):
+    try:
+        seconds = int(os.environ.get(name, default))
+    except (ValueError, TypeError):
+        return default
+    return seconds if 0 < seconds <= 86400 else default
+
+
 def _http_transport_retry(
     method, path, attempts=6, delays=(2, 4, 8, 12, 16), timeout=180,
-    deadline=None, body=None,
+    deadline=None, body=None, single_poll=False,
 ):
     """`_http` with a BOUNDED retry on TRANSPORT failures only (connection
     refused/reset, remote disconnect, socket timeout) — the signature of a
@@ -4412,9 +4424,11 @@ def _http_transport_retry(
             attempt_timeout = max(2, min(timeout, int(remaining) + 1))
         try:
             return _http(method, path, body=body, timeout=attempt_timeout)
-        except RuntimeError:
+        except (RuntimeError, urllib.error.HTTPError):
             raise  # HTTPError path from _http — application error, no retry
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
+            if single_poll:
+                raise _PollDisconnected("wait transport unavailable") from e
             last_err = e
             if i + 1 < attempts:
                 delay = delays[min(i, len(delays) - 1)]
@@ -4423,8 +4437,7 @@ def _http_transport_retry(
                 time.sleep(delay)
     raise RuntimeError(
         f"backend unreachable after {attempts} attempts (~{sum(delays)}s — rebuild in "
-        f"progress?): {last_err}. Nothing is lost: messages persist in the DB — call "
-        "disc_wait_for_peer again with the SAME since_sort_order."
+        f"progress?): {last_err}. Check the backend connection."
     )
 
 
@@ -7266,7 +7279,7 @@ def _wait_once(args):
     socket_timeout = min(180, int(timeout_secs or 60) + 30)
     result = _unwrap(_transport_in_worker(
         "GET", f"/api/discussions/{disc_id}/wait{sep}{qs}", timeout=socket_timeout,
-        deadline=args.get("_retry_deadline"),
+        deadline=args.get("_retry_deadline"), single_poll=args.get("_single_poll", False),
     ))
     if isinstance(result, dict) and params.get("conversation_id"):
         _CONVERSATION_ID_DELIVERED[disc_id] = True
@@ -7420,7 +7433,7 @@ class _WaitAborted(RuntimeError):
         self.reason = reason
 
 
-def _transport_in_worker(method, path, timeout=180, deadline=None):
+def _transport_in_worker(method, path, timeout=180, deadline=None, single_poll=False):
     """Run a blocking transport call in a daemon worker while the main
     thread keeps the control plane alive (ping/tools_list/notifications,
     cancellation checks, progress heartbeats). Raises `_WaitAborted` when
@@ -7430,7 +7443,7 @@ def _transport_in_worker(method, path, timeout=180, deadline=None):
     def run():
         try:
             box["result"] = _http_transport_retry(
-                method, path, timeout=timeout, deadline=deadline
+                method, path, timeout=timeout, deadline=deadline, single_poll=single_poll
             )
         except Exception as exc:  # noqa: BLE001 — re-raised on the main thread
             box["error"] = exc
@@ -7674,6 +7687,51 @@ def _carry_withheld_total(result, total):
     return result
 
 
+_RECONNECT_DELAYS = (2, 4, 8, 12, 16)
+
+
+def _wait_across_restarts(args, started, polls):
+    """One successful GET ends an outage, even when the room was quiet.
+    A worker thread makes a single attempt so an abandoned transport can
+    never keep retrying after its caller cancelled or started other work."""
+    overall = args["_retry_deadline"]
+    seconds = _outage_limit("KRONN_WAIT_OUTAGE_SECS", 600)
+    outage = None
+    failures = 0
+    while True:
+        deadline = overall
+        if outage is not None:
+            deadline = min(overall, outage) if overall is not None else outage
+        try:
+            return _wait_once({**args, "_single_poll": True, "_retry_deadline": deadline})
+        except _PollDisconnected:
+            if outage is None:
+                outage = time.monotonic() + seconds
+        except _WaitAborted as exc:
+            if exc.reason != "budget" or outage is None or deadline == overall:
+                raise
+        delay = _RECONNECT_DELAYS[min(failures, len(_RECONNECT_DELAYS) - 1)]
+        failures += 1
+        wake = time.monotonic() + delay
+        while True:
+            reason = _wait_abort_reason()
+            if reason:
+                raise _WaitAborted(reason)
+            now = time.monotonic()
+            if overall is not None and now >= overall:
+                raise _WaitAborted("budget")
+            if now >= outage:
+                raise RuntimeError(
+                    f"backend unreachable for {seconds}s. Check Kronn, then call "
+                    "disc_wait_for_peer({}) again. The bridge keeps the read cursor."
+                )
+            if now >= wake:
+                _emit_wait_progress(polls, int(now - started))
+                break
+            time.sleep(min(0.5, wake - now, outage - now,
+                           overall - now if overall is not None else 0.5))
+
+
 def call_disc_wait_for_peer(args):
     """KT-189 — wait OUTSIDE the LLM loop.
 
@@ -7722,7 +7780,7 @@ def call_disc_wait_for_peer(args):
         poll_args["_retry_deadline"] = deadline
         poll_started = time.monotonic()
         try:
-            result = _wait_once(poll_args)
+            result = _wait_across_restarts(poll_args, started, polls)
         except _WaitAborted as aborted:
             quiet = {"timed_out": True, "messages": [], "bridge_polls": polls + 1}
             if aborted.reason == "budget":

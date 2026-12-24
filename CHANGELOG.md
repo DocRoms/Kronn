@@ -384,6 +384,8 @@ Release notes for 0.9.3 and earlier are available in the
 - The MCP bridge warns when its script has changed. A short room read
   schedules a reload after returning the receipt. A completed message
   stays posted once (KT-2585).
+- Room waits resume after a backend rebuild. Each continuous outage has
+  its own time limit, and cancelling a wait stops further retries (KT-2586).
 
 ### Internal
 

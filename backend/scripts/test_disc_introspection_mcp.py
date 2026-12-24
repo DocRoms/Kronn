@@ -40,6 +40,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.parse
 import urllib.request
@@ -5336,19 +5338,6 @@ class DiscWaitForPeerTests(unittest.TestCase):
             c for c in mock_sleep.call_args_list if c.args and c.args[0] in (2, 4, 8, 12, 16)
         ]
         self.assertEqual(len(backoff_sleeps), 2, "bounded backoff between attempts")
-
-    def test_transport_retry_is_bounded_and_names_the_resume_contract(self):
-        import urllib.error
-        with mock.patch.object(
-            self.mod, "_http",
-            side_effect=urllib.error.URLError(ConnectionRefusedError(61, "refused")),
-        ) as mock_http, mock.patch.object(self.mod.time, "sleep"):
-            with self.assertRaises(RuntimeError) as ctx:
-                self.mod.call_disc_wait_for_peer({"since_sort_order": 5})
-        self.assertEqual(mock_http.call_count, 6, "bounded — never infinite")
-        msg = str(ctx.exception)
-        self.assertIn("since_sort_order", msg, "the error must teach the resume contract")
-        self.assertIn("unreachable", msg)
 
     def test_http_application_errors_are_never_retried(self):
         # A 4xx/5xx is an app-level answer, not a transport cut — retrying
@@ -13675,14 +13664,18 @@ class WaitOutsideLlmLoopTests(unittest.TestCase):
     def setUp(self):
         self.mod = _load_module()
         # Deterministic clock: monotonic() reads it, sleep() advances it.
+        # Another thread's sleep is real: the patched `time` is the whole process's.
         self.now = [0.0]
+        own, real_sleep = threading.get_ident(), time.sleep
+
+        def sleep(seconds):
+            if threading.get_ident() != own:
+                return real_sleep(seconds)
+            self.now[0] += max(seconds, 0.001)
+
         self.clock_patches = [
             mock.patch.object(self.mod.time, "monotonic", side_effect=lambda: self.now[0]),
-            mock.patch.object(
-                self.mod.time,
-                "sleep",
-                side_effect=lambda s: self.now.__setitem__(0, self.now[0] + max(s, 0.001)),
-            ),
+            mock.patch.object(self.mod.time, "sleep", side_effect=sleep),
         ]
         for patch in self.clock_patches:
             patch.start()
@@ -14022,6 +14015,57 @@ class WaitOutsideLlmLoopTests(unittest.TestCase):
         self.assertEqual(ping_replies[0]["result"], {})
         self.assertIn("tools", list_replies[0]["result"])
         self.assertTrue(self.mod._REQUEST_QUEUE.empty())
+
+    def test_outage_budget_restarts_on_each_quiet_response_and_delivers_once(self):
+        m = self.mod
+        m._CURRENT_DISC_ID = "room"
+        m._set_read_cursor("room", 17)
+        paths = []
+        returns = [60, 126]
+
+        def server(method, path, **kwargs):
+            paths.append(path)
+            if self.now[0] < returns[0]:
+                raise ConnectionRefusedError()
+            returns.pop(0)
+            messages = [] if returns else [{"message_id": "once"}]
+            return {"success": True, "data": {"messages": messages,
+                    "timed_out": not messages, "latest_sort_order": 17 if returns else 18}}
+
+        with mock.patch.dict(os.environ, {"KRONN_WAIT_OUTAGE_SECS": "80"}), \
+             mock.patch.object(m, "_http", side_effect=server):
+            result = m.call_disc_wait_for_peer({})
+        self.assertEqual(result["messages"], [{"message_id": "once"}])
+        self.assertGreater(self.now[0], 120)
+        self.assertTrue(all("since_sort_order=17" in path for path in paths))
+        self.assertEqual(m._read_cursor("room"), 17)
+        m._ack_pending_read_cursors(99)
+        self.assertEqual(m._read_cursor("room"), 18)
+
+    def test_outage_limit_has_no_attempt_at_the_deadline_and_no_cursor_argument(self):
+        m = self.mod
+        m._CURRENT_DISC_ID = "room"
+        with mock.patch.dict(os.environ, {"KRONN_WAIT_OUTAGE_SECS": "6"}), \
+             mock.patch.object(m, "_http", side_effect=ConnectionRefusedError()) as http:
+            with self.assertRaisesRegex(RuntimeError, "unreachable for 6s") as error:
+                m.call_disc_wait_for_peer({})
+            self.assertEqual(self.now[0], 6)
+            self.assertEqual(http.call_count, 2)
+            self.assertNotIn("since_sort_order", str(error.exception))
+            self.assertIn("disc_wait_for_peer({})", str(error.exception))
+
+    def test_outage_obeys_overall_budget_preemption_and_cancellation(self):
+        m = self.mod
+        m._CURRENT_DISC_ID = "room"
+        for reason in ["new_request", "cancelled", None]:
+            self.now[0] = 0
+            with mock.patch.object(m, "_http", side_effect=ConnectionRefusedError()) as http, \
+                 mock.patch.object(m, "_wait_abort_reason", side_effect=lambda: reason if self.now[0] >= 1 else None):
+                result = m.call_disc_wait_for_peer({"max_total_secs": 2})
+            self.assertTrue(result["timed_out"])
+            self.assertEqual(self.now[0], 1 if reason else 2)
+            self.assertEqual(http.call_count, 1)
+            self.assertEqual(result.get("messages"), [])
 
     def test_retry_backoff_respects_the_overall_budget(self):
         # Codex review: six transport attempts + backoff must not overshoot
