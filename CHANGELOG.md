@@ -163,6 +163,10 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Planning: `add_tags` and `remove_tags` change only the tags they name, so two
+  writers of one task no longer erase each other's (KT-799).
+- Discussions: a batch still at work no longer offers « Run again », and its live
+  counters are easier to read (KT-2271).
 - Run details: a tool whose kind arrives after its start shows the right category
   at once, and a very long run no longer counts an old call twice (KT-1085).
 - Projects and lists: two quick clicks no longer create, clone, migrate or delete

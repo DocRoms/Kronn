@@ -750,7 +750,7 @@ export function DiscussionSidebar({
           explicitFailures > 0 ? `${explicitFailures}✕` : null,
           (summary?.batch_no_response ?? 0) > 0 ? `${summary?.batch_no_response}∅` : null,
         ].filter(Boolean).join(' · ');
-        // While live, "running" and "queued" are told apart ("⏳ 3/23 · 5▶ · 15⏸").
+        // While live, "running" and "queued" are told apart ("⏳ 3/23 · 5 ▶ · 15 ⏸").
         // KT-2270 — a run not over yet stays "running"; one stopped before its end
         // (by a person, a guard or a restart) is neither a success nor a failure.
         const notOver = isLive || (terminalStatus !== undefined && RUN_NOT_OVER.has(terminalStatus));
@@ -760,7 +760,7 @@ export function DiscussionSidebar({
             : terminalStatus === 'StoppedByGuard' ? t('disc.batchGuardStopped')
               : terminalStatus === 'Interrupted' ? t('disc.batchInterrupted') : null;
         const statusPill = notOver
-          ? `⏳ ${bg.done}/${bg.total}` + (bg.running > 0 ? ` · ${bg.running}▶` : '') + (bg.queued > 0 ? ` · ${bg.queued}⏸` : '')
+          ? `⏳ ${bg.done}/${bg.total}` + (bg.running > 0 ? ` · ${bg.running}\u202f▶` : '') + (bg.queued > 0 ? ` · ${bg.queued}\u202f⏸` : '')
           : stoppedAs
             ? `■ ${summaryCompleted}/${summaryTotal} · ${stoppedAs}`
             : terminalStatus === 'Partial'
@@ -778,6 +778,9 @@ export function DiscussionSidebar({
         const parentLabel = formatBatchParent(summary, t);
         const parentWorkflowId = summary?.parent_workflow_id ?? null;
         const discIds = bg.discs.map(d => d.id);
+        // KT-2209 — running, a child's work still live (a command after its
+        // agent's turn ended), or refused a delete for that until the next refresh.
+        const working = isLive || summary?.live_work === true || liveBatchRunIds.has(bg.runId);
         const actions: MenuItem[] = [];
         if (parentLabel && parentWorkflowId && onNavigateWorkflow) {
           actions.push({ id: 'workflow', label: parentLabel, icon: <ArrowUpRight />, newTabPath: workflowPath(parentWorkflowId), onSelect: () => onNavigateWorkflow(parentWorkflowId) });
@@ -785,7 +788,8 @@ export function DiscussionSidebar({
         if (onReviewBatch) actions.push({ id: 'review', label: t('disc.batchReviewAction'), icon: <ListChecks />, onSelect: () => onReviewBatch(bg.runId, campaign.label, discIds) });
         if (onCompareBatch) actions.push({ id: 'compare', label: t('disc.compare.action'), icon: <Columns3 />, onSelect: () => onCompareBatch(bg.runId, campaign.label, discIds) });
         const qpId = summary?.quick_prompt_id;
-        if (onRetryBatch && qpId) {
+        // KT-2271 — a batch still at work is stopped first, never doubled.
+        if (onRetryBatch && qpId && !working && !notOver) {
           actions.push({
             id: 'retry', label: t('disc.batchRetryAction'), icon: <RotateCcw />,
             onSelect: () => {
@@ -798,10 +802,8 @@ export function DiscussionSidebar({
             },
           });
         }
-        // KT-2209 — running, a child's work still live (a command after its
-        // agent's turn ended), or refused a delete for that until the next
-        // refresh. A finished batch has nothing to stop.
-        if (onStopBatch && (isLive || summary?.live_work === true || liveBatchRunIds.has(bg.runId))) {
+        // A finished batch has nothing to stop.
+        if (onStopBatch && working) {
           actions.push({
             // KT-2270 — the filled square the composer's Stop uses: an empty one reads as a checkbox.
             id: 'stop', label: t('disc.batchStopAction'), icon: <Square fill="currentColor" />,
