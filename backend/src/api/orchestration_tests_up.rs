@@ -26825,6 +26825,29 @@ async fn delivered_awaiting_review(
     (parent_id, child_id, exec_id, head, path)
 }
 
+// KT-2086 — with a CLI worker's session in its history, neither its own room nor the
+// principal one could be deleted.
+#[tokio::test]
+async fn the_rooms_of_a_cli_worker_can_be_deleted() {
+    for child_first in [true, false] {
+        let repo = init_repo();
+        let db = Database::open_in_memory().unwrap();
+        let (parent, child, _exec, _head, _path) =
+            delivered_awaiting_review(&db, repo.path()).await;
+        let order = if child_first {
+            [child, parent]
+        } else {
+            [parent, child]
+        };
+        for room in order {
+            let gone = db
+                .with_conn(move |conn| crate::db::discussions::delete_discussion(conn, &room))
+                .await;
+            assert!(gone.unwrap(), "child first: {child_first}");
+        }
+    }
+}
+
 /// Happy path (DoD-2/5): a principal in the parent room approves a clean delivery →
 /// Approved, the decision is persisted, and the transition is attributed to the principal.
 #[tokio::test]

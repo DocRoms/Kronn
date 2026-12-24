@@ -1250,6 +1250,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "336_pull_request_ci_cancelled",
         include_str!("sql/336_pull_request_ci_cancelled.sql"),
     ),
+    (
+        "337_message_target_session_trace",
+        include_str!("sql/337_message_target_session_trace.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole
