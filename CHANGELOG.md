@@ -389,6 +389,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Room messages retry a refused connection before sending. If a reply
   goes missing, the bridge asks you to check the room before resending.
   A rejected message reports the validation error directly (KT-2593).
+- Room receipts distinguish missing sources from broken citations and
+  locate them in the submitted text without quoting private content (KT-2589).
 
 ### Internal
 
