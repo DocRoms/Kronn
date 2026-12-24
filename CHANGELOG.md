@@ -445,6 +445,11 @@ Release notes for 0.9.3 and earlier are available in the
 - Workflow launches, quota switches and automatic fallbacks now keep the
   room, browser, tools and token budget an Agent step requires. An incompatible
   choice leaves the paused run unchanged (KT-2090).
+- Docker: a folder added with `KRONN_EXTRA_REPOS` under the home is also mounted
+  at its host path, like the primary one. With the Docker socket enabled, the
+  `docker` commands of Exec steps and of the project Docker panel find its
+  files. Known credential paths below a mounted folder stay hidden,
+  and Kronn refuses a folder that is one of them (KT-2485).
 - Docker startup preserves an explicit `KRONN_DOCKER_SOCKET=1` when it
   regenerates `.env`. An environment setting takes precedence, and only
   `1` enables the socket (KT-2485).

@@ -166,13 +166,17 @@ _ensure-bind-sources:
 ## Generate docker-compose.override.yml: empty read-only mounts over the host's
 ## secrets (scripts/docker-secret-masks.sh), extra repo dirs (KRONN_EXTRA_REPOS)
 ## and, only when KRONN_DOCKER_SOCKET=1, the host's Docker socket and group.
+## An extra dir is also mounted at its host path, as docker-compose.yml does for
+## the primary one: the host's daemon resolves a bind source on the host.
 .PHONY: _gen-override
 _gen-override:
 	@extra_repos=$$(sed -n 's/^KRONN_EXTRA_REPOS=//p' .env | tail -n 1); \
 	docker_socket=$$(sed -n 's/^KRONN_DOCKER_SOCKET=//p' .env | tail -n 1); \
 	docker_gid=$$(sed -n 's/^KRONN_DOCKER_GID=//p' .env | tail -n 1); \
-	masks=$$(./scripts/docker-secret-masks.sh "$$HOME" ./.docker/empty ./.docker/empty-file); \
-	if [ -z "$$masks" ] && [ -z "$$extra_repos" ] && [ "$$docker_socket" != "1" ]; then \
+	repos_dir=$$(sed -n 's/^KRONN_REPOS_DIR=//p' .env | tail -n 1); \
+	repos_rel=$$(sed -n 's/^KRONN_REPOS_REL=//p' .env | tail -n 1); \
+	mounts=$$(./scripts/docker-secret-masks.sh "$$HOME" ./.docker/empty ./.docker/empty-file "$$repos_dir" "$$extra_repos" "$$repos_rel") || exit 1; \
+	if [ -z "$$mounts" ] && [ "$$docker_socket" != "1" ]; then \
 		rm -f docker-compose.override.yml; \
 	else \
 		echo "# Auto-generated — host secret masks, KRONN_EXTRA_REPOS rw mounts, opt-in Docker socket" > docker-compose.override.yml; \
@@ -185,17 +189,8 @@ _gen-override:
 		fi; \
 		echo "    volumes:" >> docker-compose.override.yml; \
 		if [ "$$docker_socket" = "1" ]; then echo "      - /var/run/docker.sock:/var/run/docker.sock" >> docker-compose.override.yml; fi; \
-		if [ -n "$$masks" ]; then printf '%s\n' "$$masks" >> docker-compose.override.yml; fi; \
-		if [ -n "$$extra_repos" ]; then \
-			IFS=':'; for dir in $$extra_repos; do \
-				case "$$dir" in \
-					"$$HOME"/*) rel=$${dir#$$HOME/}; target="/host-home/$$rel" ;; \
-					*) target="$$dir" ;; \
-				esac; \
-				echo "      - $$dir:$$target:rw" >> docker-compose.override.yml; \
-				echo "$(CYAN)  Extra rw mount: $$dir$(RESET)"; \
-			done; \
-		fi; \
+		if [ -n "$$mounts" ]; then printf '%s\n' "$$mounts" >> docker-compose.override.yml; fi; \
+		if [ -n "$$extra_repos" ]; then echo "$(CYAN)  Extra rw mounts: $$extra_repos$(RESET)"; fi; \
 	fi
 
 ## Write/remove KRONN_RUST_LOG in .env based on DEBUG=1.
