@@ -234,7 +234,9 @@ async fn a_cross_agent_security_step_runs_end_to_end() {
     let h = harness(&briefing).await;
     let tools = h.tools.path();
     std::fs::write(tools.join("agents"), "2").unwrap();
-    let sql = finding(SQL, "src/db.rs", 3, "format!(\"SELECT * FROM t");
+    let mut sql = finding(SQL, "src/db.rs", 3, "format!(\"SELECT * FROM t");
+    // KT-1328 — a page no agent of the run opened.
+    sql["remediation"] = json!("Bind it [src: url: https://example.com/never-read].");
     reply(
         tools,
         "det",
@@ -348,6 +350,16 @@ async fn a_cross_agent_security_step_runs_end_to_end() {
         .nth(1)
         .unwrap()
         .contains(INVENTED));
+
+    let sheets: String = std::fs::read_dir(h.project.path().join("docs/tech-debt"))
+        .unwrap()
+        .filter_map(|entry| std::fs::read_to_string(entry.unwrap().path()).ok())
+        .collect();
+    assert!(
+        sheets.contains("Bind it not verified: no source."),
+        "{sheets}"
+    );
+    assert!(!sheets.contains("never-read") && !index.contains("never-read"));
 
     let run_id = done["audit_run_id"].as_str().unwrap().to_string();
     let rows = h

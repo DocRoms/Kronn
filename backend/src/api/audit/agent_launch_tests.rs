@@ -551,6 +551,96 @@ async fn http_resume_repairs_an_auxiliary_document_from_a_previously_successful_
     }
 }
 
+/// KT-1328 — an HTTP agent is offered no tool that opens a page, so a `url:`
+/// citation it writes was not read: refused like any other agent's.
+#[tokio::test]
+async fn an_http_agent_cannot_cite_a_page_it_never_read() {
+    use axum::response::IntoResponse;
+    let (server, _) = provider(
+        tool_calls(&[(
+            "write_file",
+            json!({"path":"docs/extra.md",
+                "content":"# Extra\n\nNode 26 [src: url: https://nodejs.org/unread]\n"}),
+        )]),
+        text("Done."),
+    )
+    .await;
+    let state = litellm_state(&server.uri()).await;
+    let project = tempfile::tempdir().unwrap();
+    project_among_others(&state, project.path(), false).await;
+    std::fs::create_dir_all(project.path().join("docs/conventions")).unwrap();
+    std::fs::write(
+        project
+            .path()
+            .join("docs/conventions/agents-md-format-v1.md"),
+        "# Format\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("docs/AGENTS.md"),
+        format!("# Project\n{}", "Established documentation.\n".repeat(500)),
+    )
+    .unwrap();
+    commit_fixture(project.path());
+    let total =
+        crate::api::audit::assemble_chained_steps(crate::models::AuditKind::Full).len() as u32;
+    state
+        .db
+        .with_conn(move |conn| {
+            use crate::db::audit_runs as runs;
+            let now = chrono::Utc::now() - chrono::Duration::hours(1);
+            runs::insert_running(conn, "before", PROJECT_ID, "Full", "LiteLlm", now)?;
+            for step in 1..=total {
+                runs::insert_audit_step_start(conn, "before", step, "doc", now)?;
+                runs::finalize_audit_step(
+                    conn,
+                    "before",
+                    step,
+                    now,
+                    10,
+                    &runs::StepTokens::UNKNOWN,
+                    None,
+                    step != 1,
+                    None,
+                    false,
+                )?;
+            }
+            let nothing_read = crate::core::run_provenance::FetchTracker::default().saved();
+            runs::set_run_fetches(conn, "before", &nothing_read)?;
+            runs::update_last_completed_step(conn, "before", total - 1)?;
+            runs::mark_interrupted(conn, "before", "step 1 failed")
+        })
+        .await
+        .unwrap();
+    let response = crate::api::audit::full::full_audit(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(PROJECT_ID.into()),
+        axum::Json(crate::models::LaunchAuditRequest {
+            agent: AgentType::LiteLlm,
+            connection_id: None,
+            tier: Some(ModelTier::Reasoning),
+            kind: None,
+            custom_prompt: None,
+            resume_run_id: Some("before".into()),
+            retry_steps: None,
+            redo_steps: None,
+            accept_unverified_agents: None,
+            fresh: None,
+        }),
+    )
+    .await
+    .into_response();
+    let stream = sse_body(response).await;
+    let done = sse_events(&stream, "done").pop().expect("terminal outcome");
+    assert_eq!(done["status"], "interrupted", "{stream}");
+    assert!(
+        sse_events(&stream, "step_retry")
+            .iter()
+            .any(|retry| retry["diagnostics"].to_string().contains("never fetched")),
+        "{stream}"
+    );
+}
+
 #[tokio::test]
 async fn http_start_failure_during_documentary_retry_persists_error_and_prior_usage() {
     assert_http_failure_is_persisted(false).await;

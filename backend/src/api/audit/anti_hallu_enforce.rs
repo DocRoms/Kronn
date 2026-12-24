@@ -126,6 +126,9 @@ path / out-of-bounds line / outside the project is treated as **fabricated** and
             s.raw.trim(),
             s.detail.trim()
         ));
+        if let Some(hint) = crate::core::anti_halluc::unknown_kind_hint(&s.raw) {
+            out.push_str(&format!("  {hint}.\n"));
+        }
     }
     out.push_str(
         "\nFor EACH one: either correct it to a real `path:line` you have actually read (a binary \

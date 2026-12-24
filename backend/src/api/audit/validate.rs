@@ -636,7 +636,7 @@ pub async fn validate_audit(
         let ledger = super::document_repair::Blame::load(&project_path);
         let unchanged = ledger.unchanged_since_run(&project_path);
         let report = if optimize_documents {
-            crate::core::document_optimization::analyze_and_write(&project_path)?
+            crate::core::document_optimization::analyze_and_write(&project_path, None)?
         } else {
             crate::core::document_optimization::analyze(&project_path)?
         };

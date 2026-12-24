@@ -579,8 +579,21 @@ pub async fn full_audit_opened(
         let total_steps = steps.len();
         // Recompute from the actual documents, including predecessors created
         // before documentary failures were persisted on their owning steps.
+        // KT-1308 — the pages the run's agents fetched, held against the `url:`
+        // citations of what a step writes. A resume starts from what the run it
+        // continues had read (KT-1328).
+        let mut fetch_tracker = match resume_run_id_req.clone() {
+            Some(previous) => {
+                let saved = db.with_conn(move |conn| crate::db::audit_runs::run_fetches(conn, &previous)).await;
+                crate::core::run_provenance::FetchTracker::resumed(saved.ok().flatten().as_deref())
+            }
+            None => crate::core::run_provenance::FetchTracker::default(),
+        }
+        .with_services(plugin_services());
         let mut documentary_recovery = if resume_run_id_req.is_some() && should_optimize_documents(kind) {
-            match crate::core::document_optimization::analyze(&project_path) {
+            let previous_reads = crate::core::run_provenance::RunProvenance::of(&None, &fetch_tracker);
+            let run = previous_reads.fetched.is_some().then_some(&previous_reads);
+            match crate::core::document_optimization::analyze_with(&project_path, run) {
                 Ok(report) => super::document_repair::recovery_plan(
                     &report.diagnostics,
                     &steps,
@@ -679,11 +692,14 @@ pub async fn full_audit_opened(
             let agent_name = agent_label.clone();
             let connection = audit_connection_id.clone();
             let opener = opener.clone();
+            let inherited_reads = fetch_tracker.saved();
             db.with_conn(move |conn| {
                 let tx = conn.unchecked_transaction()?;
                 crate::db::audit_runs::insert_running(
                     &tx, &run_id, &pid, kind_label, &agent_name, audit_started_at,
                 )?;
+                // With the row: a run stopped before its first step is resumable too.
+                crate::db::audit_runs::set_run_fetches(&tx, &run_id, &inherited_reads)?;
                 crate::db::audit_runs::set_run_launch(&tx, &run_id, audit_tier, connection.as_deref())?;
                 if let Some(opener) = &opener {
                     crate::db::trust::record_opener(
@@ -1135,9 +1151,8 @@ pub async fn full_audit_opened(
             &db, &project_id, &project_path, &project_path_str, &agent_launcher, &agent_type,
         ).await;
         tracing::info!("audit {}: version source {:?}", project_id, version_ctx.source);
-        // KT-1308 — the pages the run's agent fetched, held against the `url:`
-        // citations of what a step writes.
-        let mut fetch_tracker = crate::core::run_provenance::FetchTracker::default();
+        fetch_tracker.injected(&version_ctx.snapshot);
+        save_fetches(&db, &audit_run_id, &fetch_tracker).await;
 
         if let Err(error) = crate::core::doc_provenance::note_snapshot_writes(
             &project_path, &run_docs_snapshot, crate::core::doc_provenance::DocWriter::FullAudit,
@@ -1754,6 +1769,9 @@ pub async fn full_audit_opened(
                         tokens: tokens.clone(),
                         step_target: analysis_step.target_file.to_string(),
                         opener: opener.clone(),
+                        fetches: std::sync::Arc::new(std::sync::Mutex::new(
+                            crate::core::run_provenance::FetchTracker::default().with_services(plugin_services()),
+                        )),
                     };
                     let outcome = super::cross_audit::run_cross_step(
                         &runner, &project_path, agents,
@@ -1761,6 +1779,10 @@ pub async fn full_audit_opened(
                         // of detection mode, which closes the prompt itself (KT-1278).
                         &full_prompt,
                     ).await;
+                    if let Ok(read) = runner.fetches.lock() {
+                        fetch_tracker.absorb(&read);
+                    }
+                    save_fetches(&db, &audit_run_id, &fetch_tracker).await;
                     if let Some(remit) = &step_remit {
                         let report = remit.settle().await;
                         for event in super::step_remit::warning_events(step, file_label, &report) {
@@ -1768,6 +1790,14 @@ pub async fn full_audit_opened(
                         }
                         remit_notes.extend(report.messages());
                     }
+                    let outcome = outcome.map(|mut report| {
+                        let run = crate::core::run_provenance::RunProvenance::of(&version_ctx.snapshot, &fetch_tracker);
+                        let corrected = report.settle_provenance(&run);
+                        if corrected > 0 {
+                            tracing::warn!("Audit step {step} ({file_label}): {corrected} finding(s) cited a source the run never read, marked not verified");
+                        }
+                        report
+                    });
                     let briefing_warning = super::helpers::restore_step_briefing(&project_path, &validated_docs_snapshot).err();
                     let mut cross_unchanged = false;
                     let (mut success, mut warning, report) = match outcome {
@@ -2101,12 +2131,6 @@ pub async fn full_audit_opened(
                             let event = runner::parse_claude_stream_line(&line);
                             let _ = recent.on_stream_event(&event);
                             fetch_tracker.ingest_line(&line);
-                            match &event {
-                                runner::StreamJsonEvent::ToolStart(name) => fetch_tracker.tool_started(name),
-                                runner::StreamJsonEvent::ToolInputDelta(fragment) => fetch_tracker.tool_input(fragment),
-                                runner::StreamJsonEvent::ToolEnd => fetch_tracker.tool_ended(),
-                                _ => {}
-                            }
                             match event {
                                 // A reading that counts nothing is no reading.
                                 runner::StreamJsonEvent::Usage { input_tokens, output_tokens, prompt_cache, cost_usd }
@@ -2224,6 +2248,7 @@ pub async fn full_audit_opened(
                         // An ACP-hosted agent's calls are in its process's traces.
                         fetch_tracker.ingest_traces(&process.captured_stderr_flushed().await);
                     }
+                    save_fetches(&db, &audit_run_id, &fetch_tracker).await;
 
                     // Unregister PID
                     if let Ok(mut tracker) = audit_tracker.lock() {
@@ -3294,8 +3319,9 @@ pub async fn full_audit_opened(
         let mut human_references = Vec::new();
         if outcome != RunOutcome::Nothing && should_optimize_documents(kind) {
             let pp = project_path.clone();
+            let run_provenance = crate::core::run_provenance::RunProvenance::of(&version_ctx.snapshot, &fetch_tracker);
             let optimization = tokio::task::spawn_blocking(move || {
-                crate::core::document_optimization::analyze_and_write(&pp)
+                crate::core::document_optimization::analyze_and_write(&pp, Some(&run_provenance))
             }).await;
             match optimization {
                 Ok(Ok(report)) => {
@@ -4501,6 +4527,30 @@ pub fn resolve_resume_row(
 /// re-auditing them against current source.
 pub fn should_write_full_baseline(kind: crate::models::AuditKind) -> bool {
     matches!(kind, crate::models::AuditKind::Full)
+}
+
+/// Keeps what the run read on its row, for the run that resumes it.
+/// The address of every built-in API plugin that has a fixed one.
+fn plugin_services() -> std::collections::BTreeMap<String, String> {
+    crate::core::registry::builtin_registry()
+        .into_iter()
+        .filter_map(|plugin| Some((plugin.id, plugin.api_spec?.base_url)))
+        .filter(|(_, base)| !base.contains('{'))
+        .collect()
+}
+
+async fn save_fetches(
+    db: &crate::db::Database,
+    run_id: &str,
+    fetches: &crate::core::run_provenance::FetchTracker,
+) {
+    let (run_id, saved) = (run_id.to_string(), fetches.saved());
+    if let Err(e) = db
+        .with_conn(move |conn| crate::db::audit_runs::set_run_fetches(conn, &run_id, &saved))
+        .await
+    {
+        tracing::warn!("Could not record what the audit run read: {e}");
+    }
 }
 
 pub fn should_optimize_documents(kind: crate::models::AuditKind) -> bool {

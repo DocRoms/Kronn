@@ -5,13 +5,22 @@
 //! the run never opened is invented, and is refused in favour of
 //! `not verified: no source`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::core::anti_halluc::{extract_source_markers, url_reference};
+use crate::core::anti_halluc::{
+    api_reference, blank_code, extract_source_markers, markers_at, url_reference,
+};
 use crate::core::version_sources::{verify_dep_marker, DependencySnapshot};
 
-/// A tool input is a few hundred bytes; a bound keeps a runaway stream cheap.
-const MAX_TOOL_INPUT_BYTES: usize = 16 * 1024;
+/// A normalized address with the parameters of its query in one order.
+fn page_key(address: &str) -> String {
+    let Some((page, query)) = address.split_once('?') else {
+        return address.to_owned();
+    };
+    let mut params: Vec<&str> = query.split('&').collect();
+    params.sort_unstable();
+    format!("{page}?{}", params.join("&"))
+}
 
 /// The citation check of one audit run.
 #[derive(Debug, Clone, Default)]
@@ -19,6 +28,9 @@ pub struct RunProvenance {
     /// The dependency watch injected into the run; `None` when it had none, in
     /// which case no `deps:` citation can be backed.
     pub deps: Option<DependencySnapshot>,
+    /// The watches injected into this run and the runs it resumes: a step
+    /// carried over cites the one it was handed.
+    pub earlier: Vec<DependencySnapshot>,
     /// The URLs the agent fetched, normalized; `None` when the run's agent does
     /// not report its tool inputs (the fetches cannot be told apart, so a
     /// `url:` citation is left unchecked rather than refused).
@@ -31,37 +43,70 @@ impl RunProvenance {
     pub fn of(deps: &Option<DependencySnapshot>, tracker: &FetchTracker) -> Self {
         Self {
             deps: deps.clone(),
+            earlier: tracker.watches.clone(),
             fetched: tracker.fetched(),
         }
+    }
+
+    /// Why the run cannot back the marker `[src: raw]`; `None` when it can, or
+    /// when the marker is not one a run is held to.
+    fn problem(&self, raw: &str) -> Option<String> {
+        if let Some((status, detail)) = verify_dep_marker(raw, self.deps.as_ref()) {
+            let held = |watch: &DependencySnapshot| {
+                verify_dep_marker(raw, Some(watch)).is_some_and(|(s, _)| !s.is_fabricated())
+            };
+            return (status.is_fabricated() && !self.earlier.iter().any(held)).then(|| {
+                format!(
+                    "`[src: {raw}]` is not backed by this run: {detail}. Write \
+                     `not verified: no source` instead of a version the dependency watch \
+                     does not hold"
+                )
+            });
+        }
+        let fetched = self.fetched.as_ref()?;
+        let url = normalize_url(&url_reference(raw).or_else(|| api_reference(raw))?);
+        let cited = page_key(&url);
+        let held = fetched.iter().any(|read| page_key(read) == cited);
+        (!held).then(|| {
+            format!(
+                "`[src: {raw}]` was never fetched in this run. Fetch that page and read it, \
+                 or write `not verified: no source` instead of a version or date taken from \
+                 memory"
+            )
+        })
+    }
+
+    /// `text` with every marker the run cannot back replaced by
+    /// `not verified: no source`; `None` when there is none. Quoted examples are
+    /// left as they are, like in [`Self::problems`].
+    pub fn without_unbacked(&self, text: &str) -> Option<String> {
+        let mut chars: Vec<char> = text.chars().collect();
+        let mut changed = false;
+        for (at, raw) in markers_at(&blank_code(text)).into_iter().rev() {
+            if self.problem(&raw).is_none() {
+                continue;
+            }
+            let mut depth = 0i32;
+            let closing = chars[at..].iter().position(|c| {
+                depth += i32::from(*c == '[') - i32::from(*c == ']');
+                depth == 0
+            });
+            let Some(length) = closing else {
+                continue;
+            };
+            chars.splice(at..=at + length, "not verified: no source".chars());
+            changed = true;
+        }
+        changed.then(|| chars.into_iter().collect())
     }
 
     /// One message per `deps:` / `url:` citation of `content` the run cannot
     /// back. Quoted examples (fences, inline code) are not citations.
     pub fn problems(&self, content: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        for raw in extract_source_markers(content) {
-            if let Some((status, detail)) = verify_dep_marker(&raw, self.deps.as_ref()) {
-                if status.is_fabricated() {
-                    out.push(format!(
-                        "`[src: {raw}]` is not backed by this run: {detail}. Write \
-                         `not verified: no source` instead of a version the dependency watch \
-                         does not hold"
-                    ));
-                }
-                continue;
-            }
-            let (Some(fetched), Some(url)) = (&self.fetched, url_reference(&raw)) else {
-                continue;
-            };
-            if !fetched.contains(&normalize_url(&url)) {
-                out.push(format!(
-                    "`[src: {raw}]` was never fetched in this run. Fetch that page and read it, \
-                     or write `not verified: no source` instead of a version or date taken from \
-                     memory"
-                ));
-            }
-        }
-        out
+        extract_source_markers(content)
+            .iter()
+            .filter_map(|raw| self.problem(raw))
+            .collect()
     }
 }
 
@@ -210,6 +255,64 @@ fn is_subagent(name: &str) -> bool {
 struct Segment {
     words: Vec<String>,
     opaque: bool,
+    /// Follows a `||`: it runs only when what precedes failed.
+    fallback: bool,
+    /// Follows a `&&` whose left side may fail.
+    gated: bool,
+    /// Its output feeds a pipe: its own failure does not show.
+    piped: bool,
+    /// The `;`-separated list it belongs to, and how deep in parentheses.
+    list: usize,
+    depth: usize,
+}
+
+/// A command that does not fail in practice, so what follows its `&&` runs.
+fn hardly_fails(words: &[String]) -> bool {
+    let command = words.iter().find(|word| !is_assignment(word));
+    command.is_none_or(|name| {
+        matches!(
+            name.rsplit('/').next().unwrap_or(name),
+            "cd" | "pushd"
+                | "popd"
+                | "pwd"
+                | "mkdir"
+                | "touch"
+                | "rm"
+                | "echo"
+                | "printf"
+                | "export"
+                | "set"
+                | "true"
+                | ":"
+                | "sleep"
+                | "date"
+                | "cat"
+                | "head"
+                | "tail"
+                | "sort"
+                | "tee"
+                | "wc"
+                | "curl"
+                | "wget"
+        )
+    })
+}
+
+/// `NAME=value` before a command.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(key, _)| {
+        !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+/// What is known of the commands being read, saved and restored around a
+/// parenthesis.
+#[derive(Clone, Copy, Default)]
+struct Branch {
+    fallback: bool,
+    gated: bool,
+    /// A command of the current list may have failed.
+    doubtful: bool,
 }
 
 /// Accumulates the words and commands of a shell script.
@@ -220,6 +323,14 @@ struct Lexer {
     word: String,
     in_word: bool,
     opaque: bool,
+    branch: Branch,
+    /// The branch each open parenthesis was met in.
+    groups: Vec<Branch>,
+    list: usize,
+    /// Lists whose success does not say that every command ran.
+    unsettled: BTreeSet<usize>,
+    /// An `&&`, `||` or `|` waits for its right side.
+    joining: bool,
     /// Set right after `<<`: the next word is the heredoc delimiter
     /// (`true` when the operator was `<<-`, which strips leading tabs).
     delimiter: Option<bool>,
@@ -243,12 +354,68 @@ impl Lexer {
     fn end_command(&mut self) {
         self.end_word();
         if !self.words.is_empty() || self.opaque {
+            self.joining = false;
+            self.branch.doubtful |= self.opaque || !hardly_fails(&self.words);
             self.commands.push(Segment {
                 words: std::mem::take(&mut self.words),
                 opaque: self.opaque,
+                fallback: self.branch.fallback,
+                gated: self.branch.gated,
+                piped: false,
+                list: self.list,
+                depth: self.groups.len(),
             });
         }
         self.opaque = false;
+    }
+
+    /// A control operator; `doubled` for `&&` and `||`.
+    fn operator(&mut self, ch: char, doubled: bool) {
+        self.end_command();
+        match (ch, doubled) {
+            ('|', true) => {
+                self.unsettled.insert(self.list);
+                self.branch.fallback = true;
+                self.joining = true;
+            }
+            ('&', true) => {
+                self.branch.fallback = false;
+                self.branch.gated |= self.branch.doubtful;
+                self.joining = true;
+            }
+            ('|', false) => {
+                if let Some(last) = self.commands.last_mut() {
+                    last.piped = true;
+                }
+                self.joining = true;
+            }
+            ('(', _) => {
+                self.groups.push(self.branch);
+                self.branch.doubtful = false;
+                self.joining = false;
+            }
+            (')', _) => {
+                if let Some(outer) = self.groups.pop() {
+                    let doubtful = outer.doubtful || self.branch.doubtful;
+                    self.branch = Branch { doubtful, ..outer };
+                }
+                self.joining = false;
+            }
+            (';' | '&' | '\n', _) if !self.joining => {
+                if ch == '&' {
+                    self.unsettled.insert(self.list);
+                }
+                let base = self.groups.last().copied().unwrap_or_default();
+                self.branch = Branch {
+                    doubtful: false,
+                    ..base
+                };
+                if self.groups.is_empty() {
+                    self.list += 1;
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -257,8 +424,9 @@ impl Lexer {
 /// dropped: what a quoted string says is one word, not a command. A `#`
 /// comment (through the end of the line) and a heredoc body are data, never
 /// commands. A command that holds a heredoc, or a quote left open, is marked
-/// opaque: it is not read with certainty.
-fn simple_commands(script: &str) -> Vec<Segment> {
+/// opaque: it is not read with certainty. Returned with the lists whose success
+/// does not say that every command of them ran.
+fn simple_commands(script: &str) -> (Vec<Segment>, BTreeSet<usize>) {
     let chars: Vec<char> = script.chars().collect();
     let mut lexer = Lexer::default();
     let mut quote: Option<char> = None;
@@ -319,8 +487,15 @@ fn simple_commands(script: &str) -> Vec<Segment> {
                     }
                     lexer.delimiter = Some(strip);
                 }
+                // `2>&1` and `&>file` are redirections.
+                '&' if lexer.in_word && lexer.word.ends_with(['<', '>']) => lexer.word.push(ch),
+                '&' if chars.get(i) == Some(&'>') => lexer.end_word(),
                 ';' | '&' | '|' | '\n' | '(' | ')' | '`' => {
-                    lexer.end_command();
+                    let doubled = matches!(ch, '&' | '|') && chars.get(i) == Some(&ch);
+                    if doubled || (ch == '|' && chars.get(i) == Some(&'&')) {
+                        i += 1;
+                    }
+                    lexer.operator(ch, doubled);
                     if ch == '\n' && !lexer.bodies.is_empty() {
                         for (delimiter, strip) in std::mem::take(&mut lexer.bodies) {
                             while i < chars.len() {
@@ -354,7 +529,7 @@ fn simple_commands(script: &str) -> Vec<Segment> {
         lexer.opaque = true;
     }
     lexer.end_command();
-    lexer.commands
+    (lexer.commands, lexer.unsettled)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -857,6 +1032,21 @@ fn after_wrapper_options<'a>(
     Some(rest)
 }
 
+/// Whether an option of a download leaves its page unread: only the headers are
+/// asked for, or the body is thrown away.
+fn leaves_page_unread(tool: Downloader, option: &str, value: Option<&str>) -> bool {
+    match tool {
+        Downloader::Curl => {
+            matches!(option, "I" | "head")
+                || (matches!(option, "o" | "output") && value == Some("/dev/null"))
+        }
+        Downloader::Wget => {
+            option == "spider"
+                || (matches!(option, "O" | "output-document") && value == Some("/dev/null"))
+        }
+    }
+}
+
 fn is_http_url(word: &str) -> bool {
     let lower = word.to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
@@ -876,6 +1066,15 @@ fn destination_urls(tool: Downloader, args: &[String]) -> Option<Vec<String>> {
         if positional_only {
             urls.push(arg);
         } else if let Some(target_is_next) = redirection(arg) {
+            let target = match target_is_next {
+                true => args.get(next).map_or("", String::as_str),
+                false => arg.trim_start_matches(['1', '>']),
+            };
+            // `wget` writes the page to a file, not to its output.
+            let output = arg.trim_start_matches('1').starts_with('>');
+            if tool == Downloader::Curl && output && target == "/dev/null" {
+                return None;
+            }
             if target_is_next {
                 next += 1;
             }
@@ -897,7 +1096,8 @@ fn destination_urls(tool: Downloader, args: &[String]) -> Option<Vec<String>> {
                 }
                 continue;
             }
-            if displays_and_exits(tool, Some(name), None) {
+            let value = attached.or_else(|| args.get(next).map(String::as_str));
+            if displays_and_exits(tool, Some(name), None) || leaves_page_unread(tool, name, value) {
                 return None;
             }
             match long_option(tool, name)? {
@@ -912,7 +1112,14 @@ fn destination_urls(tool: Downloader, args: &[String]) -> Option<Vec<String>> {
         } else if arg.len() > 1 && arg.starts_with('-') {
             let cluster = &arg[1..];
             for (at, c) in cluster.char_indices() {
-                if displays_and_exits(tool, None, Some(c)) {
+                let rest = &cluster[at + c.len_utf8()..];
+                let value = match rest {
+                    "" => args.get(next).map(String::as_str),
+                    _ => Some(rest),
+                };
+                if displays_and_exits(tool, None, Some(c))
+                    || leaves_page_unread(tool, c.encode_utf8(&mut [0; 4]), value)
+                {
                     return None;
                 }
                 match short_option(tool, c)? {
@@ -946,8 +1153,9 @@ fn destination_urls(tool: Downloader, args: &[String]) -> Option<Vec<String>> {
 /// quoted, a comment, a heredoc line, or the value of an option (`--proxy`,
 /// `-o`, `-O`, `--referer`…) is text, not a fetch; a command that is not fully
 /// understood credits nothing. Wrappers (`sudo`, `env`, `xargs`…) are looked
-/// through, and the script of `sh -c` is read in turn.
-fn download_urls(words: &[String], opaque: bool, depth: usize) -> Vec<String> {
+/// through, and the script of `sh -c` is read in turn; `settled` when a failure
+/// of this command would have failed the whole call.
+fn download_urls(words: &[String], opaque: bool, depth: usize, settled: bool) -> Vec<String> {
     if opaque {
         return Vec::new();
     }
@@ -957,10 +1165,7 @@ fn download_urls(words: &[String], opaque: bool, depth: usize) -> Vec<String> {
             return Vec::new();
         };
         let name = first.rsplit('/').next().unwrap_or(first);
-        let assignment = first.split_once('=').is_some_and(|(key, _)| {
-            !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '_')
-        });
-        if assignment {
+        if is_assignment(first) {
             rest = &rest[1..];
             continue;
         }
@@ -981,14 +1186,8 @@ fn download_urls(words: &[String], opaque: bool, depth: usize) -> Vec<String> {
             continue;
         }
         if matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh") {
-            let flag = rest
-                .iter()
-                .position(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'));
-            return match (flag, depth < 4) {
-                (Some(at), true) => rest
-                    .get(at + 1)
-                    .map(|script| command_urls(script, depth + 1))
-                    .unwrap_or_default(),
+            return match shell_script(&rest[1..]) {
+                Some(script) if depth < 4 => script_urls(script, depth + 1, settled),
                 _ => Vec::new(),
             };
         }
@@ -1001,12 +1200,86 @@ fn download_urls(words: &[String], opaque: bool, depth: usize) -> Vec<String> {
     destination_urls(tool, &rest[1..]).unwrap_or_default()
 }
 
+/// The script a shell invocation runs (`bash -lc '…'`): `None` without `-c`, for
+/// a shell that only checks the syntax (`-n`), or an option it is not known to take.
+fn shell_script(args: &[String]) -> Option<&str> {
+    let mut given = false;
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "--norc" | "--noprofile" | "--login" | "--posix" => {}
+            _ if arg.starts_with("--") => return None,
+            _ if arg.len() > 1 && arg.starts_with(['-', '+']) => {
+                if arg.contains(['n', 'D']) {
+                    return None;
+                }
+                given |= arg.contains('c');
+                if arg.contains(['o', 'O']) && args.next()? == "noexec" {
+                    return None;
+                }
+            }
+            script => return given.then_some(script),
+        }
+    }
+    None
+}
+
 /// The pages the `curl` / `wget` invocations of a shell `script` download.
 fn command_urls(script: &str, depth: usize) -> Vec<String> {
-    simple_commands(script)
-        .iter()
-        .flat_map(|segment| download_urls(&segment.words, segment.opaque, depth))
-        .collect()
+    script_urls(script, depth, true)
+}
+
+/// Only the commands that ran for sure: not the body of a condition, a loop or a
+/// function, not what follows a `||`, nor anything after `exit` / `return`. What
+/// follows a `&&` whose left side may fail counts when the script ends on it:
+/// `settled`, its success says that it ran.
+fn script_urls(script: &str, depth: usize, settled: bool) -> Vec<String> {
+    let (commands, unsettled) = simple_commands(script);
+    let last = commands.last().map(|command| command.list);
+    let mut urls = Vec::new();
+    let mut blocks = 0usize;
+    for segment in commands {
+        for word in &segment.words {
+            match word.as_str() {
+                "do" | "then" | "else" | "!" => continue,
+                "if" | "while" | "until" | "for" | "case" | "select" | "function" | "{" => {
+                    blocks += 1
+                }
+                "fi" | "done" | "esac" | "}" => blocks = blocks.saturating_sub(1),
+                _ => {}
+            }
+            break;
+        }
+        if blocks > 0 {
+            continue;
+        }
+        let first = segment.words.first().map(String::as_str);
+        if matches!(first, Some("exit" | "return")) {
+            // `cd x || exit 1`: had it exited, the call would have failed.
+            let failure = match segment.words.get(1) {
+                Some(code) => code != "0",
+                None => segment.fallback,
+            };
+            let conditional = segment.fallback || segment.gated;
+            if conditional && failure && settled && segment.depth == 0 {
+                continue;
+            }
+            break;
+        }
+        let shows = settled
+            && segment.depth == 0
+            && Some(segment.list) == last
+            && !unsettled.contains(&segment.list);
+        if !segment.fallback && (!segment.gated || shows) {
+            urls.extend(download_urls(
+                &segment.words,
+                segment.opaque,
+                depth,
+                shows && !segment.piped,
+            ));
+        }
+    }
+    urls
 }
 
 /// The `command` string of a tool input excerpt that was cut before its JSON
@@ -1088,7 +1361,7 @@ pub fn input_urls(opens: bool, input: &serde_json::Value) -> Vec<String> {
                 .iter()
                 .filter_map(|part| part.as_str().map(str::to_owned))
                 .collect();
-            urls.extend(download_urls(&words, false, 0));
+            urls.extend(download_urls(&words, false, 0, true));
         }
         Some(serde_json::Value::String(script)) => urls.extend(command_urls(script, 0)),
         _ => {}
@@ -1096,9 +1369,40 @@ pub fn input_urls(opens: bool, input: &serde_json::Value) -> Vec<String> {
     urls
 }
 
+/// The page a call through Kronn's API broker read. A plugin whose address is not
+/// in `services` (yours to set), or a saved Quick API, names no page.
+fn brokered_call(input: &str, services: &BTreeMap<String, String>) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(input).ok()?;
+    let text = |value: &serde_json::Value| match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let fields = |key: &str| {
+        let object = json.get(key).and_then(|value| value.as_object());
+        object.into_iter().flatten()
+    };
+    let base = services.get(json.get("api_plugin_slug")?.as_str()?)?;
+    let mut address = json.get("endpoint_path")?.as_str()?.to_owned();
+    for (name, value) in fields("path_params") {
+        for slot in [format!("{{{{{name}}}}}"), format!("{{{name}}}")] {
+            address = address.replace(&slot, &text(value));
+        }
+    }
+    for (name, value) in fields("query") {
+        address.push(if address.contains('?') { '&' } else { '?' });
+        address.push_str(&format!("{name}={}", text(value)));
+    }
+    let address = address.trim_start_matches('/');
+    let base = base.trim_end_matches('/');
+    (!address.contains(['{', '}'])).then(|| normalize_url(&format!("{base}/{address}")))
+}
+
 /// The pages one tool call reads, from the input text it reported. A bounded
 /// excerpt may be cut: the `url` or the command it still holds is salvaged.
-fn call_urls(name: &str, input: &str) -> Vec<String> {
+fn call_urls(name: &str, input: &str, services: &BTreeMap<String, String>) -> Vec<String> {
+    if name.to_ascii_lowercase().ends_with("api_call") {
+        return brokered_call(input, services).into_iter().collect();
+    }
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(input) {
         return input_urls(opens_url(name), &json);
     }
@@ -1111,57 +1415,85 @@ fn call_urls(name: &str, input: &str) -> Vec<String> {
         urls.extend(url.map(normalize_url).filter(|u| !u.is_empty()));
     }
     if let Some(script) = salvaged_command(input) {
-        urls.extend(command_urls(&script, 0));
+        // The end of the script is missing.
+        urls.extend(script_urls(&script, 0, false));
     }
     urls
 }
 
-/// The URLs fetched by a CLI agent that streams its tool calls
-/// (Claude stream-json): a call starts, its input arrives in fragments, it ends.
-#[derive(Debug, Clone)]
+/// The pages the agents of a run read, and the dependency watches it was handed.
+/// Only a call reported as finished without an error read something. Kept on the run, so the run that
+/// resumes it starts from there.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FetchTracker {
-    open: Option<(String, String)>,
+    /// What each call still without a result opened, by call id.
+    #[serde(skip)]
+    pending: BTreeMap<String, Vec<String>>,
     /// Ids of the documentation calls whose result is read for URLs.
+    #[serde(skip)]
     docs_calls: BTreeSet<String>,
     urls: BTreeSet<String>,
     observable: bool,
+    #[serde(default)]
+    watches: Vec<DependencySnapshot>,
+    /// The address each API plugin serves, by slug.
+    #[serde(skip)]
+    services: BTreeMap<String, String>,
 }
 
 impl Default for FetchTracker {
     fn default() -> Self {
         Self {
-            open: None,
+            pending: BTreeMap::new(),
             docs_calls: BTreeSet::new(),
             urls: BTreeSet::new(),
             observable: true,
+            watches: Vec::new(),
+            services: BTreeMap::new(),
         }
     }
 }
 
 impl FetchTracker {
-    pub fn tool_started(&mut self, name: &str) {
-        self.open = Some((name.to_owned(), String::new()));
+    /// What the resumed run had read, as [`Self::saved`] kept it. A run that
+    /// kept nothing (an older Kronn) leaves the pages it read unknown.
+    pub fn resumed(saved: Option<&str>) -> Self {
+        saved
+            .and_then(|json| serde_json::from_str(json).ok())
+            .unwrap_or_else(|| Self {
+                observable: false,
+                ..Self::default()
+            })
     }
 
-    pub fn tool_input(&mut self, fragment: &str) {
-        if let Some((_, input)) = self.open.as_mut() {
-            if input.len() + fragment.len() <= MAX_TOOL_INPUT_BYTES {
-                input.push_str(fragment);
-            }
+    /// Knows where the API broker sends the calls of each plugin.
+    pub fn with_services(mut self, services: BTreeMap<String, String>) -> Self {
+        self.services = services;
+        self
+    }
+
+    pub fn saved(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// The dependency watch handed to the run's agents.
+    pub fn injected(&mut self, watch: &Option<DependencySnapshot>) {
+        if let Some(watch) = watch.as_ref().filter(|w| !self.watches.contains(w)) {
+            self.watches.push(watch.clone());
         }
     }
 
-    pub fn tool_ended(&mut self) {
-        if let Some((name, input)) = self.open.take() {
-            self.record(&name, &input);
-        }
+    /// Adds what another agent of the same run read.
+    pub fn absorb(&mut self, other: &Self) {
+        self.observable &= other.observable;
+        self.urls.extend(other.urls.iter().cloned());
     }
 
-    fn record(&mut self, name: &str, input: &str) {
+    fn record(&mut self, name: &str, input: &str) -> Vec<String> {
         if is_subagent(name) {
             self.observable = false;
         }
-        self.urls.extend(call_urls(name, input));
+        call_urls(name, input, &self.services)
     }
 
     /// One raw stream-json line: the complete tool calls of an `assistant`
@@ -1185,20 +1517,22 @@ impl FetchTracker {
                         .get("input")
                         .map(|i| i.to_string())
                         .unwrap_or_default();
-                    self.record(name, &input);
-                    if let (true, Some(id)) = (
-                        returns_urls(name),
-                        block.get("id").and_then(|id| id.as_str()),
-                    ) {
-                        self.docs_calls.insert(id.to_owned());
+                    let urls = self.record(name, &input);
+                    if let Some(id) = block.get("id").and_then(|id| id.as_str()) {
+                        if returns_urls(name) {
+                            self.docs_calls.insert(id.to_owned());
+                        }
+                        self.pending.insert(id.to_owned(), urls);
                     }
                 }
                 Some("tool_result") => {
-                    let held = block
-                        .get("tool_use_id")
-                        .and_then(|id| id.as_str())
-                        .is_some_and(|id| self.docs_calls.contains(id));
-                    if held {
+                    let id = block.get("tool_use_id").and_then(|id| id.as_str());
+                    let opened = id.and_then(|id| self.pending.remove(id));
+                    if block.get("is_error").and_then(|e| e.as_bool()) == Some(true) {
+                        continue;
+                    }
+                    self.urls.extend(opened.into_iter().flatten());
+                    if id.is_some_and(|id| self.docs_calls.contains(id)) {
                         let text = block.get("content").map(result_text).unwrap_or_default();
                         self.urls.extend(urls_in(&text));
                     }
@@ -1216,8 +1550,16 @@ impl FetchTracker {
     /// agent read unknown: the run's `url:` citations are then left unchecked.
     pub fn ingest_traces(&mut self, captured: &[String]) {
         for trace in crate::agents::tool_trace::collect(captured) {
+            let failed = matches!(trace.status.as_deref(), Some("failed" | "cancelled"));
+            if failed {
+                // It read nothing; a failed sub-agent may still have.
+                self.observable &= !trace.name.as_deref().is_some_and(is_subagent);
+                continue;
+            }
             let Some(name) = trace.name.as_deref() else {
-                self.urls.extend(trace.urls);
+                if trace.status.as_deref() == Some("completed") {
+                    self.urls.extend(trace.urls);
+                }
                 continue;
             };
             // A lookup whose result was seen and named no page (Context7's
@@ -1225,8 +1567,14 @@ impl FetchTracker {
             if returns_urls(name) && trace.urls.is_empty() && !trace.result_seen {
                 self.observable = false;
             }
-            self.urls.extend(trace.urls.iter().cloned());
-            self.record(name, &trace.input.unwrap_or_default());
+            let mut read = self.record(name, &trace.input.unwrap_or_default());
+            read.extend(trace.urls);
+            match trace.status.as_deref() {
+                Some("completed") => self.urls.extend(read),
+                Some("in_progress") => {}
+                // The runtime never said how the call ended.
+                _ => self.observable &= read.is_empty(),
+            }
         }
     }
 
@@ -1272,14 +1620,11 @@ mod tests {
     fn provenance(fetched: &[&str]) -> RunProvenance {
         let mut tracker = FetchTracker::default();
         for url in fetched {
-            tracker.tool_started("WebFetch");
-            tracker.tool_input(&format!("{{\"url\":\"{url}\",\"prompt\":\"v\"}}"));
-            tracker.tool_ended();
+            let input = format!("{{\"url\":\"{url}\",\"prompt\":\"v\"}}");
+            tracker.ingest_line(&assistant_call(url, "WebFetch", &input));
+            tracker.ingest_line(&user_result(url, r#""the page""#));
         }
-        RunProvenance {
-            deps: Some(watch()),
-            fetched: tracker.fetched(),
-        }
+        run_of(&tracker)
     }
 
     #[test]
@@ -1328,10 +1673,7 @@ mod tests {
     fn url_citations_are_left_alone_when_the_fetches_are_not_observable() {
         let mut tracker = FetchTracker::default();
         tracker.mark_unobservable();
-        let run = RunProvenance {
-            deps: Some(watch()),
-            fetched: tracker.fetched(),
-        };
+        let run = run_of(&tracker);
         assert!(run
             .problems("Node [src: url: https://nodejs.org/en/about] (read 2026-10-16)")
             .is_empty());
@@ -1340,14 +1682,12 @@ mod tests {
     #[test]
     fn the_tracker_reads_only_fetch_tools_and_their_url() {
         let mut tracker = FetchTracker::default();
-        tracker.tool_started("Read");
-        tracker.tool_input("{\"url\":\"https://not-a-fetch.dev\"}");
-        tracker.tool_ended();
-        tracker.tool_started("mcp__fetch__fetch");
-        tracker.tool_input("{\"ur");
-        tracker.tool_input("l\":\"http://Example.com/a/\"}");
-        tracker.tool_ended();
-        tracker.tool_ended();
+        let other = r#"{"url":"https://not-a-fetch.dev"}"#;
+        tracker.ingest_line(&assistant_call("r", "Read", other));
+        let page = r#"{"url":"http://Example.com/a/"}"#;
+        tracker.ingest_line(&assistant_call("f", "mcp__fetch__fetch", page));
+        tracker.ingest_line(&user_result("r", r#""ok""#));
+        tracker.ingest_line(&user_result("f", r#""ok""#));
         assert_eq!(
             tracker.fetched().unwrap().into_iter().collect::<Vec<_>>(),
             vec!["example.com/a".to_string()]
@@ -1361,7 +1701,7 @@ mod tests {
                 id: id.into(),
                 name: Some(name.into()),
                 input: Some(input.into()),
-                status: Some("in_progress".into()),
+                status: Some("completed".into()),
                 urls: vec![],
                 duration_ms: None,
                 result_seen: false,
@@ -1406,6 +1746,12 @@ mod tests {
 
     fn cites(url: &str) -> String {
         format!("Node 22 [src: url: {url}] (read 2026-10-16)")
+    }
+
+    /// A call as its trace gives it, without an id.
+    fn call(tracker: &mut FetchTracker, name: &str, input: &str) {
+        let read = tracker.record(name, input);
+        tracker.urls.extend(read);
     }
 
     fn run_of(tracker: &FetchTracker) -> RunProvenance {
@@ -1465,14 +1811,18 @@ mod tests {
     #[test]
     fn a_browser_navigation_is_a_fetch() {
         let mut tracker = FetchTracker::default();
-        tracker.tool_started("mcp__Playwright__browser_navigate");
-        tracker.tool_input(r#"{"url":"https://nodejs.org/en/about/previous-releases"}"#);
-        tracker.tool_ended();
+        tracker.ingest_line(&assistant_call(
+            "s1",
+            "mcp__Playwright__browser_navigate",
+            r#"{"url":"https://nodejs.org/en/about/previous-releases"}"#,
+        ));
         tracker.ingest_line(&assistant_call(
             "d1",
             "mcp__Chrome DevTools__navigate_page",
             r#"{"type":"url","url":"https://vitest.dev/guide/"}"#,
         ));
+        tracker.ingest_line(&user_result("s1", r#""ok""#));
+        tracker.ingest_line(&user_result("d1", r#""ok""#));
         let run = run_of(&tracker);
         assert!(run
             .problems(&cites("https://nodejs.org/en/about/previous-releases"))
@@ -1483,16 +1833,19 @@ mod tests {
     #[test]
     fn a_curl_or_wget_command_is_a_fetch() {
         let mut tracker = FetchTracker::default();
-        tracker.tool_started("Bash");
-        tracker.tool_input(r#"{"command":"curl -sL 'https://nodejs.org/dist/index.json' | head"}"#);
-        tracker.tool_ended();
+        tracker.ingest_line(&assistant_call(
+            "s1",
+            "Bash",
+            r#"{"command":"curl -sL 'https://nodejs.org/dist/index.json' | head"}"#,
+        ));
         tracker.ingest_line(&assistant_call(
             "b1",
             "Bash",
             r#"{"command":"wget -qO- https://registry.npmjs.org/jest/latest"}"#,
         ));
         // Codex reports the command as an array.
-        tracker.record(
+        call(
+            &mut tracker,
             "command_execution",
             r#"{"command":["curl","https://endoflife.date/api/node.json"]}"#,
         );
@@ -1502,6 +1855,9 @@ mod tests {
             "Bash",
             r#"{"command":"echo https://example.com/not-fetched"}"#,
         ));
+        tracker.ingest_line(&user_result("s1", r#""ok""#));
+        tracker.ingest_line(&user_result("b1", r#""ok""#));
+        tracker.ingest_line(&user_result("b2", r#""ok""#));
         let run = run_of(&tracker);
         for url in [
             "https://nodejs.org/dist/index.json",
@@ -1521,9 +1877,12 @@ mod tests {
     fn a_leading_www_does_not_make_another_page() {
         assert_eq!(normalize_url("https://www.Nodejs.org/en/"), "nodejs.org/en");
         let mut tracker = FetchTracker::default();
-        tracker.tool_started("WebFetch");
-        tracker.tool_input(r#"{"url":"https://www.typescriptlang.org/docs"}"#);
-        tracker.tool_ended();
+        tracker.ingest_line(&assistant_call(
+            "s1",
+            "WebFetch",
+            r#"{"url":"https://www.typescriptlang.org/docs"}"#,
+        ));
+        tracker.ingest_line(&user_result("s1", r#""ok""#));
         let run = run_of(&tracker);
         assert!(run
             .problems(&cites("https://typescriptlang.org/docs"))
@@ -1565,7 +1924,7 @@ mod tests {
                 id: id.into(),
                 name: Some(name.into()),
                 input: Some(input.into()),
-                status: Some("in_progress".into()),
+                status: Some("completed".into()),
                 urls: vec![],
                 duration_ms: None,
                 result_seen: false,
@@ -1650,6 +2009,8 @@ mod tests {
         tracker.ingest_traces(&claude_traces(&[
             assistant_call("f1", "WebFetch", &fetch),
             assistant_call("f2", "Bash", &shell),
+            user_result("f1", r#""ok""#),
+            user_result("f2", r#""ok""#),
         ]));
         let run = run_of(&tracker);
         assert!(run.problems(&cites("https://a.dev/page")).is_empty());
@@ -1666,8 +2027,8 @@ mod tests {
             // The runtime retitles the call to the page it opened.
             json!({"toolCallId":"n1","title":"https://x.dev/docs","status":"completed"}),
             json!({"toolCallId":"n2","kind":"fetch","title":"https://y.dev/a?b=1",
-                   "status":"in_progress"}),
-            json!({"toolCallId":"n3","kind":"read","title":"Read",
+                   "status":"completed"}),
+            json!({"toolCallId":"n3","kind":"read","title":"Read","status":"completed",
                    "rawInput":{"url":"https://not-a-fetch.dev"}}),
         ];
         let captured: Vec<String> = frames
@@ -1816,6 +2177,7 @@ mod tests {
                 "WebFetch",
                 r#"{"url":"https://ci:hunter2@dl.example.com/a?sig=abc123secret&v=2","prompt":"x"}"#,
             ),
+            user_result("f1", r#""ok""#),
             assistant_call("t1", "mcp__context7__query-docs", r#"{"query":"q"}"#),
             user_result(
                 "t1",
@@ -1914,7 +2276,8 @@ mod tests {
     #[test]
     fn a_cut_command_excerpt_keeps_the_download_it_still_holds() {
         let mut tracker = FetchTracker::default();
-        tracker.record(
+        call(
+            &mut tracker,
             "Bash",
             r#"{"command":"cd /repo && curl -sL https://files.example.com/a.json -o a.json && echo this is cut off befo"#,
         );
@@ -1923,7 +2286,8 @@ mod tests {
             .problems(&cites("https://files.example.com/a.json"))
             .is_empty());
         let mut printed = FetchTracker::default();
-        printed.record(
+        call(
+            &mut printed,
             "Bash",
             r#"{"command":"echo 'curl https://never.example.com/x' && sleep 1 and the rest is cut"#,
         );
@@ -2316,5 +2680,240 @@ mod tests {
         // Normalizing a stored form changes nothing.
         let once = normalize_url(source);
         assert_eq!(normalize_url(&once), once);
+    }
+
+    fn failed_result(id: &str) -> String {
+        format!(
+            r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}","is_error":true,"content":"404 https://a.dev/x"}}]}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_failed_fetch_backs_nothing() {
+        let input = r#"{"url":"https://a.dev/x"}"#;
+        let mut tracker = FetchTracker::default();
+        tracker.ingest_line(&assistant_call("1", "WebFetch", input));
+        tracker.ingest_line(&failed_result("1"));
+        assert_eq!(
+            run_of(&tracker).problems(&cites("https://a.dev/x")).len(),
+            1
+        );
+        // Tried again, it answers; a later failure takes nothing back.
+        tracker.ingest_line(&assistant_call("2", "WebFetch", input));
+        tracker.ingest_line(&user_result("2", "\"the page\""));
+        tracker.ingest_line(&assistant_call("3", "WebFetch", input));
+        tracker.ingest_line(&failed_result("3"));
+        assert!(run_of(&tracker)
+            .problems(&cites("https://a.dev/x"))
+            .is_empty());
+    }
+
+    #[test]
+    fn a_failed_trace_of_an_acp_agent_backs_nothing() {
+        let trace = |status: &str| {
+            crate::agents::tool_trace::ToolTraceUpdate {
+                id: "a".into(),
+                name: Some("WebFetch".into()),
+                input: Some(r#"{"url":"https://a.dev/x"}"#.into()),
+                status: Some(status.into()),
+                urls: vec!["a.dev/x".into()],
+                duration_ms: None,
+                result_seen: true,
+                error: None,
+            }
+            .marker()
+        };
+        for (status, problems) in [
+            ("in_progress", 1),
+            ("failed", 1),
+            ("cancelled", 1),
+            ("completed", 0),
+            ("unknown", 0),
+        ] {
+            let mut tracker = FetchTracker::default();
+            tracker.ingest_traces(&[trace("in_progress"), trace(status)]);
+            let found = run_of(&tracker).problems(&cites("https://a.dev/x"));
+            assert_eq!(found.len(), problems, "{status}");
+        }
+    }
+
+    #[test]
+    fn a_resumed_run_keeps_the_pages_and_watches_of_the_one_it_continues() {
+        let mut first = FetchTracker::default();
+        first.injected(&Some(watch()));
+        first.ingest_line(&assistant_call(
+            "1",
+            "WebFetch",
+            r#"{"url":"https://a.dev/x"}"#,
+        ));
+        first.ingest_line(&user_result("1", r#""the page""#));
+        let saved = first.saved();
+        let mut resumed = FetchTracker::resumed(Some(&saved));
+        // The watch was refreshed between the two runs.
+        let today = Some(DependencySnapshot {
+            checked_on: "2026-11-01".into(),
+            packages: vec![],
+            ..watch()
+        });
+        resumed.injected(&today);
+        let run = RunProvenance::of(&today, &resumed);
+        assert!(run.problems(&cites("https://a.dev/x")).is_empty());
+        assert_eq!(run.problems(&cites("https://a.dev/other")).len(), 1);
+        assert!(run
+            .problems("[src: deps: JS / TS/joi@2026-10-16]")
+            .is_empty());
+        assert_eq!(
+            run.problems("[src: deps: JS / TS/jest@2026-10-16]").len(),
+            1
+        );
+        // A run that kept nothing leaves what it read unknown.
+        assert!(FetchTracker::resumed(None).fetched().is_none());
+    }
+
+    #[test]
+    fn an_api_address_without_its_scheme_is_held_to_what_was_read() {
+        let run = provenance(&["https://registry.npmjs.org/joi"]);
+        assert!(run
+            .problems("[src: api: registry.npmjs.org/joi]")
+            .is_empty());
+        assert_eq!(run.problems("[src: api: registry.npmjs.org/jest]").len(), 1);
+        // Not an address: left to the other checks.
+        for raw in [
+            "api: GitHub releases endpoint",
+            "api: client.get",
+            "api: v1.2/items",
+        ] {
+            assert!(run.problems(&format!("[src: {raw}]")).is_empty(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_call_through_the_api_broker_backs_its_endpoint_on_its_service() {
+        let call = |input: &str| {
+            let services = [("mcp-github", "https://api.github.com")];
+            let mut tracker = FetchTracker::default()
+                .with_services(services.map(|(k, v)| (k.into(), v.into())).into());
+            tracker.ingest_line(&assistant_call("1", "mcp__kronn-internal__api_call", input));
+            tracker.ingest_line(&user_result("1", r#""ok""#));
+            run_of(&tracker)
+        };
+        let run = call(
+            r#"{"api_plugin_slug":"mcp-github","api_config_id":"c","endpoint_path":"/repos/{owner}/b?page=2",
+                "path_params":{"owner":"a"},"query":{"per_page":5}}"#,
+        );
+        for (marker, problems) in [
+            ("url: https://api.github.com/repos/a/b?per_page=5&page=2", 0),
+            ("api: api.github.com/repos/a/b?page=2&per_page=5", 0),
+            ("url: https://api.github.com/repos/a/b", 1),
+            ("url: https://api.github.com/repos/a/c?page=2&per_page=5", 1),
+            (
+                "url: https://github.example.org/repos/a/b?page=2&per_page=5",
+                1,
+            ),
+            (
+                "url: https://api.github.com/mirror/repos/a/b?page=2&per_page=5",
+                1,
+            ),
+        ] {
+            let found = run.problems(&format!("[src: {marker}]"));
+            assert_eq!(found.len(), problems, "{marker}");
+        }
+        for input in [
+            r#"{"quick_api_id":"q"}"#,
+            r#"{"api_plugin_slug":"mcp-atlassian","endpoint_path":"/rest/api/3/myself"}"#,
+            r#"{"api_plugin_slug":"mcp-github","endpoint_path":"/repos/{owner}/b"}"#,
+        ] {
+            assert_eq!(call(input).fetched, Some(BTreeSet::new()), "{input}");
+        }
+    }
+
+    #[test]
+    fn a_call_without_its_answer_backs_nothing_even_after_a_resume() {
+        let cited = cites("https://a.dev/x");
+        let mut first = FetchTracker::default();
+        first.ingest_line(&assistant_call(
+            "1",
+            "WebFetch",
+            r#"{"url":"https://a.dev/x"}"#,
+        ));
+        let mut other = FetchTracker::default();
+        other.absorb(&first);
+        for tracker in [&first, &FetchTracker::resumed(Some(&first.saved())), &other] {
+            assert_eq!(run_of(tracker).problems(&cited).len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_quoted_example_is_not_rewritten() {
+        let run = provenance(&[]);
+        let text = "é `[src: url: https://a.dev/x]`\n```\n[src: url: https://a.dev/x]\n```\n\
+                    9 [src: url: https://a.dev/x] fin";
+        assert_eq!(
+            run.without_unbacked(text),
+            Some(text.replace("9 [src: url: https://a.dev/x]", "9 not verified: no source"))
+        );
+    }
+
+    #[test]
+    fn a_marker_the_run_cannot_back_is_replaced_in_place() {
+        let run = provenance(&["https://a.dev/x"]);
+        assert_eq!(
+            run.without_unbacked(
+                "é [src: url: https://a.dev/x], 9 [src: url: https://b.dev/[1]] fin"
+            )
+            .as_deref(),
+            Some("é [src: url: https://a.dev/x], 9 not verified: no source fin")
+        );
+        assert_eq!(run.without_unbacked("[src: url: https://a.dev/x]"), None);
+    }
+
+    #[test]
+    fn a_download_that_may_not_have_run_or_was_not_read_backs_nothing() {
+        for script in [
+            "test -f x || curl https://a.dev/x",
+            "f() {\n  curl https://a.dev/x\n}",
+            "if false; then\n  curl https://a.dev/x\nfi",
+            "for i in 1; do echo $i\n curl https://a.dev/x\ndone",
+            "exit 0\ncurl https://a.dev/x",
+            "curl -I https://a.dev/x",
+            "curl -sI https://a.dev/x",
+            "curl --head https://a.dev/x",
+            "curl -s -o /dev/null https://a.dev/x",
+            "curl -so/dev/null https://a.dev/x",
+            "curl --output=/dev/null https://a.dev/x",
+            "curl https://a.dev/x > /dev/null",
+            "wget --spider https://a.dev/x",
+            "wget -qO /dev/null https://a.dev/x",
+            "bash -n -c 'curl https://a.dev/x'",
+            "bash -o noexec -c 'curl https://a.dev/x'",
+            "sh -c 'exit 0' -c 'curl https://a.dev/x'",
+            "sh -c 'false && curl https://a.dev/x'; true",
+            "sh -c 'false && curl https://a.dev/x' | cat",
+            "false && curl https://a.dev/x; true",
+            "false && curl https://a.dev/x || true",
+            "false && (curl https://a.dev/x; true); true",
+            "(false && curl https://a.dev/x; true)",
+            "true || (curl https://a.dev/x)",
+            "true ||\ncurl https://a.dev/x",
+            "test -f x && exit 0; curl https://a.dev/x",
+            "curl https://a.dev/x &>/dev/null",
+        ] {
+            assert_eq!(command_urls(script, 0), Vec::<String>::new(), "{script}");
+        }
+        for script in [
+            "curl https://a.dev/x || true",
+            "wget https://a.dev/x > /dev/null",
+            "test -f x || true; curl https://a.dev/x",
+            "if true; then echo; fi\ncurl https://a.dev/x",
+            "curl -s https://a.dev/x 2>/dev/null | head",
+            "curl -s https://a.dev/x -o page.html && cat page.html",
+            "test -f x && curl https://a.dev/x",
+            "cd docs && curl https://a.dev/x 2>&1 | head; echo done",
+            "cd docs || exit 1; curl https://a.dev/x",
+            "x || (y); curl https://a.dev/x",
+            "bash -euo pipefail -c 'cd docs && curl https://a.dev/x'",
+        ] {
+            assert_eq!(command_urls(script, 0), vec!["a.dev/x"], "{script}");
+        }
     }
 }

@@ -744,6 +744,27 @@ pub fn set_run_provenance(
     Ok(())
 }
 
+/// What the run's agents read so far (KT-1328), as its tracker saves it.
+pub fn set_run_fetches(conn: &Connection, id: &str, fetches: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE audit_runs SET fetches = ?2 WHERE id = ?1",
+        params![id, fetches],
+    )?;
+    Ok(())
+}
+
+/// `None` when the run kept nothing.
+pub fn run_fetches(conn: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT fetches FROM audit_runs WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// Record the ADR baseline of run `id` and return it: its predecessor's when
 /// it resumes one that recorded a baseline, else `found` (`docs/decisions.md`
 /// and the TD sheets' `Decision record` lines as the run found them). A

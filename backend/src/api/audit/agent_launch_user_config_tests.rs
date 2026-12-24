@@ -431,6 +431,7 @@ async fn cross_audit_step_arguments(bind_project_id: &str) -> Vec<String> {
         project_id: bind_project_id.to_string(),
         step_target: "docs/AGENTS.md".into(),
         opener: None,
+        fetches: Default::default(),
     };
     runner
         .run(&AgentType::ClaudeCode, "prompt".into())

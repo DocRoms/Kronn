@@ -26,7 +26,7 @@ const MAX_WORKFLOW_FILES: usize = 50;
 const MAX_PIN_FILE_BYTES: u64 = 512 * 1024;
 
 /// One outdated package as the dependency watch recorded it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WatchedPackage {
     pub manager: String,
     pub manifest: String,
@@ -53,7 +53,7 @@ impl WatchedPackage {
 }
 
 /// A manifest the watch could not check: its packages have no dated source.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UncheckedManifest {
     pub manager: String,
     pub manifest: String,
@@ -63,7 +63,7 @@ pub struct UncheckedManifest {
 }
 
 /// The dependency watch as injected into one audit run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DependencySnapshot {
     /// UTC check date, `YYYY-MM-DD`: the date every `deps:` citation carries.
     pub checked_on: String,
