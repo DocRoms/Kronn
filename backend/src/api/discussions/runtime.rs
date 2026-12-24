@@ -1033,6 +1033,11 @@ pub async fn stream_claimed_dispatch_job(
     }
     // KT-1518 — an agent on cooldown is skipped: the turn starts on its fallback.
     let job = super::agent_fallback_start::start_on_fallback(&state, job).await;
+    // KT-2056 — and with no fallback to take over, no doomed call is made.
+    if super::agent_cooldown_hold::hold_refused_turn(&state, &job).await {
+        handoff_guard.disarm();
+        return None;
+    }
 
     let power_lease = crate::core::power_guard::acquire();
     let target_tier = {
@@ -1563,6 +1568,9 @@ async fn finish_dispatch_turn(
         && super::agent_fallback::intercept_failed_turn(state, &job, &response).await
     {
         return;
+    }
+    if execution_succeeded {
+        super::agent_cooldown_hold::forget_refusal_after_success(state, &job).await;
     }
     if !execution_succeeded && super::is_hard_quota_exhausted(&response) {
         let detail = provider_quota_message(&response);
@@ -2179,6 +2187,37 @@ async fn fail_dispatch_job_with_outcome_kind(
     Some(true)
 }
 
+/// KT-2056 — ends a turn that was never started because its provider is not due
+/// yet. `false` when it could not be written: the turn then runs as before.
+pub(super) async fn settle_held_dispatch(
+    state: &AppState,
+    job: &crate::db::agent_dispatch::AgentDispatchJob,
+    error: &str,
+    failure_kind: &'static str,
+) -> bool {
+    let (id, discussion_id) = (job.id.clone(), job.discussion_id.clone());
+    let error = error.to_string();
+    state
+        .db
+        .with_conn(move |conn| {
+            persist_dispatch_settlement(
+                conn,
+                &id,
+                &discussion_id,
+                None,
+                crate::db::workflows::BatchChildOutcome::Failed,
+                Some(&error),
+                Some(failure_kind),
+            )
+        })
+        .await
+        .map(|settlement| settlement.changed)
+        .unwrap_or_else(|error| {
+            tracing::warn!(dispatch_job_id = %job.id, "a held turn could not be settled: {error}");
+            false
+        })
+}
+
 /// KT-2012 — the agent, model and mode a refusal card credits to the turn: the
 /// turn's own resolution, as the fallback room line names it
 /// ([`super::agent_fallback::failing_turn_model`]). A fallback pin credits the
@@ -2186,7 +2225,7 @@ async fn fail_dispatch_job_with_outcome_kind(
 /// drops the discussion's exact model and gives the card its mode; the exact
 /// model goes to a turn of the discussion's own agent and connection only,
 /// never to a mention or a second participant.
-fn refused_turn(
+pub(super) fn refused_turn(
     discussion: &crate::models::Discussion,
     job: &crate::db::agent_dispatch::AgentDispatchJob,
     targets: &[crate::models::MessageTarget],

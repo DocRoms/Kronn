@@ -311,6 +311,10 @@ Release notes for 0.9.3 and earlier are available in the
   no longer leaves it in the saved answer, in discussions, workflow steps and
   debates. The summary made before a debate no longer breaks its lines between
   words (KT-1939).
+- When the provider of a discussion's agent refuses a turn (quota, rate limit,
+  login) and no fallback is set, Kronn no longer calls it again at every message.
+  One card says until when the agent is paused, with Retry and a change of agent
+  (KT-2056).
 
 ### Internal
 

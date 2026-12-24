@@ -1263,6 +1263,39 @@ pub fn active_cooldown_for(
         .max_by_key(|cooldown| cooldown.until))
 }
 
+/// Until when, why, and when it was noted.
+pub type CooldownRow = (DateTime<Utc>, Trigger, DateTime<Utc>);
+
+/// One cooldown row, running or not.
+pub fn cooldown_row(
+    conn: &Connection,
+    agent: &AgentType,
+    scope: &str,
+) -> anyhow::Result<Option<CooldownRow>> {
+    let row = conn
+        .query_row(
+            "SELECT until, reason, noted_at FROM agent_fallback_cooldowns
+             WHERE agent = ?1 AND model = ?2",
+            params![key(agent), scope],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let at = |text: &str| {
+        DateTime::parse_from_rfc3339(text)
+            .ok()
+            .map(|at| at.with_timezone(&Utc))
+    };
+    Ok(row.and_then(|(until, reason, noted)| {
+        Some((at(&until)?, Trigger::from_code(&reason)?, at(&noted)?))
+    }))
+}
+
 /// Whether any cooldown, agent-wide or scoped to a model, is still running.
 pub fn any_cooldown_running(conn: &Connection, now: DateTime<Utc>) -> anyhow::Result<bool> {
     let mut statement = conn.prepare("SELECT until FROM agent_fallback_cooldowns")?;
