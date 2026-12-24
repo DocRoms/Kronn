@@ -26,6 +26,9 @@ use std::path::{Path, PathBuf};
 /// a copy stays well under macOS's default limit of 256 open files.
 pub const MAX_DEPTH: usize = 64;
 
+/// The most names a bounded removal lists at once in one directory.
+pub const REMOVAL_BATCH: usize = 1024;
+
 #[cfg(unix)]
 pub use unix::{Dir, EntryStat, Identity};
 
@@ -82,6 +85,7 @@ fn other_file_system_kept(path: &Path) -> io::Error {
 #[cfg(unix)]
 mod unix {
     use super::*;
+    use std::collections::HashSet;
     use std::ffi::{CStr, CString};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -174,6 +178,11 @@ mod unix {
 
         pub fn is_symlink(&self) -> bool {
             self.kind == libc::S_IFLNK
+        }
+
+        /// A regular file: not a directory, a link, a FIFO, a socket or a device.
+        pub fn is_file(&self) -> bool {
+            self.kind == libc::S_IFREG
         }
     }
 
@@ -522,6 +531,120 @@ mod unix {
                 Some(path) => Err(other_file_system_kept(&path)),
                 None => Ok(()),
             }
+        }
+
+        /// [`Dir::remove_child`] within a bound (KT-2244: a tree a worker
+        /// writes may hold millions of names). Each level is listed in batches
+        /// of at most [`REMOVAL_BATCH`] names, and `charge` is called with the
+        /// count of every batch before any of it is removed: its error stops
+        /// the removal there, the rest left in place. Links are unlinked, never
+        /// followed; a folder on another file system is kept, as by
+        /// [`Dir::remove_child`].
+        pub fn remove_child_bounded(
+            &self,
+            name: impl AsRef<OsStr>,
+            charge: &mut dyn FnMut(usize) -> io::Result<()>,
+        ) -> io::Result<()> {
+            let name = name.as_ref();
+            let top = match self.open_child(name) {
+                Ok(Some(dir)) => dir,
+                Ok(None) => return Ok(()),
+                Err(error) if not_a_directory(&error) => {
+                    charge(1)?;
+                    return self.unlink(name, 0);
+                }
+                Err(error) => return Err(error),
+            };
+            let device = self.device()?;
+            if Dir::other_file_system(&top, name, device)? {
+                return Err(other_file_system_kept(Path::new(name)));
+            }
+            // Each level: its folder, its name, the batch left to remove, the
+            // names it keeps (mount points, folders above one).
+            struct Level {
+                dir: Dir,
+                name: OsString,
+                pending: Vec<OsString>,
+                kept: HashSet<OsString>,
+            }
+            let batch = |dir: &Dir,
+                         kept: &HashSet<OsString>,
+                         charge: &mut dyn FnMut(usize) -> io::Result<()>|
+             -> io::Result<Vec<OsString>> {
+                let listed = dir.names_up_to(REMOVAL_BATCH.saturating_add(kept.len()))?;
+                charge(listed.len().max(1))?;
+                Ok(listed
+                    .into_iter()
+                    .filter(|entry| !kept.contains(entry))
+                    .collect())
+            };
+            let pending = batch(&top, &HashSet::new(), charge)?;
+            listed_hook(name);
+            let mut stack = vec![Level {
+                dir: top,
+                name: name.to_os_string(),
+                pending,
+                kept: HashSet::new(),
+            }];
+            let mut first_kept: Option<PathBuf> = None;
+            while let Some(level) = stack.last_mut() {
+                if let Some(entry) = level.pending.pop() {
+                    match level.dir.open_child(&entry) {
+                        Ok(Some(sub)) if Dir::other_file_system(&sub, &entry, device)? => {
+                            if first_kept.is_none() {
+                                let mut path: PathBuf =
+                                    stack.iter().map(|level| &level.name).collect();
+                                path.push(&entry);
+                                first_kept = Some(path);
+                            }
+                            stack.last_mut().expect("a level").kept.insert(entry);
+                        }
+                        Ok(Some(sub)) => {
+                            if stack.len() >= MAX_DEPTH {
+                                return Err(too_deep());
+                            }
+                            let below = batch(&sub, &HashSet::new(), charge)?;
+                            listed_hook(&entry);
+                            stack.push(Level {
+                                dir: sub,
+                                name: entry,
+                                pending: below,
+                                kept: HashSet::new(),
+                            });
+                        }
+                        Ok(None) => {}
+                        Err(error) if not_a_directory(&error) => level.dir.unlink(&entry, 0)?,
+                        Err(error) => return Err(error),
+                    }
+                    continue;
+                }
+                // This batch is done: what is left of the level is listed again.
+                let next = batch(&level.dir, &level.kept, charge)?;
+                if !next.is_empty() {
+                    level.pending = next;
+                    continue;
+                }
+                let done = stack.pop().expect("a last level");
+                let keeps = !done.kept.is_empty();
+                drop(done.dir);
+                if keeps {
+                    if let Some(parent) = stack.last_mut() {
+                        parent.kept.insert(done.name);
+                    }
+                    continue;
+                }
+                let parent = stack.last().map_or(self, |level| &level.dir);
+                parent.unlink(&done.name, libc::AT_REMOVEDIR)?;
+            }
+            match first_kept {
+                Some(path) => Err(other_file_system_kept(&path)),
+                None => Ok(()),
+            }
+        }
+
+        /// The device and inode of this directory (`fstat` of the held fd).
+        pub fn dev_ino(&self) -> io::Result<(u64, u64)> {
+            identity(&self.fd)
         }
 
         /// `renameat` of `from/name` to `self/to`, on one file system only.
@@ -1004,7 +1127,38 @@ mod fallback {
         pub fn names(&self) -> io::Result<Vec<OsString>> {
             Err(refused())
         }
+        pub fn names_up_to(&self, _: usize) -> io::Result<Vec<OsString>> {
+            Err(refused())
+        }
         pub fn remove_child(&self, _: impl AsRef<OsStr>) -> io::Result<()> {
+            Err(refused())
+        }
+        pub fn remove_child_bounded(
+            &self,
+            _: impl AsRef<OsStr>,
+            _: &mut dyn FnMut(usize) -> io::Result<()>,
+        ) -> io::Result<()> {
+            Err(refused())
+        }
+        pub fn exists(&self, _: &OsStr) -> io::Result<bool> {
+            Err(refused())
+        }
+        pub fn unlink_file(&self, _: &OsStr) -> io::Result<()> {
+            Err(refused())
+        }
+        pub fn device(&self) -> io::Result<u64> {
+            Err(refused())
+        }
+        pub fn dev_ino(&self) -> io::Result<(u64, u64)> {
+            Err(refused())
+        }
+        pub fn open_regular_rw(&self, _: impl AsRef<OsStr>) -> io::Result<Option<std::fs::File>> {
+            Err(refused())
+        }
+        pub fn create_excl(&self, _: &OsStr, _: u32) -> io::Result<std::fs::File> {
+            Err(refused())
+        }
+        pub fn create_temp(&self, _: u32) -> io::Result<(std::fs::File, OsString)> {
             Err(refused())
         }
         pub fn rename_from(

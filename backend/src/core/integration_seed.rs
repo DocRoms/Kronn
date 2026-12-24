@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::background_priority::Priority;
+use crate::core::integration_seed_relocate::{relocate, Durability};
 use crate::core::task_worker_env::{ProbeCommand, ProbeRunner, SessionEndingProbeRunner};
 use crate::core::task_worker_sandbox::{Mechanism, SandboxPolicy, SandboxedProbeRunner};
 use crate::core::task_worker_warm_plan::PlannedBuild;
@@ -195,6 +196,13 @@ fn sweep(layout: &SeedLayout) {
             remove_entry(&entry.path());
         }
     }
+    // KT-2244 — what a relocation a crash stopped left in the kept target.
+    remove_entry(
+        &layout
+            .target
+            .join("debug")
+            .join(crate::core::integration_seed_relocate::STAGING_DIR),
+    );
 }
 
 /// Every seed of `repo` lives here.
@@ -236,7 +244,17 @@ struct SeedState {
     builds: Vec<PlannedBuild>,
     built_unix: u64,
     build_ms: u64,
+    /// KT-2244 — the version of the relocation the kept target went through:
+    /// at [`RELOCATION`], its outputs name the kept target and nothing else. A
+    /// seed kept before that is relocated once, in place ([`repair_all`], or
+    /// its next refresh at the same tip).
+    #[serde(default)]
+    relocation: u32,
 }
+
+/// KT-2244 — the outputs name the target they live in, whatever target they
+/// were built in (a build directory, the owner's target).
+const RELOCATION: u32 = 1;
 
 /// A build that failed at (commit, key): no lane retries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -490,14 +508,24 @@ pub fn refresh(
         ));
     }
     let key = seed_key(&inputs.builds, &inputs.compiler_env);
-    if layout.target.join("debug").is_dir()
-        && read_state(&layout).is_some_and(|state| state.commit == commit && state.key == key)
-    {
-        return SeedRefresh::Built {
-            commit,
-            build_ms: 0,
-            rebuilt: false,
-        };
+    let kept = read_state(&layout)
+        .filter(|state| state.commit == commit && state.key == key)
+        .filter(|_| layout.target.join("debug").is_dir());
+    if let Some(state) = kept {
+        match relocate_kept(&layout, state) {
+            Ok(()) => {
+                return SeedRefresh::Built {
+                    commit,
+                    build_ms: 0,
+                    rebuilt: false,
+                }
+            }
+            // Never kept naming a directory that is gone: it is built again.
+            Err(reason) => {
+                tracing::warn!(seed = %layout.root.display(), "seed rebuilt: {reason}");
+                wipe(&layout);
+            }
+        }
     }
     let _ = std::fs::remove_file(layout.state_path());
     if let Some(earlier) = read_json::<SeedFailure>(&layout.failed_path())
@@ -526,6 +554,16 @@ pub fn refresh(
         if let Err(error) = std::fs::rename(&layout.target, &work_target) {
             remove_aside(&layout, &work);
             return failed(format!("the seed target cannot be moved in: {error}"));
+        }
+        // Before any build ran there: what it reads names where it now is.
+        let moved_in = relocate(
+            &work_target.join("debug"),
+            &work_target,
+            Durability::Throwaway,
+        );
+        if let Err(error) = moved_in {
+            tracing::warn!(seed = %layout.root.display(), "seed built cold, its target not relocated: {error}");
+            remove_entry(&work_target);
         }
     } else if let Some((target, built_in)) = &inputs.bootstrap {
         // Before any build ran there: nothing but Kronn writes it yet.
@@ -600,7 +638,11 @@ pub fn refresh(
     };
     if let Err(reason) = ended {
         // A cancelled build's clean output stays warm for the next refresh, unused.
-        if reason == "cancelled" && linked.is_none() && publish(&layout, &built).is_ok() {
+        if reason == "cancelled"
+            && linked.is_none()
+            && relocate_built(&layout, &built).is_ok()
+            && publish(&layout, &built).is_ok()
+        {
             remove_entry(&frozen);
             return failed(reason);
         }
@@ -632,6 +674,13 @@ pub fn refresh(
         }
     }
     test_hook::reach("seed-checked");
+    // KT-2244 — the build directory is gone once the target is kept. An IO
+    // error says nothing of the commit: not recorded, the next refresh retries.
+    if let Err(reason) = relocate_built(&layout, &built) {
+        remove_entry(&frozen);
+        wipe(&layout);
+        return failed(reason);
+    }
     let published = publish(&layout, &built);
     remove_entry(&frozen);
     if let Err(error) = published {
@@ -649,6 +698,7 @@ pub fn refresh(
             .map(|elapsed| elapsed.as_secs())
             .unwrap_or(0),
         build_ms,
+        relocation: RELOCATION,
     };
     if let Err(error) = write_json(&layout, &layout.state_path(), &state) {
         return failed(format!("the seed state cannot be written: {error}"));
@@ -708,6 +758,92 @@ fn publish(layout: &SeedLayout, built: &Path) -> io::Result<()> {
         return Ok(());
     }
     std::fs::rename(built, &layout.target)
+}
+
+/// KT-2244 — make the checked copy `built` name the kept target, the path it is
+/// about to be renamed to, wherever it names the build directory it was built
+/// in or any other target. A copy a crash leaves is swept: never synced.
+fn relocate_built(layout: &SeedLayout, built: &Path) -> Result<(), String> {
+    relocate(&built.join("debug"), &layout.target, Durability::Throwaway)
+        .map(|_| ())
+        .map_err(|error| format!("the seed target's outputs cannot be relocated: {error}"))
+}
+
+/// KT-2244 — a kept target from before the fix names the build directory it was
+/// built in (gone, or linked back by hand: a link [`sweep`] removed) or the
+/// owner's target it was bootstrapped from. Rewritten once in place, under the
+/// exclusive lock, then the state says so. `Err` when it cannot be: the caller
+/// drops the seed.
+fn relocate_kept(layout: &SeedLayout, state: SeedState) -> Result<(), String> {
+    if state.relocation >= RELOCATION {
+        return Ok(());
+    }
+    match crate::core::task_worker_seed_portable::first_symlink(&layout.target) {
+        Ok(None) => {}
+        Ok(Some(link)) => {
+            return Err(format!(
+                "the kept target holds a symlink ({})",
+                link.display()
+            ))
+        }
+        Err(error) => return Err(format!("the kept target cannot be checked: {error}")),
+    }
+    let report = relocate(
+        &layout.target.join("debug"),
+        &layout.target,
+        Durability::Synced,
+    )
+    .map_err(|error| format!("the kept target's outputs cannot be relocated: {error}"))?;
+    if !report.is_empty() {
+        tracing::info!(
+            seed = %layout.root.display(),
+            files = report.files,
+            dropped = report.dropped,
+            "kept seed target relocated from {:?}",
+            report.from
+        );
+    }
+    let state = SeedState {
+        relocation: RELOCATION,
+        ..state
+    };
+    write_json(layout, &layout.state_path(), &state)
+        .map_err(|error| format!("the seed state cannot be written: {error}"))
+}
+
+/// KT-2244 — every live seed of `repo` that no refresh or lane holds: what
+/// earlier refreshes left in its root goes (a build directory, or a link made
+/// by hand at its path), and a kept target from before the fix is relocated
+/// once. A seed that cannot be relocated is dropped until its next refresh.
+/// Returns the seeds relocated now. A lane cloned before the fix may still
+/// name a link this removes: its next warm-up relocates it
+/// (`task_worker_lane_warm::relocate_present`). A lane in a review round runs
+/// no warm-up: every build of such a unit in it fails until that lane's next
+/// warm-up, or until its worker runs `cargo clean -p <package>` for the unit.
+pub fn repair_all(repo: &Path) -> Vec<PathBuf> {
+    let mut repaired = Vec::new();
+    for dir in seed_dirs(repo).into_iter().filter(|dir| !dir.gone) {
+        let layout = SeedLayout::at(dir.root);
+        let held = lock(&layout, true, BRIEF_LOCK_WAIT, &CancellationToken::new());
+        let Ok(Some(_held)) = held else {
+            continue;
+        };
+        sweep(&layout);
+        let Some(state) = read_state(&layout).filter(|state| state.relocation < RELOCATION) else {
+            continue;
+        };
+        if !layout.target.join("debug").is_dir() {
+            continue;
+        }
+        match relocate_kept(&layout, state) {
+            Ok(()) => repaired.push(layout.root),
+            Err(reason) => {
+                tracing::warn!(seed = %layout.root.display(), "seed dropped: {reason}");
+                discard(&layout);
+            }
+        }
+    }
+    repaired
 }
 
 /// The builds read the checkout and cannot write it: a build script that writes
@@ -1046,7 +1182,7 @@ fn bootstrap(target: &Path, source_target: &Path, built_in: &Path) {
         }
     };
     let cloned = crate::core::task_worker_lane_warm::clone_tree(&source, &destination);
-    let _ = FileExt::unlock(&lock);
+    lock.unlock();
     test_hook::reach("seed-bootstrap-cloned");
     if let Err(error) = cloned {
         tracing::info!(seed = %target.display(), "seed not bootstrapped: {error}");
@@ -1059,7 +1195,9 @@ fn bootstrap(target: &Path, source_target: &Path, built_in: &Path) {
             &destination,
             built_in,
             &[source],
-        ),
+        )
+        // KT-2244 — its outputs name the owner's target, which the owner rebuilds.
+        .and_then(|_| relocate(&destination, target, Durability::Throwaway)),
         Ok(Some(link)) => Err(io::Error::other(format!(
             "it holds a symlink ({})",
             link.display()

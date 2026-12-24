@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::project_toolchains::CargoMetadata;
 use crate::core::task_worker_env::ProbeOutcome;
+use fs2::FileExt;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -712,7 +713,7 @@ fn a_source_cannot_start_a_build_while_it_is_being_cloned() {
     let lock_path = source.join(DEBUG_DIR).join(CARGO_BUILD_LOCK);
 
     let home = HomeKey::of(&lane, &provisioned());
-    let (outcome, _) = seed_lane(&lane, &home, &[fx.target_root()], &|from, to| {
+    let (outcome, _, _) = seed_lane(&lane, &home, &[fx.target_root()], &|from, to| {
         let cargo = std::fs::File::open(&lock_path).unwrap();
         *observed.lock().unwrap() = Some(FileExt::try_lock_exclusive(&cargo).is_ok());
         copy_dir(from, to)
@@ -761,7 +762,7 @@ fn a_lane_never_clones_stale_seed_artifacts() {
     let seen = seen_by_the_clone.clone();
 
     let home = HomeKey::of(&lane, &provisioned());
-    let (outcome, _) = seed_lane(&lane, &home, &[fx.target_root()], &|from, to| {
+    let (outcome, _, _) = seed_lane(&lane, &home, &[fx.target_root()], &|from, to| {
         // What the clone is about to take, listed at the moment it takes it.
         let mut names: Vec<String> = std::fs::read_dir(from.join("deps"))
             .unwrap()
@@ -1083,6 +1084,16 @@ fn the_warm_start_record_roundtrips_as_json() {
         warm_plan: None,
         integration_seed: None,
         seed_portability: None,
+        relocation: Some(RelocationReport {
+            files: 2,
+            from: vec!["/seed/build-1-2-3/target".to_owned()],
+            dropped: 1,
+            dropped_sample: vec!["aws-lc-sys-1a2b".into()],
+            duration_ms: 4,
+            reason: None,
+            note: None,
+        }),
+        relocation_status: Some(WarmingRelocationStatus::Relocated),
     };
     let json = serde_json::to_value(&record).unwrap();
     assert_eq!(json["seed"]["outcome"], "cloned");
@@ -1137,6 +1148,8 @@ fn timed(first_build: FirstBuild, queued_ms: u64) -> WarmStartRecord {
         warm_plan: None,
         integration_seed: None,
         seed_portability: None,
+        relocation: None,
+        relocation_status: None,
     }
 }
 
@@ -1201,6 +1214,29 @@ fn a_step_that_did_not_run_is_absent_not_zero() {
         .iter()
         .any(|(step, _)| *step == Step::SeedClone));
     assert!(no_source.timed_steps().contains(&(Step::LaneProvision, 11)));
+}
+
+/// KT-2244 — the relocation runs within the seed time: its own step, told
+/// apart from the clone, right after it.
+#[test]
+fn a_warm_up_that_relocated_its_outputs_says_so_in_its_steps() {
+    use crate::models::WarmingStepKind as Step;
+    let mut record = timed(FirstBuild::Succeeded { duration_ms: 400 }, 20);
+    record.relocation = Some(RelocationReport {
+        files: 3,
+        duration_ms: 5,
+        ..RelocationReport::default()
+    });
+    assert_eq!(
+        record.timed_steps(),
+        vec![
+            (Step::LaneProvision, 11),
+            (Step::SeedClone, 30),
+            (Step::OutputRelocation, 5),
+            (Step::GateWait, 20),
+            (Step::FirstBuild, 400),
+        ]
+    );
 }
 
 #[test]
@@ -2436,6 +2472,19 @@ fn warm_from_integration(
     seed_cargo: &Arc<SeedCargo>,
     runner: &ScriptedBuild,
 ) -> WarmStartRecord {
+    let clone = RecordingClone::new();
+    warm_from_integration_cloning(fx, lane, seed_cargo, runner, &|source, destination| {
+        clone.call(source, destination)
+    })
+}
+
+fn warm_from_integration_cloning(
+    fx: &Fixture,
+    lane: &WorkerLane,
+    seed_cargo: &Arc<SeedCargo>,
+    runner: &ScriptedBuild,
+    clone: CloneTree<'_>,
+) -> WarmStartRecord {
     let seed_runner = SeedRunner {
         mechanism: Arc::new(|| Ok(crate::core::task_worker_sandbox::Mechanism::Seatbelt)),
         inner: seed_cargo.clone(),
@@ -2450,7 +2499,6 @@ fn warm_from_integration(
         }),
         ..host()
     };
-    let clone = RecordingClone::new();
     warm_lane(
         lane,
         &provisioned(),
@@ -2458,7 +2506,7 @@ fn warm_from_integration(
         &host,
         &BuildGate::new(),
         runner,
-        &|source, destination| clone.call(source, destination),
+        clone,
         |_| {},
     )
 }
@@ -2528,6 +2576,631 @@ fn a_lane_at_the_integration_tip_clones_the_seed_kronn_built_there() {
     );
     let used = record.integration_seed.unwrap();
     assert!(used.used && used.refresh.is_none(), "{used:?}");
+}
+
+/// KT-2244 — what a build script like utoipa-swagger-ui's leaves in `debug/`,
+/// built in `target`: an `embed.rs` naming a file of its `OUT_DIR`, and the
+/// library's dep-info naming that `embed.rs`.
+fn plant_embedding_unit(debug: &Path, target: &Path, unit: &str) -> PathBuf {
+    let embed = debug.join(format!("build/{unit}/out/embed.rs"));
+    std::fs::create_dir_all(embed.parent().unwrap()).unwrap();
+    std::fs::write(&embed, embed_naming(target, unit)).unwrap();
+    std::fs::create_dir_all(debug.join("deps")).unwrap();
+    std::fs::write(
+        debug.join(format!("deps/{unit}.d")),
+        format!(
+            "{0}/debug/deps/lib{unit}.rmeta: {0}/debug/build/{unit}/out/embed.rs\n",
+            target.display()
+        ),
+    )
+    .unwrap();
+    embed
+}
+
+fn embed_naming(target: &Path, unit: &str) -> String {
+    format!(
+        "pub const A: &[u8] = include_bytes!(\"{}/debug/build/{unit}/out/dist/a.js\");\n",
+        target.display()
+    )
+}
+
+/// KT-2244 — a seed kept before its outputs were relocated names the build
+/// directory it was built in, pruned since: the lane's warm-up finds it in its
+/// clone, makes it name the lane's own target, and its steps say so.
+#[test]
+fn a_lane_warm_up_relocates_cloned_outputs_naming_a_pruned_seed_build_directory() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let first = integration_lane(&fx, "kt-2244-a", "integ");
+    warm_from_integration(&fx, &first, &SeedCargo::new(), &ScriptedBuild::ok());
+    let layout = integration_seed::SeedLayout::of(&fx.repo, "integ");
+    let gone = layout
+        .root
+        .join("build-61998-1796482439529253000-34/target");
+    let seed_debug = layout.target.join("debug");
+    let seed_embed = plant_embedding_unit(&seed_debug, &layout.target, "ui-1111");
+    std::fs::write(&seed_embed, embed_naming(&gone, "ui-1111")).unwrap();
+    let lane = integration_lane(&fx, "kt-2244-b", "integ");
+
+    let record = warm_from_integration(&fx, &lane, &SeedCargo::new(), &ScriptedBuild::ok());
+
+    assert!(
+        matches!(
+            record.seed,
+            SeedOutcome::Cloned {
+                kind: SeedSourceKind::IntegrationSeed,
+                ..
+            }
+        ),
+        "{record:?}"
+    );
+    let relocated = record
+        .relocation
+        .clone()
+        .unwrap_or_else(|| panic!("the warm-up record says nothing of a relocation: {record:?}"));
+    // The dep-info named the seed's target, the `embed.rs` its build directory.
+    assert_eq!(relocated.files, 2, "{relocated:?}");
+    let mut from = vec![
+        gone.display().to_string(),
+        layout.target.display().to_string(),
+    ];
+    from.sort();
+    assert_eq!(relocated.from, from);
+    assert_eq!(relocated.dropped, 0);
+    let lane_embed = lane
+        .cargo_target_dir
+        .join("debug/build/ui-1111/out/embed.rs");
+    assert_eq!(
+        std::fs::read_to_string(lane_embed).unwrap(),
+        embed_naming(&lane.cargo_target_dir, "ui-1111")
+    );
+    // The seed itself is not the lane's to write.
+    assert_eq!(
+        std::fs::read_to_string(&seed_embed).unwrap(),
+        embed_naming(&gone, "ui-1111")
+    );
+    // Said in the warm-up's steps, beside the clone.
+    let steps = record.timed_steps();
+    assert!(
+        steps
+            .iter()
+            .any(|(step, _)| *step == WarmingStepKind::OutputRelocation),
+        "{steps:?}"
+    );
+}
+
+/// KT-2244 — a lane cloned before the fix keeps a `debug/` naming a seed build
+/// directory a refresh then removed (with the link made by hand at its path):
+/// its next warm-up finds it already there, relocates what names a unit it
+/// holds, makes the unit naming one it lacks build again, before the worker
+/// starts, and its steps say so.
+#[test]
+fn an_already_present_lane_target_naming_a_removed_seed_build_directory_is_repaired_at_warm_up() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let lane = integration_lane(&fx, "kt-2244-d", "integ");
+    warm_from_integration(&fx, &lane, &SeedCargo::new(), &ScriptedBuild::ok());
+    let layout = integration_seed::SeedLayout::of(&fx.repo, "integ");
+    let gone = layout.root.join("build-61998-1796365703046462000-6/target");
+    let debug = lane.cargo_target_dir.join("debug");
+    // As a clone of a seed kept before the fix left it.
+    let embed = plant_embedding_unit(&debug, &gone, "utoipa-swagger-ui-eef5");
+    // A unit naming a unit directory of the seed build that this lane lacks.
+    std::fs::create_dir_all(debug.join("build/aws-lc-sys-1a2b")).unwrap();
+    std::fs::write(
+        debug.join("build/aws-lc-sys-1a2b/output"),
+        format!(
+            "cargo:rustc-link-search=native={}/debug/build/aws-lc-sys-9f9f/out\n",
+            gone.display()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(debug.join(".fingerprint/aws-lc-sys-1a2b")).unwrap();
+    assert!(!gone.exists());
+
+    let record = warm_from_integration(&fx, &lane, &SeedCargo::new(), &ScriptedBuild::ok());
+
+    assert!(
+        matches!(record.seed, SeedOutcome::AlreadyPresent),
+        "{record:?}"
+    );
+    let relocated = record
+        .relocation
+        .clone()
+        .unwrap_or_else(|| panic!("the warm-up record says nothing of a relocation: {record:?}"));
+    // The `embed.rs` and its dep-info; the `output` naming what is gone drops
+    // its unit instead.
+    assert_eq!(relocated.files, 2, "{relocated:?}");
+    assert_eq!(relocated.from, std::slice::from_ref(&gone));
+    assert_eq!(relocated.dropped_sample, ["aws-lc-sys-1a2b"]);
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&lane.cargo_target_dir, "utoipa-swagger-ui-eef5")
+    );
+    assert!(
+        !debug.join(".fingerprint/aws-lc-sys-1a2b").exists(),
+        "the unit naming a unit directory it lacks builds again"
+    );
+    // The rest of the lane's target is its own still: the seed's units stay.
+    assert!(debug.join(".fingerprint/dep-1111aaaa").exists());
+    let steps = record.timed_steps();
+    assert!(
+        steps
+            .iter()
+            .any(|(step, _)| *step == WarmingStepKind::OutputRelocation),
+        "{steps:?}"
+    );
+    assert_eq!(
+        record.relocation_status,
+        Some(WarmingRelocationStatus::Relocated)
+    );
+
+    // Once: the next warm-up surveys it and finds nothing.
+    let again = warm_from_integration(&fx, &lane, &SeedCargo::new(), &ScriptedBuild::ok());
+    let surveyed = again.relocation.clone().unwrap();
+    assert!(surveyed.is_empty(), "{surveyed:?}");
+    assert_eq!(
+        again.relocation_status,
+        Some(WarmingRelocationStatus::NothingToDo)
+    );
+}
+
+/// A warmed integration lane whose `debug/` then names `gone`, a seed build
+/// directory, as a clone of a seed kept before the fix does.
+fn lane_naming_a_seed_build_directory(fx: &Fixture, name: &str) -> (WorkerLane, PathBuf, PathBuf) {
+    integration_repo(fx);
+    let lane = integration_lane(fx, name, "integ");
+    warm_from_integration(fx, &lane, &SeedCargo::new(), &ScriptedBuild::ok());
+    let layout = integration_seed::SeedLayout::of(&fx.repo, "integ");
+    let gone = layout
+        .root
+        .join("build-61998-1796482439529253000-34/target");
+    let embed = plant_embedding_unit(
+        &lane.cargo_target_dir.join("debug"),
+        &gone,
+        "utoipa-swagger-ui-eef5",
+    );
+    (lane, gone, embed)
+}
+
+fn note_of(repair: &PresentRepair) -> String {
+    repair.report().note.clone().unwrap_or_default()
+}
+
+/// KT-2244 — a build that holds the lane target's Cargo lock is not waited
+/// for nor raced: the lane is not checked, and the report says why.
+#[test]
+fn a_lane_warm_up_whose_cargo_lock_is_held_does_not_check_the_lane() {
+    let fx = fixture();
+    let (lane, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-l");
+    for name in [CARGO_BUILD_LOCK, ".cargo-build-lock"] {
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lane.cargo_target_dir.join("debug").join(name))
+            .unwrap();
+        FileExt::lock_exclusive(&lock).unwrap();
+
+        let repair = relocate_present(&lane, &CancellationToken::new());
+
+        FileExt::unlock(&lock).unwrap();
+        assert!(
+            matches!(&repair, PresentRepair::NotChecked(report)
+                if report.reason == Some(WarmingRelocationReason::BuildRunning)),
+            "{name}: {repair:?}"
+        );
+        assert_eq!(repair.status(), WarmingRelocationStatus::NotChecked);
+        assert!(note_of(&repair).contains("a build holds"), "{repair:?}");
+        assert_eq!(
+            std::fs::read_to_string(&embed).unwrap(),
+            embed_naming(&gone, "utoipa-swagger-ui-eef5")
+        );
+    }
+}
+
+/// KT-2244 — outputs that cannot be read are no proof of anything: the warm
+/// lane is kept, never removed, and the report says so.
+#[cfg(unix)] // permissions through std::os::unix
+#[test]
+fn a_lane_warm_up_whose_outputs_cannot_be_read_keeps_the_lane() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let (lane, _gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-e");
+    let deps = lane.cargo_target_dir.join("debug/deps");
+    std::fs::set_permissions(&deps, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let repair = relocate_present(&lane, &CancellationToken::new());
+
+    std::fs::set_permissions(&deps, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        matches!(&repair, PresentRepair::NotChecked(report)
+            if report.reason == Some(WarmingRelocationReason::Unreadable)),
+        "{repair:?}"
+    );
+    assert!(note_of(&repair).contains("cannot be read"), "{repair:?}");
+    assert!(embed.exists(), "the lane's debug/ is kept");
+}
+
+/// KT-2244 (round 5, B-2) — a lane outside the managed layout keeps its target
+/// in its worktree, which the worker may have swapped for a link to another
+/// lane: it is never checked, so nothing is locked, rewritten or removed there.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_lane_warm_up_outside_the_managed_layout_never_touches_what_its_target_leads_to() {
+    let fx = fixture();
+    let (other, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-o");
+    let worktree = fx.repo.join("loose/task-kt-2244-u");
+    std::fs::create_dir_all(worktree.join(".kronn")).unwrap();
+    std::os::unix::fs::symlink(&other.cargo_target_dir, worktree.join(".kronn/target")).unwrap();
+    let unmanaged = WorkerLane::for_worktree(&worktree).unwrap();
+    assert_eq!(unmanaged.main_checkout, None);
+
+    let repair = relocate_present(&unmanaged, &CancellationToken::new());
+
+    assert!(
+        matches!(&repair, PresentRepair::NotChecked(report)
+            if report.reason == Some(WarmingRelocationReason::OutsideLayout)),
+        "{repair:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
+    );
+    assert!(usable_marker(&other, false).is_some());
+}
+
+/// KT-2244 (round 5, B-1) — a lane whose `debug/` is a link: Kronn opens it
+/// relative to the lane target without following it, so it locks, reads and
+/// writes nothing in the directory it leads to.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_lane_warm_up_never_locks_nor_writes_through_a_linked_debug() {
+    let fx = fixture();
+    let (lane, gone, _embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-y");
+    let outside = tempfile::tempdir().unwrap();
+    let elsewhere = outside.path().join("debug");
+    std::fs::rename(lane.cargo_target_dir.join("debug"), &elsewhere).unwrap();
+    std::fs::remove_file(elsewhere.join(CARGO_BUILD_LOCK)).ok();
+    std::os::unix::fs::symlink(&elsewhere, lane.cargo_target_dir.join("debug")).unwrap();
+
+    let repair = relocate_present(&lane, &CancellationToken::new());
+
+    assert!(
+        matches!(&repair, PresentRepair::NotChecked(report)
+            if report.reason == Some(WarmingRelocationReason::OutsideLayout)),
+        "{repair:?}"
+    );
+    for name in seed_prune::CARGO_LOCKS {
+        assert!(
+            !elsewhere.join(name).exists(),
+            "{name} made through the link"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(elsewhere.join("build/utoipa-swagger-ui-eef5/out/embed.rs"))
+            .unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
+    );
+}
+
+/// KT-2244 (round 5, C-5) — the lane's `debug/` is relocated in place, under
+/// every one of its own Cargo locks: the very files a waiting Cargo locked,
+/// no swapped-in copy. Its inode is the same before and after, and nothing is
+/// staged beside the lane.
+#[cfg(unix)] // compares inodes through std::os::unix
+#[test]
+fn a_lane_warm_up_relocates_in_place_under_every_cargo_lock() {
+    use std::os::unix::fs::MetadataExt;
+    let fx = fixture();
+    let (lane, _gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-k");
+    let debug = lane.cargo_target_dir.join("debug");
+    std::fs::write(debug.join(".cargo-artifact-lock"), "").unwrap();
+    let inode = std::fs::metadata(&debug).unwrap().ino();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let probe = Arc::clone(&seen);
+    let probe_debug = debug.clone();
+    integration_seed::test_hook::set("lane-relocation-locked", move || {
+        for name in seed_prune::CARGO_LOCKS {
+            let lock = std::fs::File::open(probe_debug.join(name)).unwrap();
+            probe
+                .lock()
+                .unwrap()
+                .push((name, FileExt::try_lock_exclusive(&lock).is_err()));
+        }
+    });
+
+    let repair = relocate_present(&lane, &CancellationToken::new());
+    integration_seed::test_hook::clear();
+
+    assert!(matches!(repair, PresentRepair::Repaired(_)), "{repair:?}");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        seed_prune::CARGO_LOCKS.map(|name| (name, true)),
+        "a build could take the lane while the repair ran"
+    );
+    assert_eq!(std::fs::metadata(&debug).unwrap().ino(), inode);
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&lane.cargo_target_dir, "utoipa-swagger-ui-eef5")
+    );
+    assert!(!debug.join(relocation::STAGING_DIR).exists());
+    for name in seed_prune::CARGO_LOCKS {
+        let lock = std::fs::File::open(debug.join(name)).unwrap();
+        assert!(
+            FileExt::try_lock_exclusive(&lock).is_ok(),
+            "{name} is still held"
+        );
+    }
+    let staged = std::fs::read_dir(fx.repo.join("target/.kronn-seeding"))
+        .map(|entries| entries.flatten().count())
+        .unwrap_or(0);
+    assert_eq!(staged, 0);
+}
+
+/// KT-2244 — a lane whose relocation fails loses its `debug/` (removed
+/// through the lane target's fd), and the same warm-up seeds it again from
+/// the integration seed rather than leaving it cold; the record keeps why,
+/// without claiming a seeding the card shows on its own.
+#[cfg(unix)] // permissions through std::os::unix
+#[test]
+fn a_lane_warm_up_whose_relocation_fails_removes_the_debug_and_seeds_it_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let (lane, _gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-f");
+    let lane_debug = lane.cargo_target_dir.join("debug");
+    // Surveyed fine; then its dep-info cannot be read any more: the
+    // relocation fails on a file of no unit.
+    let dep_info = lane_debug.join("deps/utoipa-swagger-ui-eef5.d");
+    integration_seed::test_hook::set("lane-relocation-locked", move || {
+        std::fs::set_permissions(&dep_info, std::fs::Permissions::from_mode(0o000)).unwrap();
+    });
+
+    let record = warm_from_integration(&fx, &lane, &SeedCargo::new(), &ScriptedBuild::ok());
+    integration_seed::test_hook::clear();
+
+    assert!(
+        matches!(
+            record.seed,
+            SeedOutcome::Cloned {
+                kind: SeedSourceKind::IntegrationSeed,
+                ..
+            }
+        ),
+        "{record:?}"
+    );
+    let relocation = record.relocation.clone().unwrap();
+    let note = relocation.note.as_deref().unwrap_or("");
+    assert!(
+        note.contains("cannot be relocated") && note.contains("removed"),
+        "{note}"
+    );
+    assert!(!note.contains("seeded again"), "{note}");
+    assert_eq!(
+        relocation.reason,
+        Some(WarmingRelocationReason::RelocationFailed)
+    );
+    // The planted unit was the lane's, not the seed's: gone with its debug/.
+    assert!(!embed.exists());
+    assert!(lane_debug.join(".fingerprint/dep-1111aaaa").exists());
+}
+
+/// KT-2244 — a `debug/` that fails to relocate and cannot be moved aside
+/// either loses its warm marker: the lane's first build runs again, and the
+/// check says the outputs were kept, not removed. An immutable `debug/`
+/// (`chflags uchg`, macOS) can be neither written in nor renamed.
+#[cfg(target_os = "macos")] // locks the folder with chflags uchg, which only macOS has
+#[test]
+fn a_lane_warm_up_that_cannot_remove_a_failed_debug_drops_its_warm_marker() {
+    let fx = fixture();
+    let (lane, _gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-i");
+    assert!(usable_marker(&lane, false).is_some());
+    let debug = lane.cargo_target_dir.join("debug");
+    let chflags = |flag: &str, path: &Path| {
+        std::process::Command::new("chflags")
+            .arg(flag)
+            .arg(path)
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let sealed = debug.clone();
+    integration_seed::test_hook::set("lane-relocation-locked", move || {
+        assert!(std::process::Command::new("chflags")
+            .arg("uchg")
+            .arg(&sealed)
+            .status()
+            .is_ok_and(|status| status.success()));
+    });
+
+    let repair = relocate_present(&lane, &CancellationToken::new());
+    integration_seed::test_hook::clear();
+    assert!(chflags("nouchg", &debug));
+
+    assert_eq!(
+        repair.status(),
+        WarmingRelocationStatus::Invalidated,
+        "{repair:?}"
+    );
+    assert!(note_of(&repair).contains("warm marker"), "{repair:?}");
+    assert!(lane.cargo_target_dir.join("debug").exists());
+    assert!(usable_marker(&lane, false).is_none());
+    let _ = embed;
+}
+
+/// KT-2244 — a warm-up cancelled after the survey, before the relocation,
+/// leaves the lane alone, and says it checked it.
+#[test]
+fn a_cancelled_lane_warm_up_leaves_a_lane_to_relocate_as_it_is() {
+    let fx = fixture();
+    let (lane, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-c");
+    let cancel = CancellationToken::new();
+    let cancelling = cancel.clone();
+    integration_seed::test_hook::set("lane-relocation-locked", move || cancelling.cancel());
+
+    let repair = relocate_present(&lane, &cancel);
+    integration_seed::test_hook::clear();
+
+    assert!(matches!(repair, PresentRepair::LeftAsIs(_)), "{repair:?}");
+    assert_eq!(repair.status(), WarmingRelocationStatus::LeftAsIs);
+    assert_eq!(
+        repair.report().reason,
+        Some(WarmingRelocationReason::Cancelled)
+    );
+    assert_eq!(repair.report().files, 2, "the survey's count: {repair:?}");
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
+    );
+}
+
+/// KT-2244 (round 4, SF-2) — a warm-up given up on never touches the lane:
+/// not even checked when given up on before, left as it is when given up on
+/// after its survey (KT-2226: the worker may be building in it).
+#[test]
+fn a_lane_warm_up_given_up_on_never_touches_the_lane() {
+    let fx = fixture();
+    let (lane, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-g");
+    let exec = format!("kt-2244-given-up-{}", std::process::id());
+    let beacon = warm_beacon::open(&exec, WarmingStepKind::SeedClone, Duration::from_secs(60));
+    let lease = warm_beacon::Lease::new(&exec, beacon.generation());
+    let _bound = warm_beacon::bind_thread(&lease);
+    let revoking = lease.clone();
+    integration_seed::test_hook::set("lane-relocation-locked", move || {
+        warm_beacon::revoke(&revoking);
+    });
+    // Given up on once surveyed: the hook revokes before the relocation.
+    let surveyed = relocate_present(&lane, &CancellationToken::new());
+    integration_seed::test_hook::clear();
+
+    assert!(
+        matches!(&surveyed, PresentRepair::LeftAsIs(report)
+            if report.reason == Some(WarmingRelocationReason::GivenUp)),
+        "{surveyed:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
+    );
+    // Given up already when it starts: nothing is even locked or surveyed.
+    let again = relocate_present(&lane, &CancellationToken::new());
+    assert!(
+        matches!(&again, PresentRepair::NotChecked(report)
+            if report.reason == Some(WarmingRelocationReason::GivenUp)),
+        "{again:?}"
+    );
+    assert!(embed.exists());
+    // Nor is a seed staged for it.
+    assert_eq!(private_staging(&lane), None);
+}
+
+/// KT-2244 (round 5, C-6) — a staging is swept only when the process that
+/// named it is dead: one of this process (a warm-up given up on that still
+/// runs beside the next) or of a live one stays.
+#[cfg(unix)] // a dead process is told by the POSIX signal 0 (libc::kill)
+#[test]
+fn a_lane_warm_up_sweeps_only_the_stagings_of_dead_processes() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let lane = integration_lane(&fx, "kt-2244-w", "integ");
+    let seeding = fx.repo.join("target/.kronn-seeding");
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    let own = seeding.join(format!("{}~{}-9", lane.name, std::process::id()));
+    let gone = seeding.join(format!("{}~{dead}-1", lane.name));
+    let parent = seeding.join(format!("{}~1-1", lane.name));
+    let foreign = seeding.join(format!("other~{dead}-1"));
+    for dir in [&own, &gone, &parent, &foreign] {
+        std::fs::create_dir_all(dir.join("debug")).unwrap();
+    }
+
+    let fresh = private_staging(&lane).unwrap();
+
+    assert!(own.exists(), "this process's staging may be in use");
+    assert!(parent.exists(), "a live process's staging may be in use");
+    assert!(!gone.exists(), "a dead process's staging is swept");
+    assert!(
+        foreign.exists(),
+        "another lane's staging is not this lane's"
+    );
+    assert!(!fresh.exists());
+}
+
+/// KT-2244 — what a check came to, for the card: the status of each outcome,
+/// and a lane removed and not seeded again says so rather than counting the
+/// files its survey found as relocated.
+#[test]
+fn a_lane_warm_up_check_s_status_says_what_it_came_to() {
+    let found = RelocationReport {
+        files: 449,
+        ..Default::default()
+    };
+    assert_eq!(
+        PresentRepair::Repaired(found.clone()).status(),
+        WarmingRelocationStatus::Relocated
+    );
+    assert_eq!(
+        PresentRepair::Repaired(RelocationReport::default()).status(),
+        WarmingRelocationStatus::NothingToDo
+    );
+    assert_eq!(
+        PresentRepair::NotChecked(RelocationReport::default()).status(),
+        WarmingRelocationStatus::NotChecked
+    );
+    assert_eq!(
+        PresentRepair::LeftAsIs(found.clone()).status(),
+        WarmingRelocationStatus::LeftAsIs
+    );
+    assert_eq!(
+        PresentRepair::Removed {
+            report: found.clone(),
+            removed: false
+        }
+        .status(),
+        WarmingRelocationStatus::Invalidated
+    );
+    let removed = PresentRepair::Removed {
+        report: RelocationReport {
+            reason: Some(WarmingRelocationReason::RelocationFailed),
+            note: Some("removed".into()),
+            ..found.clone()
+        },
+        removed: true,
+    };
+    assert_eq!(removed.status(), WarmingRelocationStatus::Removed);
+    let repaired = Some(removed);
+    // Nothing seeded it again: removed, with the survey's count and why.
+    let (report, status) = after_removal(None, &repaired).unwrap();
+    assert_eq!(status, WarmingRelocationStatus::Removed);
+    assert_eq!(report.note.as_deref(), Some("removed"));
+    // Seeded again: what relocating the new clone did, still saying why.
+    let clone = RelocationReport {
+        files: 3,
+        ..Default::default()
+    };
+    let (report, status) = after_removal(Some(clone), &repaired).unwrap();
+    assert_eq!(status, WarmingRelocationStatus::Relocated);
+    assert_eq!(report.files, 3);
+    assert_eq!(report.note.as_deref(), Some("removed"));
+    assert_eq!(
+        report.reason,
+        Some(WarmingRelocationReason::RelocationFailed)
+    );
+}
+
+/// KT-2244 (round 5, E-9) — a `cp --reflink` that fails on a full disk says
+/// so, and the relocation reads it as such: never as "no reflink".
+#[cfg(unix)] // reads the errno of a POSIX cp failure (ENOSPC, EDQUOT)
+#[test]
+fn a_lane_warm_up_reads_a_full_disk_in_cp_s_failure() {
+    let full = cp_failure("cp: error writing 'x/y': No space left on device\n");
+    assert!(relocation::out_of_space(&full), "{full:?}");
+    let quota = cp_failure("cp: cannot create 'x': Disk quota exceeded");
+    assert!(relocation::out_of_space(&quota), "{quota:?}");
+    let no_reflink = cp_failure("cp: failed to clone 'x': Operation not supported");
+    assert!(!relocation::out_of_space(&no_reflink));
+    assert_eq!(no_reflink.kind(), io::ErrorKind::Unsupported);
 }
 
 #[test]
@@ -3153,7 +3826,7 @@ fn a_main_checkout_target_holding_a_symlink_is_not_cloned_into_the_lane() {
     let lane = fx.lane("kt-r4-link", LOCK_A);
     let home = HomeKey::of(&lane, &provisioned());
 
-    let (outcome, _) = seed_lane(&lane, &home, &[fx.target_root()], &clone_tree);
+    let (outcome, _, _) = seed_lane(&lane, &home, &[fx.target_root()], &clone_tree);
 
     assert!(
         matches!(&outcome, SeedOutcome::NoSource { reason } if reason.contains("symlink")),
@@ -3192,4 +3865,294 @@ fn the_warm_marker_is_never_written_through_a_link_the_worker_planted() {
             "{planted}: the marker is a file of the lane"
         );
     }
+}
+
+// KT-2244 round 6.
+
+/// How many survey passes a check runs, counted at the `lane-survey-pass` hook.
+fn counting_survey_passes() -> std::rc::Rc<std::cell::Cell<usize>> {
+    let passes = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = std::rc::Rc::clone(&passes);
+    integration_seed::test_hook::set("lane-survey-pass", move || counted.set(counted.get() + 1));
+    passes
+}
+
+fn with_check_limits<T>(limits: relocation::Limits, run: impl FnOnce() -> T) -> T {
+    CHECK_LIMITS.with(|cell| cell.set(Some(limits)));
+    let result = run();
+    CHECK_LIMITS.with(|cell| cell.set(None));
+    result
+}
+
+/// KT-2244 (round 6, S4) — a warm-up cancelled before its check runs no
+/// survey: nothing is read under the Cargo locks for a warm-up that ends.
+#[test]
+fn a_check_cancelled_before_its_survey_surveys_nothing() {
+    let fx = fixture();
+    let (lane, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-s");
+    let passes = counting_survey_passes();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+
+    let repair = relocate_present(&lane, &cancel);
+    integration_seed::test_hook::clear();
+
+    assert_eq!(passes.get(), 0, "{repair:?}");
+    assert_eq!(
+        repair.report().reason,
+        Some(WarmingRelocationReason::Cancelled)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
+    );
+}
+
+/// KT-2244 (round 6, S4) — a survey that fails for good (its permissions) is
+/// not run again: only an error that may pass is retried.
+#[cfg(unix)] // permissions through std::os::unix
+#[test]
+fn a_survey_that_fails_with_eacces_runs_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let (lane, _gone, _embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-x");
+    let deps = lane.cargo_target_dir.join("debug/deps");
+    std::fs::set_permissions(&deps, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let passes = counting_survey_passes();
+
+    let repair = relocate_present(&lane, &CancellationToken::new());
+
+    integration_seed::test_hook::clear();
+    std::fs::set_permissions(&deps, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(passes.get(), 1, "{repair:?}");
+    assert_eq!(
+        repair.report().reason,
+        Some(WarmingRelocationReason::Unreadable)
+    );
+}
+
+/// KT-2244 (round 6, S4) — one deadline bounds the whole check: a survey that
+/// used it up leaves the relocation none.
+#[test]
+fn the_relocation_shares_the_survey_deadline() {
+    let fx = fixture();
+    let (lane, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-d");
+    integration_seed::test_hook::set("lane-relocation-locked", || {
+        std::thread::sleep(Duration::from_millis(1500))
+    });
+    let limits = relocation::Limits {
+        time: Duration::from_millis(1000),
+        ..relocation::Limits::default()
+    };
+
+    let repair = with_check_limits(limits, || {
+        relocate_present(&lane, &CancellationToken::new())
+    });
+    integration_seed::test_hook::clear();
+
+    assert!(
+        matches!(&repair, PresentRepair::LeftAsIs(report)
+            if report.reason == Some(WarmingRelocationReason::OverBudget)),
+        "{repair:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
+    );
+}
+
+/// KT-2244 (round 6, S7) — a relocation a bound stopped half-way reports what
+/// it did, and never that the lane is as it was.
+#[test]
+fn a_relocation_stopped_by_a_bound_does_not_claim_the_lane_is_untouched() {
+    let fx = fixture();
+    let (lane, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-p");
+    let dep_info = lane
+        .cargo_target_dir
+        .join("debug/deps/utoipa-swagger-ui-eef5.d");
+    // What the dep-info, rewritten first, takes: the embed.rs that follows
+    // is past the bound.
+    let first = std::fs::read_to_string(&dep_info)
+        .unwrap()
+        .replace(
+            &gone.display().to_string(),
+            &lane.cargo_target_dir.display().to_string(),
+        )
+        .len() as u64;
+    let limits = relocation::Limits {
+        written_bytes: first,
+        ..relocation::Limits::default()
+    };
+
+    let repair = with_check_limits(limits, || {
+        relocate_present(&lane, &CancellationToken::new())
+    });
+
+    assert_eq!(repair.status(), WarmingRelocationStatus::LeftAsIs);
+    assert_eq!(repair.report().files, 1, "what is on disk: {repair:?}");
+    assert!(note_of(&repair).contains("as far as it got"), "{repair:?}");
+    assert!(!note_of(&repair).contains("as it is"), "{repair:?}");
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
+    );
+}
+
+/// KT-2244 (round 6, S3) — a removal that fails part-way never leaves the
+/// lane a half-deleted `debug/`: it is moved aside whole first, Cargo's lock
+/// files with it, then removed.
+#[cfg(unix)] // permissions through std::os::unix
+#[test]
+fn a_removal_that_fails_part_way_leaves_debug_whole_or_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let (lane, _gone, _embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-h");
+    let debug = lane.cargo_target_dir.join("debug");
+    let sealed = debug.join("sealed");
+    std::fs::create_dir_all(sealed.join("inner")).unwrap();
+    let (deps, locked) = (debug.join("deps"), sealed.clone());
+    integration_seed::test_hook::set("lane-relocation-locked", move || {
+        // The relocation fails; the removal cannot finish either.
+        std::fs::set_permissions(&deps, std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    });
+
+    let repair = relocate_present(&lane, &CancellationToken::new());
+    integration_seed::test_hook::clear();
+
+    let mut aside = Vec::new();
+    for entry in std::fs::read_dir(&lane.cargo_target_dir).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("debug") {
+            aside.push(entry.path());
+        }
+    }
+    for dir in &aside {
+        for sub in ["deps", "sealed"] {
+            let _ = std::fs::set_permissions(dir.join(sub), std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let whole = debug.join("deps").is_dir()
+        && debug.join("sealed").is_dir()
+        && [".cargo-lock", ".cargo-build-lock"]
+            .iter()
+            .all(|lock| debug.join(lock).is_file());
+    assert!(!debug.exists() || whole, "half-deleted: {repair:?}");
+    assert_eq!(
+        repair.status(),
+        WarmingRelocationStatus::Removed,
+        "{repair:?}"
+    );
+    assert!(!debug.exists(), "{repair:?}");
+}
+
+/// KT-2244 (round 6, NIT 1) — a lock file with another name (a hard link to
+/// a seed's or the owner's lock) is never locked: the lane is not checked.
+#[cfg(unix)] // makes hard links and reads unix inode metadata
+#[test]
+fn a_hard_linked_lock_file_is_refused() {
+    let fx = fixture();
+    let (lane, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-n");
+    let outside = tempfile::tempdir().unwrap();
+    let owners = outside.path().join(".cargo-lock");
+    std::fs::write(&owners, "").unwrap();
+    let lock = lane.cargo_target_dir.join("debug/.cargo-lock");
+    let _ = std::fs::remove_file(&lock);
+    std::fs::hard_link(&owners, &lock).unwrap();
+
+    let repair = relocate_present(&lane, &CancellationToken::new());
+
+    assert!(
+        matches!(&repair, PresentRepair::NotChecked(report)
+            if report.reason == Some(WarmingRelocationReason::Unreadable)),
+        "{repair:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
+    );
+}
+
+/// KT-2244 (round 6, NIT 2) — `cp` says a full disk in the reader's language:
+/// it runs in the C locale, so it is read as one in every locale.
+#[cfg(unix)] // runs a POSIX shell script fixture
+#[test]
+fn a_full_disk_is_read_from_cp_in_any_locale() {
+    let dir = tempfile::tempdir().unwrap();
+    let cp = dir.path().join("cp");
+    crate::core::test_mode::write_executable(
+        &cp,
+        "#!/bin/sh\nif [ \"$LC_ALL\" = C ]; then\n  echo \"cp: No space left on device\" >&2\n\
+         else\n  echo \"cp: Plus d'espace disponible sur le peripherique\" >&2\nfi\nexit 1\n",
+    );
+    let source = dir.path().join("src");
+    std::fs::create_dir_all(source.join("deps")).unwrap();
+
+    let error = cp_reflink_tree(cp.as_os_str(), &source, &dir.path().join("dst")).unwrap_err();
+
+    assert!(
+        crate::core::integration_seed_relocate::out_of_space(&error),
+        "{error}"
+    );
+}
+
+/// KT-2244 (round 6, NIT 7) — a staging named for pid 0 is no live process's:
+/// it is swept.
+#[test]
+fn a_staging_named_for_pid_0_is_swept() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let lane = integration_lane(&fx, "kt-2244-z", "integ");
+    let seeding = fx.repo.join("target/.kronn-seeding");
+    let zero = seeding.join(format!("{}~0-1", lane.name));
+    std::fs::create_dir_all(zero.join("deps")).unwrap();
+
+    assert!(private_staging(&lane).is_some());
+
+    assert!(!zero.exists());
+}
+
+/// KT-2244 (round 6, NIT 13) — a lane target that is a regular file is no
+/// lane target of the managed layout, not an unreadable one.
+#[cfg(unix)] // the lane target is opened as a POSIX directory fd (rooted_fd)
+#[test]
+fn a_lane_target_that_is_a_regular_file_is_outside_the_layout() {
+    let fx = fixture();
+    let (lane, _gone, _embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-r");
+    std::fs::remove_dir_all(&lane.cargo_target_dir).unwrap();
+    std::fs::write(&lane.cargo_target_dir, "x").unwrap();
+
+    let repair = relocate_present(&lane, &CancellationToken::new());
+
+    assert!(
+        matches!(&repair, PresentRepair::NotChecked(report)
+            if report.reason == Some(WarmingRelocationReason::OutsideLayout)),
+        "{repair:?}"
+    );
+}
+
+/// KT-2244 (round 6, NIT 14) — a warm-up given up on between its own check and
+/// the staging's says so, not that the lane has no main checkout.
+#[test]
+fn a_give_up_between_the_seed_checks_is_reported_as_given_up() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let lane = integration_lane(&fx, "kt-2244-q", "integ");
+    let exec = format!("kt-2244-given-up-q-{}", std::process::id());
+    let beacon = warm_beacon::open(&exec, WarmingStepKind::SeedClone, Duration::from_secs(60));
+    let lease = warm_beacon::Lease::new(&exec, beacon.generation());
+    let _bound = warm_beacon::bind_thread(&lease);
+    let revoking = lease.clone();
+    integration_seed::test_hook::set("lane-before-staging", move || {
+        warm_beacon::revoke(&revoking);
+    });
+
+    let record = warm_from_integration(&fx, &lane, &SeedCargo::new(), &ScriptedBuild::ok());
+    integration_seed::test_hook::clear();
+
+    assert!(
+        matches!(&record.seed, SeedOutcome::NoSource { reason } if reason == GIVEN_UP_SEEDING),
+        "{:?}",
+        record.seed
+    );
 }

@@ -487,8 +487,42 @@ fn the_lock_is_handed_back_shared_so_a_starting_build_waits_for_the_clone() {
     let reader = fs::File::open(dir.path().join(".cargo-lock")).unwrap();
     FileExt::try_lock_shared(&reader).expect("a second clone reads the seed meanwhile");
     FileExt::unlock(&reader).unwrap();
-    FileExt::unlock(&lock).unwrap();
+    lock.unlock();
     assert!(FileExt::try_lock_exclusive(&build).is_ok());
+}
+
+/// KT-2244 (round 4, SF-1) — Cargo 1.98 locks a profile directory's build
+/// directory with `.cargo-build-lock`, and a check build (clippy) may hold that
+/// one alone: no prune then. Once free, the clone that follows holds it shared
+/// too, so such a build waits for the clone.
+#[test]
+fn a_build_holding_only_the_build_directory_lock_is_never_pruned_under() {
+    let dir = tempfile::tempdir().unwrap();
+    let debug = dir.path();
+    unit(debug, "kronn", OLD, "test-lib", 90 * DAY);
+    unit(debug, "kronn", NEW, "test-lib", DAY);
+    let build_lock = debug.join(".cargo-build-lock");
+    fs::write(&build_lock, "").unwrap();
+    let checking = fs::File::open(&build_lock).unwrap();
+    FileExt::lock_exclusive(&checking).unwrap();
+
+    let during = prune_seed(debug, None);
+
+    assert!(
+        matches!(&during, PruneOutcome::Skipped(reason) if reason.contains("build")),
+        "{during:?}"
+    );
+    assert!(has_unit(debug, "kronn", OLD), "the stale unit is untouched");
+
+    FileExt::unlock(&checking).unwrap();
+    let (locks, _) = prune_and_lock_shared(debug, None).unwrap();
+    assert!(!has_unit(debug, "kronn", OLD));
+    assert!(
+        FileExt::try_lock_exclusive(&checking).is_err(),
+        "a check build cannot start while the seed is being cloned"
+    );
+    locks.unlock();
+    assert!(FileExt::try_lock_exclusive(&checking).is_ok());
 }
 
 #[test]
@@ -522,4 +556,33 @@ fn deps_entries_are_matched_to_their_hash_exactly() {
     assert_eq!(hash_of_deps_entry("kronn-0123456789abcdefg.rlib"), None);
     assert_eq!(hash_of_deps_entry("kronn-0123456789ABCDEF.rlib"), None);
     assert_eq!(hash_of_deps_entry("README"), None);
+}
+
+/// KT-2244 (round 5, C-5) — every lock a Cargo may hold on a profile directory
+/// is created when asked to, `.cargo-artifact-lock` included: a Cargo that
+/// starts then opens the file held, and waits.
+#[test]
+fn every_cargo_lock_is_created_and_held_when_asked_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let debug = dir.path().join("debug");
+    std::fs::create_dir_all(&debug).unwrap();
+    let locks = CargoLocks::try_exclusive(&debug, true).unwrap().unwrap();
+    for name in CARGO_LOCKS {
+        let lock = std::fs::File::open(debug.join(name)).unwrap();
+        assert!(
+            fs2::FileExt::try_lock_exclusive(&lock).is_err(),
+            "{name} not held"
+        );
+    }
+    drop(locks);
+    #[cfg(unix)]
+    {
+        let opened = crate::core::rooted_fd::Dir::open_path(dir.path(), Path::new("debug"), false)
+            .unwrap()
+            .unwrap();
+        let held = CargoLocks::try_exclusive_in(&opened, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.0.len(), CARGO_LOCKS.len());
+    }
 }

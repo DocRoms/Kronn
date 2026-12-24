@@ -1145,3 +1145,560 @@ fn kt2260_a_seed_build_is_bounded_by_its_longest_build_and_a_half_capped_at_thre
     );
     assert_eq!(build_bound(&layout), bound_for(Some(build_ms)));
 }
+
+// ─── KT-2244: build outputs name the target they live in ─────────────────────
+
+use crate::core::integration_seed_relocate::{relocate, Durability};
+
+/// The text files of `debug` (its fingerprints, incremental data and objects
+/// aside) that hold `needle`. A `root-output` is not one: Cargo reads it only
+/// to relocate `output` from the directory it names to its own.
+fn files_naming(debug: &Path, needle: &Path) -> Vec<PathBuf> {
+    let needle = needle.as_os_str().as_encoded_bytes();
+    let mut named = Vec::new();
+    let mut pending = vec![debug.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let kind = entry.file_type().unwrap();
+            let name = entry.file_name();
+            if kind.is_dir() {
+                if !(dir == debug && (name == ".fingerprint" || name == "incremental")) {
+                    pending.push(entry.path());
+                }
+            } else if kind.is_file() && name != "root-output" {
+                let bytes = std::fs::read(entry.path()).unwrap();
+                if !bytes.contains(&0) && bytes.windows(needle.len()).any(|w| w == needle) {
+                    named.push(entry.path());
+                }
+            }
+        }
+    }
+    named.sort();
+    named
+}
+
+/// What a build script like utoipa-swagger-ui's writes: an `embed.rs` naming a
+/// file of its `OUT_DIR` by its absolute path.
+fn embed_naming(target: &Path) -> String {
+    format!(
+        "pub const A: &[u8] = include_bytes!(\"{}/debug/build/ui-1111/out/a.js\");\n",
+        target.display()
+    )
+}
+
+fn embed_of(target: &Path) -> PathBuf {
+    target.join("debug/build/ui-1111/out/embed.rs")
+}
+
+/// Builds as such a build script and rustc would: its `embed.rs` names the
+/// target the build was given, and the library's dep-info names that file.
+fn embedding_builds() -> Arc<Builds> {
+    Builds::doing(|probe| {
+        let target = target_of(probe);
+        if !embed_of(&target).exists() {
+            write(&embed_of(&target), &embed_naming(&target));
+            write(&target.join("debug/build/ui-1111/out/a.js"), "a");
+            write(
+                &target.join("debug/deps/ui-1111.d"),
+                &format!(
+                    "{0}/debug/deps/libui-1111.rmeta: {0}/debug/build/ui-1111/out/embed.rs \
+                     {0}/debug/build/ui-1111/out/a.js\n",
+                    target.display()
+                ),
+            );
+            std::fs::create_dir_all(target.join("debug/.fingerprint/ui-1111")).unwrap();
+        }
+    })
+}
+
+#[test]
+fn a_kept_integration_seed_target_never_names_the_build_directory_it_was_built_in() {
+    let (_tmp, repo) = repo();
+    let layout = SeedLayout::of(&repo, "integ");
+
+    let outcome = refresh_with(&repo, &plan(), &embedding_builds());
+
+    assert!(matches!(outcome, SeedRefresh::Built { .. }), "{outcome:?}");
+    assert_eq!(
+        std::fs::read_to_string(embed_of(&layout.target)).unwrap(),
+        embed_naming(&layout.target)
+    );
+    let debug = layout.target.join("debug");
+    assert_eq!(
+        files_naming(&debug, &layout.root.join(BUILD_PREFIX)),
+        Vec::<PathBuf>::new()
+    );
+    assert_eq!(read_state(&layout).unwrap().relocation, RELOCATION);
+}
+
+#[test]
+fn the_kept_integration_seed_target_moved_into_the_next_build_names_that_build_directory() {
+    let (_tmp, repo) = repo();
+    let layout = SeedLayout::of(&repo, "integ");
+    refresh_with(&repo, &plan(), &embedding_builds());
+    commit_change(&repo, "backend/src/lib.rs", "pub fn b() { }\n");
+    let seen: Arc<Mutex<Vec<(PathBuf, String)>>> = Arc::default();
+    let recorder = seen.clone();
+    let builds = Builds::doing(move |probe| {
+        let target = target_of(probe);
+        let text = std::fs::read_to_string(embed_of(&target)).unwrap();
+        recorder.lock().unwrap().push((target, text));
+    });
+
+    let outcome = refresh_with(&repo, &plan(), &builds);
+
+    assert!(
+        matches!(outcome, SeedRefresh::Built { rebuilt: true, .. }),
+        "{outcome:?}"
+    );
+    let seen = seen.lock().unwrap();
+    let (work_target, text) = &seen[0];
+    assert_ne!(work_target, &layout.target);
+    assert_eq!(
+        text,
+        &embed_naming(work_target),
+        "what the build reads exists"
+    );
+    assert_eq!(
+        std::fs::read_to_string(embed_of(&layout.target)).unwrap(),
+        embed_naming(&layout.target)
+    );
+}
+
+/// KT-2244 — an IO error while the outputs are relocated says nothing of the
+/// commit: the refresh fails, nothing is recorded, the next one builds.
+#[cfg(unix)] // permissions through std::os::unix
+#[test]
+fn a_seed_whose_outputs_cannot_be_relocated_fails_without_blocking_the_next_refresh() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, repo) = repo();
+    let layout = SeedLayout::of(&repo, "integ");
+    let root = layout.root.clone();
+    test_hook::set("seed-checked", move || {
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(CHECKED_PREFIX)
+            {
+                let dep_info = entry.path().join("target/debug/deps/ui-1111.d");
+                std::fs::set_permissions(dep_info, std::fs::Permissions::from_mode(0o000)).unwrap();
+            }
+        }
+    });
+    let outcome = refresh_with(&repo, &plan(), &embedding_builds());
+    test_hook::clear();
+
+    assert!(
+        matches!(&outcome, SeedRefresh::Failed { reason } if reason.contains("relocated")),
+        "{outcome:?}"
+    );
+    assert!(!layout.failed_path().exists(), "not recorded");
+    assert!(read_state(&layout).is_none());
+    assert!(!layout.target.exists());
+
+    let outcome = refresh_with(&repo, &plan(), &embedding_builds());
+
+    assert!(
+        matches!(outcome, SeedRefresh::Built { rebuilt: true, .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(embed_of(&layout.target)).unwrap(),
+        embed_naming(&layout.target)
+    );
+}
+
+/// A seed kept before the fix: its outputs name a build directory that is gone,
+/// and the owner linked it back by hand (`build-…/target -> ../target`), and
+/// the owner's target it was bootstrapped from.
+#[cfg(unix)] // creates symlinks through std::os::unix
+fn seed_kept_before_the_fix(repo: &Path) -> (SeedLayout, PathBuf) {
+    refresh_with(repo, &plan(), &embedding_builds());
+    let layout = SeedLayout::of(repo, "integ");
+    let gone = layout.root.join("build-61998-1796482439529253000-34");
+    write(
+        &embed_of(&layout.target),
+        &embed_naming(&gone.join("target")),
+    );
+    write(
+        &layout.target.join("debug/build/ui-1111/output"),
+        &format!(
+            "cargo:rustc-link-search=native={}/target/debug/build/ui-1111/out\n",
+            repo.display()
+        ),
+    );
+    std::fs::create_dir_all(&gone).unwrap();
+    std::os::unix::fs::symlink("../target", gone.join("target")).unwrap();
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(layout.state_path()).unwrap()).unwrap();
+    state.as_object_mut().unwrap().remove("relocation");
+    std::fs::write(layout.state_path(), serde_json::to_vec(&state).unwrap()).unwrap();
+    assert_eq!(read_state(&layout).unwrap().relocation, 0);
+    (layout, gone)
+}
+
+#[cfg(unix)] // creates symlinks through std::os::unix
+fn assert_repaired(layout: &SeedLayout, repo: &Path) {
+    assert_eq!(
+        std::fs::read_to_string(embed_of(&layout.target)).unwrap(),
+        embed_naming(&layout.target)
+    );
+    let debug = layout.target.join("debug");
+    assert_eq!(
+        files_naming(&debug, &layout.root.join(BUILD_PREFIX)),
+        Vec::<PathBuf>::new()
+    );
+    assert_eq!(
+        files_naming(&debug, &repo.join("target/debug")),
+        Vec::<PathBuf>::new(),
+        "nothing names the owner's target either"
+    );
+    assert_eq!(read_state(layout).unwrap().relocation, RELOCATION);
+}
+
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn an_integration_seed_kept_before_the_fix_is_repaired_once_and_its_hand_made_link_removed() {
+    let (_tmp, repo) = repo();
+    let (layout, gone) = seed_kept_before_the_fix(&repo);
+
+    let repaired = repair_all(&repo);
+
+    assert_eq!(repaired, std::slice::from_ref(&layout.root));
+    assert!(
+        std::fs::symlink_metadata(&gone).is_err(),
+        "the link made by hand is gone"
+    );
+    assert_repaired(&layout, &repo);
+    let tip = git(&repo, &["rev-parse", "HEAD"]);
+    assert!(usable(&repo, "integ", &tip, &seed_key(&plan(), &env())).is_ok());
+    // Once: the next pass has nothing to do.
+    assert!(repair_all(&repo).is_empty());
+}
+
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_refresh_at_the_same_tip_repairs_an_integration_seed_kept_before_the_fix() {
+    let (_tmp, repo) = repo();
+    let (layout, gone) = seed_kept_before_the_fix(&repo);
+    let builds = Builds::new(true);
+
+    let outcome = refresh_with(&repo, &plan(), &builds);
+
+    assert!(
+        matches!(outcome, SeedRefresh::Built { rebuilt: false, .. }),
+        "{outcome:?}"
+    );
+    assert!(builds.calls().is_empty(), "nothing rebuilt");
+    assert!(std::fs::symlink_metadata(&gone).is_err());
+    assert_repaired(&layout, &repo);
+}
+
+#[test]
+fn what_a_crashed_relocation_left_in_the_kept_target_is_swept() {
+    let (_tmp, repo) = repo();
+    refresh_with(&repo, &plan(), &embedding_builds());
+    let layout = SeedLayout::of(&repo, "integ");
+    let leftover = layout
+        .target
+        .join("debug")
+        .join(crate::core::integration_seed_relocate::STAGING_DIR);
+    write(&leftover.join("0"), "half written");
+
+    repair_all(&repo);
+
+    assert!(!leftover.exists());
+}
+
+/// Copy `source` to `destination`, every file with its modification time.
+fn copy_with_times(source: &Path, destination: &Path) {
+    std::fs::create_dir_all(destination).unwrap();
+    for entry in std::fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let to = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_with_times(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), &to).unwrap();
+            let modified = entry.metadata().unwrap().modified().unwrap();
+            set_modified(&to, modified);
+        }
+    }
+}
+
+fn set_modified(path: &Path, time: SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+/// Real Cargo, unconfined, as the seed's builds or a lane's would run.
+fn real_cargo(cwd: &Path, target: &Path, args: &[String]) -> std::process::Output {
+    std::process::Command::new("cargo")
+        .args(args)
+        .arg("--verbose")
+        .current_dir(cwd)
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_BUILD_BUILD_DIR", target)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap()
+}
+
+/// The real Cargo builds of a refresh.
+fn real_builds() -> Arc<Builds> {
+    Builds::doing(|probe| {
+        let built = real_cargo(&probe.cwd, &target_of(probe), &cargo_args(probe));
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+    })
+}
+
+const SEEDLING_BUILD_RS: &str = r#"fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    let data = format!("{out}/data.txt");
+    std::fs::write(&data, "seven").unwrap();
+    let embed = format!("pub const DATA: &[u8] = include_bytes!({data:?});\n");
+    std::fs::write(format!("{out}/embed.rs"), embed).unwrap();
+    println!("cargo:rerun-if-changed=build.rs");
+}
+"#;
+
+const SEEDLING_LIB_RS: &str = "include!(concat!(env!(\"OUT_DIR\"), \"/embed.rs\"));\n";
+
+/// The `embed.rs` of the one build script unit of `package` in `debug`.
+fn embed_rs_of(debug: &Path, package: &str) -> PathBuf {
+    // Cargo 1.100 groups the hashes under a package directory.
+    let units = debug.join("build").join(package);
+    if units.is_dir() {
+        if let Some(embed) = std::fs::read_dir(units)
+            .unwrap()
+            .flatten()
+            .map(|unit| unit.path().join("out/embed.rs"))
+            .find(|embed| embed.is_file())
+        {
+            return embed;
+        }
+    }
+    let prefix = format!("{package}-");
+    std::fs::read_dir(debug.join("build"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path().join("out/embed.rs"))
+        .find(|embed| {
+            embed.exists()
+                && embed
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
+        })
+        .unwrap_or_else(|| panic!("no embed.rs of {package} in {}", debug.display()))
+}
+
+/// KT-2244 — the incident, end to end with real Cargo: a build script writes
+/// `include_bytes!("<OUT_DIR>/data.txt")`; the seed is built in its build
+/// directory, kept, and that directory pruned; a lane cloned from it, once a
+/// refresh moved the seed's target away, compiles its library again.
+#[cfg(unix)] // outputs are relocated through POSIX directory fds (rooted_fd)
+#[test]
+fn a_lane_cloned_from_an_integration_seed_rebuilds_once_the_seed_build_directory_is_pruned() {
+    let (tmp, repo) = repo();
+    write(
+        &repo.join("backend/Cargo.toml"),
+        "[package]\nname = \"seedling\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(&repo.join("backend/build.rs"), SEEDLING_BUILD_RS);
+    write(&repo.join("backend/src/lib.rs"), SEEDLING_LIB_RS);
+    let lock = real_cargo(
+        &repo.join("backend"),
+        &tmp.path().join("lock-target"),
+        &["generate-lockfile".into(), "--offline".into()],
+    );
+    assert!(lock.status.success(), "{lock:?}");
+    let tip = commit_change(&repo, "README.md", "seedling\n");
+
+    let outcome = refresh_with(&repo, &plan(), &real_builds());
+
+    assert!(
+        matches!(&outcome, SeedRefresh::Built { commit, rebuilt: true, .. } if *commit == tip),
+        "{outcome:?}"
+    );
+    let layout = SeedLayout::of(&repo, "integ");
+    // Pruned: no build directory is left, and nothing kept names one.
+    sweep(&layout);
+    let entries: Vec<String> = std::fs::read_dir(&layout.root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !entries.iter().any(|name| name.starts_with(BUILD_PREFIX)),
+        "{entries:?}"
+    );
+    let seed_debug = layout.target.join("debug");
+    assert_eq!(
+        files_naming(&seed_debug, &layout.root.join(BUILD_PREFIX)),
+        Vec::<PathBuf>::new()
+    );
+    // Two lanes clone the seed (with its times, as `clonefile` does); only the
+    // first is relocated, as a lane's warm-up does.
+    let lane = tmp.path().join("lane");
+    let unrelocated = tmp.path().join("unrelocated");
+    for at in [&lane, &unrelocated] {
+        copy_with_times(&layout.checkout, &at.join("worktree"));
+        copy_with_times(&seed_debug, &at.join("target/debug"));
+        write(
+            &at.join("worktree/backend/src/lib.rs"),
+            &format!("{SEEDLING_LIB_RS}pub fn edited() {{}}\n"),
+        );
+    }
+    let report = relocate(
+        &lane.join("target/debug"),
+        &lane.join("target"),
+        Durability::Throwaway,
+    )
+    .unwrap();
+    assert!(report.files >= 1, "{report:?}");
+    assert_eq!(report.from, std::slice::from_ref(&layout.target));
+    // A refresh moves the seed's target away.
+    std::fs::rename(&layout.target, tmp.path().join("moved-away")).unwrap();
+    let build = plan()[0].args.clone();
+
+    let relocated = real_cargo(&lane.join("worktree"), &lane.join("target"), &build);
+    let left = real_cargo(
+        &unrelocated.join("worktree"),
+        &unrelocated.join("target"),
+        &build,
+    );
+
+    let stderr = String::from_utf8_lossy(&relocated.stderr);
+    assert!(relocated.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("build-script-build`") && !stderr.contains("build_script_build`"),
+        "the build script did not run again: its outputs were relocated\n{stderr}"
+    );
+    // Without the relocation, the lane fails as in the incident.
+    let stderr = String::from_utf8_lossy(&left.stderr);
+    assert!(!left.status.success(), "{stderr}");
+    assert!(stderr.contains("couldn't read"), "{stderr}");
+}
+
+/// KT-2244 — a seed's first build starts from the owner's target, whose
+/// dependency outputs name it: kept, they would break once the owner cleans
+/// it. The seed names its own target; the owner's `debug/` removed, a lane
+/// cloned from the seed compiles that dependency again, its build script not
+/// rerun.
+#[cfg(unix)] // outputs are relocated through POSIX directory fds (rooted_fd)
+#[test]
+fn a_seed_bootstrapped_from_the_owner_target_never_names_it_and_its_lanes_build_once_it_is_cleaned()
+{
+    let (tmp, repo) = repo();
+    let tmp = tmp.path().canonicalize().unwrap();
+    // A dependency outside the checkout with an embedding build script: what the
+    // bootstrap keeps (a registry crate such as utoipa-swagger-ui).
+    let vendor = tmp.join("vendor/embedder");
+    write(
+        &vendor.join("Cargo.toml"),
+        "[package]\nname = \"embedder\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(&vendor.join("build.rs"), SEEDLING_BUILD_RS);
+    write(&vendor.join("src/lib.rs"), SEEDLING_LIB_RS);
+    write(
+        &repo.join("backend/Cargo.toml"),
+        &format!(
+            "[package]\nname = \"seedling\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nembedder = {{ path = {:?} }}\n",
+            vendor.display().to_string()
+        ),
+    );
+    write(
+        &repo.join("backend/src/lib.rs"),
+        "pub fn data() -> &'static [u8] { embedder::DATA }\n",
+    );
+    let lock = real_cargo(
+        &repo.join("backend"),
+        &tmp.join("lock-target"),
+        &["generate-lockfile".into(), "--offline".into()],
+    );
+    assert!(lock.status.success(), "{lock:?}");
+    commit_change(&repo, "README.md", "seedling\n");
+    // The owner's own build, in the main checkout's target.
+    let owner_target = repo.join("target");
+    let build = plan()[0].args.clone();
+    let owned = real_cargo(&repo, &owner_target, &build);
+    assert!(owned.status.success(), "{owned:?}");
+    let owner_embed = embed_rs_of(&owner_target.join("debug"), "embedder");
+    let owner_built = std::fs::metadata(&owner_embed).unwrap().modified().unwrap();
+    let given = SeedInputs {
+        bootstrap: Some((owner_target.clone(), repo.clone())),
+        ..inputs(&plan())
+    };
+
+    let outcome = refresh(
+        &request(&repo, &|_| Some(given.clone()), BRIEF_LOCK_WAIT, None),
+        &sandboxed(&real_builds()),
+        &CancellationToken::new(),
+    );
+
+    assert!(
+        matches!(outcome, SeedRefresh::Built { rebuilt: true, .. }),
+        "{outcome:?}"
+    );
+    let layout = SeedLayout::of(&repo, "integ");
+    let seed_debug = layout.target.join("debug");
+    let seed_embed = embed_rs_of(&seed_debug, "embedder");
+    // Without copy-on-write (ext4), a seed has nothing to start from and builds all.
+    let clones =
+        crate::core::task_worker_lane_warm::clone_tree(&vendor, &tmp.join("probe")).is_ok();
+    let seed_built = std::fs::metadata(&seed_embed).unwrap().modified().unwrap();
+    assert_eq!(
+        seed_built == owner_built,
+        clones,
+        "where it can be cloned, the dependency comes from the owner's target"
+    );
+    assert!(
+        std::fs::read_to_string(&seed_embed)
+            .unwrap()
+            .contains(&layout.target.display().to_string()),
+        "the seed's embed.rs names its own target"
+    );
+    assert_eq!(
+        files_naming(&seed_debug, &owner_target.join("debug")),
+        Vec::<PathBuf>::new()
+    );
+    // The owner cleans its target; a lane clones the seed, which then moves.
+    std::fs::remove_dir_all(owner_target.join("debug")).unwrap();
+    let lane = tmp.join("lane");
+    copy_with_times(&layout.checkout, &lane.join("worktree"));
+    copy_with_times(&seed_debug, &lane.join("target/debug"));
+    relocate(
+        &lane.join("target/debug"),
+        &lane.join("target"),
+        Durability::Throwaway,
+    )
+    .unwrap();
+    std::fs::rename(&layout.target, tmp.join("moved-away")).unwrap();
+    // The dependency's library compiles again (its build script does not).
+    set_modified(
+        &vendor.join("src/lib.rs"),
+        SystemTime::now() + Duration::from_secs(5),
+    );
+
+    let built = real_cargo(&lane.join("worktree"), &lane.join("target"), &build);
+
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    assert!(stderr.contains("Compiling embedder"), "{stderr}");
+    assert!(
+        !stderr.contains("build-script-build`") && !stderr.contains("build_script_build`"),
+        "the build script did not run again\n{stderr}"
+    );
+}

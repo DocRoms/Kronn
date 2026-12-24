@@ -28,12 +28,11 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::background_priority::Priority;
-use crate::core::seed_prune::CARGO_BUILD_LOCK;
+use crate::core::seed_prune::{CargoLocks, CARGO_BUILD_LOCK};
 use crate::core::task_worker_env::{ProbeCommand, ProbeRunner};
 
 /// The stamp, in the seed's target directory (not in `debug/`, which is what a
@@ -253,23 +252,28 @@ fn remember_seed_failure(request: &AlignRequest<'_>, reason: &str) {
     }
 }
 
-/// Wait, within `wait`, for Cargo's lock on the seed's profile directory to be
-/// free, without keeping it: the build that follows takes it itself.
+/// Wait, within `wait`, for every one of Cargo's locks on the seed's profile
+/// directory to be free, without keeping them: the build that follows takes
+/// them itself.
 fn wait_for_free_lock(
     debug: &Path,
     wait: Duration,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
-    let lock = std::fs::File::open(debug.join(CARGO_BUILD_LOCK))
+    std::fs::symlink_metadata(debug.join(CARGO_BUILD_LOCK))
         .map_err(|error| format!("the seed has no Cargo build lock ({error})"))?;
     let deadline = Instant::now() + wait;
     loop {
         if cancel.is_cancelled() {
             return Err("cancelled while waiting for the seed's Cargo lock".into());
         }
-        if FileExt::try_lock_exclusive(&lock).is_ok() {
-            let _ = FileExt::unlock(&lock);
-            return Ok(());
+        match CargoLocks::try_exclusive(debug, false) {
+            Ok(Some(locks)) => {
+                locks.unlock();
+                return Ok(());
+            }
+            Ok(None) => {}
+            Err(error) => return Err(format!("the seed's Cargo lock cannot be taken ({error})")),
         }
         if Instant::now() >= deadline {
             return Err(format!(

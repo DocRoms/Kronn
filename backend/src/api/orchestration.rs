@@ -20897,14 +20897,25 @@ fn warming_timings(
     if let Some(record) = crate::db::orchestration::latest_lane_warm_start(conn, &execution.id)? {
         for (step, duration_ms) in record.timed_steps() {
             timed.retain(|known| known.step != step);
-            timed.push(TaskExecutionWarmingStep { step, duration_ms });
+            // KT-2244 — what the relocation did and came to, beside its time.
+            let relocation = record
+                .relocation
+                .as_ref()
+                .filter(|_| step == WarmingStepKind::OutputRelocation)
+                .map(|report| warming_relocation(report, record.relocation_status));
+            timed.push(TaskExecutionWarmingStep {
+                step,
+                duration_ms,
+                relocation,
+            });
         }
     }
-    const ORDER: [WarmingStepKind; 7] = [
+    const ORDER: [WarmingStepKind; 8] = [
         WarmingStepKind::WorktreeCreation,
         WarmingStepKind::LaneSeeds,
         WarmingStepKind::LaneProvision,
         WarmingStepKind::SeedClone,
+        WarmingStepKind::OutputRelocation,
         WarmingStepKind::GateWait,
         WarmingStepKind::FirstBuild,
         WarmingStepKind::SmokeCheck,
@@ -20929,6 +20940,28 @@ fn warming_timings(
         .filter(|_| deferred)
         .map(|end| (end - execution.created_at).num_milliseconds().max(0) as u64);
     Ok((timed, total_ms))
+}
+
+/// KT-2244 — a relocation check as the card shows it. A record written before
+/// the status was kept: relocated (or nothing to do) without a note, else left
+/// as it was.
+fn warming_relocation(
+    report: &crate::core::task_worker_lane_warm::RelocationReport,
+    status: Option<crate::models::WarmingRelocationStatus>,
+) -> crate::models::WarmingRelocation {
+    use crate::models::WarmingRelocationStatus;
+    let status = status.unwrap_or(match (&report.note, report.is_empty()) {
+        (Some(_), _) => WarmingRelocationStatus::LeftAsIs,
+        (None, true) => WarmingRelocationStatus::NothingToDo,
+        (None, false) => WarmingRelocationStatus::Relocated,
+    });
+    crate::models::WarmingRelocation {
+        files: report.files as u64,
+        dropped_units: report.dropped as u64,
+        status,
+        reason: report.reason,
+        note: report.note.clone(),
+    }
 }
 
 fn execution_phase_progress(

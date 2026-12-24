@@ -400,6 +400,118 @@ describe('TaskExecutionCard', () => {
     expect(screen.queryByTestId('orch-exec-warming-disagree')).toBeNull();
   });
 
+  it('says what relocating the lane build outputs did, beside its time (KT-2244)', () => {
+    wrap(
+      <TaskExecutionCard
+        detail={detail({
+          progress: {
+            phase: 'tool_activity',
+            warming_steps: [
+              { step: 'seed_clone', duration_ms: 12_400 },
+              {
+                step: 'output_relocation',
+                duration_ms: 850,
+                relocation: { files: 2, dropped_units: 1, status: 'relocated' },
+              },
+            ],
+          } as unknown as TaskExecutionDetail['progress'],
+        })}
+      />
+    );
+    const text = screen.getByTestId('orch-exec-warming-output_relocation').textContent ?? '';
+    expect(text).toContain('Relocalisation des sorties de build: 850 ms');
+    expect(text).toContain('(2 fichiers relocalisés, 1 unité à reconstruire)');
+    expect(screen.queryByTestId('orch-exec-warming-seed_clone-detail')).toBeNull();
+  });
+
+  it('keeps a relocation check that found nothing, with its time, and says so (KT-2244)', () => {
+    wrap(
+      <TaskExecutionCard
+        detail={detail({
+          progress: {
+            phase: 'tool_activity',
+            warming_steps: [
+              {
+                step: 'output_relocation',
+                duration_ms: 1_200,
+                relocation: { files: 0, dropped_units: 0, status: 'nothing_to_do' },
+              },
+            ],
+          } as unknown as TaskExecutionDetail['progress'],
+        })}
+      />
+    );
+    const text = screen.getByTestId('orch-exec-warming-output_relocation').textContent ?? '';
+    expect(text).toContain('1.2 s');
+    expect(text).toContain('(rien à relocaliser)');
+    expect(text).not.toContain('0 fichier');
+  });
+
+  // KT-2244 — a lane not checked, left as it was, removed or invalidated is
+  // never shown as relocated nor as having nothing to relocate, whatever its
+  // survey counted: its status and reason are worded in the reader's
+  // language, the backend's English note is only the tooltip.
+  it.each([
+    ['not_checked', 'build_running', ' (non vérifiée : un build occupe la lane)'],
+    ['left_as_is', 'out_of_space', ' (sorties visant une autre cible, pas toutes relocalisées : le disque est plein)'],
+    ['left_as_is', 'cancelled', ' (sorties visant une autre cible, pas toutes relocalisées : le préchauffage a été annulé)'],
+    ['removed', 'relocation_failed', ' (les sorties visant une autre cible n’ont pas pu être relocalisées : sorties de la lane supprimées)'],
+    ['invalidated', 'relocation_failed', ' (les sorties visant une autre cible n’ont pas pu être relocalisées : sorties conservées, le premier build est relancé)'],
+    ['not_checked', undefined, ' (non vérifiée : raison non enregistrée)'],
+  ])('says a %s check (%s) for what it is, never relocated (KT-2244)', (status, reason, shown) => {
+    const note = 'the backend says why, in English';
+    wrap(
+      <TaskExecutionCard
+        detail={detail({
+          progress: {
+            phase: 'tool_activity',
+            warming_steps: [
+              {
+                step: 'output_relocation',
+                duration_ms: 400,
+                relocation: { files: 449, dropped_units: 0, status, reason, note },
+              },
+            ],
+          } as unknown as TaskExecutionDetail['progress'],
+        })}
+      />
+    );
+    const row = screen.getByTestId('orch-exec-warming-output_relocation-detail');
+    expect(row.textContent).toBe(shown);
+    expect(row.textContent).not.toContain('449');
+    expect(row.textContent).not.toContain('English');
+    expect(row.getAttribute('title')).toBe(note);
+    expect(row.getAttribute('data-status')).toBe(status);
+  });
+
+  it('uses the locale punctuation around the relocation detail: full-width in zh (KT-2244)', () => {
+    localStorage.setItem('kronn:ui-locale', 'zh');
+    try {
+      wrap(
+        <TaskExecutionCard
+          detail={detail({
+            progress: {
+              phase: 'tool_activity',
+              warming_steps: [
+                {
+                  step: 'output_relocation',
+                  duration_ms: 400,
+                  relocation: { files: 2, dropped_units: 1, status: 'relocated' },
+                },
+              ],
+            } as unknown as TaskExecutionDetail['progress'],
+          })}
+        />
+      );
+      const text = screen.getByTestId('orch-exec-warming-output_relocation-detail').textContent ?? '';
+      // No ASCII space nor bracket: the locale's string carries its own.
+      expect(text).toBe('（2 个文件已重定位，1 个单元待重新构建）');
+      expect(text).not.toMatch(/^ |[(),]/);
+    } finally {
+      localStorage.removeItem('kronn:ui-locale');
+    }
+  });
+
   it('floors the seconds, so a step never reads as a full minute it did not take (KT-1637)', () => {
     expect(formatWarmingStepDuration(119_999)).toBe('1 min 59 s');
     expect(formatWarmingStepDuration(59_999)).toBe('59.9 s');

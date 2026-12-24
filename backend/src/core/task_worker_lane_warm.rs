@@ -18,13 +18,12 @@
 //! Everything here is runtime-agnostic; [`crate::core::task_worker_env`] owns
 //! the lane layout it works on.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
@@ -32,8 +31,11 @@ use crate::core::background_priority::Priority;
 use crate::core::integration_seed::{
     self, RefreshRequest, SeedFetch, SeedInputs, SeedRefresh, SeedRunner, UsableSeed,
 };
+pub use crate::core::integration_seed_relocate::RelocationReport;
+use crate::core::integration_seed_relocate::{self as relocation, Durability};
 use crate::core::project_toolchains::{self, CargoMetadata, RustRoot};
-use crate::core::seed_prune::{self, PruneReport};
+use crate::core::rooted_fd;
+use crate::core::seed_prune::{self, CargoLocks, PruneReport};
 use crate::core::task_worker_env::{
     prepare_launch, ProbeCommand, ProbeRunner, ProcessProbeRunner, Provisioned, WorkerLane,
 };
@@ -45,7 +47,7 @@ use crate::core::task_worker_seed_portable::{self, PortabilityReport};
 use crate::core::task_worker_warm_plan::{self, PlannedBuild, WarmPlan};
 use crate::core::task_worker_warm_skip::{self, WarmDecision, WarmSkip};
 use crate::core::warm_beacon;
-use crate::models::WarmingStepKind;
+use crate::models::{WarmingRelocationReason, WarmingRelocationStatus, WarmingStepKind};
 
 pub use crate::core::task_worker_lane_settings::{worker_build_jobs, BUILD_JOBS_OVERRIDE_ENV};
 /// Overrides how many task workers may compile at once on this host.
@@ -506,6 +508,16 @@ pub struct WarmStartRecord {
     /// seed was built in, and how many lane sources took the seed's mtimes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed_portability: Option<SeedPortability>,
+    /// KT-2244 — the lane target's build outputs that named another target (the
+    /// seed's, the owner's, a build directory of a seed gone since), rewritten
+    /// to name the lane's, and the units that build again instead. Whenever
+    /// the warm-up looked: a clone, or a lane target already there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relocation: Option<RelocationReport>,
+    /// KT-2244 — what that check came to: the lane relocated, left as it was,
+    /// or removed. `None` in a record written before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relocation_status: Option<WarmingRelocationStatus>,
 }
 
 /// KT-1727 — the integration seed's part in a warm-up.
@@ -576,8 +588,14 @@ impl WarmStartRecord {
             SeedOutcome::AlreadyPresent | SeedOutcome::Unsupported { .. } => self.seed_ms,
             SeedOutcome::NoSource { .. } | SeedOutcome::NotApplicable { .. } => None,
         };
+        // KT-2244 — the relocation ran within the seed time: told apart.
+        let relocation_ms = self.relocation.as_ref().map(|report| report.duration_ms);
         if let Some(seed_ms) = seed_ms {
-            steps.push((WarmingStepKind::SeedClone, seed_ms));
+            let clone_ms = seed_ms.saturating_sub(relocation_ms.unwrap_or(0));
+            steps.push((WarmingStepKind::SeedClone, clone_ms));
+        }
+        if let Some(relocation_ms) = relocation_ms {
+            steps.push((WarmingStepKind::OutputRelocation, relocation_ms));
         }
         // A build cancelled in the queue never started: it has no build time.
         let build_ms = match &self.first_build {
@@ -619,6 +637,8 @@ impl WarmStartRecord {
             warm_plan: None,
             integration_seed: None,
             seed_portability: None,
+            relocation: None,
+            relocation_status: None,
         }
     }
 
@@ -744,7 +764,10 @@ fn cp_reflink_tree(cp: &std::ffi::OsStr, source: &Path, destination: &Path) -> i
     if destination.symlink_metadata().is_ok() {
         return Err(io::Error::from(io::ErrorKind::AlreadyExists));
     }
+    // The C locale: `cp` says a full disk in English, whatever the owner's
+    // `LANG` (`cp_failure` reads it so).
     let output = crate::core::cmd::sync_cmd(cp, crate::core::child_env::ChildRoute::Tool)
+        .env("LC_ALL", "C")
         .args(["-a", "--reflink=always", "--"])
         .arg(source)
         .arg(destination)
@@ -755,10 +778,61 @@ fn cp_reflink_tree(cp: &std::ffi::OsStr, source: &Path, destination: &Path) -> i
     // `cp` creates the directories before its first reflink fails: a failed
     // clone must leave nothing, as `clonefile(2)` does.
     let _ = std::fs::remove_dir_all(destination);
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        String::from_utf8_lossy(&output.stderr).trim().to_string(),
-    ))
+    Err(cp_failure(&String::from_utf8_lossy(&output.stderr)))
+}
+
+/// What a failed `cp --reflink=always` says: a full disk or a spent quota as
+/// such (KT-2244: they say nothing of the lane), anything else as no reflink.
+#[cfg(any(
+    all(unix, not(target_os = "macos")),
+    all(unix, any(test, feature = "test-support"))
+))]
+fn cp_failure(stderr: &str) -> io::Error {
+    let stderr = stderr.trim();
+    let code = if stderr.contains("No space left on device") {
+        Some(libc::ENOSPC)
+    } else if stderr.contains("Disk quota exceeded") {
+        Some(libc::EDQUOT)
+    } else {
+        None
+    };
+    match code {
+        Some(code) => io::Error::new(
+            io::Error::from_raw_os_error(code).kind(),
+            CpFailure {
+                code,
+                stderr: stderr.to_string(),
+            },
+        ),
+        None => io::Error::new(io::ErrorKind::Unsupported, stderr.to_string()),
+    }
+}
+
+/// A `cp` failure that carries its errno, so `out_of_space` reads it.
+#[cfg(unix)]
+#[derive(Debug)]
+struct CpFailure {
+    code: i32,
+    stderr: String,
+}
+
+#[cfg(unix)]
+impl std::fmt::Display for CpFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.stderr)
+    }
+}
+
+#[cfg(unix)]
+impl std::error::Error for CpFailure {}
+
+/// The errno a `cp` failure carries, for [`relocation::out_of_space`].
+#[cfg(unix)]
+pub(crate) fn cp_errno(error: &io::Error) -> Option<i32> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<CpFailure>())
+        .map(|failure| failure.code)
 }
 
 #[cfg(not(unix))]
@@ -853,7 +927,10 @@ fn merge_seed(source: &Path, destination: &Path, clone: CloneTree<'_>) -> io::Re
     let mut cloned = 0;
     for entry in std::fs::read_dir(source)? {
         let entry = entry?;
-        if entry.file_name() == seed_prune::CARGO_BUILD_LOCK {
+        if seed_prune::CARGO_LOCKS
+            .iter()
+            .any(|lock| entry.file_name() == *lock)
+        {
             continue;
         }
         let target = destination.join(entry.file_name());
@@ -876,11 +953,28 @@ fn merge_seed(source: &Path, destination: &Path, clone: CloneTree<'_>) -> io::Re
 
 /// Seed `lane`'s `debug/` from the best warm source of `targets`. Never raises:
 /// the outcome says what happened and an unseedable lane just starts empty.
+/// KT-2244 — with what relocating the clone to the lane target did.
 fn seed_lane(
     lane: &WorkerLane,
     home: &HomeKey,
     targets: &[PathBuf],
     clone: CloneTree<'_>,
+) -> (
+    SeedOutcome,
+    Option<PortabilityReport>,
+    Option<RelocationReport>,
+) {
+    let mut relocated = None;
+    let (outcome, report) = seed_lane_into(lane, home, targets, clone, &mut relocated);
+    (outcome, report, relocated)
+}
+
+fn seed_lane_into(
+    lane: &WorkerLane,
+    home: &HomeKey,
+    targets: &[PathBuf],
+    clone: CloneTree<'_>,
+    relocated: &mut Option<RelocationReport>,
 ) -> (SeedOutcome, Option<PortabilityReport>) {
     let destination = lane.cargo_target_dir.join(DEBUG_DIR);
     if destination.exists() {
@@ -901,10 +995,18 @@ fn seed_lane(
             None,
         );
     }
+    if warm_beacon::thread_given_up() {
+        return (
+            SeedOutcome::NoSource {
+                reason: GIVEN_UP_SEEDING.into(),
+            },
+            None,
+        );
+    }
     let Some(staging) = private_staging(lane) else {
         return (
             SeedOutcome::NoSource {
-                reason: "the lane has no main checkout to stage its seed in".into(),
+                reason: no_staging_reason(),
             },
             None,
         );
@@ -941,7 +1043,7 @@ fn seed_lane(
         if seeded.is_some() {
             // KT-1742 — a further workspace's target: its units join the lane's.
             let merged = merge_seed(&source, &staging, clone);
-            let _ = FileExt::unlock(&lock);
+            lock.unlock();
             if let Err(error) = merged {
                 tracing::warn!(
                     seed = %source.display(),
@@ -953,7 +1055,7 @@ fn seed_lane(
         let _ = std::fs::remove_dir_all(&staging);
         let started = Instant::now();
         let cloned = clone(&source, &staging);
-        let _ = FileExt::unlock(&lock);
+        lock.unlock();
         match cloned {
             Ok(()) => {
                 seeded = Some(SeedOutcome::Cloned {
@@ -1006,6 +1108,12 @@ fn seed_lane(
             }
             None => None,
         };
+        // KT-2244 — the owner's target paths name the lane's own instead.
+        let relocation = match relocate_staging(&staging, &lane.cargo_target_dir) {
+            Ok(report) => report,
+            Err(reason) => return (SeedOutcome::NoSource { reason }, None),
+        };
+        // Only a clone that became the lane's was relocated for it.
         if let Err(error) = commit_into_lane(&staging, &lane.cargo_target_dir) {
             let _ = std::fs::remove_dir_all(&staging);
             return (
@@ -1015,6 +1123,7 @@ fn seed_lane(
                 None,
             );
         }
+        *relocated = Some(relocation);
         return (seeded, report);
     }
     let _ = std::fs::remove_dir_all(&staging);
@@ -1032,21 +1141,85 @@ fn seed_lane(
 /// root (a lane target is its worker's: a process left there could swap it).
 fn private_staging(lane: &WorkerLane) -> Option<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // KT-2226 — a warm-up given up on stages nothing more.
+    if warm_beacon::thread_given_up() {
+        return None;
+    }
     let dir = lane
         .main_checkout
         .as_ref()?
         .join("target")
         .join(".kronn-seeding");
     std::fs::create_dir_all(&dir).ok()?;
-    // What an interrupted warm-up of this lane left (one warm-up per lane at a time).
+    // What a warm-up of this lane left when its process died. KT-2244 — a
+    // staging of this process, or of another that is alive, may be in use (a
+    // warm-up given up on still runs beside the next one): it stays.
     let own = format!("{}~", lane.name);
     for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&own) {
-            let _ = std::fs::remove_dir_all(entry.path());
+        let name = entry.file_name();
+        let Some(rest) = name.to_str().and_then(|name| name.strip_prefix(&own)) else {
+            continue;
+        };
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > STAGING_MAX_AGE);
+        if !stale && staging_owner_alive(rest) {
+            continue;
         }
+        let _ = std::fs::remove_dir_all(entry.path());
     }
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Some(dir.join(format!("{own}{}-{next}", std::process::id())))
+}
+
+/// Why [`private_staging`] gave none: a warm-up given up on meanwhile (it
+/// checks that first), else no main checkout to stage in.
+fn no_staging_reason() -> String {
+    if warm_beacon::thread_given_up() {
+        GIVEN_UP_SEEDING.into()
+    } else {
+        "the lane has no main checkout to stage its seed in".into()
+    }
+}
+
+/// A staging older than this is swept whoever named it: its process is gone,
+/// and a live one with its pid is another process (pids are reused).
+const STAGING_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether the process that named a staging `<pid>-<n>…` may still use it:
+/// this one, or any other that is alive. A name whose pid cannot be read, or
+/// names pid 0 (no process: `kill(0, …)` would test this process group), is
+/// no live process's.
+fn staging_owner_alive(rest: &str) -> bool {
+    let Some(pid) = rest
+        .split(['-', '.'])
+        .next()
+        .and_then(|pid| pid.parse::<u32>().ok())
+    else {
+        return false;
+    };
+    if pid == 0 {
+        return false;
+    }
+    if pid == std::process::id() {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: signal 0 only checks that the process exists.
+        (unsafe { libc::kill(pid, 0) }) == 0
+            || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 /// Move the checked `staging` in as the lane's `debug/` by one rename relative to
@@ -1470,6 +1643,8 @@ fn record_of(
         warm_plan: None,
         integration_seed: None,
         seed_portability: None,
+        relocation: None,
+        relocation_status: None,
     }
 }
 
@@ -1565,6 +1740,10 @@ pub fn warm_lane_cancellable(
         .filter(|_| host.rust_roots.is_none() && host.first_build_command.is_none());
     record.integration_seed = extras.integration_seed;
     record.seed_portability = extras.portability;
+    if let Some((report, status)) = extras.relocation {
+        record.relocation = Some(report);
+        record.relocation_status = Some(status);
+    }
     record
 }
 
@@ -1573,6 +1752,8 @@ pub fn warm_lane_cancellable(
 struct WarmExtras {
     integration_seed: Option<IntegrationSeedUse>,
     portability: Option<SeedPortability>,
+    /// KT-2244 — what relocating the lane target's outputs did, and came to.
+    relocation: Option<(RelocationReport, WarmingRelocationStatus)>,
     /// When this warm-up's own seed refresh ended.
     refreshed_at: Option<Instant>,
 }
@@ -1686,7 +1867,25 @@ fn warm_lane_inner(
 
     let seeding = Instant::now();
     warm_beacon::mark(WarmingStepKind::SeedClone);
-    let destination_present = lane.cargo_target_dir.join(DEBUG_DIR).exists();
+    // A link counts as present and is never followed: the check refuses it.
+    // By path, and safe so: one read-only `lstat`, which writes nothing and
+    // whose answer only chooses between checking the lane and seeding it.
+    // Both reopen the lane target from its parent without following a link
+    // (a check refuses a linked one; a seed commits by a rename relative to
+    // its fd, refused over an existing entry).
+    let lane_debug_present =
+        || std::fs::symlink_metadata(lane.cargo_target_dir.join(DEBUG_DIR)).is_ok();
+    let mut destination_present = lane_debug_present();
+    // KT-2244 — cloned before its outputs were relocated, or from a seed whose
+    // build directory went since: they may name what is gone. A `debug/` that
+    // is removed for it is seeded again below, as a lane without one.
+    let mut repaired: Option<PresentRepair> = None;
+    if destination_present && !roots.is_empty() {
+        let repair = relocate_present(lane, cancel);
+        destination_present = lane_debug_present();
+        extras.relocation = Some((repair.report().clone(), repair.status()));
+        repaired = Some(repair);
+    }
     let mut states: Vec<CrateState> = Vec::new();
     let mut seed;
     if roots.is_empty() {
@@ -1699,7 +1898,12 @@ fn warm_lane_inner(
                 .iter()
                 .map(|root| CrateState::new(root, "the lane target already has a debug/")),
         );
-        seed = SeedOutcome::AlreadyPresent;
+        seed = match &repaired {
+            Some(PresentRepair::Removed { report, .. }) => SeedOutcome::NoSource {
+                reason: report.note.clone().unwrap_or_default(),
+            },
+            _ => SeedOutcome::AlreadyPresent,
+        };
     } else if cargo_lock.is_none() {
         states.extend(roots.iter().map(|root| {
             CrateState::new(
@@ -1776,10 +1980,11 @@ fn warm_lane_inner(
                     alignment: alignment.clone(),
                 }));
                 warm_beacon::mark(WarmingStepKind::SeedClone);
-                let (outcome, portability) =
+                let (outcome, portability, relocated) =
                     clone_integration_seed(lane, &usable, clone, alignment, host.lock_wait, cancel);
                 seed = outcome;
                 extras.portability = portability;
+                extras.relocation = after_removal(relocated, &repaired);
             }
             IntegrationChoice::Fallback(used) => {
                 extras.integration_seed = used;
@@ -1899,10 +2104,11 @@ fn warm_lane_inner(
                     }
                 } else {
                     warm_beacon::mark(WarmingStepKind::SeedClone);
-                    let (outcome, report) = seed_lane(lane, &home, &targets, clone);
+                    let (outcome, report, relocated) = seed_lane(lane, &home, &targets, clone);
                     if let (Some(report), Some(main)) = (report, &lane.main_checkout) {
                         extras.portability = Some(SeedPortability::of(main, report, None));
                     }
+                    extras.relocation = after_removal(relocated, &repaired);
                     outcome
                 };
                 if let SeedOutcome::Cloned {
@@ -2496,11 +2702,19 @@ fn clone_integration_seed(
     alignment: SeedAlignment,
     lock_wait: Duration,
     cancel: &CancellationToken,
-) -> (SeedOutcome, Option<SeedPortability>) {
+) -> (
+    SeedOutcome,
+    Option<SeedPortability>,
+    Option<RelocationReport>,
+) {
     let source = usable.layout.target.join(DEBUG_DIR);
-    let no_source = |reason: String| (SeedOutcome::NoSource { reason }, None);
+    let no_source = |reason: String| (SeedOutcome::NoSource { reason }, None, None);
+    if warm_beacon::thread_given_up() {
+        return no_source(GIVEN_UP_SEEDING.into());
+    }
+    integration_seed::test_hook::reach("lane-before-staging");
     let Some(staging) = private_staging(lane) else {
-        return no_source("the lane has no main checkout to stage its seed in".into());
+        return no_source(no_staging_reason());
     };
     let lock = match integration_seed::lock_shared(&usable.layout, lock_wait, cancel) {
         Ok(Some(lock)) => lock,
@@ -2536,6 +2750,7 @@ fn clone_integration_seed(
                     reason: format!("cannot clone {}: {error}", usable.layout.target.display()),
                 },
                 None,
+                None,
             );
         }
         integration_seed::test_hook::reach("lane-seed-cloned");
@@ -2552,6 +2767,13 @@ fn clone_integration_seed(
     }
     let report = match drop_foreign(&staging, &usable.layout.checkout, &[source]) {
         Ok(report) => report,
+        Err(reason) => return no_source(reason),
+    };
+    // KT-2244 — what names the seed's target, a build directory of the seed
+    // (gone since, or linked back by hand) or the owner's target it was
+    // bootstrapped from names the lane's own target instead.
+    let relocation = match relocate_staging(&staging, &lane.cargo_target_dir) {
+        Ok(relocation) => relocation,
         Err(reason) => return no_source(reason),
     };
     // What only the lane holds (its lane seeds, generated assets) was never in the
@@ -2572,6 +2794,7 @@ fn clone_integration_seed(
                 reason: format!("the clone cannot be moved into the lane: {error}"),
             },
             None,
+            None,
         );
     }
     task_worker_seed_portable::touch_files(&lane.worktree, &lane_only, SystemTime::now());
@@ -2588,7 +2811,520 @@ fn clone_integration_seed(
             aligned: Some(alignment),
         },
         Some(SeedPortability::of(&usable.layout.checkout, report, mtimes)),
+        Some(relocation),
     )
+}
+
+/// KT-2244 — make a private clone (`staging`, a `debug/`) name the lane target
+/// wherever it names another target. Not synced: a crash throws it away. A
+/// clone that cannot be relocated is removed, never kept.
+fn relocate_staging(staging: &Path, lane_target: &Path) -> Result<RelocationReport, String> {
+    relocation::relocate(staging, lane_target, Durability::Throwaway).map_err(|error| {
+        let _ = std::fs::remove_dir_all(staging);
+        format!(
+            "the clone's build outputs could not be relocated to the lane ({error}): removed, \
+             the lane starts cold"
+        )
+    })
+}
+
+/// KT-2244 — what checking a lane target that already has a `debug/` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresentRepair {
+    /// Its outputs name only the lane target, or were relocated to it.
+    Repaired(RelocationReport),
+    /// Not checked: the report's `reason` and `note` say why.
+    NotChecked(RelocationReport),
+    /// Found naming another target, or stopped while checking, and left to
+    /// the next warm-up: the report is the survey's when nothing was changed,
+    /// or what a relocation stopped part-way did (the files it rewrote and the
+    /// units it dropped stay so), with why.
+    LeftAsIs(RelocationReport),
+    /// Its outputs named another target and could not be relocated: its
+    /// `debug/` was removed (`removed`) or, when even that failed, its warm
+    /// marker, so a first build runs. The report is the survey's, with why.
+    Removed {
+        report: RelocationReport,
+        removed: bool,
+    },
+}
+
+impl PresentRepair {
+    pub fn report(&self) -> &RelocationReport {
+        match self {
+            Self::Repaired(report) | Self::NotChecked(report) | Self::LeftAsIs(report) => report,
+            Self::Removed { report, .. } => report,
+        }
+    }
+
+    /// What the check came to, for the warm-up's steps and the card.
+    pub fn status(&self) -> WarmingRelocationStatus {
+        match self {
+            Self::Repaired(report) => clone_status(report),
+            Self::NotChecked(_) => WarmingRelocationStatus::NotChecked,
+            Self::LeftAsIs(_) => WarmingRelocationStatus::LeftAsIs,
+            Self::Removed { removed: true, .. } => WarmingRelocationStatus::Removed,
+            Self::Removed { removed: false, .. } => WarmingRelocationStatus::Invalidated,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test builds only: the bounds of a lane's check, smaller than a seed's.
+    pub(crate) static CHECK_LIMITS: std::cell::Cell<Option<relocation::Limits>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The bounds of one lane's check.
+fn check_limits() -> relocation::Limits {
+    #[cfg(test)]
+    if let Some(limits) = CHECK_LIMITS.with(std::cell::Cell::get) {
+        return limits;
+    }
+    relocation::Limits::default()
+}
+
+/// What relocating outputs that were all checked came to.
+fn clone_status(report: &RelocationReport) -> WarmingRelocationStatus {
+    if report.is_empty() {
+        WarmingRelocationStatus::NothingToDo
+    } else {
+        WarmingRelocationStatus::Relocated
+    }
+}
+
+/// KT-2244 — a lane target that already has a `debug/` (cloned before its
+/// outputs were relocated, from a seed whose build directory a refresh has
+/// pruned since, or from the owner's target) may name a target that is gone.
+/// Checked at warm-up only, before the worker starts: a lane seeded since the
+/// fix names only its own target, so nothing a later refresh removes.
+///
+/// Rooted: the lane target is opened from its parent without following a
+/// link (`WorkerLane::open_in_write_root`), its `debug/` relative to it with
+/// `O_NOFOLLOW` and only on the same file system, every Cargo lock relative to
+/// that fd; the survey, the relocation and a removal go through the same fds
+/// (`integration_seed_relocate`). A lane outside the managed layout (its
+/// target inside its worktree) is never touched.
+///
+/// Under every one of Cargo's locks (a build that holds one is not waited for:
+/// the lane is not checked), the `debug/` is surveyed read only, then
+/// relocated in place, each file replaced by one rename and synced: a Cargo
+/// that waited on a lock wakes on the very `debug/` it locked, relocated.
+///
+/// Bounded: one [`relocation::Budget`] (one deadline, one count of entries and
+/// bytes) for the whole check, the survey, its one retry (only after an error
+/// that may pass: `EINTR`, `EAGAIN`, a file gone meanwhile), the relocation and
+/// a removal share it. A cancel or a give-up (KT-2226) is seen before the
+/// survey and at every step of a walk: the lane is left as it is, or as far as
+/// a relocation got. Only a `debug/` proven to name another target that cannot
+/// be relocated is removed: never on a full disk or past a bound, never once
+/// the warm-up is cancelled or given up on (the worker may be building in it).
+fn relocate_present(lane: &WorkerLane, cancel: &CancellationToken) -> PresentRepair {
+    let started = Instant::now();
+    let timed = |report: RelocationReport, reason: WarmingRelocationReason, note: String| {
+        RelocationReport {
+            duration_ms: started.elapsed().as_millis() as u64,
+            reason: Some(reason),
+            note: Some(note),
+            ..report
+        }
+    };
+    let not_checked = |reason, note: String| {
+        PresentRepair::NotChecked(timed(RelocationReport::default(), reason, note))
+    };
+    if warm_beacon::thread_given_up() {
+        return not_checked(WarmingRelocationReason::GivenUp, GIVEN_UP_NOTE.into());
+    }
+    if cancel.is_cancelled() {
+        return not_checked(WarmingRelocationReason::Cancelled, CANCELLED_NOTE.into());
+    }
+    if lane.main_checkout.is_none() {
+        return not_checked(
+            WarmingRelocationReason::OutsideLayout,
+            "the lane target is inside its worktree, outside the managed layout: its outputs \
+             are not checked"
+                .into(),
+        );
+    }
+    let (target, debug) = match open_lane_debug(lane) {
+        Ok(opened) => opened,
+        Err((reason, note)) => return not_checked(reason, note),
+    };
+    let locks = match CargoLocks::try_exclusive_in(&debug, true) {
+        Ok(Some(locks)) => locks,
+        Ok(None) => {
+            return not_checked(
+                WarmingRelocationReason::BuildRunning,
+                "a build holds the lane target: its outputs are not checked this time".into(),
+            )
+        }
+        Err(error) => {
+            return not_checked(
+                WarmingRelocationReason::Unreadable,
+                format!("the lane target's Cargo locks cannot be taken ({error})"),
+            )
+        }
+    };
+    let stop = {
+        let cancel = cancel.clone();
+        move || {
+            if cancel.is_cancelled() {
+                Some(relocation::Stop::Cancelled)
+            } else if warm_beacon::thread_given_up() {
+                Some(relocation::Stop::GivenUp)
+            } else {
+                None
+            }
+        }
+    };
+    let mut budget = relocation::Budget::new(check_limits()).stopped_by(stop);
+    sweep_dropped(&target, &mut budget);
+    let stopped_note = |stop: relocation::Stop| match stop {
+        relocation::Stop::Cancelled => (WarmingRelocationReason::Cancelled, CANCELLED_NOTE),
+        relocation::Stop::GivenUp => (WarmingRelocationReason::GivenUp, GIVEN_UP_NOTE),
+    };
+    integration_seed::test_hook::reach("lane-survey-pass");
+    let survey = match relocation::survey_with(&debug, &lane.cargo_target_dir, &mut budget) {
+        Err(error) if may_pass(&error) => {
+            std::thread::sleep(Duration::from_millis(200));
+            integration_seed::test_hook::reach("lane-survey-pass");
+            relocation::survey_with(&debug, &lane.cargo_target_dir, &mut budget)
+        }
+        surveyed => surveyed,
+    };
+    let survey = match survey {
+        Ok(survey) => survey,
+        Err(error) => {
+            return match relocation::stopped(&error) {
+                Some(stop) => {
+                    let (reason, note) = stopped_note(stop);
+                    PresentRepair::LeftAsIs(timed(RelocationReport::default(), reason, note.into()))
+                }
+                None if relocation::over_budget(&error) => not_checked(
+                    WarmingRelocationReason::OverBudget,
+                    format!("its build outputs could not be checked within bounds ({error})"),
+                ),
+                None => not_checked(
+                    WarmingRelocationReason::Unreadable,
+                    format!("its build outputs cannot be read ({error})"),
+                ),
+            }
+        }
+    };
+    if survey.is_empty() {
+        // What a relocation a crash stopped staged in the lane is no output.
+        let _ = relocation::remove_bounded(&debug, relocation::STAGING_DIR, &mut budget);
+        return PresentRepair::Repaired(RelocationReport {
+            duration_ms: started.elapsed().as_millis() as u64,
+            ..survey
+        });
+    }
+    integration_seed::test_hook::reach("lane-relocation-locked");
+    if let Err(error) = budget.clock() {
+        if let Some(stop) = relocation::stopped(&error) {
+            let (reason, note) = stopped_note(stop);
+            return PresentRepair::LeftAsIs(timed(survey, reason, note.into()));
+        }
+    }
+    let (reached, relocated) = relocation::relocate_with(
+        &debug,
+        &lane.cargo_target_dir,
+        Durability::Synced,
+        &mut budget,
+    );
+    // A relocation stopped part-way keeps what it rewrote and dropped: the
+    // report says so, never that the lane is as it was.
+    let partial = |reason, why: String| {
+        let note = format!(
+            "{why}: relocated as far as it got ({} files, {} units dropped); the next warm-up \
+             checks the rest",
+            reached.files, reached.dropped
+        );
+        PresentRepair::LeftAsIs(timed(reached.clone(), reason, note))
+    };
+    let outcome = match relocated {
+        Ok(()) => PresentRepair::Repaired(RelocationReport {
+            duration_ms: started.elapsed().as_millis() as u64,
+            ..reached
+        }),
+        Err(error) => match relocation::stopped(&error) {
+            Some(relocation::Stop::Cancelled) => partial(
+                WarmingRelocationReason::Cancelled,
+                "the warm-up was cancelled during the relocation".into(),
+            ),
+            Some(relocation::Stop::GivenUp) => partial(
+                WarmingRelocationReason::GivenUp,
+                "the warm-up was given up on during the relocation".into(),
+            ),
+            // A full disk says nothing of the lane: its warm outputs stay.
+            None if relocation::out_of_space(&error) => partial(
+                WarmingRelocationReason::OutOfSpace,
+                format!("its build outputs cannot be relocated ({error})"),
+            ),
+            None if relocation::over_budget(&error) => partial(
+                WarmingRelocationReason::OverBudget,
+                format!("its build outputs cannot be relocated within bounds ({error})"),
+            ),
+            None => remove_present(
+                &target,
+                &debug,
+                cancel,
+                timed(
+                    survey.clone(),
+                    WarmingRelocationReason::RelocationFailed,
+                    String::new(),
+                ),
+                &format!("its build outputs cannot be relocated ({error})"),
+                &mut budget,
+            ),
+        },
+    };
+    drop(debug);
+    drop(locks);
+    outcome
+}
+
+/// Whether a failed survey may pass when run again: an interrupted call, or a
+/// file a build removed between its listing and its open. A refusal (its
+/// permissions, a link) or a bound never does.
+fn may_pass(error: &io::Error) -> bool {
+    if relocation::over_budget(error) || relocation::stopped(error).is_some() {
+        return false;
+    }
+    if error.kind() == io::ErrorKind::NotFound {
+        return true;
+    }
+    #[cfg(unix)]
+    if matches!(error.raw_os_error(), Some(libc::EINTR) | Some(libc::EAGAIN)) {
+        return true;
+    }
+    false
+}
+
+/// What a removal moves a lane's `debug/` aside as, beside it in the lane
+/// target, before removing it.
+const DROPPED_PREFIX: &str = "debug.kronn-dropped-";
+
+/// Remove what earlier removals left moved aside in the lane target, within
+/// the check's budget; past it the rest stays for the next warm-up.
+fn sweep_dropped(target: &rooted_fd::Dir, budget: &mut relocation::Budget) {
+    let Ok(names) = target.names_up_to(rooted_fd::REMOVAL_BATCH) else {
+        return;
+    };
+    for name in names {
+        if !name.to_string_lossy().starts_with(DROPPED_PREFIX) {
+            continue;
+        }
+        if relocation::remove_bounded(target, &name, budget).is_err() && budget.clock().is_err() {
+            return;
+        }
+    }
+}
+
+/// The lane target, opened from its parent without following a link, and its
+/// `debug/`, opened relative to it without following one, on its file system.
+#[cfg(unix)]
+fn open_lane_debug(
+    lane: &WorkerLane,
+) -> Result<(rooted_fd::Dir, rooted_fd::Dir), (WarmingRelocationReason, String)> {
+    let outside = |what: &str| {
+        (
+            WarmingRelocationReason::OutsideLayout,
+            format!("{what}: its outputs are not checked"),
+        )
+    };
+    let unreadable = |what: &str, error: io::Error| {
+        (
+            WarmingRelocationReason::Unreadable,
+            format!("{what} cannot be opened ({error}): its outputs are not checked"),
+        )
+    };
+    let target = match lane.open_in_write_root(&lane.cargo_target_dir, false) {
+        Ok(Some(target)) => target,
+        Ok(None) => return Err(outside("the lane target is gone")),
+        Err(error) if rooted_fd::Dir::is_link_refusal(&error) => {
+            return Err(outside("the lane target is a link"))
+        }
+        Err(error) if rooted_fd::Dir::is_not_a_directory(&error) => {
+            return Err(outside("the lane target is no directory"))
+        }
+        Err(error) => return Err(unreadable("the lane target", error)),
+    };
+    let debug = match target.open_child(DEBUG_DIR) {
+        Ok(Some(debug)) => debug,
+        Ok(None) => return Err(outside("the lane target has no debug/ any more")),
+        Err(error)
+            if rooted_fd::Dir::is_link_refusal(&error)
+                || rooted_fd::Dir::is_not_a_directory(&error) =>
+        {
+            return Err(outside(
+                "the lane target's debug/ is a link or no directory",
+            ))
+        }
+        Err(error) => return Err(unreadable("the lane target's debug/", error)),
+    };
+    let device = target
+        .device()
+        .map_err(|error| unreadable("the lane target", error))?;
+    match rooted_fd::Dir::other_file_system(&debug, OsStr::new(DEBUG_DIR), device) {
+        Ok(false) => Ok((target, debug)),
+        Ok(true) => Err(outside(
+            "the lane target's debug/ is on another file system",
+        )),
+        Err(error) => Err(unreadable("the lane target's debug/", error)),
+    }
+}
+
+#[cfg(not(unix))]
+fn open_lane_debug(
+    _lane: &WorkerLane,
+) -> Result<(rooted_fd::Dir, rooted_fd::Dir), (WarmingRelocationReason, String)> {
+    Err((
+        WarmingRelocationReason::OutsideLayout,
+        "no rooted directory here: the lane's outputs are not checked".into(),
+    ))
+}
+
+const CANCELLED_NOTE: &str =
+    "the warm-up was cancelled before the relocation: the lane is kept as it is";
+/// KT-2226 — a warm-up given up on clones no seed: the lane is the worker's.
+const GIVEN_UP_SEEDING: &str = "the warm-up was given up on: no seed is cloned into the lane";
+const GIVEN_UP_NOTE: &str = "the warm-up was given up on: the lane is left to the worker, as it is";
+
+/// What relocating a fresh clone did and came to, still saying that the
+/// lane's earlier `debug/` was removed first (and counting the time that took).
+fn after_removal(
+    relocated: Option<RelocationReport>,
+    repaired: &Option<PresentRepair>,
+) -> Option<(RelocationReport, WarmingRelocationStatus)> {
+    let Some(PresentRepair::Removed { report, .. }) = repaired else {
+        return relocated.map(|relocated| {
+            let status = clone_status(&relocated);
+            (relocated, status)
+        });
+    };
+    Some(match relocated {
+        Some(relocated) => {
+            let status = clone_status(&relocated);
+            (
+                RelocationReport {
+                    duration_ms: relocated.duration_ms + report.duration_ms,
+                    reason: report.reason,
+                    note: report.note.clone(),
+                    ..relocated
+                },
+                status,
+            )
+        }
+        // Nothing seeded the lane again: what the check found, and that it went.
+        None => (report.clone(), WarmingRelocationStatus::Removed),
+    })
+}
+
+/// A lane `debug/` proven to name another target that could not be
+/// relocated: moved aside whole by one `renameat` in the lane target (same
+/// file system; Cargo's lock files leave with it, so a build that starts makes
+/// a new `debug/` and never one half-deleted), then removed within the check's
+/// budget by an `unlinkat` walk that follows no link and crosses no mount
+/// point. What a bound or an error leaves of it, the next warm-up removes.
+/// When it cannot be moved, its warm marker goes, so the lane's first build
+/// runs again rather than being vouched for. Never once the warm-up is
+/// cancelled or given up on (KT-2226: the lane is the worker's then), and
+/// never when the lane's `debug` is no longer the directory surveyed.
+fn remove_present(
+    target: &rooted_fd::Dir,
+    debug: &rooted_fd::Dir,
+    cancel: &CancellationToken,
+    report: RelocationReport,
+    reason: &str,
+    budget: &mut relocation::Budget,
+) -> PresentRepair {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let found = "the lane target's debug/ names another target";
+    if warm_beacon::thread_given_up() || cancel.is_cancelled() {
+        let (code, why) = if cancel.is_cancelled() {
+            (WarmingRelocationReason::Cancelled, CANCELLED_NOTE)
+        } else {
+            (WarmingRelocationReason::GivenUp, GIVEN_UP_NOTE)
+        };
+        return PresentRepair::LeftAsIs(RelocationReport {
+            reason: Some(code),
+            note: Some(format!("{found}, and {reason}; {why}")),
+            ..report
+        });
+    }
+    let left = |report: RelocationReport, note: String| {
+        PresentRepair::LeftAsIs(RelocationReport {
+            note: Some(note),
+            ..report
+        })
+    };
+    let surveyed = debug.dev_ino();
+    let current = target
+        .open_child(DEBUG_DIR)
+        .and_then(|current| current.map(|dir| dir.dev_ino()).transpose());
+    match (surveyed, current) {
+        (Ok(surveyed), Ok(Some(current))) if surveyed == current => {}
+        _ => {
+            return left(
+                report,
+                format!(
+                    "{found}, and {reason}; its debug/ is no longer the directory checked: \
+                     left as it is"
+                ),
+            )
+        }
+    }
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let aside = format!("{DROPPED_PREFIX}{}-{next}", std::process::id());
+    match target.rename_from(target, DEBUG_DIR, &aside) {
+        Ok(()) => {
+            let note = match relocation::remove_bounded(target, &aside, budget) {
+                Ok(()) => format!("{found}, and {reason}: removed"),
+                Err(error) => format!(
+                    "{found}, and {reason}: moved aside, and removed in part ({error}); the \
+                     next warm-up removes the rest"
+                ),
+            };
+            PresentRepair::Removed {
+                report: RelocationReport {
+                    note: Some(note),
+                    ..report
+                },
+                removed: true,
+            }
+        }
+        Err(moved) => match target.unlink_file(OsStr::new(WARM_MARKER)) {
+            Ok(()) => PresentRepair::Removed {
+                report: RelocationReport {
+                    note: Some(format!(
+                        "{found}, and {reason}; it cannot be moved aside ({moved}): its warm \
+                         marker is removed, so its first build runs"
+                    )),
+                    ..report
+                },
+                removed: false,
+            },
+            Err(unlinked) if unlinked.kind() == io::ErrorKind::NotFound => PresentRepair::Removed {
+                report: RelocationReport {
+                    note: Some(format!(
+                        "{found}, and {reason}; it cannot be moved aside ({moved}), and it \
+                             has no warm marker: its first build runs"
+                    )),
+                    ..report
+                },
+                removed: false,
+            },
+            Err(unlinked) => left(
+                report,
+                format!(
+                    "{found}, and {reason}; it cannot be moved aside ({moved}) nor its warm \
+                     marker removed ({unlinked}): left as it is"
+                ),
+            ),
+        },
+    }
 }
 
 /// [`task_worker_seed_portable::drop_foreign_units`] on a private copy; a copy
@@ -2906,6 +3642,10 @@ fn refresh_newest(
 ) -> Option<SeedRefresh> {
     for removed in integration_seed::prune_gone(repo) {
         tracing::info!(seed = %removed.display(), "seed of a gone branch removed");
+    }
+    // KT-2244 — a seed kept before its outputs were relocated is, once.
+    for repaired in integration_seed::repair_all(repo) {
+        tracing::info!(seed = %repaired.display(), "seed outputs relocated to its target");
     }
     let names_cargo = validations.iter().any(|command| {
         command

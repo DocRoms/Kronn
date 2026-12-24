@@ -379,8 +379,13 @@ pub fn mark_beyond(step: WarmingStepKind, beyond: Duration) {
 /// `false` on a thread no warm-up is bound to.
 pub fn thread_given_up() -> bool {
     BOUND
-        .with(|bound| bound.borrow().as_ref().map(|lease| lease.id))
-        .is_some_and(is_revoked)
+        .with(|bound| {
+            bound
+                .borrow()
+                .as_ref()
+                .map(|lease| (lease.id, lease.generation))
+        })
+        .is_some_and(|(id, generation)| is_revoked(id) || is_retired(generation))
 }
 
 #[cfg(test)]

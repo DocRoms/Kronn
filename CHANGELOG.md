@@ -370,6 +370,9 @@ Release notes for 0.9.3 and earlier are available in the
   value, a bare key and numeric zero. They preserve long-path and Unicode
   settings and explain which local rules are left out when a checkout
   has unsaved files (KT-2120).
+- Cargo builds in a worker checkout keep working after Kronn moves or prunes
+  the build directory of an integration seed. Kronn repairs paths in existing
+  seeds and shows the repair or rebuild in the warm-up steps (KT-2244).
 
 ### Internal
 

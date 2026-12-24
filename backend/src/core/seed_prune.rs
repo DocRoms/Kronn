@@ -41,8 +41,9 @@
 //! `incremental/` is left alone: its directories are keyed by crate name, where
 //! a library and its tests share a name and are both current.
 //!
-//! Never while a build uses the dir: Cargo's own build lock is taken exclusively,
-//! and a held lock makes the prune a no-op that says so.
+//! Never while a build uses the dir: every one of Cargo's own locks on it is
+//! taken exclusively ([`CargoLocks`]), and a held lock makes the prune a no-op
+//! that says so.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -58,8 +59,22 @@ use crate::core::disk_usage::{measure_bounded, MeasureBudget};
 const FINGERPRINT_DIR: &str = ".fingerprint";
 const DEPS_DIR: &str = "deps";
 const BUILD_DIR: &str = "build";
-/// Cargo's advisory lock on a profile directory, held for a build's duration.
+/// Cargo's advisory lock on a profile directory, held for a build's duration:
+/// the only one before Cargo's build-directory split, its artifact directory's
+/// lock since. A directory without one is no Cargo profile directory.
 pub const CARGO_BUILD_LOCK: &str = ".cargo-lock";
+/// Every lock a Cargo may hold on a profile directory for a build. Cargo 1.98
+/// writes `.cargo-build-lock` (its build directory's: a check build, such as
+/// clippy, may hold only that one) and `.cargo-artifact-lock` beside
+/// `.cargo-lock`. KT-2244 — locking `.cargo-lock` alone lets such a build run.
+pub const CARGO_LOCKS: [&str; 3] = [
+    CARGO_BUILD_LOCK,
+    ".cargo-build-lock",
+    ".cargo-artifact-lock",
+];
+/// The locks of [`CARGO_LOCKS`] a [`CargoLocks::try_exclusive`] creates when
+/// asked to: a Cargo that starts then opens the file this one holds, and waits.
+pub(crate) const CREATED_LOCKS: [&str; 3] = CARGO_LOCKS;
 /// The compiler of the latest build is the one every unit written within this
 /// of the newest write agrees on.
 pub const SAME_BUILD_WINDOW: Duration = Duration::from_secs(3600);
@@ -379,37 +394,155 @@ pub fn prune_locked_debug_dir(
     report
 }
 
-/// Take Cargo's build lock on `debug_dir` exclusively, prune what is stale, and
-/// hand the lock back **shared** (the clone that follows holds it so a starting
-/// build waits instead of changing what is being cloned).
+/// Every Cargo lock of one profile directory ([`CARGO_LOCKS`]), held together;
+/// released when dropped.
+#[derive(Debug)]
+pub struct CargoLocks(Vec<fs::File>);
+
+impl CargoLocks {
+    /// Take each lock of `debug_dir` exclusively, none waited for: `Ok(None)`
+    /// while a build holds any of them. A lock file that is missing is skipped,
+    /// or created (`create`: each of [`CREATED_LOCKS`], all three of
+    /// `.cargo-lock`, `.cargo-build-lock` and `.cargo-artifact-lock`); without
+    /// `create`, a directory that has no `.cargo-build-lock` is `Err`. A lock
+    /// file is opened without following a link.
+    pub fn try_exclusive(debug_dir: &Path, create: bool) -> io::Result<Option<Self>> {
+        let mut held = Vec::with_capacity(CARGO_LOCKS.len());
+        for name in CARGO_LOCKS {
+            let mut options = fs::OpenOptions::new();
+            options
+                .read(true)
+                .write(true)
+                .create(create && CREATED_LOCKS.contains(&name))
+                .truncate(false);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+            let lock = match options.open(debug_dir.join(name)) {
+                Ok(lock) => lock,
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound && name != CARGO_BUILD_LOCK =>
+                {
+                    continue
+                }
+                Err(error) => return Err(error),
+            };
+            match FileExt::try_lock_exclusive(&lock) {
+                Ok(()) => held.push(lock),
+                Err(error) if error.kind() == fs2::lock_contended_error().kind() => {
+                    return Ok(None)
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Some(Self(held)))
+    }
+
+    /// [`CargoLocks::try_exclusive`] of the opened `debug`, each lock file
+    /// opened relative to it without following a link (KT-2244: a `debug/`
+    /// a worker swapped for a link is never locked through, nor written). A
+    /// lock file with another name (a hard link to a seed's or the owner's
+    /// lock, which Kronn would then hold) is refused: `Err`.
+    #[cfg(unix)]
+    pub fn try_exclusive_in(
+        debug: &crate::core::rooted_fd::Dir,
+        create: bool,
+    ) -> io::Result<Option<Self>> {
+        use std::os::unix::fs::MetadataExt;
+        let mut held = Vec::with_capacity(CARGO_LOCKS.len());
+        for name in CARGO_LOCKS {
+            let created = create && CREATED_LOCKS.contains(&name);
+            let lock = match debug.open_regular_rw(name)? {
+                Some(lock) => lock,
+                None if created => match debug.create_excl(std::ffi::OsStr::new(name), 0o644) {
+                    Ok(lock) => lock,
+                    // A Cargo made it meanwhile: its own, opened as it is.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => debug
+                        .open_regular_rw(name)?
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?,
+                    Err(error) => return Err(error),
+                },
+                None if name != CARGO_BUILD_LOCK => continue,
+                None => return Err(io::Error::from(io::ErrorKind::NotFound)),
+            };
+            if lock.metadata()?.nlink() > 1 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{name} has other names (a hard link): refused, never locked"),
+                ));
+            }
+            match FileExt::try_lock_exclusive(&lock) {
+                Ok(()) => held.push(lock),
+                Err(error) if error.kind() == fs2::lock_contended_error().kind() => {
+                    return Ok(None)
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Some(Self(held)))
+    }
+
+    /// Off unix there is no directory fd to lock through: refused.
+    #[cfg(not(unix))]
+    pub fn try_exclusive_in(
+        _debug: &crate::core::rooted_fd::Dir,
+        _create: bool,
+    ) -> io::Result<Option<Self>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Cargo's locks are only taken through directory fds (unix)",
+        ))
+    }
+
+    /// Hand every lock back shared: a reader (a clone) holds them so that a
+    /// build that starts waits. flock converts the lock held on a descriptor.
+    pub fn downgrade(&self) -> io::Result<()> {
+        for lock in &self.0 {
+            FileExt::try_lock_shared(lock)?;
+            // On Windows both locks remain held. One unlock releases
+            // the exclusive lock first, leaving the shared one in place.
+            #[cfg(windows)]
+            FileExt::unlock(lock)?;
+        }
+        Ok(())
+    }
+
+    /// Release every lock now.
+    pub fn unlock(&self) {
+        for lock in &self.0 {
+            let _ = FileExt::unlock(lock);
+        }
+    }
+}
+
+/// Take every one of Cargo's locks on `debug_dir` exclusively, prune what is
+/// stale, and hand them back **shared** (the clone that follows holds them so a
+/// starting build waits instead of changing what is being cloned).
 ///
-/// `Err` when the lock cannot be had: a build is writing the directory, or it
+/// `Err` when the locks cannot be had: a build is writing the directory, or it
 /// has no Cargo lock (so it is not a Cargo profile directory). The directory is
 /// then untouched.
 pub fn prune_and_lock_shared(
     debug_dir: &Path,
     locked_packages: Option<&HashSet<String>>,
-) -> Result<(fs::File, PruneReport), String> {
-    let lock = fs::File::open(debug_dir.join(CARGO_BUILD_LOCK))
-        .map_err(|error| format!("no Cargo build lock ({error})"))?;
-    FileExt::try_lock_exclusive(&lock).map_err(|_| "a build is writing it".to_string())?;
+) -> Result<(CargoLocks, PruneReport), String> {
+    let locks = match CargoLocks::try_exclusive(debug_dir, false) {
+        Ok(Some(locks)) => locks,
+        Ok(None) => return Err("a build is writing it".to_string()),
+        Err(error) => return Err(format!("no Cargo build lock ({error})")),
+    };
     let report = prune_locked_debug_dir(debug_dir, locked_packages);
-    // flock converts the lock held on this descriptor.
-    FileExt::try_lock_shared(&lock)
+    locks
+        .downgrade()
         .map_err(|_| "a build took it while it was being pruned".to_string())?;
-    // Windows holds both instead, and one unlock releases the exclusive one first.
-    #[cfg(windows)]
-    FileExt::unlock(&lock)
-        .map_err(|error| format!("its exclusive lock cannot be released ({error})"))?;
-    Ok((lock, report))
+    Ok((locks, report))
 }
 
 /// [`prune_and_lock_shared`] without keeping the lock: the prune on its own,
 /// for a caller that does not clone afterwards.
 pub fn prune_seed(debug_dir: &Path, locked_packages: Option<&HashSet<String>>) -> PruneOutcome {
     match prune_and_lock_shared(debug_dir, locked_packages) {
-        Ok((lock, report)) => {
-            let _ = FileExt::unlock(&lock);
+        Ok((locks, report)) => {
+            locks.unlock();
             PruneOutcome::Pruned(report)
         }
         Err(reason) => PruneOutcome::Skipped(reason),
