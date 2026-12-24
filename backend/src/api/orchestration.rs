@@ -22011,6 +22011,11 @@ pub async fn resume_claimed_execution(
             )),
         };
     }
+    // The status advises a reassignment after two undelivered ends: refused here
+    // as on an escalation, before anything is written.
+    if let Some(refused) = refuse_resume_after_two_ends(&state.db, &snapshot).await {
+        return Json(refused);
+    }
     // KT-1537 — an `Interrupted` execution whose decision was consumed was
     // interrupted again after that resume: arm a fresh decision instead of
     // refusing it. A replayed resume finds the execution moved on, not here.
@@ -22289,7 +22294,8 @@ async fn resume_escalated_execution(
             reassignable,
             ended_twice,
         }) => {
-            return Json(escalated_refusal(
+            return Json(resume_refusal(
+                TaskExecutionStatus::Escalated,
                 recovery.as_ref(),
                 reassignable,
                 ended_twice,
@@ -22337,8 +22343,39 @@ async fn resume_escalated_execution(
     }
 }
 
-/// KT-1708 — the refusal of `/resume` on an escalation it cannot apply.
-fn escalated_refusal(
+/// The refusal of `/resume` on an `Interrupted` worker that ended twice in a row
+/// without delivering, as its status advises.
+async fn refuse_resume_after_two_ends(
+    db: &Database,
+    snapshot: &ExecutionRecoveryView,
+) -> Option<ApiResponse<ExecutionRecoveryView>> {
+    let recovery = snapshot.recovery.as_ref()?;
+    if snapshot.execution.status != TaskExecutionStatus::Interrupted
+        || recovery.recovery_action != ExecutionRecoveryAction::ResumeWorker
+        || !crate::db::orchestration::is_undelivered_worker_reason(&recovery.recovery_reason)
+        // Kronn's own stops say nothing of the worker: their advice is to resume.
+        || [
+            crate::db::orchestration::WORKER_TIMED_OUT_REASON,
+            crate::db::orchestration::WORKER_INACTIVE_REASON,
+            crate::db::orchestration::WORKER_NETWORK_OUTAGE_REASON,
+        ]
+        .iter()
+        .any(|reason| recovery.recovery_reason.starts_with(reason))
+    {
+        return None;
+    }
+    let id = snapshot.execution.id.clone();
+    let ends = db
+        .with_read_conn(move |conn| crate::db::orchestration::undelivered_ends_in_a_row(conn, &id))
+        .await
+        .ok()?;
+    (ends >= 2)
+        .then(|| resume_refusal(TaskExecutionStatus::Interrupted, Some(recovery), true, true))
+}
+
+/// KT-1708 — the refusal of `/resume` on a parked execution it cannot apply to.
+fn resume_refusal(
+    status: TaskExecutionStatus,
     recovery: Option<&crate::models::TaskExecutionRecovery>,
     reassignable: bool,
     ended_twice: bool,
@@ -22372,8 +22409,9 @@ fn escalated_refusal(
     ApiResponse::err_coded(
         ApiErrorCode::ExecutionEscalated,
         format!(
-            "execution is Escalated by recovery `{action}` ({reason}): task_exec_resume does \
-             not apply to it; {way_out}"
+            "execution is {} by recovery `{action}` ({reason}): task_exec_resume does \
+             not apply to it; {way_out}",
+            status.as_str()
         ),
     )
     .with_error_params(params.into_iter().collect())

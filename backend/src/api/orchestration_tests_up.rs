@@ -48206,6 +48206,61 @@ async fn a_host_sleep_interrupts_no_worker_and_revives_a_dead_one_once() {
     assert_eq!(notices().await, 1);
 }
 
+/// GitHub #1269 — an `Interrupted` worker that ended twice in a row without
+/// delivering is refused like an escalated one, and nothing is written.
+#[tokio::test]
+async fn an_interrupted_worker_that_ended_twice_undelivered_is_not_resumed() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let working = worker_before_restart(&db, repo.path(), "interrupted-twice", Some(true)).await;
+    let second = working.dispatch_job_id.clone().unwrap();
+    db.with_conn(move |conn| {
+        crate::db::agent_dispatch::mark_failed(conn, &second, "the worker failed again")?;
+        crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
+            conn,
+            &second,
+            "worker_failed_without_delivery",
+            &backend_actor(),
+        )?
+        .context("the second end parks the execution")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let parked = exec_of(&db, &working.id).await;
+    assert_eq!(parked.status, TaskExecutionStatus::Interrupted);
+    // Its decision waiting, then consumed: refused both ways.
+    for pending in [1, 0] {
+        let id = parked.id.clone();
+        db.with_conn(move |conn| {
+            Ok(conn.execute(
+                "UPDATE task_execution_recovery SET pending = ?2 WHERE task_execution_id = ?1",
+                rusqlite::params![id, pending],
+            )?)
+        })
+        .await
+        .unwrap();
+        let before = escalation_footprint(&db, &parked).await;
+        let Json(refused) =
+            resume_execution(State(recovery_test_state(&db)), Path(parked.id.clone())).await;
+        assert!(!refused.success);
+        assert_eq!(refused.error_code.as_deref(), Some("execution_escalated"));
+        assert_eq!(
+            refused.error_params.get("next_tool").map(String::as_str),
+            Some("task_exec_reassign")
+        );
+        let error = refused.error.unwrap_or_default();
+        assert!(
+            error.starts_with("execution is Interrupted") && error.contains("twice in a row"),
+            "{error}"
+        );
+        let after = exec_of(&db, &parked.id).await;
+        assert_eq!(after.status, TaskExecutionStatus::Interrupted);
+        assert_eq!(after.dispatch_job_id, parked.dispatch_job_id);
+        assert_eq!(escalation_footprint(&db, &parked).await, before);
+    }
+}
+
 /// KT-2235 — a worker process that ends badly after its delivery leaves the
 /// status on the delivery, without a failure to explain.
 #[tokio::test]
