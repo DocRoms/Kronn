@@ -88,6 +88,16 @@ afterEach(() => {
 });
 
 describe('ProjectLinkedRepos — rendering', () => {
+  it('says what an audit reads there, with or without a linked repo', () => {
+    for (const currentRepos of [[], [REPO_API]]) {
+      wrap({ currentRepos });
+      const panel = screen.getByTestId('linked-repos-audit-access');
+      expect(panel.textContent).toMatch(/lecture seule/);
+      expect(panel.textContent).toMatch(/Accès complet/);
+      cleanup();
+    }
+  });
+
   it('shows the empty-state hint when there are no repos', () => {
     wrap({ currentRepos: [] });
     expect(screen.getByText(/Aucun dépôt lié/i)).toBeDefined();

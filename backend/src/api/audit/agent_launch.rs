@@ -400,10 +400,28 @@ impl AuditAgentLauncher {
         step_target: &str,
         activity: Option<crate::agents::activity::AgentActivitySink>,
     ) -> Result<AgentProcess, String> {
+        // Confined where Kronn closes its writes: an HTTP agent always is.
+        let full_access = self.http.is_none() && self.runs_unconfined(agent_type).await;
+        // KT-2457 — read again at each step: what the prompt says of a linked
+        // repository is what this launch opens.
+        let (registered, linked) = super::linked_reach::plan(
+            &self.state.db,
+            super::linked_reach::Launch {
+                project_id: self.project_id.get().map(String::as_str),
+                agent: agent_type,
+                work_dir: project_path,
+                opener: self.opener.as_ref(),
+                unconfined: full_access || runner::runs_only_at_full_access(agent_type),
+            },
+        )
+        .await;
+        // First, so a step's prompt still ends on its own directive.
+        let prompt = &match &linked.prompt {
+            Some(block) => format!("{block}\n{prompt}"),
+            None => prompt.to_string(),
+        };
         let Some(http) = &self.http else {
             let access = self.full_level_access(agent_type).await;
-            // A level lowered during the run confines the next step.
-            let full_access = self.runs_unconfined(agent_type).await;
             return runner::start_agent_with_config(AgentStartConfig {
                 provenance: Some(self.provenance.clone()),
                 activity,
@@ -417,13 +435,8 @@ impl AuditAgentLauncher {
                 cancel_token: if self.acp { cancel } else { None },
                 audit_run_id: self.run_id.get().map(String::as_str),
                 user_config_project_id: self.project_id.get().map(String::as_str),
-                ..AgentStartConfig::new(
-                    agent_type,
-                    project_path_str,
-                    prompt,
-                    tokens,
-                    runner::RegisteredProjects::read(&self.state.db).await,
-                )
+                linked_checkouts: &linked.open,
+                ..AgentStartConfig::new(agent_type, project_path_str, prompt, tokens, registered)
             })
             .await;
         };
@@ -443,6 +456,7 @@ impl AuditAgentLauncher {
                     self.state.clone(),
                     project_path.to_path_buf(),
                     Some(step_target),
+                    linked.open.clone(),
                 ),
             ),
             model_tiers: Some(&http.model_tiers),
@@ -452,13 +466,7 @@ impl AuditAgentLauncher {
             external_http: self.connection.as_ref().map(|(_, runtime)| runtime),
             model_override: connection_model.as_deref(),
             cancel_token: cancel,
-            ..AgentStartConfig::new(
-                agent_type,
-                &resolved,
-                prompt,
-                tokens,
-                runner::RegisteredProjects::read(&self.state.db).await,
-            )
+            ..AgentStartConfig::new(agent_type, &resolved, prompt, tokens, registered)
         })
         .await
     }

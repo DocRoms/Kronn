@@ -3385,6 +3385,10 @@ pub struct AgentStartConfig<'a> {
     /// opened read-only under the room policy, which reads nothing beyond them
     /// and the working directory.
     pub room_checkouts: &'a [super::read_only_repos::VerifiedCheckout],
+    /// KT-2457 — the repositories linked to an audited project, validated by the
+    /// audit launcher and re-checked here: a confined Claude Code or Codex reads
+    /// them and never writes them. Empty for every other launch.
+    pub linked_checkouts: &'a [super::read_only_repos::VerifiedCheckout],
     /// KT-2103 — what the access level lets this discussion turn do. Only a
     /// Claude Code or Codex room launch reads it: a confined one always gets the
     /// room policy, with or without opened projects. `None` = the launch decides
@@ -3616,6 +3620,7 @@ impl<'a> AgentStartConfig<'a> {
             read_only_repos: &[],
             read_only_dirs: &[],
             room_checkouts: &[],
+            linked_checkouts: &[],
             access: None,
             registered,
             room_scope_prompt: "",
@@ -4695,13 +4700,14 @@ pub fn claude_undecided_settings(
     full_access: bool,
     work_dir: &Path,
     registered: &RegisteredProjects,
+    linked: &[super::read_only_repos::VerifiedCheckout],
 ) -> Result<Option<String>, String> {
     if *agent != AgentType::ClaudeCode || task_worker || access.is_some() || full_access {
         return Ok(None);
     }
     match registered {
         RegisteredProjects::Known(paths) => {
-            super::read_only_repos::claude_registered_settings(work_dir, paths)
+            super::read_only_repos::claude_linked_settings(work_dir, paths, linked)
         }
         RegisteredProjects::Unknown(_) => Ok(Some(
             serde_json::json!({
@@ -4722,6 +4728,7 @@ pub fn claude_launch_policy(
     full_access: bool,
     work_dir: &Path,
     registered: &RegisteredProjects,
+    linked: &[super::read_only_repos::VerifiedCheckout],
 ) -> Result<Option<Vec<String>>, String> {
     if claude_restricted(agent, task_worker, access) {
         return super::read_only_repos::restricted_claude_args(work_dir).map(Some);
@@ -4733,6 +4740,7 @@ pub fn claude_launch_policy(
         full_access,
         work_dir,
         registered,
+        linked,
     )?
     .map(|settings| vec!["--settings".to_string(), settings]))
 }
@@ -5043,12 +5051,19 @@ pub async fn start_agent_classified(
                 config
                     .room_checkouts
                     .iter()
+                    .chain(config.linked_checkouts)
                     .map(|checkout| checkout.root().to_path_buf()),
             )
             .collect();
         let registered = config.registered.clone();
+        let linked = config.linked_checkouts.to_vec();
         tokio::task::spawn_blocking(move || {
-            codex_registered_hiding(cfg!(target_os = "linux"), &work_dir, &opened, &registered)
+            let linux = cfg!(target_os = "linux");
+            let mut outside = codex_registered_hiding(linux, &work_dir, &opened, &registered)?;
+            outside
+                .hidden
+                .extend(super::read_only_repos::codex_linked_hidden(linux, &linked)?);
+            Ok(outside)
         })
         .await
         .map_err(|error| format!("registered projects resolution failed: {error}"))
@@ -5668,6 +5683,7 @@ pub async fn start_agent_classified(
             launch_full_access,
             &work_dir,
             &config.registered,
+            config.linked_checkouts,
         )
         .map_err(StartFailure::refused)?
         .map(LaunchPolicy::Claude)

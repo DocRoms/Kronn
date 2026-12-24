@@ -14,6 +14,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, ExternalLink, Folder, AlertCircle, Sparkles } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { Dropdown } from './Dropdown';
+import { Notice } from './ui/Notice';
 import { projects as projectsApi } from '../lib/api';
 import type { LinkedRepo, LinkedRepoDocStatus } from '../types/generated';
 
@@ -211,6 +212,9 @@ export function ProjectLinkedRepos({ projectId, currentRepos, onUpdate, inlineSu
       <p className="text-xs text-muted" style={{ marginBottom: 8 }}>
         {t('linkedRepos.hint')}
       </p>
+      <Notice tone="info" title={t('linkedRepos.auditTitle')} testId="linked-repos-audit-access">
+        {t('linkedRepos.auditBody')}
+      </Notice>
 
       {currentRepos.length === 0 && !drafting && (
         <p className="text-xs text-ghost" style={{ marginBottom: 8 }}>{t('linkedRepos.empty')}</p>

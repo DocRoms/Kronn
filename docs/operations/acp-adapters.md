@@ -47,10 +47,10 @@ with a resume hint, and `full_access` cannot override their worker policy.
 The common process launcher supplies delivery context and worktree-local
 temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
-[src: file: backend/src/agents/runner.rs:6359-6387#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:6375-6403#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4569-4587#task_worker_route_policy]
-[src: file: backend/src/agents/runner.rs:5699#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:17434-17444#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:5715#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:17452-17462#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:349-488#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -62,8 +62,8 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs:230-304#AdapterTurn]
 [src: file: backend/src/acp/adapter_process.rs:307-326#install]
 [src: file: backend/src/acp/adapter_process.rs:351-361#cancel]
-[src: file: backend/src/agents/runner.rs:7438-7469#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:7443-7468#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:7456-7487#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:7461-7486#acp_failure_diagnostic]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
 `--resume` of a deleted one fails the turn ("No conversation found with session
@@ -92,7 +92,7 @@ The desktop resolves it through Tauri's resource directory and sets
 configured but missing executable fails closed instead of using a developer's
 source checkout. Docker and source development keep the existing script route.
 [src: file: desktop/src-tauri/src/main.rs:1207-1225#KRONN_INTERNAL_MCP_EXECUTABLE]
-[src: file: backend/src/agents/runner.rs:7889-7908#resolve_internal_mcp_command]
+[src: file: backend/src/agents/runner.rs:7907-7926#resolve_internal_mcp_command]
 
 The embedded backend exports its actual loopback port as `KRONN_BACKEND_URL`
 before starting agent dispatch and MCP configuration sync. Generated desktop
@@ -106,13 +106,13 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:15645-15696#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:15663-15714#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:12244-12254#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:12248-12258#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -169,7 +169,7 @@ lists it under its own name, with the CLI's detail when it gives one, else
 « failed to start, no detail from the CLI » (Claude 2.1.353 gives only the
 status).
 [src: file: backend/src/agents/tool_trace.rs:10-24#MARKER]
-[src: file: backend/src/agents/runner.rs:6886-6902#acp_call_marker]
+[src: file: backend/src/agents/runner.rs:6902-6918#acp_call_marker]
 [src: file: backend/src/agents/tool_trace.rs:53-76#ToolCallTimer]
 [src: file: backend/src/agents/tool_trace.rs:94-151#safe_excerpt]
 [src: file: backend/src/agents/tool_trace.rs:212-245#from_acp]
@@ -203,8 +203,8 @@ When the adapter route is taken, the backend logs an `info`-level line
 (`"Starting shared ACP adapter session…"`) naming the agent and worker mode;
 the direct compatibility override is also logged. The actual route is visible
 in the logs without inspecting code.
-[src: file: backend/src/agents/runner.rs:5677-5681#acp_route]
-[src: file: backend/src/agents/runner.rs:5766-5773#AdaptedAcp]
+[src: file: backend/src/agents/runner.rs:5693-5697#acp_route]
+[src: file: backend/src/agents/runner.rs:5782-5789#AdaptedAcp]
 
 Every permission decision — live, for a native ACP agent's
 `session/request_permission`, or the adapters' static pre-session policy — is
@@ -379,7 +379,7 @@ project path never reuses that identifier.
   injection without putting values in adapter argv/payloads yet, so they omit
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
-  [src: file: backend/src/agents/runner.rs:7610-7683#acp_project_mcp_servers]
+  [src: file: backend/src/agents/runner.rs:7628-7701#acp_project_mcp_servers]
   [src: file: backend/src/acp/claude_adapter.rs:174-299#initialize]
   [src: file: backend/src/acp/codex_adapter.rs:305-446#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
@@ -413,7 +413,7 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   [src: file: backend/src/acp/codex_adapter.rs:305-335#codex_project_mcp_override]
   [src: file: backend/src/models/workflows.rs:2124-2145#validate]
 - Native ACP agents: `session/new` offers only the narrowed bridge, or no
-  server. [src: file: backend/src/agents/runner.rs:7587-7608#declared_mcp_servers]
+  server. [src: file: backend/src/agents/runner.rs:7605-7626#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
   [src: file: backend/scripts/disc-introspection-mcp.py:6166-6181#_declared_step_tools]

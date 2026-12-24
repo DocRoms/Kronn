@@ -52,7 +52,7 @@ this state, including already audited projects; the optional-offer bypass cannot
 skip accepted commits pending integration.
 [src: file: backend/src/api/projects/template_merge.rs:381-389#audit_launch_refusal]
 [src: file: backend/src/api/audit/full.rs:275-277#audit_launch_refusal]
-[src: file: backend/src/api/audit/full.rs:433-454#audit_launch_refusal]
+[src: file: backend/src/api/audit/full.rs:427-448#audit_launch_refusal]
 [src: file: backend/src/api/audit/drift.rs:295-297#audit_launch_refusal]
 [src: file: backend/src/api/audit/drift.rs:549-575#audit_launch_refusal]
 [src: file: backend/src/api/audit/revalidate.rs:732-734#audit_launch_refusal]

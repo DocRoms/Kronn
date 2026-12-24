@@ -474,12 +474,6 @@ pub async fn run_partial_pipeline(
     let project_rules = briefing_notes
         .as_deref()
         .and_then(super::briefing_rules::parse);
-    // KT-926 — the only other repos this prompt names are the ones the user
-    // explicitly linked to the project. Never the list of the machine's Kronn
-    // projects: the prompt goes to the model provider, and a companion list
-    // would be copied into a versioned `docs/AGENTS.md`.
-    let linked_repos_block =
-        crate::api::projects::format_linked_repos_for_prompt(&project.linked_repos);
     let docs_root = match crate::core::docs_location::DocsRoot::for_project(&project_path) {
         Ok(docs_root) => docs_root,
         Err(reason) => {
@@ -994,9 +988,6 @@ pub async fn run_partial_pipeline(
                     analysis_step.target_file,
                     briefing_docs_on,
                 ));
-            }
-            if let Some(ref block) = linked_repos_block {
-                full_prompt.push_str(&format!("\n\n{}\n", block));
             }
             if analysis_step.target_file.ends_with("inconsistencies-tech-debt.md") {
                 full_prompt.push_str(&super::step8_context_block(&detector_signals, &ecosystems, &prior_td_digests, &docs_root));

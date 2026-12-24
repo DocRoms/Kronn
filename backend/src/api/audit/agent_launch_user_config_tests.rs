@@ -451,3 +451,77 @@ async fn a_cross_audit_agent_follows_the_value_of_the_project_it_audits() {
     assert_eq!(other.len(), 1, "{other:?}");
     assert!(!other[0].contains(IGNORED), "{other:?}");
 }
+
+// KT-2457 — a confined Claude step reads the repositories linked to its project by a
+// rule, on both routes: no added directory, no edit there, no shell. Unconfined, its
+// command line is unchanged.
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
+async fn a_confined_claude_step_reads_the_linked_repositories_by_rule() {
+    use crate::api::other_projects_fixture::register_project;
+    use crate::models::{TrustLevel, TrustScope};
+    for (level, open) in [(TrustLevel::Standard, true), (TrustLevel::Full, false)] {
+        let claude = ScriptedClaudeOnPath::install();
+        let state = fresh_state();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        for name in ["work", "api"] {
+            std::fs::create_dir(root.join(name)).unwrap();
+            let init = crate::core::cmd::git_cmd()
+                .arg("init")
+                .arg(root.join(name))
+                .output()
+                .unwrap();
+            assert!(init.status.success());
+        }
+        let api = root.join("api").to_string_lossy().into_owned();
+        let work = root.join("work").to_string_lossy().into_owned();
+        let links = serde_json::json!({"linked_repos": [{
+            "id": "l", "name": "api", "kind": "api", "location": api, "description": ""
+        }]});
+        register_project(&state, PROJECT_ID, "work", &work, links).await;
+        register_project(&state, "api", "api", &api, serde_json::json!({})).await;
+        let _values = UserConfigValues::set(None).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::trust::set_level(conn, TrustScope::Instance, None, level, "t")
+            })
+            .await
+            .unwrap();
+        let launcher = AuditAgentLauncher::for_request(&state, &AgentType::ClaudeCode, None, None)
+            .await
+            .unwrap();
+        launcher.bind_project(PROJECT_ID);
+        let tokens = state.config.read().await.tokens.clone();
+        let mut process = launcher
+            .start(
+                &AgentType::ClaudeCode,
+                ModelTier::Default,
+                &root.join("work"),
+                &work,
+                "step",
+                &tokens,
+                None,
+                "docs/AGENTS.md",
+                None,
+            )
+            .await
+            .expect("the audit agent starts");
+        while process.next_line().await.is_some() {}
+        let started = claude.step_arguments();
+        assert_eq!(started.len(), 1, "{started:?}");
+        let line = &started[0];
+        assert!(!line.contains("--add-dir"), "{line}");
+        for rule in [
+            format!("\"allow\":[\"Read(/{api}/**)\"]"),
+            format!("\"Edit(/{api}/**)\""),
+            format!("\"Write(/{api}/**)\""),
+            format!("\"Read(/{api}/**/.env*)\""),
+            "\"Bash\"".to_string(),
+        ] {
+            assert_eq!(line.contains(&rule), open, "{level:?} {rule}: {line}");
+        }
+        assert!(!line.contains(&format!("\"Read(/{api})\"")), "{line}");
+    }
+}

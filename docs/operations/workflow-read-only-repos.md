@@ -24,7 +24,7 @@ permission-pattern characters, overlap with the working directory, unsupported
 agents and native Windows launches are rejected before dispatch. The list does
 not accept workflow template expressions.
 [src: file: backend/src/agents/read_only_repos.rs:3164-3403#resolve_with_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:4229-4264#canonical_directory]
+[src: file: backend/src/agents/read_only_repos.rs:4343-4378#canonical_directory]
 [src: file: backend/src/api/workflow_step_schema.json:18#read_only_repos]
 
 Claude receives `--add-dir` together with `Edit` deny rules and sandbox
@@ -36,7 +36,7 @@ It keeps the standard broad filesystem read access; the declared directories
 are never added as writable roots, including when they live under a temporary
 directory; where Kronn's own profile replaces Codex's sandbox, it denies them again
 after the temp allows (KT-2451). `--strict-config` rejects unsupported Codex settings.
-[src: file: backend/src/agents/read_only_repos.rs:4118-4249#args]
+[src: file: backend/src/agents/read_only_repos.rs:4118-4363#args]
 [Claude permission rules](https://code.claude.com/docs/en/permissions)
 [Claude sandbox](https://code.claude.com/docs/en/sandboxing)
 [Codex permissions](https://learn.chatgpt.com/docs/permissions)
@@ -69,12 +69,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5661-5662#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6542-6545#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5825-5827#launch_policy]
+[src: file: backend/src/agents/runner.rs:5676-5677#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6558-6561#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5841-5843#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
-[src: file: backend/src/agents/runner.rs:17171-17180#sandbox_required]
-[src: file: backend/src/agents/runner.rs:17440-17444#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17189-17198#sandbox_required]
+[src: file: backend/src/agents/runner.rs:17458-17462#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -82,8 +82,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16998-17017#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:17182-17197#is_codex]
+[src: file: backend/src/agents/runner.rs:17016-17035#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:17200-17215#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -510,7 +510,7 @@ path, since the cwd is the copy. The copy goes with the artifacts directory.
 The automated policy and dispatch regressions use temporary repositories and
 fake CLI processes. They verify declarations and arguments; they do not prove
 vendor sandbox enforcement.
-[src: file: backend/src/agents/read_only_repos.rs:4282-4303#fixture]
+[src: file: backend/src/agents/read_only_repos.rs:4396-4417#fixture]
 [src: file: backend/tests/adapter_worker_policy.rs:41#default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries]
 
 The dispatch regression checks initial and resumed Codex adapter arguments:
@@ -547,3 +547,31 @@ trust override. Both argument regressions are now covered. The principal still
 needs to rerun the Codex host probe after the inline-table fix and update the
 stored autoCode prompt.
 [src: user: 2026-09-28: KT-806 request_changes reviews of f474ecd2 and bf00da66]
+
+## Audits: the repositories linked to the project (KT-2457)
+
+A Full audit, a partial one and a cross-agent check read the local repositories
+linked to the project. Nothing is declared in the audit. The links, and for an
+audit an agent opened the grants of every room behind it, are read again at each
+step: an unlinked repository or a revoked grant closes at the next one. The same
+decision writes what the prompt says of each repository.
+[src: file: backend/src/api/audit/linked_reach.rs:56-74#plan]
+
+A repository stays closed, with the reason in the prompt, when it is a URL, a path
+through a link, not the root of a Git checkout, overlaps the audited project or
+Kronn's data, or holds another project registered in Kronn. The audit goes on.
+
+| Agent, below Full access | How it reads | What stays closed |
+|---|---|---|
+| Claude Code | a `Read` allow rule | edits, the secrets by name, and the whole shell |
+| Codex | the sandbox shows the repository | writes, and the secrets |
+| HTTP agent | a read-only root of Kronn's file tools | writes, and the secrets |
+
+Claude Code gets no `--add-dir`: in `acceptEdits` an added directory accepts `cp` and
+`mv`, and its skills are loaded. The shell is closed because a `grep -r` there prints a
+file that a `Read` rule denies (checked on Claude Code 2.1.358). `Grep` and `Glob` stay.
+[src: file: backend/src/agents/read_only_repos.rs:4181-4215#claude_linked_settings]
+[src: file: backend/src/agents/read_only_repos.rs:4219-4237#codex_linked_hidden]
+
+At Full access an agent runs outside Kronn's confinement, as everywhere else: it can
+read a linked repository, and nothing but its prompt keeps it from writing there.

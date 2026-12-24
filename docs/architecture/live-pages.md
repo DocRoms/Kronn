@@ -878,8 +878,8 @@ Where a board acts (KT-2210):
   then.
 
 `[src: file: backend/src/workflows/task_board_step.rs:229-231#board_task]`
-`[src: file: backend/src/workflows/task_board_step.rs:510-518#board_project]`
-`[src: file: backend/src/workflows/task_board_step.rs:539-543#board_projects]`
+`[src: file: backend/src/workflows/task_board_step.rs:512-520#board_project]`
+`[src: file: backend/src/workflows/task_board_step.rs:541-545#board_projects]`
 `[src: file: backend/src/db/planning.rs:511-517#keep_board_tags]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:21#kt2210_board_tasks]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:65#kt2210_board_rooms]`
@@ -1182,8 +1182,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10524-10566#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11054#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10526-10568#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11056#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:396-403#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records

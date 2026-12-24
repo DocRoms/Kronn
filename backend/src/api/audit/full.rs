@@ -305,12 +305,6 @@ pub async fn full_audit_opened(
         .and_then(super::briefing_rules::parse);
     // KT-1183 — experimental cross-agent audit; `None` keeps every step single-agent.
     let cross_agents = super::cross_audit::briefing_cross_agents(briefing_notes.as_deref(), None);
-    // KT-926 — the only other repos this prompt names are the ones the user
-    // explicitly linked to the project. Never the list of the machine's Kronn
-    // projects: the prompt goes to the model provider, and a companion list
-    // would be copied into a versioned `docs/AGENTS.md`.
-    let linked_repos_block =
-        crate::api::projects::format_linked_repos_for_prompt(&project.linked_repos);
     // KT-1320 — a resume or a step retry runs on the footing of the run it
     // continues, unless the request names another tier or connection.
     let resumed_run = match req.resume_run_id.clone() {
@@ -1580,9 +1574,6 @@ pub async fn full_audit_opened(
             let legacy_dir_exists = docs_root.file(&project_path, "legacy").is_dir();
             if legacy_dir_exists {
                 full_prompt.push_str(&docs_root.relocate(include_str!("prompts/legacy-docs.md")));
-            }
-            if let Some(ref block) = linked_repos_block {
-                full_prompt.push_str(&format!("\n\n{}\n", block));
             }
 
             // 0.8.3 (#274) — per-step instrumentation. The audit UI

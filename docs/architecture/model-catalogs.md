@@ -43,7 +43,7 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
-[src: file: backend/src/agents/runner.rs:4038-4057#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:4043-4062#resolve_model_flag]
 
 A named HTTP connection that was read once is read again before a launch when
 its listing is older than the CLI catalogues' TTL (KT-2058). This read calls no
@@ -148,7 +148,7 @@ that lists no models keeps its own default: there is nothing to match. A
 session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
-[src: file: backend/src/agents/runner.rs:7097-7151#offers_model_catalogue]
+[src: file: backend/src/agents/runner.rs:7113-7167#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2188-2197#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2198-2229#select_model]
 
@@ -238,11 +238,11 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:16169-16209#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:16300-16331#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16187-16227#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16318-16349#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:6359-6387#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:6375-6403#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is
