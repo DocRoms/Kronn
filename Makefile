@@ -450,7 +450,7 @@ yarn-test-changed:
 	@echo "$(CYAN)▸ Running frontend unit tests for persisted validation gates...$(RESET)"
 	cd frontend && pnpm test
 
-## Run frontend E2E tests (Playwright). Pre-req: `make dev` running (Vite + backend).
+## Run frontend E2E tests (Playwright). Set KRONN_VITE_BACKEND_URL to a sandbox (frontend/e2e/README.md).
 test-e2e:
 	@echo "$(CYAN)▸ Running E2E tests (Playwright)...$(RESET)"
 	cd frontend && pnpm test:e2e

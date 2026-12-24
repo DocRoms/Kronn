@@ -5,19 +5,24 @@ Tests end-to-end qui pilotent un vrai navigateur (Chromium headless) contre Vite
 ## Quick start
 
 ```bash
-# Pré-requis : backend Kronn running (Docker `./kronn start` ou `make dev-backend`)
+# Depuis la racine du dépôt, après compilation du backend
+tmp=$(mktemp -d)
+pid=$(KRONN_E2E_DEV_UI_PORT=5174 scripts/e2e-sandbox-backend.sh "$tmp/data" 61140)
+export VITE_DEV_PORT=5174 KRONN_VITE_BACKEND_URL=http://127.0.0.1:61140
 make test-e2e          # ou: cd frontend && pnpm test:e2e
 make test-e2e-ui       # UI Playwright (debug visuel, headed)
+kill "$pid"
 ```
 
 Vite dev server est auto-spawné par Playwright (cf. `playwright.config.ts::webServer`). Le backend doit tourner séparément.
 
-Pour valider contre une instance isolée sans toucher au Kronn local sur
-`:3140`/`:5173`, les deux ports sont configurables :
+Choisissez un port Vite libre pour éviter de réutiliser un serveur relié à votre instance
+personnelle. Playwright exige une URL explicite. Pour un backend de test déjà lancé
+sur le port 3146, utilisez la commande suivante depuis `frontend`.
 
 ```bash
 VITE_DEV_PORT=5174 \
-KRONN_BACKEND_URL=http://127.0.0.1:3146 \
+KRONN_VITE_BACKEND_URL=http://127.0.0.1:3146 \
 pnpm test:e2e
 ```
 

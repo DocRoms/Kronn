@@ -1,4 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
+// Refuse a missing backend before Vite starts, even for UI-only specs.
+import './e2e/fixtures/backend-url';
 import { assertPublicationSandbox } from './e2e/fixtures/publication-sandbox.mjs';
 
 const publicationSandbox = Boolean(process.env.KRONN_SANDBOX_DIR);
@@ -13,8 +15,8 @@ const devUrl = `http://localhost:${devPort}`;
  * # Architecture
  *
  * Tests target the Vite dev server on `VITE_DEV_PORT` (5173 by default).
- * Vite proxies `/api` and `/ws` to `KRONN_BACKEND_URL` (:3140 by default,
- * cf. `vite.config.ts`). Playwright therefore drives the full stack as the
+ * Vite and direct requests use KRONN_VITE_BACKEND_URL first, then
+ * KRONN_BACKEND_URL. Playwright therefore drives the full stack as the
  * user does — no API mocking, real SSE streaming, real DB writes.
  *
  * # Backend / frontend lifecycle
@@ -24,9 +26,12 @@ const devUrl = `http://localhost:${devPort}`;
  * won't re-spawn if you already have `pnpm dev` running in another terminal
  * — useful when iterating on tests + UI in parallel.
  *
- * The **Rust backend** must be running separately. Two ways:
- *   - Docker:  `./kronn start` or `make start`
- *   - Native:  `make dev-backend` (watchexec with auto-reload)
+ * Start an isolated backend from the repository root with a fresh directory:
+ *   tmp=$(mktemp -d)
+ *   KRONN_E2E_DEV_UI_PORT=5174 scripts/e2e-sandbox-backend.sh "$tmp/data" 61140
+ * Then from frontend, use the same sandbox for Vite and Playwright:
+ *   VITE_DEV_PORT=5174 KRONN_VITE_BACKEND_URL=http://127.0.0.1:61140 pnpm test:e2e
+ * Choose an unused Vite port so a running app cannot proxy to another backend.
  *
  * If the backend is down, tests fail at the first /api call with a 502 from
  * Vite. We don't auto-spawn cargo because cold-start is ~30s and breaks the
