@@ -1117,6 +1117,28 @@ fn red_vitest_run(secret: &str) -> String {
 }
 
 #[test]
+fn a_wrapped_vitest_gate_shows_the_socket_error_before_the_summary_cut() {
+    let runner = Summariser::for_command("npm", &["--prefix", "frontend", "run", "test"]);
+    let output = format!(
+        "{} FAIL  vite.server.test.ts > opens a socket\nError: connect EPERM 127.0.0.1:45123\nAuthorization: Bearer abc123def456ghi789jkl\n⎯⎯⎯\n{} Test Files  1 failed (330)\n",
+        " ❯ unrelated.test.ts (1 failed)\n".repeat(80),
+        " ✓ unrelated.test.ts (1 passed)\n".repeat(80),
+    );
+    let result = summarise(
+        runner,
+        &output,
+        "npm test failed",
+        QuickExecStatus::Failed,
+        true,
+    );
+    let preview: String = result.summary.chars().take(1000).collect();
+    assert!(preview.contains("vite.server.test.ts"), "{preview}");
+    assert!(preview.contains("connect EPERM 127.0.0.1"), "{preview}");
+    assert!(!result.summary.contains("abc123def456ghi789jkl"));
+    assert!(!result.summary.contains("the rest is in the artifact"));
+}
+
+#[test]
 fn a_red_vitest_run_keeps_its_failure_message() {
     let extracted = summarise(
         Summariser::Vitest,

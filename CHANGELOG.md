@@ -465,6 +465,8 @@ Release notes for 0.9.3 and earlier are available in the
   Direct test requests no longer default to the local Kronn instance (KT-2245).
 - A run card keeps the newest status received from its parent or its
   own refresh, even while the card is off screen (KT-2376).
+- Worker capabilities explain the macOS validation limit on local connections.
+  Failed Vitest runs through npm and pnpm show the error before the file counts (KT-1985).
 
 ### Internal
 
