@@ -150,6 +150,28 @@ enum PeerEnd {
     Other,
 }
 
+/// KT-2363 — use the same OS trust policy as the HTTPS pairing request.
+/// Loading a system certificate store can block. A failure to load it must
+/// fail the handshake, never switch to a different trust policy.
+async fn peer_connector(url: &str) -> tungstenite::Result<Option<tokio_tungstenite::Connector>> {
+    use rustls_platform_verifier::BuilderVerifierExt;
+    if !url.starts_with("wss://") {
+        return Ok(None);
+    }
+    let config = tokio::task::spawn_blocking(|| {
+        // The desktop dependency graph can include more than one provider.
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        rustls::ClientConfig::builder_with_provider(provider.into())
+            .with_safe_default_protocol_versions()?
+            .with_platform_verifier()
+            .map(|builder| builder.with_no_client_auth())
+    })
+    .await
+    .map_err(std::io::Error::other)?
+    .map_err(std::io::Error::other)?;
+    Ok(Some(tokio_tungstenite::Connector::Rustls(config.into())))
+}
+
 /// Connect to a single peer and maintain the connection with exponential backoff.
 async fn connect_to_peer(state: AppState, contact: crate::models::Contact) {
     let mut backoff = Duration::from_secs(1);
@@ -182,10 +204,11 @@ async fn connect_to_peer(state: AppState, contact: crate::models::Contact) {
         // tasks, so that contact would stay silently unreachable until restart.
         let connect = crate::api::federation::unless_p2p_off(
             &state,
-            tokio::time::timeout(
-                std::time::Duration::from_secs(30),
-                tokio_tungstenite::connect_async(&ws_url),
-            ),
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                let connector = peer_connector(&ws_url).await?;
+                tokio_tungstenite::connect_async_tls_with_config(&ws_url, None, false, connector)
+                    .await
+            }),
         )
         .await;
         let Some(connect) = connect else {
@@ -938,6 +961,17 @@ pub fn compute_backoff(current: Duration, max: Duration) -> Duration {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_secure_peer_uses_an_explicit_tls_connector_for_the_platform_store() {
+        let url = peer_ws_url("https://127.0.0.1:443").unwrap();
+        assert!(matches!(
+            peer_connector(&url).await.unwrap(),
+            Some(tokio_tungstenite::Connector::Rustls(_))
+        ));
+        let local = peer_ws_url("http://127.0.0.1:3141").unwrap();
+        assert!(peer_connector(&local).await.unwrap().is_none());
+    }
 
     #[test]
     fn backoff_doubles() {

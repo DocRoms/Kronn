@@ -471,6 +471,8 @@ Release notes for 0.9.3 and earlier are available in the
   Operators can clear one pause without affecting other models or a renewed pause (KT-2128).
 - The workflow editor warns when a Bash command substitution contains a
   heredoc that macOS Bash 3.2 may reject because of an unmatched backtick (KT-2483).
+- Shared discussions use the same system certificate trust as pairing,
+  including company proxies with a trusted private authority (KT-2363).
 
 ### Internal
 

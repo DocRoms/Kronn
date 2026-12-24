@@ -164,10 +164,12 @@ User guide: [contacts and shared discussions](../guides/contacts-and-shared-disc
 - **The exposure switch is not needed.** « Allow connections from other devices »
   is refused natively without a declared proxy; with one, Kronn binds loopback
   whether it is on or off.
-- **Certificates.** The peer socket trusts the built-in public roots only
-  (`tokio-tungstenite` with `rustls-tls-webpki-roots`): a self-signed
-  certificate or a private CA is refused even when the OS trusts it, while the
-  pairing request uses the system's roots (KT-2363).
+- **Certificates.** Pairing over HTTPS and the peer socket over WSS both
+  use the [platform verifier](https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/trait.BuilderVerifierExt.html)
+  (KT-2363). The socket passes its own TLS configuration to the connector.
+  The peer's certificate must be trusted by the system running Kronn and
+  valid for the dialled host. Failure to load the verifier fails the connection.
+  [src: file: backend/src/core/ws_client.rs:156-173#peer_connector]
 
 ### The link: a handshake bound to fresh nonces (KT-2369)
 

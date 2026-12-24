@@ -42,7 +42,7 @@ Kronn's thesis is **de-agentification**: orchestrate real CLI agents and burn to
 |----------------|--------|-----------|
 | Voice (TTS/STT — Piper/Whisper WASM) | Works, no new work | Doesn't serve de-agentification; local-only design is fine as-is |
 | Secret themes (arcade/matrix/gotham/sakura/euronews) | Works, no new work | Cosmetic; each new theme is more `tokens.css` surface + drift risk. Scope decision 2026-10 (maintainer, PR #264): the default dark theme becomes VS Code Dark Modern and the former purple default moves to the secret `arcade` theme. A replacement, not an extra theme: the public theme count stays at light + dark |
-| P2P / contacts / rooms | Works where it works | Two Kronn of one machine pair with nothing set; across machines each side needs a TLS proxy (`tailscale serve`), WSL included (see the [guide](guides/contacts-and-shared-discussions.md#2-the-network)); a private CA is not trusted yet (KT-2363) |
+| P2P / contacts / rooms | Works where it works | Two Kronn of one machine pair with nothing set; across machines each side needs a TLS proxy (`tailscale serve`), WSL included (see the [guide](guides/contacts-and-shared-discussions.md#2-the-network)). Each peer uses its system trust store for private CAs (KT-2363) |
 | Mobile | As-is | No responsive investment planned before 1.0 |
 
 **Do NOT** add features to these areas before 1.0 without an explicit scope decision. New effort goes to the core (workflows, local models, MCP surface) and, once the socle is clean, continual learning. Reassess at 1.0.
