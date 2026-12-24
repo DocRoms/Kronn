@@ -1135,6 +1135,12 @@ async fn a_slow_interpreter_start_leaves_a_refused_session_in_its_phase() {
 async fn a_refused_session_is_settled_at_once(slow_start: Option<Duration>) {
     let line = AgentLine::open();
     let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        project.path().join(".mcp.json"),
+        r#"{"mcpServers":{"Chrome DevTools":{"command":"sh","args":["-c","cat"]},
+            "Ghost":{"command":"kronn-test-no-such-mcp-command"}}}"#,
+    )
+    .unwrap();
     let up = StandInUp::default();
     let Err(error) = try_start_acp_agent(
         AcpRun {
@@ -1162,6 +1168,7 @@ async fn a_refused_session_is_settled_at_once(slow_start: Option<Duration>) {
         failure.phase,
         crate::agents::acp_start::AcpStartPhase::Session
     );
+    assert_eq!(failure.servers, ["Chrome DevTools"], "{failure:?}");
     assert!(
         failure
             .detail

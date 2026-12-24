@@ -67,6 +67,15 @@ impl AcpStartFailure {
         }
     }
 
+    /// Session setup can fail immediately as well as time out. Only names
+    /// already declared to the runtime belong in the diagnostic (KT-2052).
+    pub fn session_failed(error: &str, servers: &[String]) -> Self {
+        Self {
+            servers: servers.to_vec(),
+            ..Self::failed(AcpStartPhase::Session, error)
+        }
+    }
+
     /// The start error: the JSON header, then the English message.
     pub fn to_error(&self, agent: &AgentType) -> String {
         let header = serde_json::to_string(self).unwrap_or_else(|_| "{}".into());
@@ -82,7 +91,17 @@ impl AcpStartFailure {
     pub fn message(&self, agent: &AgentType, language: &str) -> String {
         let label = super::runner::agent_settings_label(agent);
         if let Some(detail) = &self.detail {
-            return failure_message(label, self.phase, detail, language);
+            let mut message = failure_message(label, self.phase, detail, language);
+            if !self.servers.is_empty() {
+                let names = listed(&self.servers);
+                message.push_str(&match language {
+                    "fr" => format!(" Serveurs MCP déclarés pour ce projet : {names}."),
+                    "es" => format!(" Servidores MCP declarados para este proyecto: {names}."),
+                    "zh" => format!(" 此项目声明的 MCP 服务器：{names}。"),
+                    _ => format!(" MCP servers declared for this project: {names}."),
+                });
+            }
+            return message;
         }
         let secs = self.secs;
         let names = listed(&self.servers);
@@ -299,15 +318,16 @@ mod tests {
 
     #[test]
     fn a_startup_error_is_quoted_redacted_in_every_language() {
-        let failure = AcpStartFailure::failed(
-            AcpStartPhase::Session,
+        let failure = AcpStartFailure::session_failed(
             "ACP transport failed: auth refused for key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+            &["Chrome DevTools".to_string()],
         );
         let error = failure.to_error(&AgentType::OpenCode);
         assert_eq!(AcpStartFailure::from_error(&error), Some(failure.clone()));
         for language in ["fr", "en", "es", "zh"] {
             let message = failure.message(&AgentType::OpenCode, language);
             assert!(message.contains("auth refused"), "{language}: {message}");
+            assert!(message.contains("Chrome DevTools"), "{language}: {message}");
             assert!(
                 !message.contains("abcdefghijklmnop"),
                 "{language}: {message}"

@@ -2274,6 +2274,23 @@ pub fn merge_vibe_config(
     )
 }
 
+/// Vibe normalizes ACP names before merging them into the TOML by name
+/// (vibe.core.config.models.normalize_mcp_server_name). A raw spelling in
+/// the file would then load twice and prevent session/new (KT-2052).
+fn vibe_server_name(label: &str) -> String {
+    let ascii: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    ascii.trim_matches(['_', '-']).chars().take(256).collect()
+}
+
 /// As [`merge_vibe_config`]; a `kept` name Kronn owned stays as it is, still owned.
 fn merge_vibe_config_keeping(
     project_path: &str,
@@ -2312,10 +2329,18 @@ fn merge_vibe_config_keeping(
         toml::Table::new()
     };
 
-    let rendered = toml::Value::try_from(VibeConfig {
-        mcp_servers: entries.to_vec(),
-    })
-    .map_err(|e| format!("Failed to serialize Vibe MCP entries: {e}"))?;
+    let mut mcp_servers = entries.to_vec();
+    mcp_servers.retain_mut(|entry| {
+        let name = vibe_server_name(&entry.name);
+        if name.is_empty() || (crate::acp::is_bridge_like(&name) && entry.name != "kronn-internal")
+        {
+            return false;
+        }
+        entry.name = name;
+        true
+    });
+    let rendered = toml::Value::try_from(VibeConfig { mcp_servers })
+        .map_err(|e| format!("Failed to serialize Vibe MCP entries: {e}"))?;
     let named: Vec<(String, toml::Value)> = rendered
         .get("mcp_servers")
         .and_then(toml::Value::as_array)
@@ -2348,27 +2373,41 @@ fn merge_vibe_config_keeping(
         ));
     };
 
+    // Ownership is recorded under the exact spelling previously written.
+    // An unreadable config keeps its old entry under either spelling.
+    let kept_names: BTreeSet<_> = kept.iter().map(|name| vibe_server_name(name)).collect();
     let mut now_owned = BTreeSet::new();
     existing.retain(|value| {
         let Some(name) = value.get("name").and_then(toml::Value::as_str) else {
             return true;
         };
-        if !previously_owned.contains(name) || desired.contains_key(name) {
+        if !previously_owned.contains(name) {
             return true;
         }
-        let keep = kept.contains(name);
+        let keep = kept.contains(name) || kept_names.contains(name);
         if keep {
             now_owned.insert(name.to_string());
         }
-        keep
+        keep || desired.contains_key(name)
     });
 
     for (name, wanted) in desired {
+        if kept_names.contains(&name) && name != "kronn-internal" {
+            continue;
+        }
         let found = existing.iter().position(|value| {
-            value.get("name").and_then(toml::Value::as_str) == Some(name.as_str())
+            value
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|existing| vibe_server_name(existing) == name)
         });
         match found {
-            Some(index) if previously_owned.contains(&name) || existing[index] == wanted => {
+            Some(index)
+                if (previously_owned.contains(&name)
+                    && existing[index].get("name").and_then(toml::Value::as_str)
+                        == Some(name.as_str()))
+                    || existing[index] == wanted =>
+            {
                 existing[index] = wanted;
                 now_owned.insert(name);
             }
