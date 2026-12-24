@@ -1927,6 +1927,68 @@ pub enum StderrMode {
     StdoutOnly,
 }
 
+/// A terminal provider failure on a started turn. Kept apart from stderr:
+/// tool output and provider text cannot inject a status or a retry target.
+#[derive(Debug)]
+pub struct HttpTurnFailure {
+    pub status: Option<u16>,
+    pub detail: String,
+    pub attempts: usize,
+    pub retry_after: Option<Duration>,
+    pub tool_rounds: usize,
+}
+
+impl HttpTurnFailure {
+    fn new(status: Option<u16>, detail: &str, attempts: usize, tool_rounds: usize) -> Self {
+        // Keep only the explanation. Some proxies include the entire request,
+        // headers and account metadata next to the error in their JSON.
+        let parsed = serde_json::from_str::<serde_json::Value>(detail).ok();
+        let explanation = match parsed.as_ref() {
+            Some(data) => data["error"]["message"]
+                .as_str()
+                .or_else(|| data["message"].as_str())
+                .or_else(|| data["error"].as_str())
+                .or_else(|| data["error"]["code"].as_str())
+                .or_else(|| data["error"]["metadata"]["reason"].as_str())
+                .or_else(|| data["error"]["reason"].as_str())
+                .or_else(|| data["reason"].as_str())
+                .unwrap_or(""),
+            None if detail.trim_start().starts_with(['<', '{', '[']) => "",
+            None => detail,
+        };
+        let redacted = crate::core::redact::redact_for_audit_artifact(explanation).0;
+        let mut detail: String = redacted.chars().take(512).collect();
+        if redacted.chars().nth(512).is_some() {
+            detail.push('…');
+        }
+        if detail.trim().is_empty() {
+            detail = status
+                .and_then(|code| reqwest::StatusCode::from_u16(code).ok())
+                .and_then(|code| code.canonical_reason())
+                .unwrap_or("No provider message")
+                .to_owned();
+        }
+        Self {
+            status,
+            detail,
+            attempts,
+            retry_after: None,
+            tool_rounds,
+        }
+    }
+
+    fn from_request(failure: &HttpProviderFailure, tool_rounds: usize) -> Self {
+        let mut result = Self::new(
+            failure.status.map(|code| code.as_u16()),
+            &failure.detail,
+            failure.attempts,
+            tool_rounds,
+        );
+        result.retry_after = failure.retry_after;
+        result
+    }
+}
+
 /// Running agent process with streaming output
 pub struct AgentProcess {
     pub child: tokio::process::Child,
@@ -1945,6 +2007,7 @@ pub struct AgentProcess {
     /// `child`. Killing the lifeline process alone therefore does not stop the
     /// real work. Present only for HTTP agents; cancellation drops an in-flight
     /// request/tool future and prevents every later call in the same batch.
+    pub http_failure: Arc<std::sync::OnceLock<HttpTurnFailure>>,
     pub http_cancel: Option<tokio_util::sync::CancellationToken>,
     /// On Unix, the process group ID of the spawned agent, used to terminate
     /// the entire process tree on cancellation. None on Windows.
@@ -5968,6 +6031,7 @@ pub async fn start_agent_classified(
         http_tool_inputs: Default::default(),
         usage,
         stderr_task: stderr_handle,
+        http_failure: Default::default(),
         http_cancel: None,
         pgid,
         token_fragments: false,
@@ -7284,6 +7348,7 @@ pub async fn run_acp_session(
         http_tool_inputs: Default::default(),
         usage,
         stderr_task: None,
+        http_failure: Default::default(),
         http_cancel: Some(cancel),
         pgid: None,
         token_fragments: true,
@@ -9733,6 +9798,70 @@ pub fn hosted_audit_step_input_budget(raw: Option<String>) -> u64 {
     positive_u64(raw).unwrap_or(HOSTED_AUDIT_STEP_INPUT_BUDGET)
 }
 
+/// Context window (tokens) of `model` when its family is recognisable.
+///
+/// The model catalogue carries no window metadata, so the families below are
+/// the source. The name is matched as a *prefix* (after any `provider/` or
+/// `anthropic.` routing prefix), never as a substring, so a community
+/// fine-tune such as `llama3-claude-distill` is not mistaken for Claude. A
+/// local runtime (`Ollama`, `Custom`) names models freely and its real window
+/// is the `num_ctx` the user pinned, so no family is guessed for those.
+pub fn model_window_tokens(agent: &AgentType, model: &str) -> Option<u64> {
+    if matches!(agent, AgentType::Ollama | AgentType::Custom) {
+        return None;
+    }
+    let lowered = model.trim().to_ascii_lowercase();
+    // `openai/gpt-4.1` (LiteLLM, OpenCode) and `bedrock/anthropic.claude-…`.
+    let name = lowered.rsplit('/').next().unwrap_or(&lowered);
+    let name = name.rsplit("anthropic.").next().unwrap_or(name);
+    let starts_with_any = |families: &[&str]| families.iter().any(|f| name.starts_with(f));
+    if starts_with_any(&["gemini", "gpt-4.1"]) {
+        Some(1_000_000)
+    } else if starts_with_any(&["claude", "opus", "sonnet", "haiku", "gpt-5"])
+        || is_openai_reasoning_model(name)
+    {
+        Some(200_000)
+    } else if starts_with_any(&["gpt-4o", "gpt-4-turbo", "deepseek"]) {
+        Some(128_000)
+    } else {
+        None
+    }
+}
+
+/// OpenAI reasoning series: `o1`, `o3`, `o4-mini`… but not an unrelated name
+/// that merely starts with the letter `o`.
+fn is_openai_reasoning_model(name: &str) -> bool {
+    ["o1", "o3", "o4"].iter().any(|series| {
+        name.strip_prefix(series)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    })
+}
+
+/// A discussion that is running out of context gets one answer with the
+/// results it already has. Never substitute a guessed runtime default for
+/// an unknown window. Workers and audits have their own delivery phases.
+pub fn finish_at_context_limit(body: &mut serde_json::Value, window: Option<u64>) -> bool {
+    let Some(window) = window else { return false };
+    if worker_context_pressure(body, window, WORKER_CONTEXT_PRESSURE_PERCENT).is_none() {
+        return false;
+    }
+    let Some(request) = body.as_object_mut() else {
+        return false;
+    };
+    request.remove("tools");
+    request.remove("tool_choice");
+    if let Some(messages) = request.get_mut("messages").and_then(|v| v.as_array_mut()) {
+        messages.push(serde_json::json!({
+            "role": "user",
+            "content": "The context window is nearly full. No further tools are available. Answer now using the results already obtained and identify what remains unknown."
+        }));
+    }
+    // A single large batch can cross the limit in one step. Keep the
+    // system/user messages and call/result pairs as in the local path.
+    clamp_ollama_tool_results(body, window);
+    true
+}
+
 /// Scale discussion tool rounds with the context window; keep the default when unknown.
 pub fn round_cap_for_window(window_tokens: Option<u64>) -> usize {
     match window_tokens {
@@ -11625,6 +11754,11 @@ pub async fn start_ollama_http_with_idle(
     } else {
         None
     };
+    let discussion_window = if is_openai_wire {
+        remote_window.or_else(|| model_window_tokens(agent_type, model))
+    } else {
+        Some(ctx_cap)
+    };
     let round_cap = if tool_run_mode == crate::agents::tools::ToolRunMode::Worker {
         crate::agents::tools::MAX_TOOL_ITERATIONS
     } else {
@@ -11857,6 +11991,8 @@ pub async fn start_ollama_http_with_idle(
     // only lets generic callers await an exit status; cancelling/killing that
     // child cannot by itself stop a Tokio provider/tool loop.
     let task_cancel = http_cancel.clone();
+    let http_failure = Arc::new(std::sync::OnceLock::new());
+    let terminal = http_failure.clone();
     let usage = Arc::new(Mutex::new(AgentUsage::default()));
     let task_usage = usage.clone();
 
@@ -12070,6 +12206,7 @@ pub async fn start_ollama_http_with_idle(
                                 format!("after {received_chunks} chunk(s)")
                             };
                             let reason = idle_watchdog::stall_reason(backend, idle_limit.delay, &progress);
+                            let _ = terminal.set(HttpTurnFailure::new(None, &reason, provider_attempt, turn));
                             tracing::warn!(target: "kronn::agent::idle", "{reason}");
                             if let Some(run) = run_progress.as_ref() {
                                 run.stop(crate::models::AgentRunStop::Idle);
@@ -12344,6 +12481,7 @@ pub async fn start_ollama_http_with_idle(
                         continue;
                     }
                     Err(failure) => {
+                        let _ = terminal.set(HttpTurnFailure::from_request(&failure, turn));
                         let msg = format_provider_failure(backend, &base, &failure, "");
                         if let Ok(mut se) = stderr_clone.lock() {
                             se.push(msg);
@@ -12488,6 +12626,7 @@ pub async fn start_ollama_http_with_idle(
                     response = match delivery_retry {
                         Ok((response, _)) => response,
                         Err(failure) => {
+                            let _ = terminal.set(HttpTurnFailure::from_request(&failure, turn));
                             if let Ok(mut se) = stderr_clone.lock() {
                                 se.push(format!(
                                     "{backend} delivery-only retry failed: {}",
@@ -12579,6 +12718,7 @@ pub async fn start_ollama_http_with_idle(
                     response = match repair_retry {
                         Ok((response, _)) => response,
                         Err(failure) => {
+                            let _ = terminal.set(HttpTurnFailure::from_request(&failure, turn));
                             if let Ok(mut se) = stderr_clone.lock() {
                                 se.push(format!(
                                     "{backend} {} retry failed: {}",
@@ -12656,6 +12796,7 @@ pub async fn start_ollama_http_with_idle(
                 response = match finalization_retry {
                     Ok((response, _)) => response,
                     Err(failure) => {
+                        let _ = terminal.set(HttpTurnFailure::from_request(&failure, turn));
                         if let Ok(mut se) = stderr_clone.lock() {
                             se.push(format!(
                                 "{backend} prose-only finalization retry failed: {}",
@@ -12774,6 +12915,7 @@ pub async fn start_ollama_http_with_idle(
                     response = match finalization_retry {
                         Ok((response, _)) => response,
                         Err(failure) => {
+                            let _ = terminal.set(HttpTurnFailure::from_request(&failure, turn));
                             if let Ok(mut se) = stderr_clone.lock() {
                                 se.push(format!(
                                     "{backend} post-mutation finalization retry failed: {}",
@@ -12840,6 +12982,7 @@ pub async fn start_ollama_http_with_idle(
                 response = match worker_retry {
                     Ok((response, _)) => response,
                     Err(failure) => {
+                        let _ = terminal.set(HttpTurnFailure::from_request(&failure, turn));
                         if let Ok(mut se) = stderr_clone.lock() {
                             se.push(format!(
                                 "{backend} prose-only worker retry failed: {}",
@@ -12935,6 +13078,7 @@ pub async fn start_ollama_http_with_idle(
                             response
                         }
                         Err(failure) => {
+                            let _ = terminal.set(HttpTurnFailure::from_request(&failure, turn));
                             let msg = format_provider_failure(
                                 backend,
                                 &base,
@@ -12962,6 +13106,13 @@ pub async fn start_ollama_http_with_idle(
                         ));
                     }
                     got_error = true;
+                }
+                if got_error {
+                    let detail = provider_error
+                        .as_deref()
+                        .unwrap_or("The provider stream ended before the answer was complete.");
+                    let _ =
+                        terminal.set(HttpTurnFailure::new(None, detail, provider_attempt, turn));
                 }
                 break got_done && !got_error;
             };
@@ -14512,6 +14663,16 @@ pub async fn start_ollama_http_with_idle(
             if audit_write_phase && !audit_was_writing {
                 consecutive_refusal_only_rounds = 0;
             }
+            if tool_run_mode == crate::agents::tools::ToolRunMode::General
+                && !forced_synthesis
+                && finish_at_context_limit(&mut body, discussion_window)
+            {
+                forced_synthesis = true;
+                asked_for_answer = true;
+                if let Ok(mut lines) = stderr_clone.lock() {
+                    lines.push(format!("{backend} context window nearly full after {turn} tool rounds. Asking for an answer with the available results."));
+                }
+            }
             // The messages just grew by the tool results: the window sized for turn
             // one no longer fits them. OpenAI-wire providers own their own window.
             if !is_openai_wire {
@@ -14592,6 +14753,7 @@ pub async fn start_ollama_http_with_idle(
                     response
                 }
                 Err(failure) => {
+                    let _ = terminal.set(HttpTurnFailure::from_request(&failure, turn));
                     let mut location = format!(" On tool round-trip {turn}.");
                     if failure.detail.contains("no user query found") {
                         location.push_str(" The prompt outgrew the context window. Reduce what the tools return or raise KRONN_OLLAMA_NUM_CTX_CAP.");
@@ -14619,6 +14781,7 @@ pub async fn start_ollama_http_with_idle(
         http_tool_inputs,
         usage,
         stderr_task: None,
+        http_failure,
         http_cancel: Some(http_cancel),
         pgid: None,
         token_fragments: false,

@@ -1814,19 +1814,25 @@ pub(super) fn persist_agent_start_error(
     tracked_dispatch: bool,
 ) -> anyhow::Result<()> {
     // Still clear the untracked obligation if inserting the diagnostic fails.
-    let inserted = crate::db::discussions::insert_message(conn, discussion_id, message);
-    let linked = match dispatch_id {
-        Some(job_id) => conn
-            .execute(
-                "UPDATE messages SET agent_dispatch_job_id = ?2 WHERE id = ?1",
-                rusqlite::params![message.id, job_id],
-            )
-            .map(|_| ())
-            .map_err(anyhow::Error::from),
-        None => Ok(()),
-    };
+    let inserted = insert_failure_message(conn, discussion_id, message, dispatch_id);
     let cleared = clear_awaiting_after_terminal(conn, discussion_id, tracked_dispatch);
-    inserted.and(linked).and(cleared)
+    inserted.map(|_| ()).and(cleared)
+}
+
+fn insert_failure_message(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+    message: &DiscussionMessage,
+    dispatch_id: Option<&str>,
+) -> anyhow::Result<i64> {
+    let order = crate::db::discussions::insert_message(conn, discussion_id, message)?;
+    if let Some(job_id) = dispatch_id {
+        conn.execute(
+            "UPDATE messages SET agent_dispatch_job_id = ?2 WHERE id = ?1",
+            rusqlite::params![message.id, job_id],
+        )?;
+    }
+    Ok(order)
 }
 
 /// The HTTP status of an HTTP-agent failure. The runner writes
@@ -2042,6 +2048,91 @@ fn agent_start_error_content(
         "retried": false,
     });
     Some(format!("[kronn:agent-error]\n{payload}"))
+}
+
+/// A provider failure after startup is a stopped reply, never a spawn
+/// refusal. Only the runner's typed diagnostic may produce this card.
+fn http_turn_error_content(
+    agent: &AgentType,
+    failure: &runner::HttpTurnFailure,
+    language: &str,
+    tier: &str,
+    tokens: u64,
+    partial: bool,
+    retry_dispatch_id: Option<&str>,
+) -> String {
+    let provider = runner::agent_settings_label(agent);
+    let status = failure
+        .status
+        .map(|code| format!(" HTTP {code}"))
+        .unwrap_or_default();
+    let attempts = failure.attempts;
+    let rounds = failure.tool_rounds;
+    let timing = failure
+        .retry_after
+        .map(|d| format!(" · Retry-After {} s", d.as_secs()))
+        .unwrap_or_default();
+    let summary = match language {
+        "fr" => {
+            let result = if partial {
+                "Réponse partielle"
+            } else {
+                "Réponse interrompue"
+            };
+            let attempt = if attempts == 1 {
+                "tentative"
+            } else {
+                "tentatives"
+            };
+            format!(
+                "{result} · {provider}{status} · {attempts} {attempt} · {tokens} jetons{timing}"
+            )
+        }
+        "es" => {
+            let result = if partial {
+                "Respuesta parcial"
+            } else {
+                "Respuesta interrumpida"
+            };
+            let attempt = if attempts == 1 { "intento" } else { "intentos" };
+            format!(
+                "{result} · {provider}{status} · {attempts} {attempt} · {tokens} tokens{timing}"
+            )
+        }
+        "zh" => {
+            let result = if partial {
+                "部分回答"
+            } else {
+                "回答已中断"
+            };
+            format!("{result} · {provider}{status} · 尝试 {attempts} 次 · {tokens} 个令牌{timing}")
+        }
+        _ => {
+            let result = if partial {
+                "Partial answer"
+            } else {
+                "Answer interrupted"
+            };
+            let attempt = if attempts == 1 { "attempt" } else { "attempts" };
+            format!(
+                "{result} · {provider}{status} · {attempts} {attempt} · {tokens} tokens{timing}"
+            )
+        }
+    };
+    let payload = serde_json::json!({
+        "kind": "agent_error",
+        "status": failure.status,
+        "summary": summary,
+        "detail": failure.detail,
+        "tier": tier,
+        "tokens_used": tokens,
+        "attempts": attempts,
+        "tool_rounds": rounds,
+        "model_change": false,
+        "retry_dispatch_id": retry_dispatch_id,
+        "retried": false,
+    });
+    format!("[kronn:agent-error]\n{payload}")
 }
 
 /// Settle a tracked run that never reached the agent, saying why.
@@ -6534,6 +6625,12 @@ pub(super) async fn make_agent_stream_inner(
                     }
                 }
 
+                let http_failure = process.http_failure.get().filter(|_| {
+                    !success
+                        && !was_interrupted
+                        && !validation_redaction_failed
+                        && !stopped_on_cancel
+                });
                 let refusal = process
                     .refusal
                     .get()
@@ -6547,7 +6644,7 @@ pub(super) async fn make_agent_stream_inner(
                         let chunk = serde_json::json!({ "text": refusal });
                         let _ = tx.send(AgentStreamEvent::Chunk { data: chunk }).await;
                     }
-                } else if full_response.is_empty() && !success {
+                } else if full_response.is_empty() && !success && http_failure.is_none() {
                     tracing::error!(
                         "Agent {:?} exited with error ({}). stderr ({} lines): {}",
                         agent_type,
@@ -6593,6 +6690,7 @@ pub(super) async fn make_agent_stream_inner(
                     && !was_interrupted
                     && !validation_redaction_failed
                     && !stopped_by_watchdog
+                    && http_failure.is_none()
                     && process.refusal.get().is_none()
                 {
                     let all_output = format!("{}\n{}", full_response, stderr_text);
@@ -6804,7 +6902,18 @@ pub(super) async fn make_agent_stream_inner(
                 // leak scratchpads), and a stream cut before its terminal chunk. So
                 // state what IS known — no visible output, the model, the tokens
                 // spent — instead of leaving a blank.
-                if full_response.trim().is_empty() {
+                let interrupted_answer = http_failure.map(|failure| {
+                    http_turn_error_content(
+                        &agent_type,
+                        failure,
+                        &disc.language,
+                        tier_label.as_deref().unwrap_or("default"),
+                        tokens_used,
+                        !full_response.trim().is_empty(),
+                        dispatch_job_id.as_deref(),
+                    )
+                });
+                if interrupted_answer.is_none() && full_response.trim().is_empty() {
                     let spent = if tokens_used > 0 {
                         format!(" après {tokens_used} tokens")
                     } else {
@@ -6923,6 +7032,28 @@ pub(super) async fn make_agent_stream_inner(
                 } else {
                     false
                 };
+                // Keep partial text on its original Agent message. A separate
+                // System card has no additional cost, and its payload cannot
+                // be parsed as a handoff, tool call or attachment.
+                let extra_card = interrupted_answer.as_ref().and_then(|content| {
+                    let mut card = agent_msg.clone();
+                    card.role = MessageRole::System;
+                    card.kind = crate::models::MessageKind::Failure;
+                    card.content = content.clone();
+                    card.lint_report = None;
+                    if agent_msg.content.trim().is_empty() {
+                        agent_msg = card;
+                        None
+                    } else {
+                        card.id = Uuid::new_v4().to_string();
+                        card.tokens_used = 0;
+                        card.cost_usd = None;
+                        card.duration_ms = None;
+                        card.session_continuity = None;
+                        Some(card)
+                    }
+                });
+                let card_to_store = extra_card.clone();
                 let did = disc_id.clone();
                 // Only a denial from this turn's Codex adapter can open a card.
                 let mcp_requests = if !stopped_on_cancel && agent_type == AgentType::Codex {
@@ -6986,21 +7117,31 @@ pub(super) async fn make_agent_stream_inner(
                                 ceilings,
                             )?;
                         }
-                        let outcome = ahead.scope(|| {
-                            crate::db::discussions::insert_native_agent_message_with_audit_documents(
-                                conn,
-                                &did,
-                                &msg,
-                                child_run_was_success,
-                                dispatch_id.as_deref(),
-                                &source_agent,
-                                &candidate_handoffs,
-                                handoffs_enabled,
-                                handoff_paid_limit,
-                                checkpoint.as_ref(),
-                                validation_documents.as_deref(),
-                            )
-                        })?;
+                        let outcome = if msg.role == MessageRole::System {
+                            let order = insert_failure_message(conn, &did, &msg, dispatch_id.as_deref())?;
+                            crate::db::discussions::NativeAgentMessageOutcome {
+                                sort_order: order, dispatched_agents: Vec::new(),
+                            }
+                        } else {
+                            ahead.scope(|| {
+                                crate::db::discussions::insert_native_agent_message_with_audit_documents(
+                                    conn,
+                                    &did,
+                                    &msg,
+                                    child_run_was_success,
+                                    dispatch_id.as_deref(),
+                                    &source_agent,
+                                    &candidate_handoffs,
+                                    handoffs_enabled,
+                                    handoff_paid_limit,
+                                    checkpoint.as_ref(),
+                                    validation_documents.as_deref(),
+                                )
+                            })?
+                        };
+                        if let Some(card) = card_to_store.as_ref() {
+                            insert_failure_message(conn, &did, card, dispatch_id.as_deref())?;
+                        }
                         // Best effort: the breakdown enriches the totals, and its
                         // absence only means "not reported" — it must never cost
                         // the reply it describes.
@@ -7048,6 +7189,9 @@ pub(super) async fn make_agent_stream_inner(
                         // Publish the persisted body before its attachments.
                         crate::api::federation::federate_message(&state, &disc_id, &agent_msg)
                             .await;
+                        if let Some(card) = &extra_card {
+                            crate::api::federation::federate_message(&state, &disc_id, card).await;
+                        }
                     }
                     Err(e) => {
                         tracing::error!("Failed to save agent message: {e}");
@@ -7381,7 +7525,10 @@ pub(super) async fn make_agent_stream_inner(
                 } else {
                     AgentRunStop::Failed
                 });
-                let done = serde_json::json!({ "message_id": agent_msg.id, "success": success, "tokens_used": tokens_used });
+                let mut done = serde_json::json!({ "message_id": agent_msg.id, "success": success, "tokens_used": tokens_used });
+                if let Some(content) = interrupted_answer {
+                    done["error"] = serde_json::Value::String(content);
+                }
                 let _ = tx.send(AgentStreamEvent::Done { data: done }).await;
             }
             Err(failure) => {
@@ -11476,16 +11623,7 @@ mod http_run_progress_tests {
         .expect("the frame came")
     }
 
-    /// A discussion turn on an HTTP agent, through the real consumer: the
-    /// bubble waits for the model with its deadline before any header, shows
-    /// a reasoning-only chunk as thinking, and ends on the run's own stop.
-    #[tokio::test]
-    #[serial_test::serial] // HOME is process-wide: the discussion folder must land in a scratch home
-    async fn an_http_discussion_turn_reports_its_wait_its_reasoning_and_its_end() {
-        use axum::response::IntoResponse;
-        let _home = crate::agents::runner::ScratchHome::enter();
-        let gate = Arc::new(Notify::new());
-        let base = gated_proxy(gate.clone()).await;
+    async fn discussion_at_proxy(base: String) -> crate::AppState {
         let mut config = crate::core::config::default_config();
         config.agents.lite_llm.base_url = Some(base);
         config.agents.model_tiers.lite_llm.default = Some("proxy-model".into());
@@ -11528,11 +11666,129 @@ mod http_run_progress_tests {
         })
         .await
         .unwrap();
-        let state = crate::AppState::new_defaults(
+        crate::AppState::new_defaults(
             Arc::new(tokio::sync::RwLock::new(config)),
             db,
             crate::DEFAULT_MAX_CONCURRENT_AGENTS,
-        );
+        )
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn http_error_after_tool_rounds_keeps_the_reason_usage_and_partial_text() {
+        use axum::response::IntoResponse;
+        use wiremock::{
+            matchers::{method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let _home = crate::agents::runner::ScratchHome::enter();
+        for partial in [false, true] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST")).and(path("/v1/chat/completions"))
+                .respond_with(move |request: &wiremock::Request| {
+                    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                    let rounds = body["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").count();
+                    if rounds >= 2 {
+                        return ResponseTemplate::new(504).set_body_json(serde_json::json!({
+                            "error":{"message":"Gateway Timeout at the upstream model"},
+                            "request":{"irrelevant":"private-request"}
+                        }));
+                    }
+                    let name = ["mcp_list","qe_list"][rounds];
+                    let mut delta = serde_json::json!({"tool_calls":[{"index":0,"id":format!("call-{rounds}"),"function":{"name":name,"arguments":"{}"}}]});
+                    if partial && rounds == 0 { delta["content"] = serde_json::json!("First observation."); }
+                    let frame = serde_json::json!({"choices":[{"index":0,"delta":delta}]});
+                    let usage = serde_json::json!({"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}});
+                    ResponseTemplate::new(200).set_body_string(format!("data: {frame}\n\ndata: {usage}\n\ndata: [DONE]\n\n"))
+                }).mount(&server).await;
+            let state = discussion_at_proxy(server.uri()).await;
+            let db = state.db.clone();
+            let response = super::make_agent_stream_inner(
+                state,
+                "http-disc".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .into_response();
+            let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            let sse = String::from_utf8_lossy(&bytes);
+            assert!(
+                sse.contains("Gateway Timeout at the upstream model") && sse.contains("504"),
+                "{sse}"
+            );
+            assert!(!sse.contains("private-request"), "{sse}");
+            assert_eq!(
+                server
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r.method.as_str() == "POST")
+                    .count(),
+                5
+            );
+            let rows = db
+                .with_read_conn(|conn| {
+                    let mut stmt = conn.prepare(
+                        "SELECT role, content, tokens_used FROM messages
+                     WHERE discussion_id='http-disc' ORDER BY sort_order",
+                    )?;
+                    let rows = stmt
+                        .query_map([], |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, i64>(2)?,
+                            ))
+                        })?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(rows)
+                })
+                .await
+                .unwrap();
+            let cards: Vec<_> = rows
+                .iter()
+                .filter(|(role, _, _)| role == "System")
+                .filter_map(|(_, body, _)| body.strip_prefix("[kronn:agent-error]\n"))
+                .collect();
+            assert_eq!(cards.len(), 1, "{rows:?}");
+            let card: serde_json::Value = serde_json::from_str(cards[0]).unwrap();
+            assert_eq!(card["status"], 504);
+            assert_eq!(card["detail"], "Gateway Timeout at the upstream model");
+            assert_eq!(card["tokens_used"], 30);
+            assert_eq!(card["attempts"], 3);
+            assert_eq!(card["tool_rounds"], 2);
+            assert_eq!(rows.iter().map(|(_, _, tokens)| tokens).sum::<i64>(), 30);
+            assert_eq!(
+                rows.iter()
+                    .any(|(role, body, _)| role == "Agent" && body.contains("First observation.")),
+                partial
+            );
+            assert!(!rows
+                .iter()
+                .any(|(_, body, _)| body.contains("Agent exited with error")
+                    || body.contains("Network error")
+                    || body.contains("private-request")));
+        }
+    }
+
+    /// A discussion turn on an HTTP agent, through the real consumer: the
+    /// bubble waits for the model with its deadline before any header, shows
+    /// a reasoning-only chunk as thinking, and ends on the run's own stop.
+    #[tokio::test]
+    #[serial_test::serial] // HOME is process-wide: the discussion folder must land in a scratch home
+    async fn an_http_discussion_turn_reports_its_wait_its_reasoning_and_its_end() {
+        use axum::response::IntoResponse;
+        let _home = crate::agents::runner::ScratchHome::enter();
+        let gate = Arc::new(Notify::new());
+        let base = gated_proxy(gate.clone()).await;
+        let state = discussion_at_proxy(base).await;
         let mut ws = state.ws_broadcast.subscribe();
         let snapshots = state.live_runs.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();

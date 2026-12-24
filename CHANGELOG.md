@@ -318,6 +318,9 @@ Release notes for 0.9.3 and earlier are available in the
 - When an HTTP provider is temporarily busy after a tool call, Kronn
   sends the same request again without repeating the tool. The room shows
   how long it will wait and lets you stop the run (KT-2199).
+- If an HTTP agent stops after using tools, the discussion keeps its
+  partial answer and shows the provider error and token count. Near a
+  known context limit, the agent answers with what it has (KT-2207).
 
 ### Internal
 

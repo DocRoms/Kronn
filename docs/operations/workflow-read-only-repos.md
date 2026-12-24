@@ -69,12 +69,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5439-5440#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6319-6322#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5603-5605#launch_policy]
+[src: file: backend/src/agents/runner.rs:5502-5503#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6388-6391#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5666-5668#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
-[src: file: backend/src/agents/runner.rs:16748-16757#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16983-16987#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16911-16920#sandbox_required]
+[src: file: backend/src/agents/runner.rs:17146-17150#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -82,8 +82,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16576-16595#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16754-16768#is_codex]
+[src: file: backend/src/agents/runner.rs:16739-16758#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16917-16931#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -522,7 +522,7 @@ including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
 [src: file: backend/tests/adapter_worker_policy.rs:193-223#trust_overrides]
 [src: file: backend/tests/adapter_worker_policy.rs:226-316#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:13426-13491#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/src/agents/runner_test_tests_up.rs:13574-13639#codex_project_trust_override_preserves_paths_and_host_alias]
 [src: file: backend/src/acp/codex_adapter.rs:301-313#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations

@@ -113,7 +113,7 @@ the CLI alias.
 [src: file: backend/src/api/disc_invite.rs:2235-2255#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1792-1802#addressed_to_caller]
 [src: file: backend/scripts/disc-introspection-mcp.py:11763-11773#attention_required]
-[src: file: backend/src/api/discussions/streaming.rs:3069-3117#punctual_identity_notice]
+[src: file: backend/src/api/discussions/streaming.rs:3162-3210#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs:337-355#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1826-1834#reply_target]
 
