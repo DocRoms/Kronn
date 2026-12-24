@@ -53,8 +53,8 @@ tabs.
 [src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:483-484#KT-2247]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:183#double]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:399-400#inventory]
-[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:100-152#bell]
-[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:215-240#navigates]
+[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:101-153#bell]
+[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:216-241#navigates]
 
 The 0.13.0 Chromium qualification (390px touch and 1100px: containment, pointer
 actionability, 44px targets, Escape isolation, cancellation error/retry, axe on the

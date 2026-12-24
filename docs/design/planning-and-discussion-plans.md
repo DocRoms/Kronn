@@ -8,7 +8,7 @@ human-gated proposal cards and delta-only prompt notifications are implemented.
 `[src: file: backend/src/api/planning.rs:425-633#get_discussion_plan]` `[src: file: backend/src/api/planning.rs:680-727#decide_proposal_item]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:326-650#plan_get]`
 `[src: file: frontend/src/pages/PlanningPage.tsx:152-178#withDiscussion]`
-`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:786-998#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:4557-4588#planning_change_count]`
+`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:786-998#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:4546-4577#planning_change_count]`
 
 This document is the implementation brief for a future Planning workspace and
 the smaller discussion-plan panel that exposes the same task data inside a
@@ -181,8 +181,8 @@ the exact discussion id for MCP clients, so an explicit `plan_get` or
 Planning state changes, agents also receive a compact change notification and
 then pull only the required details. This prevents unrelated agents from paying
 for unused task content while ensuring “create the discussion plan” works on a
-new room. `[src: file: backend/src/api/disc_prompts.rs:491-538#planning_notice]`
-`[src: file: backend/src/api/discussions/streaming.rs:4557-4588#planning_change_count]`
+new room. `[src: file: backend/src/api/disc_prompts.rs:506-553#planning_notice]`
+`[src: file: backend/src/api/discussions/streaming.rs:4546-4577#planning_change_count]`
 
 The intended read surface is:
 
@@ -198,7 +198,7 @@ checkbox progress. Delta timestamps are compared numerically as RFC3339
 instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3224-3272#task_changes]` Agents are
 taught this contract in the same prompt/instruction layer that advertises the
 discussion-history tools `disc_meta`, `disc_get_message` and `disc_summarize`:
-the delayed history notice also lists the Planning reads and says how to write (a direct `task_create`, or a `kronn-plan-action` proposal). `[src: file: backend/src/api/disc_prompts.rs:569-599#introspection_notice]`
+the delayed history notice also lists the Planning reads and says how to write (a direct `task_create`, or a `kronn-plan-action` proposal). `[src: file: backend/src/api/disc_prompts.rs:584-614#introspection_notice]`
 
 `task_update(tags)` replaces a task's tags, with one exception (KT-2210): when
 the writer is not a human, the tag of each task board the open task is a card
@@ -223,7 +223,7 @@ Runtime parity is capability-based:
   a direct task write succeeded.
   `[src: file: backend/src/api/agent_tools.rs:2324-2578#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2618-2675#task_create]` `[src: file: backend/src/api/agent_tools.rs:4586-4593#actor]`
   `[src: file: backend/src/api/agent_tools.rs:5680-5707#unwrap_api_compact_task]`
-  `[src: file: backend/src/api/disc_prompts.rs:278-287#agent_has_native_planning]`
+  `[src: file: backend/src/api/disc_prompts.rs:278-284#agent_has_native_planning]`
 
 The first release is local-only. Actor/audit metadata must still distinguish
 the human from an agent and record which agent changed a task. Assignment fields

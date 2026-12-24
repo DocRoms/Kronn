@@ -43,8 +43,8 @@ A FIFO read through `tokio::fs` was tried first and rejected: it is delegated to
 red run could pin a blocking-pool thread for the rest of the suite. The timeouts
 that remain are anti-hang bounds, never waits — every one of them resolves on a
 socket event.
-[src: file: backend/src/acp.rs:4728-4745#FixtureLink]
-[src: file: backend/src/acp.rs:4765-4800#command]
+[src: file: backend/src/acp.rs:4723-4740#FixtureLink]
+[src: file: backend/src/acp.rs:4763-4798#command]
 [src: file: backend/src/acp.rs:4742-4745#FIXTURE_GUARD]
 
 The in-process tests pin the ownership rules without a subprocess and without
@@ -53,9 +53,9 @@ folded into the non-fatal cancellation policy: the drained task holds a `oneshot
 the event that the task was dropped. The cancellation test polls the `shutdown`
 future once before dropping it — an unpolled `async fn` has not run its body, so
 dropping it would exercise nothing and pass for the wrong reason.
-[src: file: backend/src/acp.rs:4606-4623#dropping_the_dispatcher_owner_cancels_the_drain]
-[src: file: backend/src/acp.rs:4673-4695#a_panicking_drain_is_reported_as_an_error]
-[src: file: backend/src/acp.rs:4697-4726#cancelling_a_shutdown_in_flight_still_cancels_the_drain]
+[src: file: backend/src/acp.rs:4601-4618#dropping_the_dispatcher_owner_cancels_the_drain]
+[src: file: backend/src/acp.rs:4668-4690#a_panicking_drain_is_reported_as_an_error]
+[src: file: backend/src/acp.rs:4692-4721#cancelling_a_shutdown_in_flight_still_cancels_the_drain]
 
 Before the runner hands ownership to its turn task, every startup failure must
 finish the ACP host: each error return goes through `acp_start_failure`, none
@@ -65,9 +65,9 @@ session-creation failures, and no longer discards its own cleanup error. A
 scripted transport counts its shutdowns, so "did this path clean up?" is
 asserted on all three outcomes rather than read off the source — and a failing
 cleanup never replaces the failure that caused it.
-[src: file: backend/src/agents/runner.rs:7374-7383#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:7374-7385#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:7374-7382#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7522-7531#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7522-7533#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7522-7530#acp_start_failure]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:417-428#ScriptedTransport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:512-552#discovery_shuts_the_transport_down_when_initialize_fails]

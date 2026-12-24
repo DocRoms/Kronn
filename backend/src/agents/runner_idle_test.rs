@@ -1678,6 +1678,8 @@ async fn an_acp_agent_that_goes_quiet_fails_the_run_and_releases_its_connection(
         reason.contains("OpenCode sent no data for 1 s without ever sending a first token"),
         "{reason}"
     );
+    assert!(reason.contains("ACP session opened"), "{reason}");
+    assert!(reason.contains("waiting for the first reply"), "{reason}");
     assert!(
         crate::agents::idle_watchdog::is_stall_error(&reason),
         "a step's on_timeout routing recognises it: {reason}"
@@ -1722,6 +1724,8 @@ async fn a_slow_but_living_acp_agent_is_not_cut() {
 enum Turn {
     /// `proofs` signs of life 100 ms apart, then nothing for ever.
     GoesSilent { proofs: usize },
+    /// A model event, then a metadata update, then no further response.
+    SilentAfterReply { text: bool },
     /// `beats` signs of life `gap` apart, then the answer and a normal end.
     Alive { beats: usize, gap: Duration },
     /// A tool call starts, stays silent for `busy` (no ACP frame at all, as a
@@ -1796,6 +1800,16 @@ impl crate::acp::AcpTransport for ScriptedAcp {
     ) -> Result<(), crate::acp::AcpError> {
         use crate::acp::AcpSessionEvent;
         match self.turn {
+            Turn::SilentAfterReply { text } => {
+                let event = if text {
+                    AcpSessionEvent::TextDelta("private reply".into())
+                } else {
+                    AcpSessionEvent::Thought
+                };
+                events.send(event).await.unwrap();
+                events.send(AcpSessionEvent::Activity).await.unwrap();
+                std::future::pending().await
+            }
             Turn::GoesSilent { proofs } => {
                 for _ in 0..proofs {
                     events.send(AcpSessionEvent::Activity).await.unwrap();
@@ -1965,6 +1979,7 @@ async fn a_silent_acp_turn_is_cancelled_and_fails_with_its_reason() {
         reason.contains("OpenCode sent no data for 1 s after 2 event(s)"),
         "{reason}"
     );
+    assert!(reason.contains("waiting for the first reply"), "{reason}");
     assert_eq!(
         agent.cancelled.load(Ordering::SeqCst),
         1,
@@ -1975,6 +1990,32 @@ async fn a_silent_acp_turn_is_cancelled_and_fails_with_its_reason() {
         1,
         "and the agent shut down, which is what closes its connection to the model"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn opencode_stall_reports_the_last_reply_stage_without_its_contents() {
+    for (text, stage) in [
+        (false, "after a reasoning update"),
+        (true, "waiting for the rest of the reply"),
+    ] {
+        let (mut run, _) = start_scripted(
+            Turn::SilentAfterReply { text },
+            Some(Duration::from_secs(300)),
+            None,
+        )
+        .await;
+        let answer = drain(&mut run).await;
+        assert_eq!(answer.is_empty(), !text);
+        assert!(!run.child.wait().await.unwrap().success());
+        let captured = run.captured_stderr_flushed().await;
+        let reason = captured
+            .iter()
+            .find(|line| crate::agents::idle_watchdog::is_stall_reason(line))
+            .unwrap();
+        assert!(reason.contains("no output for 300s"), "{reason}");
+        assert!(reason.contains(stage), "{reason}");
+        assert!(!reason.contains("private reply"), "{reason}");
+    }
 }
 
 /// DoD 2 — six signs of life 400 ms apart: 2.4 s against a 1 s delay. A budget on
@@ -2105,6 +2146,10 @@ async fn the_model_delay_resumes_once_the_tool_call_has_ended() {
     );
     assert!(
         reason.contains("OpenCode sent no data for 1 min"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("waiting for a reply after a tool ended"),
         "{reason}"
     );
     assert!(

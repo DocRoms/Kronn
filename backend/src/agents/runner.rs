@@ -7201,6 +7201,11 @@ pub async fn run_acp_session(
     let forwarder_idle = idle.clone();
     let forwarder_progress = run_progress.clone();
     let stall_progress = run_progress.clone();
+    // KT-2556 — at this point session/new (or resume) has already answered.
+    // Only keep the last observable stage. ACP does not report model loading,
+    // and a stream of generic status events must not erase a tool's end.
+    let last_stage = Arc::new(Mutex::new("waiting for the first reply"));
+    let observed_stage = last_stage.clone();
 
     tokio::spawn(async move {
         let mut lifeline_stdin = lifeline_stdin;
@@ -7217,6 +7222,21 @@ pub async fn run_acp_session(
             let mut tool_timer = crate::agents::tool_trace::ToolCallTimer::default();
             while let Some(event) = event_rx.recv().await {
                 forwarder_idle.beat();
+                let stage = match &event {
+                    AcpSessionEvent::ToolCallEnded { .. } => {
+                        Some("waiting for a reply after a tool ended")
+                    }
+                    AcpSessionEvent::Thought => {
+                        Some("waiting for a reply after a reasoning update")
+                    }
+                    AcpSessionEvent::TextDelta(text) if !text.is_empty() => {
+                        Some("waiting for the rest of the reply")
+                    }
+                    _ => None,
+                };
+                if let (Some(stage), Ok(mut current)) = (stage, observed_stage.lock()) {
+                    *current = stage;
+                }
                 if let Some(progress) = forwarder_progress.as_ref() {
                     match &event {
                         AcpSessionEvent::TextDelta(_) => progress.text(),
@@ -7366,14 +7386,16 @@ pub async fn run_acp_session(
                         idle_watchdog::tool_stall_reason(&event_agent_label, &tool, idle.limit())
                     }
                     None => {
-                        let progress = match idle.beats() {
+                        let mut progress = match idle.beats() {
                             0 => idle_watchdog::NO_FIRST_TOKEN.to_owned(),
                             beats => format!("after {beats} event(s)"),
                         };
-                        let progress = match host.missing_signal() {
-                            Some(missing) => format!("{progress}, {missing}"),
-                            None => progress,
-                        };
+                        if let Ok(stage) = last_stage.lock() {
+                            progress.push_str(&format!(". The ACP session opened and Kronn was {}", *stage));
+                        }
+                        if let Some(missing) = host.missing_signal() {
+                            progress.push_str(&format!(", {missing}"));
+                        }
                         idle_watchdog::stall_reason(&event_agent_label, idle.limit(), &progress)
                     }
                 };

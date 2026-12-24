@@ -65,10 +65,10 @@ timeouts, runtime shutdown, local HTTP error/oversize/chunked fixtures, fake
 CLI arguments and bounded output, the real HTTP envelope, and Settings rechecks.
 The shared frontend API mock includes the generated RTK response shape because
 the version read is no longer conditional on an installed RTK binary.
-[src: file: backend/src/core/versions.rs:529-561#installed_probe_only_requests_version_and_bounds_process_and_output]
-[src: file: backend/src/core/versions.rs:576-648#concurrent_callers_share_refresh_even_after_first_waiter_is_cancelled]
-[src: file: backend/src/core/versions.rs:650-718#http_responses_are_bounded_and_errors_remain_explicit]
-[src: file: backend/src/core/versions.rs:830-839#refresh_start_is_deduplicated_and_respects_ttl]
+[src: file: backend/src/core/versions.rs:529-563#installed_probe_only_requests_version_and_bounds_process_and_output]
+[src: file: backend/src/core/versions.rs:578-650#concurrent_callers_share_refresh_even_after_first_waiter_is_cancelled]
+[src: file: backend/src/core/versions.rs:652-720#http_responses_are_bounded_and_errors_remain_explicit]
+[src: file: backend/src/core/versions.rs:832-841#refresh_start_is_deduplicated_and_respects_ttl]
 [src: file: backend/tests/api_tests.rs:202-268#cli_release_recheck_returns_agent_metadata_and_distinct_rtk_ccusage_versions]
 [src: file: frontend/src/components/settings/__tests__/CompressionSection.test.tsx:281-298#versionCheckMock]
 [src: file: frontend/src/test/apiMock.ts:26-30#RtkVersionInfo]

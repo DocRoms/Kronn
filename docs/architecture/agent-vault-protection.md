@@ -1036,7 +1036,7 @@ every channel, loopback included (see `strong-confirmation-routes.md`):
   [src: file: backend/src/core/strong_confirm.rs:186-197#OWN_PROOF]
 - `POST /api/config/auth-token/regenerate` is also in `DESTRUCTIVE_POSTS`
   (`lib.rs`): a remote peer is refused even while auth is off, like a reset.
-  [src: file: backend/src/lib.rs:1136-1164#DESTRUCTIVE_POSTS]
+  [src: file: backend/src/lib.rs:1140-1168#DESTRUCTIVE_POSTS]
 
 ## Files
 

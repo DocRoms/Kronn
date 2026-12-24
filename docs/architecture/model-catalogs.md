@@ -43,25 +43,25 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
-[src: file: backend/src/agents/runner.rs:3914-3933#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:4038-4057#resolve_model_flag]
 
 A named HTTP connection that was read once is read again before a launch when
 its listing is older than the CLI catalogues' TTL (KT-2058). This read calls no
 model. A listing that fails or is empty changes no row and refuses no launch:
 the next attempt waits for the TTL.
-[src: file: backend/src/api/external_api_connections.rs#refresh_stale_listing]
+[src: file: backend/src/api/external_api_connections.rs:1620-1688#refresh_stale_listing]
 
 A 404, a 410 or a proxy's own denial from an HTTP chat agent marks the model
 unavailable on the connection it ran on, whatever launched it: a discussion, a
 debate, a workflow step, a shadow or a merge. An answer clears the mark, and so
 does a passing « Test » of the connection. Ollama is left out, because its list
 is what is installed.
-[src: file: backend/src/api/lite_llm.rs#note_refused_launch]
+[src: file: backend/src/api/lite_llm.rs:123-138#note_refused_launch]
 
 Workflow readiness reports `model_unavailable` for an Agent step on such a
 model, and the run refuses it before any request. A shadow on one gives the
 `shadow_model_unavailable` warning and is skipped with that reason.
-[src: file: backend/src/workflows/readiness.rs#model_findings]
+[src: file: backend/src/workflows/readiness.rs:768-826#model_findings]
 
 ## Discovery boundaries
 
@@ -78,11 +78,11 @@ model, and the run refuses it before any request. A shadow on one gives the
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:87-116#discover_with_transport]
 [src: file: backend/src/core/model_catalog/codex_discovery.rs:101-127#discover]
 [src: file: backend/src/core/model_catalog/codex_discovery.rs:129-214#run_handshake_and_list]
-[src: file: backend/src/api/external_api_connections.rs:333-500#probe_models]
-[src: file: backend/src/api/external_api_connections.rs:1435-1465#fetch_capability_catalogue]
-[src: file: backend/src/api/external_api_connections.rs:1467-1479#catalog_declares_modality]
-[src: file: backend/src/api/external_api_connections.rs:1481-1535#catalog_models_from_body]
-[src: file: backend/src/api/external_api_connections.rs:1537-1552#merge_catalog]
+[src: file: backend/src/api/external_api_connections.rs:374-550#probe_models]
+[src: file: backend/src/api/external_api_connections.rs:1447-1477#fetch_capability_catalogue]
+[src: file: backend/src/api/external_api_connections.rs:1479-1491#catalog_declares_modality]
+[src: file: backend/src/api/external_api_connections.rs:1493-1547#catalog_models_from_body]
+[src: file: backend/src/api/external_api_connections.rs:1549-1564#merge_catalog]
 [src: file: backend/src/core/model_catalog/mod.rs:892-907#reconcile_http_catalog]
 
 ## Where OpenCode's models come from (KT-928)
@@ -148,7 +148,7 @@ that lists no models keeps its own default: there is nothing to match. A
 session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
-[src: file: backend/src/agents/runner.rs:6972-7026#offers_model_catalogue]
+[src: file: backend/src/agents/runner.rs:7064-7118#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2161-2170#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2171-2202#select_model]
 
@@ -167,10 +167,10 @@ model still recorded `Available`. The cached provenance and error remain visible
 this is permission to attempt execution, not proof of account access. Missing CLI,
 authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
-[src: file: backend/src/core/model_catalog/mod.rs:1347-1357#retained_claude_model]
-[src: file: backend/src/api/discussions/streaming.rs:5277-5323#preflight_resolve]
-[src: file: backend/src/workflows/runner.rs:2108-2217#preflight_resolve]
-[src: file: backend/src/workflows/steps.rs:1855-1908#preflight_workflow_launch]
+[src: file: backend/src/core/model_catalog/mod.rs:1397-1407#retained_claude_model]
+[src: file: backend/src/api/discussions/streaming.rs:5246-5293#preflight_resolve]
+[src: file: backend/src/workflows/runner.rs:2108-2222#preflight_resolve]
+[src: file: backend/src/workflows/steps.rs:1857-1914#preflight_workflow_launch]
 
 A comparison's TARGET decides which connection its run uses (KT-672). A row
 that names a connection uses it; a row on another agent uses none, even when
@@ -232,17 +232,17 @@ candidate differs from an advertised mode only by case or whitespace, the
 refusal names that mode instead of the generic "catalogue does not list
 that combination" message, which otherwise reads as if the mode is entirely
 absent (KT-656).
-[src: file: backend/src/agents/runner.rs:4039-4214#agent_supports_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:4167-4342#agent_supports_reasoning_effort]
 The direct Codex runner still starts a fresh execution on each turn; its ACP
 adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:15904-15944#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:16040-16071#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16128-16168#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16264-16295#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:6200-6228#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:6326-6354#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is
@@ -281,7 +281,7 @@ when it was not. QPs with no effort or only whitespace keep the old behavior.
 [src: file: backend/src/db/sql/176_discussion_effort_snapshots.sql:1-8#discussion_effort_snapshots]
 [src: file: backend/src/api/discussions/crud.rs:787-820#capture]
 [src: file: backend/src/api/discussions/crud.rs:897-905#UnresolvedQuickPromptEffort]
-[src: file: backend/src/api/discussions/streaming.rs:5229-5282#for_run]
+[src: file: backend/src/api/discussions/streaming.rs:5162-5199#for_run]
 [src: file: backend/src/db/discussion_effort.rs:56-76#for_run]
 
 These snapshots are local execution state, not a portable QP setting. Exporting
@@ -311,10 +311,10 @@ capability isolation and same-model isolation across HTTP connections.
 Generated TypeScript remains owned by `make typegen`.
 [src: file: backend/src/db/migrations.rs:2260-2294#model_catalog_upgrades_from_its_immediate_predecessor]
 [src: file: backend/src/db/sql/162_model_catalog.sql:32-42#model_catalog_refresh_log]
-[src: file: backend/src/db/model_catalog.rs:1108-1154#reconcile_live_promotes_manual_entry_preserving_overrides]
-[src: file: backend/src/db/model_catalog.rs:1156-1178#reconcile_live_is_idempotent]
-[src: file: backend/src/db/model_catalog.rs:1330-1418#disappearance_downgrades_to_cached_never_deletes]
-[src: file: backend/src/db/model_catalog.rs:1524-1543#identical_http_model_ids_are_isolated_by_connection]
+[src: file: backend/src/db/model_catalog.rs:1130-1176#reconcile_live_promotes_manual_entry_preserving_overrides]
+[src: file: backend/src/db/model_catalog.rs:1178-1200#reconcile_live_is_idempotent]
+[src: file: backend/src/db/model_catalog.rs:1352-1440#disappearance_downgrades_to_cached_never_deletes]
+[src: file: backend/src/db/model_catalog.rs:1546-1565#identical_http_model_ids_are_isolated_by_connection]
 [src: file: docs/testing-quality.md:15-16#typegen]
 
 ## OpenCode Zen: cost hint and privacy note (KT-543)

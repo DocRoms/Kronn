@@ -244,7 +244,7 @@ the fetch keeps; a proxy URL with credentials in it is passed as set.
   an agent on the main checkout (`.git` is a directory), in a submodule
   (`gitdir: .../.git/modules/<name>`) or in a `--separate-git-dir` clone gets
   none (`only_a_worktrees_gitdir_makes_a_linked_worktree`). It is applied
-  in `try_spawn` [src: file: backend/src/agents/runner.rs:14608] (the direct
+  in `try_spawn` [src: file: backend/src/agents/runner.rs:15011] (the direct
   route, and the adapted ACP route: `acp/claude_adapter.rs` and
   `acp/codex_adapter.rs` call `try_spawn` with `SpawnIo::Adapter`, so the process
   they start is the CLI itself) and in `native_command` (native ACP) [src: file:

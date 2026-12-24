@@ -96,4 +96,4 @@ worker's. With full access no sandbox runs the gate, and the rule is off.
 
 Kronn's own autoCode dry runs, which call a loopback stub, probe a loopback
 connect once and skip with an explicit message where it is refused.
-[src: file: backend/src/workflows/autocode_issue_template_test.rs:447-466#dry_run_skipped]
+[src: file: backend/src/workflows/autocode_issue_template_test.rs:446-465#dry_run_skipped]

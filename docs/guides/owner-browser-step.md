@@ -24,7 +24,7 @@ Chrome extension. It is a human decision, held by several gates.
   tools, read-only repositories or room, it is refused too: the grant is to the
   step as you saw it. Dropping the tools declaration counts as a change: it would
   give the step every tool and the whole Kronn catalogue.
-  `[src: file: backend/src/api/workflows.rs:3076]`
+  `[src: file: backend/src/api/workflows.rs:3078]`
 - **An agent changing the rest of the workflow.** A browser step's prompt can
   cite other steps (`{{previous_step.output}}`, `{{steps.X.*}}`) and the
   workflow's variables. In a workflow that holds one, an agent that adds,
@@ -33,14 +33,14 @@ Chrome extension. It is a human decision, held by several gates.
   workspace (Claude Code reads that project's instructions and settings) is
   refused, through the whole-workflow update as through the one-step update.
   Renaming it is allowed.
-  `[src: file: backend/src/api/workflows.rs:3093]`
+  `[src: file: backend/src/api/workflows.rs:3095]`
 - **A run below Full.** The run preflight refuses the whole run before its
   first step, and each step checks again when it starts, since the level can
   be lowered after the save.
-  `[src: file: backend/src/workflows/steps.rs:1384]`
+  `[src: file: backend/src/workflows/steps.rs:1386]`
 - **Any other agent or route.** Only Claude Code through its adapter applies
   `--chrome`; a fallback link never moves a browser step to another agent.
-  `[src: file: backend/src/agents/runner.rs:3080]`
+  `[src: file: backend/src/agents/runner.rs:3252]`
 - **Two steps at once.** The extension drives one browser: steps queue, and the
   waiting one shows "Waiting for another step to finish with the owner's
   browser".

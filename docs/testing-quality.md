@@ -231,7 +231,7 @@ The archive build compiles the crates of this repository one at a time
 of them never share a hosted runner's 16 GB, and records the peak memory of
 each compilation.
 [src: file: .github/workflows/ci-test.yml:107-121#cache-backend-hot] [src: file: .github/workflows/ci-test.yml:248-289#mark-backend-cache]
-[src: file: .github/workflows/ci-test.yml:213-248#archive] [src: file: .github/workflows/ci-test.yml:278-329#test-backend-shard] [src: file: .github/workflows/ci-test.yml:370-448#test-backend] [src: file: scripts/ci/backend_ci_slo.mjs:46-62#collapseBackendJobs] [src: file: scripts/ci/rustc_one_at_a_time.sh:19-30#flock]
+[src: file: .github/workflows/ci-test.yml:213-248#archive] [src: file: .github/workflows/ci-test.yml:283-334#test-backend-shard] [src: file: .github/workflows/ci-test.yml:375-453#test-backend] [src: file: scripts/ci/backend_ci_slo.mjs:46-62#collapseBackendJobs] [src: file: scripts/ci/rustc_one_at_a_time.sh:19-30#flock]
 
 The clippy, e2e dev-profile, release and portability caches follow the same
 restore-on-pull-request, save-on-main model: Actions scopes a cache created by
@@ -251,7 +251,7 @@ aggregates accept those skips only for a push. A save runs only on
 as a hit, and never replaced, until the next `Cargo.lock` change. The
 backend save keeps its own verified `ready` marker instead.
 [src: file: .github/workflows/ci-test.yml:235-247#archive] [src: file: .github/workflows/ci-test.yml:482-517#cache-clippy] [src: file: .github/workflows/ci-test.yml:820-849#cache-e2e-dev]
-[src: file: .github/workflows/ci-build.yml:248-289#cache-portability] [src: file: .github/workflows/ci-build.yml:341-366#cache-release]
+[src: file: .github/workflows/ci-build.yml:253-294#cache-portability] [src: file: .github/workflows/ci-build.yml:341-366#cache-release]
 
 The backend performance observer publishes the duration for every eligible run
 and reports a warning rather than failing a green functional run when a hot
@@ -268,7 +268,7 @@ statistics use only successful same-branch pull-request runs whose job records
 a verified restored compiled cache. The v3 key cannot restore the former
 debug layout, so the first run is an explicit warmup.
 [src: file: .cargo/config.toml:1-6] [src: file: scripts/ci/backend_ci_slo.mjs:166-191#main] [src: file: scripts/ci/backend_ci_slo.mjs:100-104#effectiveMeasurementMode] [src: file: scripts/ci/backend_ci_slo.mjs:83-94#comparableSuccessfulHotRuns]
-[src: file: .github/workflows/ci-test.yml:131-160#verify-backend-cache] [src: file: .github/workflows/ci-test.yml:200-211#cold] [src: file: .github/workflows/ci-test.yml:1109-1155#backend-ci-performance]
+[src: file: .github/workflows/ci-test.yml:136-165#verify-backend-cache] [src: file: .github/workflows/ci-test.yml:200-211#cold] [src: file: .github/workflows/ci-test.yml:1109-1155#backend-ci-performance]
 The observer's Node unit test runs in the blocking `test-python` gate.
 [src: file: .github/workflows/ci-test.yml:677-684#SLO]
 

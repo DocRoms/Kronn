@@ -29,8 +29,8 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
    minimal non-streaming chat request with `max_tokens: 1` to distinguish a
    valid credential from a public model catalogue. This second request reaches
    the configured provider and may be accounted for by that provider.
-   [src: file: backend/src/api/external_api_connections.rs:333-344#probe_models]
-   [src: file: backend/src/api/external_api_connections.rs:723-729#chat_probe]
+   [src: file: backend/src/api/external_api_connections.rs:385-391#probe_models]
+   [src: file: backend/src/api/external_api_connections.rs:735-741#chat_probe]
    NVIDIA and OpenRouter are exceptions: their public catalogues are not
    entitlement lists, so Kronn never probes an arbitrary first entry. OpenRouter
    first validates the key through its non-billable current-key endpoint. The
@@ -38,9 +38,9 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
    again invokes each unique selected model. On NVIDIA, a model-specific `404`
    keeps the catalogue available and is reported as an inaccessible model rather
    than a broken endpoint.
-   [src: file: backend/src/api/external_api_connections.rs:600-606#probe_openrouter_credential]
-   [src: file: backend/src/api/external_api_connections.rs:398-420#requested_models]
-   [src: file: backend/src/api/external_api_connections.rs:581-586#http_error_hint]
+   [src: file: backend/src/api/external_api_connections.rs:612-618#probe_openrouter_credential]
+   [src: file: backend/src/api/external_api_connections.rs:410-432#requested_models]
+   [src: file: backend/src/api/external_api_connections.rs:593-598#http_error_hint]
 5. After a successful test, map any returned models to Economy, Default and
    Reasoning, then save. The model fields remain read-only until the current
    endpoint and credential have passed that test. Changing the endpoint, key or
@@ -55,8 +55,8 @@ credential presence and all three mappings, and supports a fresh test without
 returning the stored key to the browser. Editing shows a masked key state; only
 an explicit click on the eye requests the stored value. **Replace** opens a
 blank editable field, while saving without replacement preserves the current
-credential. [src: file: backend/src/api/external_api_connections.rs:1866-1872#reveal_credential]
-[src: file: backend/src/api/external_api_connections.rs:1820-1823#set_credential]
+credential. [src: file: backend/src/api/external_api_connections.rs:1975-1981#reveal_credential]
+[src: file: backend/src/api/external_api_connections.rs:1929-1932#set_credential]
 [src: file: frontend/src/components/settings/ExternalApiSection.tsx:1131-1147#has_credential]
 [src: file: frontend/src/components/settings/ExternalApiSection.tsx:346-360#SecretField]
 
@@ -72,7 +72,7 @@ The FastAPI bound is intentional for the LiteLLM version currently supported by
 Kronn. Start the installed proxy with its operator-owned configuration, for
 example `litellm --config <config.yaml>`, and make sure the aliases it should
 expose appear in `/v1/models`. [src: file: backend/src/agents/mod.rs:138-147#install_cmd]
-[src: file: backend/src/api/lite_llm.rs:186-187#probe]
+[src: file: backend/src/api/lite_llm.rs:262-263#probe]
 
 LiteLLM documents the `model_list` configuration and proxy startup options in
 its official getting-started guide. Do not copy provider credentials into this
@@ -81,7 +81,7 @@ repository; resolve them through the proxy's environment or secret mechanism.
 
 When Kronn runs in a container, enter an endpoint that the backend container can
 reach; the browser's own `localhost` is not proof that the backend shares that
-network namespace. [src: file: backend/src/api/lite_llm.rs:145-163#resolve_base_url]
+network namespace. [src: file: backend/src/api/lite_llm.rs:221-239#resolve_base_url]
 
 ## OpenRouter
 
@@ -93,7 +93,7 @@ ready. Testing selected tiers can make billed chat requests; the credential
 check and catalogue request do not select a paid model.
 [src: file: frontend/src/components/settings/ExternalApiSection.tsx:70-77#PRESET_ENDPOINTS]
 [src: file: backend/src/api/external_api_connections.rs:269-280#validate_credential_format]
-[src: file: backend/src/api/external_api_connections.rs:600-611#probe_openrouter_credential]
+[src: file: backend/src/api/external_api_connections.rs:612-623#probe_openrouter_credential]
 
 OpenRouter remains a named external connection internally. Agent selectors show
 its display name and current tier model, and Quick Prompt comparisons persist
@@ -115,9 +115,9 @@ request. Create/update accepts the key as a write-only field: omitting it during
 an edit preserves the current key, while an explicit blank value clears it.
 [src: file: backend/src/models/external_api_connection.rs:5-16#credential_slug]
 [src: file: backend/src/api/external_api_connections.rs:27-35#has_credential]
-[src: file: backend/src/api/external_api_connections.rs:1866-1872#reveal_credential]
+[src: file: backend/src/api/external_api_connections.rs:1975-1981#reveal_credential]
 [src: file: backend/src/api/external_api_connections.rs:37-49#api_key]
-[src: file: backend/src/api/external_api_connections.rs:1820-1824#set_credential]
+[src: file: backend/src/api/external_api_connections.rs:1929-1933#set_credential]
 
 Connection keys are `ApiKey` entries of the live configuration, persisted
 encrypted with the instance key in the `stored_credentials` table since 0.14.3
@@ -133,14 +133,14 @@ copy of the configuration and saves it. If that save fails, the failure is
 logged and the API returns an error saying the connection was removed but its
 key was not; the live configuration keeps the key, which must then be deleted
 from the API keys.
-[src: file: backend/src/api/external_api_connections.rs:2202-2226#delete]
+[src: file: backend/src/api/external_api_connections.rs:2311-2335#delete]
 
 ## Use in a discussion
 
 Mention the saved alias, such as `@nvidia` or `@company-proxy`, in the message.
 Kronn resolves named connection mentions before canonicalizing the requested
 agent targets, and carries the exact connection identifier in that target.
-[src: file: backend/src/db/external_api_connections.rs:251-285#target_for_connection]
+[src: file: backend/src/db/external_api_connections.rs:266-300#target_for_connection]
 [src: file: backend/src/api/discussions/messaging.rs:739-782#resolve_connection_mentions]
 
 A message sent with no `targets`, as an API client does, also starts the room's own
@@ -166,11 +166,11 @@ identity source once the detailed discussion is loaded. OpenAI-compatible
 usage markers are also counted for `Custom`, so OpenRouter token totals follow
 the same per-turn aggregation as LiteLLM and NVIDIA.
 [src: file: frontend/src/lib/externalAgentIdentity.ts:81-107#discussionConnectionId]
-[src: file: backend/src/agents/runner.rs:17728-17756#ollama_tokens]
+[src: file: backend/src/agents/runner.rs:17957-17985#ollama_tokens]
 
 Aliases are unique without regard to case. If an alias is already owned by
 another connection, create or update fails instead of silently routing to the
-wrong endpoint. [src: file: backend/src/db/external_api_connections.rs:228-249#ensure_mention_alias_available]
+wrong endpoint. [src: file: backend/src/db/external_api_connections.rs:243-264#ensure_mention_alias_available]
 
 ### A connection is an agent everywhere, not only in the router (0.13.0)
 
@@ -205,15 +205,15 @@ At startup, Kronn backfills the former single LiteLLM and NVIDIA settings into
 stable named connections. The insertion is idempotent and preserves a
 connection already created or edited through the new workflow. The canonical
 NVIDIA legacy row also receives the hosted default endpoint when its former
-configuration did not contain one. [src: file: backend/src/lib.rs:474-497#bootstrap_external_api_connections]
-[src: file: backend/src/db/external_api_connections.rs:433-464#backfill_legacy_config]
+configuration did not contain one. [src: file: backend/src/lib.rs:478-501#bootstrap_external_api_connections]
+[src: file: backend/src/db/external_api_connections.rs:449-480#backfill_legacy_config]
 
 The canonical LiteLLM and NVIDIA named cards are now the source of truth for
 their endpoint and Economy, Default and Reasoning models. Saving either card
 immediately refreshes the global agent selectors, and startup projects any
 previously saved connection values into the compatibility configuration still
 read by the runner. This prevents selector tooltips and executions from keeping
-stale pre-migration model names. [src: file: backend/src/api/external_api_connections.rs:2177-2181#sync_runtime_config]
+stale pre-migration model names. [src: file: backend/src/api/external_api_connections.rs:2286-2290#sync_runtime_config]
 [src: file: backend/src/db/external_api_connections.rs:44-69#sync_runtime_config]
 [src: file: frontend/src/components/settings/AgentsSection.tsx:2126-2132#onModelTiersChanged]
 
@@ -224,7 +224,7 @@ above is the only UI. The `/api/lite-llm/*` backend routes (`health`, `models`,
 `test` is the one route that writes the legacy `agents.lite_llm.base_url` and the
 `litellm` key; `health` is also called in-process by the orchestrator. Dropping
 them is a separate decision about that legacy configuration, not dead-code
-cleanup. [src: file: backend/src/lib.rs:2181-2191]
+cleanup. [src: file: backend/src/lib.rs:2185-2195]
 
 After upgrading, verify both migrated cards, run their connection tests and
 confirm the intended models for all three tiers before using them.
@@ -258,7 +258,7 @@ those tokens ahead of the call.
   tokens** in the plugin list header (`POST /api/mcps/check-tokens`). The desktop
   app starts the same scheduler.
   [src: file: backend/src/core/token_checks.rs:316-334#spawn_scheduler]
-  [src: file: backend/src/lib.rs:2467-2469#check_token]
+  [src: file: backend/src/lib.rs:2468-2470#check_token]
 - **What it sends.** One authenticated GET to the connection's own provider,
   through the same ApiCall path as any call (SSRF policy, secret injection and
   OAuth / token-exchange refresh included), with the 15 s timeout of the
@@ -300,25 +300,25 @@ those tokens ahead of the call.
 
 - **No models:** confirm that `GET <base>/v1/models` returns a JSON `data` array
   from the network namespace where the Kronn backend runs.
-  [src: file: backend/src/api/external_api_connections.rs:1341-1388#fetch_catalogue]
+  [src: file: backend/src/api/external_api_connections.rs:1353-1400#fetch_catalogue]
 - **Authentication error:** re-enter the key. Kronn intentionally refuses to
   reuse a stored credential when the preset or canonical endpoint no longer
-  matches the saved row. [src: file: backend/src/api/external_api_connections.rs:1609-1621#saved_connection]
+  matches the saved row. [src: file: backend/src/api/external_api_connections.rs:1731-1743#saved_connection]
 - **HTTP error during test:** the model catalogue may be public while chat is
   restricted. A connection is considered usable only when both the catalogue
   and, when a key is supplied, the authenticated chat probe succeed. On a
   LiteLLM proxy a refused tier model is reported per tier instead of failing the
   connection.
-  [src: file: backend/src/api/external_api_connections.rs:333-344#probe_models]
-  [src: file: backend/src/api/external_api_connections.rs:834-846#probe_tier_models]
+  [src: file: backend/src/api/external_api_connections.rs:385-391#probe_models]
+  [src: file: backend/src/api/external_api_connections.rs:846-858#probe_tier_models]
 - **The test failed but the connection works:** fixed in 0.13.0. The probe used
   to send a model of its own choosing rather than one of the three the operator
   had configured, so a connection that only serves the models it was set up for
   failed a test it should have passed. The probe now chats with a configured
   model when one is set, and an HTTP failure is reported with a hint keyed to the status and the
   model actually tried — not a bare code.
-  [src: file: backend/src/api/external_api_connections.rs:1654-1672#requested_models]
-  [src: file: backend/src/api/external_api_connections.rs:581-593#http_error_hint]
+  [src: file: backend/src/api/external_api_connections.rs:1776-1794#requested_models]
+  [src: file: backend/src/api/external_api_connections.rs:593-605#http_error_hint]
 - **An agent cannot find the connection to generate an image or a video:**
   fixed in 0.13.2. In a plain discussion, `agent_list`, the only place the
   connection id appears, refused any agent that was not a member of a room, and

@@ -124,7 +124,7 @@ this degrades and continues.
   refuses any bridge caller. It is refused when the target is missing, empty
   or still holds template placeholders. It is also refused when the run is not
   the latest `Interrupted` run, or while the audit lease is held.
-  [src: file: backend/src/lib.rs:2050-2055#accept_audit_step] [src: file: backend/src/api/audit/accept.rs:137-145#BridgeCaller] [src: file: backend/src/api/audit/accept.rs:59-81#check_target] [src: file: backend/src/api/audit/accept.rs:174-184#latest] [src: file: backend/src/api/audit/accept.rs:280-282#DocsWriteLease]
+  [src: file: backend/src/lib.rs:2054-2059#accept_audit_step] [src: file: backend/src/api/audit/accept.rs:137-145#BridgeCaller] [src: file: backend/src/api/audit/accept.rs:59-81#check_target] [src: file: backend/src/api/audit/accept.rs:174-184#latest] [src: file: backend/src/api/audit/accept.rs:280-282#DocsWriteLease]
 - Once no failed step is left, the resume runs no agent step and only
   finalizes the run. It goes to `Completed`, writes its validation discussion,
   which lists the accepted steps apart, and makes the project validatable.
@@ -205,7 +205,7 @@ this degrades and continues.
   runs. While an audit of the project shows progress, such an agent is not
   started: its dispatch goes back to the queue with its attempts intact. A
   run clears its progress before it spawns its own validation agent.
-  [src: file: backend/src/api/audit/full.rs:760-762#stop_validation_agents] [src: file: backend/src/api/discussions/validation.rs:7-22#stop_validation_agents] [src: file: backend/src/core/docs_write.rs:105-132#active_validation_rooms] [src: file: backend/src/api/discussions/runtime.rs:2344-2347#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2344-2347#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2347-2368#progress] [src: file: backend/src/api/audit/full.rs:3866-3869#clear_progress]
+  [src: file: backend/src/api/audit/full.rs:760-762#stop_validation_agents] [src: file: backend/src/api/discussions/validation.rs:7-22#stop_validation_agents] [src: file: backend/src/core/docs_write.rs:105-132#active_validation_rooms] [src: file: backend/src/api/discussions/runtime.rs:2383-2386#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2383-2386#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2386-2407#progress] [src: file: backend/src/api/audit/full.rs:3866-3869#clear_progress]
 - **Cancel.** A cancel waits for the worker to acknowledge it. Without that
   acknowledgement it answers with an error, and the UI keeps the audit shown,
   marked "cancel pending". It deletes only the validation discussion linked to
@@ -365,7 +365,7 @@ sections.
   no agent and writes no doc. It is a human action only: the route is not on
   the bridge list, and the handler refuses any bridge caller. It takes the
   audit lease.
-  [src: file: backend/src/lib.rs:1950-1953#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:102-107#bridge] [src: file: backend/src/api/audit/drift.rs:112-116#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs:853-884#acknowledge_sections]
+  [src: file: backend/src/lib.rs:1954-1957#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:102-107#bridge] [src: file: backend/src/api/audit/drift.rs:112-116#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs:853-884#acknowledge_sections]
 
 ## The action offered in each state
 
@@ -440,7 +440,7 @@ Historical runs without fingerprints require a new audit before signoff.
 [src: file: backend/src/core/audit_documents.rs:11-45#capture]
 [src: file: backend/src/core/audit_documents.rs:51-65#verify]
 [src: file: backend/src/db/discussions.rs:2192-2229#insert_native_agent_message_with_audit_documents]
-[src: file: backend/src/api/discussions/streaming.rs:6416-6455#validation_documents]
+[src: file: backend/src/api/discussions/streaming.rs:6424-6463#validation_documents]
 [src: file: backend/src/db/sql/260_audit_document_fingerprints.sql:1-3#final_doc_fingerprints_json]
 
 The explicit re-anchor action sends `deterministic_only: true`. It returns the
@@ -477,7 +477,7 @@ as human-validated evidence until its trust conditions hold again.
   `endsWithValidationSignal`, for the per-message "view tech debts" button, on
   the same rule.
   [src: file: backend/src/db/audit_validation.rs:15-20#is_validation_signal]
-  [src: file: backend/src/api/discussions/mod.rs:141-159#ends_with_terminal_signal]
+  [src: file: backend/src/api/discussions/mod.rs:142-160#ends_with_terminal_signal]
   [src: file: frontend/src/lib/validationSignal.ts:18-22#endsWithValidationSignal]
 - **Completion is durable.** The first clean signal stamps
   `audit_runs.validation_completed_at` and the id of that message, in the write
@@ -793,7 +793,7 @@ category.
   `kill_on_drop` is the only teardown, which cannot run when the backend is
   killed with SIGKILL. The stamp is the kernel start time (macOS), or the
   boot id plus the start tick (Linux: ticks restart at each boot).
-  [src: file: backend/src/agents/runner.rs:13715] [src: file: backend/src/agents/runner.rs:13725] [src: file: backend/src/core/agent_orphans.rs:84-117#kill_recorded_group] [src: file: backend/src/core/agent_orphans.rs:23-73#start_stamp] [src: file: backend/src/db/mod.rs:288]
+  [src: file: backend/src/agents/runner.rs:14128] [src: file: backend/src/agents/runner.rs:14138] [src: file: backend/src/core/agent_orphans.rs:84-117#kill_recorded_group] [src: file: backend/src/core/agent_orphans.rs:23-73#start_stamp] [src: file: backend/src/db/mod.rs:288]
 - **Source drift on a resume is saved.** `audit_runs.resume_drift` keeps what
   moved between the run a resume continues and the resume. The timeline shows
   it, the validation prompt carries it, and `redo_steps` (with

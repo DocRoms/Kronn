@@ -77,7 +77,7 @@ composition and one genuinely new capability (protected merge), not reinvention.
    `discussion_workspaces.task_id` `[src: file: backend/src/db/sql/101_discussion_workspaces.sql:26]`).
 2. **Parent-discussion → child-sub-discussion relation** — none existed, and none lives on the
    discussion row: `Discussion` carries only the batch `workflow_run_id`
-   `[src: file: backend/src/models/discussions.rs:316-320#workflow_run_id]` and its task links sit in
+   `[src: file: backend/src/models/discussions.rs:319-323#workflow_run_id]` and its task links sit in
    `planning_task_discussions` (§2). The edge is carried by the execution row
    (`parent_discussion_id`, `sub_discussion_id`) `[src: file: backend/src/models/orchestration.rs:816-825#TaskExecution]`.
 3. **Cross-discussion wake** — deliver a child worker's result into the parent discussion and wake
@@ -301,7 +301,7 @@ Every transition is journaled with an attributed actor (requires the new `backen
 Integration is only ever toward an **explicitly pinned** target. No implicit branch, ever.
 
 - **Workspace** — the parent discussion's declared workspace (`canonical_path` + `project`), validated
-  by the existing repo-scope/registration checks `[src: file: backend/src/api/disc_workspace.rs:161-259#local_repo_roots]`. The
+  by the existing repo-scope/registration checks `[src: file: backend/src/api/disc_workspace.rs:161-261#local_repo_roots]`. The
   parent workspace must be **registered** (a resolvable project repo) before a TaskExecution can start.
   Cleanliness is **not** a provisioning precondition for a native launch: the base SHA is pinned from a
   committed rev (next bullet) and the child runs in an isolated sibling worktree, fully decoupled from
@@ -419,7 +419,7 @@ The implemented recovery layer makes that decision durable rather than recomputi
 restart. Boot first quiesces due dispatches and moves non-terminal executions to `Interrupted` in the
 same SQLite boundary, then classifies the checkpoint against discussions, worker availability,
 workspace ownership and the real Git refs. A pending decision survives a second crash and is consumed
-only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:390-494#reconcile_at_boot]`
+only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:392-496#reconcile_at_boot]`
 `[src: file: backend/src/db/orchestration.rs:10499-10570#set_execution_recovery]`. The runtime watchdog uses four independent clocks — total
 duration, activity, review wait and human wait — so an acknowledged human gate is never mistaken for a
 dead worker `[src: file: backend/src/api/orchestration.rs:1896-2067#start_resilience_watchdog]`.
@@ -430,7 +430,7 @@ managed checkout and preserves its branch. Reassignment keeps the task, sub-disc
 manifests, findings and SHAs while recording the exact typed worker identity and assignment generation
 `[src: file: backend/src/api/orchestration.rs:22421-22575#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:11800-11846#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:23082-23283#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:11458-11760#reassign_execution_worker]`. Boot also
 collects `managed` workspace rows orphaned by `ON DELETE SET NULL`; dirty or unverifiable worktrees are
-left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:440-542#list_orphaned_managed]`
+left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:442-544#list_orphaned_managed]`
 `[src: file: backend/src/db/discussion_workspaces.rs:439-464]`.
 
 ---
@@ -463,7 +463,7 @@ and/or a `kronn-delivery` fence):
 ```
 
 **ReviewDecision v1** (principal → backend, via a new `task_exec_review` MCP tool; reuses the
-`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:5173-5196#GateDecision]`):
+`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:5178-5201#GateDecision]`):
 ```json
 { "version":"1", "task_ref":"KT-142", "decision":"approve|request_changes",
   "comment":"<required when request_changes>",
@@ -514,7 +514,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   `agent_dispatch_jobs` `group_id` concurrency limit `[src: file: backend/src/db/agent_dispatch.rs:866-873#group_concurrency_limit]`
   exists for batch fan-out; orchestration dispatches enqueue with `group_id: None`.
 - **Human escalation** — `Escalated` surfaces in the parent discussion, as the workflow Human Gate does
-  with its decide endpoint `[src: file: backend/src/api/workflows.rs:9216-9399#decide_run]`, but the
+  with its decide endpoint `[src: file: backend/src/api/workflows.rs:9221-9404#decide_run]`, but the
   execution's own state machine carries the decision: the user force-approves (→ `Approved`), hands back
   with guidance (→ `Working`) `[src: file: backend/src/models/orchestration.rs:309-309#Escalated]`, or abandons
   (→ `Cancelled`, reachable from any non-terminal state) `[src: file: backend/src/models/orchestration.rs:274-283#can_transition_to]`.

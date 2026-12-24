@@ -6,8 +6,8 @@ directory. The discussion layer selects the resume identity and delta together;
 `start_agent_with_config` never independently reloads a rejected identity.
 A first turn, incomplete checkpoint, missing marker or delta without a size
 saving uses the ordinary bounded full prompt and no resume identity.
-[src: file: backend/src/api/discussions/streaming.rs:3372-3504#resume_with_delta_if_possible]
-[src: file: backend/src/agents/runner.rs:5536-5540#acp_resume_id]
+[src: file: backend/src/api/discussions/streaming.rs:3359-3491#resume_with_delta_if_possible]
+[src: file: backend/src/agents/runner.rs:5662-5666#acp_resume_id]
 
 ## Two boundaries, one completed turn
 
@@ -25,10 +25,10 @@ that exact, already-emitted response. Both markers must still be present.
 Delta rendering bypasses the single-user-message shortcut and stale full-history
 summary/pinning indices. It never silently truncates unseen messages: if the
 complete delta is not smaller than the bounded full prompt, resume is declined.
-[src: file: backend/src/api/disc_prompts.rs:400-420#build_agent_delta_prompt]
-[src: file: backend/src/api/disc_prompts.rs:655-660#is_delta]
-[src: file: backend/src/api/discussions/streaming.rs:3301-3323#messages_not_yet_seen]
-[src: file: backend/src/api/discussions/streaming.rs:3279-3322#unseen]
+[src: file: backend/src/api/disc_prompts.rs:414-435#build_agent_delta_prompt]
+[src: file: backend/src/api/disc_prompts.rs:670-675#is_delta]
+[src: file: backend/src/api/discussions/streaming.rs:3288-3310#messages_not_yet_seen]
+[src: file: backend/src/api/discussions/streaming.rs:3268-3311#unseen]
 
 Migration 173 adds the output marker and an active turn identity, without
 inferring historical checkpoints. Native ACP invalidates old progress before
@@ -47,10 +47,10 @@ event and final response share the same per-turn store; ACP adapter identities
 are never tested against a CLI-print conversation file. The direct CLI retires
 old progress before spawning, even if the next init event never arrives; a
 database failure there prevents the spawn rather than leaving a stale frontier.
-[src: file: backend/src/agents/runner.rs:3136-3143#CLI_PRINT_RUNTIME]
-[src: file: backend/src/agents/runner.rs:3152-3207#prepare_cli_print_turn]
-[src: file: backend/src/agents/runner.rs:3152-3161#prepare_cli_print_turn]
-[src: file: backend/src/api/discussions/streaming.rs:3395-3407#acp_delta]
+[src: file: backend/src/agents/runner.rs:3245-3252#CLI_PRINT_RUNTIME]
+[src: file: backend/src/agents/runner.rs:3257-3312#prepare_cli_print_turn]
+[src: file: backend/src/agents/runner.rs:3257-3266#prepare_cli_print_turn]
+[src: file: backend/src/api/discussions/streaming.rs:3384-3396#acp_delta]
 
 ## Negotiated resumption
 
@@ -69,8 +69,8 @@ The safe fresh-session fallback is restricted to absent resume capability or a
 positively identified missing session before a prompt is sent. Authentication,
 timeouts and ambiguous transport errors fail visibly. Prompt, cancellation and
 persistence failures are not followed by an automatic fresh-session replay.
-[src: file: backend/src/agents/runner.rs:6809-6865#resume_refused]
-[src: file: backend/src/agents/runner.rs:7348-7413#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:6935-6991#resume_refused]
+[src: file: backend/src/agents/runner.rs:7385-7452#acp_failure_diagnostic]
 
 OpenCode v1.18.27 defines a structured missing-session error using code -32602,
 the exact message `session not found: <id>` and `data.sessionId`. The transport
@@ -89,9 +89,9 @@ Each agent reply records which path its turn took in
 (resume refused by the runtime), with a reason when it did not resume. The
 discussion layer decides `new` and its reason; the runner reports a refused
 resume once the runtime answered it. Runtimes that never resume record nothing.
-[src: file: backend/src/api/discussions/streaming.rs:3372-3504#resume_with_delta_if_possible]
-[src: file: backend/src/api/discussions/streaming.rs:3506-3516#settle_turn_continuity]
-[src: file: backend/src/agents/runner.rs:7331-7343#resume_refused]
+[src: file: backend/src/api/discussions/streaming.rs:3359-3491#resume_with_delta_if_possible]
+[src: file: backend/src/api/discussions/streaming.rs:3493-3503#settle_turn_continuity]
+[src: file: backend/src/agents/runner.rs:7479-7491#resume_refused]
 
 ## Deterministic qualification boundaries
 
@@ -109,10 +109,10 @@ Additional tests cover scope isolation, stale turn/session events, incomplete
 legacy progress and atomic response/checkpoint rollback. Existing ACP fixtures
 cover capability absence, missing sessions, ambiguous errors, cancellation and
 redacted prompt/persistence failures.
-[src: file: backend/src/api/discussions/streaming.rs:10475-10811#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+[src: file: backend/src/api/discussions/streaming.rs:10589-10925#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 [src: file: backend/src/db/acp_runtime_sessions.rs:402-531#completed_checkpoint_is_scoped_and_a_new_turn_invalidates_it_before_prompt]
-[src: file: backend/src/agents/runner.rs:18354-18455#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
-[src: file: backend/src/agents/runner.rs:18512-18716#run_acp_session_uses_resume_and_keeps_the_existing_fallback]
+[src: file: backend/src/agents/runner.rs:18582-18683#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
+[src: file: backend/src/agents/runner.rs:18740-18944#run_acp_session_uses_resume_and_keeps_the_existing_fallback]
 
 These tests do not launch a live provider or qualify real model behavior.
 Kronn normalizes ACP token counts but does not yet normalize optional cumulative

@@ -90,7 +90,7 @@ human-gated Automation proposals and the task-delegation lifecycle from the
 first turn; history-tool discovery remains deferred until the third user
 message. This instruction contract does not imply a live provider validation
 or change session-resume and pricing limitations.
-[src: file: backend/src/api/disc_prompts.rs:1137-1167#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
+[src: file: backend/src/api/disc_prompts.rs:1152-1182#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
 [src: file: backend/src/acp.rs:1824#native_session_mcp_servers]
 
 The database test for OpenCode covers identity persistence and idempotent
@@ -98,7 +98,7 @@ replay below the launch checks. A native ACP session can coordinate tasks in a
 discussion. To assign a task to OpenCode, have its CLI join that discussion
 and select the exact session. Direct native ACP lacks the worker permission
 scope and delivery context, including in Full Access.
-[src: file: backend/src/agents/runner.rs:4442-4460#task_worker_route_policy]
+[src: file: backend/src/agents/runner.rs:4570-4588#task_worker_route_policy]
 [src: file: backend/src/db/agent_dispatch.rs:204-218#agent_type_from_db]
 [src: file: backend/src/db/orchestration_tests.rs:4641-4674#opencode_worker_launch_reload_and_replay_keep_one_native_execution]
 
@@ -119,9 +119,9 @@ the same job.
   not qualify live model behavior or KT-577's long-lived Claude process.
   See [native ACP continuity](../gotchas/native-acp-resume-continuity.md) for the
   negotiated `session/resume` contract and exact proof boundaries.
-  [src: file: backend/src/agents/runner.rs:3032#load_completed_checkpoint]
-  [src: file: backend/src/api/discussions/streaming.rs:3372-3373#resume_with_delta_if_possible]
-  [src: file: backend/src/api/discussions/streaming.rs:10477-10485#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+  [src: file: backend/src/agents/runner.rs:3141#load_completed_checkpoint]
+  [src: file: backend/src/api/discussions/streaming.rs:3362#resume_with_delta_if_possible]
+  [src: file: backend/src/api/discussions/streaming.rs:10590-10598#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 - **Kronn does not yet normalize ACP's optional session cost.** The current
   upstream v1 schema supports `usage_update.cost` as a cumulative amount with
   an explicit currency; this is not a per-turn USD price. Kronn's native ACP
@@ -147,14 +147,14 @@ the same job.
 - **Task workers use the same default adapter route**, retaining the direct
   builder's restrictive worktree/settings/tool policy and a fresh session.
   An explicit false override selects direct compatibility for that agent.
-  [src: file: backend/tests/adapter_worker_policy.rs:184-192#adapted]
-  [src: file: backend/tests/adapter_worker_policy.rs:339-387#worker]
+  [src: file: backend/tests/adapter_worker_policy.rs:187-195#adapted]
+  [src: file: backend/tests/adapter_worker_policy.rs:342-390#worker]
   Native ACP agents (OpenCode, Gemini, Copilot, Kiro, Vibe) cannot be
   launched as task workers: that route carries neither the delivery context
   nor the worker permission scope. `task_worker_route_policy` decides this for
   worker preparation and for every launch route; an exact joined CLI session
   of the same agent stays eligible.
-  [src: file: backend/src/agents/runner.rs:4442-4446#task_worker_route_policy]
+  [src: file: backend/src/agents/runner.rs:4567-4571#task_worker_route_policy]
   The direct Copilot worker preflight keeps a four-second deadline and awaits
   process collection on timeout. Its [timeout regression](../gotchas/copilot-preflight-timeout.md)
   uses controlled time and an owned child, not a startup PID-file race.
@@ -174,8 +174,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:7348#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:18457-18458#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:7496#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:18685-18686#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2988-3525#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)
