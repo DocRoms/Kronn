@@ -222,6 +222,7 @@ const PLAIN_COUNT_ALLOWLIST = [
   ['a constant of the code or the server (a limit, a minimum, a fixed window), never below 2', [
     'disc.mosaic.selection', 'projects.docker.lastLogLines', 'designSystem.demo.log.note', 'config.workers.managedRootsInvalid',
     'fallback.tooDeep', 'mcp.portability.passphrase', 'settings.recovery.tooShort', 'wf.guards.summaryDefaults',
+    'refusal.workflowSaveNameLong', 'refusal.workflowSaveTooManySteps', 'refusal.workflowSaveKeepHours', 'refusal.workflowSaveKeepDays',
     'refusal.docsDirTooLong', 'refusal.instructionSkillDescriptionTooLong',
     'refusal.quickNameInvalid', 'refusal.quickModelInvalid', 'refusal.quickExecArgsInvalid', 'refusal.quickExecTimeoutInvalid',
   ]],

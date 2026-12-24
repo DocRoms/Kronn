@@ -540,6 +540,9 @@ Release notes for 0.9.3 and earlier are available in the
 - The access journal explains approvals and withdrawals in the interface
   language. It keeps the original names and shows older entries even when
   the details needed for a translation were never recorded (KT-2161).
+- The workflow wizard explains limits and validation errors in the
+  interface language while keeping technical details available. Names can
+  contain up to 200 Unicode characters (KT-2377).
 
 ### Internal
 

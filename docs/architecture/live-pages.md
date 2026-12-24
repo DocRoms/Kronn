@@ -376,7 +376,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10530-10556#delete_run]
+[src: file: backend/src/api/workflows.rs:10592-10618#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -944,7 +944,7 @@ stored as the JSON value; if it does not parse, the step fails the same way.
 Other text is published as a string. The Exec output is scrubbed of the
 project's GitHub token before it reaches the run record or an Artifact.
 `[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
-`[src: file: backend/src/workflows/exec_step.rs:991-996#secrets]`
+`[src: file: backend/src/workflows/exec_step.rs:1001-1006#secrets]`
 `[src: file: backend/src/workflows/publish_page_step.rs:158-171#from_exec]`
 `[src: file: backend/src/workflows/publish_page_step.rs:186-232#exec_value]`
 
@@ -1227,7 +1227,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7586-7588#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7648-7650#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1275,7 +1275,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:7850-8046#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:7912-8108#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:96-106#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 

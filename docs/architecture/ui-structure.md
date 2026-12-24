@@ -516,7 +516,7 @@ human user bubbles. Their card spans the full message column like a discussion
 note. The first meaningful line stays visible as a compact summary while the
 full operational payload is collapsed behind “Show details” by default; that
 toggle lives in the fixed card header so expanding it never moves the pointer
-target. `[src: file: backend/src/db/discussions.rs:4092-4168#tombstone_message]`
+target. `[src: file: backend/src/db/discussions.rs:4110-4186#tombstone_message]`
 `[src: file: frontend/src/components/MessageBubble.tsx:570-582#orchestratorPreview]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1079-1091#disc-msg-orchestrator-toggle]`
 
@@ -705,8 +705,8 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:8378-8410#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:9119-9133#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:8440-8472#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:9181-9195#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1301-1337#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).
