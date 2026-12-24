@@ -233,6 +233,52 @@ fn a_call_is_counted_once_whatever_its_updates_and_the_display_buffer() {
     assert_eq!(recent.snapshot().entries.len(), 1);
 }
 
+/// KT-1085 — a long run's old call is still known when its last update comes.
+#[test]
+fn an_old_call_is_never_counted_again_in_a_long_run() {
+    let read = |call: usize| ToolActivityUpdate::named(Some(format!("call-{call}")), "Read");
+    let mut recent = RecentActivity::default();
+    for call in 0..5_000 {
+        assert!(recent.apply(&read(call)));
+    }
+    assert_eq!(recent.observe(&read(0)), CallChange::Nothing);
+}
+
+/// KT-1085 — a kind that comes after its call corrects the latest activity,
+/// without counting the call again nor touching a more recent one.
+#[test]
+fn a_late_kind_refines_the_latest_activity_only() {
+    let acp = |value| ToolActivityUpdate::from_acp(&value).unwrap();
+    let mut recent = RecentActivity::default();
+    assert_eq!(
+        recent.observe(&acp(json!({"toolCallId": "a"}))),
+        CallChange::Started
+    );
+    assert_eq!(
+        recent.observe(&acp(json!({"toolCallId": "a", "kind": "edit"}))),
+        CallChange::Refined { latest: true }
+    );
+    assert_eq!(
+        recent.observe(&acp(json!({"toolCallId": "a", "kind": "edit"}))),
+        CallChange::Nothing
+    );
+    recent.observe(&acp(json!({"toolCallId": "b"})));
+    assert_eq!(
+        recent.observe(&acp(json!({"toolCallId": "a", "kind": "read"}))),
+        CallChange::Refined { latest: false }
+    );
+
+    let (sink, mut rx) = tokio::sync::watch::channel(None);
+    tool_refined(Some(&sink), Edit);
+    assert_eq!(*rx.borrow_and_update(), None, "nothing started yet");
+    tool_started(Some(&sink), Other);
+    rx.borrow_and_update();
+    tool_refined(Some(&sink), Edit);
+    assert!(rx.has_changed().unwrap());
+    let latest = rx.borrow_and_update().clone().unwrap();
+    assert_eq!((latest.category, latest.calls), (Edit, 1));
+}
+
 /// KT-1108 — reasoning is recognised by its shape, whatever the runtime.
 #[test]
 fn a_reasoning_frame_is_recognised_by_its_shape_only() {

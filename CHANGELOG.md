@@ -163,6 +163,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Run details: a tool whose kind arrives after its start shows the right category
+  at once, and a very long run no longer counts an old call twice (KT-1085).
 - Projects and lists: two quick clicks no longer create, clone, migrate or delete
   twice (KT-1070).
 - Audit briefing: refusing a card counts as « not provided ». Refusing the last one

@@ -156,6 +156,30 @@ async fn frames_are_coalesced_numbered_and_end_with_the_stop() {
         .any(|(_, frame)| frame.phase == AgentRunPhase::Responding));
 }
 
+/// KT-1085 — the kind of a call may come after it: the chip then says so.
+#[tokio::test(start_paused = true)]
+async fn a_late_kind_is_published_without_counting_the_call_again() {
+    let acp = |value| ToolActivityUpdate::from_acp(&value).unwrap();
+    let progress = RunProgress::new();
+    let (frames, task) = collect(&progress);
+    tokio::task::yield_now().await;
+    progress.tool(&acp(serde_json::json!({"toolCallId": "a"})));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+    progress.tool(&acp(serde_json::json!({"toolCallId": "a", "kind": "edit"})));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+    let live = frames.lock().unwrap().last().unwrap().1.clone();
+    assert_eq!(live.stopped, None, "published before the end of the run");
+    assert_eq!(live.tool_calls, 1);
+    assert_eq!(
+        live.activity[0].category,
+        crate::models::ActivityCategory::Edit
+    );
+    progress.stop(AgentRunStop::Finished);
+    task.await.unwrap();
+}
+
 #[tokio::test]
 async fn dropping_the_guard_stops_the_publisher() {
     let progress = RunProgress::new();
