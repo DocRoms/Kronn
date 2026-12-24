@@ -5159,26 +5159,6 @@ pub(super) async fn make_agent_stream_inner(
     let pinned_snapshot_release = pinned_snapshot_key
         .clone()
         .map(crate::core::resource_snapshot::RunSnapshotGuard::new);
-    let prompt = build_agent_prompt(&prompt_disc, &agent_type, extra_context_len);
-
-    // KT-562 — the same discussion, re-narrated in full at every turn, is what
-    // made Kronn slower than the same CLI driven by hand. Continue the
-    // conversation the CLI already holds whenever that can be proven safe.
-    let acp_session_store = runner::AcpSessionStore::new(state.db.clone(), discussion_id.clone());
-    let full_prompt = prompt.clone();
-    let (prompt, cli_resume_id, acp_progress_message_id, session_continuity) =
-        resume_with_delta_if_possible(
-            &acp_session_store,
-            &agent_type,
-            workspace_path.as_deref(),
-            &project_path,
-            &prompt_disc,
-            extra_context_len,
-            prompt,
-            cli_task_worker_context.is_some(),
-        )
-        .await;
-
     let auth_mode_str = auth_mode_for(&agent_type, &tokens);
 
     // KT-37 — resolve the concrete model this run will ATTEMPT, once, with the
@@ -5352,6 +5332,44 @@ pub(super) async fn make_agent_stream_inner(
         }
     };
     let disc_model = preflight.effective_model;
+    let prompt = if runner::is_http_chat_agent(&agent_type) {
+        let planning = native_http_tools.as_ref().is_some_and(|tools| {
+            tools.run_mode() == crate::agents::tools::ToolRunMode::General
+                && runner::http_model_tools_verdict(
+                    &agent_type,
+                    disc_model.as_deref(),
+                    external_http_runtime.as_ref(),
+                    Some(&http_endpoints),
+                ) == crate::http_transport::HttpToolsVerdict::Attach
+        });
+        crate::api::disc_prompts::build_agent_prompt_with_planning(
+            &prompt_disc,
+            &agent_type,
+            extra_context_len,
+            planning,
+        )
+    } else {
+        build_agent_prompt(&prompt_disc, &agent_type, extra_context_len)
+    };
+
+    // KT-562 — the same discussion, re-narrated in full at every turn, is what
+    // made Kronn slower than the same CLI driven by hand. Continue the
+    // conversation the CLI already holds whenever that can be proven safe.
+    let acp_session_store = runner::AcpSessionStore::new(state.db.clone(), discussion_id.clone());
+    let full_prompt = prompt.clone();
+    let (prompt, cli_resume_id, acp_progress_message_id, session_continuity) =
+        resume_with_delta_if_possible(
+            &acp_session_store,
+            &agent_type,
+            workspace_path.as_deref(),
+            &project_path,
+            &prompt_disc,
+            extra_context_len,
+            prompt,
+            cli_task_worker_context.is_some(),
+        )
+        .await;
+
     let attempted_model = disc_model.clone();
     let context_images = if runner::is_http_chat_agent(&agent_type) {
         Some(

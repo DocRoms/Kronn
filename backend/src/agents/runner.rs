@@ -3569,6 +3569,14 @@ impl<'a> AgentStartConfig<'a> {
         self.user_config_project_id.or(self.project_id)
     }
 
+    /// The tier of a discussion turn. A workflow step attached to a room is
+    /// none: it keeps the step's token budget (KT-2514).
+    pub fn discussion_tier(&self) -> Option<ModelTier> {
+        self.discussion_id
+            .filter(|_| self.workflow_step_context.is_none())
+            .map(|_| self.tier)
+    }
+
     /// Base config from the 4 always-required fields. Every optional field
     /// (work_dir / skills / directives / profiles / mcp override / tier /
     /// model_tiers / context files / discussion_id) defaults to empty/None.
@@ -3744,21 +3752,29 @@ fn http_tools_verdict_for(
         config.tier,
         config.model_tiers,
     );
-    let catalogue = model
-        .as_deref()
-        .and_then(|model| crate::core::model_catalog::model_tool_support(config.agent_type, model));
-    // The named connection's own setting when the run has one, else the
-    // agent's slot in the settings.
-    let setting = match config.external_http {
+    let verdict = http_model_tools_verdict(
+        config.agent_type,
+        model.as_deref(),
+        config.external_http,
+        config.http_endpoints,
+    );
+    (verdict, model)
+}
+
+/// The discussion prompt and the executor must agree about the selected
+/// connection's tools, including an explicit opt-out or a model without them.
+pub fn http_model_tools_verdict(
+    agent: &AgentType,
+    model: Option<&str>,
+    external: Option<&ExternalHttpRuntime>,
+    endpoints: Option<&crate::models::setup::HttpEndpoints>,
+) -> crate::http_transport::HttpToolsVerdict {
+    let catalogue = model.and_then(|m| crate::core::model_catalog::model_tool_support(agent, m));
+    let setting = match external {
         Some(runtime) => runtime.tools_enabled,
-        None => config
-            .http_endpoints
-            .and_then(|endpoints| endpoints.tools_setting_for(config.agent_type)),
+        None => endpoints.and_then(|ep| ep.tools_setting_for(agent)),
     };
-    (
-        crate::http_transport::http_tools_verdict(config.agent_type, setting, catalogue),
-        model,
-    )
+    crate::http_transport::http_tools_verdict(agent, setting, catalogue)
 }
 
 /// What an HTTP agent is told about its own capabilities.
@@ -5550,6 +5566,7 @@ pub async fn start_agent_classified(
         }
         return start_ollama_http_with_idle(
             config.agent_type,
+            config.discussion_tier(),
             config.prompt,
             &http_system_context,
             model,
@@ -11454,6 +11471,7 @@ pub async fn start_ollama_http(
 ) -> Result<AgentProcess, String> {
     start_ollama_http_with_idle(
         agent_type,
+        None,
         user_prompt,
         system_context,
         model,
@@ -11498,6 +11516,7 @@ pub async fn start_ollama_http(
 #[allow(clippy::too_many_arguments)]
 pub async fn start_ollama_http_with_idle(
     agent_type: &AgentType,
+    discussion_tier: Option<ModelTier>,
     user_prompt: &str,
     system_context: &str,
     model: &str,
@@ -11817,6 +11836,17 @@ pub async fn start_ollama_http_with_idle(
     if let Some(scope) = worker_scope.as_ref() {
         constrain_prelocalized_read_tool(&mut body, &worker_original_catalogue_seed, scope);
         tools_declared = body["tools"].as_array().map(Vec::len).unwrap_or(0);
+    }
+    // KT-2514 — a reasoning model forced into non-thinking mode can
+    // propose a planning card instead of making the requested file call.
+    // Let the model choose only for a tool-enabled reasoning discussion.
+    // Tool-free answers, steps and bounded workers keep their token budget.
+    if *agent_type == AgentType::Ollama
+        && discussion_tier == Some(ModelTier::Reasoning)
+        && tool_run_mode == crate::agents::tools::ToolRunMode::General
+        && tools_declared > 0
+    {
+        apply_ollama_thinking(&mut body, false);
     }
     // A tool-free Ollama request sizes its window on the asked budget itself.
     let sized_by_window = !is_openai_wire && tools_declared == 0;

@@ -280,10 +280,7 @@ pub fn build_synthesis_prompt(
 /// has these tools when it does not makes it hallucinate calls, and not telling it
 /// when it does makes it refuse to use them — both have shipped once.
 pub fn agent_has_native_planning(agent_type: &AgentType) -> bool {
-    matches!(
-        agent_type,
-        AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia
-    )
+    crate::agents::runner::is_http_chat_agent(agent_type)
 }
 
 fn isolated_worktree_notice(disc: &Discussion) -> String {
@@ -389,11 +386,28 @@ pub fn build_agent_prompt(
     agent_type: &AgentType,
     extra_context_len: usize,
 ) -> String {
+    build_agent_prompt_with_planning(
+        disc,
+        agent_type,
+        extra_context_len,
+        agent_has_native_planning(agent_type),
+    )
+}
+
+/// A named HTTP connection can opt out of all tools. Its prompt then uses
+/// the same human-reviewed proposals as any other runtime without Planning.
+pub fn build_agent_prompt_with_planning(
+    disc: &Discussion,
+    agent_type: &AgentType,
+    extra_context_len: usize,
+    native_planning: bool,
+) -> String {
     nul_safe_prompt(build_agent_prompt_inner(
         disc,
         agent_type,
         extra_context_len,
         false,
+        native_planning,
     ))
 }
 
@@ -416,6 +430,7 @@ pub fn build_agent_delta_prompt(
         agent_type,
         extra_context_len,
         true,
+        agent_has_native_planning(agent_type),
     ))
 }
 
@@ -424,6 +439,7 @@ fn build_agent_prompt_inner(
     agent_type: &AgentType,
     extra_context_len: usize,
     is_delta: bool,
+    agent_has_native_planning: bool,
 ) -> String {
     let budget = if is_delta {
         usize::MAX
@@ -461,7 +477,6 @@ fn build_agent_prompt_inner(
             | AgentType::Kiro
             | AgentType::CopilotCli
     );
-    let agent_has_native_planning = agent_has_native_planning(agent_type);
 
     // This is the compact room-rendering contract, not the document authoring
     // manual. Keep it visible to every runtime; exact payload shapes remain in
@@ -1170,7 +1185,12 @@ mod tests {
 
     #[test]
     fn first_turn_http_agent_gets_native_planning_instructions() {
-        for agent in [AgentType::Ollama, AgentType::LiteLlm, AgentType::Nvidia] {
+        for agent in [
+            AgentType::Ollama,
+            AgentType::LiteLlm,
+            AgentType::Nvidia,
+            AgentType::Custom,
+        ] {
             let disc = disc_with_messages(vec![user_msg("Track this in the plan")], "en");
             let prompt = build_agent_prompt(&disc, &agent, 0);
 
@@ -1182,6 +1202,15 @@ mod tests {
             assert!(prompt.contains("`agent_schedule_wake`"));
             assert!(!prompt.contains("no disc bound"));
         }
+    }
+
+    #[test]
+    fn a_connection_without_tools_offers_proposals_instead_of_native_planning() {
+        let disc = disc_with_messages(vec![user_msg("Track this in the plan")], "en");
+        let prompt = build_agent_prompt_with_planning(&disc, &AgentType::Custom, 0, false);
+        assert!(prompt.contains("cannot call Planning tools directly"));
+        assert!(!prompt.contains("task_exec_launch"));
+        assert!(prompt.contains("kronn-plan-action"));
     }
 
     #[test]

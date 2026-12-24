@@ -20,6 +20,39 @@ async fn sent_chat_body(
     capabilities: &[&str],
     max_tokens: Option<u64>,
 ) -> serde_json::Value {
+    capture_ollama_chat(model, capabilities, max_tokens, None, None).await
+}
+
+struct FileTool(crate::agents::tools::ToolRunMode);
+
+#[async_trait::async_trait]
+impl crate::agents::tools::ToolExecutor for FileTool {
+    fn catalogue(&self) -> Vec<serde_json::Value> {
+        vec![serde_json::json!({"type":"function", "function":{
+            "name":"read_file", "description":"Read one project file",
+            "parameters":{"type":"object","properties":{"path":{"type":"string"}}}
+        }})]
+    }
+
+    fn run_mode(&self) -> crate::agents::tools::ToolRunMode {
+        self.0
+    }
+
+    async fn execute(
+        &self,
+        _: &crate::agents::tools::ToolCall,
+    ) -> crate::agents::tools::ToolOutcome {
+        panic!("this fixture returns a final answer")
+    }
+}
+
+async fn capture_ollama_chat(
+    model: &str,
+    capabilities: &[&str],
+    max_tokens: Option<u64>,
+    discussion_tier: Option<ModelTier>,
+    tools: Option<crate::agents::tools::ToolRunMode>,
+) -> serde_json::Value {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/show"))
@@ -39,13 +72,17 @@ async fn sent_chat_body(
     let overrides = std::collections::HashMap::from([(model.to_string(), 65_536u64)]);
     let mut process = start_ollama_http_with_idle(
         &AgentType::Ollama,
+        discussion_tier,
         "Write the whole tower defense as one HTML document.",
         "",
         model,
         None,
         Some(&server.uri()),
         None,
-        None,
+        tools.map(|mode| {
+            std::sync::Arc::new(FileTool(mode))
+                as std::sync::Arc<dyn crate::agents::tools::ToolExecutor>
+        }),
         Some(&overrides),
         None,
         false,
@@ -104,6 +141,38 @@ async fn reasoning_is_turned_off_from_the_declared_capability_not_the_name() {
         !coder["messages"].to_string().contains("/no_think"),
         "{coder}"
     );
+}
+
+/// KT-2514 — a native Qwen reply to a file request became a planning card
+/// with think:false. Only a reasoning discussion with tools opts back in.
+#[tokio::test]
+async fn reasoning_rooms_with_tools_keep_the_models_default_thinking() {
+    use crate::agents::tools::ToolRunMode::{General, Worker};
+    use ModelTier::{Default, Economy, Reasoning};
+    for (tier, tools, keep_default) in [
+        (Some(Reasoning), Some(General), true),
+        (Some(Default), Some(General), false),
+        (Some(Economy), Some(General), false),
+        (Some(Reasoning), None, false),
+        (Some(Reasoning), Some(Worker), false),
+        (None, Some(General), false),
+    ] {
+        let body = capture_ollama_chat(
+            "qwen4:35b-a3b-nvfp4",
+            &["completion", "tools", "thinking"],
+            None,
+            tier,
+            tools,
+        )
+        .await;
+        assert_eq!(body.get("tools").is_some(), tools.is_some());
+        if keep_default {
+            assert!(body.get("think").is_none());
+            assert!(!body["messages"].to_string().contains("/no_think"));
+        } else {
+            assert_eq!(body["think"], false, "{tier:?} {tools:?}");
+        }
+    }
 }
 
 #[test]
