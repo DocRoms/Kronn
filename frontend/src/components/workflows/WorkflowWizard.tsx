@@ -5539,7 +5539,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               not hidden, not advanced — first-class safety control). */}
           <ExecutionLimitsCard value={guards} onChange={setGuards} t={t} />
           <RunRetentionCard value={retention} onChange={setRetention} t={t} />
-          <WorkflowRefsCard value={refs} onChange={setRefs} options={refOptions} t={t} />
+          <WorkflowRefsCard value={refs} onChange={setRefs} options={refOptions}
+            steps={steps} onFailure={onFailureSteps} t={t} />
 
           {/* 0.7.0 Phase 5 — Exec allowlist. Visible by default; the
               prominent placement is intentional because Exec is a

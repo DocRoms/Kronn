@@ -149,6 +149,8 @@ French « vous », plurals), are in `frontend/src/lib/i18n/glossary.json`; see
 
 **Workflow ref** — A name a workflow gives to one Kronn object (`refs.<name>` → `{kind, id}`, kind page, workflow, quick_prompt, quick_api, quick_exec or skill). Steps render it as `{{refs.<name>}}`, accepted even in an interpreter's inline code since the id is checked against `[A-Za-z0-9][A-Za-z0-9_-]*` at save and again before rendering; Exec steps also get `KRONN_REF_<NAME>`. Saving checks that the object exists and is global or in the workflow's project; exports carry the objects and imports remap each ref, refusing a file that lacks one (KT-1448, `workflows/refs.rs`).
 
+In the workflow editor, **Named references** suggests objects whose IDs appear in prompts, scripts or JSON data. Review the proposed environment variables, add the references together and save. This leaves literal IDs in place. Even a reference that no template reads reaches Exec steps through their environment, so an agent changing the references of an enabled workflow still pauses it for human review.
+
 **WorkflowTrigger** — What starts a workflow run. Four types:
 - **Cron** — time-based schedule. 1 tick = 1 run, always same prompt.
 - **Tracker** — polls an issue tracker API at intervals. Each new matching issue = 1 run with issue context injected. Pull-based (polling, not webhooks).

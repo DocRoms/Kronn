@@ -3,10 +3,10 @@
  * Quick Prompt / API / Exec or skill, read by steps as `{{refs.<name>}}` and
  * by Exec steps as `KRONN_REF_<NAME>`. Exports carry the objects.
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Info, Link2, Plus, Trash2 } from 'lucide-react';
-import type { ResourceRef, ResourceRefKind } from '../../types/generated';
-import { REF_KINDS, isSafeRefId, isValidRefName, type RefOptions } from '../../lib/workflowRefs';
+import type { ResourceRef, ResourceRefKind, WorkflowStep } from '../../types/generated';
+import { MAX_WORKFLOW_REFS, REF_KINDS, isSafeRefId, isValidRefName, suggestedWorkflowRefs, type RefOptions } from '../../lib/workflowRefs';
 import { useT } from '../../lib/I18nContext';
 
 type Refs = Partial<Record<string, ResourceRef>>;
@@ -15,13 +15,19 @@ interface WorkflowRefsCardProps {
   value: Refs;
   onChange: (next: Record<string, ResourceRef>) => void;
   options: RefOptions;
+  steps?: readonly Partial<WorkflowStep>[];
+  onFailure?: readonly Partial<WorkflowStep>[];
   t: (key: string, ...args: (string | number)[]) => string;
 }
 
-export function WorkflowRefsCard({ value, onChange, options, t }: WorkflowRefsCardProps) {
+export function WorkflowRefsCard({ value, onChange, options, steps, onFailure, t }: WorkflowRefsCardProps) {
   const { tp } = useT();
   const entries = Object.entries(value).filter((entry): entry is [string, ResourceRef] => Boolean(entry[1]));
-  const [expanded, setExpanded] = useState(entries.length > 0);
+  const suggested = useMemo(() => suggestedWorkflowRefs(options, value, [
+    ...(steps ?? []), ...(onFailure ?? []),
+  ]), [options, value, steps, onFailure]);
+  const [open, setOpen] = useState<boolean | null>(null);
+  const expanded = open ?? (entries.length > 0 || suggested.length > 0);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<ResourceRefKind>('page');
   const [id, setId] = useState('');
@@ -29,7 +35,8 @@ export function WorkflowRefsCard({ value, onChange, options, t }: WorkflowRefsCa
   const nameError = trimmed && !isValidRefName(trimmed)
     ? t('wiz.refs.invalidName')
     : trimmed && value[trimmed] ? t('wiz.refs.duplicate') : null;
-  const canAdd = Boolean(trimmed) && !nameError && Boolean(id);
+  const full = entries.length >= MAX_WORKFLOW_REFS;
+  const canAdd = !full && Boolean(trimmed) && !nameError && Boolean(id);
   const current = Object.fromEntries(entries);
 
   const add = () => {
@@ -46,7 +53,7 @@ export function WorkflowRefsCard({ value, onChange, options, t }: WorkflowRefsCa
 
   return (
     <div className="wf-section wf-retention-card" data-testid="workflow-refs">
-      <button type="button" className="wf-retention-toggle" aria-expanded={expanded} onClick={() => setExpanded(e => !e)}>
+      <button type="button" className="wf-retention-toggle" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         <Link2 size={14} />
         <span>{t('wiz.refs.title')}</span>
@@ -70,6 +77,26 @@ export function WorkflowRefsCard({ value, onChange, options, t }: WorkflowRefsCa
               ))}
             </ul>
           )}
+          {suggested.length > 0 && (
+            <div className="wf-ref-suggestions">
+              <strong>{t('wiz.refs.found')}</strong>
+              <ul className="wf-refs-list">
+                {suggested.map(([refName, ref]) => (
+                  <li key={refName} className="flex-row gap-3">
+                    <span className="text-muted">{t(`wiz.refs.kind.${ref.kind}`)}</span>
+                    <span>{labelOf(ref)}</span>
+                    <code>{'KRONN_REF_' + refName.toUpperCase()}</code>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-muted wf-retention-help">{t('wiz.refs.adoptHint')}</p>
+              <button type="button" className="wf-small-btn" data-testid="adopt-refs"
+                onClick={() => onChange({ ...current, ...Object.fromEntries(suggested) })}>
+                <Plus size={12} />{tp('wiz.refs.adopt', suggested.length)}
+              </button>
+            </div>
+          )}
+          {full && <p className="text-muted wf-retention-help">{t('wiz.refs.full', MAX_WORKFLOW_REFS)}</p>}
           <div className="flex-row gap-3 mt-4">
             <input
               className="wf-input"
