@@ -307,6 +307,25 @@ pub struct TrustRecoveryCodes {
 
 crate::debug_without_secrets!(TrustRecoveryCodes { ; masked: codes });
 
+/// Why an approval ended. Older journal lines only carry the stored detail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum TrustWithdrawal {
+    Level {
+        level: TrustLevel,
+        source: TrustScope,
+        by: Option<String>,
+    },
+    LineRefused,
+    BinaryBlocked {
+        binary: String,
+    },
+    SaveRules,
+    Runtime,
+    ArgumentProgram,
+}
+
 /// One journal line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -339,6 +358,13 @@ pub struct TrustAuditEntry {
     pub project_id: Option<String>,
     pub subject: String,
     pub detail: String,
+    /// Name at grant time, even if the command, project or workflow was renamed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub grant_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub withdrawal: Option<TrustWithdrawal>,
     /// What the grant approved: `quick_exec`, `workflow_step`, `room_scope_grant`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

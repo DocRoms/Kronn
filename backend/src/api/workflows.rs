@@ -3211,11 +3211,12 @@ pub async fn approve_exec_steps_by_trust(
                     step.name
                 );
                 let object = crate::db::trust::TrustObject::workflow_step(&workflow_id, &step.name);
-                let granted = crate::db::trust::grant(
+                let granted = crate::db::trust::grant_named(
                     &tx,
                     &origin,
                     TrustApproval::ExecStepLine,
                     &subject,
+                    Some(&workflow_name),
                     project_id.as_deref(),
                     Some(object),
                 )?;

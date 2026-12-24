@@ -622,6 +622,22 @@ fn the_stored_class_of_a_line_is_the_class_it_was_written_in() {
             }
         }
     }
+    for facts in [
+        Facts {
+            grant_name: Some("Catalog".into()),
+            ..Facts::default()
+        },
+        Facts {
+            withdrawal: Some(TrustWithdrawal::LineRefused),
+            ..Facts::default()
+        },
+    ] {
+        assert_eq!(kept_as(Some(&facts)).as_str(), Kept::General.as_str());
+        assert_eq!(
+            stored(Some(serde_json::to_string(&facts).unwrap())),
+            Kept::General.as_str()
+        );
+    }
     assert_eq!(stored(None), kept_as(None).as_str());
     assert_eq!(stored(Some("not json".into())), Kept::General.as_str());
 }

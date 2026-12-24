@@ -300,13 +300,25 @@ pub fn level_never_approves(cmd: &str, args: &[String]) -> bool {
 /// in words a refusal and the trust journal can carry; `None` when a level
 /// may approve it.
 pub fn level_refusal_reason(cmd: &str, args: &[String]) -> Option<&'static str> {
+    level_refusal(cmd, args).map(|(detail, _)| detail)
+}
+
+/// Keep the journal reason next to the corresponding refusal, without parsing prose.
+pub fn level_refusal(
+    cmd: &str,
+    args: &[String],
+) -> Option<(&'static str, crate::models::TrustWithdrawal)> {
     if is_runtime_client(cmd) {
-        Some(
+        Some((
             "it drives a container or VM runtime, whose daemon runs outside the vault sandbox, \
              which a level never approves",
-        )
+            crate::models::TrustWithdrawal::Runtime,
+        ))
     } else if runs_an_argument_program(cmd, args) {
-        Some("an argument names a program to run, which a level never approves")
+        Some((
+            "an argument names a program to run, which a level never approves",
+            crate::models::TrustWithdrawal::ArgumentProgram,
+        ))
     } else {
         None
     }

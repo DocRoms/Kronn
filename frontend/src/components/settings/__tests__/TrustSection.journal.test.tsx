@@ -33,6 +33,7 @@ vi.mock('../../../lib/I18nContext', async () => {
   return { useT: () => ({ t, tp: t, locale: 'fr' }) };
 });
 
+import { auditLine } from '../../../lib/trustAuditLine';
 import { TrustSection } from '../TrustSection';
 
 const OVERVIEW: TrustOverview = {
@@ -158,6 +159,45 @@ describe('TrustSection — the access journal, in French', () => {
       event: 'proof', proof_kind: 'code', channel: 'http', route: 'POST /api/somewhere/{id}', proof_object: 'x1',
     });
     expect(unknown).toBe('Code accepté · par HTTP');
+  });
+
+  it('words a withdrawal from the name, actor and effective level saved on the line', async () => {
+    const text = await lineText({
+      event: 'withdrawn', approval: 'exec_step_line', grant_name: 'Rapport', object_ref: 'Publier',
+      withdrawal: { kind: 'level', level: 'standard', source: 'instance', by: 'Alice' },
+    });
+    expect(text).toBe('Étape Exec « Publier » du workflow « Rapport » — autorisation retirée par Alice · niveau actuel : Standard (accès par défaut)');
+    cleanup();
+    expect(await lineText({
+      event: 'withdrawn', approval: 'quick_exec_line', grant_name: 'Mesures',
+      withdrawal: { kind: 'binary_blocked', binary: 'curl' },
+    })).toBe('Action rapide CLI « Mesures » — autorisation retirée · le programme « curl » a été bloqué pour les agents de ce projet');
+    cleanup();
+    expect(await lineText({ event: 'withdrawn' })).toBe('retiré · English subject — English detail');
+  });
+
+  it.each(['en', 'fr', 'es', 'zh'] as const)('uses the %s dictionary for grants and every withdrawal reason', locale => {
+    const dict: Record<string, string> = dictionaries[locale];
+    const t = (key: string, ...args: (string | number)[]) =>
+      args.reduce<string>((text, arg, i) => text.split(`{${i}}`).join(String(arg)), dict[key] ?? key);
+    for (const approval of ['room_scope_read', 'room_scope_plan', 'code_write_other_project',
+      'validations_docker', 'validations_unconfined', 'exec_step_line', 'quick_exec_line'] as const) {
+      const line = auditLine(entry({ event: 'grant', approval, grant_name: 'Aurora', object_ref: 'Export' }), t);
+      expect(line?.lead).toBeTruthy();
+      if (!approval.startsWith('validations')) expect(line?.lead).toContain('Aurora');
+      expect(line?.lead).not.toMatch(/English|trust\.audit|\{\d\}/);
+    }
+    const reasons: NonNullable<TrustAuditEntry['withdrawal']>[] = [
+      { kind: 'level', source: 'room', level: 'standard', by: null }, { kind: 'line_refused' },
+      { kind: 'binary_blocked', binary: 'curl' }, { kind: 'save_rules' }, { kind: 'runtime' },
+      { kind: 'argument_program' },
+    ];
+    for (const withdrawal of reasons) {
+      const line = auditLine(entry({ event: 'withdrawn', approval: 'quick_exec_line', grant_name: 'Aurora', withdrawal }), t);
+      expect(line?.lead).toContain('Aurora');
+      expect(line?.rest).toBeTruthy();
+      expect(line?.rest).not.toMatch(/English|trust\.audit|\{\d\}/);
+    }
   });
 
   it('words a grant from its level and scope', async () => {

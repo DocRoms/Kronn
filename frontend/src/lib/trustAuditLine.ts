@@ -66,10 +66,46 @@ function proofLine(entry: TrustAuditEntry, t: Translate): AuditLine | null {
   return { lead, rest: parts.map(part => ` · ${part}`).join('') };
 }
 
-/** A CLI quick action's grant stores `Quick Exec « name »`: shown in the current term. */
-function grantSubject(subject: string, t: Translate): string {
-  const line = /^Quick Exec « (.+) »$/.exec(subject);
-  return line ? t('trust.audit.quickExecLine', line[1]) : subject;
+/** The approval says what the saved name identifies. For a step the
+ *  reference is its own name and the saved name is the workflow's. */
+function grantSubject(entry: TrustAuditEntry, t: Translate): string {
+  const name = entry.grant_name;
+  switch (entry.approval) {
+    case 'validations_docker': return t('trust.audit.integrationDocker');
+    case 'validations_unconfined': return t('trust.audit.integrationUnconfined');
+  }
+  if (name != null) {
+    switch (entry.approval) {
+      case 'quick_exec_line': return t('trust.audit.quickExecLine', name);
+      case 'exec_step_line': if (entry.object_ref != null) return t('trust.audit.stepLine', entry.object_ref, name); break;
+      case 'room_scope_read': return t('trust.audit.projectRead', name);
+      case 'room_scope_plan': return t('trust.audit.projectPlan', name);
+      case 'code_write_other_project': return t('trust.audit.projectCode', name);
+    }
+  }
+  // Old Quick Exec lines used this fixed label before the name was stored.
+  const line = /^Quick Exec « (.+) »$/.exec(entry.subject);
+  return line ? t('trust.audit.quickExecLine', line[1]) : entry.subject;
+}
+
+function withdrawalLine(entry: TrustAuditEntry, t: Translate): AuditLine | null {
+  const reason = entry.withdrawal;
+  if (!reason) return null;
+  let why: string;
+  switch (reason.kind) {
+    case 'level':
+      why = t('trust.audit.currentLevel', t(`trust.level.${reason.level}`), t(`access.source.${reason.source}`));
+      break;
+    case 'binary_blocked': why = t('trust.audit.binaryBlocked', reason.binary); break;
+    case 'line_refused': why = t('trust.audit.lineRefused'); break;
+    case 'save_rules': why = t('trust.audit.saveRules'); break;
+    case 'runtime': why = t('trust.audit.runtime'); break;
+    case 'argument_program': why = t('trust.audit.argumentProgram'); break;
+    default: return null;
+  }
+  const action = reason.kind === 'level' && reason.by
+    ? t('trust.audit.revokedBy', reason.by) : t('trust.audit.revoked');
+  return { lead: grantSubject(entry, t), rest: ` — ${action} · ${why}` };
 }
 
 export function auditLine(entry: TrustAuditEntry, t: Translate): AuditLine | null {
@@ -79,10 +115,12 @@ export function auditLine(entry: TrustAuditEntry, t: Translate): AuditLine | nul
     case 'proof':
     case 'proof_refused':
       return proofLine(entry, t);
+    case 'withdrawn':
+      return withdrawalLine(entry, t);
     case 'grant':
       // Every grant line stores its level and scope: none needs its English detail.
       return {
-        lead: grantSubject(entry.subject, t),
+        lead: grantSubject(entry, t),
         rest: ` — ${t('trust.audit.grantedBy', t(`trust.level.${entry.level}`), t(`access.source.${entry.source}`))}`,
       };
     default:

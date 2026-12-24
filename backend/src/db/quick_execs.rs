@@ -170,6 +170,7 @@ pub fn record_activation_refusal(
         conn,
         &crate::db::trust::TrustObject::quick_exec(&item.id),
         "a human refused this Quick Exec line",
+        crate::models::TrustWithdrawal::LineRefused,
     )?;
     Ok(())
 }
@@ -279,6 +280,9 @@ pub fn record_binary_block(conn: &Connection, item: &QuickExec) -> Result<()> {
                 conn,
                 &crate::db::trust::TrustObject::quick_exec(&line.id),
                 &why,
+                crate::models::TrustWithdrawal::BinaryBlocked {
+                    binary: binary.to_owned(),
+                },
             )?;
         }
     }
@@ -307,6 +311,9 @@ pub fn record_binary_block(conn: &Connection, item: &QuickExec) -> Result<()> {
                 conn,
                 &crate::db::trust::TrustObject::workflow_step(&workflow.id, &step),
                 &why,
+                crate::models::TrustWithdrawal::BinaryBlocked {
+                    binary: binary.to_owned(),
+                },
             )?;
         }
     }

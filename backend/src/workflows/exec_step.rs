@@ -728,9 +728,15 @@ pub fn step_lines(step: &WorkflowStep) -> Vec<(String, Vec<String>)> {
 /// command is a container or VM runtime client); `None` when a level may
 /// (KT-2212, rounds 12-13).
 pub fn step_level_refusal_reason(step: &WorkflowStep) -> Option<&'static str> {
+    step_level_refusal(step).map(|(detail, _)| detail)
+}
+
+fn step_level_refusal(
+    step: &WorkflowStep,
+) -> Option<(&'static str, crate::models::TrustWithdrawal)> {
     step_lines(step)
         .iter()
-        .find_map(|(command, args)| crate::core::argv_roles::level_refusal_reason(command, args))
+        .find_map(|(command, args)| crate::core::argv_roles::level_refusal(command, args))
 }
 
 /// Whether a trust level must leave `step` to a human
@@ -743,11 +749,13 @@ pub fn step_runs_an_argument_program(step: &WorkflowStep) -> bool {
 /// rounds 12-13: an argument names a program to run, or a runtime client):
 /// refused, since the program it would run is not the command a block names,
 /// or runs outside the vault sandbox. Returns the refusal and its reason.
-fn level_argument_program_refusal(step: &WorkflowStep) -> Option<(String, &'static str)> {
+fn level_argument_program_refusal(
+    step: &WorkflowStep,
+) -> Option<(String, &'static str, crate::models::TrustWithdrawal)> {
     if step.exec_approved_by_trust != Some(true) {
         return None;
     }
-    let reason = step_level_refusal_reason(step)?;
+    let (reason, kind) = step_level_refusal(step)?;
     Some((
         format!(
             "Exec step `{}`: refused — {reason}. Nothing was started: a human must approve the \
@@ -755,6 +763,7 @@ fn level_argument_program_refusal(step: &WorkflowStep) -> Option<(String, &'stat
             step.name
         ),
         reason,
+        kind,
     ))
 }
 
@@ -772,10 +781,11 @@ pub async fn hold_stale_step(
     workflow_id: &str,
     step: &WorkflowStep,
 ) -> Option<String> {
-    let (refusal, why) = match stale_step_refusal(step) {
+    let (refusal, why, kind) = match stale_step_refusal(step) {
         Some(refusal) => (
             refusal,
             "its stored command no longer passes the save rules",
+            crate::models::TrustWithdrawal::SaveRules,
         ),
         None => level_argument_program_refusal(step)?,
     };
@@ -784,7 +794,7 @@ pub async fn hold_stale_step(
         let withdrawn = db
             .with_conn(move |conn| {
                 let tx = conn.unchecked_transaction()?;
-                crate::db::trust::withdraw_object(&tx, &object, why)?;
+                crate::db::trust::withdraw_object(&tx, &object, why, kind)?;
                 tx.commit()?;
                 Ok(())
             })
