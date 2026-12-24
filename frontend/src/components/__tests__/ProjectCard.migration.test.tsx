@@ -10,7 +10,7 @@
 // to success / failure.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
@@ -104,6 +104,15 @@ describe('ProjectCard — docs migration banner', () => {
     // Refetch is delayed by ~1.6 s so the operator sees the success
     // confirmation row before the banner disappears.
     await waitFor(() => expect(onRefetch).toHaveBeenCalled(), { timeout: 3_000 });
+  });
+
+  it('migrates once on two clicks at once', async () => {
+    (projectsApi.migrateDocs as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ status: 'already_migrated' });
+    const { onRefetch } = renderCard(legacyProject());
+    const button = screen.getByTestId('migrate-docs-btn-p-legacy');
+    act(() => { button.click(); button.click(); });
+    await waitFor(() => expect(onRefetch).toHaveBeenCalled());
+    expect(projectsApi.migrateDocs).toHaveBeenCalledTimes(1);
   });
 
   it('passes create_symlink=false when the operator unchecks the opt-out', async () => {
