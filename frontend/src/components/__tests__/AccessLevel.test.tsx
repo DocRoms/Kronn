@@ -438,6 +438,18 @@ describe('AccessLevelControl', () => {
       expect(within(migrated).queryByText('trust.level.full')).toBeNull();
     });
 
+    it('writes a migrated row that confines at its real level', async () => {
+      const held = row({ agent: 'ClaudeCode', level: 'standard', source: 'room', exception: true, migrated: true });
+      trustMock.get.mockResolvedValue(view('full', 'full', 'room', [held]));
+      render(<AccessLevelControl target={ROOM} />);
+      const line = await screen.findByTestId('access-agent-ClaudeCode');
+      expect(within(line).getByText('access.agent.migratedLevel:trust.level.standard')).toBeTruthy();
+      expect(within(line).queryByText('access.agent.migrated')).toBeNull();
+      // One action lifts it: the agent follows the discussion again.
+      await userEvent.setup().click(screen.getByTestId('access-agent-menu-ClaudeCode'));
+      expect(screen.getByText('access.agent.reset.room')).toBeTruthy();
+    });
+
     it('overrides one agent: a raise goes through the confirmation, then the agent route', async () => {
       const user = userEvent.setup();
       trustMock.get.mockResolvedValue(view('standard', 'standard', 'room', agents));

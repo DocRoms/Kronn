@@ -1,6 +1,6 @@
 // KT-2103 — one agent's access, read-only: the level in force and where it
 // comes from. It is changed in the one control, Settings › Accès par défaut.
-import { agentLevel, agentOrigin, fullOnly } from '../../lib/accessRows';
+import { agentLevel, agentLevelText, agentOrigin, fullOnly } from '../../lib/accessRows';
 import { useT } from '../../lib/I18nContext';
 import { accessLevelTone } from '../../hooks/useAccessLevel';
 import type { AgentAccessView, AgentType, TrustScopeView } from '../../types/generated';
@@ -14,8 +14,8 @@ export function AgentAccessSummary({ row }: { row: AgentAccessView }) {
   const { t } = useT();
   return (
     <>
-      <StatusBadge tone={row.migrated ? 'warning' : accessLevelTone(row.level)}>
-        {row.migrated ? t('access.agent.migrated') : t(`trust.level.${row.level}`)}
+      <StatusBadge tone={accessLevelTone(row.level)}>
+        {agentLevelText(t, row)}
       </StatusBadge>
       <span className="agent-access-origin" data-testid={`agent-access-origin-${row.agent}`}>{agentOrigin(t, row)}</span>
     </>

@@ -163,6 +163,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Access: an agent held at a lower level by the former full-access setting shows
+  that level, no longer « not confined ». The discussion's badge names the agents
+  that run below its level (KT-2205).
 - Exporting a workflow or an Artifact with many linked objects no longer holds up
   runs and discussions while it lasts (KT-2669).
 - Agents: when OpenCode, Vibe, Copilot or another ACP agent stops on its own, the
