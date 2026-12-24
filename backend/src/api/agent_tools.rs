@@ -656,6 +656,19 @@ pub fn tool_catalogue() -> Vec<Value> {
 }
 
 fn build_tool_catalogue() -> Vec<Value> {
+    let dod = json!({
+        "type": "array", "maxItems": crate::db::planning::MAX_DOD_ITEMS,
+        "items": {
+            "type": "object",
+            "properties": {
+                "id": { "type": ["string", "null"] },
+                "sentence": { "type": "string", "maxLength": crate::db::planning::MAX_DOD_CHARS },
+                "completed": { "type": "boolean" },
+                "verification": { "type": ["string", "null"], "enum": ["worker", "post_integration", null] }
+            },
+            "required": ["sentence"]
+        }
+    });
     let mut catalogue = vec![
         json!({
             "type": "function",
@@ -1127,7 +1140,7 @@ fn build_tool_catalogue() -> Vec<Value> {
                         "parent_id": { "type": "string" },
                         "project_ids": { "type": "array", "items": { "type": "string" } },
                         "tags": { "type": "array", "items": { "type": "string" } },
-                        "definition_of_done": { "type": "array", "items": { "type": "object" } },
+                        "definition_of_done": dod,
                         "links": { "type": "array", "items": { "type": "object" } }
                     },
                     "required": ["title"]
@@ -1154,7 +1167,7 @@ fn build_tool_catalogue() -> Vec<Value> {
                         "tags": { "type": "array", "items": { "type": "string" } },
                         "add_tags": { "type": "array", "items": { "type": "string" } },
                         "remove_tags": { "type": "array", "items": { "type": "string" } },
-                        "definition_of_done": { "type": "array", "items": { "type": "object" } },
+                        "definition_of_done": dod,
                         "links": { "type": "array", "items": { "type": "object" } }
                     },
                     "required": ["task_id"]
@@ -7299,6 +7312,12 @@ mod tests {
             by_name("task_create")["function"]["parameters"]["required"],
             serde_json::json!(["title"])
         );
+        for name in ["task_create", "task_update"] {
+            let dod = &by_name(name)["function"]["parameters"]["properties"]["definition_of_done"];
+            assert_eq!(dod["maxItems"], 200, "{name}");
+            assert_eq!(dod["items"]["properties"]["sentence"]["maxLength"], 500);
+            assert_eq!(dod["items"]["required"], serde_json::json!(["sentence"]));
+        }
         assert_eq!(
             by_name("task_update_dod")["function"]["parameters"]["required"],
             serde_json::json!(["task_id", "dod_id", "completed"])

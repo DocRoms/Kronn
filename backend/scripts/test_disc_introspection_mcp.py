@@ -12200,6 +12200,31 @@ class PlanningToolTests(unittest.TestCase):
         ).hexdigest()
         self.assertEqual(body["idempotency_key"], expected_key)
 
+    def test_planning_dod_limits_are_visible_and_rejected_writes_never_ack(self):
+        for name, args in (("task_create", {"title": "Plan"}),
+                           ("task_update", {"task_id": "KT-42"})):
+            with self.subTest(name=name):
+                tool = next(t for t in self.mod.TOOLS if t["name"] == name)
+                schema = tool["inputSchema"]["properties"]["definition_of_done"]
+                self.assertEqual(schema["maxItems"], 200)
+                self.assertEqual(schema["items"]["required"], ["sentence"])
+                fields = schema["items"]["properties"]
+                self.assertEqual(fields["sentence"]["maxLength"], 500)
+                self.assertEqual(fields["completed"]["type"], "boolean")
+                manual = self.mod.call_tool_manual({"tool": name})["manual"]
+                for needle in ("200", "500", "nonblank", "success=false"):
+                    self.assertIn(needle, manual)
+                reason = "Task not saved. Definition of Done item 2 has 501 characters (limit 500)."
+                items = [{"sentence": "OK"}, {"sentence": "😀" * 501}]
+                with mock.patch.object(self.mod, "_http", return_value={
+                    "success": False, "error": reason, "error_code": "validation",
+                    "error_params": {"item": "2", "length": "501", "limit": "500"},
+                }) as request:
+                    with self.assertRaises(RuntimeError) as refused:
+                        self.mod.DISPATCH[name](dict(args, definition_of_done=items))
+                    self.assertEqual(str(refused.exception), reason)
+                    self.assertEqual(request.call_args.args[2]["definition_of_done"], items)
+
     def test_task_create_targets_an_explicit_discussion_and_scopes_retries_to_it(self):
         self.mod._CURRENT_DISC_ID = None
         with mock.patch.object(self.mod, "_http", self.fake_http):
@@ -14032,7 +14057,8 @@ class WaitOutsideLlmLoopTests(unittest.TestCase):
     def setUp(self):
         self.mod = _load_module()
         # Deterministic clock: monotonic() reads it, sleep() advances it.
-        # Another thread's sleep is real: the patched `time` is the whole process's.
+        # Only the bridge sees this clock. On macOS, subprocess can sleep
+        # while waiting for ps to identify the parent, skewing retry deadlines.
         self.now = [0.0]
         own, real_sleep = threading.get_ident(), time.sleep
 
@@ -14042,8 +14068,8 @@ class WaitOutsideLlmLoopTests(unittest.TestCase):
             self.now[0] += max(seconds, 0.001)
 
         self.clock_patches = [
-            mock.patch.object(self.mod.time, "monotonic", side_effect=lambda: self.now[0]),
-            mock.patch.object(self.mod.time, "sleep", side_effect=sleep),
+            mock.patch.object(self.mod, "time", wraps=time,
+                              monotonic=lambda: self.now[0], sleep=sleep),
         ]
         for patch in self.clock_patches:
             patch.start()

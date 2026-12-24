@@ -346,10 +346,8 @@ TOOLS = [
     {
         "name": "task_list",
         "description": (
-            "List compact task summaries, paginated; no description, DoD, "
-            "links or events (task_get fetches one). Filters: search, status, "
-            "priority, project_id, discussion_id, tag, with_discussion. "
-            "project_totals/unassigned_total: first page only."
+            "List planning tasks by page. See task_get for description, "
+            "DoD, links and events. Page 1 only: project_totals/unassigned_total."
         ),
         "inputSchema": {
             "type": "object",
@@ -421,9 +419,8 @@ TOOLS = [
     {
         "name": "task_changes",
         "description": (
-            "Return at most 200 attributed task events for tasks linked to a "
-            "discussion after an RFC3339 timestamp. Defaults to the current "
-            "discussion. Use for delta refreshes; do not reload every task."
+            "Read up to 200 attributed task events for this or another discussion "
+            "since the last refresh."
         ),
         "inputSchema": {
             "type": "object",
@@ -439,21 +436,16 @@ TOOLS = [
     {
         "name": "task_create",
         "description": (
-            "Create one planning task. Title is required; status defaults to "
-            "idea and priority to normal. It is linked to the current "
-            "discussion unless `discussion_id` targets another, which works "
-            "even with no bound discussion or `rejoin_required`. Call "
-            "`plan_get` again immediately before, so a peer's recent write is "
-            "visible, and write directly only on unambiguous intent."
+            "Create a planning task (idea, normal) here or in discussion_id, which works "
+            "even with no bound discussion or rejoin_required. Call plan_get again "
+            "immediately before writing. Only write on clear intent. "
+            "DoD: up to 200 nonblank items of 1-500 characters."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string"},
-                "discussion_id": {
-                    "type": "string",
-                    "description": "Existing discussion that receives the task. Default: this one.",
-                },
+                "discussion_id": {"type": "string"},
                 "idempotency_key": {
                     "type": "string",
                     "description": "Stable key of this create, per discussion; see tool_manual.",
@@ -472,10 +464,11 @@ TOOLS = [
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "definition_of_done": {
                     "type": "array",
+                    "maxItems": 200,
                     "items": {
                         "type": "object",
                         "properties": {
-                            "sentence": {"type": "string"},
+                            "sentence": {"type": "string", "maxLength": 500},
                             "completed": {"type": "boolean"},
                         },
                         "required": ["sentence"],
@@ -503,7 +496,8 @@ TOOLS = [
             "Patch a planning task by KT reference or UUID. Only supplied "
             "fields change; null clears parent_id, blocked_reason. "
             "Projects, tags, DoD and links replace theirs; "
-            "add_tags/remove_tags keep the others."
+            "add_tags/remove_tags keep the others. "
+            "DoD: up to 200 nonblank items of 1-500 characters."
         ),
         "inputSchema": {
             "type": "object",
@@ -526,7 +520,20 @@ TOOLS = [
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "add_tags": {"type": "array", "items": {"type": "string"}},
                 "remove_tags": {"type": "array", "items": {"type": "string"}},
-                "definition_of_done": {"type": "array", "items": {"type": "object"}},
+                "definition_of_done": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": ["string", "null"]},
+                            "sentence": {"type": "string", "maxLength": 500},
+                            "completed": {"type": "boolean"},
+                            "verification": {"type": ["string", "null"], "enum": ["worker", "post_integration", None]},
+                        },
+                        "required": ["sentence"],
+                    },
+                },
                 "links": {"type": "array", "items": {"type": "object"}},
                 "source_message_id": {"type": "string"},
             },
@@ -11383,7 +11390,13 @@ TOOL_MANUALS = {
 
 # Launch deliberately shares the prepare guide: both calls form one typed,
 # preflight-bound contract and duplicating the text would invite drift.
-TOOL_MANUALS["task_create"] = (
+_DOD_LIMITS = (
+    "`definition_of_done` accepts up to 200 items. Each sentence must be nonblank "
+    "and at most 500 Unicode code points, including surrounding spaces. "
+    "HTTP success=false means nothing was saved. The error identifies the first "
+    "invalid item (one-based), length and limit. Correct the list and retry. "
+)
+TOOL_MANUALS["task_create"] = _DOD_LIMITS + (
     "Pass `idempotency_key` for a stable retry identity; omitted, `source_message_id` "
     "derives one, so several tasks from one message need distinct explicit keys. "
     "Titles are never identities. A task lands in the room's project unless "
@@ -11391,7 +11404,7 @@ TOOL_MANUALS["task_create"] = (
     "a workflow step names another project only when its workflow's scope, set by a "
     "human, opens it in write."
 )
-TOOL_MANUALS["task_update"] = (
+TOOL_MANUALS["task_update"] = _DOD_LIMITS + (
     "Below Full access, agents can only read a task without a project. "
     "Each supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list. "
     "Omit lists you want to keep. "
