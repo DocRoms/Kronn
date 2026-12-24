@@ -163,6 +163,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Task workers: a worker whose computer went to sleep is no longer interrupted
   for silence when it wakes: its clock moves by the time slept, and a worker
   process lost to the sleep is started again once, with a notice (KT-2236).
+- Task workers: a long command still running (a build, a test suite) holds the
+  silence clock of its worker, up to a bound. The notice of a worker stopped
+  for silence says whether a command was running, and which one (KT-2229).
 - Claude Code: when it stops a turn itself (turn limit, internal error), the
   answer it had given is kept, followed by the real reason. It is no longer
   shown as a provider error, and never read as a quota refusal (KT-2338).

@@ -188,6 +188,44 @@ pub fn shift_activity_after_sleep(
     Ok(dispatches)
 }
 
+/// KT-2229 — how long a command seen running holds the silent-worker clock
+/// before the process table is read again.
+pub const RUNNING_COMMAND_HOLD_SECS: i64 = 120;
+
+/// KT-2229 — hold the expired clock of a worker whose command still runs.
+/// Past `cap_secs` of silence, `slept_secs` not counted, it is hung: `false`.
+pub fn hold_activity_for_running_command(
+    conn: &Connection,
+    exec_id: &str,
+    cap_secs: u32,
+    slept_secs: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT last_activity_at FROM task_execution_recovery WHERE task_execution_id = ?1",
+            [exec_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let held = last.map(parse_dt).is_some_and(|last| {
+        last + chrono::Duration::seconds(i64::from(cap_secs) + slept_secs) > now
+    });
+    if held {
+        conn.execute(
+            "UPDATE task_execution_recovery SET activity_deadline_at = ?2, updated_at = ?3 \
+             WHERE task_execution_id = ?1",
+            params![
+                exec_id,
+                (now + chrono::Duration::seconds(RUNNING_COMMAND_HOLD_SECS)).to_rfc3339(),
+                now.to_rfc3339(),
+            ],
+        )?;
+    }
+    Ok(held)
+}
+
 /// Push the silent-worker clock of the `Working` execution owning this dispatch.
 /// Best effort by design: failing to move a clock must never fail the progress
 /// write or the message that carries the activity.

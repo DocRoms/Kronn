@@ -10697,6 +10697,7 @@ fn notify_principal_of_timeout(
     exec_id: &str,
     kind: ExecutionTimeoutKind,
     timeout_secs: Option<i64>,
+    evidence: SilenceEvidence,
 ) -> Result<()> {
     let context: Option<(String, Option<String>, i64, String)> = conn
         .query_row(
@@ -10741,6 +10742,7 @@ fn notify_principal_of_timeout(
             )
         })
         .unwrap_or_default();
+    let command = evidence.sentence(lang);
     let (label, body) = match kind {
         ExecutionTimeoutKind::Activity => (
             "activity_timeout",
@@ -10748,7 +10750,7 @@ fn notify_principal_of_timeout(
                 format!(
                     "Le worker n'a produit aucune activité (appel d'outil, message, commit ou \
                      livraison){since} : l'exécution est passée en `Interrupted` (origine `Working`), \
-                     `resume_worker`. Le worktree et la branche sont conservés. Décidez :\n\n\
+                     `resume_worker`.{command} Le worktree et la branche sont conservés. Décidez :\n\n\
                      1. **Reprendre le même worker** — `task_exec_resume` ;\n\
                      2. **Réaffecter à un autre worker** — `task_exec_reassign` ;\n\
                      3. **Reprendre la main** — `task_exec_reassign` vers votre propre session CLI."
@@ -10756,7 +10758,7 @@ fn notify_principal_of_timeout(
                 format!(
                     "The worker produced no activity (tool call, message, commit or \
                      delivery){since}: the execution moved to `Interrupted` (origin `Working`), \
-                     `resume_worker`. The worktree and the branch are kept. Decide:\n\n\
+                     `resume_worker`.{command} The worktree and the branch are kept. Decide:\n\n\
                      1. **Resume the same worker** — `task_exec_resume`;\n\
                      2. **Reassign to another worker** — `task_exec_reassign`;\n\
                      3. **Take over** — `task_exec_reassign` to your own CLI session."
@@ -10764,14 +10766,14 @@ fn notify_principal_of_timeout(
                 format!(
                     "El worker no produjo ninguna actividad (llamada a herramienta, mensaje, commit \
                      o entrega){since}: la ejecución pasó a `Interrupted` (origen `Working`), \
-                     `resume_worker`. El worktree y la rama se conservan. Decide:\n\n\
+                     `resume_worker`.{command} El worktree y la rama se conservan. Decide:\n\n\
                      1. **Reanudar el mismo worker** — `task_exec_resume`;\n\
                      2. **Reasignar a otro worker** — `task_exec_reassign`;\n\
                      3. **Tomar el control** — `task_exec_reassign` hacia tu propia sesión CLI."
                 ),
                 format!(
                     "worker 没有产生任何活动（工具调用、消息、提交或交付）{since}：该执行已转为 \
-                     `Interrupted`（来源 `Working`），`resume_worker`。工作树和分支均已保留。请决定：\n\n\
+                     `Interrupted`（来源 `Working`），`resume_worker`。{command}工作树和分支均已保留。请决定：\n\n\
                      1. **恢复同一个 worker** — `task_exec_resume`；\n\
                      2. **重新分配给另一个 worker** — `task_exec_reassign`；\n\
                      3. **接手** — 用 `task_exec_reassign` 转给您自己的 CLI 会话。"
@@ -10942,10 +10944,55 @@ format!(
     Ok(())
 }
 
+/// KT-2229 — what the process table said of a silent worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SilenceEvidence {
+    /// No command of its own was running.
+    NoCommand,
+    /// One was, past the bound of a tool in flight.
+    CommandHung,
+    /// Its processes could not be told apart on this system.
+    Unverified,
+}
+
+impl SilenceEvidence {
+    fn sentence(self, lang: RoomLang) -> &'static str {
+        match self {
+            Self::NoCommand => lang.pick(
+                " Aucune commande lancée par ce worker ne tournait non plus.",
+                " No command started by this worker was running either.",
+                " Tampoco había ningún comando de este worker en marcha.",
+                "该 worker 启动的命令也没有在运行。",
+            ),
+            Self::CommandHung => lang.pick(
+                " Une commande de ce worker tournait encore, mais au-delà de la durée maximale d'un outil sans aucun signe.",
+                " A command of this worker was still running, but past the longest time a tool may stay without a sign.",
+                " Un comando de este worker seguía en marcha, pero más allá del tiempo máximo de una herramienta sin ninguna señal.",
+                "该 worker 的一个命令仍在运行，但已超过工具无任何信号的最长时间。",
+            ),
+            Self::Unverified => lang.pick(
+                " Kronn n'a pas pu vérifier si une commande de ce worker tournait encore.",
+                " Kronn could not check whether a command of this worker was still running.",
+                " Kronn no pudo comprobar si un comando de este worker seguía en marcha.",
+                "Kronn 无法确认该 worker 的命令是否仍在运行。",
+            ),
+        }
+    }
+}
+
 pub fn apply_execution_timeout(
     conn: &Connection,
     exec_id: &str,
     kind: ExecutionTimeoutKind,
+) -> Result<bool> {
+    apply_execution_timeout_with(conn, exec_id, kind, SilenceEvidence::Unverified)
+}
+
+pub fn apply_execution_timeout_with(
+    conn: &Connection,
+    exec_id: &str,
+    kind: ExecutionTimeoutKind,
+    evidence: SilenceEvidence,
 ) -> Result<bool> {
     in_savepoint(conn, |conn| {
         let execution = get_task_execution(conn, exec_id)?
@@ -10988,6 +11035,7 @@ pub fn apply_execution_timeout(
                 exec_id,
                 kind,
                 Some(i64::from(default_queue_timeout_secs())),
+                evidence,
             )?;
             return Ok(true);
         }
@@ -11072,7 +11120,7 @@ pub fn apply_execution_timeout(
                  WHERE task_execution_id = ?1",
                 params![exec_id, label, Utc::now().to_rfc3339()],
             )?;
-            notify_principal_of_timeout(conn, exec_id, kind, timeout_secs)?;
+            notify_principal_of_timeout(conn, exec_id, kind, timeout_secs, evidence)?;
             return Ok(true);
         }
         let delivered = execution.status == TaskExecutionStatus::AwaitingReview;
@@ -11120,7 +11168,7 @@ pub fn apply_execution_timeout(
             } else {
                 None
             };
-            notify_principal_of_timeout(conn, exec_id, kind, waited_secs)?;
+            notify_principal_of_timeout(conn, exec_id, kind, waited_secs, evidence)?;
             return Ok(true);
         }
         record_reconciliation_event(

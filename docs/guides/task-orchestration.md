@@ -273,6 +273,11 @@ wins). A tool call in flight (a cold build run by the worker itself) is activity
 up to `KRONN_TASK_TOOL_IN_FLIGHT_CAP_SECS` (2 h by default).
 [src: file: backend/src/db/orchestration.rs:10365-10370#DEFAULT_ACTIVITY_TIMEOUT_SECS]
 
+Two silences are not counted. A command the worker's process still runs holds
+the clock up to that same bound; past it, the notice names the command.
+Time the computer slept is added to the clock at wake-up, and a worker process
+lost to the sleep is started again once.
+
 **Queue deadline.** An execution queued longer than the queue deadline is
 reported, never interrupted: the principal room receives one orchestration
 event per dispatch naming the reason (`task_worker_limit:2/2`) and the queue

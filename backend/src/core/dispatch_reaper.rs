@@ -157,6 +157,94 @@ fn run_processes(rows: &[ProcessRow], own_pid: u32) -> Vec<Target> {
     found
 }
 
+/// KT-2229 — what the process table says of a silent run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunCommand {
+    /// A command started after the run's last sign of life still runs.
+    Running,
+    /// None does.
+    Absent,
+    /// This system does not tell which processes are the run's.
+    Unknown,
+}
+
+/// What an agent starts with itself (its helpers, its MCP servers) starts
+/// within this of its first process, and is no command.
+const LAUNCH_SET_SECS: i64 = 60;
+
+fn command_since(started: &[i64], last_signal: i64) -> RunCommand {
+    let Some(first) = started.iter().min() else {
+        return RunCommand::Absent;
+    };
+    if started
+        .iter()
+        .any(|at| *at > last_signal && *at > first + LAUNCH_SET_SECS)
+    {
+        RunCommand::Running
+    } else {
+        RunCommand::Absent
+    }
+}
+
+/// The start time a process stamp holds, in Unix seconds. `boot` is the host's.
+fn stamp_started_at(stamp: &str, boot: Option<(i64, i64)>) -> Option<i64> {
+    if let Some(bsd) = stamp.strip_prefix("bsd:") {
+        return bsd.split('.').next()?.parse().ok();
+    }
+    let ticks: i64 = stamp
+        .strip_prefix("proc:")?
+        .rsplit(':')
+        .next()?
+        .parse()
+        .ok()?;
+    let (booted_at, ticks_per_sec) = boot?;
+    Some(booted_at + ticks / ticks_per_sec.max(1))
+}
+
+/// Linux: when the host booted and its clock ticks per second.
+#[cfg(unix)]
+fn boot_clock() -> Option<(i64, i64)> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        let booted_at = stat
+            .lines()
+            .find_map(|line| line.strip_prefix("btime "))?
+            .trim()
+            .parse()
+            .ok()?;
+        // SAFETY: a plain query of a system constant.
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        Some((booted_at, ticks))
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// KT-2229 — whether `dispatch_job_id`'s run still runs a command it started
+/// after `last_signal` (Unix seconds). Blocking.
+#[cfg(unix)]
+pub fn running_command(dispatch_job_id: &str, last_signal: i64) -> RunCommand {
+    let Some(table) = process_table(dispatch_job_id) else {
+        return RunCommand::Unknown;
+    };
+    let targets = run_processes(&table.rows, std::process::id());
+    let boot = boot_clock();
+    let started: Vec<i64> = targets
+        .iter()
+        .filter_map(|target| stamp_started_at(&target.stamp, boot))
+        .collect();
+    if started.is_empty() && !targets.is_empty() {
+        return RunCommand::Unknown;
+    }
+    command_since(&started, last_signal)
+}
+
+#[cfg(not(unix))]
+pub fn running_command(_dispatch_job_id: &str, _last_signal: i64) -> RunCommand {
+    RunCommand::Unknown
+}
+
 /// Parse `ps axeww -o pid=,ppid=,command=` output (platforms without `/proc`
 /// nor libproc). The environment follows the command on the same line; the
 /// dispatch id is matched as a whole token so one id never matches another
@@ -717,3 +805,47 @@ pub async fn reap_dispatch_async(dispatch_job_id: &str) -> ReapReport {
 #[cfg(test)]
 #[path = "dispatch_reaper_test.rs"]
 mod dispatch_reaper_test;
+
+#[cfg(test)]
+mod running_command_tests {
+    use super::*;
+
+    #[test]
+    fn a_command_is_what_started_after_the_last_sign_of_life() {
+        // The agent and its MCP servers, then a last sign at 1 000.
+        let launch = [100, 103, 130];
+        assert_eq!(command_since(&launch, 1_000), RunCommand::Absent);
+        assert_eq!(command_since(&[], 1_000), RunCommand::Absent);
+        // A dev server a finished tool left behind.
+        assert_eq!(command_since(&[100, 103, 900], 1_000), RunCommand::Absent);
+        assert_eq!(
+            command_since(&[100, 103, 1_001], 1_000),
+            RunCommand::Running
+        );
+        // An agent hung at its start: its own processes are no command.
+        assert_eq!(command_since(&launch, 90), RunCommand::Absent);
+    }
+
+    #[test]
+    fn a_stamp_gives_its_start_time_on_every_unix() {
+        assert_eq!(
+            stamp_started_at("bsd:1766550000.123", None),
+            Some(1_766_550_000)
+        );
+        assert_eq!(
+            stamp_started_at("proc:boot-id:250", Some((1_000, 100))),
+            Some(1_002)
+        );
+        assert_eq!(stamp_started_at("proc:250", None), None);
+        assert_eq!(stamp_started_at("ps:Thu Dec 24", Some((1, 1))), None);
+    }
+
+    #[cfg(unix)] // start_stamp reads /proc, libproc or the ps program, which Windows lacks
+    #[test]
+    fn this_process_started_a_moment_ago() {
+        let stamp = start_stamp(std::process::id()).unwrap();
+        let started = stamp_started_at(&stamp, boot_clock()).unwrap();
+        let age = chrono::Utc::now().timestamp() - started;
+        assert!((-5..3_600).contains(&age), "{age}");
+    }
+}
