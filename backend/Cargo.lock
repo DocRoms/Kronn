@@ -2138,6 +2138,8 @@ dependencies = [
  "kronn-agents",
  "reqwest",
  "rusqlite",
+ "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tempfile",

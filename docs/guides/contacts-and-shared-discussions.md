@@ -119,35 +119,29 @@ the VM.
 
 ### A plain LAN, without Tailscale
 
-Run nginx or Caddy on each machine, and declare it as above. The certificate is
-the catch. Today the P2P connection trusts only **publicly trusted
-certificates**, from the list built into Kronn:
-
-- **Works:** a Let's Encrypt certificate for a name that resolves on your LAN
-  (obtained with a DNS challenge, for example).
-- **Refused:** a self-signed certificate, or one signed by a private or company
-  CA, even when your operating system trusts it.
-
-The pairing request itself uses your system's certificates. So with such a
-certificate, a pairing can go through while the contact never comes online.
-[KT-2363 (#1003)](https://github.com/DocRoms/Kronn/issues/1003) tracks this
-limit.
+Run nginx or Caddy on each machine and declare the proxy as above. The
+certificate must cover the name or IP address in the pairing code. Both
+pairing and the WebSocket connection check the certificate against the trust
+store of the system running Kronn. A public certificate or a certificate from
+a trusted private authority works. An untrusted self-signed certificate is
+refused.
 
 ### A company VPN
 
-It is the two-machine case, with three conditions:
+Ask IT to confirm the following on both machines.
 
-- the VPN lets two client machines reach each other directly;
-- the proxy's name resolves to the right machine on both sides;
-- the firewall lets the proxy's port through.
-
-The certificate limit above applies too: a certificate from an internal CA is
-refused.
+- The VPN allows direct traffic between clients.
+- Each proxy has a stable address or DNS name that resolves over the VPN.
+- The firewall accepts incoming connections on the proxy port.
+- The system running each Kronn trusts the authority that issued the other
+  proxy's certificate. A company certificate trusted only by the browser
+  may still fail this check.
 
 ### Docker
 
 Publish Kronn on loopback (`KRONN_BIND=127.0.0.1`) and run the proxy on the
-Docker host. Declare it with `KRONN_TLS_TERMINATED_BY_PROXY=1` and
+Docker host. If your company uses a private authority, its root must be
+trusted inside each backend container too. Declare the proxy with `KRONN_TLS_TERMINATED_BY_PROXY=1` and
 `KRONN_PUBLIC_ORIGIN=https://…`. A declared proxy with the port published
 beyond loopback refuses to start. See
 [auth and TLS](../operations/auth-and-tls.md#what-each-runtime-does).
@@ -411,7 +405,7 @@ After pairing:
 | What you see | What to do |
 |---|---|
 | « Connection refused by Bob: re-pair this contact (Contacts, Re-pair). », or a « re-pair » badge | [Re-pair](#7-re-pair-a-contact) from either side. |
-| Paired across machines, but the contact never comes online | Check that the proxy passes WebSocket upgrades (`/api/ws`), and that its certificate is publicly trusted (see [A plain LAN](#a-plain-lan-without-tailscale)). |
+| Paired across machines, but the contact never comes online | Check that the proxy passes WebSocket upgrades (`/api/ws`), and that the system running Kronn trusts its certificate (see [A plain LAN](#a-plain-lan-without-tailscale)). |
 | The other side never received the shared discussion | While the Sharing panel says « gets this discussion as soon as it comes online », the contact is offline: it gets it when its Kronn reconnects. If the contact is to re-pair, re-pair it first. |
 | The other side does not have the earlier messages | Expected: only the messages written after the share travel. |
 | « This message was written on another Kronn: only its author can edit it » | Expected: ask its author to edit it. |

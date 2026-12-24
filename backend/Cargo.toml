@@ -323,6 +323,8 @@ governor = "0.10"         # Token-bucket rate limiter, per-(plugin,config) keys
 
 # WebSocket client (for peer-to-peer connections between Kronn instances)
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+rustls-platform-verifier = "0.7"
 async-trait = "0.1"
 
 # Utilities
