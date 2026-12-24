@@ -381,6 +381,9 @@ Release notes for 0.9.3 and earlier are available in the
   Direct and ACP launches use the same build cache, scratch data and ports.
   A sandbox that cannot grant the build directory stops the launch and
   explains why (KT-2121).
+- The MCP bridge warns when its script has changed. A short room read
+  schedules a reload after returning the receipt. A completed message
+  stays posted once (KT-2585).
 
 ### Internal
 
