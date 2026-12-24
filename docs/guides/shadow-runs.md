@@ -1,4 +1,4 @@
-# Test a new version without risk: step shadows
+# Compare versions with step shadows
 
 You changed a skill or a Quick Prompt and you think the new version is better.
 Or you want a second opinion from another model, or a local one that costs no
@@ -18,13 +18,17 @@ a shadow on a local model makes it cheap.
 A step carries `shadows`, 0 to 8 of them. Every time the step runs in a project
 a shadow covers, the shadow re-runs **only that step**, with the step's rendered
 prompt context, previous outputs and variables as the main step received them.
-**Only the main output continues the workflow**: a shadow's output never feeds a
-later step (a later step can read a summary of what ran, never an output: see
-[Show the shadows on an Artifact](#show-the-shadows-on-an-artifact)).
+By default, only the main result continues the workflow. A later step can
+read a [summary of the comparison](#show-the-shadows-on-an-artifact).
+A human can explicitly [enable merging](#merge-the-shadows-into-the-steps-output)
+to use a combined result. An agent updating the workflow preserves the stored
+shadow and merge settings.
+[src: file: backend/src/workflows/shadow.rs:1896-1905#keep_stored_shadows]
+[src: file: backend/src/api/workflow_step_schema.json:14-15]
 [src: file: backend/src/workflows/shadow.rs:591-597#start_for_step]
 
 Only an Agent step can carry shadows, and not one marked **Acts outside Kronn**.
-[src: file: backend/src/workflows/shadow.rs:467-469#can_run_shadows]
+[src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
 
 Each shadow has:
 
