@@ -301,6 +301,9 @@ Release notes for 0.9.3 and earlier are available in the
   (KT-2655).
 - Audits spend less time waiting for short Git commands to finish.
   The timeout for each command stays the same (KT-2041).
+- CI retries temporary GitHub read errors before reporting an
+  infrastructure problem. If the current revision cannot be verified,
+  the check blocks the merge (KT-2600).
 
 ### Internal
 

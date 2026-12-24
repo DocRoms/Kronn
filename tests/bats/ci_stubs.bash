@@ -24,23 +24,39 @@ while [ $# -gt 0 ]; do
     esac
 done
 echo "$method $url" >> "$FIXTURES/calls.log"
+key="$(printf '%s' "$url" | sed -E 's#^repos/[^/]+/[^/]+/##; s#\?.*##; s#/#_#g')"
+if [ -s "$FIXTURES/$key.errors" ]; then
+    head -1 "$FIXTURES/$key.errors" >&2
+    sed '1d' "$FIXTURES/$key.errors" > "$FIXTURES/remaining"
+    mv "$FIXTURES/remaining" "$FIXTURES/$key.errors"
+    exit 1
+fi
 if [ "$method" = POST ]; then
     for refused in $POST_REFUSED; do
         case "$url" in *"$refused"*) exit 1 ;; esac
     done
     exit 0
 fi
-key="$(printf '%s' "$url" | sed -E 's#^repos/[^/]+/[^/]+/##; s#\?.*##; s#/#_#g')"
 jq -r "$filter" "$FIXTURES/$key.json"
 GH
+    cat > "$TEST_TMPDIR/bin/date" <<'DATE'
+#!/usr/bin/env bash
+if [ "$1" = +%s ]; then
+    cat "$FIXTURES/time"
+else
+    exec /bin/date "$@"
+fi
+DATE
     cat > "$TEST_TMPDIR/bin/sleep" <<'SLEEP'
 #!/usr/bin/env bash
 echo "sleep $1" >> "$FIXTURES/calls.log"
 echo >> "$FIXTURES/sleeps"
+echo "$(( $(cat "$FIXTURES/time") + $1 ))" > "$FIXTURES/time"
 [ ! -f "$FIXTURES/on_sleep" ] || . "$FIXTURES/on_sleep"
 SLEEP
-    chmod +x "$TEST_TMPDIR/bin/gh" "$TEST_TMPDIR/bin/sleep"
+    chmod +x "$TEST_TMPDIR/bin/gh" "$TEST_TMPDIR/bin/sleep" "$TEST_TMPDIR/bin/date"
     export PATH="$TEST_TMPDIR/bin:$PATH" FIXTURES="$TEST_TMPDIR/fx"
+    echo 1000 > "$FIXTURES/time"
     export POST_REFUSED=""
 }
 

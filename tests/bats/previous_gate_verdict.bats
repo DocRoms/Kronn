@@ -50,8 +50,10 @@ running() {
 finishes() {
     jobs "$1" "$2"
     mv "$FIXTURES/actions_runs_$1_jobs.json" "$FIXTURES/done_jobs.json"
+    mv "$FIXTURES/actions_runs_$1.json" "$FIXTURES/done_run.json"
     running "$1"
-    on_sleep "cp \"$FIXTURES/done_jobs.json\" \"$FIXTURES/actions_runs_$1_jobs.json\""
+    on_sleep "cp \"$FIXTURES/done_jobs.json\" \"$FIXTURES/actions_runs_$1_jobs.json\"
+              cp \"$FIXTURES/done_run.json\" \"$FIXTURES/actions_runs_$1.json\""
 }
 
 
@@ -225,13 +227,14 @@ verdict() {
     posted "repos/o/r/actions/runs/1000/cancel"
 }
 
-@test "verdict: an unreadable pull request head does not stop the verdict" {
+@test "verdict: an unreadable head cannot confirm a pass or justify a cancellation" {
     runs 1001
     jobs 1001 success
     rm "$FIXTURES/pulls_7.json"
     verdict
-    assert_success
-    assert_output --partial "Run 1001 passed ci-build-gates"
+    assert_failure 2
+    assert_output --partial "::error::CI infrastructure"
+    no_post
 }
 
 @test "verdict: a run that appears while waiting is picked up" {
@@ -248,4 +251,173 @@ verdict() {
     assert_success
     assert_output --partial "waiting for it to start"
     assert_output --partial "Run 1001 passed ci-build-gates"
+}
+
+@test "verdict: discovery recovers from a connection failure and propagates success" {
+    runs 200
+    jobs 200 success
+    echo "error connecting to api.github.com" > "$FIXTURES/actions_workflows_ci-build.yml_runs.errors"
+    verdict
+    assert_success
+    assert_output --partial "Run 200 passed"
+    [ "$(sleeps)" -eq 1 ]
+    no_post
+}
+
+@test "verdict: job reads recover with bounded backoff and propagate the failure" {
+    runs 200 100
+    jobs 200 failure
+    jobs 100 success
+    printf '%s\n' 'dial tcp: i/o timeout' 'gh: Bad Gateway (HTTP 502)' > "$FIXTURES/actions_runs_200_jobs.errors"
+    verdict
+    assert_failure 1
+    assert_output --partial "Run 200 did not pass"
+    [ "$(cat "$FIXTURES/time")" -eq 1006 ]
+    no_call "actions/runs/100/"
+    no_post
+}
+
+@test "verdict: forbidden is permanent, and API error details stay private" {
+    runs 200
+    jobs 200 success
+    echo "gh: forbidden (HTTP 403) token=superprivate" > "$FIXTURES/actions_runs_200_jobs.errors"
+    verdict
+    assert_failure 2
+    assert_output --partial "::error::CI infrastructure"
+    assert_output --partial "jobs"
+    refute_output --partial "superprivate"
+    [ "$(sleeps)" -eq 0 ]
+    no_post
+}
+
+@test "verdict: exhausted reads identify infrastructure in the room annotation" {
+    runs 200
+    jobs 200 success
+    printf 'gh: timeout secret (HTTP 504)\n%.0s' 1 2 3 4 > "$FIXTURES/actions_runs_200_jobs.errors"
+    verdict
+    assert_failure 2
+    assert_output --partial "::error::CI infrastructure"
+    assert_output --partial "test result unknown"
+    refute_output --partial "secret"
+    [ "$(sleeps)" -eq 3 ]
+    [ "$(cat "$FIXTURES/time")" -eq 1014 ]
+    no_post
+}
+
+@test "verdict: neither discovery nor job retries extend their deadline" {
+    runs 200
+    jobs 200 success
+    for endpoint in actions_workflows_ci-build.yml_runs actions_runs_200_jobs; do
+        echo 1000 > "$FIXTURES/time"
+        printf '%s\n' 'connection reset by peer' 'gh: unavailable (HTTP 503)' > "$FIXTURES/$endpoint.errors"
+        PREVIOUS_VERDICT_DISCOVERY_SECONDS=3 PREVIOUS_VERDICT_WAIT_SECONDS=5 verdict
+        assert_failure 2
+        assert_output --partial "::error::CI infrastructure"
+        [ "$(cat "$FIXTURES/time")" -eq 1002 ]
+    done
+    no_post
+}
+
+@test "verdict: a new head during backoff stops the old attempt and cancels once" {
+    runs 200
+    jobs 200 success
+    echo "TLS handshake timeout" > "$FIXTURES/actions_runs_200_jobs.errors"
+    on_sleep 'echo "{\"head\":{\"sha\":\"h8\"}}" > "$FIXTURES/pulls_7.json"'
+    POST_REFUSED=cancel verdict
+    assert_failure 1
+    assert_output --partial "moved past head"
+    refute_output --partial "passed"
+    posted "repos/o/r/actions/runs/1000/cancel"
+    [ "$(grep -c '^POST ' "$FIXTURES/calls.log")" -eq 1 ]
+}
+
+@test "verdict: a superseded attempt cannot supply the green result" {
+    runs 200
+    jobs 200 success
+    echo '{"status":"completed","run_attempt":2}' > "$FIXTURES/actions_runs_200.json"
+    verdict
+    assert_failure
+    refute_output --partial "passed"
+    no_post
+}
+
+@test "verdict: the wrong base or head step never supplies a green result after recovery" {
+    runs 200 100
+    jobs 200 success
+    jobs 100 success
+    sed 's/base b7/base b8/' "$FIXTURES/actions_runs_200_jobs.json" > "$FIXTURES/tmp"
+    mv "$FIXTURES/tmp" "$FIXTURES/actions_runs_200_jobs.json"
+    sed 's/head h7/head h8/' "$FIXTURES/actions_runs_100_jobs.json" > "$FIXTURES/tmp"
+    mv "$FIXTURES/tmp" "$FIXTURES/actions_runs_100_jobs.json"
+    echo "error connecting to api.github.com" > "$FIXTURES/actions_runs_200_jobs.errors"
+    verdict
+    assert_failure 1
+    assert_output --partial "No ci-build.yml run tested"
+    no_post
+}
+
+unlabelled() {
+    runs 200
+    jobs 200 failure
+    echo '{"jobs":[{"name":"ci-build-gates","status":"completed","run_attempt":1,"steps":[{"name":"Require the ci-build label","conclusion":"failure"}]}]}' > "$FIXTURES/actions_runs_200_jobs.json"
+}
+
+@test "verdict: a failed rerun POST is never retried, even on a connection error" {
+    unlabelled
+    echo "error connecting to api.github.com secret" > "$FIXTURES/actions_runs_200_rerun.errors"
+    verdict
+    assert_failure 1
+    assert_output --partial "Could not re-run"
+    refute_output --partial "secret"
+    [ "$(grep -c '^POST ' "$FIXTURES/calls.log")" -eq 1 ]
+}
+
+@test "verdict: label rearming survives a read outage, with exactly one rerun" {
+    unlabelled
+    on_sleep '
+      echo "{\"status\":\"completed\",\"run_attempt\":2}" > "$FIXTURES/actions_runs_200.json"
+      echo "{\"jobs\":[{\"name\":\"ci-build-gates\",\"status\":\"completed\",\"run_attempt\":2,\"conclusion\":\"success\",\"steps\":[{\"name\":\"Gate verdict for pull_request #7 head h7 base b7\",\"conclusion\":\"success\"}]}]}" > "$FIXTURES/actions_runs_200_jobs.json"
+      if [ ! -f "$FIXTURES/injected" ]; then
+        echo "error connecting to api.github.com" > "$FIXTURES/actions_runs_200_jobs.errors"
+        touch "$FIXTURES/injected"
+      fi'
+    verdict
+    assert_success
+    assert_output --partial "Run 200 passed"
+    posted "repos/o/r/actions/runs/200/rerun"
+    [ "$(grep -c '^POST ' "$FIXTURES/calls.log")" -eq 1 ]
+}
+
+@test "verdict: missing metadata is permanent even when its error text includes timeout" {
+    runs 200
+    jobs 200 success
+    echo "gh: timeout (HTTP 404)" > "$FIXTURES/actions_runs_200.errors"
+    verdict
+    assert_failure 2
+    assert_output --partial "::error::CI infrastructure"
+    [ "$(sleeps)" -eq 0 ]
+    no_post
+}
+
+@test "verdict: missing gate attempt never supplies success" {
+    runs 200
+    jobs 200 success
+    jq 'del(.jobs[0].run_attempt)' "$FIXTURES/actions_runs_200_jobs.json" > "$FIXTURES/tmp"
+    mv "$FIXTURES/tmp" "$FIXTURES/actions_runs_200_jobs.json"
+    verdict
+    assert_failure 2
+    refute_output --partial "passed"
+    no_post
+}
+
+@test "verdict: an observer still running does not delay a decided gate of this attempt" {
+    runs 200
+    jobs 200 success
+    echo '{"status":"in_progress","run_attempt":1}' > "$FIXTURES/actions_runs_200.json"
+    on_sleep 'kill -TERM "$PPID"'
+    verdict
+    assert_success
+    assert_output --partial "Run 200 passed"
+    [ "$(sleeps)" -eq 0 ]
+    no_post
 }

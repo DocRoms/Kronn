@@ -45,6 +45,7 @@ PR = 42
 HEAD = "abc123"
 BASE = "base111"
 RUNS = f"repos/{REPO}/actions/workflows/ci-test.yml/runs"
+PULL = f"repos/{REPO}/pulls/{PR}"
 GATE = "ci-quality-gates"
 SAME_SECOND = "2026-10-08T10:00:00Z"
 
@@ -64,21 +65,30 @@ def listing(*runs):
 LABEL_STEP = "Require the ci-test label"
 
 
-def gate(status="completed", steps=(), attempt=1):
+def gate(status="completed", steps=(), attempt=1, conclusion="success"):
     return {"jobs": [{
         "name": GATE,
         "status": status,
+        "conclusion": conclusion if status == "completed" else None,
         "run_attempt": attempt,
         "steps": [{"name": n, "conclusion": c} for n, c in steps],
     }]}
 
 
 def unlabelled(attempt=1):
-    return gate(steps=[(LABEL_STEP, "failure"), (identity(), "skipped")], attempt=attempt)
+    return gate(conclusion="failure", steps=[(LABEL_STEP, "failure"), (identity(), "skipped")], attempt=attempt)
+
+
+def run_path(run_id):
+    return f"repos/{REPO}/actions/runs/{run_id}"
 
 
 def jobs_path(run_id):
-    return f"repos/{REPO}/actions/runs/{run_id}/jobs"
+    return f"{run_path(run_id)}/jobs"
+
+
+def attempt(number=1, status="completed"):
+    return {"status": status, "run_attempt": number}
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is required")
@@ -92,7 +102,9 @@ class PreviousGateVerdictTests(unittest.TestCase):
             (tmp_path / "sleep").write_text("#!/bin/sh\nexit 0\n")
             (tmp_path / "sleep").chmod(0o755)
             responses = tmp_path / "responses.json"
-            responses.write_text(json.dumps(state))
+            # The verdict verifies the pull request head before discovery and
+            # again before accepting a pass or requesting a rerun.
+            responses.write_text(json.dumps({PULL: [{"head": {"sha": HEAD}}], **state}))
             env = {
                 **os.environ,
                 "PATH": f"{tmp_path}:{os.environ['PATH']}",
@@ -117,9 +129,30 @@ class PreviousGateVerdictTests(unittest.TestCase):
                 calls.extend(log.read_text().splitlines())
             return result
 
+    def test_an_unreadable_head_stops_before_discovery(self):
+        calls = []
+        result = self.verdict({PULL: [{}]}, calls)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("could not verify pull request head", result.stderr)
+        self.assertEqual(calls, [PULL])
+
+    def test_a_green_step_needs_a_successful_job_on_the_latest_attempt(self):
+        for latest, conclusion in ((2, "success"), (1, "failure")):
+            with self.subTest(latest=latest, conclusion=conclusion):
+                calls = []
+                result = self.verdict({
+                    RUNS: [listing(run(180))],
+                    run_path(180): [attempt(latest)],
+                    jobs_path(180): [gate(steps=[(identity(), "success")], conclusion=conclusion)],
+                }, calls)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("could not verify gate for attempt", result.stderr)
+                self.assertFalse([c for c in calls if c.startswith("POST")])
+
     def test_repeats_the_verdict_of_the_run_that_tested_this_state(self):
         result = self.verdict({
             RUNS: [listing(run(150), run(180))],
+            run_path(180): [attempt()],
             jobs_path(180): [gate(steps=[(identity(), "success")])],
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -128,7 +161,8 @@ class PreviousGateVerdictTests(unittest.TestCase):
     def test_repeats_an_earlier_failure(self):
         result = self.verdict({
             RUNS: [listing(run(180))],
-            jobs_path(180): [gate(steps=[(identity(), "failure")])],
+            run_path(180): [attempt()],
+            jobs_path(180): [gate(steps=[(identity(), "failure")], conclusion="failure")],
         })
         self.assertEqual(result.returncode, 1)
         self.assertIn("did not pass", result.stdout)
@@ -136,6 +170,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
     def test_a_predecessor_created_in_the_same_second_counts(self):
         result = self.verdict({
             RUNS: [listing(run(199))],
+            run_path(199): [attempt()],
             jobs_path(199): [gate(steps=[(identity(), "success")])],
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -145,6 +180,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
         # same push: its id is higher, and it is still the evidence.
         result = self.verdict({
             RUNS: [listing(run(210))],
+            run_path(210): [attempt()],
             jobs_path(210): [gate(steps=[(identity(), "success")])],
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -153,6 +189,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
     def test_waits_for_a_run_that_has_not_started_yet(self):
         result = self.verdict({
             RUNS: [listing(), listing(run(210))],
+            run_path(210): [attempt()],
             jobs_path(210): [gate(steps=[(identity(), "success")])],
         }, discovery="60")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -162,6 +199,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
     def test_a_green_dispatch_on_the_same_commit_is_not_evidence(self):
         result = self.verdict({
             RUNS: [listing(run(180, event="workflow_dispatch"))],
+            run_path(180): [attempt()],
             jobs_path(180): [gate(steps=[(identity(), "success")])],
         })
         self.assertEqual(result.returncode, 1)
@@ -171,6 +209,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
         for other in (identity(pr=7), identity(base="base222")):
             result = self.verdict({
                 RUNS: [listing(run(180))],
+                run_path(180): [attempt()],
                 jobs_path(180): [gate(steps=[(other, "success")])],
             })
             self.assertEqual(result.returncode, 1, other)
@@ -180,8 +219,10 @@ class PreviousGateVerdictTests(unittest.TestCase):
         calls = []
         result = self.verdict({
             RUNS: [listing(run(150), run(180))],
+            run_path(180): [attempt()],
             jobs_path(180): [gate(steps=[(identity(base="old"), "success")])],
-            jobs_path(150): [gate(steps=[(identity(), "failure")])],
+            run_path(150): [attempt()],
+            jobs_path(150): [gate(steps=[(identity(), "failure")], conclusion="failure")],
         }, calls)
         self.assertEqual(result.returncode, 1)
         self.assertIn("Run 150 did not pass", result.stdout)
@@ -191,6 +232,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
         calls = []
         result = self.verdict({
             RUNS: [listing(run(180))],
+            run_path(180): [attempt(), attempt(2)],
             jobs_path(180): [
                 unlabelled(),
                 # Right after the request, the API may still serve attempt 1.
@@ -206,6 +248,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
     def test_a_rerun_that_still_sees_no_label_fails(self):
         result = self.verdict({
             RUNS: [listing(run(180))],
+            run_path(180): [attempt(), attempt(2)],
             jobs_path(180): [unlabelled(), unlabelled(attempt=2)],
         })
         self.assertEqual(result.returncode, 1)
@@ -219,7 +262,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
                 unlabelled(),
                 gate(steps=[(identity(), "success")], attempt=2),
             ],
-            f"repos/{REPO}/actions/runs/180": [{"status": "in_progress", "run_attempt": 2}],
+            run_path(180): [attempt(), attempt(2, "in_progress"), attempt(2)],
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("already being re-run", result.stdout)
@@ -229,7 +272,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
             RUNS: [listing(run(180))],
             f"POST {jobs_path(180)[:-5]}/rerun": 1,
             jobs_path(180): [unlabelled()],
-            f"repos/{REPO}/actions/runs/180": [{"status": "completed", "run_attempt": 1}],
+            run_path(180): [attempt()],
         })
         self.assertEqual(result.returncode, 1)
         self.assertIn("Re-run all jobs", result.stdout)
@@ -242,7 +285,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
                 gate(status="in_progress"),
                 gate(steps=[(identity(), "success")]),
             ],
-            f"repos/{REPO}/actions/runs/180": [{"status": "in_progress"}],
+            run_path(180): [attempt(status="in_progress"), attempt()],
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.count("Waiting for run 180"), 2)
@@ -251,7 +294,7 @@ class PreviousGateVerdictTests(unittest.TestCase):
         result = self.verdict({
             RUNS: [listing(run(180))],
             jobs_path(180): [{"jobs": [{"name": "test-backend", "status": "completed", "steps": []}]}],
-            f"repos/{REPO}/actions/runs/180": [{"status": "completed"}],
+            run_path(180): [attempt()],
         })
         self.assertEqual(result.returncode, 1)
         self.assertIn("No ci-test.yml run tested", result.stdout)
